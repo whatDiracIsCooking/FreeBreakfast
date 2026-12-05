@@ -51,7 +51,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
     Calculation, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, MainBus,
-    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -113,6 +113,7 @@ fn response(case: &Value, mem: Option<u64>) -> Found {
         .add(MetricStep)
         .add(EriStep)
         .add(ScfStep)
+        .add(MoStoreStep)
         .add(HessianResponseStep);
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag

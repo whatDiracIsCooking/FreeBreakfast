@@ -509,7 +509,7 @@ single GPU.
 |---|---|
 | Everything O(N²): the n_ao² matrices, the metric and its factor, the records | Resident whole on the GPUs it needs. It fits or the plan is refused: a dense eigensolve at n_ao cannot be batched |
 | The O(N³) tensors: (μν\|P), B, a derivative of B | Built and contracted a batch at a time, and never required resident: every size runs with B on the host heap alone. A GPU keeps rows of B resident only inside the step limit, as many as it leaves beside the batches, or, the limit unset, in the remainder of its device cap; a pass streams the rest |
-| The O(N⁴) slabs of the conventional ERI: `G`, and `X` with an open shell, each a symmetric triangle over AO pairs, about n_ao⁴ bytes in fp64 | As B: on the host heap in packed rows, built and passed a batch of rows at a time, never required resident. A GPU keeps resident only rows it built itself, inside the step limit, or, the limit unset, in the remainder of its device cap; a pass streams the rest. No GPU's resident rows need another's columns, so nothing is filled ([`conventional_eri.md`](conventional_eri.md), "What it holds") |
+| The O(N⁴) slabs of the conventional ERI: `G`, and `X` with an open shell, each a symmetric triangle over AO pairs, about n_ao⁴ bytes in fp64; and the explicit orbital Hessian, a symmetric triangle over the rotations ([`hessian.md`](hessian.md), "The explicit orbital Hessian") | As B: on the host heap in packed rows, built and passed a batch of rows at a time, never required resident. A GPU keeps resident only rows it built itself, inside the step limit, or, the limit unset, in the remainder of its device cap; a pass streams the rest. No GPU's resident rows need another's columns, so nothing is filled ([`conventional_eri.md`](conventional_eri.md), "What it holds") |
 | The batch width | The widest whose bytes fit the step limit, and no wider than its staging buffer holds, which bounds a batch by the rows it stages alone: a gradient batch that streams no row of B is past the J/K width ([`gradient.md`](gradient.md), "The batch's width"); none fits: refuse, naming the step's key, its value and its least bytes |
 | The step limit | Covers the batches and their rings and the resident rows of B or of the conventional slabs, not the O(N²) residents, which the cap admits or refuses. A fixed constant by default, for the batches alone; the config overrides it, which is also how a test forces many batches on a small molecule. For `eri`, `[eri] mem_per_gpu`: unset, the batch widths are 2 GiB's and the resident rows are the remainder's ("The final node") |
 | What is charged | What is used, never the limit. Limits need not sum to the cap |
@@ -606,13 +606,18 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   into the blocks' rows.
 - **No resident MO row.** A GPU has one remainder claim and `eri` holds
   it for B's rows. The store keeps nothing on a GPU: every reader streams
-  its rows. Whether a response's passes should have the remainder in
-  place of B's rows once the SCF is done is a reader's question, with a
-  number, settled when the first reader lands.
-- **Every block, where the step is planned.** No calculation plans
-  `mo_store` yet; its first reader does, and builds all three. The
-  vir-vir block is the large one and only the response reads it, so a
-  gradient alone does not plan the step. The occupied block is the
+  its rows. Its first reader, the explicit orbital Hessian, reads the
+  blocks once, in its build, and then streams its own triangle, never
+  resident either ([`hessian.md`](hessian.md), "The explicit orbital
+  Hessian"): at gly5 a sweep's pass over the 2.29 GB triangle is short
+  beside the fitted pass it replaces, so the remainder stays B's.
+- **Every block, where it is wanted.** `calculation = "hessian"` plans
+  `mo_store`, since `hessian_response` reads it, and the step builds all
+  three blocks only with `[hessian] explicit_orbital_hessian` or with
+  its `[mo_store]` table writing or loading them; elsewhere its `Output`
+  is empty and it charges and locks nothing. The vir-vir block is the
+  large one and only the response reads it, so a gradient alone does not
+  plan the step. The occupied block is the
   gradient's `A` before its fit, held once: where a run's graph has the
   store, the gradient reads `(ij|Q)` from it and skips its first pass
   (#2583), rather than forming a second copy.
@@ -620,9 +625,10 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   and `mo_store_vv.npy`, each `n_pair × n_aux` in Fortran order, the
   rows' bytes as they are, so numpy's transpose is PySCF's transformed
   `cderi` and a written store is a direct check against it
-  ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table,
-  with `write` and `load`, comes with the first reader that plans the
-  step; until then it writes nothing.
+  ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table
+  holds `write` and `load`, under `calculation = "hessian"`; it writes
+  nothing by default, and a load needs the SCF loaded from the same run,
+  since the blocks are in its orbitals.
 - **What the plan refuses**: a set `[eri] mem_per_gpu` under the store's
   least transform at one aux row (`EriManager::mo_store_fits`), and the
   blocks with the chunk past the host cap, naming their bytes, both in

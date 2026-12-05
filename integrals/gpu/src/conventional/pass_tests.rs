@@ -110,7 +110,7 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
     let budget = ledger.budget("test");
 
     for k in [1, 3] {
-        let l = pass_layout(n, (1, k), most, DEPTH, false);
+        let l = pass_layout((pidx(n, 0), n * n), (1, k), most, DEPTH, false);
         for layout in [Rows::Streamed, Rows::Half, Rows::Resident] {
             let rows: Vec<GpuRows> = (batches.iter())
                 .map(|b| GpuRows {

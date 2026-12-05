@@ -84,27 +84,29 @@ impl PassLayout {
     }
 }
 
-/// A pass's layout through `slabs` slabs, `k` vectors each, over the
-/// `n_ao (n_ao + 1) / 2` packed pairs of `n_ao` functions, at a ring of
-/// `depth` buffers each holding a rectangle of `most` elements, and with
-/// `fp32` an fp32 pass's tenants after them; without it the layout is the
-/// one a plan without the fp32 copies has. An fp32 pass's ring holds its
-/// `f32` rectangles in the same regions.
+/// A pass's layout through `slabs` slabs, `k` vectors each, over a slab
+/// of `n_pp` rows (the `n_ao (n_ao + 1) / 2` packed pairs of `n_ao`
+/// functions, or any other row axis), with gpu0's two dense matrices of
+/// `dense` elements each (`n_ao²` for the conventional ERI's products, 0
+/// for a caller that packs nothing), at a ring of `depth` buffers each
+/// holding a rectangle of `most` elements, and with `fp32` an fp32 pass's
+/// tenants after them; without it the layout is the one a plan without
+/// the fp32 copies has. An fp32 pass's ring holds its `f32` rectangles in
+/// the same regions.
 pub(crate) fn pass_layout(
-    n_ao: usize,
+    (n_pp, dense): (usize, usize),
     (slabs, k): (usize, usize),
     most: usize,
     depth: usize,
     fp32: bool,
 ) -> PassLayout {
     let (mut r, mut p) = (Regions::default(), Regions::default());
-    let n_pp = pidx(n_ao, 0);
     let (x_len, y_len) = (slabs * k * n_pp, k * n_pp);
     let (x, y) = (r.add::<f64>(x_len), r.add::<f64>(y_len));
     let (h_x, h_y) = (p.add::<f64>(x_len), p.add::<f64>(y_len));
     let ring = (0..depth).map(|_| r.add::<f64>(most)).collect();
     let h_ring = (0..depth).map(|_| p.add::<f64>(most)).collect();
-    let dense = [r.add::<f64>(n_ao * n_ao), r.add::<f64>(n_ao * n_ao)];
+    let dense = [r.add::<f64>(dense), r.add::<f64>(dense)];
     let (xs, ys) = (r.add::<f64>(x_len), r.add::<f64>(y_len));
     let (x32, y32) = if fp32 {
         (Some(r.add::<f32>(x_len)), Some(r.add::<f32>(y_len)))
@@ -133,7 +135,8 @@ pub(crate) fn pass_layout(
 }
 
 /// One slab's two homes in one precision, as a pass reads them: its
-/// resident rows on each GPU and its packed rows on the host.
+/// resident rows on each GPU, or none for a slab every GPU streams whole,
+/// and its packed rows on the host.
 pub(crate) type Homes<'a, T> = (&'a [DeviceBuf<T>], &'a [T]);
 
 /// The precision a pass reads its slabs in: `f64`, each batch's products
@@ -278,8 +281,9 @@ impl Element for f32 {
 /// A copy's failure or the library's refusal.
 #[debug_requires(eq!(gpus.len(), state.len()), "one state a GPU")]
 #[debug_requires(
-    slabs.iter().all(|s| s.0.len() == gpus.len()),
-    "each slab's resident rows on every GPU"
+    slabs.iter().all(|s| s.0.len() == gpus.len()
+        || (s.0.is_empty() && rows.iter().all(|r| r.resident == 0))),
+    "each slab's resident rows on every GPU, or none where no row is resident"
 )]
 #[debug_requires(eq!(slabs.len(), l.slabs), "the slabs the layout is for")]
 #[debug_requires(eq!(gpus.len(), rows.len()), "one set of rows a GPU")]
@@ -321,7 +325,10 @@ pub(crate) fn pass<T: Element>(
         .zip(rows)
         .enumerate()
         .map(|(g, w)| {
-            let mine: Vec<_> = slabs.iter().map(|&(res, host)| (&res[g], host)).collect();
+            let mine: Vec<_> = slabs
+                .iter()
+                .map(|&(res, host)| (res.get(g), host))
+                .collect();
             (w, mine)
         })
         .collect();
@@ -357,7 +364,7 @@ pub(crate) fn pass<T: Element>(
 fn gpu_pass<T: Element>(
     gpu: &mut GpuResources,
     st: &mut GpuState,
-    slabs: &[(&DeviceBuf<T>, &[T])],
+    slabs: &[(Option<&DeviceBuf<T>>, &[T])],
     rows: &GpuRows,
     l: &PassLayout,
     here: Option<Part<'_, f64>>,
@@ -380,6 +387,9 @@ fn gpu_pass<T: Element>(
     let mut at = 0;
     for b in on_gpu {
         for (&(resident, _), x) in slabs.iter().zip(&xs) {
+            // INVARIANT: a slab with no resident rows has no resident
+            // batch (`pass`'s contract).
+            let resident = resident.expect("a resident batch's slab has resident rows");
             let t = part(resident, at, rectangle(b));
             T::onto(gpu, (&t, b), l, x, buf, &mut y)?;
         }

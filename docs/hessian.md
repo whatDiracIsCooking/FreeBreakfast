@@ -364,6 +364,72 @@ value that holds every atom in one (`HessianResponseOutput::batch`).
 
 A run on one GPU is the same arithmetic.
 
+### The explicit orbital Hessian
+
+An option, `[hessian] explicit_orbital_hessian`, off by default (#2491):
+the CPHF's product from the orbital Hessian written out, in place of a
+pass over the fitted tensor every sweep. With the diagonal left out,
+
+```text
+A_ai,bj = 4 (ai|bj) − (ab|ij) − (aj|bi),    (M U)_ai = (ε_a − ε_i) U_ai + (A U)_ai
+```
+
+eq. matvec's two-electron part, built once from the MO store's blocks
+([`memory.md`](memory.md), "The MO store") and held as a slab of the
+conventional ERI is ([`conventional_eri.md`](conventional_eri.md), "What
+it holds", "The pass"). The fitted pass stays the path every size runs
+at; this one is for the sizes whose store the host holds, `(n_vir
+n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at gly10.
+
+- **The triangle, by the conventional slabs' packing.** `A` is
+  symmetric, so the store is its lower triangle in packed rows, row `r`
+  at `r (r + 1) / 2`, half of whole rows, and a product is the triangle
+  pass's three lines a batch, `L x`, `Lᵀ x` and the symmetric square,
+  through `conventional::pass` itself. The rows are the rotations in the
+  order `r = i + n_occ a`, so a row block is one virtual orbital with
+  every occupied one and a batch a run of virtual orbitals; U's columns,
+  `a + n_vir i`, are transposed into that order on gpu0 before a pass and
+  back after it.
+- **Built a row batch at a time on every GPU** by
+  `EriManager::orbital_hessian`: each GPU its run of row blocks cut by
+  the triangle's area, a batch's rectangle zeroed and then, for each aux
+  batch of the blocks streamed up, one gemm for `4 (ai|bj)` and two
+  strided-batched gemms a virtual orbital for `(ab|ij)` and `(aj|bi)`,
+  then down into the host triangle. About `1.5 n_aux (n_vir n_occ)²`
+  multiply-adds, a third of one sweep of the fitted response pass over
+  every coordinate. Nothing crosses between GPUs.
+- **Passed, never resident.** `EriManager::orbital_hessian_product` is
+  the triangle pass over every GPU's run of rows, each row streamed from
+  the host through the GPU's ring in the manager's ERI buffer; U's
+  columns cross from gpu0 as a J/K pass's densities do and the products
+  are summed onto gpu0 by the pass's reduce, where the solver's vectors
+  live. No row is resident: a GPU's remainder is `eri`'s, for B's rows
+  ([`memory.md`](memory.md), "The final node"), and a pass streams the
+  2.29 GB of gly5's triangle in about the time it computes (the table in
+  "What a run measured").
+- **The widths are the ERI buffer's.** Each call picks the widest
+  rectangle whose tenants at one aux row, or one column, fit half the
+  buffer and its staging, then the widest aux batch, or run of columns,
+  beside it; `eri` makes the manager at least at
+  `EriManager::orbital_hessian_least`, a row block's rectangle, and at
+  the MO store's build (`EriManager::mo_store_least`), so the plan holds
+  both whatever `[eri] mem_per_gpu` says.
+- **G(D_S^x) stays on the fitted pass.** It is one pass a batch and its
+  product is the whole `n_ao × n_occ` block the closing products read,
+  not the vir-occ block the store holds.
+- **What the plan refuses and reports.** The triangle and the MO store it
+  is built from past the host cap, `Unsupported` naming the key, each
+  one's bytes and the cap's, in budget mode; the MO store's own refusals
+  besides. `hessian_response` logs the triangle's bytes and the build's
+  aux batch once it is built, its report line says the products were
+  the store's, and its time is the step's `orbital Hessian` scope.
+
+The store does not depend on what built it. Under `[eri] mode =
+"conventional"` it would be built from the packed `(mn|ls)` slabs, where
+it always fits beside them (`n_vir n_occ ≤ n_ao² / 4`); that build waits
+for a Hessian in that mode, and the product and the solver do not change
+for it.
+
 ## The Hessian's landing
 
 ### Config
@@ -380,13 +446,14 @@ refuses it. An optional `[hessian]` table:
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart. It turns on `[gradient] terms`, whose split W the explicit part then reads |
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
+| `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
 `examples/hessian.toml` runs it on water.
 
 ### Steps
 
-Five steps of `fb-steps` after `gradient`'s three:
+Six steps of `fb-steps` after `gradient`'s three:
 
 ```text
 scf ─┬─ one_electron_gradient ─┐
@@ -394,7 +461,7 @@ scf ─┬─ one_electron_gradient ─┐
      │        │                              │
      │        └─ df_hessian ─────────────────┤
      ├─ one_electron_hessian ────────────────┼─ hessian
-     └─ hessian_response ────────────────────┘
+     └─ mo_store ── hessian_response ────────┘
 
 hessian_shell ─── one_electron_hessian      (beside the SCF, reading nothing)
 ```
@@ -402,6 +469,12 @@ hessian_shell ─── one_electron_hessian      (beside the SCF, reading nothi
 - **`hessian_shell`**, a host step with no lock that reads nothing, so
   it runs beside the SCF: the one-electron second derivatives
   uncontracted, by shell pair ("The one-electron store").
+- **`mo_store`**, on every GPU under the manager's lock where the store
+  is wanted: the MO store ([`memory.md`](memory.md), "The MO store"),
+  built only with `[hessian] explicit_orbital_hessian` or `[mo_store]`
+  writing or loading it. A step's reads are its type's, so
+  `hessian_response` reads it in every Hessian's graph, and elsewhere
+  its `Output` is empty, it takes no lock and does nothing.
 - **`one_electron_hessian`**, a host step with no lock: the four
   one-electron terms' second derivatives and V_nn's, on the host pool,
   each of `hessian_shell`'s stores contracted with D or W
@@ -417,8 +490,11 @@ hessian_shell ─── one_electron_hessian      (beside the SCF, reading nothi
   right-hand sides a batch of atoms at a time, the CPHF, and the closing
   products. Its `Output` is `H_resp`, U on the host heap, each column's
   true residual, the most sweeps a batch took, the J/K passes and the
-  atoms a batch. U is an `Output` because the dipole derivative reads
-  it.
+  atoms a batch; with `[hessian] explicit_orbital_hessian`, the explicit
+  orbital Hessian's triangle, built from `mo_store`'s blocks before the
+  first batch. U is an `Output` for its file,
+  `orbital_response.npy`; the dipole derivative reads
+  `dipole_response`.
 - **`hessian`**, on gpu0 under its lock: `Σ W d²(P|Q)` in the host pool at each W, the
   five terms, their sum, its asymmetry and its symmetrized form; the
   dipole derivative from U ("Intensities"); then the harmonic analysis
@@ -1079,6 +1155,7 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 | gly5 (38 atoms), at #2187 | 379 / 1861 / 80 | 6.74 s | 1.85 s | 3.05 s | 65.9 s | 855.5 s | 0.026 s | 38 atoms, 114 | 21 / 23 | 932.8 s |
 | gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run: gly5's CPHF alone is 833 s | | | | |
 | gly5, at #2484's default `[hessian] tolerance` of 1e-6 | 379 / 1861 / 80 | 6.62 s | 1.45 s | 3.42 s | 47.3 s | 545.3 s | 0.16 s | 38 atoms, 117 | 16 / 18 | 603 s |
+| gly5, `[hessian] explicit_orbital_hessian = true` (#2491) | 379 / 1861 / 80 | 6.59 s | 1.49 s | 0.29 s | 46.9 s | 74.4 s, `mo_store` 1.99 s besides | 0.17 s | 38 atoms, 117 | 16 / 1 | 134 s |
 
 The gly5 row is the binary built from 87ac17de with #2187's change,
 the same card, inputs and `[resources]`, its run capped at 1500 s. Its
@@ -1100,6 +1177,18 @@ stops at 1e-6, the largest true residual 9.9e-7, with the dipole's three
 columns beside the 114 coordinates. 16 sweeps against 21; G(D_S^x) and
 the CPHF take 527 s, the CPHF's 17 passes 489 s, 29 s a pass of 117
 densities; the derivative J/K 15.2 s.
+
+The #2491 row is the release binary at 75ca0186, the same card, inputs
+and `[resources]`, under the card lock, one run on 2026-12-05, with
+`[hessian] explicit_orbital_hessian = true`; the key-off row beside it
+is #2484's, whose path this option leaves as it was. `mo_store` builds
+the 1.07 GB MO store in 1.99 s; the explicit orbital Hessian's 2.29 GB
+triangle is built in 16.6 s at aux batches of 236 rows. G(D_S^x), its
+one J/K pass of 114 densities, and the CPHF's 16 sweeps and closing
+product, each a pass over the triangle streamed from the host, take
+42.8 s together, against 527 s on the fitted pass; the largest true
+residual is 9.9e-7 as there. The derivative J/K takes 15.0 s. The
+process's setup, budget and execute are 134 s, against 603 s.
 
 `hessian_response` is 92 % of the run. G(D_S^x) and the CPHF, 21
 sweeps of 114 densities, take 833 s: 36 s a pass, which is

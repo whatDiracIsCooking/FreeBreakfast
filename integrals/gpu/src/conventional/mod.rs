@@ -67,6 +67,10 @@ mod rows;
 mod screen_tests;
 
 pub use manager::{ConventionalManager, Slab};
+// The explicit orbital Hessian's triangle is held and passed as a slab is
+// (`crate::df_eri`'s `orbital_hessian.rs`).
+pub(crate) use pass::{pass, pass_layout};
+pub(crate) use rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area};
 
 /// The packed index of the AO pair `(m, n)`, `n <= m`:
 /// `m (m + 1) / 2 + n`, and the first element of packed row `m` of a

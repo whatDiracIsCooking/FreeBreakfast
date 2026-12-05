@@ -26,6 +26,10 @@ write = false
 load = false
 write = false
 
+[mo_store]             # load: read the MO store's three blocks from the input, beside [scf] load; write: them, off by default; built only when the explicit orbital Hessian or this table asks
+load = false
+write = false
+
 [hessian_response]     # load: read the response part, U, B, the residuals, the MO stacks and hessian_response.json from the input; write: them, off by default
 load = false
 write = false
@@ -34,5 +38,6 @@ write = false
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
 tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, the default
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
+explicit_orbital_hessian = false  # default false: true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true

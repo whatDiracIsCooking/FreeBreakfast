@@ -37,7 +37,8 @@
 //! reads `scf`, `df_gradient` reads `eri` and `scf`, and `gradient` reads
 //! the two and `scf`. With `[hessian]`, `hessian_shell` reads nothing,
 //! `one_electron_hessian` reads `scf` and `hessian_shell`, `df_hessian` reads `eri`, `scf` and `df_gradient`,
-//! `hessian_response` reads `eri` and `scf`, and `hessian` reads the
+//! `mo_store` reads `eri` and `scf`, `hessian_response` reads `eri`,
+//! `scf` and `mo_store`, and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads
 //! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
 //! The DF-MP2 gradient's `mp2_density` reads `scf` and `mp2_pairs`, and
@@ -74,6 +75,7 @@
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
 //! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
+//! | [`MoStoreStep`] | every GPU, over the [`EriManager`], where the store is wanted | the [`EriManager`]'s, every GPU's, where it is wanted | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, with `[hessian] explicit_orbital_hessian` or `[mo_store]` writing or loading it; empty elsewhere | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //!
 //! The host steps build through `fb-integrals-host` inside
@@ -142,6 +144,7 @@ pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
 pub use steps::hessian_shell::{HessianShellOutput, HessianShellStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
+pub use steps::mo_store::{MoStoreOutput, MoStoreStep};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
@@ -253,6 +256,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, HessianShellStep)?;
                 add(d, shared, OneElectronHessianStep)?;
                 add(d, shared, DfHessianStep)?;
+                add(d, shared, MoStoreStep)?;
                 add(d, shared, HessianResponseStep)?;
                 add(d, shared, HessianStep)?;
             }

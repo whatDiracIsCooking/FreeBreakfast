@@ -3,8 +3,11 @@
 //! [`mo_store`](EriManager::mo_store) at the converged C, on every GPU,
 //! its `Output` the blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` on the host
 //! heap beside AO B, which stays `eri`'s `Output`. It reads `eri` and
-//! `scf`. No calculation plans it yet: its first reader does, with a
-//! `[mo_store]` table for its `write` and `load`.
+//! `scf`. Every `calculation = "hessian"` plans it, since
+//! `hessian_response` reads it, and it builds the store only where it is
+//! wanted: `[hessian] explicit_orbital_hessian`, or its
+//! `[mo_store]` table writing or loading it. Elsewhere its `Output` is
+//! empty, it charges nothing, takes no lock and does nothing.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), written at the step's
 //! end when it writes and read in place of the work by its load:
@@ -22,7 +25,9 @@ use fb_integrals::df_eri::EriManager;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file};
+use crate::steps::{
+    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+};
 
 /// The blocks' files, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`.
 const FILES: [&str; 3] = ["mo_store_oo.npy", "mo_store_vo.npy", "mo_store_vv.npy"];
@@ -37,6 +42,46 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
         Vec::from([v * o, q]),
         Vec::from([v * (v + 1) / 2, q]),
     ]
+}
+
+/// Whether `config` wants the store built: `[hessian]
+/// explicit_orbital_hessian`, whose triangle is built from it, or
+/// `[mo_store]` writing or loading it.
+pub(crate) fn wanted(config: &Config) -> bool {
+    config
+        .hessian
+        .as_ref()
+        .is_some_and(|h| h.explicit_orbital_hessian)
+        || config.writes(MoStoreStep::NAME)
+        || config.loads(MoStoreStep::NAME)
+}
+
+/// The ERI buffer's `least`, `(device, pinned)`, raised to the store's
+/// build ([`EriManager::mo_store_least`]) where it is [`wanted`], and to
+/// the explicit orbital Hessian's build and product
+/// ([`EriManager::orbital_hessian_least`]) where `[hessian]
+/// explicit_orbital_hessian` is on: what the `eri` step makes the manager
+/// at. A plan the step refuses is left as it is.
+pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
+    let config = &shared.config;
+    let (true, Ok(orbitals), Some(_)) = (wanted(config), orbitals(shared), shared.aux.as_ref())
+    else {
+        return least;
+    };
+    let ring = config.eri.as_ref().map_or(2, |eri| eri.ring);
+    let store = EriManager::mo_store_least(&shared.dims.eri, orbitals);
+    let explicit = config
+        .hessian
+        .as_ref()
+        .is_some_and(|h| h.explicit_orbital_hessian);
+    let hessian = if explicit {
+        EriManager::orbital_hessian_least(orbitals, ring)
+    } else {
+        (0, 0)
+    };
+    [store, hessian]
+        .into_iter()
+        .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
 }
 
 /// The `mo_store` step: all-GPU, reading the manager and the SCF.
@@ -123,17 +168,30 @@ impl Step<MainBus> for MoStoreStep {
         Placement::AllGpus
     }
 
-    /// The three blocks and the build's chunk on the heap
+    /// Where the store is wanted (`[hessian] explicit_orbital_hessian`, or
+    /// `[mo_store]` writing or loading it), the three blocks and the build's
+    /// chunk on the heap
     /// ([`EriManager::mo_store_lens`]), charged whole; the manager's lock
     /// and every GPU's, as any reader of the manager. No scratch of its
     /// own: the transforms' batches are tenants of the ERI buffer.
+    /// Elsewhere nothing.
     ///
     /// # Errors
-    /// [`orbitals`]'s; `InvalidConfig` with no `[eri]`. `Unsupported`:
+    /// `Unsupported` for an open shell; `InvalidConfig` for a basis with
+    /// no virtual orbital, and with no `[eri]`. `Unsupported`:
     /// [`EriManager::mo_store_fits`]'s, a set `[eri] mem_per_gpu` under
     /// the store's least; and a store past the host cap, naming its bytes
     /// and the cap's, so `--budget-only` says so before the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MoStoreOutput> {
+        if !wanted(&shared.config) {
+            return Ok(MoStoreOutput {
+                oo: budget.heap(0),
+                vo: budget.heap(0),
+                vv: budget.heap(0),
+                chunk: budget.heap(0),
+                width: 0,
+            });
+        }
         let (o, v) = orbitals(shared)?;
         aux_basis::<Self>(shared)?;
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
@@ -166,7 +224,8 @@ impl Step<MainBus> for MoStoreStep {
     }
 
     /// The store at the SCF's C, or, loading, the step's files in its
-    /// place; then its files when it writes.
+    /// place; then its files when it writes. Nothing where the store is
+    /// not wanted.
     ///
     /// # Errors
     /// [`EriManager::mo_store`]'s; the wrapper names the step. A file's
@@ -179,6 +238,9 @@ impl Step<MainBus> for MoStoreStep {
         _: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        if !wanted(&shared.config) {
+            return Ok(());
+        }
         let (o, v) = orbitals(shared)?;
         let shapes = shapes(&shared.dims);
         if shared.loads(Self::NAME) {
@@ -202,8 +264,28 @@ impl Step<MainBus> for MoStoreStep {
 
 /// The blocks' files (the module doc's "Its files").
 impl Files for MoStoreStep {
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        if !wanted(config) {
+            return Vec::new();
+        }
         FILES.into_iter().zip(shapes(dims)).collect()
+    }
+}
+
+impl Report for MoStoreStep {
+    const STEP: Self = MoStoreStep;
+
+    /// The store's bytes and the build's narrowest aux batch, where it
+    /// was built; nothing elsewhere.
+    fn lines(out: &MoStoreOutput, _: &Shared) -> Vec<String> {
+        if out.vv.is_empty() {
+            return Vec::new();
+        }
+        let bytes = 8 * (out.oo.len() + out.vo.len() + out.vv.len());
+        Vec::from([format!(
+            "mo_store: {bytes} bytes in three blocks, built at aux batches of at least {} rows",
+            out.width
+        )])
     }
 }
 
@@ -260,7 +342,7 @@ mod tests {
     use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
     use fb_integrals::df_eri::pair_columns;
 
-    use crate::bus::{Config, ScfTable};
+    use crate::bus::{Config, HessianTable, ScfTable};
     use crate::steps::core_hamiltonian::CoreHamiltonianStep;
     use crate::steps::guess::GuessStep;
     use crate::steps::metric::MetricStep;
@@ -268,7 +350,7 @@ mod tests {
     use crate::steps::overlap::OverlapStep;
 
     /// `xyz` in cc-pVDZ / cc-pVDZ-JKFIT with `eri` and `resources` appended
-    /// to their tables, writing nothing.
+    /// to their tables, writing nothing, the store wanted.
     fn config(xyz: &str, eri: &str, resources: &str) -> Config {
         let text = format!(
             "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \
@@ -278,6 +360,9 @@ mod tests {
         let mut config = Config::parse(&text, &dir).unwrap();
         config.output = None;
         config.scf.get_or_insert_with(ScfTable::default);
+        // The store is built where it is wanted (`wanted`).
+        let hessian = config.hessian.insert(HessianTable::default());
+        hessian.explicit_orbital_hessian = true;
         config
     }
 

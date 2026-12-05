@@ -421,7 +421,7 @@ pub(crate) struct GpuState {
 pub struct EriManager {
     width: usize,
     batches: usize,
-    depth: usize,
+    pub(super) depth: usize,
     pub(super) jk_width: usize,
     /// The bytes of each GPU's ERI buffer and of its pinned staging,
     /// `(device, pinned)`: what a pass's layout must fit.

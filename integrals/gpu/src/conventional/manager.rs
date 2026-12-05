@@ -108,7 +108,13 @@ fn buffer_bytes(
     fp32: bool,
 ) -> (usize, usize) {
     let build = build_layout(d, most, depth);
-    let pass = pass_layout(d.n_ao, product, most, depth, fp32);
+    let pass = pass_layout(
+        (pidx(d.n_ao, 0), d.n_ao * d.n_ao),
+        product,
+        most,
+        depth,
+        fp32,
+    );
     (
         build.r.bytes().max(pass.r.bytes()),
         build.p.bytes().max(pass.p.bytes()),
@@ -856,7 +862,13 @@ impl ConventionalManager {
             slabs.push((Slab::X, &through_x));
         }
         let (n, n_pp, k) = (self.n_ao, self.n_pp, sums.len());
-        let l = pass_layout(n, (slabs.len(), k), self.most, self.depth, self.fp32);
+        let l = pass_layout(
+            (n_pp, n * n),
+            (slabs.len(), k),
+            self.most,
+            self.depth,
+            self.fp32,
+        );
         if l.r.bytes() > self.room.0 || l.p.bytes() > self.room.1 {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu: a product into {k} matrices through {} slab(s) needs {} \

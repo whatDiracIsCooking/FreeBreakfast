@@ -21,13 +21,13 @@ use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
     HessianResponseStep, HessianShellStep, HessianStep, LocalizationStep, MainBus, MetricStep,
-    Mp2DensityStep, Mp2DfGradientStep, Mp2GradientStep, Mp2LagrangianStep, Mp2PairsStep,
-    Mp2ResponseStep, Mp2Step, OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep,
-    OverlapStep, ScfStep, plan,
+    MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2GradientStep, Mp2LagrangianStep,
+    Mp2PairsStep, Mp2ResponseStep, Mp2Step, OneElectronGradientStep, OneElectronHessianStep,
+    OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 23] = [
+const STEPS: [&str; 24] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -51,10 +51,11 @@ const STEPS: [&str; 23] = [
     <Mp2DfGradientStep as Step<MainBus>>::NAME,
     <Mp2GradientStep as Step<MainBus>>::NAME,
     <HessianShellStep as Step<MainBus>>::NAME,
+    <MoStoreStep as Step<MainBus>>::NAME,
 ];
 
 /// The steps whose table holds `load` and `write` alone, new with them.
-const STEP_TABLES: [&str; 16] = [
+const STEP_TABLES: [&str; 17] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -71,6 +72,7 @@ const STEP_TABLES: [&str; 16] = [
     "mp2_df_gradient",
     "mp2_gradient",
     "hessian_shell",
+    "mo_store",
 ];
 
 /// The steps with results, which write by default under any calculation.
