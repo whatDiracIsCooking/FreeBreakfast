@@ -29,7 +29,9 @@
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
 //! loads: `[hessian] terms` leaves the response part whole, and
-//! `tolerance` and `max_iterations` only bound the solve.
+//! `tolerance` and `max_iterations` only bound the solve. The whole MO
+//! stacks and U's frozen-active block a plan with `[mp2]` keeps
+//! ([`keeps_stacks`]) are no file, so such a plan's load is refused.
 
 use std::ops::Range;
 
@@ -117,6 +119,26 @@ use crate::write::write_json;
 ///    E)`, `E_ij = ε_i + ε_j`, then `H_resp = R + Rᵀ` with `R = −2 P + Q`,
 ///    symmetric by construction.
 ///
+/// **The whole stacks, when the plan asks** (`[mp2]`
+/// beside `[hessian]`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
+/// "The first-order response"): S^x, F^(x) and G(D^x) carried to
+/// `Cᵀ X C`, `n_mo × n_mo` a coordinate, `D^x = D_U^x − D_S^x` the total
+/// first-order density, and U's frozen-active block
+///
+/// ```text
+/// U^x_cj = (F^(x)_cj + G(D^x)_cj − ε_j S^x_cj) / (ε_j − ε_c)
+/// ```
+///
+/// for each frozen orbital c and active occupied j, `[mp2] frozen_core`'s.
+/// In phase 1 each batch's AO S^x and F^(x) are carried in place a second
+/// time, against C, after the `C_o` blocks come down; after a batch's
+/// CPHF one more `build_jk`, over the left factors `2 C_v U − C_o S^x_oo`,
+/// gives G(D^x), carried likewise; and the frozen-active block is formed
+/// on the host from the stacks after the last batch. Each is its own
+/// turn, and no device or pinned byte is added: the carries go through
+/// the AO stacks' space and a pass's sums. A plan without `[mp2]` charges
+/// and computes none of it.
+///
 /// Each batch's host round trip is a turn of a loop deciding on the host:
 /// its copies' `Pending` joined and read once, after the turn's last
 /// enqueue (`turn_read!`); its copies run on the step's own stream, forked
@@ -163,6 +185,11 @@ pub struct HessianResponseOutput {
     /// `[hessian] explicit_orbital_hessian` ([`EriManager::orbital_hessian`]);
     /// empty without it.
     store: HeapSlab<f64>,
+    /// [`HessianResponseOutput::stacks`]: S^x, F^(x) and G(D^x), `n_ao²` a
+    /// coordinate, when the plan keeps them; empty otherwise.
+    whole: [HeapSlab<f64>; 3],
+    /// [`HessianResponseOutput::frozen_active`].
+    frozen_active: HeapSlab<f64>,
     sweeps: usize,
     passes: usize,
 }
@@ -209,6 +236,29 @@ impl HessianResponseOutput {
         &self.dipole_response
     }
 
+    /// S^x, the skeleton F^(x) and G(D^x) at the total first-order density
+    /// `D^x = D_U^x − D_S^x`, whole in the MO basis: each `n_mo n_mo × 3
+    /// n_atom` column-major, `X^x_pq = C_pᵀ X C_q` at `p + n_mo q` of column
+    /// x. Kept when the plan reads `[mp2]` beside `[hessian]`, the DF-MP2
+    /// Hessian's chain (`docs/mp2_hessian.md`, "What it holds"); empty
+    /// otherwise.
+    #[must_use]
+    pub fn stacks(&self) -> [&[f64]; 3] {
+        self.whole.each_ref().map(|s| &s[..])
+    }
+
+    /// U's frozen-active block, `U^x_cj = (F^(x)_cj + G(D^x)_cj − ε_j
+    /// S^x_cj) / (ε_j − ε_c)` (`docs/mp2_hessian.md`, "The first-order
+    /// response"), `n_frozen n_act × 3 n_atom` column-major, `U^x_cj` at
+    /// `c + n_frozen (j − n_frozen)` of column x, with `[mp2]
+    /// frozen_core`'s `n_frozen` orbitals and the `n_act` other occupied
+    /// ones. Empty unless the stacks are kept ([`Self::stacks`]) and an
+    /// orbital is frozen.
+    #[must_use]
+    pub fn frozen_active(&self) -> &[f64] {
+        &self.frozen_active
+    }
+
     /// The most sweeps a batch's CPHF took.
     #[must_use]
     pub fn sweeps(&self) -> usize {
@@ -216,7 +266,8 @@ impl HessianResponseOutput {
     }
 
     /// The J/K passes the step made: one a batch for G(D_S^x), and one a
-    /// sweep and one for the true residuals for each batch's CPHF.
+    /// sweep and one for the true residuals for each batch's CPHF; keeping
+    /// the stacks, one more a batch for G(D^x).
     #[must_use]
     pub fn passes(&self) -> usize {
         self.passes
@@ -277,6 +328,24 @@ fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
             blocks.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
             shared.host_cap
         ))),
+    }
+}
+
+/// Whether the plan keeps the whole MO stacks and U's frozen-active block
+/// ([`HessianResponseOutput::stacks`]): `config` reads `[mp2]` beside
+/// `[hessian]`, the DF-MP2 Hessian's chain, whose steps read them
+/// (`docs/mp2_hessian.md`, "Steps"). `calculation = "hessian"` reads no
+/// `[mp2]`, so it keeps none.
+pub(crate) fn keeps_stacks(config: &Config) -> bool {
+    config.mp2.is_some() && config.hessian.is_some()
+}
+
+/// The frozen orbitals of U's frozen-active block at `shared`: `[mp2]
+/// frozen_core`'s count when the plan keeps the stacks, else none.
+fn frozen(shared: &Shared) -> usize {
+    match shared.config.mp2.as_ref() {
+        Some(mp2) if keeps_stacks(&shared.config) => mp2.frozen(&shared.dims),
+        _ => 0,
     }
 }
 
@@ -475,11 +544,15 @@ impl Step<MainBus> for HessianResponseStep {
     /// heap the response part, U, B and `B̃`, the residuals, the dipole's
     /// response term and the MO stacks over every coordinate; with
     /// `[hessian] explicit_orbital_hessian` the explicit orbital Hessian's
-    /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`.
+    /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`;
+    /// keeping the stacks ([`HessianResponseOutput::stacks`]), the three whole MO stacks,
+    /// `n_ao² × 3 n_atom` each, and U's frozen-active block, `n_frozen
+    /// n_act × 3 n_atom`, on the heap alone.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
     /// for a `hessian_response.json` that is not the record. `Unsupported`
+    /// for a load of a plan that keeps the stacks, which are no file;
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
     /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
@@ -490,6 +563,13 @@ impl Step<MainBus> for HessianResponseStep {
     /// the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
         table::<Self, _>(shared.config.hessian.as_ref())?;
+        let keep = keeps_stacks(&shared.config);
+        if keep && shared.config.loads(Self::NAME) {
+            return Err(Error::unsupported(
+                "[hessian_response] load = true beside [mp2]: the whole MO stacks and U's \
+                 frozen-active block the DF-MP2 Hessian reads are no file of the step",
+            ));
+        }
         if shared.config.loads(Self::NAME) {
             read_record(shared)?;
         }
@@ -528,6 +608,8 @@ impl Step<MainBus> for HessianResponseStep {
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
         lock_eri_and_every_gpu(budget);
         let (vo, k) = ((n - o) * o, 3 * atoms + DIPOLE);
+        let nf = frozen(shared);
+        let whole = if keep { n * n * x } else { 0 };
         Ok(HessianResponseOutput {
             response: budget.heap(x * x),
             u: budget.heap(vo * x),
@@ -542,6 +624,8 @@ impl Step<MainBus> for HessianResponseStep {
             atoms,
             batch: batch_line(shared, atoms),
             store: budget.heap(store),
+            whole: std::array::from_fn(|_| budget.heap(whole)),
+            frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
             sweeps: 0,
             passes: 0,
         })
@@ -652,6 +736,8 @@ impl Step<MainBus> for HessianResponseStep {
         // derivative J/K.
         let phase = scope!(info, "derivative J/K");
         let (s_po, f_po) = (&mut out.s_po, &mut out.f_po);
+        let keep = !out.whole[0].is_empty();
+        let [s_whole, f_whole, g_whole] = &mut out.whole;
         let pool = shared.host_pool();
         manager.jk_derivative(
             &dims.eri,
@@ -755,6 +841,56 @@ impl Step<MainBus> for HessianResponseStep {
                 let at = 3 * atoms.start * no;
                 s_po[at..at + nob].copy_from_slice(&h_v[..nob]);
                 f_po[at..at + nob].copy_from_slice(&mo_f[..nob]);
+                // Keeping the stacks: S^x and F^(x) carried again, against
+                // C, in place through a sum's space, and brought down.
+                let (h_s, h_t) = if keep {
+                    let _whole = scope!("whole stacks");
+                    for (c, tmp) in cphf.sums.iter_mut().enumerate().take(len) {
+                        let at = c * n2;
+                        for ao in [&mut sx, &mut hx] {
+                            gpu.gemm(
+                                OP_N,
+                                OP_N,
+                                ni,
+                                ni,
+                                ni,
+                                1.0,
+                                &part(ao, at, n2),
+                                ni,
+                                &c_all,
+                                ni,
+                                0.0,
+                                tmp,
+                                ni,
+                            )?;
+                            gpu.gemm(
+                                OP_T,
+                                OP_N,
+                                ni,
+                                ni,
+                                ni,
+                                1.0,
+                                &c_all,
+                                ni,
+                                &*tmp,
+                                ni,
+                                0.0,
+                                &mut part_mut(ao, at, n2),
+                                ni,
+                            )?;
+                        }
+                    }
+                    side.fork_from(gpu.stream())?;
+                    let down_s = side.stream().download(h_s, &part(&sx, 0, stack))?;
+                    let down_f = side.stream().download(h_t, &part(&hx, 0, stack))?;
+                    let (h_s, h_t) = turn_read!(down_s.join(down_f)?)?;
+                    let at = 3 * atoms.start * n2;
+                    s_whole[at..at + stack].copy_from_slice(&h_s[..stack]);
+                    f_whole[at..at + stack].copy_from_slice(&h_t[..stack]);
+                    (h_s, h_t)
+                } else {
+                    (h_s, h_t)
+                };
                 stage = [Some(h_s), Some(h_t), Some(h_v)];
                 stage_mo = Some(mo_f);
                 progress(format_args!(
@@ -1032,10 +1168,105 @@ impl Step<MainBus> for HessianResponseStep {
                     vo,
                 );
             }
+            // Keeping the stacks: G(D^x) at the total first-order density,
+            // one pass over the left factors 2 C_v U − C_o S^x_oo, carried
+            // to Cᵀ G C through the spent AO stacks and brought down.
+            let h_a = if keep {
+                let _whole = scope!("G of the response density");
+                let gpu = held.gpu(GPU0);
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    oi,
+                    oi,
+                    -1.0,
+                    &c_o,
+                    ni,
+                    0,
+                    &s_mo,
+                    ni,
+                    no as i64,
+                    0.0,
+                    &mut cphf.left,
+                    ni,
+                    no as i64,
+                    li,
+                )?;
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    oi,
+                    vi,
+                    2.0,
+                    &c_v,
+                    ni,
+                    0,
+                    &u_dev,
+                    vi,
+                    vo as i64,
+                    1.0,
+                    &mut cphf.left,
+                    ni,
+                    no as i64,
+                    li,
+                )?;
+                cphf.two_electron(held, (manager, shared), orbitals, len)?;
+                let gpu = held.gpu(GPU0);
+                for (c, sum) in cphf.sums.iter().take(len).enumerate() {
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        ni,
+                        ni,
+                        1.0,
+                        sum,
+                        ni,
+                        &c_all,
+                        ni,
+                        0.0,
+                        &mut part_mut(&mut hx, c * n2, n2),
+                        ni,
+                    )?;
+                }
+                let stack = len * n2;
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ni,
+                    ni * li,
+                    ni,
+                    1.0,
+                    &c_all,
+                    ni,
+                    &part(&hx, 0, stack),
+                    ni,
+                    0.0,
+                    &mut part_mut(&mut sx, 0, stack),
+                    ni,
+                )?;
+                side.fork_from(gpu.stream())?;
+                let down = side.stream().download(h_a, &part(&sx, 0, stack))?;
+                let h_a = turn_read!(down)?;
+                g_whole[x0 * n2..x0 * n2 + stack].copy_from_slice(&h_a[..stack]);
+                h_a
+            } else {
+                h_a
+            };
             stage = [Some(h_a), Some(h_b), Some(h_c)];
             stage_mo = Some(mo_b);
         }
         out.passes = manager.passes() - passes;
+        if !out.frozen_active.is_empty() {
+            frozen_active(
+                &mut out.frozen_active,
+                [&*s_whole, &*f_whole, &*g_whole],
+                eps,
+                (n, o, frozen(shared)),
+            );
+        }
         drop(phase);
 
         // 4. P = Bᵀ U + S_ooᵀ F_oo and Q = S_ooᵀ W, a column batch then
@@ -1432,6 +1663,28 @@ fn dipole_response(
             *d = (0..vo)
                 .map(|e| mu[e] * u[e] + z[e] * (stationary[e] - b[e]))
                 .sum();
+        }
+    }
+}
+
+/// U's frozen-active block into `into`, `n_frozen n_act` a coordinate,
+/// `U^x_cj = (F_cj + G_cj − ε_j S_cj) / (ε_j − ε_c)` at `c + n_frozen (j −
+/// n_frozen)`, from the whole stacks `[S, F, G]`, `n_ao²` a coordinate, and
+/// the orbital energies `eps`, at `(n_ao, n_occ, n_frozen)`: a few products
+/// an element, on the step's thread.
+fn frozen_active(
+    into: &mut [f64],
+    [s, f, g]: [&[f64]; 3],
+    eps: &[f64],
+    (n, o, nf): (usize, usize, usize),
+) {
+    let n2 = n * n;
+    for (x, block) in into.chunks_exact_mut(nf * (o - nf)).enumerate() {
+        for j in nf..o {
+            for c in 0..nf {
+                let at = x * n2 + c + n * j;
+                block[c + nf * (j - nf)] = (f[at] + g[at] - eps[j] * s[at]) / (eps[j] - eps[c]);
+            }
         }
     }
 }

@@ -292,6 +292,7 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | One aux atom's X | `3 n_ao² n_blk`, `n_blk` the largest atom's aux count | The ERI buffer |
 | A batch's AO stacks: J^(x), K^(x); S^x, h^x | `4 × 3 s n_ao²` | J^(x) and K^(x) in the ERI buffer, the derivative J/K's; S^x and h^x in device scratch on gpu0, with three stacks of pinned staging |
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
+| With `[mp2]` beside `[hessian]`, the DF-MP2 Hessian's chain: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
 | B and U | `2 × n_vir n_occ 3 n_atom` | Host heap, whole; U an `Output` |
 | The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
 | A response pass's left factors and sums, `k = 3 s` | `k (n_ao n_occ + n_ao²)` | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
@@ -301,6 +302,17 @@ AOs, 60 occupied orbitals and 30 atoms one MO stack is 22 MB, at gly20
 in cc-pVDZ about 1.4 GB. So they follow the rule for such tensors
 ([`memory.md`](memory.md), "Batched only"): whole on the host heap, a
 batch on the device, and no size refused for them.
+
+The DF-MP2 Hessian reads the first-order matrices whole
+([`mp2_hessian.md`](mp2_hessian.md), "The first-order response"), so a
+plan that reads `[mp2]` beside `[hessian]` has `hessian_response` keep
+them too: S^x and F^(x) carried a second time, against C, from the
+derivative J/K's AO stacks; G(D^x) at the total first-order density
+`D^x = D_U^x − D_S^x`, one more `build_jk` a batch over the left factors
+`2 C_v U − C_o S^x_oo` after its CPHF; and the frozen-active block of U
+from them on the host. `calculation = "hessian"` reads no `[mp2]`, and
+holds and computes what it did. The stacks are no file of the step, so
+such a plan's load of it is refused.
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
 no new limit is added: the atom batch is the widest whose derivative J/K
