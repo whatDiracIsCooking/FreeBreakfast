@@ -36,6 +36,7 @@ use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
+use crate::steps::mp2_gradient::{Mp2DensityOutput, Mp2LagrangianOutput};
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
@@ -184,6 +185,12 @@ pub struct Config {
     pub hessian_response: Option<StepTable>,
     /// The `mp2_pairs` step's files ([`StepTable`]).
     pub mp2_pairs: Option<StepTable>,
+    /// The `mp2_density` step's files ([`StepTable`]).
+    pub mp2_density: Option<StepTable>,
+    /// The `mp2_lagrangian` step's files ([`StepTable`]). Until
+    /// `calculation = "mp2_gradient"` plans the step, the table set is
+    /// also what tells `eri` that the Lagrangian's passes read its buffer.
+    pub mp2_lagrangian: Option<StepTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -315,6 +322,10 @@ impl MoleculeTable {
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
 /// `[df_hessian]` and `[hessian_response]`, and the MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
+/// `[mp2_density]` and `[mp2_lagrangian]` are the DF-MP2 gradient's
+/// (`docs/mp2_gradient.md`, "Steps"), which no calculation plans yet:
+/// each is read beside `[mp2]` with no `calculation`, by a caller that
+/// adds the steps to its own `Dag`.
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -456,7 +467,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 18] = [
+const OPTIONAL_TABLES: [OptionalTable; 20] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -685,6 +696,28 @@ const OPTIONAL_TABLES: [OptionalTable; 18] = [
         absent: Absent::Allowed,
         check: |_, _| Ok(()),
     },
+    OptionalTable {
+        name: "mp2_density",
+        load: |c| c.mp2_density.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2_density.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2_density.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
+    OptionalTable {
+        name: "mp2_lagrangian",
+        load: |c| c.mp2_lagrangian.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2_lagrangian.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2_lagrangian.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -740,6 +773,8 @@ struct Spans {
     df_hessian: Option<toml::Spanned<toml::Value>>,
     hessian_response: Option<toml::Spanned<toml::Value>>,
     mp2_pairs: Option<toml::Spanned<toml::Value>>,
+    mp2_density: Option<toml::Spanned<toml::Value>>,
+    mp2_lagrangian: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -1850,8 +1885,8 @@ impl Mp2Table {
 /// The table of a step that has no options of its own, named as the step
 /// is (`[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
 /// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]`, `[mp2_pairs]`): its `load` and
-/// `write` alone
+/// `[df_hessian]`, `[hessian_response]`, `[mp2_pairs]`, `[mp2_density]`,
+/// `[mp2_lagrangian]`): its `load` and `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
 /// step by being present: a table whose step the config does not plan is
 /// refused at its line, `InvalidConfig`.
@@ -2260,6 +2295,8 @@ pub struct MainBus {
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
     pub(crate) mp2: Slot<Mp2Output>,
+    pub(crate) mp2_density: Slot<Mp2DensityOutput>,
+    pub(crate) mp2_lagrangian: Slot<Mp2LagrangianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -2425,6 +2462,8 @@ impl MainBus {
             hessian: Slot::new(),
             mp2_pairs: Slot::new(),
             mp2: Slot::new(),
+            mp2_density: Slot::new(),
+            mp2_lagrangian: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))

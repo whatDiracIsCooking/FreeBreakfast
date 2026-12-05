@@ -40,6 +40,7 @@ use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
 use crate::steps::mp2::orbitals;
+use crate::steps::mp2_gradient;
 use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
@@ -190,6 +191,19 @@ impl Step<MainBus> for EriStep {
             Some((_, o, v)) if shared.aux.is_some() => {
                 let transform = EriManager::transform_least(&d.eri, (o, v));
                 (least.0.max(transform.0), least.1.max(transform.1))
+            }
+            _ => least,
+        };
+        // With the DF-MP2 Lagrangian planned, its two passes at aux batches
+        // of one row too (`EriManager::lambda_least`), Λ°'s and Λᵛ's.
+        let least = match orbitals(&shared.config, d) {
+            Some((_, o, v)) if shared.aux.is_some() && mp2_gradient::planned(&shared.config) => {
+                mp2_gradient::passes(o, v)
+                    .iter()
+                    .fold(least, |least, &blocks| {
+                        let pass = EriManager::lambda_least(&d.eri, blocks);
+                        (least.0.max(pass.0), least.1.max(pass.1))
+                    })
             }
             _ => least,
         };
