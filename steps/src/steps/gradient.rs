@@ -44,7 +44,7 @@ use crate::steps::mo_store::MoStoreStep;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table, write_file,
 };
 use crate::write::write_json;
 
@@ -78,27 +78,6 @@ pub(crate) fn read_rows<S: Step<MainBus>>(shared: &Shared, file: &str, g: &mut [
         .as_ref()
         .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))?;
     fb_io::npy::read_npy_c_into(&input.join(file), &[shared.dims.n_atom, 3], g)
-}
-
-/// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
-/// its `Output` holds. The reader of `gradient.json` for both gradient
-/// steps, and of the gradients' other records.
-///
-/// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
-/// table and the file, for one that does not parse as the record.
-pub(crate) fn read_record<S: Step<MainBus>, R: DeserializeOwned>(
-    shared: &Shared,
-    file: &str,
-) -> Result<R> {
-    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(file);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
 }
 
 /// Setup's checks of step `S`'s load beyond the files' sizes: none beside

@@ -65,15 +65,13 @@ use serde_json::json;
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
 use crate::steps::cphf::Cphf;
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::{
-    FILE, RECORD, TERMS, read_record, read_rows, write_record, write_rows,
-};
+use crate::steps::gradient::{FILE, RECORD, TERMS, read_rows, write_record, write_rows};
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, staging, table,
-    write_file,
+    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record,
+    staging, table, write_file,
 };
 use crate::write::write_json;
 

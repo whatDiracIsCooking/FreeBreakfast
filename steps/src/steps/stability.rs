@@ -542,15 +542,9 @@ struct Record {
 /// is of another kind, or holds other than `roots` eigenvalues and
 /// residuals a kind.
 fn read_record(shared: &Shared, kind: StabilityKind, roots: usize) -> Result<Record> {
+    let record = super::read_record::<StabilityStep, Record>(shared, RECORD)?;
     let refused = |why: String| Error::config(format!("[stability] load = true: {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(RECORD);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    let record: Record =
-        serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))?;
+    let path = super::input::<StabilityStep>(shared)?.join(RECORD);
     let (singlet, triplet) = kinds(kind);
     if record.kind != kind
         || record.singlet.is_some() != singlet
