@@ -520,6 +520,16 @@ is the run above's to 1.8e-11 hartree/bohr², its largest element 0.968.
 | **`response phase`** | **992.86 s ×3**, 13.8 s a coordinate | **122.86 s ×12**, 1.71 s a coordinate |
 | Its plan, host heap; pinned scratch | 4.32 GiB; 1.92 GiB | 1.29 GiB; 641 MiB |
 
+Since #2746 the derivative J/K at P takes P's factors' columns in blocks,
+its least one column of each, so gly5's ERI buffer is the 2 GiB default
+(2.02 GiB planned, against 4.84 GiB before). `--budget-only` on the RTX
+3080 at the defaults, 2026-12-05: `memory budget: REFUSED`, `total 5.11
+GiB` against `cap used 4.86 GiB`, the rest the scratch packed at 2.93 GiB
+(`hessian_response` and `mp2_density` its lower bound, 2.79 GiB, and
+`mp2_hessian_amplitudes` 2.59 GiB, cut from `[mp2] mem_per_gpu`). With
+`[mp2] mem_per_gpu = 1700000000` alone, no ERI or cap key: `memory
+budget: accepted`, `total 4.87 GiB`, `cap used 4.87 GiB`.
+
 What the tables say:
 
 - **The amplitudes' response phase is the run**: 83.5 % of gly3, and 84 %
