@@ -2354,7 +2354,7 @@ mod tests {
 
         let least = |hessian: &str, mp2: bool, s: usize| {
             let text = format!(
-                "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                "calculation = \"hessian\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
                  name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{hessian}"
             );
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -2396,7 +2396,7 @@ mod tests {
 
         let setup = |calculation: &str, hessian: &str| {
             let text = format!(
-                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
                  name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{hessian}"
             );
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -2432,19 +2432,19 @@ mod tests {
         }
     }
 
-    /// Water's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
+    /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
     /// explicit_orbital_hessian` and `mo_store_product` as given (absent
     /// for `None`), at a host cap of `cap_mib`, through [`crate::run`] dry:
     /// its host heap and the two keys the plan it accepted holds, or the
     /// refusal.
-    fn mp2_water(
+    fn mp2_benzene(
         keys: [Option<bool>; 2],
         cap_mib: Option<u64>,
     ) -> Result<(u64, [Option<bool>; 2])> {
         use fb_core_gpu::budget::Backing;
         use fb_core_gpu::flow::Bus;
 
-        let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+        let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(text, &dir).unwrap();
@@ -2459,39 +2459,43 @@ mod tests {
         Ok((run.plan.bus().ledger().heap_total(), held))
     }
 
-    /// Under `"mp2_hessian"`, a host cap a MiB under the least that holds
-    /// the plan with the triangle, which holds the plan without it and
-    /// the store: `run` falls back once with both off, the fitted passes;
-    /// at that least the unset key is on (`docs/hessian.md`, "The CPHF's
-    /// product from the MO store").
+    /// The least host cap, in whole MiB, that holds benzene's MP2 Hessian
+    /// plan at `keys`: what the cap counts, heap and pinned.
+    fn least_cap(keys: [Option<bool>; 2]) -> u64 {
+        let (mut lo, mut hi) = (1u64, 1 << 16);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if mp2_benzene(keys, Some(mid)).is_ok() {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
+    /// Under `"mp2_hessian"`, at the least host cap that holds the plan
+    /// with the store and no triangle, under the least that holds it with
+    /// the triangle: `run` falls back once with both off, the fitted
+    /// passes; at the triangle's least the unset key is on
+    /// (`docs/hessian.md`, "The CPHF's product from the MO store").
+    /// Benzene, not water: water's triangle, `(n_occ n_vir)²` halves,
+    /// is tens of KiB, and both plans land in one whole MiB.
     #[test]
     fn the_mp2_hessian_s_default_falls_back_with_the_store() {
         let both = [Some(true), Some(true)];
-        let least = {
-            let (mut lo, mut hi) = (1u64, 1 << 16);
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                if mp2_water(both, Some(mid)).is_ok() {
-                    hi = mid;
-                } else {
-                    lo = mid + 1;
-                }
-            }
-            lo
-        };
-        let (with, _) = mp2_water(both, None).unwrap();
-        let (without, _) = mp2_water([Some(false), Some(false)], None).unwrap();
+        let neither = [Some(false), Some(false)];
+        let (least, fallback) = (least_cap(both), least_cap(neither));
         assert!(
-            without < (least - 1) << 20,
-            "the fitted passes' plan fits a MiB under"
+            fallback < least,
+            "the fitted passes' plan fits a whole MiB under the triangle's: {fallback} MiB \
+             against {least} MiB"
         );
-        let fell = mp2_water([None, None], Some(least - 1)).expect("the default falls back");
-        assert_eq!(
-            fell,
-            (without, [Some(false), Some(false)]),
-            "the fitted passes' plan"
-        );
-        let (heap, held) = mp2_water([None, None], Some(least)).unwrap();
+        let (with, _) = mp2_benzene(both, None).unwrap();
+        let (without, _) = mp2_benzene(neither, None).unwrap();
+        let fell = mp2_benzene([None, None], Some(fallback)).expect("the default falls back");
+        assert_eq!(fell, (without, neither), "the fitted passes' plan");
+        let (heap, held) = mp2_benzene([None, None], Some(least)).unwrap();
         assert_eq!(
             (heap, held),
             (with, [Some(true), None]),
