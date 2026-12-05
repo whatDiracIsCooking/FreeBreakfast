@@ -439,7 +439,8 @@ pub struct EriManager {
     /// The shell pairs the screen dropped in the last build, and their
     /// bound (`BraRecords::dropped_bound`).
     dropped: (usize, f64),
-    /// The aux batch width the last gradient pass ran at, 0 before one.
+    /// The aux batch width the last gradient pass's second pass ran at, 0
+    /// before one.
     pub(super) gradient_width: AtomicUsize,
 }
 
@@ -1060,8 +1061,9 @@ impl EriManager {
         fits(w).then_some(w)
     }
 
-    /// The aux batch width the last [`Self::gradient`] pass ran at, in
-    /// rows of B: a measurement, 0 before the first.
+    /// The aux batch width the last [`Self::gradient`] pass ran its second
+    /// pass at, in rows of B, which a first pass that streams no row runs
+    /// at too: a measurement, 0 before the first.
     #[must_use]
     pub fn gradient_width(&self) -> usize {
         self.gradient_width.load(Ordering::Relaxed)

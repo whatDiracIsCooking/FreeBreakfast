@@ -186,15 +186,16 @@ fn most_sub_cells(aux: &BasisSet, bra: &[Vec<(usize, usize)>], shells: &Range<us
 }
 
 /// The ERI buffer and its staging during a gradient pass, at aux batches
-/// of at most `rows` rows: the gather weights (the J/K pass's first region,
-/// written by the build), the gather tables, one batch's packed rows, its
-/// squares (then Γ, then a column chunk of the fit), X (then Y), its
-/// occupied pairs of every factor (then their fitted rows), one launch's
-/// cells, and on several GPUs a GPU's copies of D and of each factor;
-/// pinned, the tables, the packed rows (then a column chunk), the occupied
-/// pairs, one launch's cells, and on several GPUs gpu0's host end of the
-/// copies. A launch of more sub-cells than the cells hold is made as
-/// several, one after the other (`launch_batch`).
+/// of at most `rows` rows of which at most `staged` stream from B's host
+/// copy: the gather weights (the J/K pass's first region, written by the
+/// build), the gather tables, the `staged` packed rows of one batch, a
+/// batch's squares (then Γ, then a column chunk of the fit), X (then Y),
+/// its occupied pairs of every factor (then their fitted rows), one
+/// launch's cells, and on several GPUs a GPU's copies of D and of each
+/// factor; pinned, the tables, the `staged` packed rows (then a column
+/// chunk), the occupied pairs, one launch's cells, and on several GPUs
+/// gpu0's host end of the copies. A launch of more sub-cells than the
+/// cells hold is made as several, one after the other (`launch_batch`).
 pub(super) struct GradientLayout {
     r: Regions,
     p: Regions,
@@ -215,13 +216,16 @@ pub(super) struct GradientLayout {
     h_copy: Option<usize>,
 }
 
-/// The layout at `rows`, with `pairs` occupied pairs a row over every
-/// factor, the widest factor `k`, a launch's `cells` cells; with `copies`
-/// the lengths of D and of each factor on a GPU past gpu0, empty on one
-/// GPU.
+/// The layout at `staged` rows of B's packed staging and batches of
+/// `rows` rows, `staged` at most `rows`, with `pairs` occupied pairs a row
+/// over every factor, the widest factor `k`, a launch's `cells` cells;
+/// with `copies` the lengths of D and of each factor on a GPU past gpu0,
+/// empty on one GPU. A row of a batch takes `n_ao² + n_ao k + pairs`
+/// doubles of the buffer and `pairs` of its staging, and a staged row
+/// `n_col` more of each.
 fn gradient_layout(
     d: &EriDims,
-    rows: usize,
+    (staged, rows): (usize, usize),
     (pairs, k): (usize, usize),
     cells: usize,
     copies: &[usize],
@@ -231,14 +235,14 @@ fn gradient_layout(
     GradientLayout {
         weights: r.add::<f64>(n_col),
         tables: r.add::<i32>(2 * n_col),
-        staging: r.add::<f64>(rows * n_col),
+        staging: r.add::<f64>(staged * n_col),
         squares: r.add::<f64>((rows * n2).max(q)),
         xy: r.add::<f64>(rows * d.n_ao * k),
         ab: r.add::<f64>(rows * pairs),
         cells: r.add::<i32>(GRADIENT_CELL_FIELDS * cells),
         copies: copies.iter().map(|&len| (r.add::<f64>(len), len)).collect(),
         h_tables: p.add::<i32>(2 * n_col),
-        h_packed: p.add::<f64>((rows * n_col).max(q)),
+        h_packed: p.add::<f64>((staged * n_col).max(q)),
         h_ab: p.add::<f64>(rows * pairs),
         h_cells: p.add::<i32>(GRADIENT_CELL_FIELDS * cells),
         h_copy: copies.iter().copied().max().map(|len| p.add::<f64>(len)),
@@ -265,8 +269,8 @@ pub(super) struct Plan<'p> {
     pub(super) d: &'p EriDims,
     pub(super) bases: (&'p BasisSet, &'p BasisSet),
     pub(super) gl: GradientLayout,
-    /// The aux batch width, in rows of B, and the aux batches, whole aux
-    /// shells, and each batch's launches.
+    /// The aux batch width of the second pass, in rows of B, and the aux
+    /// batches, whole aux shells, and each batch's launches.
     pub(super) width: usize,
     pub(super) batches: Vec<Range<usize>>,
     launches: Vec<Vec<(usize, i32, usize)>>,
@@ -281,7 +285,11 @@ pub(super) struct Plan<'p> {
     at_pair: Vec<usize>,
     all_pairs: usize,
     kmax: usize,
+    /// The most rows of a batch that streams rows of B, the rows its
+    /// packed staging holds, which cut the fit's column chunks too; and
+    /// the most of a batch that streams none, never fewer.
     rows_max: usize,
+    rows_wide: usize,
     /// Whether Coulomb's and exchange's terms go apart, into the two halves
     /// of the accumulator.
     pub(super) split: bool,
@@ -423,27 +431,36 @@ pub(super) fn copies_of(
         .collect()
 }
 
-/// Whether a gradient pass's batches at a width of `w` rows fit an ERI
-/// buffer of `buf` bytes and a pinned staging of `pinned`, with `kept` the
-/// kept pairs of each class, exchange factors of `ks` columns and `copies`
-/// the lengths a GPU past gpu0 holds copies of.
+/// The most rows of an aux batch at a width of `w` rows: `w`, or the
+/// widest aux shell's where that is more.
+fn batch_rows(aux: &BasisSet, w: usize) -> usize {
+    (aux_batches(aux, w).iter())
+        .map(|b| aux_funcs(aux, b).len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether a gradient pass's batches at a width of `w` rows, the staging
+/// for B's rows at a width of `staged`, fit an ERI buffer of `buf` bytes
+/// and a pinned staging of `pinned`, with `kept` the kept pairs of each
+/// class, exchange factors of `ks` columns and `copies` the lengths a GPU
+/// past gpu0 holds copies of.
 fn batch_fits(
     d: &EriDims,
     aux: &BasisSet,
     kept: &[usize],
     (ks, copies): (&[usize], &[usize]),
     (buf, pinned): (usize, usize),
-    w: usize,
+    (staged, w): (usize, usize),
 ) -> bool {
     let pairs: usize = ks.iter().map(|k| k * k).sum();
     let kmax = ks.iter().copied().max().unwrap_or(0);
-    let mut rows = 0;
-    let mut cells = 0;
-    for b in &aux_batches(aux, w) {
-        rows = rows.max(aux_funcs(aux, b).len());
-        let ls = launches(aux, kept, b);
-        cells = ls.iter().map(|l| l.2).fold(cells, usize::max);
-    }
+    let cells = (aux_batches(aux, w).iter())
+        .flat_map(|b| launches(aux, kept, b))
+        .map(|l| l.2)
+        .max()
+        .unwrap_or(0);
+    let rows = (batch_rows(aux, staged), batch_rows(aux, w));
     let l = gradient_layout(d, rows, (pairs, kmax), cells, copies);
     l.r.bytes() <= buf && l.p.bytes() <= pinned
 }
@@ -553,29 +570,46 @@ impl EriManager {
                 pair.r.bytes().max(jk.r.bytes()),
                 pair.p.bytes().max(jk.p.bytes()),
             ),
-            1,
+            (1, 1),
         )
     }
 
-    /// The aux batch width of a gradient pass, in rows of B: the widest
-    /// whose batch fits the ERI buffer and its pinned staging
-    /// ([`batch_fits`]), never past [`Self::jk_width`]; `None` when no
-    /// batch of one aux shell fits.
+    /// The aux batch widths of a three-center pass on `n_gpus` GPUs, in
+    /// rows of B, `(staged, width)`; `None` when no batch of one aux shell
+    /// fits.
+    ///
+    /// - `staged`, the width of a batch that streams rows of B: the widest
+    ///   whose batch, every row of it staged, fits the ERI buffer and its
+    ///   pinned staging ([`batch_fits`]), never past [`Self::jk_width`].
+    ///   The cap is the staging's: a J/K pass's width is the widest whose
+    ///   packed rows one pinned buffer of `PASS_STAGING_BYTES` holds, and a
+    ///   batch's streamed rows go up through as many bytes.
+    /// - `width`, the width of a batch that streams none (pass two's,
+    ///   which reads no B, and pass one's on a GPU whose whole share is
+    ///   resident): with `past_jk`, the widest at or past `staged` that
+    ///   fits beside the staging of `staged` rows, never past a GPU's
+    ///   share of the rows; without, `staged`.
     fn gradient_batch_width(
         &self,
         d: &EriDims,
         aux: &BasisSet,
         kept: &[usize],
-        (ks, copies): (&[usize], &[usize]),
+        (ks, copies, n_gpus): (&[usize], &[usize], usize),
         (buf, pinned): (usize, usize),
-    ) -> Option<usize> {
+        past_jk: bool,
+    ) -> Option<(usize, usize)> {
         let fits = |w| batch_fits(d, aux, kept, (ks, copies), (buf, pinned), w);
-        let most = self
-            .jk_width
-            .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
-            .max(1);
-        let w = widest(1, most, &fits);
-        fits(w).then_some(w)
+        let index = i32::MAX as usize / (d.n_ao * d.n_ao).max(1);
+        let staged = widest(1, self.jk_width.min(index).max(1), &|w| fits((w, w)));
+        if !fits((staged, staged)) {
+            return None;
+        }
+        if !past_jk {
+            return Some((staged, staged));
+        }
+        let longest = share(d.n_aux, 0, n_gpus.max(1)).len();
+        let most = longest.min(index).max(staged);
+        Some((staged, widest(staged, most, &|w| fits((staged, w)))))
     }
 
     /// The cut of a three-center pass on `n_gpus` GPUs, from gpu0's
@@ -590,9 +624,24 @@ impl EriManager {
         d: &'p EriDims,
         bases: (&'p BasisSet, &'p BasisSet),
         bra: &BraRecords<'_>,
-        (ks, n_gpus): (&[usize], usize),
+        gpus: (&[usize], usize),
         room: (usize, usize),
         split: bool,
+    ) -> Option<Plan<'p>> {
+        self.cut(d, bases, bra, gpus, room, (split, false))
+    }
+
+    /// [`Self::plan`], and with `past_jk` the batches that stream no row
+    /// of B at a width of their own, past [`Self::jk_width`]
+    /// ([`Self::gradient_batch_width`]).
+    fn cut<'p>(
+        &self,
+        d: &'p EriDims,
+        bases: (&'p BasisSet, &'p BasisSet),
+        bra: &BraRecords<'_>,
+        (ks, n_gpus): (&[usize], usize),
+        room: (usize, usize),
+        (split, past_jk): (bool, bool),
     ) -> Option<Plan<'p>> {
         let (basis, aux) = bases;
         // Each class's kept pairs, from gpu0's records: record range,
@@ -619,12 +668,13 @@ impl EriManager {
         // On several GPUs, D's and each factor's copy on the others.
         let copies = copy_lens(d.n_ao, ks, n_gpus);
         let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
-        let width = self.gradient_batch_width(d, aux, &n_kept, (ks, &copies), room)?;
+        let (staged, width) =
+            self.gradient_batch_width(d, aux, &n_kept, (ks, &copies, n_gpus), room, past_jk)?;
         let batches = aux_batches(aux, width);
-        let rows_max = (batches.iter())
-            .map(|s| aux_funcs(aux, s).len())
-            .max()
-            .unwrap_or(1);
+        let (rows_max, rows_wide) = (
+            batch_rows(aux, staged).max(1),
+            batch_rows(aux, width).max(1),
+        );
         let all_launches: Vec<_> = batches.iter().map(|s| launches(aux, &n_kept, s)).collect();
         let cells_max = (all_launches.iter().flatten())
             .map(|l| l.2)
@@ -643,7 +693,8 @@ impl EriManager {
             .map(|s| most_sub_cells(aux, &bra_recs, s))
             .max()
             .unwrap_or(0);
-        let layout = |cells| gradient_layout(d, rows_max, (all_pairs, kmax), cells, &copies);
+        let layout =
+            |cells| gradient_layout(d, (rows_max, rows_wide), (all_pairs, kmax), cells, &copies);
         let slot = widest(cells_max, most, &|cells| {
             let l = layout(cells);
             l.r.bytes() <= room.0 && l.p.bytes() <= room.1
@@ -670,6 +721,7 @@ impl EriManager {
             all_pairs,
             kmax,
             rows_max,
+            rows_wide,
             split,
             gl,
         })
@@ -702,11 +754,17 @@ impl EriManager {
     ///
     /// # The passes
     ///
-    /// Pass two runs in aux batches of whole aux shells, at most the width
-    /// the ERI buffer and its staging hold, never past [`Self::jk_width`]:
-    /// so at the least `[eri] mem_per_gpu` each batch is one aux shell.
-    /// Pass one runs in batches of as many rows. One room on each GPU: a
-    /// batch's copies wait for the compute before it.
+    /// A batch that streams rows of B is at most as wide as the ERI buffer
+    /// and its staging hold with every row of it staged, never past
+    /// [`Self::jk_width`], the width one pinned buffer of a J/K pass's
+    /// ring stages. Pass two reads no B: it runs in aux batches of whole
+    /// aux shells at a width of its own ([`Self::gradient_width`]), the
+    /// widest the buffer holds beside that staging, past
+    /// [`Self::jk_width`] and never past a GPU's share of the rows. Pass
+    /// one runs in batches of as many rows on a GPU whose whole share is
+    /// resident, which stages none, and at the staged width on a GPU that
+    /// streams (`docs/gradient.md`, "The batch's width"). One room on each
+    /// GPU: a batch's copies wait for the compute before it.
     ///
     /// 0. **The records**, formed again on every GPU's stream in its
     ///    scratch, the screen with them; gpu0's cut the batches. On several
@@ -849,13 +907,13 @@ impl EriManager {
         })?;
         let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
         let st0 = &state[GPU0];
-        let Some(p) = self.plan(
+        let Some(p) = self.cut(
             d,
             bases,
             &ons[GPU0].bra,
             (&ks, n_gpus),
             (st0.buf.len(), st0.pinned.len()),
-            into.exchange.is_some(),
+            (into.exchange.is_some(), true),
         ) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
@@ -1102,7 +1160,8 @@ impl EriManager {
 
 /// Pass one on one GPU, over its `share` of B's rows, the first `on_card`
 /// of them resident on it and the rest read from `b`, the host copy:
-/// batches of `p.rows_max` rows, each gathered into squares, its resident
+/// batches of `p.rows_max` rows, or of `p.rows_wide` where the whole share
+/// is resident, each gathered into squares, its resident
 /// rows where they lie and the rest up first, then u into `on.fitted` at
 /// its rows and each factor's A, down into `pairs` at its rows;
 /// `on.fitted` down into `on.h_d` at the end.
@@ -1116,17 +1175,21 @@ fn pass_one(
     (coulomb, exchange): (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
     pairs: &Mutex<&mut [f64]>,
 ) -> Status {
-    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_max, p.all_pairs);
+    let (d, gl, all_pairs) = (p.d, &p.gl, p.all_pairs);
     let (n, q, n_col) = (d.n_ao, d.n_aux, d.n_col);
     let n2 = n * n;
+    // A share that streams no row needs no staging: its batches are the
+    // second pass's, as wide.
+    let (staged, wide) = (p.rows_max, p.rows_wide);
+    let rows_max = if on_card >= share.len() { wide } else { staged };
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
     let weights = buf.tenant(&gl.r.span::<f64>(gl.weights, n_col));
-    let mut staging = buf.tenant(&gl.r.span::<f64>(gl.staging, rows_max * n_col));
-    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (rows_max * n2).max(q)));
-    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, rows_max * n * p.kmax));
-    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
+    let mut staging = buf.tenant(&gl.r.span::<f64>(gl.staging, staged * n_col));
+    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (wide * n2).max(q)));
+    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, wide * n * p.kmax));
+    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, wide * all_pairs));
     let t_dev = buf.tenant(&gl.r.span::<i32>(gl.tables, 2 * n_col));
 
     // The gather tables, checked and uploaded once on the ring stream,
@@ -1140,9 +1203,8 @@ fn pass_one(
     });
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
     drop(ring_wait!(tables_up)?);
-    let mut h_packed =
-        Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (rows_max * n_col).max(q))));
-    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
+    let mut h_packed = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (staged * n_col).max(q))));
+    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, wide * all_pairs)));
 
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then u and
@@ -1615,7 +1677,7 @@ pub(super) fn three_center(
     ),
     (kernel, acc): (Kernel, &mut DeviceScratch<'_, f64>),
 ) -> Status {
-    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_max, p.all_pairs);
+    let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_wide, p.all_pairs);
     let (n, q) = (d.n_ao, d.n_aux);
     let n2 = n * n;
     let len = kernel.len(p.bases.0.natoms() as usize);
