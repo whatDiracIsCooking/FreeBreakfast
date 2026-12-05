@@ -24,7 +24,9 @@
 //!   part is symmetric alone (4e-2 of max |H|).
 //! - **One atom a batch at the narrowest buffer, and two logical GPUs,
 //!   against the plain run, within 1e-10 of the largest element**: the
-//!   same arithmetic but for the order of the sums.
+//!   same arithmetic but for the order of the sums. The narrowest buffer
+//!   holds no run at P's factors whole, so the derivative J/K at P takes
+//!   their columns in blocks there, its K terms summed block by block.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -153,12 +155,13 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_response_part() {
     for (what, config) in [("one atom a batch", narrow), ("two GPUs", two)] {
         let plan = common::planned_and_run(config);
         if what == "one atom a batch" {
-            // The buffer is the derivative J/K's at P's factors and one
-            // atom, so its runs are of one atom.
+            // The buffer holds no run of one atom at P's factors whole,
+            // so the derivative J/K at P takes their columns in blocks.
             let shared = plan.bus().shared();
             let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
-            let run = EriManager::jk_derivative_least(&d.eri, aux, 2 * d.n_ao, 1).0 as u64;
-            assert_eq!(shared.config.eri.as_ref().unwrap().mem_per_gpu, Some(run));
+            let whole = EriManager::jk_derivative_least(&d.eri, aux, 2 * d.n_ao, 1).0 as u64;
+            let limit = shared.config.eri.as_ref().unwrap().mem_per_gpu.unwrap();
+            assert!(limit < whole, "{limit} holds P's factors whole, {whole}");
         }
         let got = plan.output(Mp2HessianResponseStep).total().to_vec();
         let (off, largest) = (

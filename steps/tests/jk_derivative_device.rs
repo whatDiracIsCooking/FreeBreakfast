@@ -51,6 +51,12 @@
 //!   each with the step's one `ResidentScratch`, against the call of every
 //!   atom within 1e-11 of the largest element, the run's bar; and two
 //!   logical GPUs against one within 1e-10, streamed and at the narrowest.
+//! - **Column blocks.** At a limit that holds a run of one atom at a block
+//!   of the factors' columns narrower than all of them (`column_blocks`),
+//!   the call takes them in blocks: against the columns whole, one atom a
+//!   run in both, within 1e-10 of each stack's largest element, at the
+//!   occupied orbitals as one factor and at the general density's two;
+//!   and two logical GPUs against one at the two factors' blocks.
 //!
 //! The gradient pass's records are carved once a plan, so each plan's
 //! probe makes one kind of manager's call: the derivative J/K, a call or a
@@ -194,9 +200,11 @@ struct Shared {
     r: Option<Vec<f64>>,
     job: Job,
     /// `[eri] mem_per_gpu`, unset the default, and the atoms of the run
-    /// the manager is made with room for (`jk_derivative_least`).
+    /// and the columns a factor of the block the manager is made with room
+    /// for (`jk_derivative_least`), `None` for every column.
     mem_per_gpu: Option<u64>,
     least_atoms: usize,
+    least_block: Option<usize>,
 }
 
 /// What a plan's probe calls: a lease's records are carved once a run, so
@@ -315,9 +323,10 @@ impl Step<Run> for EriS {
     }
 }
 
-/// The factors' columns in all: k, or 2 k with R.
+/// The least block's columns of the factors in all: every column, k or
+/// 2 k with R, unless the plan names a block.
 fn cols(s: &Shared) -> usize {
-    s.n_occ * if s.r.is_some() { 2 } else { 1 }
+    s.least_block.unwrap_or(s.n_occ) * if s.r.is_some() { 2 } else { 1 }
 }
 
 /// The probe's buffers and what it leaves on the host.
@@ -504,7 +513,7 @@ struct Found {
 /// with room for a run of every atom.
 fn run(case: &Case, job: Job) -> Found {
     let n_atom = case.molecule.atoms().len();
-    run_on(&[0], case, Given::Occupied, job, (None, n_atom))
+    run_on(&[0], case, Given::Occupied, job, (None, n_atom, None))
 }
 
 /// The density a plan's derivative J/K is given.
@@ -520,13 +529,13 @@ enum Given {
 
 /// The plan of `job` on a GPU on each device of `devices` at `case`'s
 /// density `given`, at `[eri] mem_per_gpu` with room for a run of
-/// `least_atoms` atoms.
+/// `least_atoms` atoms at blocks of `least_block` columns a factor.
 fn run_on(
     devices: &[i32],
     case: &Case,
     given: Given,
     job: Job,
-    (mem_per_gpu, least_atoms): (Option<u64>, usize),
+    (mem_per_gpu, least_atoms, least_block): (Option<u64>, usize, Option<usize>),
 ) -> Found {
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
@@ -572,6 +581,7 @@ fn run_on(
             job,
             mem_per_gpu,
             least_atoms,
+            least_block,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -702,36 +712,44 @@ fn across_gpus_against_one(devices: &[i32]) {
     let k = case.factors.as_ref().expect("the water's factors").k;
     let two_atom = EriManager::jk_derivative_least(&dims, &aux, 2 * k, 1).0 as u64;
     let least_two = EriManager::least_mem_per_gpu(&dims, 1, 2).max(two_atom);
+    // And a limit that holds a run of one atom at a block of columns alone.
+    let blocks = column_blocks(&dims, &aux, k, true);
     for (what, given, job, plan) in [
         (
             "streamed",
             Given::Occupied,
             Job::Derivative(n_atom),
-            (None, n_atom),
+            (None, n_atom, None),
         ),
         (
             "every row resident",
             Given::Occupied,
             Job::Resident(n_atom),
-            (None, n_atom),
+            (None, n_atom, None),
         ),
         (
             "narrowest",
             Given::Occupied,
             Job::Derivative(n_atom),
-            (Some(least), 1),
+            (Some(least), 1, None),
         ),
         (
             "two factors, streamed",
             Given::Factors,
             Job::Derivative(n_atom),
-            (None, n_atom),
+            (None, n_atom, None),
         ),
         (
             "two factors, narrowest",
             Given::Factors,
             Job::Derivative(n_atom),
-            (Some(least_two), 1),
+            (Some(least_two), 1, None),
+        ),
+        (
+            "two factors, column blocks",
+            Given::Factors,
+            Job::Derivative(n_atom),
+            (Some(blocks.0), 1, Some(blocks.1)),
         ),
     ] {
         let one = run_on(&[0], &case, given, job, plan);
@@ -787,7 +805,15 @@ fn factors_bar(f: &Factors) -> f64 {
 fn derivative_jk_at_two_factors_matches_one_factor_the_reference_and_itself() {
     let case = case("h2o");
     let n_atom = case.molecule.atoms().len();
-    let all = |given| run_on(&[0], &case, given, Job::Derivative(n_atom), (None, n_atom));
+    let all = |given| {
+        run_on(
+            &[0],
+            &case,
+            given,
+            Job::Derivative(n_atom),
+            (None, n_atom, None),
+        )
+    };
     let one = all(Given::Occupied);
     let twice = all(Given::OccupiedTwice);
     for (got, want, what) in [(&twice.jx, &one.jx, "J"), (&twice.kx, &one.kx, "K")] {
@@ -817,7 +843,13 @@ fn derivative_jk_at_two_factors_matches_one_factor_the_reference_and_itself() {
     assert!(largest > 1e-1, "J^(x) − ½ K^(x) is not empty");
     assert!(off <= bar * largest, "{off:e} of {largest:e}");
 
-    let batches = run_on(&[0], &case, Given::Factors, Job::Batches, (None, n_atom));
+    let batches = run_on(
+        &[0],
+        &case,
+        Given::Factors,
+        Job::Batches,
+        (None, n_atom, None),
+    );
     let singles: Vec<_> = (0..n_atom).map(|a| a..a + 1).collect();
     assert_eq!(batches.runs, singles, "a call an atom");
     for (got, want, what) in [
@@ -833,5 +865,84 @@ fn derivative_jk_at_two_factors_matches_one_factor_the_reference_and_itself() {
             off <= RUN_BAR * largest,
             "{what}^(x): {off:e} of {largest:e}"
         );
+    }
+}
+
+/// The bar of the factors' columns in blocks against them whole, relative
+/// to each stack's largest element.
+const BLOCKS_BAR: f64 = 1e-10;
+
+/// The least `[eri] mem_per_gpu` that holds a run of one atom at a block
+/// of columns narrower than the factors' `k` (`two`: two factors), and
+/// that block's columns a factor: the narrowest block whose run's least is
+/// at least the J/K pass's least limit, so the ERI buffer is that run's
+/// least and holds no wider block. At least two blocks, the last ragged
+/// where `k` allows it.
+fn column_blocks(dims: &EriDims, aux: &BasisSet, k: usize, two: bool) -> (u64, usize) {
+    let in_all = |b: usize| if two { 2 * b } else { b };
+    let floor = EriManager::least_mem_per_gpu(dims, 1, 2);
+    let least = |b: usize| EriManager::jk_derivative_least(dims, aux, in_all(b), 1).0 as u64;
+    let b = (1..k)
+        .filter(|&b| !k.is_multiple_of(b) || k < 3)
+        .find(|&b| least(b) >= floor)
+        .expect("a block narrower than k whose run's least is past the floor");
+    (least(b), b)
+}
+
+/// The derivative J/K with the factors' columns taken in blocks against
+/// them whole, one atom a run in both, within [`BLOCKS_BAR`] of each
+/// stack's largest element: at the occupied orbitals as one factor and at
+/// the water's general density's two factors. The ERI buffer is the least
+/// that holds a run of one atom at the block ([`column_blocks`]), so the
+/// call cannot take the columns whole. K's sums over the columns are cut
+/// into blocks and added block by block, each block's pairs fitted by its
+/// own trsm, J's and G's terms in the first: the same terms in another
+/// order, `√N ε` of the largest element apart.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn derivative_jk_in_column_blocks_matches_the_columns_whole() {
+    let case = case("h2o");
+    let n_atom = case.molecule.atoms().len();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&case.molecule)
+        .unwrap();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&case.molecule)
+        .unwrap();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let k_two = case.factors.as_ref().expect("the water's factors").k;
+    for (what, given, k, two) in [
+        ("one factor", Given::Occupied, case.n_occ, false),
+        ("two factors", Given::Factors, k_two, true),
+    ] {
+        let (limit, b) = column_blocks(&dims, &aux, k, two);
+        let whole = run_on(&[0], &case, given, Job::Derivative(1), (None, n_atom, None));
+        let blocked = run_on(
+            &[0],
+            &case,
+            given,
+            Job::Derivative(n_atom),
+            (Some(limit), 1, Some(b)),
+        );
+        let singles: Vec<_> = (0..n_atom).map(|a| a..a + 1).collect();
+        assert_eq!(blocked.runs, singles, "{what}: one atom a run");
+        for (got, want, stack) in [(&blocked.jx, &whole.jx, "J"), (&blocked.kx, &whole.kx, "K")] {
+            let (off, largest) = worst(got, want);
+            println!(
+                "{what}, {stack}^(x) at {} blocks of {b} of {k} columns: {off:.2e} of \
+                 {largest:.3e}, {:.2e}",
+                k.div_ceil(b),
+                off / largest
+            );
+            assert!(largest > 1e-1, "{what}: {stack}^(x) is not empty");
+            assert!(
+                off <= BLOCKS_BAR * largest,
+                "{what}: {stack}^(x) {off:e} of {largest:e}"
+            );
+        }
     }
 }

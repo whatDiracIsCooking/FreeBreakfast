@@ -633,7 +633,7 @@ pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
     let (a, v) = (o - frozen, n - o);
     [
         EriManager::jk_derivative_least(&d.eri, aux, o, 1),
-        EriManager::jk_derivative_least(&d.eri, aux, 2 * n, 1),
+        EriManager::jk_derivative_least(&d.eri, aux, 2, 1),
         EriManager::lambda_derivative_least(&d.eri, aux, (a, v), 1),
         EriManager::jk_least(&d.eri, (Some(o), 1), (6, 2)),
         EriManager::transform_least(&d.eri, (a, v)),
