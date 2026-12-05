@@ -60,6 +60,12 @@
 //!   the steps, under `sync_stages`: `df_gradient`'s times hold the pass's
 //!   `pass one`, `fit` and `pass two` and, under each on the GPU's thread,
 //!   its stages (`docs/gradient.md`, "What the landed pass measures").
+//! - **The fit over packed pairs** (#2582). The split pass's `Wᴷ`, a
+//!   syrk over the pairs `i ≤ j`, against the host's `Σ c cᵀ` over every
+//!   column of the fitted pairs it left, within `n_aux n_occ² ε` times its
+//!   largest element, at one chunk, many, on two logical GPUs and with the
+//!   product emulated at 53 bits; the pairs mirrored and `Wᴷ` symmetric
+//!   exactly.
 //! - **The fit over a caller's store** (#2596). `EriManager::fit` on a
 //!   seeded store A (its partner plus a correction) and partner B of `5 ×
 //!   19` columns, the shape of water's
@@ -144,6 +150,9 @@ enum Job {
     /// A J/K pass, which fills the resident rows, then the fused pass
     /// over them.
     Resident,
+    /// The split pass with every `f64` syrk emulated at fp64's 53 bits
+    /// (`[resources] fp64_emulation_bits`), the fit's product among them.
+    Emulated,
 }
 
 /// What every step of a plan reads.
@@ -367,7 +376,7 @@ impl Step<Run> for Probe {
         )?;
         let eri = view.read(EriS);
         out.jk_width = eri.manager.jk_width();
-        if !matches!(s.job, Job::Gradient { .. }) {
+        if !matches!(s.job, Job::Gradient { .. } | Job::Emulated) {
             eri.manager.build_jk(
                 &s.dims,
                 &s.basis,
@@ -397,6 +406,7 @@ impl Step<Run> for Probe {
             Job::Energy => {}
             Job::Gradient { split } => fused_or_split(&eri.manager, s, held, scratch, out, split)?,
             Job::Resident => fused_or_split(&eri.manager, s, held, scratch, out, false)?,
+            Job::Emulated => fused_or_split(&eri.manager, s, held, scratch, out, true)?,
         }
         Ok(())
     }
@@ -532,6 +542,9 @@ fn run_on(
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
     });
+    if job == Job::Emulated && !bus.locks.emulate_fp64(53)? {
+        println!("this backend has no fp64 emulation: the fit's product is native");
+    }
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
     let plan = dag.build(bus).unwrap();
@@ -548,6 +561,7 @@ fn run_on(
         resident: probe.resident,
         given_back: probe.given_back,
         filled: probe.filled.clone(),
+        pairs: probe.pairs.clone(),
     };
     Ok((found, aux))
 }
@@ -562,6 +576,8 @@ struct Found {
     resident: usize,
     given_back: bool,
     filled: Vec<(usize, std::ops::Range<usize>)>,
+    /// The fitted pairs the pass left, `n_aux × n_occ²`.
+    pairs: Vec<f64>,
 }
 
 /// The two-electron gradient of a gradient run: each term's three-center
@@ -958,6 +974,80 @@ fn two_gpus_of_one_card_give_one_gpus_gradient() {
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_devices_give_one_gpus_gradient() {
     across_gpus_against_one(&[0, 1]);
+}
+
+/// The fit over packed pairs (#2582): the split pass's `Wᴷ`, summed over
+/// the pairs `i ≤ j` a syrk at a time, against the host's sum over every
+/// one of the `n_occ²` columns of the fitted pairs the pass left,
+/// `Σ c cᵀ`, within `n_aux n_occ² ε` times its largest element: the same
+/// products in another order, and each pair `i < j` once at twice the
+/// weight. The fitted pairs are mirrored, column ij bit for bit column
+/// ji, and `Wᴷ` is symmetric exactly. At the default limit (one chunk),
+/// at the least (many), on two logical GPUs of one card at the least
+/// (the packed pairs shared out, each GPU writing its own pairs' columns
+/// and their mirrors'), and with the product emulated at 53 bits
+/// (`[resources] fp64_emulation_bits`; native on a backend without it),
+/// which is fp64-accurate, `k ε` relative of a positive sum, within the
+/// same bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_packed_fit_is_the_sum_over_every_column() {
+    let m = water();
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let least = EriManager::least_mem_per_gpu(&EriDims::count(&basis, Some(&aux)), 1, 2);
+    let split = Job::Gradient { split: true };
+    for (what, devices, mem, job) in [
+        ("one chunk", &[0][..], None, split),
+        ("the least limit", &[0], Some(least), split),
+        (
+            "two logical GPUs at the least limit",
+            &[0, 0],
+            Some(least),
+            split,
+        ),
+        ("emulated at 53 bits", &[0], None, Job::Emulated),
+    ] {
+        let (out, _) = run_on(devices, &m, mem, job).unwrap();
+        let (w_k, c) = (&out.w[1], &out.pairs);
+        let q = w_k.len().isqrt();
+        let mut w = vec![0.0; q * q];
+        for col in c.chunks(q) {
+            for b in 0..q {
+                for a in 0..q {
+                    w[a + q * b] += col[a] * col[b];
+                }
+            }
+        }
+        let bar = (q * N_OCC * N_OCC) as f64 * f64::EPSILON * largest(&w);
+        let off = worst(w_k, &w);
+        println!("{what}: max |Wᴷ - Σ c cᵀ| = {off:.3e}, bar {bar:.3e}");
+        assert!(
+            off <= bar,
+            "{what}: Wᴷ is off the sum over every column by {off:e}"
+        );
+        assert!(
+            (0..q * q).all(|i| w_k[i] == w_k[i / q + q * (i % q)]),
+            "{what}: Wᴷ is symmetric"
+        );
+        let column = |i: usize, j: usize| &c[q * (i + N_OCC * j)..][..q];
+        for j in 0..N_OCC {
+            for i in 0..j {
+                assert!(
+                    column(i, j) == column(j, i),
+                    "{what}: pair ({i}, {j}) is mirrored"
+                );
+            }
+        }
+    }
 }
 
 /// `df_gradient` says where its pass went (`docs/diagnostics.md`,

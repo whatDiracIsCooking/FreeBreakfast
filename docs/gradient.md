@@ -104,7 +104,10 @@ The work splits by where each piece is cheap.
   - *The fit* is whole-aux but cheap: d = L⁻ᵀ u is one trsm, and
     c = L⁻ᵀ A, independent per occupied pair, runs a chunk of columns at
     a time (upload, trsm, download), Wᴷ = c cᵀ summed over the chunks.
-    Wᴶ is formed on the host.
+    A is symmetric in ij, so only the packed pairs i ≤ j are fitted, the
+    diagonal ones and then the rest at twice the weight in the product,
+    a syrk ("The fit over packed pairs"); each comes down to its column
+    and its mirror's. Wᴶ is formed on the host.
   - *Pass two* builds Γ. A batch's rows of c and its cells (every shell
     pair against its aux shells, written on the host) go up; Y, Γᴷ and Γᴶ
     are formed over the batch's rows by gemms, spherical as built; then
@@ -478,6 +481,78 @@ gly20.
   device. The width is no tuned constant but a bound from the sizes and
   the buffer, so nothing is chosen per card.
 
+### The fit over packed pairs
+
+**Each pair i ≤ j is fitted once.** A_Q = Cᵀ B_Q C is symmetric in ij,
+so c = L⁻ᵀ A is too, and Wᴷ = Σ c cᵀ over every column is the sum over
+the packed pairs, a pair i < j at twice the weight. The fit takes a
+factor's k (k + 1) / 2 pairs, its diagonal ones and then the rest, a
+column chunk at a time as before, shared out over the GPUs as B's rows
+are: half the trsm and half the product's columns. The host's store
+stays `naux × nocc²`, as pass two and `df_hessian` read it: a chunk
+gathers its pairs' columns of A from it and, once down, writes each
+fitted pair to its own column and its mirror's, so the store is whole
+when the fit ends. The product is a syrk into Wᴷ's lower triangle,
+mirrored once at the end, so its multiply-adds halve again.
+
+**The product under emulation** is the run's `[resources]
+fp64_emulation_bits`, which already emulates every `f64` syrk of a run
+(K's products in a J/K pass among them) and so reaches the fit's with no
+key of its own; it stays off by default and is CUDA's alone. The int8
+fp64 GEMM of `experimental/ozaki2_int8` is not brought in: on the 3080
+it measured 2.6 to 3.7× faster than cuBLAS's 53-bit emulation at the K
+pass's shapes, and 10 to 20× faster than the pass's `Dsyrk`.
+
+**Measured.** gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT on the RTX
+3080 (sm_86, 10 GB), `calculation = "gradient"` with `sync_stages =
+true`, the release binary on `devices = [0]` and 4 host compute
+threads, `[eri]` at its defaults and `[scf]` loosened as in the
+across-cards table (gly10 stopped after 3 iterations, gly20 after 4),
+one run each, on 2026-12-05; not held to a bar. Before is the 3080's
+"after" columns of "The batch's width", whose fit is the code this
+replaced; after is the packed fit, native and with
+`fp64_emulation_bits = 53`. The emulated run's gradient is within
+7.7e-13 hartree/bohr of the native one's at gly10 and 1.8e-12 at gly20,
+its SCF's syrks emulated too.
+
+| | gly10, before | gly10, after | gly10, emulated | gly20, before | gly20, after | gly20, emulated |
+|---|---|---|---|---|---|---|
+| Card | RTX 3080 | RTX 3080 | RTX 3080 | RTX 3080 | RTX 3080 | RTX 3080 |
+| Column chunks of the fit | 6 | 4 | 4 | 40 | 21 | 21 |
+| **`df_gradient`** | 11.864 s | 11.231 s | 10.275 s | 137.931 s | 116.387 s | 112.783 s |
+| `pass one` | 2.857 s | 3.126 s | 2.936 s | 45.903 s | 46.090 s | 46.062 s |
+| **`fit`** | 2.542 s | 1.072 s | 0.680 s | 34.805 s | 12.979 s | 8.575 s |
+| `d` | 0.003 s | 0.005 s | 0.005 s | 0.007 s | 0.007 s | 0.007 s |
+| `upload`, a column chunk | 0.094 s | 0.065 s | 0.053 s | 0.759 s | 0.400 s | 0.399 s |
+| `trsm` | 0.848 s | 0.456 s | 0.456 s | 12.107 s | 6.320 s | 6.547 s |
+| `product`: into Wᴷ | 1.494 s | 0.460 s | 0.096 s | 21.119 s | 5.687 s | 1.071 s |
+| `download` | 0.104 s | 0.086 s | 0.069 s | 0.776 s | 0.564 s | 0.551 s |
+| `pass two` | 6.447 s | 7.011 s | 6.641 s | 57.142 s | 57.246 s | 58.074 s |
+
+The before columns' fit stages are those of "What the landed pass
+measures" on the same card, the same fit at the J/K width (2.543 s and
+34.768 s together).
+
+- **The fit is 2.4× and 2.7× faster**: 2.542 s to 1.072 s at gly10 and
+  34.805 s to 12.979 s at gly20, 12.4 % and 15.8 % of before's
+  `df_gradient`. The trsm halves with the columns (1.9×), and the
+  product, half the columns by a syrk that forms one triangle, falls
+  3.2× and 3.7× against the 4× of its multiply-adds. The chunks fall
+  with the columns, 6 to 4 and 40 to 21, a factor's diagonal pairs a
+  chunk of their own.
+- **Emulated, the product falls 4.8× and 5.3× again**, to 0.096 s and
+  1.071 s, and the fit to 0.680 s and 8.575 s, a further 3.3 % and
+  3.2 % of before's `df_gradient`; the trsm is unchanged, which no
+  emulation reaches. It stays off by default, as the switch is: its
+  accuracy at 53 bits is held by `fb-core-gpu`'s
+  `fp64_emulation_reaches_an_f64_syrk_alone` and, for the fit's product,
+  on water by `steps/tests/df_gradient_device.rs`'s
+  `the_packed_fit_is_the_sum_over_every_column`, not by a bar at these
+  sizes, and HIP has none.
+- **The passes do not move**: pass one and pass two are the code they
+  were, within a run's spread of the before columns (the 0.27 s of
+  gly10's pass one is that, one run each).
+
 ## The screen
 
 B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped
@@ -649,7 +724,7 @@ pass reads B's rows as follows:
 - **Across every GPU**: pass one over each GPU's share of
   B's rows, the J/K pass's, so each reads its own resident rows where they
   lie and streams the rest, u's rows summed on the host and solved on
-  every GPU against its own L; the fit's columns of the occupied pairs
+  every GPU against its own L; the fit's packed occupied pairs
   shared out alike; pass two's aux batches in equal runs over the GPUs,
   each reading only c, d and the factors; D and the factors cross from
   gpu0 as a J/K pass's densities do ([`memory.md`](memory.md), "Batched
