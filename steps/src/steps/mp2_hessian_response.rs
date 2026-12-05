@@ -27,7 +27,7 @@ use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
-    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
+    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Ledger, PinnedScratch, Span,
 };
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
@@ -37,7 +37,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_mp2::ResponsePhase;
+use fb_mp2::{DensityPhase, ResponsePhase};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
@@ -147,8 +147,9 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 /// **A batch of atoms at a time**, s of them, `3 s` coordinates. A batch's
 /// first-order `B_ia` on gpu0, `3 s n_aux n_act n_vir` doubles, and the
 /// response phase share `[mp2] mem_per_gpu`, the phase cut from what the
-/// batch leaves; unset, the limit is the 2 GiB default raised to one
-/// atom's and the phase's least ([`ResponsePhase::least_bytes`]). Of the
+/// batch leaves; unset, the limit is the 2 GiB default, lowered where the
+/// device cap refuses the plan ([`run`]), raised to one atom's and the
+/// phase's least ([`ResponsePhase::least_bytes`]). Of the
 /// batches that fit, s is the one whose phases take the fewest
 /// [`tasks`](ResponsePhase::tasks) over every batch, the wider on a tie:
 /// a task recomputes every row of the zeroth-order amplitudes, which its
@@ -182,6 +183,7 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 /// "What it holds").
 ///
 /// [`HessianResponseOutput::field`]: crate::HessianResponseOutput::field
+/// [`run`]: crate::run
 #[derive(Clone, Copy)]
 pub struct Mp2HessianAmplitudesStep;
 
@@ -321,10 +323,7 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
     let slab = |s: usize| 3 * s * q * a * v * size_of::<f64>();
     let phase = ResponsePhase::least_bytes(q, a, v);
     let least = slab(1).saturating_add(phase);
-    let limit = options
-        .mem_per_gpu
-        .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least as u64));
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let limit = usize::try_from(options.grant(least)).unwrap_or(usize::MAX);
     if limit < least {
         return Err(Error::config(format!(
             "[mp2] mem_per_gpu = {limit} holds no batch of the mp2_hessian_amplitudes step: one \
@@ -364,6 +363,40 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
         .min_by_key(|&(tasks, _)| tasks)
         .map(|(_, sizing)| sizing)
         .ok_or_else(|| Error::unsupported("the mp2_hessian_amplitudes step: no phase fits"))
+}
+
+/// The grant an unset `[mp2] mem_per_gpu` takes in the plan made again
+/// after `ledger` refused the plan at `shared` ([`run`]): under
+/// `calculation = "mp2_hessian"` with the key unset and a device cap
+/// refused, the most of the grant the chain's MP2 phases take,
+/// `mp2_density`'s phase or a batch of this step's first-order `B_ia` and
+/// its phase, less the bytes the GPU furthest past its cap is over, so
+/// the larger of the two takes at least that much less. `None` for any
+/// other plan or refusal, and where that grant is no lower than the one
+/// the plan had, each phase at its least.
+///
+/// [`run`]: crate::run
+pub(crate) fn lowered_grant(shared: &Shared, ledger: &Ledger) -> Option<u64> {
+    let (config, dims) = (&shared.config, &shared.dims);
+    let options = config.mp2.as_ref().filter(|m| m.mem_per_gpu.is_none())?;
+    let over = (0..ledger.gpus())
+        .map(|gpu| {
+            ledger
+                .device_total(gpu)
+                .saturating_sub(ledger.caps().device[gpu].used)
+        })
+        .max()
+        .filter(|&over| over > 0 && mp2_hessian::planned(config))?;
+    let (_, a, v) = orbitals(config, dims)?;
+    let q = dims.eri.n_aux;
+    let grant = options.grant(DensityPhase::least_bytes(q, a, v));
+    let density = DensityPhase::new(q, a, v, usize::try_from(grant).unwrap_or(usize::MAX))?;
+    let sizing = sizing(shared, (a, v)).ok()?;
+    let batch = 3 * sizing.atoms * q * a * v + sizing.most().0;
+    let taken = (density.device_len().max(batch) * size_of::<f64>()) as u64;
+    taken
+        .checked_sub(over)
+        .filter(|&lowered| lowered < options.unset)
 }
 
 /// The step's scratch on GPU `gpu`, one layout for `mem_budget`'s

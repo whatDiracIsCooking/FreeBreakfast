@@ -445,6 +445,13 @@ impl Run {
 /// part into it: `budget.txt` and the copies of the config and the xyz
 /// file ([`Run::write`]). A dry budget writes nothing.
 ///
+/// Two refusals of the budget are planned again rather than returned: the
+/// host cap's, with `[hessian] mo_store_product` unset, once without the
+/// MO store; and under `calculation = "mp2_hessian"` a device cap's, with
+/// `[mp2] mem_per_gpu` unset, with the MP2 phases' grant lowered by the
+/// bytes the plan is over, until it is accepted or the phases are at their
+/// least (`docs/mp2_hessian.md`, "Config").
+///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
 /// ```
@@ -477,31 +484,61 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let mut accepted = plan(MainBus::setup(config, backing)?)?;
     let mut setup = start.elapsed();
     let start = Instant::now();
-    if let Err(error) = accepted.budget(&executor) {
-        let refused = error.kind == ErrorKind::Allocation && accepted.bus().ledger().over_host();
-        let Some(mut config) = fallback.filter(|_| refused) else {
-            return Err(if refused && set_true {
-                error.with_context(
-                    "[hessian] mo_store_product = true: the MO store is on the host heap; leave \
-                     the key unset, and the CPHF takes the fitted passes where it does not fit",
-                )
-            } else {
-                error
-            });
+    // The final node's refusal of a plan over a cap, which admission alone
+    // reads (`docs/diagnostics.md`, "Allocation is a planning-time error").
+    let refused = |error: &Error| error.kind == ErrorKind::Allocation;
+    let mut budgeted = match accepted.budget(&executor) {
+        Err(error) if refused(&error) && accepted.bus().ledger().over_host() => {
+            let Some(mut config) = fallback else {
+                return Err(if set_true {
+                    error.with_context(
+                        "[hessian] mo_store_product = true: the MO store is on the host heap; \
+                         leave the key unset, and the CPHF takes the fitted passes where it does \
+                         not fit",
+                    )
+                } else {
+                    error
+                });
+            };
+            log::info!(
+                "{}",
+                steps::mo_store::fallback_line(accepted.bus().shared())
+            );
+            if let Some(hessian) = config.hessian.as_mut() {
+                hessian.mo_store_product = Some(false);
+                hessian.explicit_orbital_hessian.get_or_insert(false);
+            }
+            let again = Instant::now();
+            accepted = plan(MainBus::setup(config, backing)?)?;
+            setup += again.elapsed();
+            accepted.budget(&executor)
+        }
+        other => other,
+    };
+    // `[mp2] mem_per_gpu` absent under "mp2_hessian": a plan a device cap
+    // refuses is planned again with the MP2 phases' grant lowered by the
+    // bytes it is over, until it is accepted or the phases are at their
+    // least (`docs/mp2_hessian.md`, "Config").
+    while budgeted.as_ref().err().is_some_and(refused) {
+        let bus = accepted.bus();
+        let Some(grant) = steps::mp2_hessian_response::lowered_grant(bus.shared(), bus.ledger())
+        else {
+            break;
         };
         log::info!(
-            "{}",
-            steps::mo_store::fallback_line(accepted.bus().shared())
+            "memory budget: the device cap refused the plan; [mp2] mem_per_gpu is unset, so the \
+             MP2 phases' grant is lowered to {grant} bytes and the plan made again"
         );
-        if let Some(hessian) = config.hessian.as_mut() {
-            hessian.mo_store_product = Some(false);
-            hessian.explicit_orbital_hessian.get_or_insert(false);
+        let mut config = bus.shared().config.clone();
+        if let Some(mp2) = config.mp2.as_mut() {
+            mp2.unset = grant;
         }
         let again = Instant::now();
         accepted = plan(MainBus::setup(config, backing)?)?;
         setup += again.elapsed();
-        accepted.budget(&executor)?;
+        budgeted = accepted.budget(&executor);
     }
+    budgeted?;
     let plan = accepted;
     let budget = start.elapsed();
     let table = plan.bus().ledger().table();

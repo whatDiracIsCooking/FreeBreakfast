@@ -13,6 +13,11 @@
 //!   `[hessian] load` or `write`, whose files are `[mp2_hessian]`'s, a
 //!   `[hessian] moment_derivatives` past the dipole, and a `[gradient]`,
 //!   which the calculation does not read.
+//! - gly5 under a device cap 256 MiB under what its plan takes at the
+//!   defaults (#2757's overage on the RTX 3080): with `[mp2] mem_per_gpu`
+//!   unset the MP2 phases' grant is lowered until the plan fits the cap
+//!   (`fb_steps::run`); set to the default's value, it is kept and the plan
+//!   refused as before, `Allocation`.
 //! - `"mp2_gradient"` no longer reads the DF-MP2 Hessian's tables, which
 //!   stood in for this calculation: `[mp2_hessian_amplitudes]` beside it is
 //!   refused at parsing.
@@ -26,8 +31,8 @@ mod common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Executor, Plan};
-use fb_steps::{Config, MainBus, plan};
+use fb_core_gpu::flow::{Bus, Executor, Plan};
+use fb_steps::{Config, DEFAULT_MEM_PER_GPU, MainBus, plan, run};
 
 /// `xyz`'s `calculation = "mp2_hessian"` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`
@@ -187,6 +192,38 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
     let error = refused("a [gradient]", config(&spelled));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(error.message.contains("[gradient] is set"), "{error}");
+}
+
+/// gly5's plan under a device cap 256 MiB under what it takes at the
+/// defaults: an unset `[mp2] mem_per_gpu` is lowered until the plan fits,
+/// and the default's value set is kept and refused.
+#[test]
+fn an_unset_mp2_grant_shrinks_to_the_device_cap_and_a_set_one_is_refused() {
+    let at = |resources: &str, mp2: &str| {
+        let tables = format!("[mp2]\n{mp2}[resources]\n{resources}");
+        config(&text("gly5.xyz", "", "", &tables)).unwrap()
+    };
+    let wide = dry(at("", "")).expect("gly5's plan budgets with no device cap");
+    let ledger = wide.bus().ledger();
+    println!("{}", ledger.table());
+    // What the plan takes, less the remainder `eri` claims of what the cap
+    // leaves for B's resident rows.
+    let takes = ledger.device_total(0) - ledger.remainder(0);
+    let cap = (takes >> 20) - 256;
+    let capped = format!("device_cap_mib = {cap}\n");
+
+    let fitted = run(at(&capped, ""), Backing::Dry).expect("the unset grant is lowered to fit");
+    println!("{}", fitted.table);
+    let ledger = fitted.plan.bus().ledger();
+    assert!(!ledger.over(), "{}", fitted.table);
+    assert!(ledger.device_total(0) <= cap << 20, "{}", fitted.table);
+
+    let set = format!("mem_per_gpu = {DEFAULT_MEM_PER_GPU}\n");
+    let error = refused(
+        "the default's grant set",
+        run(at(&capped, &set), Backing::Dry),
+    );
+    assert_eq!(error.kind, ErrorKind::Allocation, "{error}");
 }
 
 /// The stand-ins are gone: `"mp2_gradient"` reads none of the DF-MP2

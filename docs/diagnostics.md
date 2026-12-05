@@ -324,7 +324,11 @@ true, the store neither written nor loaded), plans it once more with both
 defaults off: without the store, and under `calculation = "mp2_hessian"`
 without the explicit orbital Hessian's triangle built from it
 ([`hessian.md`](hessian.md), "The CPHF's product from the MO store";
-[`mp2_hessian.md`](mp2_hessian.md), "Config").
+[`mp2_hessian.md`](mp2_hessian.md), "Config"); and given a device cap's
+refusal under `calculation = "mp2_hessian"` with `[mp2] mem_per_gpu`
+unset, plans it again with the MP2 phases' grant lowered by the bytes
+the plan is over, until it is accepted or the phases are at their least
+([`mp2_hessian.md`](mp2_hessian.md), "Config").
 
 ### Sticky faults
 
