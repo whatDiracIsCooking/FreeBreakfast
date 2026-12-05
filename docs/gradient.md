@@ -562,8 +562,55 @@ prototype's references run unscreened. The gradient pass follows the
 build's screen: its cells skip the shell pairs the build dropped,
 the records' screen formed again at the same threshold, and it reads B in
 its packed columns, a dropped pair's zero, so the gradient is that of the
-screened energy. No cell is screened further, by its block of Γ: that
-waits for timings.
+screened energy.
+
+**No cell is screened further, by its block of Γ: a count says it does
+not pay.** A cell, one kept shell pair against one aux shell, would be
+dropped where `max|Γ block| · Q_mn · Q_P` is under `[eri]
+schwarz_threshold`, Q_mn the pair's screen bound carried to its
+spherical functions and Q_P the aux shell's largest `√(P|P)`. It leaves
+out the derivative's factor, so it is a first-order estimate, as the
+bars below are. A screen may not download Γ for it, so it would form the
+block's bound on the host: `max|D block| · max|d_P|` for Γᴶ and
+`2 max‖C_m‖ max‖C_n‖ max‖c_P‖` for Γᴷ, C's rows and c_P's `n_occ²` in
+2-norm. **The rule:** a screen is built only if the cells it drops are at
+least 10 % of pass two's `ssgeri3` time.
+
+The count was made from one run's Γ, downloaded batch by batch for it
+and not kept: gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT as in "The fit
+over packed pairs" (the release binary on the RTX 3080, 4 host compute
+threads, `[eri]` at its defaults, `[scf]` loosened, gly10 stopped after 3
+iterations and gly20 after 4), one run each, on 2026-12-05. At gly10 each class's dropped share of its
+cells' work (bra records times aux records, as `split.rs` cuts them) is
+weighted by that class's `ssgeri3` time in the trace of "What the landed
+pass measures" at the landed width, 3.83 s over 24 classes; pass two is
+the same code. At gly20, which has no trace at that width, the work
+alone weighs them.
+
+The share of `ssgeri3`'s time in the cells each estimate puts under a
+threshold:
+
+| Threshold | gly10, exact | gly10, host bounds | gly20, exact | gly20, host bounds |
+|---|---|---|---|---|
+| 1e-14 | 11.6 % | 1.7 % | 13.3 % | 0.8 % |
+| 1e-13 | 15.9 % | 4.3 % | 18.4 % | 3.2 % |
+| **1e-12**, the default | **20.9 %** | **8.3 %** | **23.5 %** | **7.4 %** |
+| 1e-11 | 26.1 % | 12.4 % | 28.9 % | 12.2 % |
+| 1e-10 | 31.2 % | 17.7 % | 34.9 % | 17.5 % |
+
+gly10 has 29.4 million cells (23078 kept pairs, 3606 aux rows) and gly20
+120.6 million (48203, 7096).
+
+At the default 1e-12 the exact estimate would drop 20.9 % of gly10's
+kernel time, but the bounds a screen can form drop 8.3 %, under the
+rule: 0.32 s of 3.83 s, 2.8 % of gly10's `df_gradient` of 11.23 s.
+gly20, twice the chain, drops 7.4 % by the bounds: the share does not grow
+with the size. The bound on Γᴶ is exact, `D_mn d_P` being Γᴶ itself; what
+loses is the bound on Γᴷ, read from its form: canonical orbitals' row
+norms and c_P's whole norm see none of the cancellation in the sum over
+the occupied pairs by which Γᴷ falls between a pair and a distant aux
+shell. A screen nearer the exact estimate would need Γ's block maxima
+from the device each batch, which this count does not price.
 
 Two cases of `steps/tests/gradient_device.rs` hold the gradient where
 `[eri]` and `[scf]` keep their defaults, on a stretched water dimer in
