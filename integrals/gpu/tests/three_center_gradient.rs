@@ -537,7 +537,7 @@ impl Geometry {
                         n_cell,
                         h_cells,
                         &mut d_cells,
-                        (self.n_ao, self.n_aux, roles * self.n_atom),
+                        (self.n_ao, self.n_aux, roles * self.n_atom, 1),
                         &d_gamma,
                         &mut g,
                     )
@@ -800,7 +800,7 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
             1,
             h_cells,
             &mut d_cells,
-            (here.n_ao, here.n_aux, here.n_atom),
+            (here.n_ao, here.n_aux, here.n_atom, 1),
             &d_gamma,
             &mut g,
         );

@@ -60,12 +60,8 @@ const STEPS: [(&str, &[Phase]); 4] = [
             ("metric response", Count::Coordinate, &[]),
             ("first-order Y", Count::Coordinate, &[]),
             ("fit", Count::Coordinate, FIT),
-            (
-                "pass two",
-                Count::Coordinate,
-                &["rows", "gamma", "launches"],
-            ),
             ("metric", Count::Coordinate, &[]),
+            ("pass two", Count::Batch, &["rows", "gamma", "launches"]),
             ("the field's first-order amplitudes", Count::Times(1), &[]),
         ],
     ),

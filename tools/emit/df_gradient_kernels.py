@@ -32,7 +32,18 @@ the uncontracted `ssxeri3<la, lb, lP>`, FelizJueves's
 `X[k, m, n, P] = (nabla_k m n|P)` in real solid harmonics on all three
 indices, which the Hessian reads (docs/hessian.md), in the forms
 tools/emit/lowstack.py forces for `xeri3`; gradient_launch.cu checks its
-table against `ssgeri3`'s. lowstack.py places every g and l = 7, 8 class
+table against `ssgeri3`'s. Beside them, over the same classes, the
+several-density `ssgeri3_d6<la, lb, lP>`, FelizJueves's
+`build_geri3_kernel(cls, spherical=True, max_dens=MAX_DENS)` (its SEVERAL
+DENSITIES): one launch adds up to MAX_DENS densities' gradients, each
+`G[d]` from its own `M[d]`, the derivative sums formed once (#2780; the
+MP2 Hessian's amplitudes contract a batch's coordinates in one pass,
+docs/mp2_hessian.md). It is the per-thread low-stack form at every class,
+compact where lowstack.py makes `geri3` compact; MAX_DENS is two atoms'
+coordinates, the amplitudes' batch at gly3, and the launcher takes any
+count up to it (FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, gradient/gradient.h,
+which gradient_launch.cu reads with the table named by it, so another
+MAX_DENS fails to build). lowstack.py places every g and l = 7, 8 class
 over its stack target in the lowest-stack form (#2384, #2385); the top
 ones, `<4,4,7>` and `<4,4,8>`, stay over 20,560 B a thread in every form
 (FelizJueves#779), under the RTX 3080's device margin since its floor
@@ -134,6 +145,9 @@ CLASSES = [
     for lP in range(AUX_MAX_L + 1)
     if la <= lb
 ]
+# The densities one `ssgeri3_d<MAX_DENS>` launch takes at most, two atoms'
+# coordinates (FB_THREE_CENTER_GRADIENT_MAX_DENSITIES; module docstring).
+MAX_DENS = 6
 # The C++ tree's limits, f and i: kThreeCenterMaxMomentum, and
 # kThreeCenterAuxMaxMomentum and kMetricMaxMomentum, which `--out-root`
 # writes its ladder through.
@@ -178,6 +192,15 @@ def ssgeri3(cls: tuple[int, int, int]):
     )
 
 
+def ssgeri3_dens(cls: tuple[int, int, int]):
+    return split_axes(
+        build_geri3_kernel(
+            cls, spherical=True, max_dens=MAX_DENS, **forced("geri3", cls)
+        ),
+        {**BRA_AXES, **AUX_AXES},
+    )
+
+
 def ssxeri3(cls: tuple[int, int, int]):
     return split_axes(
         build_xeri3_kernel(cls, spherical=True, **forced("xeri3", cls)),
@@ -208,6 +231,7 @@ def main() -> int:
     arch = by_name(ARCH)
     if out_root is None:
         emit_family(arch, KERNELS / OUT, "ssgeri3", CLASSES, ssgeri3)
+        emit_family(arch, KERNELS / OUT, f"ssgeri3_d{MAX_DENS}", CLASSES, ssgeri3_dens)
         emit_family(arch, KERNELS / OUT, "ssxeri3", CLASSES, ssxeri3)
         return 0
     root = out_root.resolve()

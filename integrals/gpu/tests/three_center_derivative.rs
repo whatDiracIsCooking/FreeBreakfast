@@ -396,7 +396,7 @@ impl Geometry {
                         n_cell,
                         h_cells,
                         &mut d_cells,
-                        (self.n_ao, self.n_aux, self.n_atom),
+                        (self.n_ao, self.n_aux, self.n_atom, 1),
                         &d_gamma,
                         &mut g,
                     )

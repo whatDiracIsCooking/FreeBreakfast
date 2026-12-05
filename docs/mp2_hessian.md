@@ -607,9 +607,36 @@ the six-density one, the terms agreeing to 1.5e-14 of the largest:
 
 So the lever pays: gly3's `launches`, 22.74 s, would fall to about 6
 to 10 s at a batch of six coordinates, 13 to 17 s of execute mode's
-291.64 s, the `gamma` gemms unmoved. Its build, the kernels through
-the derivatives' ladder, a `three_center` form over a batch's stores
-and the amplitudes' batch holding them, is #2780.
+291.64 s, the `gamma` gemms unmoved.
+
+**gly3 after #2780**, that kernel built: FelizJueves'
+`build_geri3_kernel(..., max_dens=6)` takes any `n_dens` from 1 to 6 a
+launch, `ssgeri3_d6` over the derivatives' 135 classes beside
+`ssgeri3`, the launcher's `n_dens` choosing between them; the
+amplitudes keep each coordinate's `L⁻ᵀ Γ^(x)` in its slab of the batch's
+R^x and run pass two once a batch, `EriManager::three_center` over the
+batch's stores, each a density of its own Γ, six a launch, each Γ a slab
+of the ERI buffer's batch, so a batch is a sixth as wide. The same
+config, binary profile and card, the CUDA release binary at 2e08763c
+plus #2780, one run on 2026-12-05; before is #2745's run above. The
+Hessian is #2745's run's to 3.3e-11 hartree/bohr² of 0.968. Execute
+mode, 241.86 s, is not the comparison: the tree under it moved by #2744
+and others since (`hessian_response` 8.68 s here), so the row is pass
+two's own.
+
+| gly3, a scope's total | After #2745, a coordinate a pass | After #2780, a batch a pass |
+|---|---|---|
+| `pass two` | 29.73 s ×72 | **14.98 s ×12** |
+| its `launches` | 22.74 s, 72 passes' | **7.89 s**, 36 batches of six densities |
+| its `gamma` | 6.26 s | 6.28 s |
+| its `rows` | 0.73 s | 0.79 s |
+
+The launches took 0.35 of their time, inside the bound's 6 to 10 s; the
+`gamma` gemms are the same flops, now in three batches a pass. The
+largest stack in the library is now `ssgeri3_d6<4,4,8>`'s, 29,728 B on
+`sm_86` against `ssgeri3<4,4,8>`'s 24,496 B, under the RTX 3080's 41,120
+B bar of its 4 GiB device margin (#2473); a run reserves it only once it
+launches a (gg|8) class, and the kernel stack is not budgeted (#1854).
 
 Since #2746 the derivative J/K at P takes P's factors' columns in blocks,
 its least one column of each, so gly5's ERI buffer is the 2 GiB default
@@ -682,8 +709,8 @@ What the tables say:
   2.29 GB triangle was not run under this chain.
 - **Third is the amplitudes' per-coordinate fit** of Γ^(x), 31.4 s at
   gly3, with `pass two` at 29.7 s beside it: each coordinate fits and
-  contracts alone. #2745 cut the fit to 13.0 s by its flops; pass two is
-  the derivative kernels' launches.
+  contracts alone. #2745 cut the fit to 13.0 s by its flops; #2780 cut
+  pass two to 15.0 s, a batch's coordinates sharing its launches.
 - **The response part's pairwise traces do not show.** The `terms`
   scope, `O(n_coord² n_mo²)` on the step's thread, is 2.68 s at gly3,
   0.2 % of the run; by that order about 17 s at gly5. Moving them to

@@ -96,6 +96,16 @@
 //!   same arithmetic but for the order of the sums and of the kernels'
 //!   atomic adds, `√N ε` (`docs/mp2_gradient.md`, "The store", "The
 //!   bars").
+//! - **Pass two over several densities** (#2780). `EriManager::three_center`
+//!   on water at seven seeded stores of `5 × n_mo` columns against the
+//!   same factors and two seeded Coulomb pairs, one call over all seven
+//!   (a launch over six densities, then one over the seventh), against a
+//!   call per store; then at the least `[eri] mem_per_gpu`, where fewer
+//!   share a batch, and on two logical GPUs. Each within 1e-11: each
+//!   density's Γ is the one-density pass's, and the several-density
+//!   kernel adds each density's terms as the one-density kernel does, so
+//!   only the order of the atomic adds and the kernels' contractions
+//!   differ, `√N ε`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -187,6 +197,7 @@ struct Run {
     probe: Slot<ProbeOutput>,
     fit: [Slot<FitOutput>; 2],
     store: [Slot<StoreOutput>; 5],
+    dens: Slot<DensOutput>,
 }
 
 impl Bus for Run {
@@ -584,6 +595,7 @@ fn run_on(
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
+        dens: Slot::new(),
     });
     if job == Job::Emulated && !bus.locks.emulate_fp64(53)? {
         println!("this backend has no fp64 emulation: the fit's product is native");
@@ -1353,6 +1365,7 @@ fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
+        dens: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
@@ -1658,6 +1671,7 @@ fn store_on(devices: &[i32], mem_per_gpu: Option<u64>) -> StoreFound {
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
+        dens: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(EriS)
@@ -1766,5 +1780,202 @@ fn pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces() {
             found.width, found.n_aux
         );
         assert!(off <= SAME_BAR, "{what}: off the plain run by {off:e}");
+    }
+}
+
+/// The stores [`DensityProbe`] passes in one call.
+const DENSITIES: usize = 7;
+
+/// What the several-density probe leaves: its right factor and second
+/// pair's density on gpu0, their staging, and on the host the batch call's
+/// terms and the per-store calls', `DENSITIES × n_atom × 3` each, with the
+/// batch call's width.
+struct DensOutput {
+    r: DeviceBuf<f64>,
+    d2: DeviceBuf<f64>,
+    h_n2: Option<PinnedBuf<f64>>,
+    batch: Vec<f64>,
+    alone: Vec<f64>,
+    width: usize,
+}
+
+/// A reader of the manager that calls `EriManager::three_center` once over
+/// [`DENSITIES`] stores, then once a store, with the same scratch.
+#[derive(Clone, Copy)]
+struct DensityProbe;
+
+impl Step<Run> for DensityProbe {
+    const NAME: &'static str = "densities";
+    type Output = DensOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<DensOutput> {
+        &bus.dens
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<DensOutput> {
+        let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
+        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, 2, (0, 0));
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        Ok(DensOutput {
+            r: budget.device(0, n * n),
+            d2: budget.device(0, n * n),
+            h_n2: Some(budget.pinned(0, n * n)),
+            batch: vec![0.0; DENSITIES * 3 * n_atom],
+            alone: vec![0.0; DENSITIES * 3 * n_atom],
+            width: 0,
+        })
+    }
+
+    fn run(
+        out: &mut DensOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, N_OCC);
+        let len = 3 * s.basis.natoms() as usize;
+        let mut h = out.h_n2.take().expect("the staging is home");
+        h.copy_from_slice(&factor_of(n));
+        let mut h = held.gpu(0).stream().upload(&mut out.r, h)?.sync()?;
+        h.copy_from_slice(&density_of(n));
+        out.h_n2 = Some(held.gpu(0).stream().upload(&mut out.d2, h)?.sync()?);
+        // Two seeded pairs against the one seeded density, and seven
+        // seeded stores, `(Q, i, p)` at `Q + q (i + o p)` each.
+        let (d1, d2) = (seeded(q, 1, 3), seeded(q, 1, 4));
+        let pairs = [
+            (&d1[..], part(&out.d2, 0, n * n)),
+            (&d2[..], part(&out.r, 0, n * n)),
+        ];
+        let stores = seeded(q, o * n * DENSITIES, 11);
+        let (left, right) = (part(&out.r, 0, n * o), part(&out.r, 0, n * n));
+        let manager = &view.read(EriS).manager;
+        let mut pass = ResidentScratch::new(scratch, (0, 0));
+        manager.three_center(
+            &s.dims,
+            (&s.basis, &s.aux),
+            held,
+            &mut pass,
+            &pairs,
+            (&stores, left, right, -1.0),
+            &mut out.batch,
+            None,
+        )?;
+        out.width = manager.gradient_width();
+        let per = q * o * n;
+        for (slab, term) in stores
+            .chunks_exact(per)
+            .zip(out.alone.chunks_exact_mut(len))
+        {
+            manager.three_center(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                &mut pass,
+                &pairs,
+                (slab, left, right, -1.0),
+                term,
+                None,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// The several-density probe on water, on a GPU on each device of
+/// `devices`, at `mem_per_gpu`: its batch call's terms, its per-store
+/// calls', and the batch call's width.
+fn densities_on(devices: &[i32], mem_per_gpu: Option<u64>) -> (Vec<f64>, Vec<f64>, usize) {
+    let m = water();
+    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            mem_per_gpu,
+            job: Job::Gradient { split: false },
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+        fit: [Slot::new(), Slot::new()],
+        store: std::array::from_fn(|_| Slot::new()),
+        dens: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(DensityProbe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let out = plan.output(DensityProbe);
+    (out.batch.clone(), out.alone.clone(), out.width)
+}
+
+/// `EriManager::three_center` over seven stores in one call, a launch over
+/// six densities and one over the seventh, against a call per store,
+/// each within 1e-11 hartree/bohr, `√N ε` of the atomic adds; at the
+/// least `[eri] mem_per_gpu`, where fewer densities share a batch, and on
+/// two logical GPUs of one card, the same.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pass_two_over_several_densities_is_each_density_alone() {
+    let m = water();
+    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let least = EriManager::least_mem_per_gpu(&EriDims::count(&basis, Some(&aux)), 1, 2);
+    for (what, devices, mem) in [
+        ("one GPU", &[0][..], None),
+        ("the least buffer", &[0][..], Some(least)),
+        ("two logical GPUs", &[0, 0][..], None),
+    ] {
+        let (batch, alone, width) = densities_on(devices, mem);
+        let len = batch.len() / DENSITIES;
+        for (d, (got, want)) in batch
+            .chunks_exact(len)
+            .zip(alone.chunks_exact(len))
+            .enumerate()
+        {
+            assert!(
+                largest(want) > 1e-3,
+                "{what}: density {d}'s term is not empty"
+            );
+            let off = worst(got, want);
+            println!("{what}, density {d}: max |batch − alone| = {off:.2e}, width {width}");
+            assert!(
+                off <= SAME_BAR,
+                "{what}: density {d} off its own call by {off:e}"
+            );
+        }
+        let distinct = worst(&batch[..len], &batch[len..2 * len]);
+        assert!(distinct > 1e-3, "{what}: the densities' terms differ");
     }
 }
