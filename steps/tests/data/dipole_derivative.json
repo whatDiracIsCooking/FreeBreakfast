@@ -1,5 +1,5 @@
 {
- "description": "PySCF's DF-RHF dipole, quadrupole and octupole derivatives (electrons -1, nuclei Z, origin 0, raw Cartesian, atomic units), 3 n_atom rows x = 3 A + k of 3, 6 and 10 components, from its CPHF solved column by column to 1e-12, with their central differences, the moments' largest vo-block norms and the CPHF matrix's smallest eigenvalue, and at the minimum the harmonic frequencies (cm^-1) and IR intensities (km/mol)",
+ "description": "PySCF's DF-RHF dipole, quadrupole and octupole derivatives (electrons -1, nuclei Z, origin 0, raw Cartesian, atomic units), 3 n_atom rows x = 3 A + k of 3, 6 and 10 components, from its CPHF solved column by column to 1e-12, with their central differences, the moments' largest vo-block norms and the CPHF matrix's smallest eigenvalue, the static polarizability (bohr^3) with its finite-field difference, and at the minimum the harmonic frequencies (cm^-1) and IR intensities (km/mol)",
  "km_per_mol": 974.8801118349583,
  "provenance": {
   "pyscf": "2.14.0",
@@ -520,7 +520,41 @@
     2.3835131734943387,
     6.438565240313611
    ],
-   "lambda_min": 0.35124328191073434
+   "lambda_min": 0.35124328191073434,
+   "polarizability": [
+    [
+     6.799976803345392,
+     -0.18124807034826784,
+     0.043633595865863024
+    ],
+    [
+     -0.18124807034826781,
+     3.1820457494242906,
+     -0.5120740575759952
+    ],
+    [
+     0.043633595865863,
+     -0.5120740575759961,
+     5.0291987332778705
+    ]
+   ],
+   "field_difference": [
+    [
+     6.799977115662381,
+     -0.1812480897905866,
+     0.043633586994662465
+    ],
+    [
+     -0.181248091734032,
+     3.182045486637697,
+     -0.5120741422059982
+    ],
+    [
+     0.043633602018200435,
+     -0.5120741412287244,
+     5.0291988249240305
+    ]
+   ]
   },
   {
    "name": "h2co",
@@ -1192,7 +1226,41 @@
     6.0919170237368085,
     23.913137928385723
    ],
-   "lambda_min": 0.1690141423893278
+   "lambda_min": 0.1690141423893278,
+   "polarizability": [
+    [
+     12.501729314442835,
+     0.9358388434007643,
+     0.5979851227021303
+    ],
+    [
+     0.935838843400764,
+     7.473735419913736,
+     0.4444161260035669
+    ],
+    [
+     0.5979851227021301,
+     0.4444161260035667,
+     18.54298680049734
+    ]
+   ],
+   "field_difference": [
+    [
+     12.501730584865145,
+     0.9358390746977419,
+     0.5979851374782186
+    ],
+    [
+     0.9358388400071416,
+     7.473735466304587,
+     0.4444161307048944
+    ],
+    [
+     0.5979851651893853,
+     0.44441613788193113,
+     18.542986803655737
+    ]
+   ]
   },
   {
    "name": "h2o_minimum",
@@ -1707,6 +1775,40 @@
     6.432981621148494
    ],
    "lambda_min": 0.35442388695119,
+   "polarizability": [
+    [
+     3.044107375481402,
+     5.83244095308332e-13,
+     2.433522806658416e-12
+    ],
+    [
+     5.832440953083321e-13,
+     6.692724673646057,
+     1.52375512233875e-08
+    ],
+    [
+     2.4335228066584133e-12,
+     1.523755122338748e-08,
+     4.977820343822078
+    ]
+   ],
+   "field_difference": [
+    [
+     3.044107043230312,
+     0.0,
+     -6.661338147750939e-12
+    ],
+    [
+     9.649995643970024e-13,
+     6.692725027259705,
+     1.3143930388537228e-08
+    ],
+    [
+     1.959238820064428e-12,
+     1.518785097687214e-08,
+     4.977820456288917
+    ]
+   ],
    "frequencies": [
     1776.1911062993117,
     4113.668202505204,

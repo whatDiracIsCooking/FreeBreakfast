@@ -1254,8 +1254,22 @@ stands for `Σ_ai U^x_ai μ_c,ai`, second order in the two solves'
 errors, at most `‖r_Z^c‖ ‖r^x‖ / λ_min(M)`. `hessian_response` forms it
 on the host after its last batch, from U, `B̃ − B` and Z
 (`HessianResponseOutput::dipole_response`), and `hessian` reads it.
-`Z^c` is the static dipole response, so `−4 μ_c·Z^d` is the
-polarizability, which a run does not write yet. The explicit part and
+**The static polarizability** (#2653) is what the same three columns
+give: `Z^c` is the dipole's static response, the field's orbital response
+being `U^F = −Z^c` for the core Hamiltonian's `+F_c r_c`, so `α_cd =
+4 μ_c·Z^d = 4 μ_c,vo M⁻¹ μ_d,vo`, in bohr³, positive definite with M. It
+too is read in its stationary form,
+
+```text
+μ_c·Z^d + Z^c·r_Z^d  =  μ_c·Z*^d − δZ^c·M δZ^d,      r_Z^d = μ_d,vo − M Z^d
+```
+
+off at second order, at most `4 ‖r_Z^c‖ ‖r_Z^d‖ / λ_min(M)` an element,
+and symmetric in c and d but for rounding, which each pair's mean
+discards. `hessian_response` forms it on the host beside the dipole's
+term, from Z, μ_vo and the three columns' residual vectors, which the
+solve leaves on gpu0 (`HessianResponseOutput::polarizability`), and
+`hessian` writes it. The explicit part and
 the S term are
 `fb-integrals-host`'s, the dipole integrals' derivative at D
 (`r_moment_gradient`) and the overlap's gradient at `W_c = 2 C_o
@@ -1312,6 +1326,7 @@ symmetric, in the xyz file's atom order; and `hessian.json`:
 - `frequencies`, in cm⁻¹, and `gradient_max_abs`;
 - `intensities`, each frequency's IR intensity in km/mol, and
   `dipole_derivative`, `3 n_atom` rows x of `∂μ_c/∂x` in e;
+- `polarizability`, the static `α_cd`, three rows of three in bohr³;
 - under `terms = true`, `terms`: `one_electron`, `nuclear_repulsion`,
   `coulomb`, `exchange`, `response`, the split of PySCF's
   `df.hessian.rhf` and the C++ tree's references.
@@ -1360,6 +1375,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
 | The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
 | The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[hessian] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K pass's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
+| The static polarizability against PySCF's dense solve of the same CPHF over the fit (`dipole_derivative_reference.py`, itself held to a finite field of its DF-RHF dipole within 1e-5 bohr³), the skew water and formaldehyde (`hessian_device.rs`, `polarizability_bar`) | `16 ‖μ_vo‖² τ / λ_min²` bohr³ plus `4 ‖r_Z‖² / λ_min`: the two codes' orbitals each off by a rotation of the SCF's commutator τ = 1e-10 over λ_min, through μ_vo and through M at about `8 ‖μ_vo‖² / λ_min` each, an estimate; the solve's at second order (the stationary form); 2.4e-8 and 2.3e-7 | the orbitals' at first order, the CPHF's at second; 1.1e-10 and 2.9e-10 measured on the gfx1200 | |
 | The skew water's quadrupole and octupole derivatives against PySCF's (`dipole_derivative_reference.py`), at `TIGHT_CPHF`, and their translation sum | the dipole's 1e-8 e scaled by the order's largest `‖M_e,vo‖` over the dipole's, plus U's first-order `4 ‖M_e,vo‖ τ / λ_min` at the reference's M: 2.0e-8 e bohr and 5.4e-8 e bohr²; the sum within 1e-8 plus that error over √n_atom | the dipole's terms through the moment integrals, and U read at first order ("Intensities"); 7.5e-11 and 2.7e-10 measured on the RTX 3080 | |
 | Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
 

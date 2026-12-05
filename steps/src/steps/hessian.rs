@@ -23,10 +23,10 @@
 //! - `hessian` (on by default): `hessian.npy`, the symmetrized total, and
 //!   `hessian.json`, whose `asymmetry`, `sum_rule` and `gradient_max_abs`
 //!   a load reads and whose `cphf`, `frequencies`, `intensities`,
-//!   `dipole_derivative`, `quadrupole_derivative`, `octupole_derivative`
-//!   and `terms` are a report's, never read back: a loaded step takes the
-//!   CPHF's record, U and the dipole's response term from
-//!   `hessian_response`, as a run does, and forms the moments' derivatives
+//!   `dipole_derivative`, `polarizability`, `quadrupole_derivative`,
+//!   `octupole_derivative` and `terms` are a report's, never read back: a
+//!   loaded step takes the CPHF's record, U, the dipole's response term
+//!   and the polarizability from `hessian_response`, as a run does, and forms the moments' derivatives
 //!   and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms`
 //!   is refused at setup: the terms are in no file a load reads.
 //!
@@ -849,7 +849,7 @@ impl Step<MainBus> for HessianStep {
         )?;
         (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
         drop(harmonic_scope);
-        write_hessian_files(out, shared)
+        write_hessian_files(out, response.polarizability(), shared)
     }
 }
 
@@ -967,7 +967,8 @@ impl Report for HessianStep {
 /// `hessian.json`: `asymmetry`, `sum_rule`, `cphf` (`sweeps`, the most a
 /// batch took; `passes`, the J/K passes; `residual`, the largest
 /// column's), `frequencies` in cm⁻¹, `intensities`, each mode's in km/mol,
-/// `dipole_derivative`, `3 n_atom` rows of three in e, `gradient_max_abs`,
+/// `dipole_derivative`, `3 n_atom` rows of three in e, `polarizability`,
+/// `hessian_response`'s three rows of three in bohr³, `gradient_max_abs`,
 /// and under `[hessian] moment_derivatives` `quadrupole_derivative` and
 /// `octupole_derivative`, `3 n_atom` rows of six and ten in e bohr and e
 /// bohr², and each term under `[hessian] terms`. Nothing with `output`
@@ -975,7 +976,7 @@ impl Report for HessianStep {
 ///
 /// # Errors
 /// `Io`, naming the file that cannot be written.
-fn write_hessian_files(out: &HessianOutput, shared: &Shared) -> Status {
+fn write_hessian_files(out: &HessianOutput, polarizability: &[f64], shared: &Shared) -> Status {
     let config = &shared.config;
     let Some(dir) = config
         .output
@@ -997,6 +998,7 @@ fn write_hessian_files(out: &HessianOutput, shared: &Shared) -> Status {
         "frequencies": out.frequencies(),
         "intensities": out.intensities(),
         "dipole_derivative": rows(out.dipole_derivative(), 3),
+        "polarizability": rows(polarizability, 3),
         "gradient_max_abs": out.gradient_max_abs,
     });
     for (order, key) in [(2, "quadrupole_derivative"), (3, "octupole_derivative")] {
