@@ -33,11 +33,15 @@
 //! [`EriManager`]: crate::EriManager
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::budget::{
+    Budget, DeviceBuf, DeviceScratch, HeapSlab, Kind, Layout, Lease, LockId, PinnedScratch, Span,
+};
+use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto, ResidentScratch};
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::{
+    DEFAULT_MEM_PER_GPU, EriManager, HessianInto, Localized, ResidentScratch,
+};
 use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_hessian};
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
@@ -46,17 +50,19 @@ use fb_integrals_host::v_potential_en::point_charges;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
 use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian_response::{HessianResponseStep, batch_least};
 use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::localization::{Block, BlockLayout, block_layout, localize_block};
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
-use crate::steps::scf::ScfStep;
+use crate::steps::overlap::OverlapStep;
+use crate::steps::scf::{ScfOutput, ScfStep};
 use crate::steps::{
-    Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table,
-    write_file,
+    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record,
+    table, write_file,
 };
 use crate::write::write_json;
 
@@ -129,6 +135,7 @@ pub struct DfHessianOutput {
     three_center: HeapSlab<f64>,
     exchange: Option<HeapSlab<f64>>,
     cross: [HeapSlab<f64>; 2],
+    pairs: usize,
 }
 
 impl DfHessianOutput {
@@ -144,6 +151,13 @@ impl DfHessianOutput {
     #[must_use]
     pub fn cross(&self) -> [&[f64]; 2] {
         [&self.cross[0], &self.cross[1]]
+    }
+
+    /// The occupied pairs exchange's cross term was built over: `n_occ²`,
+    /// or fewer under `[hessian] cross_pair_threshold`; 0 when loaded.
+    #[must_use]
+    pub fn cross_pairs(&self) -> usize {
+        self.pairs
     }
 }
 
@@ -200,9 +214,13 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
 /// `df_hessian`'s scratch on each GPU: [`EriManager::hessian_scratch`]'s
 /// bytes at its one Coulomb pair at the start of each kind, then on gpu0
 /// M¹, `3 n_aux²`, its pinned host end, and the pair's fitted vector d,
-/// `n_aux` pinned. One layout for `mem_budget`'s declaration and `run`'s
-/// carving.
-fn df_hessian_layout(shared: &Shared, gpu: usize) -> (Layout, Layout, Option<[Span<f64>; 3]>) {
+/// `n_aux` pinned; under `[hessian] cross_pair_threshold`, gpu0's
+/// [`Localizing`] after them. One layout for `mem_budget`'s declaration
+/// and `run`'s carving.
+fn df_hessian_layout(
+    shared: &Shared,
+    gpu: usize,
+) -> (Layout, Layout, Option<[Span<f64>; 3]>, Option<Localizing>) {
     let dims = &shared.dims;
     let (device_bytes, pinned_bytes) =
         EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1, (0, 0));
@@ -217,13 +235,196 @@ fn df_hessian_layout(shared: &Shared, gpu: usize) -> (Layout, Layout, Option<[Sp
             pinned.span(q),
         ]
     });
-    (device, pinned, m1)
+    let threshold = (shared.config.hessian.as_ref()).and_then(|h| h.cross_pair_threshold);
+    let localizing = (gpu == GPU0 && threshold.is_some()).then(|| {
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        Localizing {
+            block: block_layout(&mut device, &mut pinned, n, dims.n_atom, o),
+            c: device.span(n * o),
+            w: device.span(n * o),
+            u: device.span(o * o),
+            h_c: pinned.span(n * o),
+            h_w: pinned.span(n * o),
+            h_u: pinned.span(o * o),
+            h_sorted: pinned.span(o * o),
+            h_centroids: pinned.span(4 * o),
+            h_order: pinned.span(o),
+        }
+    });
+    (device, pinned, m1, localizing)
+}
+
+/// gpu0's scratch for the cross terms' localized orbitals: the
+/// localization's block ([`block_layout`] at `n_occ`), `C_loc` as it
+/// leaves it and then `C_o U` (`n_ao × n_occ`), `W = S C_loc`, U
+/// (`n_occ²`), and pinned, `C_loc`, W, U, U sorted, each orbital's
+/// centroid and its place on the axis, and the order.
+struct Localizing {
+    block: BlockLayout,
+    c: Span<f64>,
+    w: Span<f64>,
+    u: Span<f64>,
+    h_c: Span<f64>,
+    h_w: Span<f64>,
+    h_u: Span<f64>,
+    h_sorted: Span<f64>,
+    h_centroids: Span<f64>,
+    h_order: Span<i32>,
+}
+
+/// The cross terms' localized orbitals on gpu0 (`docs/hessian.md`, "The
+/// passes", item 2): the SCF's occupied C localized by Pipek-Mezey at
+/// the localization's defaults but a looser stop (any orthogonal U is
+/// exact, a closer one only drops more pairs), then `U = C_oᵀ S C_loc`
+/// and `W = S C_loc` down; each orbital's Mulliken centroid `Σ_A R_A
+/// Σ_{μ ∈ A} C_μi W_μi`, U's columns sorted by the centroids' place along
+/// their principal axis into `h_sorted`, and that U up and `C_o U` into
+/// `c`, the cross terms' factors.
+///
+/// # Errors
+/// An enqueue's, a copy's or the localization's failure
+/// (`MaxIterationsExceeded` past its sweeps).
+#[allow(clippy::too_many_lines, reason = "the localization, step for step")]
+fn localize<'l>(
+    gpu: &mut GpuResources,
+    shared: &Shared,
+    scratch: &'l Lease<'_>,
+    spans: Localizing,
+    (scf, s): (&ScfOutput, &DeviceBuf<f64>),
+) -> Result<(DeviceScratch<'l, f64>, PinnedScratch<'l, f64>)> {
+    let dims = &shared.dims;
+    let (n, o) = (dims.n_ao, dims.n_beta);
+    // In range: the localization's check and the ERI's sizing hold n o and
+    // o² within i32.
+    let (ni, oi) = (n as i32, o as i32);
+    let mut options = LocalizationTable::default();
+    (options.max_sweeps, options.functional_tolerance) = (1000, 1e-8);
+    let mut staged = scratch.pinned(GPU0, spans.block.h_input);
+    staged[..n * o].copy_from_slice(&scf.c()[..n * o]);
+    staged[n * o..].copy_from_slice(&scf.epsilon()[..o]);
+    let mut input = scratch.device(GPU0, spans.block.input);
+    drop(gpu.stream().upload(&mut input, staged)?);
+    let mut h_c = scratch.pinned(GPU0, spans.h_c);
+    localize_block(
+        gpu,
+        shared,
+        scratch,
+        spans.block.spans,
+        &Block {
+            options: &options,
+            s,
+            input: &input,
+            n,
+            m: o,
+        },
+        &mut h_c,
+    )?;
+    let (mut c, mut w, mut u) = (
+        scratch.device(GPU0, spans.c),
+        scratch.device(GPU0, spans.w),
+        scratch.device(GPU0, spans.u),
+    );
+    let c_o = part(scf.c_device(), 0, n * o);
+    let h_c = turn_read!(gpu.stream().upload(&mut c, h_c)?)?;
+    gpu.gemm(OP_N, OP_N, ni, oi, ni, 1.0, s, ni, &c, ni, 0.0, &mut w, ni)?;
+    gpu.gemm(
+        OP_T, OP_N, oi, oi, ni, 1.0, &c_o, ni, &w, ni, 0.0, &mut u, oi,
+    )?;
+    let on = gpu.stream();
+    let downs = on
+        .download(scratch.pinned(GPU0, spans.h_w), &w)?
+        .join(on.download(scratch.pinned(GPU0, spans.h_u), &u)?)?;
+    let (h_w, h_u) = turn_read!(downs)?;
+
+    // Each orbital's Mulliken centroid, bohr, then its place along the
+    // centroids' principal axis.
+    let mut cent = scratch.pinned(GPU0, spans.h_centroids);
+    let basis = &shared.basis;
+    let (n_shells, atoms) = (basis.nshells(), shared.molecule.atoms());
+    let start = |a: usize| {
+        // In range: a is at most n_atom, a u32.
+        let shell = if a < atoms.len() {
+            basis.atom_shell_offset(a as u32)
+        } else {
+            n_shells
+        };
+        if shell < n_shells {
+            basis.ao_offset_sphe(shell) as usize
+        } else {
+            n
+        }
+    };
+    cent.fill(0.0);
+    for (a, atom) in atoms.iter().enumerate() {
+        let r = [atom.position.x, atom.position.y, atom.position.z];
+        for i in 0..o {
+            let q: f64 = (start(a)..start(a + 1))
+                .map(|m| h_c[m + n * i] * h_w[m + n * i])
+                .sum();
+            for k in 0..3 {
+                cent[3 * i + k] += q * r[k];
+            }
+        }
+    }
+    let mean: [f64; 3] =
+        std::array::from_fn(|k| (0..o).map(|i| cent[3 * i + k]).sum::<f64>() / o as f64);
+    let mut cov = [[0.0; 3]; 3];
+    for i in 0..o {
+        for (k, row) in cov.iter_mut().enumerate() {
+            for (l, v) in row.iter_mut().enumerate() {
+                *v += (cent[3 * i + k] - mean[k]) * (cent[3 * i + l] - mean[l]);
+            }
+        }
+    }
+    // The principal axis by power iteration from the widest coordinate.
+    let widest = (0..3)
+        .max_by(|&a, &b| cov[a][a].total_cmp(&cov[b][b]))
+        .unwrap_or(0);
+    let mut axis = [0.0; 3];
+    axis[widest] = 1.0;
+    for _ in 0..200 {
+        let next: [f64; 3] = std::array::from_fn(|k| (0..3).map(|l| cov[k][l] * axis[l]).sum());
+        let norm = next.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if norm == 0.0 {
+            break;
+        }
+        axis = next.map(|v| v / norm);
+    }
+    for i in 0..o {
+        cent[3 * o + i] = (0..3).map(|k| cent[3 * i + k] * axis[k]).sum();
+    }
+    let mut order = scratch.pinned(GPU0, spans.h_order);
+    for (j, v) in order.iter_mut().enumerate() {
+        // In range: j < n_occ, within i32.
+        *v = j as i32;
+    }
+    // Unstable, ties broken by the index: a stable sort's buffer would be
+    // an allocation in `run`.
+    order.sort_unstable_by(|&a, &b| {
+        (cent[3 * o + a as usize].total_cmp(&cent[3 * o + b as usize])).then(a.cmp(&b))
+    });
+    let mut sorted = scratch.pinned(GPU0, spans.h_sorted);
+    for (j, &from) in order.iter().enumerate() {
+        let from = from as usize;
+        sorted[o * j..o * (j + 1)].copy_from_slice(&h_u[o * from..o * (from + 1)]);
+    }
+    let sorted = turn_read!(gpu.stream().upload(&mut u, sorted)?)?;
+    gpu.gemm(
+        OP_N, OP_N, ni, oi, oi, 1.0, &c_o, ni, &u, oi, 0.0, &mut c, ni,
+    )?;
+    Ok((c, sorted))
 }
 
 impl Step<MainBus> for DfHessianStep {
     const NAME: &'static str = "df_hessian";
     type Output = DfHessianOutput;
-    type Reads = (EriStep, ScfStep, DfGradientStep, HessianShellStep);
+    type Reads = (
+        EriStep,
+        ScfStep,
+        DfGradientStep,
+        HessianShellStep,
+        OverlapStep,
+    );
 
     fn slot(bus: &MainBus) -> &Slot<DfHessianOutput> {
         &bus.df_hessian
@@ -276,7 +477,7 @@ impl Step<MainBus> for DfHessianStep {
             )));
         }
         for gpu in 0..budget.gpus() {
-            let (device, pinned, _) = df_hessian_layout(shared, gpu);
+            let (device, pinned, _, _) = df_hessian_layout(shared, gpu);
             budget.scratch(gpu, Kind::Device, device.bytes());
             budget.scratch(gpu, Kind::Pinned, pinned.bytes());
         }
@@ -286,6 +487,7 @@ impl Step<MainBus> for DfHessianStep {
             three_center: budget.heap(x * x),
             exchange: options.terms.then(|| budget.heap(x * x)),
             cross: [budget.heap(x * x), budget.heap(x * x)],
+            pairs: 0,
         })
     }
 
@@ -326,7 +528,7 @@ impl Step<MainBus> for DfHessianStep {
         let pass = view.read(DfGradientStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let (_, _, m1) = df_hessian_layout(shared, GPU0);
+        let (_, _, m1, localizing) = df_hessian_layout(shared, GPU0);
         let [m1, h_m1, h_d] = m1.ok_or_else(|| Error::config("df_hessian's M¹ is gpu0's"))?;
         let mut m1 = scratch.device(GPU0, m1);
         let mut h_m1 = scratch.pinned(GPU0, h_m1);
@@ -344,7 +546,27 @@ impl Step<MainBus> for DfHessianStep {
         }
         let c = part(scf.c_device(), 0, n * o);
         let pair = (&h_d[..], part(scf.d_device(), 0, n * n));
-        let side = (pairs, c, c, pair);
+        // The cross terms' factors: C, or localized, C U.
+        let threshold = (shared.config.hessian.as_ref()).and_then(|h| h.cross_pair_threshold);
+        let localized = match (localizing, threshold) {
+            (Some(spans), Some(tau)) => {
+                let _stage = scope!(info, "localization");
+                let overlap = view.read(OverlapStep);
+                Some((
+                    localize(held.gpu(GPU0), shared, scratch, spans, (&scf, overlap.s()))?,
+                    tau,
+                ))
+            }
+            _ => None,
+        };
+        let side = match &localized {
+            Some(((c_loc, _), _)) => {
+                let c_loc = part(c_loc, 0, n * o);
+                (pairs, c_loc, c_loc, pair)
+            }
+            None => (pairs, c, c, pair),
+        };
+        out.pairs = o * o;
         let _terms = scope!(info, "three-center and cross terms");
         let [cross_j, cross_k] = &mut out.cross;
         manager.hessian(
@@ -363,8 +585,20 @@ impl Step<MainBus> for DfHessianStep {
                     [side, side],
                     [&mut cross_j[..], &mut cross_k[..]],
                 )),
+                localized: localized.as_ref().map(|((_, u), tau)| Localized {
+                    rotation: &u[..],
+                    threshold: *tau,
+                    kept: &mut out.pairs,
+                }),
             },
         )?;
+        if localized.is_some() {
+            log::info!(
+                "df_hessian: the cross terms kept {} of {} occupied pairs",
+                out.pairs,
+                o * o
+            );
+        }
         write_df_files(out, shared)
     }
 }

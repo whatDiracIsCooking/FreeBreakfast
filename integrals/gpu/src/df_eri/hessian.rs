@@ -8,14 +8,14 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::{
-    DeviceBuf, DeviceScratch, Lease, LockId, ManagerId, PinnedScratch, Span,
+    DeviceBuf, DeviceScratch, Lease, LockId, ManagerId, PinnedBuf, PinnedScratch, Span,
 };
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
@@ -67,6 +67,33 @@ pub struct HessianInto<'a> {
         [(&'a [f64], Part<'a, f64>, Part<'a, f64>, CoulombPair<'a>); 2],
         [&'a mut [f64]; 2],
     )>,
+    /// The cross terms' exchange over localized occupied pairs, distant
+    /// ones dropped ([`Localized`]): given with `cross` whose store is
+    /// its own partner at `k = n_occ` and whose factors are `C U`.
+    pub localized: Option<Localized<'a>>,
+}
+
+/// The cross terms' exchange over the occupied pairs of localized orbitals,
+/// a batch's rows past a fitted pair norm dropped (`docs/hessian.md`,
+/// "The passes", item 2). Exchange's Gram matrix `−2 Σ_ij r^xᵀ_ij r^y_ij`
+/// is invariant under an orthogonal U of the occupied orbitals, as are
+/// Coulomb's t, which reads only `d = 2 Σ_i c_ii` and `D = 2 C Cᵀ`; what
+/// turns is the factors, `C U`, the caller's, and the store's two indices,
+/// `S′_ab = Σ_ij U_ia S_ij U_jb`, formed here a batch at a time from the
+/// store at C. Each batch of columns b keeps one window of rows a, from
+/// the first to the last that has `‖L⁻¹ (ab|P)‖ = ‖Lᵀ S′_ab‖ ≥ τ` for
+/// some b of the batch, b itself always: so the rows dropped are a subset
+/// of the pairs under τ, and Y, Z, `X L`, `M^x c`, the trsm and the Gram
+/// product scale with the window. The orbitals' order is the caller's;
+/// sorted along the molecule, a batch's window is near its kept pairs.
+pub struct Localized<'a> {
+    /// U, `n_occ × n_occ` column-major on the host, orthogonal.
+    pub rotation: &'a [f64],
+    /// τ, the fitted pair norm a row is kept at; 0 keeps every row.
+    pub threshold: f64,
+    /// Written: the pairs `(a, b)` the exchange term was built over,
+    /// summed over the batches and GPUs, `n_occ²` with nothing dropped.
+    pub kept: &'a mut usize,
 }
 
 /// The explicit pass's resident scratch on each GPU, in the caller's
@@ -380,7 +407,11 @@ impl EriManager {
     ///    its own L, with the factors and `M¹` crossing from gpu0 through
     ///    the host on several GPUs. Every GPU's Gram matrix and t are summed
     ///    onto gpu0 (as a J/K pass's sums are), Coulomb's Gram matrix is
-    ///    formed there, and both come down.
+    ///    formed there, and both come down. With `into.localized` the
+    ///    factors are `C U` and each batch first rotates its columns of the
+    ///    store and finds its window of rows ([`Localized`]); the walk's
+    ///    `X` and `X C` stay whole, and everything after them runs over
+    ///    the window.
     ///
     /// The cross terms read the manager's L, their two stores, factors and
     /// pairs, not B nor the explicit pass's store; with the three-center term `Σ Γ d²(mn|P)` and the host's
@@ -460,6 +491,19 @@ impl EriManager {
         }),
         "the cross terms' store and partner are each n_aux × n_occ × k with whole factors, \
          of one shape, each pair n_aux against n_ao × n_ao"
+    )]
+    #[debug_requires(
+        into.localized.as_ref().is_none_or(|loc| {
+            into.cross.as_ref().is_some_and(|(_, [a, b], _)| {
+                std::ptr::eq(a.0, b.0)
+                    && a.1.as_ptr() == b.1.as_ptr()
+                    && a.2.as_ptr() == b.2.as_ptr()
+                    && a.1.len() == a.2.len()
+                    && loc.rotation.len() * dims.n_ao * dims.n_ao == a.1.len() * a.1.len()
+            }) && loc.threshold >= 0.0
+        }),
+        "localized cross terms are over a store that is its own partner at k = n_occ, \
+         U n_occ × n_occ, τ not negative"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[track_caller]
@@ -567,18 +611,22 @@ impl EriManager {
             exchange: apart,
             gradient,
             cross,
+            localized,
         } = into;
         if let Some((m1, sides, terms)) = cross {
             let stage = fb_core_gpu::scope!("cross terms");
-            cross_terms(
+            let kept = cross_terms(
                 d,
                 bases,
                 (&mut gpus, &mut state, &self.l),
                 ons,
-                &sides,
-                m1,
+                (&sides, m1),
+                localized.as_ref().map(|loc| (loc.rotation, loc.threshold)),
                 terms,
             )?;
+            if let Some(loc) = localized {
+                *loc.kept = kept;
+            }
             stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         }
 
@@ -715,7 +763,8 @@ fn explicit(
 /// column), the two Coulomb vectors t (`3 n_atom n_aux` each) and
 /// exchange's Gram matrix (`(3 n_atom)²`), both summed over the GPU's
 /// batches, the two pairs' fitted vectors; on a GPU past gpu0, its copies
-/// of both sides' factors (at k up to `n_ao`) and M¹. Pinned: the twos,
+/// of both sides' factors (at k up to `n_ao`) and M¹; a localized run's U
+/// (`n_occ²`). Pinned: the twos,
 /// one column of a slab (`n_aux n_occ`), a block's cells, the host end of
 /// a factor or M¹ crossing from gpu0, of the Gram matrix and t summed onto
 /// gpu0, and of the fitted vectors.
@@ -736,6 +785,7 @@ struct CrossLayout {
     lc: [usize; 2],
     rc: [usize; 2],
     m1: usize,
+    rot: usize,
     h_twos: usize,
     h_pairs: usize,
     h_cells: usize,
@@ -768,6 +818,7 @@ fn cross_layout(
         lc: [r.add::<f64>(n * n_occ), r.add::<f64>(n * n_occ)],
         rc: [r.add::<f64>(n * n), r.add::<f64>(n * n)],
         m1: r.add::<f64>(3 * q * q),
+        rot: r.add::<f64>(n_occ * n_occ),
         h_twos: p.add::<f64>(n),
         h_pairs: p.add::<f64>(q * n_occ),
         h_cells: p.add::<u8>(h_cells),
@@ -827,7 +878,8 @@ fn cross_batches(
 /// buffer, on several GPUs the factors and M¹ to the others through the
 /// host, every GPU over its run of the batches ([`cross_columns`]), then
 /// the Gram matrix and both t summed onto gpu0, Coulomb's Gram matrix
-/// there, and both down.
+/// there, and both down. Localized, `(U, τ)` ([`Localized`]); it returns
+/// the pairs exchange was built over.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the cross terms, step for step")]
 #[allow(
@@ -839,10 +891,13 @@ fn cross_terms(
     (basis, aux): (&BasisSet, &BasisSet),
     (gpus, state, ls): (&mut [&mut GpuResources], &mut [GpuState], &[DeviceBuf<f64>]),
     ons: &mut [OnGpu<'_>],
-    sides: &[(&[f64], Part<'_, f64>, Part<'_, f64>, CoulombPair<'_>); 2],
-    m1: Part<'_, f64>,
+    (sides, m1): (
+        &[(&[f64], Part<'_, f64>, Part<'_, f64>, CoulombPair<'_>); 2],
+        Part<'_, f64>,
+    ),
+    localized: Option<(&[f64], f64)>,
     [coulomb, exchange]: [&mut [f64]; 2],
-) -> Status {
+) -> Result<usize> {
     let (n, q, n_atom) = (d.n_ao, d.n_aux, basis.natoms() as usize);
     let (n3, n_gpus) = (3 * n_atom, gpus.len());
     let [a, b] = sides;
@@ -896,8 +951,9 @@ fn cross_terms(
         sizes,
         kept: &kept,
         bra_recs: &bra_recs,
+        localized,
     };
-    fan_out(work, |(((gpu, st), l_fac), on)| {
+    let pairs = fan_out(work, |(((gpu, st), l_fac), on)| {
         let mine = &batches[share(batches.len(), gpu.gpu(), n_gpus)];
         cross_columns(
             d,
@@ -909,7 +965,9 @@ fn cross_terms(
             &plan,
             mine,
         )
-    })?;
+    })?
+    .into_iter()
+    .sum();
 
     // Exchange's Gram matrix and both t summed onto gpu0's scratch, behind
     // every GPU's walks; Coulomb's Gram matrix beside it.
@@ -970,13 +1028,14 @@ fn cross_terms(
     }
     *h_gram = Some(home);
     stage.end([gpu0.stream()])?;
-    Ok(())
+    Ok(pairs)
 }
 
 /// What every GPU's share of the cross terms reads of their cut: the
 /// layout, the store's `(n_occ, k)`, its sides, the store columns a
 /// batch, whether U is held over the walks, [`block_sizes`], the kept
-/// pairs and each class's bra records over them ([`bra_work`]).
+/// pairs and each class's bra records over them ([`bra_work`]), and a
+/// localized run's `(U, τ)`.
 struct CrossPlan<'p> {
     l: &'p CrossLayout,
     shape: (usize, usize),
@@ -986,6 +1045,7 @@ struct CrossPlan<'p> {
     sizes: (usize, usize, usize),
     kept: &'p [Vec<[i32; 4]>],
     bra_recs: &'p [usize],
+    localized: Option<(&'p [f64], f64)>,
 }
 
 /// One GPU's batches `mine`, each a run of store columns p, its factors
@@ -995,6 +1055,9 @@ struct CrossPlan<'p> {
 /// each side, `− M^x S`, the trsm, and the batch's products added into the
 /// Gram matrix. gpu0's first batch also builds both sides' t: its walk
 /// contracts X with each pair's density, then `− M^x d` and the trsm.
+/// Localized, each batch's columns are rotated and its window of rows
+/// found first ([`window`]), and everything after the walk's X and `X C`
+/// runs over that window. It returns the pairs `(a, b)` its batches kept.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the walk, step for step")]
 #[allow(
@@ -1010,7 +1073,7 @@ fn cross_columns(
     m1: Part<'_, f64>,
     plan: &CrossPlan<'_>,
     mine: &[Range<usize>],
-) -> Status {
+) -> Result<usize> {
     let (n, q) = (d.n_ao, d.n_aux);
     let (n2, n_atom) = (n * n, basis.natoms() as usize);
     let n3 = 3 * n_atom;
@@ -1023,6 +1086,7 @@ fn cross_columns(
         sizes,
         kept,
         bra_recs,
+        localized,
     } = *plan;
     let ring: &ForkStream = &st.ring[0];
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
@@ -1054,12 +1118,13 @@ fn cross_columns(
     let mut t = buf.tenant(&l.r.span::<f64>(l.t, 2 * n3 * q));
     let mut gram = buf.tenant(&l.r.span::<f64>(l.gram, n3 * n3));
     let mut dd = buf.tenant(&l.r.span::<f64>(l.dd, 2 * q));
+    let mut rot = buf.tenant(&l.r.span::<f64>(l.rot, o * o));
     let (left, lower, non_unit) = (
         wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
         wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
         wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
     );
-    let (ni, qi, oi, n3i) = (n as i32, q as i32, o as i32, n3 as i32);
+    let (ni, qi, n3i) = (n as i32, q as i32, n3 as i32);
     gpu.stream().zero(&mut t)?;
     gpu.stream().zero(&mut gram)?;
 
@@ -1068,8 +1133,14 @@ fn cross_columns(
     let mut h_twos = pinned.tenant(&l.p.span::<f64>(l.h_twos, n));
     h_twos.fill(2.0);
     drop(ring_wait!(ring.stream().upload(&mut twos, h_twos)?)?);
+    if let Some((u_host, _)) = localized {
+        let mut h_rot = pinned.tenant(&l.p.span::<f64>(l.h_x, o * o));
+        h_rot.copy_from_slice(u_host);
+        drop(ring_wait!(ring.stream().upload(&mut rot, h_rot)?)?);
+    }
     ring.record_join()?;
     ring.join_into(gpu.stream())?;
+    let mut pairs = 0;
 
     let blocks = atom_blocks(aux);
     let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
@@ -1079,24 +1150,25 @@ fn cross_columns(
         let batch = fb_core_gpu::scope!("batch");
         let stage = fb_core_gpu::scope!(trace, "columns up");
         let (j0, jb) = (js.start, js.len());
-        let (jbi, qoj) = (jb as i32, q * o * jb);
-        // A coordinate's block of a side: n_aux × n_occ jb, column (i, j0
-        // + jl) at i + n_occ jl.
+        let jbi = jb as i32;
         let nbj = |nb: usize| (nb * jb) as i64;
         // Each side's columns up, a column at a time, behind the GPU's
         // work so far (the last batch's reads of them), and on the first
-        // batch the pairs' fitted vectors.
+        // batch the pairs' fitted vectors; localized, the rotated columns
+        // over the batch's window of rows i0..i0 + ob in their place.
         ring.fork_from(gpu.stream())?;
-        let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_pairs, q * o));
-        for (s, side) in sides[..n_sides].iter().enumerate() {
-            for jl in 0..jb {
-                h_col.copy_from_slice(&side.0[q * o * (j0 + jl)..][..q * o]);
-                let col_up = (ring.stream())
-                    .upload(&mut part_mut(&mut cf, s * qoj + q * o * jl, q * o), h_col)?;
-                h_col = ring_wait!(col_up)?;
+        if localized.is_none() {
+            let qoj = q * o * jb;
+            let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_pairs, q * o));
+            for (s, side) in sides[..n_sides].iter().enumerate() {
+                for jl in 0..jb {
+                    h_col.copy_from_slice(&side.0[q * o * (j0 + jl)..][..q * o]);
+                    let col_up = (ring.stream())
+                        .upload(&mut part_mut(&mut cf, s * qoj + q * o * jl, q * o), h_col)?;
+                    h_col = ring_wait!(col_up)?;
+                }
             }
         }
-        drop(h_col);
         if coulomb {
             let mut h_d = pinned.tenant(&l.p.span::<f64>(l.h_dd, q));
             for (s, side) in sides.iter().enumerate() {
@@ -1107,6 +1179,23 @@ fn cross_columns(
         }
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
+        let (i0, ob) = match localized {
+            Some((_, tau)) => window(
+                gpu,
+                ring,
+                (pinned, &l.p, l.h_pairs, l.h_x),
+                (sides[0].0, tau),
+                (&mut cf, &mut r, &mut x),
+                (&rot, l_fac),
+                (q, o, columns),
+                js,
+            )?,
+            None => (0, o),
+        };
+        pairs += ob * jb;
+        // A coordinate's block of a side: n_aux × ob jb, column (i, j0 +
+        // jl) at i − i0 + ob jl, the window's rows i.
+        let (obi, qoj) = (ob as i32, q * ob * jb);
         gpu.stream()
             .zero(&mut part_mut(&mut r, 0, n_sides * n3 * qoj))?;
         stage.end([gpu.stream()])?;
@@ -1213,9 +1302,11 @@ fn cross_columns(
                         ni,
                     )?;
                     stage.end([gpu.stream()])?;
-                    // U[m](P, i) = Σ_n X[m][n][P] L_ni at P + nb (i + n_occ m),
-                    // a block's own or, held, its slot of every block's,
-                    // formed on the GPU's first batch.
+                    // U[m](P, i) = Σ_n X[m][n][P] L_ni at P + nb (i + uo m):
+                    // a block's own over the window's rows (uo = ob) or,
+                    // held, its slot of every block's over every row (uo =
+                    // n_occ), formed on the GPU's first batch.
+                    let (uo, ui) = if held { (o, i0) } else { (ob, 0) };
                     let u0 = if held {
                         s * 3 * n * q + 3 * n * o * p0 + kx * n * nb * o
                     } else {
@@ -1223,28 +1314,29 @@ fn cross_columns(
                     };
                     if !held || at == 0 {
                         let stage = fb_core_gpu::scope!(trace, "X L");
+                        let (from, cols) = if held { (0, o) } else { (i0, ob) };
                         gpu.gemm_strided_batched(
                             OP_N,
                             OP_N,
                             nbi,
-                            oi,
+                            cols as i32,
                             ni,
                             1.0,
                             &xk,
                             nbi,
                             (nb * n) as i64,
-                            &lf,
+                            &part(&lf, n * from, n * cols),
                             ni,
                             0,
                             0.0,
-                            &mut part_mut(&mut u, u0, n * nb * o),
+                            &mut part_mut(&mut u, u0, n * nb * cols),
                             nbi,
-                            (nb * o) as i64,
+                            (nb * cols) as i64,
                             ni,
                         )?;
                         stage.end([gpu.stream()])?;
                     }
-                    let ub = part(&u, u0, n * nb * o);
+                    let ub = part(&u, u0, n * nb * uo);
                     let stage = fb_core_gpu::scope!(trace, "Y and Z");
                     for (a, ma) in orbital.iter().enumerate() {
                         let own = a == block_atom;
@@ -1266,36 +1358,37 @@ fn cross_columns(
                                 OP_N,
                                 OP_N,
                                 nbi,
-                                oi,
+                                obi,
                                 wa as i32,
                                 alpha,
                                 &part(&w, nb * jb * m0, nb * jb * (n - m0)),
                                 nbi * jbi,
                                 nb as i64,
-                                &part(&lf, m0, n * o - m0),
+                                &part(&lf, m0 + n * i0, n * ob - m0),
                                 ni,
                                 0,
                                 beta,
                                 &mut v,
                                 nbi,
-                                (nb * o) as i64,
+                                (nb * ob) as i64,
                                 jbi,
                             )?;
                             // The swapped half: Σ_m U[m](P, i) R_mp.
+                            let us = nb * (uo * m0 + ui);
                             gpu.gemm(
                                 OP_N,
                                 OP_N,
-                                nbi * oi,
+                                nbi * obi,
                                 jbi,
                                 wa as i32,
                                 alpha,
-                                &part(&ub, nb * o * m0, nb * o * (n - m0)),
-                                nbi * oi,
+                                &part(&ub, us, nb * uo * n - us),
+                                nbi * uo as i32,
                                 &part(&cj, m0, n * jb - m0),
                                 ni,
                                 1.0,
                                 &mut v,
-                                nbi * oi,
+                                nbi * obi,
                             )?;
                         }
                         // Into r's block at A: B's rows, column (i, p).
@@ -1304,7 +1397,7 @@ fn cross_columns(
                             OP_N,
                             OP_N,
                             nbi,
-                            oi * jbi,
+                            obi * jbi,
                             1.0,
                             &v,
                             nbi,
@@ -1322,7 +1415,7 @@ fn cross_columns(
         // − M^x S and on the first batch − M^x d: M¹[k]'s rows on A against
         // the columns, and their transpose against the columns' rows on A.
         let stage = fb_core_gpu::scope!(trace, "M^x");
-        let (qoji, owide) = (qoj as i32, oi * jbi);
+        let (qoji, owide) = (qoj as i32, obi * jbi);
         for (a, (_, pa)) in blocks.iter().enumerate() {
             if pa.is_empty() {
                 continue;
@@ -1461,7 +1554,183 @@ fn cross_columns(
         stage.end([gpu.stream()])?;
         batch.end([gpu.stream()])?;
     }
-    Ok(())
+    Ok(pairs)
+}
+
+/// A localized batch's columns `js` of `store` (`n_aux × n_occ × n_occ` at
+/// C, [`EriManager::hessian`]'s layout), rotated by `rot` (U on the
+/// device, `n_occ²`), and its window ([`Localized`]): returns `(i0, ob)`
+/// and leaves in `cf` the rotated columns over the window's rows,
+/// `S′_ab` at `Q + n_aux (a − i0 + ob jl)` for `b = j0 + jl`. `r`, `x`
+/// and the pinned `h_pairs` (a column) and `h_x` are its scratch, which
+/// the walk rewrites after it:
+///
+/// 1. `Ŝ = S U[:, js]`, `(n_aux n_occ) × jb`, through `cf` a run of at
+///    most `columns` store columns at a time, then `S′_b = Ŝ_b U`, a
+///    batch over b, at `r`'s second block of `n_aux n_occ jb`;
+/// 2. `N = Lᵀ S′` at its third block, a panel of L's columns at a time
+///    copied into `x` with their upper rows zeroed (the factor's buffer
+///    keeps the metric's upper triangle), and `‖N_ab‖²` at its first;
+/// 3. those down, the window on the host, and `cf` packed from `S′`.
+#[allow(clippy::too_many_arguments, reason = "a localized batch's inputs")]
+#[allow(clippy::too_many_lines, reason = "the window, step for step")]
+fn window(
+    gpu: &mut GpuResources,
+    ring: &ForkStream,
+    (pinned, lp, h_pairs, h_x): (&mut PinnedBuf<u8>, &Regions, usize, usize),
+    (store, tau): (&[f64], f64),
+    (cf, r, x): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    (rot, l_fac): (&impl DeviceSlice<f64>, &DeviceBuf<f64>),
+    (q, o, columns): (usize, usize, usize),
+    js: &Range<usize>,
+) -> Result<(usize, usize)> {
+    let (j0, jb) = (js.start, js.len());
+    let whole = q * o * jb;
+    let (qi, oi, jbi, qoi) = (q as i32, o as i32, jb as i32, (q * o) as i32);
+    // Ŝ = S U[:, js], a run of store columns at a time through cf.
+    for c0 in (0..o).step_by(columns) {
+        let nc = columns.min(o - c0);
+        ring.fork_from(gpu.stream())?;
+        let mut h_col = pinned.tenant(&lp.span::<f64>(h_pairs, q * o));
+        for c in 0..nc {
+            h_col.copy_from_slice(&store[q * o * (c0 + c)..][..q * o]);
+            let up = ring
+                .stream()
+                .upload(&mut part_mut(&mut *cf, q * o * c, q * o), h_col)?;
+            h_col = ring_wait!(up)?;
+        }
+        drop(h_col);
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            qoi,
+            jbi,
+            nc as i32,
+            1.0,
+            &part(&*cf, 0, q * o * nc),
+            qoi,
+            &part(rot, c0 + o * j0, o * jb - c0),
+            oi,
+            if c0 == 0 { 0.0 } else { 1.0 },
+            &mut part_mut(&mut *r, 0, whole),
+            qoi,
+        )?;
+    }
+    // S′_b = Ŝ_b U into the second block.
+    {
+        let (hat, mut turned) = split_at_mut(&mut *r, whole);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            qi,
+            oi,
+            oi,
+            1.0,
+            &hat,
+            qi,
+            (q * o) as i64,
+            rot,
+            oi,
+            0,
+            0.0,
+            &mut part_mut(&mut turned, 0, whole),
+            qi,
+            (q * o) as i64,
+            jbi,
+        )?;
+    }
+    // N = Lᵀ S′ into the third block, a panel of L's lower columns at a
+    // time, then ‖N_ab‖² into the first.
+    let pw = q.min(x.len() / q);
+    for p0 in (0..q).step_by(pw) {
+        let pn = pw.min(q - p0);
+        let mut panel = part_mut(&mut *x, 0, q * pn);
+        gpu.stream().zero(&mut panel)?;
+        for c in 0..pn {
+            let col = p0 + c;
+            gpu.stream().copy_device(
+                &mut part_mut(&mut panel, q * c + col, q - col),
+                &part(l_fac, col + q * col, q - col),
+            )?;
+        }
+        let (turned, mut below) = split_at_mut(&mut *r, 2 * whole);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            pn as i32,
+            oi * jbi,
+            qi,
+            1.0,
+            &part(&*x, 0, q * pn),
+            qi,
+            &part(&turned, whole, whole),
+            qi,
+            0.0,
+            &mut part_mut(&mut below, p0, whole - p0),
+            qi,
+        )?;
+    }
+    {
+        let (mut first, rest) = split_at_mut(&mut *r, 2 * whole);
+        let norms = part(&rest, 0, whole);
+        gpu.gemm_strided_batched(
+            OP_T,
+            OP_N,
+            1,
+            1,
+            qi,
+            1.0,
+            &norms,
+            qi,
+            q as i64,
+            &norms,
+            qi,
+            q as i64,
+            0.0,
+            &mut part_mut(&mut first, 0, o * jb),
+            1,
+            1,
+            oi * jbi,
+        )?;
+    }
+    ring.fork_from(gpu.stream())?;
+    let home = pinned.tenant(&lp.span::<f64>(h_x, o * jb));
+    let home = ring_wait!(ring.stream().download(home, &part(&*r, 0, o * jb))?)?;
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    let (mut lo, mut hi) = (j0, j0 + jb);
+    for jl in 0..jb {
+        for (a, &norm2) in home[o * jl..o * (jl + 1)].iter().enumerate() {
+            if norm2 >= tau * tau {
+                (lo, hi) = (lo.min(a), hi.max(a + 1));
+            }
+        }
+    }
+    drop(home);
+    let ob = hi - lo;
+    // cf packed from S′ over the window.
+    let turned = part(&*r, whole + q * lo, whole - q * lo);
+    gpu.geam(
+        OP_N,
+        OP_N,
+        (q * ob) as i32,
+        jbi,
+        1.0,
+        &turned,
+        qoi,
+        0.0,
+        &turned,
+        qoi,
+        &mut part_mut(&mut *cf, 0, q * ob * jb),
+        (q * ob) as i32,
+    )?;
+    Ok((lo, ob))
 }
 
 #[cfg(test)]

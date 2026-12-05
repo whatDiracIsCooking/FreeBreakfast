@@ -115,7 +115,9 @@ use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, HessianInto, ResidentScratch};
+use fb_integrals::df_eri::{
+    EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch,
+};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
 /// The step of the central difference, bohr.
@@ -185,6 +187,9 @@ struct Shared {
     job: Job,
     /// The fitted pairs the explicit pass reads: empty for the gradient.
     pairs: Vec<f64>,
+    /// The cross terms over localized pairs ([`Localized`]): U, `n_occ²`,
+    /// and τ; the factors `C U`.
+    localized: Option<(Vec<f64>, f64)>,
 }
 
 struct Run {
@@ -323,6 +328,9 @@ struct ProbeOutput {
     /// factors' staging.
     partner: Option<[DeviceBuf<f64>; 3]>,
     h_partner: Option<PinnedBuf<f64>>,
+    /// Localized: the cross terms' factors `C U`, and the pairs they kept.
+    c_loc: Option<DeviceBuf<f64>>,
+    kept: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -378,6 +386,8 @@ impl Step<Run> for Probe {
             partner: matches!(s.job, Job::Partner { .. })
                 .then(|| std::array::from_fn(|_| budget.device(0, n * n))),
             h_partner: matches!(s.job, Job::Partner { .. }).then(|| budget.pinned(0, n * n)),
+            c_loc: s.localized.as_ref().map(|_| budget.device(0, n * o)),
+            kept: 0,
         })
     }
 
@@ -394,7 +404,16 @@ impl Step<Run> for Probe {
         let mut h_c = out.h_c.take().expect("C's staging is home");
         h_c.copy_from_slice(&s.c);
         let gpu = held.gpu(0);
-        out.h_c = Some(gpu.stream().upload(&mut out.c, h_c)?.sync()?);
+        let mut h_c = gpu.stream().upload(&mut out.c, h_c)?.sync()?;
+        if let (Some((u, _)), Some(c_loc)) = (&s.localized, out.c_loc.as_mut()) {
+            for j in 0..o {
+                for m in 0..n {
+                    h_c[m + n * j] = (0..o).map(|i| s.c[m + n * i] * u[i + o * j]).sum();
+                }
+            }
+            h_c = gpu.stream().upload(c_loc, h_c)?.sync()?;
+        }
+        out.h_c = Some(h_c);
         let eri = view.read(EriS);
         out.jk_width = eri.manager.jk_width();
         let c = part(&out.c, 0, n * o);
@@ -475,6 +494,7 @@ impl Step<Run> for Probe {
                             ],
                             [&mut cj[..], &mut ck[..]],
                         )),
+                        localized: None,
                     },
                 )
             }
@@ -494,7 +514,8 @@ impl Step<Run> for Probe {
                 // its one pair, d = 2 Σ_i c_ii against D.
                 let d = fitted_coulomb(&s.pairs, q, o);
                 let pair = (&d[..], part(&out.d, 0, n * n));
-                let side = (&s.pairs[..], c, c, pair);
+                let factor = out.c_loc.as_ref().map_or(c, |c_loc| part(c_loc, 0, n * o));
+                let side = (&s.pairs[..], factor, factor, pair);
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
@@ -512,6 +533,11 @@ impl Step<Run> for Probe {
                                 [side, side],
                                 [&mut cj[..], &mut ck[..]],
                             )
+                        }),
+                        localized: s.localized.as_ref().map(|(u, tau)| Localized {
+                            rotation: u,
+                            threshold: *tau,
+                            kept: &mut out.kept,
                         }),
                     },
                 )
@@ -637,6 +663,8 @@ struct Found {
     gradient: Vec<f64>,
     cross: [Vec<f64>; 2],
     jk_width: usize,
+    /// Localized, the pairs the cross terms kept.
+    kept: usize,
 }
 
 /// The plan of `job` on `m` at `mem_per_gpu` and C (`c`, the fixed C of
@@ -649,6 +677,19 @@ fn run_on(
     mem_per_gpu: Option<u64>,
     job: Job,
     pairs: &[f64],
+) -> Found {
+    run_full(devices, m, c, mem_per_gpu, job, pairs, None)
+}
+
+/// [`run_on`] with the cross terms over localized pairs, `(U, τ)`.
+fn run_full(
+    devices: &[i32],
+    m: &Molecule,
+    c: Option<&[f64]>,
+    mem_per_gpu: Option<u64>,
+    job: Job,
+    pairs: &[f64],
+    localized: Option<(Vec<f64>, f64)>,
 ) -> Found {
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
@@ -687,6 +728,7 @@ fn run_on(
             n_occ,
             job,
             pairs: pairs.to_vec(),
+            localized,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -709,6 +751,7 @@ fn run_on(
         gradient: probe.gradient.clone(),
         cross: probe.cross.clone(),
         jk_width: probe.jk_width,
+        kept: probe.kept,
     }
 }
 
@@ -1428,6 +1471,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
                 exchange: None,
                 gradient: (WHICH == WHOLE).then_some(out.gradient.as_mut_slice()),
                 cross: None,
+                localized: None,
             },
         )
     }
@@ -1476,6 +1520,7 @@ fn store_on(devices: &[i32], mem_per_gpu: Option<u64>, pieces: bool) -> StoreFou
             n_occ: N_OCC,
             job: EXPLICIT,
             pairs: Vec::new(),
+            localized: None,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -1696,4 +1741,142 @@ fn a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run()
             );
         }
     }
+}
+
+/// The skew water beside itself moved `shift` bohr along z, and a C of
+/// ten columns local to one water each: [`c_of`]'s values on the first
+/// water's AOs in columns 0 to 4 and on the second's in 5 to 9, zero
+/// elsewhere, so a pair across the waters has an overlap density only
+/// through the tails of their AOs.
+fn local_dimer(shift: f64) -> (Molecule, Vec<f64>) {
+    let mut atoms = water().atoms().to_vec();
+    atoms.extend(water().atoms().iter().map(|a| {
+        let mut b = *a;
+        b.position.z += shift;
+        b
+    }));
+    let m = Molecule::new(atoms, 0, 1);
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(&m)
+        .unwrap();
+    let n = EriDims::count(&basis, None).n_ao;
+    let half = n / 2;
+    let pattern = c_of(n, 10);
+    let mut c = vec![0.0; n * 10];
+    for j in 0..10 {
+        let rows = if j < 5 { 0..half } else { half..n };
+        for r in rows {
+            c[r + n * j] = pattern[r + n * j];
+        }
+    }
+    (m, c)
+}
+
+/// A product of Givens rotations of `o` orbitals, every pair turned by
+/// its own angle: orthogonal, mixing every column with every other.
+fn rotation(o: usize) -> Vec<f64> {
+    let mut u = vec![0.0; o * o];
+    for i in 0..o {
+        u[i + o * i] = 1.0;
+    }
+    for i in 0..o {
+        for j in i + 1..o {
+            let t = 0.3 + 0.1 * (i * o + j) as f64;
+            let (cs, sn) = (t.cos(), t.sin());
+            for r in 0..o {
+                let (a, b) = (u[r + o * i], u[r + o * j]);
+                u[r + o * i] = cs * a - sn * b;
+                u[r + o * j] = sn * a + cs * b;
+            }
+        }
+    }
+    u
+}
+
+/// The cross terms over localized pairs (`Localized`) against the plain
+/// ones, on a water dimer 12 bohr apart at a C of columns local to one
+/// water each ([`local_dimer`]), the ERI buffer sized for the fewest
+/// occupied columns a batch the plan allows (at most five), so a batch's
+/// window can leave rows out.
+///
+/// - **Rotated, every pair kept** (a Givens product U mixing all ten
+///   orbitals, τ = 0): the factors `C U` and the store rotated in the
+///   pass give the plain run's Gram matrices within 1e-10 of each term's
+///   largest element: exchange's sum over the pairs and Coulomb's t are
+///   invariant under U, so only the order of the sums moves them.
+/// - **Local, distant pairs dropped** (U = 1, τ = 3.2e-6, the count's,
+///   #2701): fewer pairs than `n_occ²`, and each element within the bar of
+///   `docs/hessian.md`, "The bars", 1e-6 hartree/bohr², the first-order
+///   estimate the count fixed.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn localized_cross_terms_hold_to_the_canonical_ones() {
+    let (m, c) = local_dimer(12.0);
+    let o = 10;
+    // The narrowest batch the plan's least leaves, at most five columns,
+    // the ERI buffer no wider: one water's orbitals or fewer a batch.
+    let place = |aux: bool| {
+        let name = if aux { "cc-pvdz-jkfit" } else { "cc-pvdz" };
+        let set = if aux {
+            fb_io::basis::resolve_aux_basis(name)
+        } else {
+            fb_io::basis::resolve_basis(name)
+        };
+        set.unwrap().primitive_normalized().place(&m).unwrap()
+    };
+    let aux = place(true);
+    let dims = EriDims::count(&place(false), Some(&aux));
+    let floor = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    let columns = (2..=5)
+        .find(|&k| EriManager::hessian_least(&dims, &aux, o, k).0 as u64 >= floor)
+        .expect("a batch of at most five columns holds the plan's least");
+    let mem = EriManager::hessian_least(&dims, &aux, o, columns).0 as u64;
+    let gradient = run_full(&[0], &m, Some(&c), None, Job::Gradient, &[], None);
+    let job = Job::Hessian {
+        split: false,
+        cross: Some(columns),
+    };
+    let at = |localized| {
+        run_full(
+            &[0],
+            &m,
+            Some(&c),
+            Some(mem),
+            job,
+            &gradient.pairs,
+            localized,
+        )
+    };
+    let plain = at(None);
+    let turned = at(Some((rotation(o), 0.0)));
+    let mut identity = vec![0.0; o * o];
+    for i in 0..o {
+        identity[i + o * i] = 1.0;
+    }
+    let dropped = at(Some((identity, 3.2e-6)));
+    let mut report = format!(
+        "water dimer 12 bohr apart, {columns} columns a batch: rotated keeps {}, τ = 3.2e-6 \
+         keeps {} of {}",
+        turned.kept,
+        dropped.kept,
+        o * o
+    );
+    let mut fails = Vec::new();
+    for (t, name) in ["coulomb", "exchange"].iter().enumerate() {
+        let (miss, largest) = worst(&turned.cross[t], &plain.cross[t]);
+        let (gone, _) = worst(&dropped.cross[t], &plain.cross[t]);
+        report += &format!("; {name}: rotated {miss:.1e} of {largest:.3}, dropped {gone:.1e}");
+        if miss > 1e-10 * largest {
+            fails.push(format!("{name} rotated"));
+        }
+        if gone > 1e-6 {
+            fails.push(format!("{name} dropped"));
+        }
+    }
+    println!("{report}");
+    assert_eq!(turned.kept, o * o, "{report}");
+    assert!(dropped.kept < o * o, "nothing dropped: {report}");
+    assert!(fails.is_empty(), "{fails:?}: {report}");
 }

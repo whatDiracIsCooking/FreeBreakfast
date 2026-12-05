@@ -983,6 +983,14 @@ const OPTIONAL_TABLES: [OptionalTable; 30] = [
                         hessian.at, hessian.moment_derivatives
                     )));
                 }
+                if hessian.cross_pair_threshold.is_some() {
+                    return Err(Error::unsupported(format!(
+                        "{}: [hessian] cross_pair_threshold beside calculation = \
+                         \"mp2_hessian\", whose cross terms are over its separable density's \
+                         partnered factors, every pair",
+                        hessian.at
+                    )));
+                }
                 Ok(())
             }
             _ => Ok(()),
@@ -1995,6 +2003,7 @@ impl GradientTable {
 /// assert_eq!(table.explicit_orbital_hessian, None);
 /// assert_eq!(table.mo_store_product, None);
 /// assert_eq!(table.moment_derivatives, 1);
+/// assert_eq!(table.cross_pair_threshold, None);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
@@ -2067,6 +2076,15 @@ pub struct HessianTable {
     /// held when it fits the host cap, and otherwise the runs are of
     /// 256 MiB.
     pub one_electron_bytes: Option<u64>,
+    /// τ, the fitted pair norm `‖L⁻¹ (ij|P)‖` under which `df_hessian`'s
+    /// cross terms drop an occupied pair: set, positive, the cross terms
+    /// run over Pipek-Mezey orbitals sorted along the molecule's long
+    /// axis, each batch of columns over the one window of rows that holds
+    /// every pair at or past τ (`docs/hessian.md`, "The passes", item 2).
+    /// Absent, the default, every pair in the canonical orbitals: no τ
+    /// keeps a bar on every molecule, since the dropped pairs' sum grows
+    /// with its length (`docs/hessian.md`, "The bars").
+    pub cross_pair_threshold: Option<f64>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -2088,6 +2106,7 @@ impl Default for HessianTable {
             mo_store_product: None,
             moment_derivatives: 1,
             one_electron_bytes: None,
+            cross_pair_threshold: None,
             load: false,
             write: None,
             at: String::new(),
@@ -2118,6 +2137,14 @@ impl HessianTable {
         if self.max_iterations == 0 {
             return Err(Error::config(format!(
                 "{at}: [hessian] max_iterations is at least 1"
+            )));
+        }
+        if let Some(tau) = self.cross_pair_threshold
+            && !(tau > 0.0 && tau.is_finite())
+        {
+            return Err(Error::config(format!(
+                "{at}: [hessian] cross_pair_threshold = {tau}, which is not a positive finite \
+                 number"
             )));
         }
         let most = fb_integrals_host::r_moment::MAX_ORDER;

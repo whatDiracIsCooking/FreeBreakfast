@@ -163,7 +163,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 // a J/K pass does (`crate::conventional`).
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch};
-pub use hessian::HessianInto;
+pub use hessian::{HessianInto, Localized};
 pub use manager::EriManager;
 pub use pass::pair_columns;
 
