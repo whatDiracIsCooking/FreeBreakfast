@@ -505,14 +505,36 @@ about 4 s a coordinate of fit and pass two, and the explicit and
 response parts at gly3's scaled put the run near 8,600 s, past the hour:
 gly3 is the full run.
 
+**gly3 after #2743**, the batch chosen by the phase's tasks
+(`mp2_hessian_amplitudes`' doc): the same config, binary and card at
+fe4d5f7a plus #2743, one run. The amplitudes' batch is 12 of 2 atoms and
+its phase resident in blocks of 14, 6 perturbations a pass: 36 tasks
+over the batches where the widest batch's phase took 1,368. The Hessian
+is the run above's to 1.8e-11 hartree/bohr², its largest element 0.968.
+
+| gly3 | Before, 7c3dca27 | After #2743 |
+|---|---|---|
+| Execute mode | 1189.45 s | 311.38 s |
+| `mp2_hessian_amplitudes` | 1091.87 s, 91.8 % | 219.60 s, 70.5 % |
+| `first-order B_ia` | 21.60 s ×3 | 23.62 s ×12 |
+| **`response phase`** | **992.86 s ×3**, 13.8 s a coordinate | **122.86 s ×12**, 1.71 s a coordinate |
+| Its plan, host heap; pinned scratch | 4.32 GiB; 1.92 GiB | 1.29 GiB; 641 MiB |
+
 What the tables say:
 
 - **The amplitudes' response phase is the run**: 83.5 % of gly3, and 84 %
   of gly5's estimate. Its width is what moved it: glycine's phase took
   all 30 perturbations a pass in blocks of 15 occupied, 0.049 s a
-  coordinate; gly3's, one a pass in blocks of 2, 13.8 s. The batch is
+  coordinate; gly3's, one a pass in blocks of 2, 13.8 s. The batch was
   cut first, the most atoms whose `B̃^x` fits `[mp2] mem_per_gpu`, and
-  the phase gets what is left (#2743).
+  the phase got what was left. A task of the phase recomputes every row
+  of the zeroth-order amplitudes, shared by its pass's perturbations, so
+  #2743 takes the batch whose phases make the fewest tasks: gly3's phase
+  is then 122.9 s, 8.1× less, and the run 3.8× shorter; the extra
+  batches' `first-order B_ia` cost 2.0 s. gly5 at the defaults is not
+  moved by it: its widest batch, two atoms with the phase streamed, is
+  already its fewest tasks, 1,121, the phase there wanting its flops cut
+  (#2664) or more of the card.
 - **The estimates.** Glycine's one batch is its run. gly3's, from
   glycine's scopes scaled by their orders (the response phase by
   `n_act² n_vir² n_aux` a coordinate), was about 620 s against the

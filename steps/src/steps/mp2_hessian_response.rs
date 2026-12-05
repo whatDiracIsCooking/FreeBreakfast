@@ -139,12 +139,19 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 /// first-order amplitudes and Γ are never formed and its row of this part
 /// is zero.
 ///
-/// **A batch of atoms at a time**, s of them, `3 s` coordinates, the
-/// widest whose first-order `B_ia` on gpu0, `3 s n_aux n_act n_vir`
-/// doubles, leaves the response phase its least within `[mp2]
-/// mem_per_gpu` ([`ResponsePhase::least_bytes`]), the phase cut from the
-/// rest; unset, the limit is the 2 GiB default raised to one atom's. For
-/// each batch:
+/// **A batch of atoms at a time**, s of them, `3 s` coordinates. A batch's
+/// first-order `B_ia` on gpu0, `3 s n_aux n_act n_vir` doubles, and the
+/// response phase share `[mp2] mem_per_gpu`, the phase cut from what the
+/// batch leaves; unset, the limit is the 2 GiB default raised to one
+/// atom's and the phase's least ([`ResponsePhase::least_bytes`]). Of the
+/// batches that fit, s is the one whose phases take the fewest
+/// [`tasks`](ResponsePhase::tasks) over every batch, the wider on a tie:
+/// a task recomputes every row of the zeroth-order amplitudes, which its
+/// pass's perturbations share, while the rest of the phase's work goes
+/// with the perturbations whatever the batch, so a batch too wide for
+/// the phase to keep its width costs more than the extra batches of a
+/// narrower one (`docs/mp2_hessian.md`, "What a run measured"). For each
+/// batch:
 ///
 /// 1. `B^[x]`, [`EriManager::transform_derivative`] over the batch's atoms
 ///    between C_act and C_vir, carried to the host;
@@ -283,7 +290,9 @@ fn shares_len(phase: &ResponsePhase, n_pert: usize) -> usize {
     n_pert * phase.blocks() * phase.shares_len()
 }
 
-/// The batch of the plan at `shared`.
+/// The batch of the plan at `shared`: of the batches whose first-order
+/// `B_ia` leaves the phase its least, the one of the fewest tasks over
+/// every batch, the wider on a tie.
 ///
 /// # Errors
 /// `InvalidConfig` for a set `[mp2] mem_per_gpu` under one atom's
@@ -307,24 +316,37 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
         )));
     }
     let fits = |s: usize| i32::try_from(3 * s * a * v).is_ok() && slab(s) + phase <= limit;
-    let Some(atoms) = (1..=n_atom).rev().find(|&s| fits(s)) else {
-        return Err(Error::unsupported(format!(
+    let widest = (1..=n_atom).rev().find(|&s| fits(s)).ok_or_else(|| {
+        Error::unsupported(format!(
             "the mp2_hessian_amplitudes step: a batch of one atom's {} columns pass a 32-bit \
              extent",
             3 * a * v
-        )));
+        ))
+    })?;
+    // Each batch at s atoms, the phase cut from what its slab leaves, and
+    // the walk's tasks over every batch.
+    let at = |s: usize| {
+        let grant = limit - slab(s);
+        let last = n_atom - s * (n_atom.div_ceil(s) - 1);
+        let cut = |k: usize| ResponsePhase::new(q, a, v, 3 * k, grant);
+        let phases = [cut(s)?, cut(last)?];
+        let tasks = (n_atom.div_ceil(s) - 1) * phases[0].tasks() + phases[1].tasks();
+        Some((
+            tasks,
+            Sizing {
+                atoms: s,
+                phases,
+                last,
+            },
+        ))
     };
-    let grant = limit - slab(atoms);
-    let last = n_atom - atoms * (n_atom.div_ceil(atoms) - 1);
-    let cut = |k: usize| {
-        ResponsePhase::new(q, a, v, 3 * k, grant)
-            .ok_or_else(|| Error::unsupported("the mp2_hessian_amplitudes step: no phase fits"))
-    };
-    Ok(Sizing {
-        atoms,
-        phases: [cut(atoms)?, cut(last)?],
-        last,
-    })
+    // The fewest tasks, the wider batch on a tie.
+    (1..=widest)
+        .rev()
+        .filter_map(at)
+        .min_by_key(|&(tasks, _)| tasks)
+        .map(|(_, sizing)| sizing)
+        .ok_or_else(|| Error::unsupported("the mp2_hessian_amplitudes step: no phase fits"))
 }
 
 /// The step's scratch on GPU `gpu`, one layout for `mem_budget`'s
