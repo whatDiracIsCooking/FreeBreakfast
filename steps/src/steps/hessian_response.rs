@@ -977,12 +977,7 @@ impl Step<MainBus> for HessianResponseStep {
         };
         // The CPHF's products and G(D_S^x) from the MO store, with
         // `[hessian] mo_store_product`.
-        // Absent, the key falls back to the fitted passes where the store
-        // did not fit the host cap; `mo_store` says why.
         let mo = view.read(MoStoreStep);
-        if let Some(why) = mo.fallback() {
-            progress(format_args!("{why}"));
-        }
         let mo_blocks = (mo_store::product(&shared.config) && !mo.vo().is_empty())
             .then(|| (mo.oo(), mo.vo(), mo.vv()));
         let product = match (store, mo_blocks) {
