@@ -25,8 +25,25 @@ times d_m d_n; the aux set's norms cancel. Each case writes three '<f8'
 Fortran-order .npy files: `<name>_c` (nao x nocc, the occupied orbitals),
 `<name>_jx` and `<name>_kx` (nao x nao x 3 n_atom, the coordinate's matrix
 a slab). `jk_derivative.json` names them and carries the atoms (bohr), the
-sets, nao, naux and nocc. BLAS and OpenMP are pinned to one thread, so a
-rerun writes the same bytes.
+sets, nao, naux and nocc.
+
+The water also carries a general density given as two factors (#2711),
+under `factors`: a seeded symmetric P in the MO basis, `diag(mo_occ)` plus
+0.1 of a symmetrized standard normal (seed 2711), indefinite and full in
+every block, as `D = 2 L R^T` with `L = C` and `R = 1/2 C P` over every
+orbital, and J^(x) and K^(x) at `D = C P C^T` by the fitted derivative
+written out densely over libcint's integrals,
+
+    K^(x)_mn = sum_ls D_ls (T^x_ml,P F_ns,P + F_ml,P T^x_ns,P
+               - F_ml,P M^x_PQ F_ns,Q),   F = T M^-1,
+
+and J^(x) as above, checked first at the SCF's density against `_gen_jk`
+within 1e-11. Its files are `h2o_factors_l` and `h2o_factors_r` (nao x
+nmo, the tree's normalization) and `h2o_factors_jx`, `h2o_factors_kx`;
+`kappa_l` is the condition number of the Cholesky factor of the tree's
+metric, `sqrt(cond(M))`, which the test's bar `n_aux n_ao eps kappa_l`
+reads. BLAS and OpenMP are pinned to one thread, so a rerun writes the
+same bytes.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
@@ -75,6 +92,9 @@ CASES = [
 ]
 # The checks: exact up to round-off, relative to max(1, max |J^(x)|).
 SAME_TOLERANCE = 1e-11
+# The general density's seed and the weight of its random part.
+SEED = 2711
+SPREAD = 0.1
 BASIS = "cc-pvdz"
 AUX_BASIS = "cc-pvdz-jkfit"
 
@@ -135,6 +155,85 @@ def check(mf, auxmol, hessian, jx: np.ndarray, kx: np.ndarray) -> None:
             assert np.abs(rebuilt - jx[3 * atom + k]).max() < SAME_TOLERANCE * scale
 
 
+def derivatives(mol, auxmol):
+    """Each coordinate's T^x and M^x (PySCF's normalization), with T and
+    M: libcint's ip1 and ip2 are -d/d of their centre."""
+    t = df.incore.aux_e2(mol, auxmol, "int3c2e")
+    ip1 = df.incore.aux_e2(mol, auxmol, "int3c2e_ip1", comp=3)
+    ip2 = df.incore.aux_e2(mol, auxmol, "int3c2e_ip2", comp=3)
+    metric = auxmol.intor("int2c2e")
+    metric_ip1 = auxmol.intor("int2c2e_ip1")
+    aos = mol.aoslice_by_atom()[:, 2:]
+    aux = auxmol.aoslice_by_atom()[:, 2:]
+    out = []
+    for atom in range(mol.natm):
+        m0, m1 = aos[atom]
+        p0, p1 = aux[atom]
+        for k in range(3):
+            t_x = np.zeros_like(t)
+            t_x[m0:m1] -= ip1[k, m0:m1]
+            t_x[:, m0:m1] -= ip1[k, m0:m1].transpose(1, 0, 2)
+            t_x[:, :, p0:p1] -= ip2[k, :, :, p0:p1]
+            m_x = np.zeros_like(metric)
+            m_x[p0:p1] -= metric_ip1[k, p0:p1]
+            m_x[:, p0:p1] -= metric_ip1[k, p0:p1].T
+            out.append((t_x, m_x))
+    return t, metric, out
+
+
+def dense_jk(t, metric, coords, density):
+    """J^(x) and K^(x) at a symmetric `density`, written out densely."""
+    f = np.linalg.solve(metric, t.reshape(-1, t.shape[2]).T).T.reshape(t.shape)
+    d = np.linalg.solve(metric, np.einsum("mnP,mn->P", t, density))
+    jx = np.zeros((len(coords),) + density.shape)
+    kx = np.zeros_like(jx)
+    for x, (t_x, m_x) in enumerate(coords):
+        g = np.einsum("mnP,mn->P", t_x, density) - m_x @ d
+        jx[x] = t_x @ d + t @ np.linalg.solve(metric, g)
+        kx[x] = (
+            np.einsum("mlP,ls,nsP->mn", t_x, density, f, optimize=True)
+            + np.einsum("mlP,ls,nsP->mn", f, density, t_x, optimize=True)
+            - np.einsum("mlP,ls,nsP->mn", f @ m_x, density, f, optimize=True)
+        )
+    return jx, kx
+
+
+def factors(mf, auxmol, d: np.ndarray, aux_norms: np.ndarray, jx, kx) -> dict:
+    """The general density's case: the dense formulas checked at the SCF's
+    density against `_gen_jk`'s `jx` and `kx` (PySCF's normalization), then
+    evaluated at the seeded P."""
+    mol = mf.mol
+    t, metric, coords = derivatives(mol, auxmol)
+    scale = max(1.0, np.abs(jx).max())
+    dj, dk = dense_jk(t, metric, coords, mf.make_rdm1())
+    assert np.abs(dj - jx).max() < SAME_TOLERANCE * scale
+    assert np.abs(dk - kx).max() < SAME_TOLERANCE * scale
+    c = mf.mo_coeff
+    nmo = c.shape[1]
+    a = np.random.default_rng(SEED).standard_normal((nmo, nmo))
+    p = np.diag(mf.mo_occ) + SPREAD * 0.5 * (a + a.T)
+    pj, pk = dense_jk(t, metric, coords, c @ p @ c.T)
+    for m in (pj, pk):
+        assert np.abs(m - m.transpose(0, 2, 1)).max() < SAME_TOLERANCE * scale
+    metric_tree = metric * aux_norms[:, None] * aux_norms[None, :]
+    kappa_l = float(np.sqrt(np.linalg.cond(metric_tree)))
+    both = d[None, :, None] * d[None, None, :]
+    pj, pk = pj * both, pk * both
+    print(
+        f"h2o factors: nmo {nmo}, max |jx| {np.abs(pj).max():.3e}, max |kx| "
+        f"{np.abs(pk).max():.3e}, kappa(L) {kappa_l:.3e}"
+    )
+    return {
+        "k": nmo,
+        "seed": SEED,
+        "kappa_l": kappa_l,
+        "l": save("jk_derivative_h2o_factors_l", c / d[:, None]),
+        "r": save("jk_derivative_h2o_factors_r", 0.5 * (c @ p) / d[:, None]),
+        "jx": save("jk_derivative_h2o_factors_jx", pj.transpose(1, 2, 0)),
+        "kx": save("jk_derivative_h2o_factors_kx", pk.transpose(1, 2, 0)),
+    }
+
+
 def case(ref, atoms: list, name: str) -> dict:
     symbols = sorted({symbol for symbol, _ in atoms})
     mols, norms = [], []
@@ -164,6 +263,9 @@ def case(ref, atoms: list, name: str) -> dict:
         jx[3 * atom : 3 * atom + 3] = vj1
         kx[3 * atom : 3 * atom + 3] = vk1
     check(mf, auxmol, hessian, jx, kx)
+    extra = {}
+    if name == "h2o":
+        extra["factors"] = factors(mf, auxmol, d, norms[1], jx, kx)
     scale = d[None, :, None] * d[None, None, :]
     jx, kx = jx * scale, kx * scale
     c = mf.mo_coeff[:, :nocc] / d[:, None]
@@ -182,6 +284,7 @@ def case(ref, atoms: list, name: str) -> dict:
         "c": save(f"jk_derivative_{name}_c", c),
         "jx": save(f"jk_derivative_{name}_jx", jx.transpose(1, 2, 0)),
         "kx": save(f"jk_derivative_{name}_kx", kx.transpose(1, 2, 0)),
+        **extra,
     }
 
 

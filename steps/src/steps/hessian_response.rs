@@ -743,8 +743,9 @@ impl Step<MainBus> for HessianResponseStep {
             &dims.eri,
             (basis, aux),
             held,
-            scratch,
-            (c_o, o),
+            &mut fb_integrals::df_eri::ResidentScratch::new(scratch, (0, 0)),
+            0..dims.n_atom,
+            (c_o, None, o),
             part(&m1, 0, 3 * q * q),
             out.atoms,
             |gpu, atoms, j_x, k_x| {
