@@ -189,7 +189,8 @@ PySCF's spherical moment integrals at orders 1 to 3 about a non-zero origin,
 `int1e_r`, `int1e_rr` and `int1e_rrr` under `set_common_orig`, and the
 dipole's nuclear derivative about the same origin contracted with the matrix
 `1 / (m + n + 1)`, from `int1e_irp`, for the three fixtures
-`tests/r_moment.rs` compares against, so the tests need no PySCF.
+`tests/r_moment.rs` (the moments) and `tests/r_moment_gradient.rs` (the
+derivative, at order 1) compare against, so the tests need no PySCF.
 
 | File | What |
 |---|---|
@@ -227,6 +228,7 @@ and the revision; never edit one by hand.
 | `gradients_fd.json` | `tests/gradients.rs`: S, T, V and the metric's gradients |
 | `one_electron_hessian_fd.json` | `tests/one_electron_hessian.rs`: S, T and V's Hessians |
 | `metric_hessian_fd.json` | `tests/metric_hessian.rs`: the metric's Hessian |
+| `r_moment_gradient_fd.json` | `tests/r_moment_gradient.rs`: the moments' gradient at orders 2 and 3, the difference of the contracted moments |
 
 ### A new reference
 

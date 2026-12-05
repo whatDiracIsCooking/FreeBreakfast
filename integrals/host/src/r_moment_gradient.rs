@@ -1,17 +1,20 @@
-//! The dipole integrals' nuclear derivative contracted with a matrix,
-//! `Σ_μν M_μν ∂μ^c_μν/∂R_Ak`, `μ^c = <μ| (r − O)_c |ν>` about a fixed
-//! origin O, computed on the host: the IR intensities' explicit part, at
-//! M the SCF's density (`docs/hessian.md`, "Intensities"). A port of
-//! `experimental/one_electron_gradients`' `dipole_gradient`, onto the
-//! crate's shells and drivers.
+//! The moment integrals' nuclear derivative contracted with a matrix,
+//! `Σ_μν M_μν ∂M^e_μν/∂R_Ak`, `M^e = <μ| (r − O)^e |ν>` about a fixed
+//! origin O for every Cartesian power `e` of one order, the dipole's,
+//! quadrupole's or octupole's ([`r_moment`](crate::r_moment)), computed on
+//! the host. At order 1 and M the SCF's density it is the IR intensities'
+//! explicit part (`docs/hessian.md`, "Intensities"). A port of
+//! `experimental/one_electron_gradients`' `moments_gradient`, onto the
+//! crate's shells and drivers and [`r_moment`](crate::r_moment)'s one-axis
+//! moments.
 //!
 //! **Both centers.** The operator stays at O while the atoms move, so the
 //! integral is not translationally invariant: moving every atom by t is
-//! moving O by −t, which adds `t_c S` to `μ^c`. So both the bra's and the
-//! ket's derivatives are taken, each by the Gaussian rule on the one-axis
-//! moments one power up and down on its own side, and a
-//! pair on one atom counts. The atoms' sum is the check:
-//! `Σ_A G[A, k, c] = δ_kc Σ M S`.
+//! moving O by −t, `(r − O + t)^e`. So both the bra's and the ket's
+//! derivatives are taken, each by the Gaussian rule on the one-axis
+//! moments one power up and down on its own side, and a pair on one atom
+//! counts. The atoms' sum is the check, `Σ_A G[3 A + k, c(e)] = e_k Σ M
+//! M^(e − 1_k)`, the overlap where `e − 1_k` is zero.
 //!
 //! **The matrix and the threads.** `M` is over the solid harmonics, and
 //! only `(M + Mᵀ) / 2` reaches the result, each shell pair carrying its own
@@ -21,21 +24,25 @@
 
 use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
-use fb_core::{eq, lt};
+use fb_core::{eq, le, lt};
 
 use crate::gradients::{by_center, cartesian_block, gradient_shells, per_atom};
-use crate::r_moment::moment;
+use crate::r_moment::{MAX_ORDER, components, moment};
 use crate::shells::obara_saika;
 
-/// `Σ_μν M_μν ∂μ^c_μν/∂R_Ak` over `basis`, `μ^c = <μ| (r − O)_c |ν>`
-/// about `origin` (bohr), for the spherical `m`, `nao_sphe × nao_sphe`
-/// column-major: `3 n_atom × 3`, derivative coordinate `3 A + k` by
-/// dipole component c at `(3 A + k) 3 + c`. The coefficients are used as
+/// The most components an order has, the octupole's ten.
+const MAX_COMPONENTS: usize = (MAX_ORDER + 1) * (MAX_ORDER + 2) / 2;
+
+/// `Σ_μν M_μν ∂M^e_μν/∂R_Ak` over `basis`, `M^e = <μ| (r − O)^e |ν>`
+/// about `origin` (bohr) for each power `e` of
+/// [`components`]`(order)`, for the spherical `m`, `nao_sphe × nao_sphe`
+/// column-major: `3 n_atom × n_c`, derivative coordinate `3 A + k` by
+/// component c at `(3 A + k) n_c + c`. The coefficients are used as
 /// `basis` holds them; place it `primitive_normalized()`, as
 /// [`moment_into`](crate::r_moment::moment_into)'s.
 ///
 /// ```
-/// use fb_integrals_host::mu_dipole_gradient::dipole_gradient;
+/// use fb_integrals_host::r_moment_gradient::moment_gradient;
 ///
 /// let h = fb_io::xyz::parse_xyz("1\n\nH 0 0 0.5\n", 0, 2).unwrap();
 /// let basis = fb_io::basis::resolve_basis("sto-3g")
@@ -45,26 +52,33 @@ use crate::shells::obara_saika;
 ///     .unwrap();
 /// // One s function moves its dipole by its norm, about 1, along its own
 /// // axis: the gradient is about the identity.
-/// let g = dipole_gradient(&basis, [0.0; 3], &[1.0]);
+/// let g = moment_gradient(&basis, [0.0; 3], 1, &[1.0]);
 /// for k in 0..3 {
 ///     for c in 0..3 {
 ///         let want = if k == c { 1.0 } else { 0.0 };
 ///         assert!((g[3 * k + c] - want).abs() < 1e-8);
 ///     }
 /// }
+/// // Its zz second moment about the origin moves by 2 z along z.
+/// let z = 0.5 * fb_core::constants::BOHR_PER_ANGSTROM;
+/// let q = moment_gradient(&basis, [0.0; 3], 2, &[1.0]);
+/// assert!((q[2 * 6 + 5] - 2.0 * z).abs() < 1e-8);
 /// ```
 #[debug_requires(lt!(0, basis.natoms()), "the basis is placed on a molecule")]
+#[debug_requires(le!(1, order) && le!(order, MAX_ORDER), "order is 1 to MAX_ORDER")]
 #[debug_requires(
     eq!(Some(m.len()), (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)),
     "m is nao_sphe × nao_sphe"
 )]
 #[must_use]
-pub fn dipole_gradient(basis: &BasisSet, origin: [f64; 3], m: &[f64]) -> Vec<f64> {
+pub fn moment_gradient(basis: &BasisSet, origin: [f64; 3], order: usize, m: &[f64]) -> Vec<f64> {
     let n = basis.nao_sphe() as usize;
+    let powers = components(order);
+    let nc = powers.len();
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
     let ncart = views[views.len() - 1].ncart();
-    let mut out = vec![0.0; 9 * atoms.len()];
+    let mut out = vec![0.0; 3 * nc * atoms.len()];
     per_atom(
         &shells,
         &atoms,
@@ -75,18 +89,18 @@ pub fn dipole_gradient(basis: &BasisSet, origin: [f64; 3], m: &[f64]) -> Vec<f64
             let (va, vb) = (&views[a.l], &views[b.l]);
             cartesian_block(m, n, (a, va), (b, vb), block);
             let ncb = vb.ncart();
-            // Each side one power up for its derivative, the ket one more
-            // for the moment.
-            let d = b.l + 3;
+            // Each side one power up for its derivative, the ket `order`
+            // more for the moment.
+            let d = b.l + order + 2;
             let bo = [0, 1, 2].map(|k| b.center[k] - origin[k]);
             // Both orders of the pair, unless it is one shell.
             let weight = if a.row0 == b.row0 { 1.0 } else { 2.0 };
             // [side][k][c]: by the bra's center, then by the ket's.
-            let mut dg = [[[0.0; 3]; 3]; 2];
+            let mut dg = [[[0.0; MAX_COMPONENTS]; 3]; 2];
             for &(ea, ca) in &a.primitives {
                 for &(eb, cb) in &b.primitives {
                     let s: [Vec<f64>; 3] = std::array::from_fn(|k| {
-                        obara_saika(a.l + 1, b.l + 2, ea, eb, a.center[k], b.center[k])
+                        obara_saika(a.l + 1, b.l + order + 1, ea, eb, a.center[k], b.center[k])
                     });
                     let mom =
                         |k: usize, e: usize, i: usize, j: usize| moment(&s[k], d, bo[k], e, i, j);
@@ -98,30 +112,32 @@ pub fn dipole_gradient(basis: &BasisSet, origin: [f64; 3], m: &[f64]) -> Vec<f64
                                 continue;
                             }
                             let w = c * mv;
-                            // Each axis's plain factor at e = 0 and 1, and
-                            // its derivative by either center.
-                            let plain = [0, 1].map(|e| [0, 1, 2].map(|q| mom(q, e, pa[q], pb[q])));
-                            let bra = [0, 1].map(|e| {
-                                [0, 1, 2].map(|q| by_center(ea, pa[q], |i| mom(q, e, i, pb[q])))
-                            });
-                            let ket = [0, 1].map(|e| {
-                                [0, 1, 2].map(|q| by_center(eb, pb[q], |j| mom(q, e, pa[q], j)))
-                            });
-                            for (by, side) in [bra, ket].iter().zip(&mut dg) {
+                            // Each axis's plain factor at every power
+                            // through the order, and its derivative by
+                            // either center: [e][axis].
+                            let mut plain = [[0.0; 3]; MAX_ORDER + 1];
+                            let mut by = [[[0.0; 3]; MAX_ORDER + 1]; 2];
+                            for e in 0..=order {
+                                for q in 0..3 {
+                                    plain[e][q] = mom(q, e, pa[q], pb[q]);
+                                    by[0][e][q] = by_center(ea, pa[q], |i| mom(q, e, i, pb[q]));
+                                    by[1][e][q] = by_center(eb, pb[q], |j| mom(q, e, pa[q], j));
+                                }
+                            }
+                            for (by, side) in by.iter().zip(&mut dg) {
                                 for (k, row) in side.iter_mut().enumerate() {
-                                    for (comp, sum) in row.iter_mut().enumerate() {
-                                        let e = |q: usize| usize::from(q == comp);
+                                    for (sum, p) in row.iter_mut().zip(&powers) {
                                         let value: f64 =
                                             (0..3)
                                                 .map(|q| {
                                                     if q == k {
-                                                        by[e(q)][q]
+                                                        by[p[q]][q]
                                                     } else {
-                                                        plain[e(q)][q]
+                                                        plain[p[q]][q]
                                                     }
                                                 })
                                                 .product();
-                                        *sum += w * value;
+                                        *sum = w.mul_add(value, *sum);
                                     }
                                 }
                             }
@@ -130,8 +146,8 @@ pub fn dipole_gradient(basis: &BasisSet, origin: [f64; 3], m: &[f64]) -> Vec<f64
                 }
             }
             for (side, atom) in dg.iter().zip([a.atom, b.atom]) {
-                let flat = side.iter().flatten();
-                for (to, from) in g[9 * atom..9 * (atom + 1)].iter_mut().zip(flat) {
+                let flat = side.iter().flat_map(|row| &row[..nc]);
+                for (to, from) in g[3 * nc * atom..3 * nc * (atom + 1)].iter_mut().zip(flat) {
                     *to += from;
                 }
             }

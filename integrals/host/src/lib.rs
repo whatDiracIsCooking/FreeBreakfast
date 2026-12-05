@@ -29,8 +29,9 @@
 //! - [`r_moment`]: the multipole moment integrals about a fixed origin,
 //!   the dipole, quadrupole and octupole behind one order, as spherical
 //!   matrices.
-//! - [`mu_dipole_gradient`]: the dipole integrals' nuclear derivative
-//!   contracted with a caller's matrix, the IR intensities'.
+//! - [`r_moment_gradient`]: the moment integrals' nuclear derivative at
+//!   any order contracted with a caller's matrix, the dipole's the IR
+//!   intensities'.
 //!
 //! Each integral is a loop over shell pairs, one rayon task per center
 //! writing a disjoint run of rows of a packed lower
@@ -73,10 +74,10 @@ pub mod df_metric_hessian;
 mod gradients;
 mod hermite;
 pub mod hessian_store;
-pub mod mu_dipole_gradient;
 pub mod one_electron_derivative;
 pub mod pool;
 pub mod r_moment;
+pub mod r_moment_gradient;
 pub mod s_overlap;
 pub mod s_overlap_gradient;
 pub mod s_overlap_hessian;
