@@ -66,7 +66,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
                 &["rows", "gamma", "launches"],
             ),
             ("metric", Count::Coordinate, &[]),
-            ("the field's rotated stack", Count::Times(1), &[]),
+            ("the field's first-order amplitudes", Count::Times(1), &[]),
         ],
     ),
     (
