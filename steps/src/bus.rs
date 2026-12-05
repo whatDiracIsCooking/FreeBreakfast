@@ -1990,7 +1990,7 @@ impl GradientTable {
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.hessian.unwrap();
 /// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
-/// assert!(!table.explicit_orbital_hessian);
+/// assert_eq!(table.explicit_orbital_hessian, None);
 /// assert_eq!(table.mo_store_product, None);
 /// assert_eq!(table.moment_derivatives, 1);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
@@ -2025,9 +2025,13 @@ pub struct HessianTable {
     /// the MO store into a triangle on the host heap, `(n_vir n_occ)² / 2`
     /// doubles, and each sweep a pass over it, in place of a pass over the
     /// fitted tensor (`docs/hessian.md`, "The explicit orbital Hessian").
-    /// Default false: the fitted pass, which every size runs at; the plan
-    /// refuses the store past the host cap, naming its bytes.
-    pub explicit_orbital_hessian: bool,
+    /// Set true, the plan refuses the store past the host cap, naming its
+    /// bytes; false, the products are `mo_store_product`'s. Absent, the
+    /// default: off under `calculation = "hessian"`, and under
+    /// `"mp2_hessian"`, whose CPHF stops at 1e-10, on where the triangle
+    /// and the MO store fit the host cap, else off
+    /// (`docs/mp2_hessian.md`, "Config").
+    pub explicit_orbital_hessian: Option<bool>,
     /// The CPHF's products from the MO store: each sweep's `M U` and
     /// G(D_S^x) contracted from its blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`,
     /// the vir-occ and occ-occ blocks alone, in place of a J/K pass over
@@ -2078,7 +2082,7 @@ impl Default for HessianTable {
             terms: false,
             tolerance: 1e-6,
             max_iterations: 100,
-            explicit_orbital_hessian: false,
+            explicit_orbital_hessian: None,
             mo_store_product: None,
             moment_derivatives: 1,
             one_electron_bytes: None,
@@ -2930,6 +2934,8 @@ impl MainBus {
         )?;
         let host_cap = caps.host.used;
         let ledger = Ledger::new(caps, backing, res.devices.clone(), res.nan_fill);
+        let mut config = config;
+        crate::steps::hessian_response::resolve_explicit(&mut config, &dims, host_cap);
         Ok(Arc::new(MainBus {
             shared: Shared {
                 config,

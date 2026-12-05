@@ -329,6 +329,7 @@ shares with the DF-RHF Hessian, `mo_store_product`,
 | Key | Default in this chain | Meaning |
 |---|---|---|
 | `[hessian] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars"). One the table sets is kept: at τ the Hessian moves by up to 2.9e-2 τ an element, under the 1e-7 bar for τ up to about 3e-6 |
+| `[hessian] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), off under `"hessian"`: unset here, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is planned once more with it and the store off. Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
 
 Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, and a `load`
 or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that

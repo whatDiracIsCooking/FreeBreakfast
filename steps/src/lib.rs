@@ -469,7 +469,8 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let start = Instant::now();
     // `[hessian] mo_store_product` absent: a plan the host cap refuses with
     // the MO store, which is on the host heap, is planned once more without
-    // it, the fitted passes; a device cap's refusal is not the store's
+    // it, the fitted passes, nor `explicit_orbital_hessian`'s default
+    // triangle built from it; a device cap's refusal is not the store's
     // (`docs/hessian.md`, "The CPHF's product from the MO store").
     let fallback = steps::mo_store::by_default(&config).then(|| config.clone());
     let set_true = (config.hessian.as_ref()).is_some_and(|h| h.mo_store_product == Some(true));
@@ -494,6 +495,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         );
         if let Some(hessian) = config.hessian.as_mut() {
             hessian.mo_store_product = Some(false);
+            hessian.explicit_orbital_hessian.get_or_insert(false);
         }
         let again = Instant::now();
         accepted = plan(MainBus::setup(config, backing)?)?;

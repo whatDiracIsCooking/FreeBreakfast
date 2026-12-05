@@ -64,7 +64,7 @@ pub(crate) fn by_default(config: &Config) -> bool {
     config
         .hessian
         .as_ref()
-        .is_some_and(|h| h.mo_store_product.is_none() && !h.explicit_orbital_hessian)
+        .is_some_and(|h| h.mo_store_product.is_none() && h.explicit_orbital_hessian != Some(true))
         && !config.writes(MoStoreStep::NAME)
         && !config.loads(MoStoreStep::NAME)
 }
@@ -96,7 +96,7 @@ pub(crate) fn wanted(config: &Config) -> bool {
     config
         .hessian
         .as_ref()
-        .is_some_and(|h| h.explicit_orbital_hessian)
+        .is_some_and(|h| h.explicit_orbital_hessian == Some(true))
         || product(config)
         || config.writes(MoStoreStep::NAME)
         || config.loads(MoStoreStep::NAME)
@@ -121,7 +121,7 @@ pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let explicit = config
         .hessian
         .as_ref()
-        .is_some_and(|h| h.explicit_orbital_hessian);
+        .is_some_and(|h| h.explicit_orbital_hessian == Some(true));
     let hessian = if explicit {
         EriManager::orbital_hessian_least(orbitals, ring)
     } else {
@@ -421,7 +421,7 @@ mod tests {
         config.scf.get_or_insert_with(ScfTable::default);
         // The store is built where it is wanted (`wanted`).
         let hessian = config.hessian.insert(HessianTable::default());
-        hessian.explicit_orbital_hessian = true;
+        hessian.explicit_orbital_hessian = Some(true);
         config
     }
 
