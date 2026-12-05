@@ -196,16 +196,16 @@ fn write_files(out: &LocalizationOutput, shared: &Shared) -> Status {
 /// `mem_budget` declares the layouts' bytes, `run` carves its spans: the
 /// input's two the caller's, which stages it, the rest
 /// [`localize_block`]'s.
-struct BlockLayout {
+pub(crate) struct BlockLayout {
     /// C's block, `n × m`, then its `m` orbital energies.
-    input: Span<f64>,
+    pub(crate) input: Span<f64>,
     /// The input's pinned end.
-    h_input: Span<f64>,
-    spans: BlockSpans,
+    pub(crate) h_input: Span<f64>,
+    pub(crate) spans: BlockSpans,
 }
 
 /// The tenants [`localize_block`] carves.
-struct BlockSpans {
+pub(crate) struct BlockSpans {
     w: Span<f64>,
     pops: Span<f64>,
     pops_pong: Span<f64>,
@@ -228,7 +228,7 @@ struct BlockSpans {
 }
 
 /// The block layout (the module doc's), appended to `dev` and `pin`.
-fn block_layout(
+pub(crate) fn block_layout(
     dev: &mut Layout,
     pin: &mut Layout,
     n: usize,
@@ -266,7 +266,7 @@ fn block_layout(
 }
 
 /// What one block's loop measured.
-struct BlockInfo {
+pub(crate) struct BlockInfo {
     before: f64,
     after: f64,
     sweeps: usize,
@@ -310,14 +310,14 @@ fn check_dims(dims: &Dims) -> Status {
 /// The block's inputs as handed to [`localize_block`]: the options, the
 /// overlap, the uploaded input (C's block, `n × m`, then its `m` orbital
 /// energies) and the block's place.
-struct Block<'a, S, I> {
-    options: &'a LocalizationTable,
-    s: &'a S,
-    input: &'a I,
+pub(crate) struct Block<'a, S, I> {
+    pub(crate) options: &'a LocalizationTable,
+    pub(crate) s: &'a S,
+    pub(crate) input: &'a I,
     /// AOs.
-    n: usize,
+    pub(crate) n: usize,
     /// The block's width.
-    m: usize,
+    pub(crate) m: usize,
 }
 
 /// Localize one block whose C and orbital energies the caller has
@@ -336,7 +336,7 @@ struct Block<'a, S, I> {
     le!(block.n * block.m + block.m, block.input.len()),
     "localize_block: input holds n × m and m"
 )]
-fn localize_block<S, I>(
+pub(crate) fn localize_block<S, I>(
     gpu: &mut GpuResources,
     shared: &Shared,
     scratch: &Lease<'_>,

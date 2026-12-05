@@ -37,7 +37,7 @@
 //! reads `scf`, `mo_store` reads `eri` and `scf`, `df_gradient` reads
 //! `eri`, `scf` and `mo_store`, and `gradient` reads `scf`,
 //! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
-//! `one_electron_hessian` reads `scf` and `hessian_shell`, `df_hessian` reads `eri`, `scf` and `df_gradient`,
+//! `one_electron_hessian` reads `scf` and `hessian_shell`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
 //! `scf`, `mo_store` and `hessian_shell`, and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads

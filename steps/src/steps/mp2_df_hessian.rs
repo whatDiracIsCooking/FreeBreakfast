@@ -404,6 +404,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
                 exchange: None,
                 gradient: None,
                 cross: Some((part(&m1, 0, 3 * q * q), [plain, barred], [cross_j, cross_k])),
+                localized: None,
             },
         )?;
         drop(terms);
