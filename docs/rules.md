@@ -473,6 +473,26 @@ each waits for the issue it names.
 | The fit's packed form, A and u from the MO store, and a screen of pass two's cells by Γ each leave the general store reachable: the packed fit is the HF block's alone, pass one's gemv stays callable at a caller's density, and a bound on Γ is written over the store's columns | [`mp2_gradient.md`](mp2_gradient.md), "What the HF gradient's issues leave open" | **unenforced** (not built: #2582, #2583, #2584) |
 | The gradient's cost at gly5 and gly10 is recorded by step and by scope, held to no bar | [`mp2_gradient.md`](mp2_gradient.md), "What a run measured" | **unenforced** (not built: #2600) |
 
+## The DF-MP2 Hessian
+
+The rows of [`mp2_hessian.md`](mp2_hessian.md), written before its code:
+each waits for the issue it names, but the equations', which the dense
+script checks.
+
+| Rule | Stated | Checked by |
+|---|---|---|
+| The Hessian is the 2n+1 form: the mixed second derivative of the gradient's Lagrangian along U^x of the DF-RHF Hessian's CPHF and the first-order amplitudes, at the zeroth-order z and W, with no derivative Z-vector; U^x's blocks are the CPHF's, `−½ S^[x]` within the frozen, active and virtual blocks and the frozen-active block by its own formula; the amplitudes are the non-canonical first-order ones at F̃^x's two blocks; its three parts, in the fit's r-gauge, sum to a Hessian within 1e-7 hartree/bohr² of a Richardson difference of the dense gradient, its dipole derivative within 1e-7 e of the relaxed dipole's, the gradient within 1e-7 hartree/bohr of `mp2_gradient.json`, the asymmetry under 1e-10 of its largest element and the sum over atoms under 1e-8 | [`mp2_hessian.md`](mp2_hessian.md), "The equations", "The bars", "What the equations were checked against" | `steps/tests/data/mp2_hessian_dense.py::run` (by hand, before the code: each bar asserted before `mp2_hessian_terms.json` is written; the skew water in cc-pVDZ / cc-pVDZ-JKFIT at no, one and two frozen) |
+| The form is first order in the CPHF's residual, so `[hessian] tolerance` defaults to 1e-10 under `calculation = "mp2_hessian"` | [`mp2_hessian.md`](mp2_hessian.md), "The decisions", "Config", "The bars" | **unenforced** (not built: #2634) |
+| `hessian_response` keeps S^[x], the skeleton F^[x] and G(D^x) whole in the MO basis for every coordinate, and the frozen-active block of U^x, when the plan asks; a `calculation = "hessian"` run holds and computes what it did | [`mp2_hessian.md`](mp2_hessian.md), "Steps", "What it holds" | **unenforced** (not built: #2625) |
+| The explicit part is the explicit pass over `mp2_df_gradient`'s store of k = `n_mo` columns and its Coulomb pairs and the cross terms over the separable store and its partner, the DF-RHF Hessian their case k = `n_occ` with the store its own partner; the one-electron second derivatives at D_rel and W | [`mp2_hessian.md`](mp2_hessian.md), "The Hessian", "Steps" | **unenforced** (not built: #2626, #2629, #2632) |
+| The response phase is generic in the perturbation: it takes a first-order `B_ia` and F̃^x's active-occupied and virtual blocks, and gives `Σ T̃^x B + Σ T̃ B̃^x`, P^(x)_ij and P^(x)_ab, walked by occupied block as the density phase is | [`mp2_hessian.md`](mp2_hessian.md), "The first-order response" | **unenforced** (not built: #2628) |
+| `mp2_hessian_amplitudes` holds no `3 n_atom × n_aux n_act n_vir`: a batch of atoms' first-order `B_ia` and Γ are contracted through `lambda`, `fit` and `three_center` and dropped, what outlives the batch host stacks of at most `n_mo² × 3 n_atom` and the rows | [`mp2_hessian.md`](mp2_hessian.md), "The decisions", "What it holds" | **unenforced** (not built: #2627, #2631) |
+| `mp2_hessian_response` solves no linear system: its part is #2630's stacks and the closing products over the stacks of `hessian_response` and `mp2_hessian_amplitudes` | [`mp2_hessian.md`](mp2_hessian.md), "The Hessian", "Steps" | **unenforced** (not built: #2630, #2633) |
+| `calculation = "mp2_hessian"` is the gradient's chain, `hessian_response`, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`, reading `[mp2]` and `[hessian]` with no new table; `one_electron_hessian`, `df_hessian` and `hessian` do not run; a `load` or `write` in `[hessian]` or `[gradient]` is refused, the files `[mp2_hessian]`'s | [`mp2_hessian.md`](mp2_hessian.md), "Config", "Steps" | **unenforced** (not built: #2634) |
+| The device Hessian and dipole derivative are held to generated Richardson references of the dense gradient and relaxed dipole at 1e-7 hartree/bohr² and 1e-8 e, and each part to the dense script's at 1e-9 of its largest element | [`mp2_hessian.md`](mp2_hessian.md), "The bars" | **unenforced** (not built: #2624, #2634) |
+| The dipole derivative is three field perturbations, solved in the CPHF's last batch and run through the amplitudes' loop, against the nuclear stacks; the intensities as the DF-RHF Hessian's | [`mp2_hessian.md`](mp2_hessian.md), "The dipole derivative" | **unenforced** (not built: #2636) |
+| The Hessian's wall time by step on the RTX 3080 is recorded, held to no bar | [`mp2_hessian.md`](mp2_hessian.md), "What a run measured" | **unenforced** (not built: #2635) |
+
 ## A step's files
 
 The rows of [`step_files.md`](step_files.md). It retired the rule that no
