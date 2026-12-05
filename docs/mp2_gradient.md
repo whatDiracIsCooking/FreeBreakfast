@@ -261,11 +261,13 @@ are at D_rel and W.
 ## Steps
 
 After the SCF, `mp2_pairs` and `mp2` ([`mp2.md`](mp2.md), "Steps"), whose
-energy is reported:
+energy is reported. `mp2_density` reads `mp2` for the order alone, so the
+two phases' scratch, each cut from `[mp2] mem_per_gpu`, packs at one
+offset rather than side by side ([`memory.md`](memory.md), "Step
+scratch"):
 
 ```text
-scf ─ mp2_pairs ─┬─ mp2
-                 └─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─ mp2_gradient
+scf ─ mp2_pairs ─ mp2 ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─ mp2_gradient
 ```
 
 | Step | What it does | Its `Output` | Built by |
