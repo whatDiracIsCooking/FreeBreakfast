@@ -1,0 +1,56 @@
+{
+ "name": "h2o",
+ "atoms": [
+  {
+   "symbol": "O",
+   "coord": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    1.43,
+    0.21,
+    -1.07
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    -1.38,
+    0.35,
+    -1.12
+   ]
+  }
+ ],
+ "basis": "cc-pvdz",
+ "aux_basis": "cc-pvdz-jkfit",
+ "nao": 24,
+ "naux": 116,
+ "seed": 2630,
+ "seeded": {
+  "n_occ": 5,
+  "k": 24,
+  "pairs": 2,
+  "left": "lambda_derivative_h2o_seeded_left.npy",
+  "right": "lambda_derivative_h2o_seeded_right.npy",
+  "store": "lambda_derivative_h2o_seeded_store.npy",
+  "v": "lambda_derivative_h2o_seeded_v.npy",
+  "dm": "lambda_derivative_h2o_seeded_dm.npy",
+  "z": "lambda_derivative_h2o_seeded_z.npy"
+ },
+ "hf": {
+  "n_occ": 5,
+  "k": 5,
+  "pairs": 1,
+  "left": "lambda_derivative_h2o_hf_left.npy",
+  "right": "lambda_derivative_h2o_hf_right.npy",
+  "store": "lambda_derivative_h2o_hf_store.npy",
+  "v": "lambda_derivative_h2o_hf_v.npy",
+  "dm": "lambda_derivative_h2o_hf_dm.npy",
+  "z": "lambda_derivative_h2o_hf_z.npy"
+ }
+}
