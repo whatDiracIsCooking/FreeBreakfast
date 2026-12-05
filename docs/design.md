@@ -44,6 +44,11 @@ holds in each regime, and the bars.
 conventional ERI's was: the densities, the Lagrangian, the Z-vector and
 the store with every factor fixed, the five steps and what each holds,
 the bars, and the issue that builds each piece.
+[`mp2_hessian.md`](mp2_hessian.md), the DF-MP2 Hessian under
+`calculation = "mp2_hessian"`, is written the same way: the 2n+1 form
+with no derivative Z-vector, the first-order response and the Hessian's
+three parts, the steps and what each holds, the bars, the dense script
+that checked the equations, and the issue that builds each piece.
 
 Two more documents are reference, not design: [`crates.md`](crates.md),
 every crate and module with what it ports and what it exports, and

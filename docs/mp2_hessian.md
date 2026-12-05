@@ -1,0 +1,386 @@
+# Rust rebuild: the DF-MP2 Hessian
+
+This page is the design of record for `calculation = "mp2_hessian"`, the
+analytic nuclear Hessian of the closed-shell DF-MP2 energy at a converged
+DF-RHF, frozen core included, over the SCF's own fit, with its harmonic
+frequencies and IR intensities. It is written before the code, as
+[`mp2_gradient.md`](mp2_gradient.md) was: it fixes the formulation, every
+first-order quantity and its normalisation, the steps and what each
+holds, and the bars, and names the issue that builds each piece. It keeps
+what spans the pieces; each piece's spec is its own rustdoc page. Each
+rule it states has a row in [`rules.md`](rules.md), "The DF-MP2 Hessian".
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| The formulation | The 2n+1 form: the second derivative of the gradient's Lagrangian along the first-order orbital response U^x of the DF-RHF Hessian's CPHF and the first-order amplitudes, at the zeroth-order z and W. No `M z^x = …` is solved and no derivative of the CPHF's operator is applied to z | z^x enters only through `z^x·(M U^y − B^y)`, the CPHF's residual, so it drops at a converged U; the U^x the DF-RHF Hessian already solves is all the response it needs |
+| The CPHF's tolerance in this chain | `[hessian] tolerance` defaults to 1e-10 under `calculation = "mp2_hessian"`, not the DF-RHF Hessian's 1e-6 | Dropping z^x leaves the form first order in the CPHF's residual ("The bars"): at 1e-6 the dense check moves the dipole derivative by 1.2e-7 e, past the 1e-8 bar `hessian.md` holds it to |
+| The fit's gauge | The Hessian's parts are written with `r^x = L⁻¹ (T^x − M^x c)`, [`hessian.md`](hessian.md)'s, the fit's whole response; the half-gauge `B^[x]` enters only the first-order integrals `(ia\|jb)^x` the amplitudes read | In the half gauge the explicit part's separable terms are ±1.2e4 hartree/bohr² and the amplitudes' part ±185 on a water whose Hessian is 0.72: the metric's `L⁻¹ M^x L⁻ᵀ` is large where `r^x` is not. In r^x every part is under 1 |
+| A perturbation | Generic: a first-order `B_ia` and the first-order Fock matrix's active-occupied and virtual blocks. A nuclear coordinate and a field component are its two cases | One response phase and one loop serve the Hessian and the dipole derivative; a field has no derivative integrals and no fit response, only rotations |
+| What outlives a batch of atoms | Host stacks of at most `n_mo² × 3 n_atom`, and the Hessian's rows | Nothing of `3 n_atom × n_aux n_act n_vir` is held: a batch's first-order Γ is contracted at once through the gradient's calls |
+| The steps after the gradient's chain | `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`, after `hessian_response`; `one_electron_hessian`, `df_hessian` and `hessian` do not run | The explicit part is `df_hessian`'s at the relaxed densities and the total Γ, a store of k = `n_mo` columns; the RHF's response is in the Lagrangian's terms |
+| The cost | About `3 n_atom` times the MP2-specific part of a gradient, stated and not tuned | Each perturbation runs a density phase and the gradient's three-index contraction once; performance is a later milestone (#2635 measures it) |
+| The reference | A Richardson central difference of the dense analytic gradient and relaxed dipole (`steps/tests/data/mp2_hessian_dense.py`), generated and committed by #2624 | The installed PySCF has no analytic DF-MP2 gradient or Hessian ([`mp2_gradient.md`](mp2_gradient.md), "The bars"); the dense gradient is held to that page's Richardson references |
+
+## The equations
+
+### Conventions
+
+Everything is in the conventions of [`mp2_gradient.md`](mp2_gradient.md),
+"Conventions", and [`hessian.md`](hessian.md), "The equations": c a
+frozen orbital, i, j, k active occupied, o any occupied, a, b virtual,
+p, q, r, s any orbital, P, Q aux; M = (P|Q) = L Lᵀ; `T_P,pq` the unfitted
+three-index integrals in the MO basis, B = L⁻¹ T and c = M⁻¹ T = L⁻ᵀ B;
+G = J − ½ K over the fit. ε, t, T̃, Γ, P (with its blocks P_ij, P_ab,
+P_cj and z), Y and W are the gradient's. Coordinates x and y are
+[`hessian.md`](hessian.md)'s `3 A + k`, or a field component.
+
+**Fixed-orbital derivatives** carry brackets: for an AO matrix A,
+`A^[x] = Cᵀ (∂A/∂x) C` and `A^[xy]` at the converged C, and for the
+three-index integrals `T^[x]` and `T^[xy]`. With `m^x = L⁻¹ M^x L⁻ᵀ`:
+
+```text
+r^x  = L⁻¹ (T^[x] − M^x c)                 the fit's whole response, hessian.md's
+B^[x] = r^x + ½ m^x B                       the half gauge: (pq|rs)^[x] = B^[x]·B + B·B^[x]
+```
+
+**The orbitals move along a linear path**, C (1 + U), U = Σ_x ξ_x U^x,
+with no second-order U. For an MO matrix the first and mixed derivatives
+along it are
+
+```text
+Ã^x  = A^[x] + U^xᵀ A + A U^x
+Ã^xy = A^[xy] + rot^xy(A),  rot^xy(A) = U^xᵀ A^[y] + A^[y] U^x + U^yᵀ A^[x] + A^[x] U^y + U^xᵀ A U^y + U^yᵀ A U^x
+```
+
+and the same per aux index for a three-index quantity.
+
+### The Lagrangian
+
+The gradient's Lagrangian at fixed amplitudes, z and W is
+
+```text
+L = Σ_pq D̄_pq h_pq + Σ_pqrs Γ4_pqrs (pq|rs) − Σ_pq W_pq (S_pq − δ_pq) + V_nn
+D̄ = 2 · 1_occ + P                                         the relaxed density, MO basis
+Γ4 = Γ4ˢᵉᵖ + Γ4ⁿˢ
+Γ4ˢᵉᵖ: 2 at (oo|o′o′), −1 at (oo′|oo′), 2 P_pq at (pq|oo), −P_pq at (po|qo)
+Γ4ⁿˢ:  2 T̃_ij^ab at (ia|jb)
+```
+
+each Γ4 symmetrised over p ↔ q, r ↔ s and the two pairs, the
+two-electron part over the fit, `(pq|rs) = Σ_Q B_Q,pq B_Q,rs`. Its value
+is E_scf + E_corr, its partial derivative in x is the gradient of
+[`mp2_gradient.md`](mp2_gradient.md), "The gradient", and it is
+stationary in every orbital variation, unitary or not, exactly when
+
+```text
+W = h D̄ + 2 Σ_Q B_Q Λ_Q,       Λ_Q,pq = Σ_rs Γ4_pqrs B_Q,rs
+```
+
+is the gradient's W: that is what fixes z and W, and the dense check holds
+it ("What the equations were checked against"). Λ is the gradient's
+three-index weight in the MO basis: its `ia` block is Γ for the MP2 part.
+
+### The first-order response
+
+**U^x's blocks**, every orbital pair, the CPHF's unchanged
+([`hessian.md`](hessian.md), "The equations"):
+
+```text
+B^x_ai = −F^[x]_ai + ε_o S^[x]_ai + G(D_S^x)_ai,    M U^x_vo = B^x            the CPHF, over every occupied orbital
+U^x_ov = −U^x_voᵀ − S^[x]_ov
+U^x_oo′ = −½ S^[x]_oo′ within the frozen block and within the active block
+U^x_vv  = −½ S^[x]_vv
+U^x_cj  = (F^[x]_cj + G(D^x)_cj − ε_j S^[x]_cj) / (ε_j − ε_c),    U^x_jc = −U^x_cj − S^[x]_cj
+```
+
+F^[x] is the skeleton Fock derivative at fixed D, D_S^x = 2 C_o S^[x]_oo
+C_oᵀ, and `D^x = D_U^x − D_S^x` the total first-order HF density; it does
+not depend on how the occupied block is split, so the frozen-active block
+is formed after the CPHF from it. **The first-order Fock matrix** is then
+
+```text
+F̃^x = F^[x] + G(D^x) + U^xᵀ ε + ε U^x
+```
+
+whose virtual-occupied and frozen-active blocks are zero (the CPHF and the
+block's formula), and whose active-occupied and virtual blocks are not
+diagonal. **The first-order `B_ia`**, for the amplitudes, and the r-gauge
+one, for the Hessian's parts:
+
+```text
+B̃^x = B^[x] + U^xᵀ B + B U^x           β^x = r^x + U^xᵀ B + B U^x = B̃^x − ½ m^x B
+```
+
+**The non-canonical first-order amplitudes**, the derivative of
+`(ia|jb) = R′(t, F)` with F the Fock blocks:
+
+```text
+(ia|jb)^x = Σ_Q (B̃^x_Q,ia B_Q,jb + B_Q,ia B̃^x_Q,jb)
+R′(t, F)_ij^ab = Σ_k (F_ik t_kj^ab + t_ik^ab F_kj) − Σ_c (F_ac t_ij^cb + t_ij^ac F_cb)
+t^x = [(ia|jb)^x − R′(t, F̃^x)] / Δ_ij^ab,    T̃^x = 2 t^x − t^x with a ↔ b
+```
+
+with F̃^x's active-occupied and virtual blocks, its diagonal included.
+**The first-order densities**, each bilinear form of the gradient's at
+one first-order factor:
+
+```text
+Γ^(x)_t = Σ_jb T̃^x_ij^ab B_Q,jb
+Γ^(x)   = Γ^(x)_t + Σ_jb T̃_ij^ab β^x_Q,jb  =  Σ T̃^x B + Σ T̃ B̃^x − ½ m^x Γ
+P^(x)_ij = −2 Σ_kab (t^x_ik^ab T̃_jk^ab + t_ik^ab T̃^x_jk^ab)
+P^(x)_ab =  2 Σ_ijc (t^x_ij^ac T̃_ij^bc + t_ij^ac T̃^x_ij^bc)
+```
+
+The response phase (#2628) takes `B̃^x` and F̃^x's two blocks, and gives
+`Σ T̃^x B + Σ T̃ B̃^x`, P^(x)_ij and P^(x)_ab; the `−½ m^x Γ` is the
+step's, one `n_aux²` product a coordinate on the zeroth-order Γ.
+
+**A field** F_c is a perturbation with `h^[F] = μ_c` (the dipole integrals
+about the origin, `h += F·r`), `S^[F] = 0`, `T^[F] = 0` and `M^F = 0`: its
+`B̃^F` and `β^F` are rotations alone. Its CPHF column is the dipole's
+`Z^c` of [`hessian.md`](hessian.md), "Intensities", up to the sign of its
+right-hand side.
+
+### The Hessian
+
+The 2n+1 form is the mixed second derivative of L along the path, the
+amplitudes moving at first order, z and W fixed:
+
+```text
+H_xy = Σ D̄ h̃^xy − Σ W S̃^xy + Σ Γ4 (pq|rs)~^xy + V_nn^xy + 2 Σ T̃^x (ia|jb)^y + Σ P^(x)·F̃^y
+```
+
+the last two the amplitudes' terms, `∂²L/∂t∂ξ` at t^x (the amplitudes are
+solved exactly, so `t^x·L_tt·t^y` folds into them). It is symmetric in x
+and y at exact amplitudes and U. Written in r^x and β^x it splits into
+three parts, each well scaled, as the steps form them:
+
+```text
+H = H_explicit + H_amplitudes + H_response
+```
+
+**The explicit part**, `mp2_df_hessian`: every fixed-orbital second
+derivative at the relaxed densities and the total Γ.
+
+```text
+H_explicit = Σ D̄ h^[xy] − Σ W S^[xy] + V_nn^xy
+           + 2 Σ_Q,pq (L⁻ᵀ Λ)_Q,pq T^[xy]_Q,pq − Σ_PQ M^xy_PQ (L⁻ᵀ G_Λ L⁻¹)_PQ
+           + 2 Σ_Q,pqrs Γ4ˢᵉᵖ_pqrs r^x_Q,pq r^y_Q,rs
+G_Λ,QR = Σ_pq Λ_Q,pq B_R,pq
+```
+
+The second line is [`hessian.md`](hessian.md)'s explicit pass and
+`Σ W d²(P|Q)` at the gradient's total Γ and W_PQ: in the AO basis
+`L⁻ᵀ Λ` is the gradient's store against its two factors and its Coulomb
+pairs ([`mp2_gradient.md`](mp2_gradient.md), "The store"), and
+`L⁻ᵀ G_Λ L⁻¹` its W_PQ. The third is the cross terms over the separable
+store and its partner (#2629): Gram products of r^x over the store's
+columns as [`hessian.md`](hessian.md)'s are over the occupied pairs, the
+DF-RHF Hessian the case where the store is its own partner at
+k = `n_occ`. The MP2 pair term `Γ4ⁿˢ` has no cross term here: its r^x r^y
+product is in the amplitudes' part, through Γ^(x).
+
+**The amplitudes' part**, `mp2_hessian_amplitudes`: the first-order Γ
+against every coordinate's derivative integrals with the fit's response.
+
+```text
+H_amplitudes = 4 Σ_Q,ia Γ^(x)_Q,ia r^y_Q,ia + 2 Σ_QR m^y_QR Σ_ia B_Q,ia Γ^(x)_t R,ia
+```
+
+Row x of it is the gradient's three-index contraction at one first-order
+Γ. With `r^y = L⁻¹ T^[y] − m^y B`, it is
+
+```text
+H_amplitudes = 4 Σ (L⁻ᵀ Γ^(x))·T^[y] + Σ_PQ M^y_PQ Ω^(x)_PQ
+Ω^(x) = L⁻ᵀ (−2 (Γ^(x) Bᵀ + B Γ^(x)ᵀ) + (B Γ^(x)_tᵀ + Γ^(x)_t Bᵀ)) L⁻¹,   (Γ Bᵀ)_QR = Σ_ia Γ_Q,ia B_R,ia
+```
+
+the first term `L⁻ᵀ Γ^(x)` through `fit`, back-transformed by
+`EriManager::lambda`'s factors, and `three_center` against every atom's
+`(mn|P)^y`; the second the fit's weight Ω^(x), `n_aux²`, against M^y on
+the host. It is not symmetric alone; with the response part it is.
+
+**The response part**, `mp2_hessian_response`: every term with U, from
+the stacks.
+
+```text
+H_response = 4 Σ Γ^(x)·(U^yᵀ B + B U^y)_ia + Σ P^(x)_ij F̃^y_ij + Σ P^(x)_ab F̃^y_ab
+           + Σ D̄ rot^xy(h) − Σ W rot^xy(S) + 2 Σ Λ · rot^xy(L⁻¹ T)
+           + 2 Σ Γ4ˢᵉᵖ (β^x β^y − r^x r^y)
+```
+
+`rot^xy(S)` takes the unit matrix for the MO overlap. Each term is a
+contraction of `n_mo²`-sized stacks:
+
+- `Γ^(x)·rot^y(B)` is U^y against the first-order Y matrices of Γ^(x),
+  the gradient's four Y at Γ^(x) (`EriManager::lambda`'s two passes in
+  `mp2_hessian_amplitudes`).
+- `P^(x)·F̃^y` reads F̃^y's blocks from `hessian_response`'s stacks: S^[y],
+  the skeleton F^[y] and G(D^y) in the MO basis, and U^y (#2625).
+- `Σ D̄ rot^xy(h) − Σ W rot^xy(S)` is h^[y], S^[y] and U^x, U^y against D̄
+  and W: products of the stacks.
+- `2 Σ Λ · rot^xy(L⁻¹ T)` is, for its U^x T^[y] terms, U^x against
+  `Σ_Q,q (L⁻¹ T^[y])_Q,rq Λ_Q,pq`, the store against the derivative
+  three-index integrals with one orbital index open (#2630), and for its
+  U^x U^y term U^x and U^y against the zeroth-order Λ: its separable part
+  through G of the response densities, its MP2 part `Σ Γ·(U^xᵀ B U^y)`
+  through B rotated by U^x against Γ.
+- `2 Σ Γ4ˢᵉᵖ (β^x β^y − r^x r^y)` is the separable part's rotations, J
+  and K of the first-order densities against U: [`hessian.md`](hessian.md)'s
+  `G(D_S)` and `G(D_U)` terms at D̄ in place of D.
+
+**The sum rules.** Every term is translationally invariant, so
+`Σ_A H_(3A+k),y = 0` per axis; the dense check finds it at 3e-12.
+
+### The dipole derivative
+
+The same mixed derivative at a field component c and a coordinate x, with
+`h^[F_c x] = ∂μ_c/∂x` (the dipole integrals' derivative) and every other
+mixed integral zero:
+
+```text
+∂μ_c/∂x = Z_A δ_kc − H_(F_c, x)
+```
+
+about the xyz frame's origin, as [`hessian.md`](hessian.md),
+"Intensities", has it. H_(F_c, x) is the three parts above at the
+field's first-order quantities: the explicit part reduces to
+`Σ D̄ ∂μ_c/∂x` (`fb-integrals-host`'s dipole gradient at D_rel), the
+amplitudes' part to the field's Γ^(F) against x's integrals, the response
+part to the rotation terms. The three field columns are solved in the
+CPHF's last batch, as the DF-RHF Hessian solves Z^c (#2636). The IR
+intensities follow from it as [`hessian.md`](hessian.md), "Intensities",
+says.
+
+## Steps
+
+After the gradient's chain ([`mp2_gradient.md`](mp2_gradient.md),
+"Steps") and `hessian_response`:
+
+```text
+scf ─ mp2_pairs ─┬─ mp2
+                 └─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─┬─ mp2_gradient ───────────┐
+scf ─ hessian_response ────────────────────────────────────────────────────────────┤                          │
+                                                                                   ├─ mp2_df_hessian ─────────┤
+                                                                                   └─ mp2_hessian_amplitudes ─┴─ mp2_hessian_response ─ mp2_hessian
+```
+
+| Step | What it does | Its `Output` | Built by |
+|---|---|---|---|
+| `hessian_response` | As in the DF-RHF Hessian, plus, when the plan asks: S^[x], the skeleton F^[x] and G(D^x) whole in the MO basis for every coordinate, the frozen-active block of U^x, and the three field columns | U^x and the stacks, host | #2625, #2636 |
+| `mp2_df_hessian` | The explicit pass over `mp2_df_gradient`'s store and Coulomb pairs, the cross terms over the store and its partner, on every GPU; the one-electron second derivatives at D_rel and W, `Σ W_PQ d²(P\|Q)` and V_nn's, on the host pool | H_explicit, by term | #2626, #2629, #2632 |
+| `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, `fit` and `three_center` | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks | #2627, #2628, #2631 |
+| `mp2_hessian_response` | #2630's call a batch of atoms at a time, then the closing products as BLAS on gpu0. No linear system | H_response, by term | #2630, #2633 |
+| `mp2_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrised form, the dipole derivative, the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636 |
+
+## Config
+
+`calculation = "mp2_hessian"` is the chain above; with `[stability]`,
+the SCF's stability check too. It reads `[mp2]`
+([`mp2_gradient.md`](mp2_gradient.md), "Config") and `[hessian]`'s
+`terms`, `tolerance` and `max_iterations`
+([`hessian.md`](hessian.md), "Config"); no new table.
+
+| Key | Default in this chain | Meaning |
+|---|---|---|
+| `[hessian] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars") |
+
+Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, and a `load`
+or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that
+table's line: the Hessian's files are the `mp2_hessian` step's table's,
+`[mp2_hessian]`. Each new step has its `[<step>]` table of `load` and
+`write`; `mp2_hessian` writes `hessian.npy` and `hessian.json` as the
+DF-RHF Hessian does ([`hessian.md`](hessian.md), "What a run writes"),
+with `terms` the three parts here, and the other steps' files are off by
+default.
+
+## What it holds
+
+In doubles. s is a batch's atoms, `3 s` its coordinates; `n = 3 n_atom`.
+
+| Step | On the host | On a GPU |
+|---|---|---|
+| `hessian_response` | Beside the DF-RHF Hessian's: S^[x], F^[x] and G(D^x), `3 n_mo² n` | A batch's stacks, `3 n_mo² · 3 s`, carried before the next |
+| `mp2_df_hessian` | The store and its partner T kept from `mp2_df_gradient`, `n_aux n_occ n_mo` each, d and d_rel; the parts, `n²` each | The explicit pass's and the cross terms' batches in the ERI buffer, a batch of store columns at a time, one at the least |
+| `mp2_hessian_amplitudes` | The rows, `n²`; P^(x)_ij `n_act² n`, P^(x)_ab `n_vir² n`; the first-order Y, `n_mo² n` | A batch's `B̃^x` and Γ^(x), `3 s n_aux n_act n_vir` each, within `[mp2] mem_per_gpu` and the ERI buffer; the gradient's calls' batches |
+| `mp2_hessian_response` | #2630's stacks, `n_mo² n`; the part, `n²` | #2630's batches in the ERI buffer; the closing products on gpu0, `n_mo²`-sized |
+| `mp2_hessian` | The sum and the dipole derivative, `n²` and `3 n` | The harmonic analysis's eigensolve on gpu0 |
+
+Nothing holds `3 n_atom × n_aux n_act n_vir`: a batch's first-order
+`B_ia` and Γ are dropped once its rows and stacks are on the host.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis").
+
+**The CPHF's residual is first order here.** z^x is not formed, and it
+enters the exact Hessian through `−2 (z^x·r^y + z^y·r^x)`, r the CPHF's
+residual: at most `4 max_x ‖z^x‖ τ` an element at a tolerance τ on each
+column. The dense check measures the coefficient, giving every CPHF
+column a residual of norm τ: the Hessian moves by 2.9e-2 τ and the dipole
+derivative by 0.12 τ, the field's z^c being the larger. At 1e-10 that is
+3e-12 hartree/bohr² and 1.2e-11 e, under the bars below by a thousand;
+at the DF-RHF default 1e-6 the dipole derivative would be 1.2e-7 off,
+past its 1e-8. The error is symmetric in x and y, so the asymmetry bar
+does not see it.
+
+| Held | Bar | From | Issue |
+|---|---|---|---|
+| The dense Hessian against a Richardson central difference (h = 1e-3, 2e-3 bohr) of the dense gradient; its dipole derivative against the same of the relaxed dipole | 1e-7 hartree/bohr²; 1e-7 e | the gradient's and the dipole's 1e-10 (the SCF at 1e-12 Eh and a commutator of 1e-11, the solves dense) over h | #2623 |
+| The dense gradient against `mp2_gradient.json`'s Richardson gradient | 1e-7 hartree/bohr | that file's bar | #2623 |
+| The asymmetry of the sum; its sum over atoms per axis | 1e-10 of max \|H\|; 1e-8 | each part's rounding, the amplitudes solved exactly; translational invariance | #2623, #2634 |
+| The device Hessian and dipole derivative against #2624's references | 1e-7 hartree/bohr²; 1e-8 e | the references' own error; the CPHF at 1e-10 through the first-order bound above | #2624, #2634, #2636 |
+| Each part on the device against the dense script's | 1e-9 of the part's largest element | the fit's solves at the JKFIT sets' conditioning, as [`hessian.md`](hessian.md)'s explicit terms | #2631, #2632, #2633 |
+
+## What the equations were checked against
+
+Before any code, every equation above was evaluated literally by
+`steps/tests/data/mp2_hessian_dense.py`, a dense NumPy script over
+PySCF's integrals and the SCF's own fit, on the gradient's skew water in
+cc-pVDZ / cc-pVDZ-JKFIT with no, one and two orbitals frozen; its output
+is `steps/tests/data/mp2_hessian_terms.json`. One run each:
+
+| Checked | Found at 0, 1 and 2 frozen |
+|---|---|
+| L against E_scf + E_corr; E_corr against PySCF's `DFMP2`; W from the gradient's formulas against `h D̄ + 2 Σ_Q B_Q Λ_Q` | 1.6e-13, 4.3e-14 and 1.4e-14 Eh; under 1e-15 Eh; 2.1e-12 each |
+| The dense gradient against `mp2_gradient.json` | 4.2e-10 and 4.3e-10 hartree/bohr (no case at two frozen) |
+| The Hessian against the Richardson difference of the gradient (the plain differences 1.3e-6 apart) | 1.9e-9 each, hartree/bohr² |
+| The dipole derivative against the Richardson difference of the relaxed dipole; its sum over atoms | 7.2e-9, 7.2e-9 and 7.3e-9 e; under 6e-14 |
+| The sum's asymmetry over max \|H\|; the explicit part's; the amplitudes' and response parts' alone | 4.9e-15, 3.6e-15 and 6.6e-15; 3.8e-15 to 6.0e-15; 4.6e-2, 4.6e-2 and 4.0e-2 each, cancelling in the sum |
+| The sum over atoms per axis | 3.3e-12 each |
+| The three parts' sum against the compact form in the half gauge (`B^[x]`, `B^[xy]` with `k^xy = −½ m^xy + ⅜ {m^x, m^y}`), an independent gauge | 8.1e-12, 7.9e-12 and 1.4e-11 hartree/bohr² |
+| A CPHF residual of norm τ on every column, no frozen core | Hessian 2.9e-2 τ, dipole derivative 0.12 τ, at τ = 1e-6, 1e-8, 1e-10 |
+
+The parts' largest elements on the water: the explicit 0.27, the
+amplitudes' 0.32, the response 0.77, the sum 0.72 hartree/bohr². In the
+half gauge the same split gave ±1.2e4 inside the explicit part and ±185
+between it and the amplitudes', which is "The decisions"' gauge row.
+
+Not checked by it: anything about batches, blocks, layouts or GPUs, and
+the `terms` split of the explicit part, which are the pieces' own cases.
+
+## What a run measured
+
+Nothing yet: the wall time by step on the RTX 3080 is #2635's.
+
+## Where the code goes
+
+| Piece | Where | Issue |
+|---|---|---|
+| The dense check and its terms | `steps/tests/data/mp2_hessian_dense.py`, `mp2_hessian_terms.json` | #2623 |
+| The references and their generator | `steps/tests/data/mp2_hessian_reference.py`, `mp2_hessian.json` | #2624 |
+| The MO stacks and the frozen-active block of U | `fb-steps`, `steps/src/steps/hessian_response.rs` | #2625 |
+| The explicit pass over a store of k columns and its Coulomb pairs | `fb-integrals`, `integrals/gpu/src/df_eri/hessian.rs` | #2626 |
+| The fitted derivative `B_ia` with the fit's response, for a run of atoms | `fb-integrals`, `integrals/gpu/src/df_eri/` | #2627 |
+| The response phase: first-order amplitudes to Γ^(x), P^(x)_ij and P^(x)_ab | `fb-mp2` (`mp2/gpu`, `mp2/kernels/`) | #2628 |
+| The cross terms over a store and its partner | `fb-integrals`, `integrals/gpu/src/df_eri/hessian.rs` | #2629 |
+| The store against the derivative integrals with one orbital index open | `fb-integrals`, `integrals/gpu/src/df_eri/lambda_derivative.rs` | #2630 |
+| `mp2_hessian_amplitudes` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2631 |
+| `mp2_df_hessian` | `fb-steps`, `steps/src/steps/mp2_df_hessian.rs` | #2632 |
+| `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2633 |
+| `mp2_hessian`, the config, the example | `fb-steps`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
+| The timings | this page, "What a run measured" | #2635 |
+| The dipole derivative and the intensities | `fb-steps`, `mp2_hessian_response.rs`, `harmonic.rs` | #2636 |
