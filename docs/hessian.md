@@ -543,12 +543,12 @@ refuses it. An optional `[hessian]` table:
 Six steps of `fb-steps` after `gradient`'s three:
 
 ```text
-scf ─┬─ one_electron_gradient ─┐
-     ├─ df_gradient ───────────┼─ gradient ──┐
-     │        │                              │
-     │        └─ df_hessian ─────────────────┤
-     ├─ one_electron_hessian ────────────────┼─ hessian
-     └─ mo_store ── hessian_response ────────┘
+scf ─┬─ one_electron_gradient ─────────┐
+     ├─ mo_store ─┬─ df_gradient ──────┼─ gradient ──┐
+     │            │        │                         │
+     │            │        └─ df_hessian ────────────┤
+     │            └─ hessian_response ───────────────┤
+     └─ one_electron_hessian ────────────────────────┴─ hessian
 
 hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing)
                └─ hessian_response
@@ -561,8 +561,11 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   is wanted: the MO store ([`memory.md`](memory.md), "The MO store"),
   built only with `[hessian] mo_store_product` (the default),
   `explicit_orbital_hessian` or `[mo_store]` writing or loading it. A step's reads are its type's, so
-  `hessian_response` reads it in every Hessian's graph, and elsewhere
-  its `Output` is empty, it takes no lock and does nothing.
+  `df_gradient` and `hessian_response` read it in every Hessian's graph,
+  and elsewhere its `Output` is empty, it takes no lock and does
+  nothing. Where it is built, `df_gradient` takes A and u from its
+  occupied block and runs no pass one ([`gradient.md`](gradient.md),
+  "Steps").
 - **`one_electron_hessian`**, a host step with no lock: the four
   one-electron terms' second derivatives and V_nn's, on the host pool,
   each of `hessian_shell`'s stores contracted with D or W

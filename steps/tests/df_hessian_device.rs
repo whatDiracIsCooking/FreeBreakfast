@@ -406,6 +406,7 @@ impl Step<Run> for Probe {
                 scratch,
                 part(&out.d, 0, n * n),
                 &[(c, o, -1.0)],
+                None,
                 &mut out.pairs,
                 {
                     let ([gj, gk], [wj, wk]) = (&mut out.three_center, &mut out.w);

@@ -101,6 +101,14 @@ The work splits by where each piece is cheap.
     u_Q = B_Q · D (gemv), X_Q = B_Q C_occ and A_Q = C_occᵀ X_Q
     (strided-batched gemms). A comes down into the host's
     `naux × nocc²` array, rows at the batch's place.
+  - *From the MO store* there is no pass one. A is the store's occupied
+    block `(ij|Q)` before the fit ([`memory.md`](memory.md), "The MO
+    store"), and at D = 2 C_occ C_occᵀ, u_Q = 2 Σ_i A_Q,ii, the block's
+    trace, summed on the host. The fit reads each packed pair's column of
+    A from the block's rows, so the occupied block is held once, the
+    store's, and the fitted pairs c are still the pass's. This is the
+    closed shell's identity: with more than one exchange factor, or a
+    Coulomb density that is not 2 C Cᵀ of the one factor, pass one runs.
   - *The fit* is whole-aux but cheap: d = L⁻ᵀ u is one trsm, and
     c = L⁻ᵀ A, independent per occupied pair, runs a chunk of columns at
     a time (upload, trsm, download), Wᴷ = c cᵀ summed over the chunks.
@@ -243,8 +251,8 @@ devices and on every visible device up to four against one GPU at 1e-11.
 `EriManager::gradient` says where its time went as scopes of
 `df_gradient` ([`diagnostics.md`](diagnostics.md), "Scopes"), so
 `timing.json` has them with no struct of stage times and no second
-clock: `pass one`, `fit` and `pass two`, each a stage over every GPU's
-stream, and under each, on a GPU's thread, its stages of one batch or
+clock: `pass one` (where it runs, not from the MO store), `fit` and
+`pass two`, each a stage over every GPU's stream, and under each, on a GPU's thread, its stages of one batch or
 one column chunk, each ended over that GPU's stream and its first ring
 stream. Under pass two's `launches` a plain scope, `cells`, times the
 host's write of one kernel launch's cells, so its count is the pass's
@@ -359,6 +367,24 @@ At the landed width ("The batch's width", after) the same reading on
 the 3080 gives the fit over packed pairs 10.7 % and 12.6 %, cells
 screened by Γ 36.3 % and 14.3 %, no pass one 24.1 % and 33.3 %, and
 `cells` 11.9 % and 5.4 %.
+
+**From the MO store, measured** (#2583). gly5 in cc-pVDZ / cc-pVDZ-JKFIT
+(379 AOs, 1861 aux functions, 80 occupied orbitals), `calculation =
+"hessian"` on the RTX 3080 (CUDA), the release binary, one run each, on
+2026-12-05; `[eri]` at its defaults, `[scf]` loosened as above (stopped
+after 3 iterations) and `[hessian] tolerance = 1e-2`, which `df_gradient`
+does not read; not held to a bar. With the store built (`[hessian]
+mo_store_product = true`) `df_gradient`'s `run` took 1.16 s, `fit` 0.09 s
+and `pass two` 1.06 s, and its `timing.json` holds no `pass one`; with
+the key false, the store not built and pass one run as before, 1.38 s:
+`pass one` 0.19 s (every row of B resident, so its `download` of A is
+most of it), `fit` 0.08 s and `pass two` 1.11 s. The fit's `upload` rose
+from 4.0 to 8.6 ms, its columns gathered from the store's rows. The two
+gradients' largest components agree to 3.5e-14. The dry plans' bytes are
+`df_gradient`'s alike, 117.29 MiB of heap and the same scratch on the
+device and pinned; the plan with the store holds `mo_store`'s 1.12 GiB
+more heap, 1.78 GiB against 0.67 GiB, which the Hessian charges for its
+products whether or not the gradient reads it.
 
 ### The batch's width
 
@@ -685,7 +711,18 @@ Three steps of `fb-steps`, after the SCF:
   SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
   manager's lock and every GPU's; its scratch `gradient_scratch`'s bytes
   on every GPU, and the fitted pairs' store, W and the three-center
-  terms heap slabs of its `Output`.
+  terms heap slabs of its `Output`. It reads `mo_store`, which every
+  plan with `df_gradient` holds, since a step's reads are its type's
+  ([`hessian.md`](hessian.md), "Steps"): where the store was built (a
+  Hessian's, by default) the pass takes A and u from its occupied block
+  and runs no pass one ("The passes"); where it was not (a gradient
+  alone, unless its `[mo_store]` table writes or loads the store, or a
+  Hessian whose plan fell back to the fitted passes),
+  `mo_store`'s `Output` is empty, it charged nothing and took no lock,
+  and pass one runs. Which it is comes from the graph and the store's
+  build, not from a key of its own. Its bytes are the same either way:
+  the fitted pairs, `naux × nocc²`, are its own, and A has no array
+  beside them in either form.
 - **`gradient`**, a host step with no lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
   their sum. Both are `steps/src/steps/gradient.rs`.
@@ -717,6 +754,10 @@ streams none past it ("The batch's width"). What is whole on a GPU beside L (the
 again, Wᴷ, d, the accumulators) is the caller's step scratch on every GPU,
 whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host's
 `naux × nocc²` store of the fitted pairs is a slice the caller hands in.
+So is, where the caller has it, the MO store's occupied block, `naux ×
+nocc (nocc + 1) / 2` on the host: given it, the call takes A and u from
+it and runs no pass one ("The passes"), for one factor whose D is
+`2 C Cᵀ`, the caller's promise.
 `EriManager::fit` is the same fit over a caller's store and a partner of
 its shape, with its weight `W[A, B]`
 ([`mp2_gradient.md`](mp2_gradient.md), "The store"), its chunks in the
@@ -789,7 +830,9 @@ error (measured 1.6e-9 on a skew water in cc-pVDZ, the second-order
 difference; `steps/tests/df_gradient_device.rs`); narrowest batches,
 split terms, resident rows and two GPUs (logical, and two devices at tier
 5) each against the plain run within 1e-11, √N ε of the atomic adds and
-the sum over the GPUs. The narrowest batches a
+the sum over the GPUs; and A and u from the MO store against pass one's,
+on water and carbon monoxide, fused and split, within the same 1e-11:
+the same gemms a row, summed in another order. The narrowest batches a
 limit gives are the least `[eri] mem_per_gpu`'s, whose J/K width caps
 pass one's, which stream: on water three rows there and ten in pass
 two, many batches of its 116 rows in both; a J/K width of one row leaves

@@ -223,9 +223,10 @@ pub struct Config {
     /// the step to its own `Dag` (`docs/mp2_hessian.md`, "Steps").
     pub mp2_hessian_response: Option<StepTable>,
     /// The `mo_store` step's files ([`StepTable`]): its three blocks,
-    /// under `calculation = "hessian"`, where the store is built when
-    /// `[hessian] explicit_orbital_hessian` is on or this table writes or
-    /// loads it.
+    /// under `calculation = "gradient"` or `"hessian"`, where the store is
+    /// built when `[hessian] mo_store_product` or `explicit_orbital_hessian`
+    /// is on or this table writes or loads it; `df_gradient` then takes its
+    /// A from the occupied block.
     pub mo_store: Option<StepTable>,
     /// The SCF density's multipole moments; absent, no `multipoles` step.
     pub multipoles: Option<MultipolesTable>,
@@ -357,9 +358,9 @@ impl MoleculeTable {
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
 /// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
-/// `[metric]`, the gradient's `[one_electron_gradient]` and
+/// `[metric]`, the gradient's `[one_electron_gradient]`, `[mo_store]` and
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]` and `[mo_store]`, and the MP2's `[mp2_pairs]`.
+/// `[df_hessian]`, `[hessian_response]` and `[hessian_shell]`, and the MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
 /// `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`
 /// and `[mp2_gradient]` are the DF-MP2 gradient's (`docs/mp2_gradient.md`,
@@ -462,6 +463,7 @@ impl Calculation {
                     "eri",
                     "scf",
                     "one_electron_gradient",
+                    "mo_store",
                     "df_gradient",
                     "gradient",
                     "stability",
@@ -858,7 +860,7 @@ const OPTIONAL_TABLES: [OptionalTable; 29] = [
         load: |c| c.mo_store.as_ref().is_some_and(|t| t.load),
         write: |c| c.mo_store.as_ref().and_then(|t| t.write),
         writes: false,
-        planned_with: Some("hessian"),
+        planned_with: Some("gradient"),
         span: |s| s.mo_store.as_ref().map(toml::Spanned::span),
         at: |_| None,
         absent: Absent::Allowed,

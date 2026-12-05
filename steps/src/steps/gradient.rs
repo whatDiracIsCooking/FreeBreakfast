@@ -1,6 +1,7 @@
 //! The closed-shell DF-RHF gradient after the SCF (`docs/gradient.md`,
 //! "Steps"): `df_gradient`, the [`EriManager`]'s gradient pass at the
-//! SCF's D and occupied C on gpu0, and `gradient`, a host step, the
+//! SCF's D and occupied C on gpu0, A and u from the MO store's occupied
+//! block where `mo_store` built it, and `gradient`, a host step, the
 //! metric's `Σ W d(P|Q)/dR` at the pass's W, the sum of every term with
 //! `one_electron_gradient`'s, and the products. Every term and the sum are
 //! `n_atom × 3` at `3 A + k` in hartree/bohr, in the atoms' order.
@@ -39,6 +40,7 @@ use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
+use crate::steps::mo_store::MoStoreStep;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -210,7 +212,7 @@ fn write_df_files(out: &DfGradientOutput, shared: &Shared) -> Status {
 impl Step<MainBus> for DfGradientStep {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
-    type Reads = (EriStep, ScfStep);
+    type Reads = (EriStep, ScfStep, MoStoreStep);
 
     fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
         &bus.df_gradient
@@ -283,8 +285,10 @@ impl Step<MainBus> for DfGradientStep {
     }
 
     /// The pass at the SCF's D and its occupied C, one exchange factor of
-    /// scale −1, for `½ tr(D J) − ¼ tr(D K)`; or, loading, the step's
-    /// files in its place.
+    /// scale −1, for `½ tr(D J) − ¼ tr(D K)`, with A and u from the MO
+    /// store's occupied block where `mo_store` built it and pass one
+    /// where it did not (`docs/gradient.md`, "Steps"); or, loading, the
+    /// step's files in its place.
     ///
     /// # Errors
     /// The pass's ([`EriManager::gradient`]), its `Unsupported` for a
@@ -312,6 +316,10 @@ impl Step<MainBus> for DfGradientStep {
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
+        // The store, where it was built, is the closed shell's at this C,
+        // whose D is `2 C Cᵀ`: its occupied block is pass one's A.
+        let store = view.read(MoStoreStep);
+        let occupied = Some(store.oo()).filter(|oo| !oo.is_empty());
         manager.gradient(
             &dims.eri,
             (&shared.basis, aux),
@@ -319,6 +327,7 @@ impl Step<MainBus> for DfGradientStep {
             scratch,
             part(scf.d_device(), 0, n * n),
             &[(part(scf.c_device(), 0, n * n_occ), n_occ, -1.0)],
+            occupied,
             &mut out.pairs[..],
             GradientInto {
                 three_center: &mut out.three_center[..],

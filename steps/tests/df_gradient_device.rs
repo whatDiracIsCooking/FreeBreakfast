@@ -56,6 +56,14 @@
 //!   shared out). Each GPU's rows are its own, so it is the same
 //!   arithmetic but for the order of the atomic adds and of the host's
 //!   sums over the GPUs, `√N ε`.
+//! - **From the MO store** (#2583). The pass with A and u from the MO
+//!   store's occupied block (`EriManager::mo_store` over a C whose first
+//!   five columns are C), no pass one, against the pass with it at the
+//!   same D and C, fused on water and on carbon monoxide and split on
+//!   water: within 1e-11, the store's gemms and u's trace against pass
+//!   one's gemms and gemv, the same arithmetic but for the order of the
+//!   sums. And water's `calculation = "hessian"`, whose plan builds the
+//!   store: `df_gradient`'s rows hold no `pass one`.
 //! - **Its stages** (#2580). `calculation = "gradient"` on water through
 //!   the steps, under `sync_stages`: `df_gradient`'s times hold the pass's
 //!   `pass one`, `fit` and `pass two` and, under each on the GPU's thread,
@@ -153,6 +161,10 @@ enum Job {
     /// The split pass with every `f64` syrk emulated at fp64's 53 bits
     /// (`[resources] fp64_emulation_bits`), the fit's product among them.
     Emulated,
+    /// The MO store over a C of every orbital whose first columns are the
+    /// probe's C, then the pass, fused or split, with A and u from its
+    /// occupied block and no pass one.
+    Store { split: bool },
 }
 
 /// What every step of a plan reads.
@@ -273,6 +285,10 @@ struct ProbeOutput {
     c: DeviceBuf<f64>,
     d: DeviceBuf<f64>,
     g: DeviceBuf<f64>,
+    /// C of every orbital, `n × n`, its first `N_OCC` columns C's, for
+    /// `Job::Store`; and the MO store's blocks and chunk on the host.
+    c_all: DeviceBuf<f64>,
+    store: [Vec<f64>; 4],
     h_c: Option<PinnedBuf<f64>>,
     h_n2: Option<PinnedBuf<f64>>,
     pairs: Vec<f64>,
@@ -328,6 +344,10 @@ impl Step<Run> for Probe {
             c: budget.device(0, n * N_OCC),
             d: budget.device(0, n * n),
             g: budget.device(0, n * n),
+            c_all: budget.device(0, n * n),
+            store: EriManager::mo_store_lens(q, (N_OCC, n - N_OCC))
+                .expect("water's store has a length")
+                .map(|len| vec![0.0; len]),
             h_c: Some(budget.pinned(0, n * N_OCC)),
             h_n2: Some(budget.pinned(0, n * n)),
             pairs: vec![0.0; q * N_OCC * N_OCC],
@@ -376,7 +396,10 @@ impl Step<Run> for Probe {
         )?;
         let eri = view.read(EriS);
         out.jk_width = eri.manager.jk_width();
-        if !matches!(s.job, Job::Gradient { .. } | Job::Emulated) {
+        if !matches!(
+            s.job,
+            Job::Gradient { .. } | Job::Emulated | Job::Store { .. }
+        ) {
             eri.manager.build_jk(
                 &s.dims,
                 &s.basis,
@@ -404,24 +427,43 @@ impl Step<Run> for Probe {
         }
         match s.job {
             Job::Energy => {}
-            Job::Gradient { split } => fused_or_split(&eri.manager, s, held, scratch, out, split)?,
-            Job::Resident => fused_or_split(&eri.manager, s, held, scratch, out, false)?,
-            Job::Emulated => fused_or_split(&eri.manager, s, held, scratch, out, true)?,
+            Job::Gradient { split } => {
+                fused_or_split(&eri.manager, s, held, scratch, out, (split, None))?;
+            }
+            Job::Resident => fused_or_split(&eri.manager, s, held, scratch, out, (false, None))?,
+            Job::Emulated => fused_or_split(&eri.manager, s, held, scratch, out, (true, None))?,
+            Job::Store { split } => {
+                let mut h = out.h_n2.take().expect("the staging is home");
+                h.copy_from_slice(&c_of(n, n));
+                out.h_n2 = Some(held.gpu(0).stream().upload(&mut out.c_all, h)?.sync()?);
+                let [oo, vo, vv, chunk] = &mut out.store;
+                eri.manager.mo_store(
+                    (&s.dims, &s.basis),
+                    held,
+                    (part(&out.c_all, 0, n * n), N_OCC, n - N_OCC),
+                    chunk,
+                    (oo, vo, vv),
+                )?;
+                let oo = std::mem::take(&mut out.store[0]);
+                fused_or_split(&eri.manager, s, held, scratch, out, (split, Some(&oo)))?;
+                out.store[0] = oo;
+            }
         }
         Ok(())
     }
 }
 
 /// The gradient pass at the probe's D and C, fused into the first of each
-/// term, or split into the first (Coulomb) and second (exchange); and what
-/// it found of the manager before it.
+/// term, or split into the first (Coulomb) and second (exchange), A and u
+/// from the MO store's `occupied` block where given; and what it found of
+/// the manager before it.
 fn fused_or_split(
     manager: &EriManager,
     s: &Shared,
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
     out: &mut ProbeOutput,
-    split: bool,
+    (split, occupied): (bool, Option<&[f64]>),
 ) -> Status {
     let n = s.dims.n_ao;
     out.given_back = manager.b().is_none();
@@ -436,6 +478,7 @@ fn fused_or_split(
         scratch,
         part(&out.d, 0, n * n),
         &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
+        occupied,
         &mut out.pairs,
         GradientInto {
             three_center,
@@ -733,6 +776,52 @@ fn narrowest_and_split_passes_agree_with_the_widest_fused_one() {
         let off = worst(&got, &fused);
         println!("{what}: max |against widest fused| = {off:.2e}");
         assert!(off <= SAME_BAR, "{what}: {got:?} against {fused:?}");
+    }
+}
+
+/// A carbon monoxide off its axis, bohr: the store's second molecule.
+fn co() -> Molecule {
+    let at = |element, [x, y, z]: [f64; 3]| Atom {
+        position: Double3 { x, y, z },
+        element,
+    };
+    Molecule::new(
+        Vec::from([
+            at(Element::C, [0.0, 0.0, 0.0]),
+            at(Element::O, [0.31, -0.17, 2.11]),
+        ]),
+        0,
+        1,
+    )
+}
+
+/// The pass with A and u from the MO store's occupied block against the
+/// pass with pass one at the same D and C, fused on water and on carbon
+/// monoxide and split on water, within 1e-11 hartree/bohr: the store's
+/// `(ij|Q)` is pass one's A by the same two gemms a row, summed in another
+/// order, and u its trace where pass one's is a gemv over D, so the terms
+/// are the same arithmetic but for the order of those sums, `√N ε`, as
+/// the batchings' bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pass_from_the_mo_store_is_the_pass_from_pass_one() {
+    for (what, m, split) in [
+        ("water", water(), false),
+        ("water split", water(), true),
+        ("carbon monoxide", co(), false),
+    ] {
+        let (plain, aux) = run(&m, None, Job::Gradient { split }).unwrap();
+        let (stored, _) = run(&m, None, Job::Store { split }).unwrap();
+        let want = gradient(&plain, &aux, split);
+        let got = gradient(&stored, &aux, split);
+        let (off, pairs) = (worst(&got, &want), worst(&stored.pairs, &plain.pairs));
+        let largest = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        println!(
+            "{what}: max |g| = {largest:.3e}, max |from the store - from pass one| = {off:.2e}, \
+             the fitted pairs' {pairs:.2e}"
+        );
+        assert!(largest > 1e-2, "{what}: the gradient is not empty");
+        assert!(off <= SAME_BAR, "{what}: {got:?} against {want:?}");
     }
 }
 
@@ -1112,6 +1201,36 @@ fn the_pass_reports_its_three_passes_and_their_stages() {
     let cells = under(Some(at));
     assert_eq!(names(&cells), ["cells"]);
     assert!(cells[0].1.count >= launches.count && cells[0].1.total <= launches.total);
+}
+
+/// Water's `calculation = "hessian"`, whose plan builds the MO store
+/// (`[hessian] mo_store_product`, the default): `df_gradient`'s rows are
+/// the fit and pass two alone, no `pass one`, the pass taking A and u from
+/// the store's occupied block; `[hessian] tolerance` loosened, since the
+/// response after it is not what is read. No time is held to a bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_hessian_runs_its_gradient_from_the_mo_store_with_no_pass_one() {
+    // FULL CHAIN: the store is `mo_store`'s, which the Hessian's plan builds,
+    // and the rows are its `df_gradient`'s.
+    let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                [hessian]\ntolerance = 1e-2\n";
+    let geometries = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+    let mut config = fb_steps::Config::parse(text, &geometries).unwrap();
+    config.output = None;
+    let run = fb_steps::run(config, Backing::Real).expect("the Hessian calculation runs");
+    let store = run.plan.output(fb_steps::MoStoreStep);
+    assert!(!store.oo().is_empty(), "the Hessian's plan built the store");
+    let rows = &(run.steps.iter())
+        .find(|t| t.name == "df_gradient")
+        .expect("df_gradient ran")
+        .scopes;
+    let passes: Vec<&str> = (rows.iter())
+        .filter(|r| r.parent.is_none())
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(passes, ["fit", "pass two"], "no pass one beside the store");
 }
 
 /// The columns of the fit's store: Γ_ia's, `n_occ n_vir`.

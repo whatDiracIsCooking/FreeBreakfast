@@ -449,6 +449,7 @@ impl Step<Run> for Probe {
                     scratch,
                     part(&out.d, 0, n2),
                     &[(part(&out.c, 0, n * o), o, -1.0)],
+                    None,
                     &mut out.pairs,
                     GradientInto {
                         three_center: &mut out.three_center,
