@@ -202,10 +202,15 @@ H_amplitudes = 4 Σ (L⁻ᵀ Γ^(x))·T^[y] + Σ_PQ M^y_PQ Ω^(x)_PQ
 Ω^(x) = L⁻ᵀ (−2 (Γ^(x) Bᵀ + B Γ^(x)ᵀ) + (B Γ^(x)_tᵀ + Γ^(x)_t Bᵀ)) L⁻¹,   (Γ Bᵀ)_QR = Σ_ia Γ_Q,ia B_R,ia
 ```
 
-the first term `L⁻ᵀ Γ^(x)` through `fit`, back-transformed by
+the first term `L⁻ᵀ Γ^(x)`, back-transformed by
 `EriManager::lambda`'s factors, and `three_center` against every atom's
 `(mn|P)^y`; the second the fit's weight Ω^(x), `n_aux²`, against M^y on
-the host. It is not symmetric alone; with the response part it is.
+the host. Both are one fit on gpu0 a coordinate: `L⁻ᵀ` on Γ^(x)'s
+`n_act n_vir` columns, and Ω^(x) as `L⁻ᵀ Y L⁻¹` of one `n_aux²` product
+Y over two gemms of `n_act n_vir` columns, B and Γ being every
+coordinate's, where a fit of the six blocks `[Γ^(x), R, Γ]` against
+`[−4 B, 2 B, −2 B̃^x]` solved all six and multiplied three (#2745). It
+is not symmetric alone; with the response part it is.
 
 **The response part**, `mp2_hessian_response`: every term with U, from
 the stacks.
@@ -310,7 +315,7 @@ scf ─ hessian_response ──────────────────�
 |---|---|---|---|
 | `hessian_response` | As in the DF-RHF Hessian, plus, when the plan asks: S^[x], the skeleton F^[x] and G(D^x) whole in the MO basis for every coordinate, the frozen-active block of U^x, and for the three field columns U^F, `Cᵀ μ C` and G(D^F) whole | U^x and the stacks, host | #2625, #2636 |
 | `mp2_df_hessian` | The explicit pass over `mp2_df_gradient`'s store and Coulomb pairs, the cross terms over the sides `(c = L⁻ᵀT, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, which `mp2_df_gradient` fits beside S⁰ in its one `fit` call when the plan has the step, on every GPU; the one-electron second derivatives at D_rel and W, `Σ W_PQ d²(P\|Q)` and V_nn's, on the host pool | H_explicit, by term | #2626, #2629, #2632 |
-| `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, `fit` and `three_center` | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks | #2627, #2628, #2631 |
+| `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, the step's fit on gpu0 and `three_center` | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks | #2627, #2628, #2631 |
 | `mp2_hessian_response` | #2630's call over the store of Γ alone and the derivative J/K at P (#2711), each a run of atoms at a time and carried to the MO basis on gpu0; each coordinate's U^x against D̄, W, P and `G(P)` by gemms on gpu0; the terms' traces on the host. No linear system | H_response, by term | #2630, #2633, #2711 |
 | `mp2_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrised form, the dipole derivative (the nuclei's charges, the explicit part at D_rel on the host pool and `mp2_hessian_response`'s field column), the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636 |
 
@@ -521,6 +526,27 @@ is the run above's to 1.8e-11 hartree/bohr², its largest element 0.968.
 | **`response phase`** | **992.86 s ×3**, 13.8 s a coordinate | **122.86 s ×12**, 1.71 s a coordinate |
 | Its plan, host heap; pinned scratch | 4.32 GiB; 1.92 GiB | 1.29 GiB; 641 MiB |
 
+**gly3 after #2745**, the amplitudes' fit on gpu0 with its weight as one
+`n_aux²` product (`mp2_hessian_amplitudes`' doc): the same config, card
+and batch at 505cb319 plus #2745, one run. The Hessian is #2743's run's
+to 1.7e-11 hartree/bohr².
+
+| gly3, a scope's total over 72 coordinates | After #2743 | After #2745 |
+|---|---|---|
+| Execute mode | 311.38 s | 291.64 s |
+| `fit` | 29.24 s: `upload` 4.51 s, `trsm` 10.87 s, `product` 10.09 s, `download` 3.71 s | 12.97 s: `upload` 1.27 s, `product` 7.64 s, `trsm` 3.17 s, `download` 0.68 s |
+| `pass two` | 27.87 s: `launches` 21.50 s, `gamma` 5.67 s | 29.73 s: `launches` 22.74 s, `gamma` 6.26 s |
+
+The fit was its flops, the card's fp64 at 73 to 78 % of peak in its
+solves and its product: six blocks of `n_act n_vir` columns solved and
+three multiplied a coordinate, where B and Γ, three of the six, are
+every coordinate's. Folded, it solves one block and two `n_aux²`
+squares and multiplies two blocks, 2.3× fewer flops. Batching the
+coordinates' columns, the issue's first lever, would not have cut them,
+and pass two's launches are `ssgeri3`'s evaluation of the derivative
+integrals against each coordinate's own Γ, one accumulated term a
+launch: a batch of densities a launch is a kernel's change, left.
+
 Since #2746 the derivative J/K at P takes P's factors' columns in blocks,
 its least one column of each, so gly5's ERI buffer is the 2 GiB default
 (2.02 GiB planned, against 4.84 GiB before). `--budget-only` on the RTX
@@ -583,7 +609,8 @@ What the tables say:
   2.29 GB triangle was not run under this chain.
 - **Third is the amplitudes' per-coordinate fit** of Γ^(x), 31.4 s at
   gly3, with `pass two` at 29.7 s beside it: each coordinate fits and
-  contracts alone (#2745).
+  contracts alone. #2745 cut the fit to 13.0 s by its flops; pass two is
+  the derivative kernels' launches.
 - **The response part's pairwise traces do not show.** The `terms`
   scope, `O(n_coord² n_mo²)` on the step's thread, is 2.68 s at gly3,
   0.2 % of the run; by that order about 17 s at gly5. Moving them to

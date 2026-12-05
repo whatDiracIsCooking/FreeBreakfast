@@ -3,8 +3,8 @@
 //! "Scopes"): water in cc-pVDZ / cc-pVDZ-JKFIT under `sync_stages`, one
 //! orbital frozen, its SCF loaded from the `h2o_skew_ccpvdz` run
 //! directory. Each step of the MP2 Hessian's own leaves its phases in
-//! order in `timing.json`'s rows, on the step's thread, a phase that calls
-//! the manager's fit or its gradient pass two holding that call's stages:
+//! order in `timing.json`'s rows, on the step's thread, a phase that fits
+//! or calls the manager's gradient pass two holding that call's stages:
 //! the rows the page's table is read from. No time is held to a bar: the
 //! page's table is the measurement, and this case is what keeps its rows
 //! there.
@@ -34,8 +34,8 @@ enum Count {
 /// stages it holds.
 type Phase = (&'static str, Count, &'static [&'static str]);
 
-/// The fit's stages, `EriManager::fit`'s.
-const FIT: &[&str] = &["upload", "trsm", "product", "download", "weight"];
+/// The amplitudes' fit's stages, its weight's product before its solves.
+const FIT: &[&str] = &["upload", "product", "trsm", "download", "weight"];
 
 /// Each step's top-level scopes, in order.
 const STEPS: [(&str, &[Phase]); 4] = [

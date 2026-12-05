@@ -49,8 +49,8 @@ use crate::steps::mp2_hessian;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, LEFT, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, table,
-    write_file,
+    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, read_file,
+    table, write_file,
 };
 
 /// The metric factor's triangle.
@@ -65,8 +65,8 @@ const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 /// transform and the two rotations between the active occupied orbitals
 /// and the virtuals ([`EriManager::transform_derivative_least`],
 /// [`EriManager::transform_least`]), the three passes against B at either
-/// block on the right ([`EriManager::lambda_least`]), the fit, a column of
-/// the store and of its partner, and pass two over a store of `n_vir` by
+/// block on the right ([`EriManager::lambda_least`]), and pass two over a
+/// store of `n_vir` by
 /// `n_act` with one Coulomb pair on `n_gpus` GPUs
 /// ([`EriManager::three_center_least`]); and with `mp2_hessian_response`
 /// planned, its two derivative calls' (`response_least`).
@@ -78,13 +78,11 @@ pub(crate) fn least(shared: &Shared, n_gpus: usize, least: (usize, usize)) -> (u
     if !mp2_hessian::planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
         return least;
     }
-    let fit = 2 * d.eri.n_aux * size_of::<f64>();
     [
         EriManager::transform_derivative_least(&d.eri, aux, (a, v)),
         EriManager::transform_least(&d.eri, (a, v)),
         EriManager::lambda_least(&d.eri, (v, a)),
         EriManager::lambda_least(&d.eri, (a, v)),
-        (fit, fit),
         EriManager::three_center_least(&d.eri, aux, (v, a), 1, n_gpus),
     ]
     .into_iter()
@@ -166,11 +164,11 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 /// 4. for each coordinate, `m^x Γ` on gpu0 (two gemms over M¹'s rows on A
 ///    and one trsm against L, the metric factored once by
 ///    `fb_recipes::cholesky`, against `c_Γ = L⁻ᵀ Γ` formed once), Γ^(x),
-///    its two back-transforms ([`EriManager::lambda`]), one
-///    [`EriManager::fit`] whose first block is `L⁻ᵀ Γ^(x)` and whose weight
-///    is Ω^(x), pass two over that block ([`EriManager::three_center`],
-///    the scale 2, one Coulomb pair of zeros), and `Σ M^y Ω^(x)` on the
-///    host pool (`metric_gradient`).
+///    its two back-transforms ([`EriManager::lambda`]), the fit on gpu0
+///    (`fit_coordinate`: `L⁻ᵀ Γ^(x)` and the weight Ω^(x)), pass two over
+///    `L⁻ᵀ Γ^(x)` ([`EriManager::three_center`], the scale 2, one Coulomb
+///    pair of zeros), and `Σ M^y Ω^(x)` on the host pool
+///    (`metric_gradient`).
 ///
 /// The batch's `B̃^x` and R^x are on the host heap and dropped with it;
 /// nothing of `3 n_atom × n_aux n_act n_vir` is held (`docs/mp2_hessian.md`,
@@ -194,8 +192,8 @@ pub struct Mp2HessianAmplitudesOutput {
     shares: HeapSlab<f64>,
     /// F̃^x's active blocks then its virtual blocks, a batch's.
     fock: HeapSlab<f64>,
-    /// The fit's store and partner, three slabs of `n_aux n_act n_vir`
-    /// each; the partner's first two hold the rotations first.
+    /// Γ^(x), then `L⁻ᵀ Γ^(x)`, `n_aux n_act n_vir`; and the two
+    /// rotations.
     store: HeapSlab<f64>,
     partner: HeapSlab<f64>,
     /// Γ with its indices exchanged, and Γ^(x)'s.
@@ -350,17 +348,17 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
 }
 
 /// The step's scratch on GPU `gpu`, one layout for `mem_budget`'s
-/// declaration and `run`'s carving: at the start of each kind the fit's,
-/// then pass two's, then on gpu0 the transform's records; then the phase's
+/// declaration and `run`'s carving: at the start of each kind pass two's,
+/// then on gpu0 the transform's records; then the phase's
 /// scratch and staging, the orbital energies and a batch's Fock blocks;
 /// and on gpu0 M¹, L, the tile and flag of its factorization, `c_Γ`, Z,
-/// U^x, `C U^x` and the first-order `B_ia` of a batch, with their host
-/// ends.
+/// U^x, `C U^x`, the first-order `B_ia` of a batch, whose room the fit
+/// takes once the batch's has come down, and the fit's product, `n_aux²`,
+/// with their host ends.
 struct Tenants {
     device: Layout,
     pinned: Layout,
-    /// The `past` of pass two and of the transform.
-    fit: (usize, usize),
+    /// The `past` of the transform.
     pass: (usize, usize),
     scratch: Span<f64>,
     eps: Span<f64>,
@@ -383,18 +381,19 @@ struct Gpu0 {
     u: Span<f64>,
     factors: Span<f64>,
     slab: Span<f64>,
+    product: Span<f64>,
     h_m1: Span<f64>,
     h_z: Span<f64>,
     h_u: Span<f64>,
     h_slab: Span<f64>,
+    h_y: Span<f64>,
 }
 
 /// The layout at `dims`, `(a, v)` orbitals and `sizing` on GPU `gpu`.
 fn tenants(dims: &Dims, (a, v): (usize, usize), sizing: &Sizing, gpu: usize) -> Tenants {
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let qav = q * a * v;
-    let fit = EriManager::fit_scratch(&dims.eri, (0, 0));
-    let pass = EriManager::three_center_scratch(&dims.eri, dims.n_atom, 1, fit);
+    let pass = EriManager::three_center_scratch(&dims.eri, dims.n_atom, 1, (0, 0));
     let transform = EriManager::transform_derivative_scratch(&dims.eri, pass);
     let ahead = if gpu == GPU0 { transform } else { pass };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -403,7 +402,6 @@ fn tenants(dims: &Dims, (a, v): (usize, usize), sizing: &Sizing, gpu: usize) -> 
     let (d_len, s_len, l_len, _) = sizing.most();
     let fock = 3 * sizing.atoms * (a * a + v * v);
     let mut t = Tenants {
-        fit,
         pass,
         scratch: device.span(d_len),
         eps: device.span(a + v),
@@ -426,10 +424,12 @@ fn tenants(dims: &Dims, (a, v): (usize, usize), sizing: &Sizing, gpu: usize) -> 
         u: device.span(n * n),
         factors: device.span(n * n),
         slab: device.span(3 * sizing.atoms * qav),
+        product: device.span(q * q),
         h_m1: pinned.span(3 * q * q),
         h_z: pinned.span(qav),
         h_u: pinned.span(n * n),
         h_slab: pinned.span(3 * sizing.atoms * qav),
+        h_y: pinned.span(q * q),
     });
     t.device = device;
     t.pinned = pinned;
@@ -484,6 +484,138 @@ fn dim(n: usize) -> Result<i32> {
             "mp2_hessian_amplitudes: {n} is past a gemm's dimension"
         ))
     })
+}
+
+/// A pinned host end, home while no copy holds it.
+type Home<'a> = Option<PinnedScratch<'a, f64>>;
+
+/// A coordinate's fit on gpu0 (`docs/mp2_hessian.md`, "The Hessian"):
+/// `store`, Γ^(x) on the host, left as `L⁻ᵀ Γ^(x)`, and in `omega`,
+/// `n_aux × n_aux`, the weight
+///
+/// ```text
+/// Ω^(x) = ½ (X + Xᵀ),  X = L⁻ᵀ (P Bᵀ − 2 Γ B̃^xᵀ) L⁻¹,  P = 2 m^x Γ − 2 R
+/// ```
+///
+/// the fit of the store `[Γ^(x), R, Γ]` against `[−4 B, 2 B, −2 B̃^x]`
+/// with its six blocks of solves folded to two of `n_aux` columns on the
+/// product and one on Γ^(x), since B and Γ are every coordinate's. P
+/// comes in `h_p`, the host end of `p`, which then holds Γ^(x) for its
+/// solve; B and Γ go up once a batch (`constants`), into the first two
+/// thirds of the batch's first-order `B_ia` room, B̃^x into the last.
+///
+/// **Its stages**, under the caller's `fit`: `upload`, `product`, `trsm`
+/// (the weight's two solves, then Γ^(x) up and its solve), `download` and
+/// `weight`, each ended over gpu0's stream.
+///
+/// # Errors
+/// A copy's, a gemm's or a trsm's failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the fit's device rooms and host ends spelled out"
+)]
+fn fit_coordinate<'a>(
+    gpu: &GpuResources,
+    (dq, dav): (i32, i32),
+    (l, p, slab, y): (
+        &DeviceScratch<'a, f64>,
+        &mut DeviceScratch<'a, f64>,
+        &mut DeviceScratch<'a, f64>,
+        &mut DeviceScratch<'a, f64>,
+    ),
+    (h_p, h_slab, h_y): (&mut Home<'a>, &mut Home<'a>, &mut Home<'a>),
+    constants: Option<(&[f64], &[f64])>,
+    b_tilde: &[f64],
+    store: &mut [f64],
+    omega: &mut [f64],
+) -> Status {
+    let qav = store.len();
+    let q = omega.len().isqrt();
+    let stage = scope!(trace, "upload");
+    let up = |host: &[f64], at: usize, slab: &mut DeviceScratch<'a, f64>, h_slab: &mut Home<'a>| {
+        let mut h: PinnedScratch<'a, f64> = h_slab.take().expect("the slab's host end is home");
+        h[..qav].copy_from_slice(host);
+        let pending = gpu.stream().upload(&mut part_mut(slab, at, qav), h)?;
+        *h_slab = Some(turn_read!(pending)?);
+        Status::Ok(())
+    };
+    if let Some((b, gamma)) = constants {
+        up(b, 0, slab, h_slab)?;
+        up(gamma, qav, slab, h_slab)?;
+    }
+    up(b_tilde, 2 * qav, slab, h_slab)?;
+    let h = h_p.take().expect("P's host end is home");
+    *h_p = Some(turn_read!(gpu.stream().upload(&mut *p, h)?)?);
+    stage.end([gpu.stream()])?;
+    // Y = P Bᵀ − 2 Γ B̃^xᵀ.
+    let stage = scope!(trace, "product");
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        dq,
+        dq,
+        dav,
+        1.0,
+        &*p,
+        dq,
+        &part(&*slab, 0, qav),
+        dq,
+        0.0,
+        &mut *y,
+        dq,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        dq,
+        dq,
+        dav,
+        -2.0,
+        &part(&*slab, qav, qav),
+        dq,
+        &part(&*slab, 2 * qav, qav),
+        dq,
+        1.0,
+        &mut *y,
+        dq,
+    )?;
+    stage.end([gpu.stream()])?;
+    // X = L⁻ᵀ Y L⁻¹, then L⁻ᵀ Γ^(x) in P's room.
+    let stage = scope!(trace, "trsm");
+    fb_recipes::trsm(
+        gpu, LEFT, LOWER, OP_T, NON_UNIT, dq, dq, 1.0, l, dq, &mut *y, dq,
+    )?;
+    fb_recipes::trsm(
+        gpu, RIGHT, LOWER, OP_N, NON_UNIT, dq, dq, 1.0, l, dq, &mut *y, dq,
+    )?;
+    let mut h = h_p.take().expect("P's host end is home");
+    h[..qav].copy_from_slice(store);
+    *h_p = Some(turn_read!(gpu.stream().upload(&mut *p, h)?)?);
+    fb_recipes::trsm(
+        gpu, LEFT, LOWER, OP_T, NON_UNIT, dq, dav, 1.0, l, dq, &mut *p, dq,
+    )?;
+    stage.end([gpu.stream()])?;
+    let stage = scope!(trace, "download");
+    let h = turn_read!(
+        gpu.stream()
+            .download(h_p.take().expect("P's host end is home"), &*p)?
+    )?;
+    store.copy_from_slice(&h[..qav]);
+    *h_p = Some(h);
+    let x = turn_read!(
+        gpu.stream()
+            .download(h_y.take().expect("Y's host end is home"), &*y)?
+    )?;
+    stage.end([gpu.stream()])?;
+    let stage = scope!(trace, "weight");
+    for (col, out) in omega.chunks_mut(q).enumerate() {
+        for (row, w) in out.iter_mut().enumerate() {
+            *w = 0.5 * (x[row + q * col] + x[col + q * row]);
+        }
+    }
+    *h_y = Some(x);
+    drop(stage);
+    Ok(())
 }
 
 /// `Cᵀ Λ` on the host: `out`, `n × l` column-major, from the `n` columns
@@ -592,12 +724,13 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// The batch and the phase cut from `[mp2] mem_per_gpu`. On the heap
     /// the part and the four stacks, `3 n_atom (3 n_atom + n_act² +
     /// n_vir² + n_mo (n_act + 2 n_vir))` doubles, and a batch's slabs (`B̃^x` and
-    /// R^x, `3 s n_aux n_act n_vir` each, the fit's store and partner,
-    /// three of `n_aux n_act n_vir` each, and two exchanged copies). On
-    /// every GPU the fit's and pass two's scratch, the phase's and a
+    /// R^x, `3 s n_aux n_act n_vir` each, Γ^(x), the two rotations and
+    /// two exchanged copies, `n_aux n_act n_vir` each). On every GPU pass
+    /// two's scratch, the phase's and a
     /// batch's Fock blocks; on gpu0 the transform's records, M¹, L, `c_Γ`,
-    /// Z, U^x, `C U^x` and a batch's first-order `B_ia`, `3 s n_aux n_act
-    /// n_vir`, with their host ends (`Tenants`). The manager's lock and
+    /// Z, U^x, `C U^x`, a batch's first-order `B_ia`, `3 s n_aux n_act
+    /// n_vir`, and the fit's product, `n_aux²`, with their host ends
+    /// (`Tenants`). The manager's lock and
     /// every GPU's; the manager's calls' batches are tenants of the ERI
     /// buffer, which the `eri` step makes at their least (`least`).
     ///
@@ -609,7 +742,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
     /// the least batch of a call ([`EriManager::transform_derivative_fits`],
     /// [`EriManager::transform_fits`], [`EriManager::lambda_fits`],
-    /// [`EriManager::three_center_fits`], the fit's `2 n_aux` doubles); the
+    /// [`EriManager::three_center_fits`]); the
     /// step's slabs beside B_ia and Γ past the host cap, naming their bytes
     /// and the cap's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianAmplitudesOutput> {
@@ -634,20 +767,12 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             EriManager::lambda_fits(&dims.eri, blocks, eri.mem_per_gpu)?;
         }
         EriManager::three_center_fits(&dims.eri, aux, (v, a), 1, budget.gpus(), eri.mem_per_gpu)?;
-        let fit = 2 * q * size_of::<f64>();
-        if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < fit as u64) {
-            return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu = {limit}: the {} step's fit takes {fit} bytes of the ERI \
-                 buffer, a column of the store and of its partner; raise it",
-                Self::NAME
-            )));
-        }
         let sizing = sizing(shared, (a, v))?;
         let s = sizing.atoms;
-        // B_ia and Γ, then the batch's two slabs, the store and partner's
-        // six and the two exchanged copies.
+        // B_ia and Γ, then the batch's two slabs, the store, the two
+        // rotations and the two exchanged copies.
         let qav = q * a * v;
-        let slabs = 2 + 6 * s + 8;
+        let slabs = 2 + 6 * s + 5;
         let bytes = qav
             .checked_mul(slabs)
             .and_then(|len| len.checked_mul(size_of::<f64>()));
@@ -678,8 +803,8 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             gamma_x: budget.heap(3 * s * qav),
             shares: budget.heap(shares),
             fock: budget.heap(3 * s * (a * a + v * v)),
-            store: budget.heap(3 * qav),
-            partner: budget.heap(3 * qav),
+            store: budget.heap(qav),
+            partner: budget.heap(2 * qav),
             gamma_t: budget.heap(qav),
             gamma_x_t: budget.heap(qav),
             lambda: budget.heap(n * v.max(a)),
@@ -763,7 +888,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         let mut layouts: Vec<Tenants> = (0..gpus_n)
             .map(|g| tenants(dims, (a, v), &sizing, g))
             .collect();
-        let (fit_past, pass_past) = (layouts[GPU0].fit, layouts[GPU0].pass);
+        let pass_past = layouts[GPU0].pass;
         let g0 = layouts[GPU0].gpu0.take().expect("gpu0's tenants");
         let (h_eps, mut ons): (Vec<_>, Vec<OnGpu<'_>>) = layouts
             .into_iter()
@@ -789,12 +914,13 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         let mut u = scratch.device(GPU0, g0.u);
         let mut factors = scratch.device(GPU0, g0.factors);
         let mut slab = scratch.device(GPU0, g0.slab);
+        let mut product = scratch.device(GPU0, g0.product);
         let mut h_z = Some(scratch.pinned(GPU0, g0.h_z));
         let mut h_u = Some(scratch.pinned(GPU0, g0.h_u));
         let mut h_slab = Some(scratch.pinned(GPU0, g0.h_slab));
+        let mut h_y = Some(scratch.pinned(GPU0, g0.h_y));
         let mut h_m1 = scratch.pinned(GPU0, g0.h_m1);
-        let mut fit_scratch = ResidentScratch::new(scratch, (0, 0));
-        let mut pass_scratch = ResidentScratch::new(scratch, fit_past);
+        let mut pass_scratch = ResidentScratch::new(scratch, (0, 0));
         let mut transform_scratch = ResidentScratch::new(scratch, pass_past);
 
         // The constants: the active energies on every GPU, M¹ on gpu0, L
@@ -1089,31 +1215,15 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                         gpu, LEFT, LOWER, OP_N, NON_UNIT, dq, dav, 1.0, &l, dq, &mut z, dq,
                     )?;
                     let h = h_z.take().expect("Z's host end is home");
-                    let h = turn_read!(gpu.stream().download(h, &z)?)?;
-                    // The store: Γ^(x) = R − ½ m^x Γ, R, Γ; the partner:
-                    // −4 B, 2 B, −2 B̃^x.
+                    let mut h = turn_read!(gpu.stream().download(h, &z)?)?;
+                    // Γ^(x) = R − ½ m^x Γ, and in Z's host end the fit's
+                    // left factor P = 2 m^x Γ − 2 R.
                     let r = &out.gamma_x[qav * c_at..][..qav];
-                    let (s0, rest) = out.store.split_at_mut(qav);
-                    let (s1, s2) = rest.split_at_mut(qav);
-                    for ((g, r), z) in s0.iter_mut().zip(r).zip(h.iter()) {
-                        *g = r - 0.5 * z;
+                    for ((g, r), z) in out.store.iter_mut().zip(r).zip(h.iter_mut()) {
+                        *g = r - 0.5 * *z;
+                        *z = 2.0 * (*z - r);
                     }
-                    s1.copy_from_slice(r);
-                    s2.copy_from_slice(gamma);
                     h_z = Some(h);
-                }
-                let (p0, rest) = out.partner.split_at_mut(qav);
-                let (p1, p2) = rest.split_at_mut(qav);
-                let bt = &out.b_tilde[qav * c_at..][..qav];
-                for (((w0, w1), w2), (b, t)) in p0
-                    .iter_mut()
-                    .zip(p1.iter_mut())
-                    .zip(p2.iter_mut())
-                    .zip(b_ia.iter().zip(bt))
-                {
-                    *w0 = -4.0 * b;
-                    *w1 = 2.0 * b;
-                    *w2 = -2.0 * t;
                 }
                 drop(stage);
                 // The first-order Y: Γ^(x) as it lies and exchanged.
@@ -1146,15 +1256,21 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                 carry_back(n, &c[..n * n], &out.lambda[..n * v], &mut y[n * a..]);
                 drop(stage);
                 // The fit, L⁻ᵀ Γ^(x) and Ω^(x); pass two over L⁻ᵀ Γ^(x).
-                manager.fit(
-                    &dims.eri,
-                    held,
-                    &mut fit_scratch,
-                    usize::MAX,
-                    &mut out.store[..],
-                    &out.partner[..],
-                    &mut out.omega[..],
-                )?;
+                let stage = scope!("fit");
+                {
+                    let gpu = held.gpu(GPU0);
+                    fit_coordinate(
+                        gpu,
+                        (dq, dav),
+                        (&l, &mut z, &mut slab, &mut product),
+                        (&mut h_z, &mut h_slab, &mut h_y),
+                        (c_at == 0).then_some((b_ia, gamma)),
+                        &out.b_tilde[qav * c_at..][..qav],
+                        &mut out.store[..],
+                        &mut out.omega[..],
+                    )?;
+                }
+                drop(stage);
                 let pairs: [CoulombPair<'_>; 1] =
                     [(&out.zeros[..], part(scf.d_device(), 0, n * n))];
                 manager.three_center(
@@ -1264,7 +1380,8 @@ impl Report for Mp2HessianAmplitudesStep {
 /// `mp2_hessian_response`'s two calls when the plan has it
 /// ([`mp2_hessian::planned`]): the store of Γ alone against the derivative
 /// integrals ([`EriManager::lambda_derivative_least`], `n_vir × n_act`, one
-/// pair of zeros) and the derivative J/K at P's two factors of `n_mo`
+/// pair of zeros), its fit, a column of the store and of its partner, and
+/// the derivative J/K at P's two factors of `n_mo`
 /// columns each, a run of one atom at one column of each, the least block
 /// its walk takes them in ([`EriManager::jk_derivative_least`]).
 fn response_least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
@@ -1275,8 +1392,10 @@ fn response_least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     if !mp2_hessian::planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
         return least;
     }
+    let fit = 2 * d.eri.n_aux * size_of::<f64>();
     [
         EriManager::lambda_derivative_least(&d.eri, aux, (a, v), 1),
+        (fit, fit),
         EriManager::jk_derivative_least(&d.eri, aux, 2, 1),
     ]
     .into_iter()
