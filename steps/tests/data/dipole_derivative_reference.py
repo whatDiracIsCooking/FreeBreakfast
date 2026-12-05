@@ -34,6 +34,19 @@ translation) within 1e-8 e, the CPHF's tolerance; and each higher order
 likewise, its sum rule `SUM_A dM_e/dR_Ak = e_k M_(e - 1_k)`, the order
 below's total moment, within the same 1e-8.
 
+The static polarizability about the same origin, in bohr^3,
+
+    alpha_cd = 4 mu_c,vo . Z^d,   M Z^d = mu_d,vo,
+
+M the CPHF's matrix below, built whole and solved directly, so the
+reference carries no solver's tolerance. Before it writes, it checks each
+case's alpha against a central difference of PySCF's own DF-RHF dipole
+in a uniform field (h + F_c r_c in the core Hamiltonian, F = 1e-4
+atomic units, each a converged SCF) within 1e-5 bohr^3: the difference's
+F^2 / 6 truncation through the second hyperpolarizability, about 1e3
+atomic units for these molecules, 2e-6, and the SCF's convergence over
+2F.
+
 For the device's bar on the higher orders, which read U at first order,
 each case records `moment_vo_norms`, per order the largest Frobenius norm
 of a component's `C_v^T M_e C_o`, and `lambda_min`, the smallest
@@ -66,7 +79,8 @@ orbitals' signs. `dipole_derivative.json` holds, per case, the atoms
 (bohr), the sets, the dipole (e bohr) and the quadrupole (e bohr^2), the
 dipole derivative as 3 n_atom rows x of three components, its central
 difference, the quadrupole's and the octupole's as rows of six and ten
-with theirs, `moment_vo_norms`, `lambda_min`, and for the minimum
+with theirs, `moment_vo_norms`, `lambda_min`, the `polarizability` as three rows of
+three and its `field_difference`, and for the minimum
 the frequencies (cm^-1) and intensities (km/mol). BLAS and OpenMP are
 pinned to one thread, so a rerun writes the same bytes.
 
@@ -101,6 +115,8 @@ FD_STEP = 1e-3
 STENCIL_STEP = 1e-3
 STENCIL_TOLERANCE = 1e-10
 FD_TOLERANCE = 1e-5
+# The uniform field of the polarizability's guard, atomic units.
+FIELD_STEP = 1e-4
 SUM_RULE_TOLERANCE = 1e-8
 # CODATA 2018: the Avogadro constant (mol^-1), the vacuum permittivity
 # (F / m), the speed of light (m / s), the elementary charge (C) and the
@@ -127,9 +143,9 @@ def load(name: str):
     return module
 
 
-def df_rhf(ref, atoms: list, response):
+def df_rhf(ref, atoms: list, response, run: bool = True):
     """The molecule and its converged DF-RHF, as the Hessian's references
-    converge it."""
+    converge it; not yet run unless `run`."""
     symbols = sorted({symbol for symbol, _ in atoms})
     bases = []
     for spec, directory in [
@@ -144,8 +160,9 @@ def df_rhf(ref, atoms: list, response):
     mf.conv_tol_grad = 1e-10
     mf.max_cycle = 200
     mf.conv_tol_cpscf = response.CPHF_TOLERANCE
-    mf.kernel()
-    assert mf.converged
+    if run:
+        mf.kernel()
+        assert mf.converged
     return mol, mf
 
 
@@ -270,9 +287,9 @@ def sum_rule(derivative: np.ndarray, order: int, below: np.ndarray, natm: int) -
     return worst
 
 
-def lambda_min(mf) -> float:
-    """The smallest eigenvalue of the CPHF's matrix M, built column by
-    column through the fit's J and K."""
+def cphf_matrix(mf) -> np.ndarray:
+    """The CPHF's matrix M, (n_vir n_occ)^2 over the rotations a n_occ + i,
+    built column by column through the fit's J and K."""
     nocc = int((mf.mo_occ > 0).sum())
     c_o, c_v = mf.mo_coeff[:, :nocc], mf.mo_coeff[:, nocc:]
     eps = mf.mo_energy
@@ -290,7 +307,34 @@ def lambda_min(mf) -> float:
         [(c_v.T @ (j - 0.5 * k) @ c_o).reshape(-1) for j, k in zip(vj, vk, strict=True)]
     ).T + np.diag(gap)
     assert np.abs(m - m.T).max() < 1e-10
-    return float(np.linalg.eigvalsh(0.5 * (m + m.T)).min())
+    return 0.5 * (m + m.T)
+
+
+def polarizability(mf, m: np.ndarray) -> np.ndarray:
+    """alpha_cd = 4 mu_c,vo . M^-1 mu_d,vo, (3, 3), bohr^3."""
+    nocc = int((mf.mo_occ > 0).sum())
+    c_o, c_v = mf.mo_coeff[:, :nocc], mf.mo_coeff[:, nocc:]
+    mu = np.array(
+        [(c_v.T @ r @ c_o).reshape(-1) for r in mf.mol.intor("int1e_r", comp=3)]
+    )
+    return 4.0 * mu @ np.linalg.solve(m, mu.T)
+
+
+def field_difference(ref, response, atoms: list) -> np.ndarray:
+    """The central difference of the DF-RHF dipole in a uniform field,
+    d mu_d / d F_c at (c, d), each SCF converged as `df_rhf`'s."""
+    out = np.zeros((3, 3))
+    for c in range(3):
+        values = []
+        for sign in (1.0, -1.0):
+            mol, mf = df_rhf(ref, atoms, response, run=False)
+            hcore = mf.get_hcore() + sign * FIELD_STEP * mol.intor("int1e_r", comp=3)[c]
+            mf.get_hcore = lambda *_, h=hcore: h
+            mf.kernel()
+            assert mf.converged
+            values.append(dipole(mf))
+        out[c] = (values[0] - values[1]) / (2 * FIELD_STEP)
+    return out
 
 
 def finite_difference(ref, response, atoms: list) -> list:
@@ -340,10 +384,16 @@ def case(ref, response, name: str, atoms: list, minimum: bool) -> dict:
         float(max(np.linalg.norm(c_v.T @ m @ c_o) for m in moment_integrals(mol, o)))
         for o in (1, 2, 3)
     ]
-    smallest = lambda_min(mf)
+    m = cphf_matrix(mf)
+    smallest = float(np.linalg.eigvalsh(m).min())
     print(
         f"  stencil {stencil.max():.1e}, |M_vo| {vo_norms}, lambda_min {smallest:.4f}"
     )
+    alpha = polarizability(mf, m)
+    field = field_difference(ref, response, atoms)
+    err = np.abs(field - alpha).max()
+    assert err < FD_TOLERANCE, (name, "polarizability", err)
+    print(f"  polarizability diagonal {np.diag(alpha)}, |field difference| {err:.1e}")
     out = {
         "name": name,
         "atoms": [{"symbol": s, "coord": list(xyz)} for s, xyz in atoms],
@@ -361,6 +411,8 @@ def case(ref, response, name: str, atoms: list, minimum: bool) -> dict:
         "octupole_finite_difference": fds[2].tolist(),
         "moment_vo_norms": vo_norms,
         "lambda_min": smallest,
+        "polarizability": alpha.tolist(),
+        "field_difference": field.tolist(),
     }
     if minimum:
         eps, c, occ = mf.mo_energy, mf.mo_coeff, mf.mo_occ
@@ -395,7 +447,8 @@ def main() -> None:
         "units), 3 n_atom rows x = 3 A + k of 3, 6 and 10 components, from "
         "its CPHF solved column by column to 1e-12, with their central "
         "differences, the moments' largest vo-block norms and the CPHF "
-        "matrix's smallest eigenvalue, and at the minimum the harmonic "
+        "matrix's smallest eigenvalue, the static polarizability (bohr^3) "
+        "with its finite-field difference, and at the minimum the harmonic "
         "frequencies (cm^-1) and IR intensities (km/mol)",
         "km_per_mol": KM_PER_MOL,
         "provenance": {

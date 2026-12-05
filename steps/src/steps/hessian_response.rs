@@ -23,8 +23,10 @@
 //!   S^x, F^(x) and G(D_S^x), each `3 n_atom × n_occ × n_ao`, element
 //!   `[x][i][p]` the `(p, i)` of coordinate x;
 //! - `hessian_response.json`, `sweeps` and `passes`, the dipole's
-//!   response term `dipole_response` (`3 n_atom` rows of three) and its
-//!   three columns' true residuals `dipole_residuals`, which a load reads.
+//!   response term `dipole_response` (`3 n_atom` rows of three), its
+//!   three columns' true residuals `dipole_residuals` and the static
+//!   polarizability `polarizability` (three rows of three), which a load
+//!   reads.
 //!
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
@@ -197,6 +199,8 @@ pub struct HessianResponseOutput {
     stationary: HeapSlab<f64>,
     /// [`HessianResponseOutput::dipole_response`].
     dipole_response: HeapSlab<f64>,
+    /// [`HessianResponseOutput::polarizability`].
+    polarizability: [f64; DIPOLE * DIPOLE],
     /// The J/K weights of a pass of `3 s + 3` densities, each its own sum:
     /// the identity, then it times −½.
     weights: HeapSlab<f64>,
@@ -260,6 +264,17 @@ impl HessianResponseOutput {
     #[must_use]
     pub fn dipole_response(&self) -> &[f64] {
         &self.dipole_response
+    }
+
+    /// The static polarizability in its stationary form, `α_cd = 4
+    /// (μ_c·Z^d + Z^c·r_Z^d)` (`M Z^c = μ_c,vo`, `r_Z^d = μ_d,vo − M Z^d`),
+    /// symmetrized, three rows of three, `α_cd` at `3 c + d`, in bohr³
+    /// (e² bohr² / hartree) (`docs/hessian.md`, "Intensities"): off its
+    /// exact value by `4 r_Z^c·M⁻¹ r_Z^d`, second order in the dipole's
+    /// columns' residuals.
+    #[must_use]
+    pub fn polarizability(&self) -> &[f64] {
+        &self.polarizability
     }
 
     /// S^x, the skeleton F^(x) and G(D^x) at the total first-order density
@@ -685,6 +700,7 @@ impl Step<MainBus> for HessianResponseStep {
             b: budget.heap(vo * x),
             stationary: budget.heap(vo * x),
             dipole_response: budget.heap(DIPOLE * x),
+            polarizability: [0.0; DIPOLE * DIPOLE],
             weights: budget.heap(2 * k * k),
             atoms,
             batch: batch_line(shared, atoms),
@@ -1321,13 +1337,20 @@ impl Step<MainBus> for HessianResponseStep {
             )?;
             let down_u = gpu.stream().download(h_b, &part(&u_dev, 0, k * vo))?;
             let down_b = gpu.stream().download(mo_b, &part(&g_mo, 0, vob))?;
-            let (h_b, mo_b, h_c) = if k > len {
+            let (h_a, h_b, mo_b, h_c) = if k > len {
+                // μ_vo and the dipole's residual vectors `M Z − μ_vo`, into
+                // the stages spent since the upload's turn.
                 let down_mu = gpu.stream().download(h_c, &part(&mu_vo, 0, DIPOLE * vo))?;
-                let ((h_b, mo_b), h_c) = turn_read!(down_u.join(down_b)?.join(down_mu)?)?;
-                (h_b, mo_b, h_c)
+                let residual = cphf.residual(k);
+                let down_r = gpu
+                    .stream()
+                    .download(h_a, &part(&residual, vob, DIPOLE * vo))?;
+                let (((h_b, mo_b), h_c), h_a) =
+                    turn_read!(down_u.join(down_b)?.join(down_mu)?.join(down_r)?)?;
+                (h_a, h_b, mo_b, h_c)
             } else {
                 let (h_b, mo_b) = turn_read!(down_u.join(down_b)?)?;
-                (h_b, mo_b, h_c)
+                (h_a, h_b, mo_b, h_c)
             };
             out.u[x0 * vo..x0 * vo + vob].copy_from_slice(&h_b[..vob]);
             out.stationary[x0 * vo..x0 * vo + vob].copy_from_slice(&mo_b[..vob]);
@@ -1340,6 +1363,8 @@ impl Step<MainBus> for HessianResponseStep {
                     (&h_b[vob..k * vo], &h_c[..DIPOLE * vo]),
                     vo,
                 );
+                out.polarizability =
+                    polarizability(&h_b[vob..k * vo], &h_c[..DIPOLE * vo], &h_a[..DIPOLE * vo]);
                 if keep {
                     field_rotations(&mut out.field[0], &h_b[vob..k * vo], (n, o));
                 }
@@ -1657,13 +1682,15 @@ fn arrays(out: &mut HessianResponseOutput) -> [&mut [f64]; 7] {
 }
 
 /// The fields of `hessian_response.json` a load reads: the CPHF's record,
-/// the dipole's response term and its columns' residuals.
+/// the dipole's response term, its columns' residuals and the
+/// polarizability.
 #[derive(Deserialize)]
 struct Record {
     sweeps: usize,
     passes: usize,
     dipole_response: Vec<f64>,
     dipole_residuals: [f64; DIPOLE],
+    polarizability: [f64; DIPOLE * DIPOLE],
 }
 
 /// `hessian_response.json` from `input`, read as [`Record`].
@@ -1708,6 +1735,7 @@ fn load(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
     out.dipole_response.copy_from_slice(&record.dipole_response);
     let tail = out.residuals.len() - DIPOLE;
     out.residuals[tail..].copy_from_slice(&record.dipole_residuals);
+    out.polarizability = record.polarizability;
     write_files(out, shared)
 }
 
@@ -1732,6 +1760,7 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
         "passes": out.passes,
         "dipole_response": &out.dipole_response[..],
         "dipole_residuals": out.dipole_residuals(),
+        "polarizability": out.polarizability(),
     });
     for ((file, shape), data) in array_files(&shared.dims).into_iter().zip(arrays(out)) {
         fb_io::npy::write_npy_c(&dir.join(file), &shape, data)?;
@@ -1901,6 +1930,29 @@ fn dipole_response(
                 .sum();
         }
     }
+}
+
+/// The polarizability's stationary form from the dipole's solutions `z`,
+/// right-hand sides `mu` and residual vectors `r = M Z − μ_vo`, three
+/// columns of `vo` each: `α_cd = 4 (μ_c·Z^d − Z^c·r^d)`, each pair's mean,
+/// `3 · 3 · 2 vo` products on the step's thread.
+fn polarizability(z: &[f64], mu: &[f64], r: &[f64]) -> [f64; DIPOLE * DIPOLE] {
+    let vo = z.len() / DIPOLE;
+    // The dot of column c of `a` with column d of `b`.
+    let dot = |a: &[f64], c: usize, b: &[f64], d: usize| -> f64 {
+        let (a, b) = (&a[c * vo..(c + 1) * vo], &b[d * vo..(d + 1) * vo]);
+        a.iter().zip(b).map(|(a, b)| a * b).sum()
+    };
+    let one = |c: usize, d: usize| 4.0 * (dot(mu, c, z, d) - dot(z, c, r, d));
+    let mut alpha = [0.0; DIPOLE * DIPOLE];
+    for c in 0..DIPOLE {
+        for d in c..DIPOLE {
+            let mean = 0.5 * (one(c, d) + one(d, c));
+            alpha[DIPOLE * c + d] = mean;
+            alpha[DIPOLE * d + c] = mean;
+        }
+    }
+    alpha
 }
 
 /// U's frozen-active block into `into`, `n_frozen n_act` a coordinate,

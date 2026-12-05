@@ -57,7 +57,10 @@
 //!
 //! Beside them, what the run writes holds the frequencies of every
 //! internal mode, `3 n_atom − 6`, whatever the gradient (here not
-//! stationary).
+//! stationary); and where `data/dipole_derivative.json` has the case, the
+//! dipole derivative within 1e-8 e of PySCF's and **the static
+//! polarizability within [`polarizability_bar`]** of its dense solve of the
+//! same CPHF (`docs/hessian.md`, "Intensities").
 //!
 //! **Against the tree itself and at a minimum** (`docs/hessian.md`, "The
 //! bars"), each by one run:
@@ -228,6 +231,10 @@ struct Found {
     /// The quadrupole's and the octupole's, empty unless asked for.
     higher: [Vec<f64>; 2],
     intensities: Vec<f64>,
+    /// `hessian_response`'s, three rows of three, and the dipole's
+    /// columns' largest residual.
+    polarizability: Vec<f64>,
+    dipole_residual: f64,
     de: f64,
 }
 
@@ -291,7 +298,8 @@ fn hessian_on(
     assert!(scf.converged());
     // NaN for a case with no reference energy.
     let de = scf.energy() - case["energy"].as_f64().unwrap_or(f64::NAN);
-    let atoms = run.plan.output(HessianResponseStep).atoms();
+    let response = run.plan.output(HessianResponseStep);
+    let atoms = response.atoms();
     let out = run.plan.output(HessianStep);
     let found = Found {
         total: out.total().to_vec(),
@@ -303,6 +311,8 @@ fn hessian_on(
         dipole_derivative: out.dipole_derivative().to_vec(),
         higher: [2, 3].map(|order| out.moment_derivative(order).to_vec()),
         intensities: out.intensities().to_vec(),
+        polarizability: response.polarizability().to_vec(),
+        dipole_residual: max_abs(response.dipole_residuals()),
         de,
     };
     (found, atoms)
@@ -375,21 +385,49 @@ fn check(name: &str, fused: bool, full: bool) {
         found.sum_rule,
         found.frequencies.len()
     );
-    // The dipole derivative, where the dipole reference has the case.
+    // The dipole derivative and the polarizability, where the dipole
+    // reference has the case.
     let dipole = (!matches!(name, "h2o_tz" | "znh2_tz")).then(|| {
-        let want = flattened(&dipole_case(name)["dipole_derivative"]);
+        let reference = dipole_case(name);
+        let want = flattened(&reference["dipole_derivative"]);
         assert_eq!(found.dipole_derivative.len(), want.len(), "3 n_atom × 3");
-        max_abs_difference(&found.dipole_derivative, &want)
+        let alpha = flattened(&reference["polarizability"]);
+        assert_eq!(found.polarizability.len(), 9, "three rows of three");
+        (
+            max_abs_difference(&found.dipole_derivative, &want),
+            max_abs_difference(&found.polarizability, &alpha),
+            polarizability_bar(&reference, found.dipole_residual),
+        )
     });
-    if let Some(worst) = dipole {
-        report += &format!(", ∂μ/∂x {worst:.1e} off PySCF's");
+    if let Some((worst, alpha, bar)) = dipole {
+        report += &format!(", ∂μ/∂x {worst:.1e} off PySCF's, α {alpha:.1e} (bar {bar:.1e})");
     }
     println!("{report}");
-    assert!(dipole.is_none_or(|w| w <= DIPOLE_BAR), "{report}");
+    assert!(
+        dipole.is_none_or(|(w, a, bar)| w <= DIPOLE_BAR && a <= bar),
+        "{report}"
+    );
     assert!(over.is_empty(), "{over:?}: {report}");
     assert!(found.asymmetry <= ASYMMETRY_BAR * largest, "{report}");
     assert!(found.sum_rule <= SUM_RULE_BAR, "{report}");
     assert_eq!(found.frequencies.len(), x - 6, "{report}");
+}
+
+/// The bar on each element of the static polarizability against
+/// `reference`'s, bohr³, at the dipole's columns' largest residual
+/// `residual`. The stationary form leaves the solve's error at second
+/// order, `4 ‖r_Z‖² / λ_min`. The orbitals are each code's SCF's, both at
+/// a commutator of 1e-10 ([`tight`]; the run directories' and PySCF's
+/// `conv_tol_grad`): a rotation of about `1e-10 / λ_min`, which moves
+/// `α = 4 μ_vo·M⁻¹ μ_vo` at first order through μ_vo and through M, each
+/// about `8 ‖μ_vo‖² / λ_min` per unit of rotation, an estimate: `16
+/// ‖μ_vo‖² 1e-10 / λ_min²` for the two codes' two channels, with
+/// `‖μ_vo‖` and `λ_min` the reference's (`moment_vo_norms`, `lambda_min`).
+/// 2.4e-8 bohr³ for the skew water, 2.3e-7 for the skew formaldehyde.
+fn polarizability_bar(reference: &Value, residual: f64) -> f64 {
+    let lambda = reference["lambda_min"].as_f64().unwrap();
+    let mu_vo = reference["moment_vo_norms"][0].as_f64().unwrap();
+    16.0 * mu_vo * mu_vo * 1e-10 / (lambda * lambda) + 4.0 * residual * residual / lambda
 }
 
 /// The bar on the Coulomb term and the total against a reference whose fit
