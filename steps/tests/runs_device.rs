@@ -112,6 +112,14 @@ fn the_skew_water_in_cc_pvtz_holds() {
     holds("h2o_skew_ccpvtz");
 }
 
+/// The skew ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6, `gradient.json`'s
+/// `znh2_ccpvtz_accd` and `hessian.json`'s `znh2_tz`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_zinc_hydride_in_cc_pvtz_holds() {
+    holds("znh2_ccpvtz_accd");
+}
+
 /// Water at its minimum, `frequencies.json`'s `h2o`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

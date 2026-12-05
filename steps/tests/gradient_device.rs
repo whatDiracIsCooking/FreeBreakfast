@@ -5,7 +5,10 @@
 //! the `df_rhf` section of the C++ tree's
 //! `cpp-final:test/gtest/data/gradient/gradient.json`):
 //! H₂O, NH₄⁺ and a distorted H₂O in cc-pVDZ / cc-pVDZ-JKFIT, H₂O in
-//! cc-pVDZ / cc-pVDZ-acCD-6-6 and in cc-pVTZ / cc-pVTZ-JKFIT. Each runs the
+//! cc-pVDZ / cc-pVDZ-acCD-6-6 and in cc-pVTZ / cc-pVTZ-JKFIT, and a skew
+//! ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and l = 7 and
+//! 8 in its fitting set, a slow case (`docs/testing.md`, "Slow cases";
+//! `water_in_cc_pvdz_matches_pyscf` is its representative). Each runs the
 //! calculation's plan, `[gradient] terms = true`, the SCF converged to
 //! 1e-12 Eh and a commutator of 1e-10, no Schwarz screen
 //! (`schwarz_threshold = 0`), `[eri]` otherwise at its defaults: loaded
@@ -57,7 +60,7 @@ use common::dimer::{
     REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, convergence_error,
     largest_distance,
 };
-use common::max_abs_difference;
+use common::{fast_tests, max_abs_difference};
 
 /// The bar on each component of a term and of the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
@@ -212,6 +215,18 @@ fn water_over_cc_pvdz_accd_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvtz_matches_pyscf() {
     check("h2o_ccpvtz", false, false);
+}
+
+/// A skew ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6: g orbital shells on the zinc,
+/// the first through the derivative integrals, and its fitting set's l = 7
+/// and 8. Slow: the whole gradient over the larger sets.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn zinc_hydride_in_cc_pvtz_matches_pyscf() {
+    if fast_tests() {
+        return;
+    }
+    check("znh2_ccpvtz_accd", false, false);
 }
 
 /// The default screen against none, each SCF at the tight commutator, the

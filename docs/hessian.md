@@ -932,6 +932,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | U against PySCF's CPHF solutions | 1e-8 | both solves' tolerance, 1e-10 (`TIGHT_CPHF`, not the default), over the smallest ε_a − ε_i | 5e-11 |
 | `H_resp` against PySCF's total less its explicit part | 1e-7 | the two CPHF residuals at second order over λ_min (the stationary form), and the SCF's commutator through B, a few hartree/bohr | 9.1e-12 |
 | The total and each term against PySCF | 1e-7 | the same | 1.3e-10 |
+| The skew ZnH2's Coulomb term and total against PySCF (cc-pVTZ / cc-pVTZ-acCD-6-6), its other terms at 1e-7 | `κ ε √n_aux` times the Coulomb term's largest element, 1.0e-6 | the fit's solves at the acCD metric's conditioning, below; 2.7e-7 measured on the RTX 3080 | |
 | The sum's asymmetry | 1e-10 of max \|H\| | each term is symmetric to rounding | 1.4e-14 |
 | The translational sum rule | 1e-8 | the CPHF tolerance, over the second index | 8.7e-12 |
 | U's sum over the atoms, per axis, in norm (the stretched water dimer, unscreened) | the residuals' sum and the right-hand sides' rounding over M's smallest eigenvalue, floored on the host; 9.6e-10 | the CPHF identity ("The equations"); 2.7e-11 measured on the RTX 3080 | |
@@ -942,6 +943,21 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
 | The Hessian and the dipole derivative at the default `[hessian] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; beside it `√(n_aux n_ao²) ε` of the largest element for the two paths' rounding | the stationary forms' second-order bound (above), one run each | |
 | Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
+
+The skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and
+l = 7 and 8 in its fitting set, holds its Coulomb term and total to a bar
+of its own. cc-pVTZ-acCD-6-6's metric on it is conditioned at κ = 3.5e7,
+against the JKFIT sets' 2.5e6 on the water, and each code's Cholesky
+solve then carries a relative error of about κ ε per column, accumulated
+over the n_aux = 680 rows as rounding of random sign, √n_aux, onto a
+Coulomb term whose largest element is 5.07 hartree/bohr²:
+`3.5e7 · 2.2e-16 · √680 · 5.07` = 1.0e-6. The reference's own error sets
+its floor: the script rerun on another host moved its Coulomb term by
+2.0e-7, and PySCF's Coulomb term breaks the translational sum rule by
+1.05e-7 (its total by 1.1e-7), where the device's whole Hessian is held
+to the sum rule's 1e-8 and to the asymmetry bar. The one-electron,
+exchange, response and nuclear-repulsion terms keep 1e-7: none reads the
+fit but exchange, whose term is thirty times smaller.
 
 ### Where the code went
 

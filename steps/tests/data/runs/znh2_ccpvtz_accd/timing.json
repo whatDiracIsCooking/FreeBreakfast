@@ -1,0 +1,199 @@
+{
+  "budget": 39499361,
+  "execute": 1784990597,
+  "profile": "release",
+  "setup": 219322944,
+  "steps": [
+    {
+      "began": 26921,
+      "ended": 296641360,
+      "held": 30511,
+      "loaded": false,
+      "locks": [],
+      "name": "overlap",
+      "released": 296640300,
+      "run": 296604059,
+      "scopes": [],
+      "sync": 5710,
+      "waited": false
+    },
+    {
+      "began": 24841,
+      "ended": 296655271,
+      "held": 28901,
+      "loaded": false,
+      "locks": [],
+      "name": "core_hamiltonian",
+      "released": 296654571,
+      "run": 296621910,
+      "scopes": [],
+      "sync": 3740,
+      "waited": false
+    },
+    {
+      "began": 19661,
+      "ended": 143653,
+      "held": 22171,
+      "loaded": false,
+      "locks": [],
+      "name": "guess",
+      "released": 143193,
+      "run": 115291,
+      "scopes": [],
+      "sync": 5681,
+      "waited": false
+    },
+    {
+      "began": 296645031,
+      "ended": 337979910,
+      "held": 296652911,
+      "loaded": false,
+      "locks": [
+        "Gpu(0)"
+      ],
+      "name": "orthogonalizer",
+      "released": 337979050,
+      "run": 41319659,
+      "scopes": [],
+      "sync": 6540,
+      "waited": false
+    },
+    {
+      "began": 30041,
+      "ended": 850291257,
+      "held": 33771,
+      "loaded": false,
+      "locks": [],
+      "name": "metric",
+      "released": 850289947,
+      "run": 850064253,
+      "scopes": [],
+      "sync": 191943,
+      "waited": false
+    },
+    {
+      "began": 850295557,
+      "ended": 1595047369,
+      "held": 850299757,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "eri",
+      "released": 1595046279,
+      "run": 744741482,
+      "scopes": [],
+      "sync": 5030,
+      "waited": false
+    },
+    {
+      "began": 1595050419,
+      "ended": 1784950827,
+      "held": 1595053039,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "scf",
+      "released": 1784949386,
+      "run": 189890397,
+      "scopes": [
+        {
+          "blocked": 66441608,
+          "count": 1,
+          "level": "debug",
+          "name": "loop",
+          "scopes": [
+            {
+              "blocked": 0,
+              "count": 18,
+              "level": "debug",
+              "name": "broadcast",
+              "scopes": [],
+              "syncs": 0,
+              "total": 144313
+            },
+            {
+              "blocked": 17630,
+              "count": 18,
+              "level": "debug",
+              "name": "contract",
+              "scopes": [],
+              "syncs": 18,
+              "total": 9251402
+            },
+            {
+              "blocked": 0,
+              "count": 18,
+              "level": "debug",
+              "name": "reduce",
+              "scopes": [],
+              "syncs": 0,
+              "total": 83441
+            },
+            {
+              "blocked": 0,
+              "count": 18,
+              "level": "debug",
+              "name": "fock",
+              "scopes": [],
+              "syncs": 0,
+              "total": 4594241
+            },
+            {
+              "blocked": 0,
+              "count": 18,
+              "level": "debug",
+              "name": "diis",
+              "scopes": [],
+              "syncs": 0,
+              "total": 691840
+            },
+            {
+              "blocked": 0,
+              "count": 18,
+              "level": "debug",
+              "name": "eigensolve",
+              "scopes": [],
+              "syncs": 0,
+              "total": 104046237
+            },
+            {
+              "blocked": 0,
+              "count": 18,
+              "level": "debug",
+              "name": "density",
+              "scopes": [],
+              "syncs": 0,
+              "total": 118194
+            },
+            {
+              "blocked": 62944305,
+              "count": 18,
+              "level": "debug",
+              "name": "read",
+              "scopes": [],
+              "syncs": 18,
+              "total": 63316311
+            },
+            {
+              "blocked": 3479673,
+              "count": 1,
+              "level": "debug",
+              "name": "publish",
+              "scopes": [],
+              "syncs": 1,
+              "total": 4033822
+            }
+          ],
+          "syncs": 37,
+          "total": 186315782
+        }
+      ],
+      "sync": 5870,
+      "waited": false
+    }
+  ]
+}
