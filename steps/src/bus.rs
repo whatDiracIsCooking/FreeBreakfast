@@ -2214,9 +2214,14 @@ pub struct Mp2Table {
     /// rows of B take what the device cap then leaves. Under the phase's
     /// least ([`fb_mp2::PairPhase::least_bytes`]) the plan is refused.
     /// Absent, the larger of [`DEFAULT_MEM_PER_GPU`] and that least, which
-    /// refuses no plan.
+    /// refuses no plan; under `calculation = "mp2_hessian"`, a plan a
+    /// device cap refuses is planned again with that default lowered to
+    /// fit what the cap leaves beside the ERI buffer and the other steps'
+    /// scratch ([`run`], `docs/mp2_hessian.md`, "Config"). Set, it is kept
+    /// as given.
     ///
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
+    /// [`run`]: crate::run
     pub mem_per_gpu: Option<u64>,
     /// The DF-MP2 gradient's Z-vector's stopping rule, the `mp2_response`
     /// step's: an absolute bound on the recurrence's residual norm, as
@@ -2233,6 +2238,13 @@ pub struct Mp2Table {
     /// Where the table was set, `<file>:<line>`: its own line.
     #[serde(skip)]
     at: String,
+    /// What an absent `mem_per_gpu` grants before each phase's least
+    /// raises it: [`DEFAULT_MEM_PER_GPU`], or what [`run`] lowered it to.
+    ///
+    /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
+    /// [`run`]: crate::run
+    #[serde(skip)]
+    pub(crate) unset: u64,
 }
 
 /// `[mp2] frozen_core`'s value: `true` is `None`, the chemical core;
@@ -2280,6 +2292,7 @@ impl Default for Mp2Table {
             load: false,
             write: None,
             at: String::new(),
+            unset: crate::DEFAULT_MEM_PER_GPU,
         }
     }
 }
@@ -2292,16 +2305,20 @@ impl Mp2Table {
         self.frozen_core.unwrap_or(dims.n_core)
     }
 
-    /// The pair phase's limit at `dims`, bytes: `mem_per_gpu`, or unset the
-    /// larger of the default and the phase's least.
+    /// The pair phase's limit at `dims`, bytes ([`Mp2Table::grant`] at its
+    /// least).
     pub(crate) fn limit(&self, dims: &Dims) -> u64 {
         let (o, v) = (
             dims.n_beta.saturating_sub(self.frozen(dims)),
             dims.n_ao.saturating_sub(dims.n_beta),
         );
-        let least = fb_mp2::PairPhase::least_bytes(dims.eri.n_aux, o, v) as u64;
-        self.mem_per_gpu
-            .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least))
+        self.grant(fb_mp2::PairPhase::least_bytes(dims.eri.n_aux, o, v))
+    }
+
+    /// The limit of an MP2 phase whose least is `least` bytes:
+    /// `mem_per_gpu`, or unset the larger of the default and `least`.
+    pub(crate) fn grant(&self, least: usize) -> u64 {
+        self.mem_per_gpu.unwrap_or(self.unset.max(least as u64))
     }
 
     /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line;

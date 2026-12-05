@@ -87,7 +87,7 @@ const ALLOCATIONS: &[(&str, usize, &str)] = &[
     (
         "steps/src/lib.rs",
         1,
-        "`run` reading the final node's host-cap refusal once, to plan again with `[hessian] mo_store_product`'s default and, under \"mp2_hessian\", `explicit_orbital_hessian`'s default off: no MO store, no triangle from it (docs/diagnostics.md, \"Allocation is a planning-time error\")",
+        "`run`'s one reading of the final node's refusal: the host cap's, to plan again with `[hessian] mo_store_product`'s default and, under \"mp2_hessian\", `explicit_orbital_hessian`'s default off: no MO store, no triangle from it; and under \"mp2_hessian\" a device cap's, to plan again with an unset `[mp2] mem_per_gpu`'s grant lowered (docs/diagnostics.md, \"Allocation is a planning-time error\")",
     ),
 ];
 

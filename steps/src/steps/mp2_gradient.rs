@@ -375,7 +375,9 @@ impl Step<MainBus> for Mp2DensityStep {
 
     /// The density phase cut from `[mp2] mem_per_gpu`
     /// ([`DensityPhase::new`]), the one limit every GPU is granted, unset
-    /// the larger of the default and the phase's least: on every GPU its
+    /// the larger of the default and the phase's least, the default lowered
+    /// under `"mp2_hessian"` where the device cap refuses the plan
+    /// ([`run`](crate::run)): on every GPU its
     /// device scratch, with the orbital energies beside it, and its pinned
     /// staging and landing, and the pair energies and their pinned end;
     /// every GPU's lock. On the heap Γ_ia, charged whole, P_ij, P_ab,
@@ -404,9 +406,7 @@ impl Step<MainBus> for Mp2DensityStep {
         }
         let q = shared.dims.eri.n_aux;
         let least = DensityPhase::least_bytes(q, o, v);
-        let limit = options
-            .mem_per_gpu
-            .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least as u64));
+        let limit = options.grant(least);
         let grant = usize::try_from(limit).unwrap_or(usize::MAX);
         let phase = DensityPhase::new(q, o, v, grant).ok_or_else(|| {
             Error::config(format!(
