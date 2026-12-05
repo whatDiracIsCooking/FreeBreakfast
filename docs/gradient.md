@@ -175,37 +175,70 @@ batches, fused and split. Measured, the worst term was 1.4e-10 (the
 distorted water's potential), the totals within 8e-12 batched or not, and
 the sums over atoms below 5e-14.
 
-### What the prototype measured
+### What the gradient measures
 
-The prototype on an RTX 3080 (sm_86, 10 GB) and 24 host threads (125 GB),
-a release build, in cc-pVDZ / cc-pVDZ-JKFIT on the glycine chains, on
-2026-11-29. Times are wall clock, the gradient's excluding the SCF. The
-prototype held its `fb-steps` run for B, so the run's device buffers
-(about 2.5 GB) were not free to its batches, and it ran the device half
-in one room.
+The landed `calculation = "gradient"` on the glycine chains in cc-pVDZ /
+cc-pVDZ-JKFIT after the nuclear gradient's milestone (the scopes, the
+batch's width, the fit over packed pairs, the MO store's A and u and the
+cells' write, below): the release binary at main 08bff47e on the RTX
+3080 (sm_86, 10 GB), `devices = [0]` and 4 host compute threads, with
+`sync_stages = true`, one run each, on 2026-12-05; not held to a bar.
+`[eri]` at its defaults; `[scf]` loosened to `energy_tolerance = 1.0`
+and `commutator_tolerance = 1.0`, so every SCF stops after 4 iterations:
+the gradient pass's cost depends on the sizes and on B, not on how far
+the SCF converged. Times are the steps' runs and `df_gradient`'s scopes
+from `timing.json`; the SCF turn is the mean of its `contract` scope, the
+J/K pass, and the batch counts are the scopes' counts. A gradient alone
+builds no MO store, so pass one runs in each.
 
-| Molecule | nao / naux / nocc | SCF | Gradient | Batches | Peak RSS |
-|---|---|---|---|---|---|
-| gly5 (38 atoms) | 379 / 1861 / 80 | 11.5 s | 2.95-2.96 s | 1 | |
-| gly10 (73 atoms) | 734 / 3606 / 155 | 90 s | 20.3 s | 6 | 10.7 GB |
-| gly15 (108 atoms) | 1089 / 5351 / 230 | 490 s | 77.1 s | 22 | 29.9 GB |
-| gly20 (143 atoms) | 1444 / 7096 / 305 | 1460 s | 224 s | 110 | 66.6 GB |
-
-Its device thread, by stage:
-
-| Stage | gly5 | gly10 | gly15 | gly20 |
+| | gly5 | gly10 | gly15 | gly20 |
 |---|---|---|---|---|
-| pass one: B, u, A | 0.34 s | 4.9 s | 23.5 s | 64.9 s |
-| fit: d, c by column chunks, Wᴷ | 0.27 s | 2.7 s | 11.9 s | 35.6 s |
-| pass two: Γ, cells, `ssgeri3` | 1.75 s | 11.3 s | 40.1 s | 121.3 s |
-| host S/T/V, beside it | 0.6 s | 4.1 s | 13.3 s | 31.0 s |
+| Atoms; nao / naux / nocc | 38; 379 / 1861 / 80 | 73; 734 / 3606 / 155 | 108; 1089 / 5351 / 230 | 143; 1444 / 7096 / 305 |
+| Rows of B resident | 1861 of 1861 | 1588 of 3606 | 595 of 5351 | 226 of 7096 |
+| `eri` | 1.03 s | 10.28 s | 47.42 s | 143.72 s |
+| SCF turn (`contract`) | 0.37 s | 3.83 s | 20.92 s | 63.65 s |
+| **`df_gradient`** | **1.32 s** | **10.15 s** | **43.29 s** | **113.02 s** |
+| Its ratio to the SCF turn | 3.6 | 2.7 | 2.1 | 1.8 |
+| `pass one` | 0.18 s (14 %) | 2.96 s (29 %) | 15.34 s (35 %) | 46.19 s (41 %) |
+| `fit` | 0.08 s (6 %) | 1.05 s (10 %) | 4.60 s (11 %) | 12.96 s (11 %) |
+| `pass two` | 1.05 s (79 %) | 6.13 s (60 %) | 23.30 s (54 %) | 53.79 s (48 %) |
+| of which `gamma` | 0.13 s | 1.97 s | 13.13 s | 34.86 s |
+| of which `cells` | 0.04 s | 0.31 s | 1.30 s | 2.31 s |
+| `one_electron_gradient`, beside it | 0.72 s | 4.29 s | 14.89 s | 32.18 s |
+| Batches, pass one / pass two | 3 / 3 | 59 / 22 | 192 / 69 | 444 / 153 |
+| Column chunks of the fit | 2 | 4 | 10 | 21 |
+| `ssgeri3` launches | 72 | 510 | 1566 | 3293 |
+| Process wall (`execute`) | 4.3 s | 36.4 s | 175.5 s | 513.9 s |
 
-`ssgeri3` is the floor of pass two, and the fit is FP64-bound: its trsm
-and c cᵀ are each naux² nocc² operations, about 10 s each at gly20 on the
-3080. A second room per batch parity, so that a batch's uploads ran
-beside the one before's compute, did not pay: gly10 took 20.6 s in 10
-batches with two rooms against 20.4 s in 6 with one, since both passes are
-bound by the GPU's compute and the second room halves the batch width.
+- **The gradient costs under two SCF turns at gly20**, and its ratio to
+  the turn falls with the size, 3.6 at gly5 to 1.8 at gly20: past gly5
+  the turn streams most of B from the host each iteration, as pass one
+  does once.
+- **The device bounds it on this card.** At gly20 pass one's gemms and
+  pass two's `gamma` are most of the 113 s, each about `naux nao² nocc`
+  multiply-adds in FP64; `cells` is 2.0 % of `df_gradient`. Pass one
+  grows from 14 % to 41 %: it streams B's rows as the SCF does, 226 of
+  gly20's 7096 resident, and keeps the J/K width while it streams.
+- **`one_electron_gradient` finishes beside it** at every size, 32 s
+  against 113 s at gly20.
+
+Against the prototype, one row, the comparison "Steps" reads: gly20 on the same card, the prototype's gradient 224 s in
+110 batches with its host S/T/V 31.0 s beside it, its SCF converged in
+1460 s and its device half in one room. Three things were measured and
+left out:
+
+- **A second room per batch parity**, so that a batch's uploads ran
+  beside the one before's compute, did not pay in the prototype: gly10
+  took 20.6 s in 10 batches with two rooms against 20.4 s in 6 with one,
+  since both passes are bound by the GPU's compute and the second room
+  halves the batch width.
+- **The derived bra centre** ("Which centre is derived") bounded at 4 %
+  of `ssgeri3`'s time and 2.5 % of `df_gradient` at gly10 on gfx1200,
+  the B-centre's work dropped outright, so it is not built (#2312).
+- **Pass two's cells screened by their block of Γ** was counted and not
+  built: the bounds a screen could form drop 8.3 % and 7.4 % of
+  `ssgeri3`'s time at gly10 and gly20, under its 10 % rule ("The
+  screen", #2584).
 
 The landed calculation, `calculation = "gradient"` with `[eri]` and
 `[scf]` at their defaults, on one RTX A6000 (`devices = [0]`), one run,
@@ -932,5 +965,5 @@ any order from the dipole to the octupole contracted with a matrix; at
 order 1 it is the IR intensities' explicit part
 ([`hessian.md`](hessian.md), "Intensities"). That crate stays, for its
 measurements. The prototype is deleted: its checks are the workspace's
-device cases above, and its measurements are "What the prototype
-measured".
+device cases above, and the one row of its measurements still read is
+in "What the gradient measures".
