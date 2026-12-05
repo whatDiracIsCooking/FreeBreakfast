@@ -1330,8 +1330,9 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 /// harmonic analysis's on gpu0, at least the mass-weighted Hessian and its
 /// host end. Their heap, over `calculation = "gradient"`'s, exactly the
 /// four steps' `Output`s: the one-electron terms, the explicit pass's term
-/// and two cross terms, the response part, U, B, the residuals, the three
-/// MO stacks over every coordinate and the pass's weights, and the Hessian,
+/// and two cross terms, the response part, U, B and `B + r`, the residuals
+/// with the dipole's three, the three MO stacks over every coordinate, the
+/// dipole's response term and the pass's weights, and the Hessian,
 /// its frequencies, its IR intensities and the dipole derivative.
 #[test]
 fn the_hessian_calculation_is_the_gradient_then_four_steps() {
@@ -1340,7 +1341,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let table = config.hessian.as_ref().unwrap();
     assert_eq!(
         (table.terms, table.tolerance, table.max_iterations),
-        (false, 1e-10, 100)
+        (false, 1e-6, 100)
     );
     assert!(!config.gradient.as_ref().expect("filled").terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
@@ -1420,7 +1421,10 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let bare = fb_steps::plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()).unwrap();
     bare.budget(&Executor::new(2)).unwrap();
     let without = bare.bus().ledger().heap_total();
-    let response = x * x + 2 * vo * x + x + 3 * n * o * x + 2 * w * w;
+    // H_resp, U and B, B̃, the residuals and the dipole's three, the MO
+    // stacks, the dipole's response term, and a pass's weights at its
+    // `3 s` coordinates and the dipole's three columns.
+    let response = x * x + 3 * vo * x + x + 3 + 3 * n * o * x + 3 * x + 2 * (w + 3) * (w + 3);
     let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x;
     assert_eq!(with - without, 8 * heap as u64);
 }

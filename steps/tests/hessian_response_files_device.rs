@@ -6,8 +6,10 @@
 //!
 //! **The bars, by analysis, one run.** What a load reads from a file is
 //! bitwise: the response part, U and the residuals are the bytes the first
-//! run wrote, read back with no arithmetic between them, and
-//! `hessian_response.json`'s `sweeps` and `passes` are integers. The MO
+//! run wrote, read back with no arithmetic between them,
+//! `hessian_response.json`'s `sweeps` and `passes` are integers, and its
+//! dipole response and dipole residuals are doubles written in their
+//! shortest round-tripping form and read back exactly (`float_roundtrip`). The MO
 //! stacks and B have no accessor: the helper holds the loaded run's
 //! files, written from the `Output` it read, to the first run's bytes,
 //! which the first run wrote from its own. The Hessian after the loaded
@@ -91,6 +93,12 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         ("response part", b.response(), a.response()),
         ("U", b.u(), a.u()),
         ("residuals", b.residuals(), a.residuals()),
+        (
+            "dipole residuals",
+            b.dipole_residuals(),
+            a.dipole_residuals(),
+        ),
+        ("dipole response", b.dipole_response(), a.dipole_response()),
     ] {
         assert!(bitwise(got, want), "the loaded {what}");
     }
@@ -100,7 +108,8 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         "the CPHF's record and the batch"
     );
     println!(
-        "water: the loaded response part, U and residuals bitwise; {} sweeps, {} passes",
+        "water: the loaded response part, U, residuals and dipole response bitwise; {} sweeps, \
+         {} passes",
         b.sweeps(),
         b.passes()
     );

@@ -21,8 +21,8 @@
 //!   `hessian.json`, whose `asymmetry`, `sum_rule` and `gradient_max_abs`
 //!   a load reads and whose `cphf`, `frequencies`, `intensities`,
 //!   `dipole_derivative` and `terms` are a report's, never read back: a
-//!   loaded step takes the CPHF's record and U from `hessian_response`, as
-//!   a run does, and forms the dipole derivative and runs the harmonic
+//!   loaded step takes the CPHF's record and the dipole's response term
+//!   from `hessian_response`, as a run does, and forms the dipole derivative and runs the harmonic
 //!   analysis again on the total it read. A load beside `[hessian] terms`
 //!   is refused at setup: the terms are in no file a load reads.
 //!
@@ -364,7 +364,8 @@ impl Files for DfHessianStep {
 /// the host pool, the five terms and their sum H, H's asymmetry, its
 /// symmetrized form `(H + Hᵀ) / 2`, exactly symmetric, and the
 /// translational sum rule over the first index; the dipole derivative
-/// `∂μ/∂x` from U (`docs/hessian.md`, "Intensities"), on the host; then
+/// `∂μ/∂x` from U's stationary form (`docs/hessian.md`, "Intensities"),
+/// on the host; then
 /// the harmonic analysis of that form with the IR intensities, its one
 /// `3 n_atom` eigensolve gpu0's. The run warns when
 /// the gradient's largest component is above 1e-4 hartree/bohr, since the
@@ -537,22 +538,28 @@ fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, Infr
     (device, pinned, harmonic, infrared)
 }
 
-/// The origin the dipole is taken about, bohr: the xyz frame's. A neutral
-/// molecule's derivative does not depend on it.
-const ORIGIN: [f64; 3] = [0.0; 3];
+/// The origin the dipole is taken about, bohr: the xyz frame's, which
+/// `hessian_response`'s dipole columns share. A neutral molecule's
+/// derivative does not depend on it.
+pub(crate) const ORIGIN: [f64; 3] = [0.0; 3];
 
 /// The dipole moment's derivative by the nuclei into
 /// `out.dipole_derivative` (`docs/hessian.md`, "Intensities"), on the
-/// host: with the SCF's D and orbitals, U and `S^x_ij = (C_oᵀ S^x C_o)_ij`,
+/// host: with the SCF's D and orbitals, `S^x_ij = (C_oᵀ S^x C_o)_ij` and
+/// the response's stationary `d^x_c = μ_c·U^x + Z^c·r^x`
+/// ([`HessianResponseOutput::dipole_response`]),
 ///
 /// ```text
-/// ∂μ_c/∂x = Z_A δ_kc − Σ D ∂μ_c/∂x − 4 Σ_ai U^x_ai μ_c,ai + 2 Σ_ij S^x_ij μ_c,ij
+/// ∂μ_c/∂x = Z_A δ_kc − Σ D ∂μ_c/∂x − 4 d^x_c + 2 Σ_ij S^x_ij μ_c,ij
 /// ```
 ///
-/// at `x = 3 A + k`, the last term `Σ S^x W_c` with `W_c = 2 C_o μ_c,oo
-/// C_oᵀ`, the overlap's gradient at `W_c`. The integrals run in the host
-/// pool; the products `C_pᵀ μ_c C_o` and `W_c` are loops on this thread,
-/// `n_ao² n_occ` each, into `spans`.
+/// at `x = 3 A + k`, `d^x_c` standing for `Σ_ai U^x_ai μ_c,ai` at second
+/// order in the CPHF's residuals, the last term `Σ S^x W_c` with `W_c = 2
+/// C_o μ_c,oo C_oᵀ`, the overlap's gradient at `W_c`. The integrals run in
+/// the host pool; the products `C_pᵀ μ_c C_o` and `W_c` are loops on this
+/// thread, `n_ao² n_occ` each, into `spans`.
+///
+/// [`HessianResponseOutput::dipole_response`]: crate::HessianResponseOutput::dipole_response
 fn dipole_derivative(
     out: &mut HessianOutput,
     view: &View<'_, MainBus, HessianStep>,
@@ -562,9 +569,7 @@ fn dipole_derivative(
     let shared = view.shared();
     let scf = view.read(ScfStep);
     let response = view.read(HessianResponseStep);
-    let u = response.u();
     let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
-    let (v, x) = (n - o, 3 * shared.dims.n_atom);
     let basis = &shared.basis;
     let c = scf.c();
     let mut mu = scratch.pinned(GPU0, spans.mu);
@@ -584,7 +589,7 @@ fn dipole_derivative(
         } else {
             0.0
         };
-        *d = nucleus - explicit[i];
+        *d = nucleus - explicit[i] - 4.0 * response.dipole_response()[i];
     }
     for component in 0..3 {
         let mu_c = &mu[component * n * n..(component + 1) * n * n];
@@ -609,20 +614,6 @@ fn dipole_derivative(
                     .map(|(a, b)| a * b)
                     .sum();
             }
-        }
-        // −4 Σ_ai U^x_ai μ_c,ai.
-        for coordinate in 0..x {
-            let column = &u[coordinate * v * o..(coordinate + 1) * v * o];
-            let mut sum = 0.0;
-            for i in 0..o {
-                for (ua, ma) in column[v * i..v * (i + 1)]
-                    .iter()
-                    .zip(&mu_po[o + n * i..n * (i + 1)])
-                {
-                    sum = ua.mul_add(*ma, sum);
-                }
-            }
-            dmu[3 * coordinate + component] -= 4.0 * sum;
         }
         // T = C_o μ_c,oo, then W_c = 2 T C_oᵀ.
         t.fill(0.0);

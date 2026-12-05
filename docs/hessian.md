@@ -78,8 +78,29 @@ H_resp = −2 (B^x·U^y + B^y·U^x) − 2 (Σ_xy + Σ_yx) + 2 Ω_xy + Θ_xy
 Θ_xy = 2 Σ_ij S^x_ij G(D_S^y)_ij
 ```
 
-`B^x·U^y` is symmetric only for an exact solve. Its symmetrized half is
-taken, which discards exactly what the CPHF residual leaves.
+**The response term in its stationary form** (#2484). A solve stopped
+at a residual `r^x = B^x − M U^x` leaves `U^x = U*^x + e^x`, `M e^x =
+−r^x`, and `B^x·U^y = B^x·U*^y + U*^x·M e^y` is off at first order in e:
+symmetrizing discards only its antisymmetric part. The bilinear form
+
+```text
+B^x·U^y + U^x·r^y  =  B^x·U*^y − e^x·M e^y
+```
+
+is stationary in both solutions, off at second order. Symmetrized,
+`U^x·r^y + U^y·r^x = r^x·U^y + r^y·U^x`, so the term is taken as
+
+```text
+−2 (B̃^x·U^y + B̃^y·U^x),    B̃^x = B^x + r^x
+```
+
+at one product more than the plain form, none of it a pass: r is the
+solve's true residual, which its last product forms anyway. Its error is
+`−2 (e^x·M e^y + e^y·M e^x) = −4 r^x·M⁻¹ r^y`, at most
+`4 ‖r^x‖ ‖r^y‖ / λ_min(M)` an element, which is what `[hessian]
+tolerance` is set from ("The bars"). U itself, written to disk and
+read by the dipole derivative, stays at that tolerance, off by `M⁻¹ r`:
+a reader at first order carries it ("Intensities").
 
 **The CPHF's product** never forms M (eq. matvec):
 
@@ -357,7 +378,7 @@ refuses it. An optional `[hessian]` table:
 | Key | Default | Meaning |
 |---|---|---|
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart. It turns on `[gradient] terms`, whose split W the explicit part then reads |
-| `tolerance` | `1e-10` | The CPHF's absolute tolerance on each column's residual norm; above 0 |
+| `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
@@ -835,8 +856,23 @@ nuclei's Z, so its derivative, at `x = 3 A + k`,
 ```
 
 has the response density's two blocks, D^x = `2 (C_v U C_oᵀ + C_o Uᵀ
-C_vᵀ) − 2 C_o S^x_oo C_oᵀ`, against μ: no new solve, the CPHF's U read
-from `hessian_response`. The explicit part and the S term are
+C_vᵀ) − 2 C_o S^x_oo C_oᵀ`, against μ. **The U term is read in its
+stationary form** (#2484, decided over a tighter tolerance): `μ_c · U^x`
+is first order in U's error, so the dipole's own response, `M Z^c =
+μ_c,vo`, is solved beside the coordinates, its three columns in the last
+batch's CPHF and so in the same passes, and
+
+```text
+μ_c·U^x + Z^c·r^x  =  μ_c·U*^x − δZ^c·M e^x
+```
+
+stands for `Σ_ai U^x_ai μ_c,ai`, second order in the two solves'
+errors, at most `‖r_Z^c‖ ‖r^x‖ / λ_min(M)`. `hessian_response` forms it
+on the host after its last batch, from U, `B̃ − B` and Z
+(`HessianResponseOutput::dipole_response`), and `hessian` reads it.
+`Z^c` is the static dipole response, so `−4 μ_c·Z^d` is the
+polarizability, which a run does not write yet. The explicit part and
+the S term are
 `fb-integrals-host`'s, the dipole integrals' derivative at D
 (`mu_dipole_gradient`) and the overlap's gradient at `W_c = 2 C_o
 μ_c,oo C_oᵀ`; the products `C_pᵀ μ_c C_o` and W_c are `n_ao² n_occ`
@@ -869,14 +905,32 @@ The gradient's products are written too, as the chain ran it.
 Each is fixed where it is set and held by one run. The references are
 `steps/tests/data/hessian_reference.py`'s, PySCF's `df.hessian.rhf` over
 the same fitting set: a skew water and a skew formaldehyde in cc-pVDZ /
-cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
+cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT. The cases held
+to PySCF and the stretched dimer's run the CPHF at 1e-10, the tolerance
+they were derived at (`steps/tests/common`'s `TIGHT_CPHF`), not at the
+default; the default is held to them by a case of its own (the table's
+row for it).
+
+**The default tolerance, by analysis** (#2484). The response term and the
+dipole derivative are each off at second order ("The equations",
+"Intensities"): at most `4 ‖r^x‖ ‖r^y‖ / λ_min(M)` hartree/bohr² an
+element of H, and `4 ‖r_Z^c‖ ‖r^x‖ / λ_min(M)` e an element of `∂μ/∂x`.
+M's smallest eigenvalue is the reference's stability margin, which the
+`stability` step reports, and about the smallest `ε_a − ε_i` or under. At
+a tolerance τ on every column the bound is `4 τ² / λ_min`: at τ = 1e-6
+and λ_min = 0.1 hartree, 4e-11, which leaves a margin of 2,500 under the
+1e-7 bar on H and 250 under the 1e-8 bar on `∂μ/∂x`, and stays under both
+bars down to λ_min = 4e-5 and 4e-4 hartree. So the default is 1e-6. A
+tenfold looser 1e-5 leaves `∂μ/∂x` a margin of 2.5 at the same gap, too
+thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
+1e-5 at that gap: a step that reads U at first order carries it.
 
 | Held | Bar | From | The C++ tree measured |
 |---|---|---|---|
 | Each host second derivative against a central difference of the host gradient | the difference's own error | h = 1e-4 bohr | |
 | Coulomb's and exchange's explicit terms against PySCF's `_partial_hess_ejk` | 1e-9 | the fit's solves at the JKFIT sets' conditioning | 9.1e-11 |
-| U against PySCF's CPHF solutions | 1e-8 | both solves' tolerance, 1e-10, over the smallest ε_a − ε_i | 5e-11 |
-| `H_resp` against PySCF's total less its explicit part | 1e-7 | the two CPHF tolerances through B, a few hartree/bohr | 9.1e-12 |
+| U against PySCF's CPHF solutions | 1e-8 | both solves' tolerance, 1e-10 (`TIGHT_CPHF`, not the default), over the smallest ε_a − ε_i | 5e-11 |
+| `H_resp` against PySCF's total less its explicit part | 1e-7 | the two CPHF residuals at second order over λ_min (the stationary form), and the SCF's commutator through B, a few hartree/bohr | 9.1e-12 |
 | The total and each term against PySCF | 1e-7 | the same | 1.3e-10 |
 | The sum's asymmetry | 1e-10 of max \|H\| | each term is symmetric to rounding | 1.4e-14 |
 | The translational sum rule | 1e-8 | the CPHF tolerance, over the second index | 8.7e-12 |
@@ -885,7 +939,8 @@ cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT.
 | The total against a central difference of `calculation = "gradient"` | 1e-5 | h = 1e-3 bohr, the difference's truncation, each displacement a full SCF | 3.6e-7 |
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
-| The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's error, the two CPHF tolerances (1e-10, 1e-12) over the gap, about 3e-10 in norm, through `4 ‖μ_c,vo‖`, a few bohr; the orbitals' at the SCF's commutator, 1e-10, through the same | |
+| The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
+| The Hessian and the dipole derivative at the default `[hessian] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; beside it `√(n_aux n_ao²) ε` of the largest element for the two paths' rounding | the stationary forms' second-order bound (above), one run each | |
 | Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
 
 ### Where the code went
@@ -935,6 +990,7 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 0.098 s | 0.13 s | 1.39 s | 4.04 s | 0.004 s | 12 atoms, 36 | 18 / 20 | 6.3 s |
 | gly5 (38 atoms), at #2187 | 379 / 1861 / 80 | 6.74 s | 1.85 s | 3.05 s | 65.9 s | 855.5 s | 0.026 s | 38 atoms, 114 | 21 / 23 | 932.8 s |
 | gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run: gly5's CPHF alone is 833 s | | | | |
+| gly5, at #2484's default `[hessian] tolerance` of 1e-6 | 379 / 1861 / 80 | 6.62 s | 1.45 s | 3.42 s | 47.3 s | 545.3 s | 0.16 s | 38 atoms, 117 | 16 / 18 | 603 s |
 
 The gly5 row is the binary built from 87ac17de with #2187's change,
 the same card, inputs and `[resources]`, its run capped at 1500 s. Its
@@ -949,6 +1005,13 @@ then walked the aux atoms again for every pair of atom batches: six
 walk once per batch of occupied columns. The 1.99 GiB ERI buffer holds
 13 columns of `3 n_atom n_aux n_occ` doubles (136 MB each), evened to
 seven walks of 12 columns, about 9 s a walk (#2187).
+
+The #2484 row is the release binary of that PR, the same card, inputs
+and `[resources]`, under the card lock, one run on 2026-12-05: the CPHF
+stops at 1e-6, the largest true residual 9.9e-7, with the dipole's three
+columns beside the 114 coordinates. 16 sweeps against 21; G(D_S^x) and
+the CPHF take 527 s, the CPHF's 17 passes 489 s, 29 s a pass of 117
+densities; the derivative J/K 15.2 s.
 
 `hessian_response` is 92 % of the run. G(D_S^x) and the CPHF, 21
 sweeps of 114 densities, take 833 s: 36 s a pass, which is

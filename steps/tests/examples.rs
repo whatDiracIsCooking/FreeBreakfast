@@ -650,7 +650,8 @@ fn hessian_example() {
     let cphf = &json["cphf"];
     assert!(cphf["sweeps"].as_u64().unwrap() > 0, "{text}");
     assert!(cphf["passes"].as_u64().unwrap() > 0, "{text}");
-    assert!(cphf["residual"].as_f64().unwrap() <= 1e-10, "{text}");
+    // The example's `[hessian] tolerance`, the default 1e-6.
+    assert!(cphf["residual"].as_f64().unwrap() <= 1e-6, "{text}");
     let frequencies: Vec<f64> = json["frequencies"]
         .as_array()
         .unwrap()
@@ -661,7 +662,8 @@ fn hessian_example() {
     assert!(frequencies.is_sorted(), "{text}");
     // One IR intensity a frequency, none negative, and the dipole
     // derivative's 3 n_atom rows of three, summing over the atoms to zero
-    // for the neutral water within the CPHF's tolerance.
+    // for the neutral water: the sum of the stationary `μ·U + Z·r` over
+    // the atoms is `δZ·Σ r`, second order in the CPHF's tolerance.
     let intensities = json["intensities"].as_array().unwrap();
     assert_eq!(intensities.len(), 3, "{text}");
     assert!(

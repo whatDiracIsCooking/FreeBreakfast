@@ -71,8 +71,9 @@ pub fn stretched_dimer() -> Value {
 /// (`EriManager::dropped_bound`), the SCF's final commutator and its
 /// energy; B (`n_aux` rows of `n_col`), each of its columns' AO pair and
 /// weight ([`pair_columns`]), D, and C's occupied and virtual blocks'
-/// spectral norms, bounded; and, from a Hessian run, U's largest column and
-/// the Hessian.
+/// spectral norms, bounded; and, from a Hessian run (its CPHF at
+/// [`super::TIGHT_CPHF`], which the bars carry through U), U's largest
+/// column and the Hessian.
 pub struct AtDefaults {
     pub total: Vec<f64>,
     pub dropped: usize,
@@ -119,6 +120,7 @@ pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     if hessian {
         let mut table = HessianTable::default();
         table.terms = true;
+        table.tolerance = super::TIGHT_CPHF;
         config.hessian = Some(table);
     }
     let eri = config.eri.as_mut().unwrap();
