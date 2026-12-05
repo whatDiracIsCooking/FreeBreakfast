@@ -1728,8 +1728,12 @@ fn the_hessians_refusals() {
 /// `hessian_response` beside `[mp2]`, dry, over the chain to it alone:
 /// water's heap over the same plan under `calculation = "hessian"` is
 /// exactly the three whole MO stacks, `n_ao² × 3 n_atom` each, and U's
-/// frozen-active block at the oxygen's 1s, `n_act × 3 n_atom`; its device
-/// and pinned scratch are the plain plan's, byte for byte. The plain plan
+/// frozen-active block at the oxygen's 1s, `n_act × 3 n_atom`; its pinned
+/// scratch is the plain plan's, byte for byte, and its device scratch the
+/// plain plan's and the CPHF's `k − 1` more sums of `n_ao²`, `k = 3 s + 3`:
+/// the kept plan's G(D^x) is a fitted J/K pass of the batch's densities,
+/// and the plain plan, its products from the MO store, makes none and
+/// keeps one sum (`docs/hessian.md`, "What it holds"). The plain plan
 /// charges no stack of them (`the_hessian_calculation_is_the_gradient_then_four_steps`
 /// holds its heap exactly). A load beside `[mp2]` is refused
 /// `Unsupported` when budgeted: the stacks are no file.
@@ -1774,10 +1778,17 @@ fn hessian_responses_whole_stacks_are_charged_beside_mp2_alone() {
         heap(&kept) - heap(&plain),
         8 * (3 * n * n * x + nf * (o - nf) * x) as u64
     );
-    assert_eq!(
-        regions_of(&kept, "hessian_response"),
-        regions_of(&plain, "hessian_response")
-    );
+    let atoms = plain.output(HessianResponseStep).atoms();
+    assert_eq!(kept.output(HessianResponseStep).atoms(), atoms);
+    let sums = 8 * (3 * atoms + 3 - 1) * n * n;
+    let grown: Vec<_> = regions_of(&plain, "hessian_response")
+        .into_iter()
+        .map(|(gpu, kind, bytes)| match kind {
+            Kind::Device => (gpu, kind, bytes + sums as u64),
+            _ => (gpu, kind, bytes),
+        })
+        .collect();
+    assert_eq!(regions_of(&kept, "hessian_response"), grown);
     let out = plain.output(HessianResponseStep);
     assert!(out.stacks().iter().all(|s| s.is_empty()) && out.frozen_active().is_empty());
 

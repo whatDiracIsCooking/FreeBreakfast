@@ -12,8 +12,9 @@
 //! in `mem_budget` and again in `run`, as [`Pcg::new`] lays out the
 //! solver's, which it holds: on gpu0, for blocks of at most `k` columns,
 //! the product's left factors `2 C_v U` and its half-transformed `G C_o`,
-//! `n_ao n_occ k` each, a J/K pass's `k` sums of `n_ao²`, and the diagonal,
-//! `ε_a − ε_i` then its floored inverse, `n_vir n_occ` each, with its
+//! `n_ao n_occ k` each, a J/K pass's `k` sums of `n_ao²` (one, for a
+//! system whose products make no pass: [`Cphf::for_store`]), and the
+//! diagonal, `ε_a − ε_i` then its floored inverse, `n_vir n_occ` each, with its
 //! pinned host end; then the solver's. `run` carves them once
 //! ([`Cphf::carve`], which also uploads the diagonal) and the [`System`]
 //! it gets solves block after block in them. Between solves the left
@@ -62,7 +63,8 @@ pub(crate) struct System<'a> {
     pub(crate) left: DeviceScratch<'a, f64>,
     /// A product's `G C_o`, `n_ao × n_occ k`: the caller's between solves.
     pub(crate) half: DeviceScratch<'a, f64>,
-    /// A J/K pass's `k` sums, `n_ao²` each: the caller's between solves.
+    /// A J/K pass's `k` sums, `n_ao²` each, or [`Cphf::for_store`]'s one:
+    /// the caller's between solves.
     pub(crate) sums: Vec<DeviceScratch<'a, f64>>,
     /// `ε_a − ε_i` at `a + n_vir i`, then its floored inverse, the
     /// preconditioner.
@@ -102,13 +104,48 @@ impl Cphf {
         (n, o): (usize, usize),
         k: usize,
     ) -> Cphf {
+        Cphf::layout(device, pinned, (n, o), (k, k))
+    }
+
+    /// [`Cphf::new`]'s tenants for a system whose products make no J/K
+    /// pass ([`Product::MoStore`], [`Product::Triangle`]): one sum of
+    /// `n²` in place of `k`, which the caller borrows ([`System::sums`]),
+    /// so `2 n o k + n² + 2 n_vir o` doubles of gpu0's device scratch
+    /// (`docs/hessian.md`, "The atom batch's width"). Its system takes no
+    /// [`Product::Fitted`] of more than one column, and no
+    /// [`System::two_electron`] of more than one density.
+    #[requires(
+        fits_i32!(n.checked_mul(n)) && fits_i32!(n.checked_mul(o).and_then(|no| no.checked_mul(k))),
+        "a sum, and a block of k columns' left factors, fit a 32-bit index"
+    )]
+    #[debug_requires(
+        le!(1, o) && le!(o + 1, n) && le!(1, k),
+        "an occupied and a virtual orbital, and a column"
+    )]
+    pub(crate) fn for_store(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        (n, o): (usize, usize),
+        k: usize,
+    ) -> Cphf {
+        Cphf::layout(device, pinned, (n, o), (k, 1))
+    }
+
+    /// The tenants at `k` columns and `sums` sums, in [`Cphf::new`]'s
+    /// order; its contracts are the callers'.
+    fn layout(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        (n, o): (usize, usize),
+        (k, sums): (usize, usize),
+    ) -> Cphf {
         let vo = (n - o) * o;
         Cphf {
             n,
             o,
             left: device.span(n * o * k),
             half: device.span(n * o * k),
-            sums: (0..k).map(|_| device.span(n * n)).collect(),
+            sums: (0..sums).map(|_| device.span(n * n)).collect(),
             diagonal: device.span(2 * vo),
             h_diagonal: pinned.span(2 * vo),
             pcg: Pcg::new(device, pinned, vo, k),
