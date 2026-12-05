@@ -1072,6 +1072,17 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// instead: `input` names a previous run's directory, which must exist.
 const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 
+/// The keys of the DF-MP2 gradient's step tables, whose steps no
+/// `calculation` plans until `examples/mp2_gradient.toml` runs the chain
+/// (`docs/mp2_gradient.md`, "Where the code goes", #2599): no example can
+/// set them yet, and the one that does drops them from this list.
+const AWAITING_THEIR_CALCULATION: [&str; 4] = [
+    "mp2_density.load",
+    "mp2_density.write",
+    "mp2_lagrangian.load",
+    "mp2_lagrangian.write",
+];
+
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
 /// from the type"), the keys read from the type itself, so a key added to
@@ -1109,6 +1120,8 @@ fn every_key_is_set_by_an_example() {
                 comments.contains(&format!("{leaf} =")),
                 "{key} is shown in no example's comment"
             );
+        } else if AWAITING_THEIR_CALCULATION.contains(&key.as_str()) {
+            assert!(!set.contains(key), "{key} is set: drop it from the list");
         } else {
             assert!(set.contains(key), "{key} is set by no example");
         }
