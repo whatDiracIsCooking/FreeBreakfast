@@ -21,6 +21,19 @@
 //! column gives the true residuals `‖A x − b‖`, which the recurrence's
 //! `r` drifts from in rounding.
 //!
+//! **fp32 sweeps, then fp64 from a restart.** Given a bound `ρ`, the
+//! sweeps' products are asked of the operator in fp32 while some
+//! column's `‖r‖` is above `ρ ‖b‖`, for at most half the sweeps allowed.
+//! An fp32 product is not A's: its error, a few `ε_f32` of it, enters
+//! the recurrence's `r` as drift, so `r` no longer tracks `b − A x`
+//! below about that error. At the first sweep past the fp32 phase the
+//! recurrence restarts from the x it has, every column, with one fp64
+//! product: `r = b − A x`, `p = s = M r`. Every later product is fp64,
+//! the true residuals' too, so what the solve stops on and returns is the
+//! fp64 recurrence's, whose drift is from the restart alone. Without a
+//! bound every product is fp64 and the solve is the one above. A bound
+//! early or late costs sweeps, never the stopping rule.
+//!
 //! **Two turns a sweep.** The host decides twice a sweep, on `p·Ap` (the
 //! step) and on `‖r‖` and `r·s` (the stop and the next direction); each
 //! decision reads its turn's scalars through one download after the turn's
@@ -132,12 +145,15 @@ impl Solver<'_> {
     /// `tolerance`; the true residuals `‖A x − b‖` into `residuals`, one a
     /// column, and the sweeps run.
     ///
-    /// `op(held, columns, input, output)` is `output = A input`, both
-    /// `n × columns.len()` on gpu0 side by side, `columns` the original
-    /// index of each, ascending: once a sweep, over the active columns, and
-    /// once at the end over every column with `x` as its input. Everything
-    /// is on gpu0's stream; the operator orders whatever else it runs
-    /// before its output's last write there.
+    /// `op(held, columns, input, output, fp32)` is `output = A input`,
+    /// both `n × columns.len()` on gpu0 side by side, `columns` the
+    /// original index of each, ascending: once a sweep, over the active
+    /// columns, and once at the end over every column with `x` as its
+    /// input. `fp32` asks for the operator's fp32 product, only while
+    /// `fp32_until`, the bound `ρ` of the module's "fp32 sweeps", holds
+    /// the solve in its fp32 phase; the restart's product and every later
+    /// one are fp64. Everything is on gpu0's stream; the operator orders
+    /// whatever else it runs before its output's last write there.
     ///
     /// # Errors
     /// `MaxIterationsExceeded`, naming `step`, when a column is still above
@@ -168,9 +184,15 @@ impl Solver<'_> {
         step: &str,
         (b, diagonal): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         x: &mut impl DeviceSliceMut<f64>,
-        (tolerance, max_iterations): (f64, usize),
+        (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
         residuals: &mut [f64],
-        mut op: impl FnMut(&mut Held<'_>, &[usize], &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
+        mut op: impl FnMut(
+            &mut Held<'_>,
+            &[usize],
+            &Part<'_, f64>,
+            &mut PartMut<'_, f64>,
+            bool,
+        ) -> Status,
     ) -> Result<usize> {
         let Solver {
             n,
@@ -223,8 +245,67 @@ impl Solver<'_> {
             (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
         }
 
+        // ‖b‖ of each column, which the fp32 phase's bound ρ scales.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "per column of the batch, ‖b‖: k doubles"
+        )]
+        let b_norm = norm.clone();
+        let mut fp32 = fp32_until.is_some();
+        let rho = fp32_until.unwrap_or(0.0);
         let mut sweeps = 0;
         loop {
+            // The fp32 phase ends at its cap, or once every column is at
+            // or under ρ ‖b‖ or the tolerance: a column the fp32
+            // recurrence stopped is restarted too.
+            if fp32
+                && (sweeps >= max_iterations / 2
+                    || (0..k).all(|j| norm[j] <= rho * b_norm[j] || norm[j] <= tolerance))
+            {
+                // The restart: r = b − A x by an fp64 product over every
+                // column, p = s = M r, and their ‖r‖ and r·s.
+                let largest =
+                    |norm: &[f64]| (0..k).fold(0.0_f64, |l, j| l.max(norm[j] / b_norm[j]));
+                let fp32_ratio = largest(&norm);
+                fp32 = false;
+                active.clear();
+                active.extend(0..k);
+                op(
+                    held,
+                    &active,
+                    &part(&*x, 0, nk),
+                    &mut part_mut(product, 0, nk),
+                    false,
+                )?;
+                let gpu = held.gpu(GPU0);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    ki,
+                    1.0,
+                    &part(b, 0, nk),
+                    ni,
+                    -1.0,
+                    &part(&*product, 0, nk),
+                    ni,
+                    &mut part_mut(r, 0, nk),
+                    ni,
+                )?;
+                gpu.dgmm(LEFT, ni, ki, &*r, ni, diagonal, &mut part_mut(p, 0, nk), ni)?;
+                dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
+                dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
+                h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, 2 * k))?)?;
+                for j in 0..k {
+                    (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
+                }
+                log::info!(
+                    "{step}: fp32 products end after {sweeps} sweeps at the largest |r| / |b| \
+                     {fp32_ratio:.3e} against {rho:.1e}; fp64 from a restart at x, its true \
+                     |r| / |b| {:.3e}",
+                    largest(&norm)
+                );
+            }
             // A NaN norm is not at or below the tolerance: its column stays
             // active, and its NaN curvature then stops the solve.
             active.clear();
@@ -254,7 +335,13 @@ impl Solver<'_> {
             }
             {
                 let directions = part(if every { &*p } else { &*gathered }, 0, n * m);
-                op(held, &active, &directions, &mut part_mut(product, 0, n * m))?;
+                op(
+                    held,
+                    &active,
+                    &directions,
+                    &mut part_mut(product, 0, n * m),
+                    fp32,
+                )?;
                 let gpu = held.gpu(GPU0);
                 dots(
                     gpu,
@@ -347,6 +434,7 @@ impl Solver<'_> {
             &active,
             &part(&*x, 0, nk),
             &mut part_mut(product, 0, nk),
+            false,
         )?;
         let gpu = held.gpu(GPU0);
         gpu.geam(
@@ -483,6 +571,9 @@ mod tests {
         diagonal: Vec<f64>,
         k: usize,
         max_iterations: usize,
+        /// The fp32 phase's bound ρ, and the operator its products are
+        /// by, A perturbed (`perturbed`), `N × N`: empty with no bound.
+        fp32: (Option<f64>, Vec<f64>),
     }
 
     struct Run {
@@ -508,6 +599,7 @@ mod tests {
     /// The probe's buffers and what the solve left.
     struct Solved {
         a: DeviceBuf<f64>,
+        a_fp32: DeviceBuf<f64>,
         b: DeviceBuf<f64>,
         diagonal: DeviceBuf<f64>,
         x: DeviceBuf<f64>,
@@ -519,6 +611,8 @@ mod tests {
         residuals: Vec<f64>,
         /// The columns of each product, the last the true residuals'.
         trace: Vec<Vec<usize>>,
+        /// Whether each product was asked in fp32.
+        fp32: Vec<bool>,
     }
 
     #[derive(Clone, Copy)]
@@ -551,6 +645,7 @@ mod tests {
             budget.locks([LockId::Gpu(GPU0)]);
             Ok(Solved {
                 a: budget.device(GPU0, N * N),
+                a_fp32: budget.device(GPU0, if case.fp32.0.is_some() { N * N } else { 1 }),
                 b: budget.device(GPU0, N * case.k),
                 diagonal: budget.device(GPU0, N),
                 x: budget.device(GPU0, N * case.k),
@@ -559,6 +654,7 @@ mod tests {
                 x_host: Vec::new(),
                 residuals: vec![0.0; case.k],
                 trace: Vec::new(),
+                fp32: Vec::new(),
             })
         }
 
@@ -574,27 +670,34 @@ mod tests {
             let mut staging = out.staging.take().expect("the staging is home");
             for (dst, src) in [
                 (&mut out.a, &case.a),
+                (&mut out.a_fp32, &case.fp32.1),
                 (&mut out.b, &case.b),
                 (&mut out.diagonal, &case.diagonal),
             ] {
+                if src.is_empty() {
+                    continue;
+                }
                 staging[..src.len()].copy_from_slice(src);
                 staging = held.gpu(GPU0).stream().upload(dst, staging)?.sync()?;
             }
             let (_, _, pcg) = layouts(k);
-            let (a, trace) = (&out.a, &mut out.trace);
+            let (a, a_fp32) = (&out.a, &out.a_fp32);
+            let (trace, asked) = (&mut out.trace, &mut out.fp32);
             let ni = N as i32;
             out.result = Some(pcg.carve(scratch).solve(
                 held,
                 Probe::NAME,
                 (&out.b, &out.diagonal),
                 &mut out.x,
-                (TOL, case.max_iterations),
+                (TOL, case.max_iterations, case.fp32.0),
                 &mut out.residuals,
-                |held, columns, input, output| {
+                |held, columns, input, output, fp32| {
                     trace.push(columns.to_vec());
+                    asked.push(fp32);
                     let m = columns.len() as i32;
+                    let by = if fp32 { a_fp32 } else { a };
                     held.gpu(GPU0).gemm(
-                        OP_N, OP_N, ni, m, ni, 1.0, a, ni, input, ni, 0.0, output, ni,
+                        OP_N, OP_N, ni, m, ni, 1.0, by, ni, input, ni, 0.0, output, ni,
                     )
                 },
             ));
@@ -605,8 +708,18 @@ mod tests {
         }
     }
 
+    /// What a solve left: its sweeps or error, X, the true residuals, the
+    /// columns of each product and whether each was asked in fp32.
+    type Left = (
+        Result<usize>,
+        Vec<f64>,
+        Vec<f64>,
+        Vec<Vec<usize>>,
+        Vec<bool>,
+    );
+
     /// The solve of `case` on device 0.
-    fn solve(case: Case) -> (Result<usize>, Vec<f64>, Vec<f64>, Vec<Vec<usize>>) {
+    fn solve(case: Case) -> Left {
         let devices = [0];
         let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
         let bus = Arc::new(Run {
@@ -627,6 +740,7 @@ mod tests {
             out.x_host.clone(),
             out.residuals.clone(),
             out.trace.clone(),
+            out.fp32.clone(),
         )
     }
 
@@ -685,6 +799,7 @@ mod tests {
             diagonal,
             k: K,
             max_iterations,
+            fp32: (None, Vec::new()),
         }
     }
 
@@ -739,7 +854,8 @@ mod tests {
             .map(|j| cholesky_solve(&case.a, &case.b[j * N..(j + 1) * N]))
             .collect();
         let b_norms: Vec<f64> = (0..K).map(|j| norm2(&case.b[j * N..(j + 1) * N])).collect();
-        let (result, x, residuals, trace) = solve(case);
+        let (result, x, residuals, trace, fp32) = solve(case);
+        assert!(!fp32.contains(&true), "no fp32 product without a bound");
         let sweeps = result.unwrap();
         let eps = f64::EPSILON;
         for j in 0..K {
@@ -771,7 +887,7 @@ mod tests {
         let hard = sweeps_of(&trace, 0);
         println!("{sweeps} sweeps; the easiest column took {easy}, the hardest {hard}");
         assert!(easy < hard, "easy {easy}, hard {hard}, sweeps {sweeps}");
-        let (capped, x_capped, _, _) = solve(spd(easy));
+        let (capped, x_capped, _, _, _) = solve(spd(easy));
         let error = capped.unwrap_err();
         assert_eq!(error.kind, ErrorKind::MaxIterationsExceeded, "{error}");
         assert!(error.message.starts_with(Probe::NAME), "{error}");
@@ -786,7 +902,7 @@ mod tests {
             );
         }
 
-        let (once, _, _, trace) = solve(spd(1));
+        let (once, _, _, trace, _) = solve(spd(1));
         let error = once.unwrap_err();
         assert_eq!(error.kind, ErrorKind::MaxIterationsExceeded, "{error}");
         assert!(error.message.starts_with(Probe::NAME), "{error}");
@@ -795,6 +911,53 @@ mod tests {
             1,
             "one sweep's product, and no true residuals'"
         );
+    }
+
+    /// The SPD case's eight columns with an fp32 phase at ρ = 1e-3, its
+    /// products by A perturbed, `H diag(λ (1 + 1e-4 sin i)) H`, an fp32
+    /// product's stand-in whose error is about 1e-4 of A's: the fp32
+    /// recurrence's `r` tracks A perturbed's residual, which is about
+    /// 1e-4 ‖b‖ off A's. The solve asks fp32 products first and fp64
+    /// ones after, the first of these over every column (the restart from
+    /// x), the true residuals' fp64; and each column's true residual is
+    /// within the plain solve's bar, `TOL` plus `n ε κ ‖b‖`, which the
+    /// perturbation's 1e-4 ‖b‖ would break without the restart. The
+    /// check of `docs/rules.md`'s row for the CPHF's fp32 sweeps. Needs a
+    /// GPU.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn fp32_sweeps_finish_in_fp64_from_a_restart() {
+        let mut case = spd(1000);
+        let lambda: Vec<f64> = (0..N)
+            .map(|i| KAPPA.powf(i as f64 / (N - 1) as f64) * (1.0 + 1e-4 * (i as f64).sin()))
+            .collect();
+        case.fp32 = (Some(1e-3), operator(&reflector(), &lambda));
+        let b_norms: Vec<f64> = (0..K).map(|j| norm2(&case.b[j * N..(j + 1) * N])).collect();
+        let (result, _, residuals, trace, fp32) = solve(case);
+        let sweeps = result.unwrap();
+        let first = fp32.iter().position(|f| !f).expect("an fp64 product");
+        println!(
+            "{sweeps} sweeps, {first} fp32 products, then {} fp64 ones",
+            fp32.len() - first
+        );
+        assert!(first >= 1, "the first sweeps' products are fp32");
+        assert!(
+            fp32[first..].iter().all(|f| !f),
+            "no fp32 product after the first fp64 one"
+        );
+        assert_eq!(
+            trace[first],
+            (0..K).collect::<Vec<_>>(),
+            "the restart's product is over every column"
+        );
+        for j in 0..K {
+            let bar = TOL + N as f64 * f64::EPSILON * KAPPA * b_norms[j];
+            println!(
+                "column {j}: |b| {:.1e}, true |r| {:.2e} against {bar:.2e}",
+                b_norms[j], residuals[j]
+            );
+            assert!(residuals[j] <= bar, "column {j}: true |r| {}", residuals[j]);
+        }
     }
 
     /// An indefinite A, one eigenvalue −1, its eigenvector the first
@@ -815,8 +978,9 @@ mod tests {
             diagonal: vec![1.0; N],
             k: 2,
             max_iterations: 100,
+            fp32: (None, Vec::new()),
         };
-        let (result, _, _, trace) = solve(case);
+        let (result, _, _, trace, _) = solve(case);
         let error = result.unwrap_err();
         println!("{error}");
         assert_eq!(error.kind, ErrorKind::Divergence, "{error}");

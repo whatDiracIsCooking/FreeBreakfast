@@ -34,6 +34,15 @@
 //!   each against the plain run at the default limit, within 1e-11; and at
 //!   that least limit a pass of one factor more than the plan's question
 //!   allows is refused.
+//! - **The same left factors by the fp32 pass** (`build_jk` given
+//!   `fp32`, B's fp32 copy kept), the pass the CPHF's early sweeps make,
+//!   against the fp64 pass of them, within `L ε_f32` of the largest
+//!   element, `L = n_ao² + n_aux O` the longest of its fp32 sums: γ's
+//!   over a density's `n_ao²` elements, K's over a batch's rows times the
+//!   factors' columns, each a sum of `ε_f32`-rounded terms of B and the
+//!   factors cast to `f32`, every batch's fp32 J and K then folded in
+//!   fp64 (`EriManager`, "The fp32 pass"). Catches the fold of a shared
+//!   pass's K (`Y Xᵀ` then its transpose) wrong in the fp32 pass alone.
 
 #![allow(
     clippy::disallowed_macros,
@@ -74,6 +83,8 @@ enum Job {
     /// One pass over all `K` densities as left factors against the shared
     /// right one.
     Shared,
+    /// [`Job::Shared`] by the fp32 pass, B's fp32 copy kept.
+    Shared32,
 }
 
 /// What every step of a plan reads.
@@ -151,7 +162,7 @@ impl Step<Run> for EriS {
             1,
             2,
             s.mem_per_gpu,
-            (0.0, false, false),
+            (0.0, s.job == Job::Shared32, false),
             (0, 0),
             budget,
         );
@@ -241,7 +252,7 @@ fn density(n: usize, i: usize) -> Vec<f64> {
 /// The plan's question for `job`'s densities, each with its J and K.
 fn question(job: Job) -> (Option<usize>, usize) {
     match job {
-        Job::Shared => (Some(O), 2),
+        Job::Shared | Job::Shared32 => (Some(O), 2),
         _ => (None, 2),
     }
 }
@@ -321,7 +332,9 @@ impl Step<Run> for Probe {
         let (d_of, r) = (&out.d, &out.r);
         let all: Vec<_> = (out.l.iter().enumerate())
             .map(|(i, l)| match s.job {
-                Job::Shared => Density::Shared(part(l, 0, n * O), part(r, 0, n * O), O),
+                Job::Shared | Job::Shared32 => {
+                    Density::Shared(part(l, 0, n * O), part(r, 0, n * O), O)
+                }
                 _ => Density::Dense(part(&d_of[i], 0, n2)),
             })
             .collect();
@@ -354,7 +367,7 @@ impl Step<Run> for Probe {
                 .collect()
         };
         let passes: Vec<Vec<usize>> = match s.job {
-            Job::Many | Job::Shared => vec![(0..K).collect()],
+            Job::Many | Job::Shared | Job::Shared32 => vec![(0..K).collect()],
             Job::Singles => (0..K).map(|i| vec![i]).collect(),
         };
         for of in &passes {
@@ -381,7 +394,8 @@ impl Step<Run> for Probe {
                     into: part_mut(&mut **b, 0, n2),
                 })
                 .collect();
-            eri.build_jk(&s.dims, &s.basis, held, (&d, false), &mut sums)?;
+            let fp32 = s.job == Job::Shared32;
+            eri.build_jk(&s.dims, &s.basis, held, (&d, fp32), &mut sums)?;
         }
         drop(all);
         for b in &out.jk[..2 * K] {
@@ -484,6 +498,11 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, job: Job, refuse: bool) -> 
 /// Every density's J and K of `got` against `want`, each within `BAR` of
 /// its largest element.
 fn agree(what: &str, got: &Found, want: &Found) {
+    agree_within(what, got, want, BAR);
+}
+
+/// [`agree`] within `bar` of the largest element.
+fn agree_within(what: &str, got: &Found, want: &Found, bar: f64) {
     for (t, (g, w)) in got.jk.iter().zip(&want.jk).enumerate() {
         assert!(g.iter().all(|v| v.is_finite()), "{what}: not finite");
         let largest = w.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
@@ -499,7 +518,7 @@ fn agree(what: &str, got: &Found, want: &Found) {
         );
         assert!(largest > 1e-1, "{what}: {name} {} is not empty", t / 2);
         assert!(
-            off <= BAR * largest,
+            off <= bar * largest,
             "{what}: {name} {}: {off:e} of {largest:e}",
             t / 2
         );
@@ -606,4 +625,19 @@ fn six_left_factors_against_a_shared_one_give_their_densities_j_and_k() {
     at_the_least_mem_per_gpu(Job::Shared, &shared);
     let two = run_on(&[0, 0], None, Job::Shared, false);
     agree("left factors on two logical GPUs", &two, &shared);
+}
+
+/// The six left factors against the shared one by the fp32 pass against
+/// the fp64 pass of them, within `(n_ao² + n_aux O) ε_f32` of each J's
+/// and K's largest element (the module's bar).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn six_left_factors_by_the_fp32_pass_give_the_fp64_passs_j_and_k() {
+    let (basis, aux) = bases();
+    let dims = EriDims::count(&basis, Some(&aux));
+    let bar = (dims.n_ao * dims.n_ao + dims.n_aux * O) as f64 * f64::from(f32::EPSILON) / 2.0;
+    let fp64 = run_on(&[0], None, Job::Shared, false);
+    let fp32 = run_on(&[0], None, Job::Shared32, false);
+    println!("the fp32 pass's bar {bar:.2e} of the largest element");
+    agree_within("left factors by the fp32 pass", &fp32, &fp64, bar);
 }

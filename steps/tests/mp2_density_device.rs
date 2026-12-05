@@ -879,3 +879,22 @@ fn ammoniums_relaxed_density_matches_pyscf() {
     assert!(plan.output(ScfStep).converged(), "ammonium's SCF converges");
     check_relaxed("nh4_ccpvdz", &plan);
 }
+
+/// Water, every electron correlated, with `[eri] fp32_copy`: the Z-vector's
+/// first sweeps make fp32 J/K passes, then restart from z and finish in
+/// fp64 (`docs/mp2_gradient.md`, "The Z-vector"), and the relaxed density
+/// and the true residual meet the fp64 solve's bars, 1e-8 and 1e-9: what
+/// the solve stops on and the residual it returns are the fp64
+/// recurrence's from the restart.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_relaxed_density_with_fp32_early_sweeps_matches_pyscf() {
+    let _card = common::hold_the_card();
+    let mut config = loaded("h2o_skew_ccpvdz", 0);
+    config.eri.as_mut().expect("[eri] is filled in").fp32_copy = true;
+    let plan = ran(config);
+    let fp32 = plan.output(Mp2ResponseStep).fp32_sweeps();
+    println!("water: {fp32} fp32 sweeps");
+    assert!(fp32 >= 1, "the first sweeps are fp32");
+    check_relaxed("h2o_ccpvdz", &plan);
+}
