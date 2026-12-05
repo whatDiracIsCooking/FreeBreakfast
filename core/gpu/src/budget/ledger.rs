@@ -329,6 +329,24 @@ impl Ledger {
         self.heap_total() + (0..self.gpus()).map(|c| self.pinned_total(c)).sum::<u64>()
     }
 
+    /// Whether the host total, the heap with every gpu's pinned bytes, is
+    /// over the host cap: after the final node, whether a refusal is the
+    /// host cap's, whatever the device caps say.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
+    /// let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 20) };
+    /// let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+    /// let _slab = ledger.budget("a").heap::<u8>(2 << 20);
+    /// assert!(ledger.over_host());
+    /// ```
+    #[must_use]
+    pub fn over_host(&self) -> bool {
+        self.host_total() > self.caps.host.used
+    }
+
     /// Run `execute`, an execute of the plan over this ledger, and keep
     /// the plain heap's peak growth during it, as the
     /// [`AllocationRecord`](crate::budget::AllocationRecord) saw it, for the
@@ -710,7 +728,7 @@ impl Ledger {
         for (step, bytes) in held {
             self.charge(step, Column::Heap, bytes);
         }
-        if self.host_total() > self.caps.host.used {
+        if self.over_host() {
             self.over.store(true, Ordering::Release);
         }
         // What a run gives back, decided here and nowhere later, by the
@@ -772,8 +790,18 @@ impl Ledger {
         );
         *locked(&self.workspaces) = workspaces;
         if refused {
+            // The caps that refused it, by name: a caller tells the host's
+            // from a device's ([`Ledger::over_host`]), a reader too.
+            let mut over: Vec<String> = (0..self.gpus())
+                .filter(|&c| self.device_total(c) > self.caps.device[c].used)
+                .map(|c| format!("gpu {c}'s device cap"))
+                .collect();
+            if self.over_host() {
+                over.push("the host cap".to_owned());
+            }
             return Err(Error::allocation(format!(
-                "the plan is over its memory budget; nothing was run\n{}",
+                "the plan is over its memory budget, past {}; nothing was run\n{}",
+                over.join(" and "),
                 self.table()
             )));
         }

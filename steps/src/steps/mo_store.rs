@@ -444,9 +444,14 @@ mod tests {
 
     /// Water's Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
     /// mo_store_product` as given (absent for `None`), at a host cap of
-    /// `cap_mib`, through [`crate::run`] dry: its host heap and the key the
-    /// plan it accepted holds, or the refusal.
-    fn water(key: Option<bool>, cap_mib: Option<u64>) -> Result<(u64, Option<bool>)> {
+    /// `cap_mib` and a device cap of `device_mib`, through [`crate::run`]
+    /// dry: its host heap and the key the plan it accepted holds, or the
+    /// refusal.
+    fn water(
+        key: Option<bool>,
+        cap_mib: Option<u64>,
+        device_mib: Option<u64>,
+    ) -> Result<(u64, Option<bool>)> {
         let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -454,6 +459,7 @@ mod tests {
         config.output = None;
         config.hessian.as_mut().unwrap().mo_store_product = key;
         config.resources.host_cap_mib = cap_mib;
+        config.resources.device_cap_mib = device_mib;
         let run = crate::run(config, Backing::Dry)?;
         let shared = run.plan.bus().shared();
         let held = shared.config.hessian.as_ref().unwrap().mo_store_product;
@@ -466,7 +472,7 @@ mod tests {
         let (mut lo, mut hi) = (1u64, 1 << 16);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if water(Some(true), Some(mid)).is_ok() {
+            if water(Some(true), Some(mid), None).is_ok() {
                 hi = mid;
             } else {
                 lo = mid + 1;
@@ -481,18 +487,18 @@ mod tests {
     /// store charged; at that least the store is built.
     #[test]
     fn the_default_falls_back_to_the_fitted_passes_past_the_host_cap() {
-        let (without, _) = water(Some(false), None).unwrap();
-        let (with, _) = water(Some(true), None).unwrap();
+        let (without, _) = water(Some(false), None, None).unwrap();
+        let (with, _) = water(Some(true), None, None).unwrap();
         let [oo, vo, vv, chunk] = EriManager::mo_store_lens(116, (5, 19)).unwrap();
         assert_eq!(with - without, 8 * (oo + vo + vv + chunk) as u64);
         let least = least_mib();
-        let (heap, held) = water(None, Some(least - 1)).expect("the default falls back");
+        let (heap, held) = water(None, Some(least - 1), None).expect("the default falls back");
         assert_eq!(
             (heap, held),
             (without, Some(false)),
             "the fitted passes' plan"
         );
-        let (heap, held) = water(None, Some(least)).unwrap();
+        let (heap, held) = water(None, Some(least), None).unwrap();
         assert_eq!(
             (heap, held),
             (with, None),
@@ -506,7 +512,7 @@ mod tests {
     #[test]
     fn a_set_key_past_the_host_cap_is_refused_by_name() {
         let under = least_mib() - 1;
-        let error = water(Some(true), Some(under)).unwrap_err();
+        let error = water(Some(true), Some(under), None).unwrap_err();
         let text = error.to_string();
         assert_eq!(
             error.kind,
@@ -514,6 +520,30 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("[hessian] mo_store_product = true"), "{text}");
+    }
+
+    /// At the key's default, a device cap under water's plan and the host
+    /// cap unset, the store well inside it: the refusal is the device
+    /// cap's, named, and `run` returns it as it is, the plan with the
+    /// store (the set key's refusal, word for word, and not the fitted
+    /// passes'), with nothing said of the host cap or the key (#2722).
+    #[test]
+    fn a_device_refusal_is_not_retried_without_the_store() {
+        let refusal = |key| {
+            let error = water(key, None, Some(129)).unwrap_err();
+            assert_eq!(
+                error.kind,
+                fb_core::error_handling::ErrorKind::Allocation,
+                "{error}"
+            );
+            error.to_string()
+        };
+        let text = refusal(None);
+        assert!(text.contains("past gpu 0's device cap;"), "{text}");
+        assert!(!text.contains("host cap;"), "{text}");
+        assert!(!text.contains("mo_store_product"), "{text}");
+        assert_eq!(text, refusal(Some(true)), "the plan with the store");
+        assert_ne!(text, refusal(Some(false)), "not the fitted passes'");
     }
 
     /// Water's dry plan charges the heap the three blocks and the chunk,
