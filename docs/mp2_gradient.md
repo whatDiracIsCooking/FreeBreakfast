@@ -504,10 +504,11 @@ What the tables say:
   tiles again ("The decisions", #2664). The pair energies taken from its
   rows rather than from a second pass over the same `(ia|jb)` would drop
   `mp2`'s 8.1 % and its scratch (#2740).
-- **The Z-vector's pass costs twice the SCF's.** 23 passes of 5.95 s at
+- **The Z-vector's pass cost twice the SCF's.** 23 passes of 5.95 s at
   gly10 against the SCF turn's 2.94 s, 1.26× at gly5; the CPHF's density
-  is a factor against C_occ, not one factor against itself. Its cost,
-  and fp32 passes for the sweeps far above the tolerance, are #2665.
+  is a left factor against C_occ, not one factor against itself. Where
+  the extra went, and the fold that took half of it, are the next table
+  (#2665); fp32 passes for the sweeps far above the tolerance are #2752.
 - **`mp2_df_gradient` is 4.1× the RHF gradient's `df_gradient` at
   gly10**, 3.0× at gly5, and the extra is the store's width: the two
   transforms (44.5 % of the step at gly10) and the fit, over
@@ -517,6 +518,43 @@ What the tables say:
 
 The density phase's stages inside `fb-mp2` are not in these rows: its
 two phases open no scopes yet (#2667).
+
+**The Z-vector's pass, before and after its K was folded (#2665).** The
+same configuration, the release binary on the same card, one run each
+on 2026-12-05 before and after, `[mp2]` at its defaults at gly10 too;
+the stages are the pass's `trace` scopes, which `timing.json` keeps,
+each summed over the solve's passes and divided by them. The pass over
+`D = L C_oᵀ + C_o Lᵀ` (`Density::Shared`) half-transforms B twice a
+batch, `X_Q = B_Q C_o` and `Y_Q = B_Q L`, where the SCF's over `2 C Cᵀ`
+does once; that second half-transform is the one the SCF does not make.
+Its K was then two gemms, `Y Xᵀ + X Yᵀ`, `4 n_ao² n_occ` flops a row
+against the SCF syrk's `n_ao² n_occ`. A pass with no
+`Density::Occupied` now adds `Y Xᵀ` alone, one gemm, and every
+symmetric term at half its weight, and adds each sum to its transpose
+once its batches are done (`build_jk`, "The contractions"), so K is
+`2 n_ao² n_occ` and the rest of the pass is unchanged:
+
+| A solve's pass, mean | gly5 before | gly5 after | gly10 before | gly10 after |
+|---|---|---|---|---|
+| `rows of B` | 0.022 s | 0.022 s | 0.92 s | 0.97 s |
+| `shared half-transform`, `X_Q` | 0.120 s | 0.122 s | 1.50 s | 1.48 s |
+| `half-transform`, `Y_Q` | 0.120 s | 0.122 s | 1.50 s | 1.48 s |
+| `K` | **0.206 s** | **0.105 s** | **2.98 s** | **1.47 s** |
+| `J` | 0.005 s | 0.005 s | 0.03 s | 0.03 s |
+| `contract`, the pass | 0.473 s | 0.376 s | 6.92 s | 5.43 s |
+| The SCF turn's `contract` | 0.372 s | 0.372 s | 4.22 s | 4.54 s |
+| The pass against the SCF's | 1.27× | 1.01× | 1.64× | 1.20× |
+| Sweeps; true residual | 21; 9.07e-11 | 21; 9.07e-11 | 22; 5.33e-11 | 22; 5.33e-11 |
+| `mp2_response`'s `run` | 10.90 s | 8.65 s | 166.12 s | **130.52 s** |
+| Execute mode | 28.96 s | 26.93 s | 506.91 s | 470.91 s |
+
+The gradient printed the same to its seven digits in each pair. gly10's
+rows here are at `[mp2]`'s defaults, so B's resident rows differ from
+the table above's 1.5 GiB row and the SCF turn is 4.2 s, not 2.94 s.
+K now runs at the half-transforms' cost; what is left of the gap to the
+SCF's turn is `X_Q`, which is the same every pass of a solve: keeping
+it across the sweeps, `n_ao n_occ n_aux` doubles (3.3 GB at gly10),
+would take it out, and fp32 early sweeps (#2752) would cut the rest.
 
 ## Where the code goes
 
