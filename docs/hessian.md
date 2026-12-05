@@ -1608,6 +1608,65 @@ over the 2.29 GB triangle streamed from the host, 2.14 s together,
 0.27 s a product against the fitted pass's 19 s. Its products have no
 stages of their own.
 
+#### `df_hessian`'s explicit pass and cross terms
+
+Where `df_hessian`'s time goes (#2495). gly5 as above, at 35cd9ccb with
+the stages this table reads (`EriManager::hessian`'s scopes),
+`sync_stages = true` and `[hessian] tolerance = 1e-2` to stop the CPHF
+early (`df_hessian` does not read it), the CUDA release binary on the
+RTX 3080 under the card lock, one run on 2026-12-05. Times are the
+step's scopes in `timing.json`; a kernel's time is its sum under `nsys`
+in a second run of the same binary and config, whose `df_hessian` took
+47.87 s. The shares are of the step's run.
+
+| Scope (count) | Time | Share | What it is |
+|---|---|---|---|
+| `df_hessian` | 47.80 s | 100 % | |
+| `metric derivative` | 0.039 s | 0.1 % | M¹ on the host, up |
+| `records` | 0.007 s | | the records and accumulators on every GPU |
+| `explicit pass` | 11.65 s | 24.4 % | 9 aux batches |
+| — `rows` (9) | 0.020 s | | the fitted rows up |
+| — `gamma` (9) | 0.139 s | 0.3 % | Γ's gemms |
+| — `launches` (9), its `cells` (216) | 11.49 s, 0.25 s | 24.0 % | 24 classes a batch; `ssd2eri3` 11.40 s under `nsys` |
+| `cross terms` | 36.11 s | 75.5 % | 7 walks of at most 12 of the 80 occupied columns |
+| — `columns up` (7) | 0.027 s | | the store's columns |
+| — `X` (266) | 11.68 s | 24.4 % | `ssxeri3`, 38 aux atoms a walk; the kernel 10.55 s |
+| — `g^x` (114) | 0.097 s | 0.2 % | Coulomb's t, the first walk |
+| — `X C` (798) | 1.53 s | 3.2 % | W = X R |
+| — `Y and Z` (798) | 13.86 s | 29.0 % | −Y, the swapped half and [P on A] Z, every orbital atom |
+| — `M^x` (7) | 1.01 s | 2.1 % | − M^x c through M¹ |
+| — `trsm` (7) | 6.65 s | 13.9 % | L⁻¹ over r, `3 n_atom n_occ` columns a store column |
+| — `Gram` (7) | 1.22 s | 2.6 % | −2 rᵀ r |
+| — `sums` | 0.0004 s | | the Gram matrices down |
+
+`ssd2eri3`'s slowest ten classes (la, lb, lP), each nine launches:
+(0,1,2) 1.19 s, (1,1,2) 1.17 s, (0,1,1) 0.94 s, (1,1,1) 0.88 s,
+(0,1,0) 0.73 s, (1,2,2) 0.71 s, (1,2,1) 0.65 s, (0,1,3) 0.64 s,
+(1,1,3) 0.62 s and (1,1,0) 0.50 s; the explicit pass is its kernel. The
+cross terms' gemms are about 98,000 small strided-batched products
+(cutlass `d884gemm_64x32` 13.0 s, `_32x32` 2.9 s), the trsm's own gemms 6.15 s.
+
+- **`ssd2eri3` over two centres**: the kernel is 23.8 % of the step, at
+  most half of that saved. #2312 bounded the derived form at about zero
+  on gfx1200, where the kernel was within the step's noise; on the 3080
+  it is a quarter of the step, so #2312's method is owed there (#2700).
+- **The cross terms' occupied pairs in localized orbitals**: the work by
+  pair, `Y and Z`, `M^x`, `trsm` and `Gram`, is 22.74 s, 47.6 % of the
+  step, and a dropped pair cuts each in proportion; gly5's heavy-atom
+  pairs past 8 Å are about a third of all, a share that grows with the
+  chain (#2701).
+- **The cross terms' walk building only the cells a batch reads**: no
+  issue. #2428's finding does not carry: a derivative J/K batch is a
+  batch of atoms, which reads only the cells with a shell on them, but a
+  cross terms' batch is a run of occupied columns at every coordinate,
+  which reads every cell of X. Its cost is the walks themselves, X once a
+  walk, 1.67 s a walk; fewer walks need a wider buffer, about 136 MB a
+  column (#2187).
+
+`Y and Z` is the largest row, and nearly all of it is the swapped half,
+formed for every orbital atom: through `X L` formed once a block, held
+over the walks, it would be formed once (#2702).
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 933 s on the RTX
