@@ -22,7 +22,8 @@
 //! and the four host steps passing it: each builds its triangle in
 //! its pinned staging, so no `run` allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
-//! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings.
+//! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings; and
+//! `hessian_response`'s whole MO stacks, charged only beside `[mp2]`.
 
 mod common;
 
@@ -1613,5 +1614,74 @@ fn the_hessians_refusals() {
         text.contains(&format!("[eri] mem_per_gpu = {least}: the ERI buffer"))
             && (text.contains("hessian_response") || text.contains("df_hessian")),
         "{text}"
+    );
+}
+
+/// `hessian_response` beside `[mp2]`, dry, over the chain to it alone:
+/// water's heap over the same plan under `calculation = "hessian"` is
+/// exactly the three whole MO stacks, `n_ao² × 3 n_atom` each, and U's
+/// frozen-active block at the oxygen's 1s, `n_act × 3 n_atom`; its device
+/// and pinned scratch are the plain plan's, byte for byte. The plain plan
+/// charges no stack of them (`the_hessian_calculation_is_the_gradient_then_four_steps`
+/// holds its heap exactly). A load beside `[mp2]` is refused
+/// `Unsupported` when budgeted: the stacks are no file.
+#[test]
+fn hessian_responses_whole_stacks_are_charged_beside_mp2_alone() {
+    let budgeted = |mp2: bool, load: bool| {
+        let (_, config) = hessian_config("h2o_hessian_response_stacks.toml", 1, "");
+        let mut config = config.unwrap();
+        if mp2 {
+            config.mp2 = Some(fb_steps::Mp2Table::default());
+        }
+        if load {
+            config.hessian_response = Some(fb_steps::StepTable {
+                load: true,
+                write: None,
+            });
+        }
+        let mut dag = Dag::new();
+        dag.add(OverlapStep)
+            .add(CoreHamiltonianStep)
+            .add(GuessStep)
+            .add(OrthogonalizerStep)
+            .add(MetricStep)
+            .add(EriStep)
+            .add(ScfStep)
+            .add(fb_steps::MoStoreStep)
+            .add(HessianShellStep)
+            .add(HessianResponseStep);
+        let plan = dag
+            .build(MainBus::setup(config, Backing::Dry).unwrap())
+            .unwrap();
+        plan.budget(&Executor::new(2)).map(|()| plan)
+    };
+    let plain = budgeted(false, false).unwrap();
+    let kept = budgeted(true, false).unwrap();
+    let dims = plain.bus().shared().dims.clone();
+    let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
+    let nf = fb_steps::Mp2Table::default().frozen(&dims);
+    assert_eq!(nf, 1);
+    let heap = |plan: &fb_core_gpu::flow::Plan<MainBus>| plan.bus().ledger().heap_total();
+    assert_eq!(
+        heap(&kept) - heap(&plain),
+        8 * (3 * n * n * x + nf * (o - nf) * x) as u64
+    );
+    assert_eq!(
+        regions_of(&kept, "hessian_response"),
+        regions_of(&plain, "hessian_response")
+    );
+    let out = plain.output(HessianResponseStep);
+    assert!(out.stacks().iter().all(|s| s.is_empty()) && out.frozen_active().is_empty());
+
+    let Err(error) = budgeted(true, true) else {
+        panic!("a load beside [mp2]");
+    };
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    assert!(
+        error
+            .message
+            .contains("[hessian_response] load = true beside [mp2]"),
+        "{}",
+        error.message
     );
 }

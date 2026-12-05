@@ -32,6 +32,24 @@
 //!   solver's path, which stops within the tolerance, so the two differ by
 //!   the tolerance through B.
 //!
+//! - **The whole stacks a plan with `[mp2]` keeps**, on the skew water
+//!   with its oxygen's 1s frozen, `[hessian_response] write` on: S^x's and
+//!   F^(x)'s `(p, o)` blocks against the `C_o` stacks the step writes
+//!   (`overlap_derivative_mo.npy`, `fock_derivative_mo.npy`) within
+//!   `n_ao ε` of the stack's largest element, the same sums carried one
+//!   gemm further; G(D^x), which has no such stack (the step keeps
+//!   G(D_S^x)'s), symmetric at that bar, the MO block of a symmetric AO
+//!   matrix. **The first-order Brillouin condition** on every coordinate,
+//!   `‖F^(x)_ai + G(D^x)_ai − ε_i S^x_ai + (ε_a − ε_i) U^x_ai‖ ≤ 1e-9`:
+//!   it is minus the CPHF's true residual `B^x − M U^x`, so its norm is
+//!   the column's, which the solve stops at `[hessian] tolerance` up to the
+//!   recurrence's drift; the case holds that tolerance at
+//!   `common::TIGHT_CPHF`, 1e-10, so the bar is ten times it, the bound
+//!   `hessian.json`'s true residual is held to. **U's frozen-active
+//!   block** against the formula of `docs/mp2_hessian.md`, "The
+//!   first-order response", evaluated here from the stacks, within `n_ao ε`
+//!   of its largest element.
+//!
 //! Not gated (implied by U and H_resp): each column's residual under the
 //! tolerance.
 //!
@@ -48,10 +66,11 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Dag, Executor};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
+    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
     HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    StepTable,
 };
 use serde_json::Value;
 
@@ -63,6 +82,9 @@ const H_BAR: f64 = 1e-7;
 const SYMMETRY_BAR: f64 = 1e-13;
 /// One atom a batch against the plain run, of max |H|.
 const BATCH_BAR: f64 = 1e-10;
+/// The first-order Brillouin condition's norm a coordinate: ten times
+/// `common::TIGHT_CPHF`, the tolerance the case's CPHF stops at.
+const BRILLOUIN_BAR: f64 = 1e-9;
 
 /// The case `name` of `data/hessian_response.json`.
 fn case(name: &str) -> Value {
@@ -103,8 +125,29 @@ struct Found {
 /// gradient and the rest of the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>) -> Found {
     let name = case["name"].as_str().unwrap();
-    let mut config = common::loaded(&format!("{name}_skew_ccpvdz"), Calculation::Hessian);
-    config.eri.as_mut().unwrap().mem_per_gpu = mem;
+    let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
+        config.eri.as_mut().unwrap().mem_per_gpu = mem;
+    });
+    let scf = plan.output(ScfStep);
+    let out = plan.output(HessianResponseStep);
+    Found {
+        h: out.response().to_vec(),
+        u: out.u().to_vec(),
+        c: scf.c().to_vec(),
+        atoms: out.atoms(),
+        sweeps: out.sweeps(),
+        passes: out.passes(),
+    }
+}
+
+/// The SCF loaded from the run directory `run`, then `hessian_shell` and
+/// the step, under `calculation = "hessian"`'s config with `edit` applied,
+/// run once: a plan of its own, since the calculation runs the gradient
+/// and the rest of the Hessian beside it. Its `[hessian] tolerance` is
+/// `common::TIGHT_CPHF`.
+fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
+    let mut config = common::loaded(run, Calculation::Hessian);
+    edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)
         .add(CoreHamiltonianStep)
@@ -121,19 +164,15 @@ fn response(case: &Value, mem: Option<u64>) -> Found {
         .build(MainBus::setup(config, Backing::Real).unwrap())
         .unwrap();
     plan.budget(&executor).unwrap();
+    // Setup refuses an `output` that exists, and `run` makes it after
+    // setup; this plan is no `run`'s.
+    if let Some(dir) = &plan.bus().shared().config.output {
+        std::fs::create_dir(dir).unwrap();
+    }
     plan.execute(&executor)
         .expect("the Hessian's response part runs");
-    let scf = plan.output(ScfStep);
-    assert!(scf.converged());
-    let out = plan.output(HessianResponseStep);
-    Found {
-        h: out.response().to_vec(),
-        u: out.u().to_vec(),
-        c: scf.c().to_vec(),
-        atoms: out.atoms(),
-        sweeps: out.sweeps(),
-        passes: out.passes(),
-    }
+    assert!(plan.output(ScfStep).converged());
+    plan
 }
 
 /// `case`'s U and H_resp against PySCF's, H_resp's symmetry, and the
@@ -235,4 +274,107 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_response_matches_pyscf() {
     check("h2co");
+}
+
+/// The skew water with `[mp2]` beside `[hessian]`, its oxygen's 1s frozen:
+/// the whole stacks' `(p, o)` blocks against the step's written `C_o`
+/// stacks and G(D^x)'s symmetry, the first-order Brillouin condition on
+/// every coordinate, and U's frozen-active block against its formula.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
+    let dir = common::fresh_output("hessian_response_device_stacks");
+    let plan = executed("h2o_skew_ccpvdz", |config| {
+        assert_eq!(
+            config.hessian.as_ref().unwrap().tolerance,
+            common::TIGHT_CPHF
+        );
+        // `[mp2]` at its defaults: the chemical core frozen.
+        config.mp2 = Some(Default::default());
+        config.output = Some(dir.clone());
+        config.hessian_response = Some(StepTable {
+            load: false,
+            write: Some(true),
+        });
+    });
+    let shared = plan.bus().shared();
+    let dims = &shared.dims;
+    let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
+    let (v, n2) = (n - o, n * n);
+    let nf = shared.config.mp2.as_ref().unwrap().frozen(dims);
+    assert_eq!(nf, 1, "water's chemical core");
+    let eps = plan.output(ScfStep).epsilon().to_vec();
+    let out = plan.output(HessianResponseStep);
+    let [s, f, g] = out.stacks();
+    for stack in [s, f, g] {
+        assert_eq!(stack.len(), n2 * x);
+    }
+    let bar = |stack: &[f64]| n as f64 * f64::EPSILON * common::max_abs(stack);
+
+    // The (p, o) blocks against the C_o stacks the step wrote.
+    for (what, whole, file) in [
+        ("S^x", s, "overlap_derivative_mo.npy"),
+        ("F^(x)", f, "fock_derivative_mo.npy"),
+    ] {
+        let mut po = vec![f64::NAN; n * o * x];
+        fb_io::npy::read_npy_c_into(&dir.join(file), &[x, o, n], &mut po).unwrap();
+        let off = (0..x)
+            .flat_map(|c| (0..n * o).map(move |e| (c, e)))
+            .map(|(c, e)| (whole[c * n2 + e] - po[c * n * o + e]).abs())
+            .fold(0.0, f64::max);
+        println!(
+            "{what}: (p, o) block off the C_o stack by {off:.1e} (bar {:.1e})",
+            bar(whole)
+        );
+        assert!(off <= bar(whole), "{what}'s (p, o) block off by {off:e}");
+    }
+    let asymmetry = (0..x)
+        .flat_map(|c| (0..n).flat_map(move |p| (0..n).map(move |q| (c, p, q))))
+        .map(|(c, p, q)| (g[c * n2 + p + n * q] - g[c * n2 + q + n * p]).abs())
+        .fold(0.0, f64::max);
+    println!("G(D^x): asymmetry {asymmetry:.1e} (bar {:.1e})", bar(g));
+    assert!(asymmetry <= bar(g), "G(D^x) asymmetric by {asymmetry:e}");
+
+    // F̃^x's virtual-occupied block, F_ai + G_ai − ε_i S_ai + (ε_a − ε_i) U_ai.
+    let u = out.u();
+    let mut worst = 0.0_f64;
+    for c in 0..x {
+        let norm = (0..o)
+            .flat_map(|i| (0..v).map(move |a| (i, a)))
+            .map(|(i, a)| {
+                let at = c * n2 + (o + a) + n * i;
+                let b = f[at] + g[at] - eps[i] * s[at]
+                    + (eps[o + a] - eps[i]) * u[a + v * i + v * o * c];
+                b * b
+            })
+            .sum::<f64>()
+            .sqrt();
+        worst = worst.max(norm);
+    }
+    println!(
+        "the first-order Brillouin condition: largest norm {worst:.1e} (bar {BRILLOUIN_BAR:e})"
+    );
+    assert!(worst <= BRILLOUIN_BAR, "Brillouin off by {worst:e}");
+
+    // U's frozen-active block against its formula.
+    let found = out.frozen_active();
+    assert_eq!(found.len(), nf * (o - nf) * x);
+    let mut want = vec![0.0; found.len()];
+    for c in 0..x {
+        for j in nf..o {
+            for k in 0..nf {
+                let at = c * n2 + k + n * j;
+                want[k + nf * (j - nf) + nf * (o - nf) * c] =
+                    (f[at] + g[at] - eps[j] * s[at]) / (eps[j] - eps[k]);
+            }
+        }
+    }
+    let off = common::max_abs_difference(found, &want);
+    let largest = common::max_abs(&want);
+    println!("U's frozen-active block: off by {off:.1e} of max {largest:.2e}");
+    assert!(
+        off <= n as f64 * f64::EPSILON * largest,
+        "the frozen-active block off by {off:e}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
