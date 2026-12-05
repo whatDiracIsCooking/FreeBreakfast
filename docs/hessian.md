@@ -313,8 +313,9 @@ derivative J/K's AO stacks; G(D^x) at the total first-order density
 `D^x = D_U^x − D_S^x`, one more `build_jk` a batch over the left factors
 `2 C_v U − C_o S^x_oo` after its CPHF; and the frozen-active block of U
 from them on the host. Any other plan, `calculation = "hessian"`'s among
-them, holds and computes what it did. The stacks are no file of the
-step, so that calculation's load of it is refused.
+them, holds and computes what it did. Under `"mp2_hessian"` the stacks
+are among the step's files, and its load reads them
+([`step_files.md`](step_files.md), "Files").
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
 no new limit is added: the atom batch is the widest whose derivative J/K

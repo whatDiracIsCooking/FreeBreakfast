@@ -1294,6 +1294,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   three times, at the least `[eri]` and `[mp2] mem_per_gpu` and on two
   logical GPUs of one card against the plain run;
   `waters_hessian_matches_the_reference` is its family's representative.
+- `fb-steps`' `a_loaded_hessian_response_gives_the_same_hessian`
+  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` on water
+  twice, the second loading `hessian_response` from the first's files;
+  `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+  family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

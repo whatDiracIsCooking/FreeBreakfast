@@ -26,14 +26,24 @@
 //!   response term `dipole_response` (`3 n_atom` rows of three), its
 //!   three columns' true residuals `dipole_residuals` and the static
 //!   polarizability `polarizability` (three rows of three), which a load
-//!   reads.
+//!   reads;
+//! - under `calculation = "mp2_hessian"`, which keeps them
+//!   ([`keeps_stacks`]), the whole MO stacks of S^x, F^(x) and G(D^x),
+//!   `overlap_derivative_whole_mo.npy`, `fock_derivative_whole_mo.npy`
+//!   and `first_order_two_electron_whole_mo.npy`, each `3 n_atom × n_mo ×
+//!   n_mo`, element `[x][q][p]` the `(p, q)` of coordinate x; U's
+//!   frozen-active block, `frozen_active_orbital_response.npy`, `3 n_atom
+//!   × n_act × n_frozen`, element `[x][j][c]` the `(c, n_frozen + j)` of
+//!   coordinate x, empty with no orbital frozen; and the field's U^F, μ
+//!   and G(D^F), `field_orbital_response.npy`, `dipole_whole_mo.npy` and
+//!   `field_two_electron_whole_mo.npy`, each `3 × n_mo × n_mo`, element
+//!   `[c][q][p]` the `(p, q)` of component c. Every other calculation's
+//!   set is the eight above.
 //!
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
 //! loads: `[hessian] terms` leaves the response part whole, and
-//! `tolerance` and `max_iterations` only bound the solve. The whole MO
-//! stacks and U's frozen-active block `calculation = "mp2_hessian"` keeps
-//! ([`keeps_stacks`]) are no file, so that calculation's load is refused.
+//! `tolerance` and `max_iterations` only bound the solve.
 
 use std::ops::Range;
 
@@ -395,11 +405,11 @@ pub(crate) fn keeps_stacks(config: &Config) -> bool {
     crate::steps::mp2_hessian::planned(config)
 }
 
-/// The frozen orbitals of U's frozen-active block at `shared`: `[mp2]
+/// The frozen orbitals of U's frozen-active block under `config`: `[mp2]
 /// frozen_core`'s count when the plan keeps the stacks, else none.
-fn frozen(shared: &Shared) -> usize {
-    match shared.config.mp2.as_ref() {
-        Some(mp2) if keeps_stacks(&shared.config) => mp2.frozen(&shared.dims),
+fn frozen(config: &Config, dims: &Dims) -> usize {
+    match config.mp2.as_ref() {
+        Some(mp2) if keeps_stacks(config) => mp2.frozen(dims),
         _ => 0,
     }
 }
@@ -631,7 +641,6 @@ impl Step<MainBus> for HessianResponseStep {
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
     /// for a `hessian_response.json` that is not the record. `Unsupported`
-    /// for a load of a plan that keeps the stacks, which are no file;
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
     /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
@@ -643,13 +652,6 @@ impl Step<MainBus> for HessianResponseStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
         table::<Self, _>(shared.config.hessian.as_ref())?;
         let keep = keeps_stacks(&shared.config);
-        if keep && shared.config.loads(Self::NAME) {
-            return Err(Error::unsupported(
-                "[hessian_response] load = true beside calculation = \"mp2_hessian\": the \
-                 whole MO stacks and U's frozen-active block the DF-MP2 Hessian reads are no \
-                 file of the step",
-            ));
-        }
         if shared.config.loads(Self::NAME) {
             read_record(shared)?;
         }
@@ -688,7 +690,7 @@ impl Step<MainBus> for HessianResponseStep {
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
         lock_eri_and_every_gpu(budget);
         let (vo, k) = ((n - o) * o, 3 * atoms + DIPOLE);
-        let nf = frozen(shared);
+        let nf = frozen(&shared.config, &shared.dims);
         let whole = if keep { n * n * x } else { 0 };
         Ok(HessianResponseOutput {
             response: budget.heap(x * x),
@@ -1524,14 +1526,18 @@ impl Step<MainBus> for HessianResponseStep {
         }
         out.passes = manager.passes() - passes;
         if keep {
-            field_frozen_active(&mut out.field, eps, (n, o, frozen(shared)));
+            field_frozen_active(
+                &mut out.field,
+                eps,
+                (n, o, frozen(&shared.config, &shared.dims)),
+            );
         }
         if !out.frozen_active.is_empty() {
             frozen_active(
                 &mut out.frozen_active,
                 [&*s_whole, &*f_whole, &*g_whole],
                 eps,
-                (n, o, frozen(shared)),
+                (n, o, frozen(&shared.config, &shared.dims)),
             );
         }
         drop(phase);
@@ -1650,12 +1656,14 @@ impl Step<MainBus> for HessianResponseStep {
 /// `hessian_response.json`'s name.
 const RECORD: &str = "hessian_response.json";
 
-/// The step's arrays' files and shapes, in [`arrays`]' order (the module
-/// doc's "Its files").
-fn array_files(dims: &Dims) -> [(&'static str, Vec<usize>); 7] {
+/// The step's arrays' files and shapes under `config`, in [`arrays`]'
+/// order (the module doc's "Its files"): the seven of every plan, then,
+/// when it keeps the stacks ([`keeps_stacks`]), the seven more the DF-MP2
+/// Hessian's chain reads.
+fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
     let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
     let v = n.saturating_sub(o);
-    [
+    let mut files = Vec::from([
         ("response_hessian.npy", Vec::from([x, x])),
         ("orbital_response.npy", Vec::from([x, o, v])),
         ("cphf_residuals.npy", Vec::from([x])),
@@ -1663,22 +1671,48 @@ fn array_files(dims: &Dims) -> [(&'static str, Vec<usize>); 7] {
         ("fock_derivative_mo.npy", Vec::from([x, o, n])),
         ("overlap_density_two_electron_mo.npy", Vec::from([x, o, n])),
         ("cphf_right_hand_side.npy", Vec::from([x, o, v])),
-    ]
+    ]);
+    if keeps_stacks(config) {
+        let nf = frozen(config, dims);
+        files.extend([
+            ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
+            ("fock_derivative_whole_mo.npy", Vec::from([x, n, n])),
+            (
+                "first_order_two_electron_whole_mo.npy",
+                Vec::from([x, n, n]),
+            ),
+            (
+                "frozen_active_orbital_response.npy",
+                Vec::from([x, o.saturating_sub(nf), nf]),
+            ),
+            ("field_orbital_response.npy", Vec::from([DIPOLE, n, n])),
+            ("dipole_whole_mo.npy", Vec::from([DIPOLE, n, n])),
+            ("field_two_electron_whole_mo.npy", Vec::from([DIPOLE, n, n])),
+        ]);
+    }
+    files
 }
 
-/// The `Output`'s arrays, in [`array_files`]' order: the coordinates'
-/// residuals alone, the dipole's being the record's.
-fn arrays(out: &mut HessianResponseOutput) -> [&mut [f64]; 7] {
+/// The `Output`'s arrays, in [`array_files`]' order under a plan that
+/// keeps the stacks or not (`keep`): the coordinates' residuals alone,
+/// the dipole's being the record's.
+fn arrays(out: &mut HessianResponseOutput, keep: bool) -> Vec<&mut [f64]> {
     let x = out.residuals.len() - DIPOLE;
-    [
-        &mut out.response,
-        &mut out.u,
+    let mut arrays: Vec<&mut [f64]> = Vec::from([
+        &mut out.response[..],
+        &mut out.u[..],
         &mut out.residuals[..x],
-        &mut out.s_po,
-        &mut out.f_po,
-        &mut out.g_po,
-        &mut out.b,
-    ]
+        &mut out.s_po[..],
+        &mut out.f_po[..],
+        &mut out.g_po[..],
+        &mut out.b[..],
+    ]);
+    if keep {
+        arrays.extend(out.whole.iter_mut().map(|s| &mut s[..]));
+        arrays.push(&mut out.frozen_active[..]);
+        arrays.extend(out.field.iter_mut().map(|s| &mut s[..]));
+    }
+    arrays
 }
 
 /// The fields of `hessian_response.json` a load reads: the CPHF's record,
@@ -1727,7 +1761,11 @@ fn load(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
             "[hessian_response] load = true with no input",
         ));
     };
-    for ((file, shape), data) in array_files(&shared.dims).into_iter().zip(arrays(out)) {
+    let config = &shared.config;
+    for ((file, shape), data) in array_files(config, &shared.dims)
+        .into_iter()
+        .zip(arrays(out, keeps_stacks(config)))
+    {
         fb_io::npy::read_npy_c_into(&input.join(file), &shape, data)?;
     }
     let record = read_record(shared)?;
@@ -1762,18 +1800,22 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
         "dipole_residuals": out.dipole_residuals(),
         "polarizability": out.polarizability(),
     });
-    for ((file, shape), data) in array_files(&shared.dims).into_iter().zip(arrays(out)) {
+    let keep = keeps_stacks(config);
+    for ((file, shape), data) in array_files(config, &shared.dims)
+        .into_iter()
+        .zip(arrays(out, keep))
+    {
         fb_io::npy::write_npy_c(&dir.join(file), &shape, data)?;
     }
     write_json(&dir.join(RECORD), &record)
 }
 
-/// `hessian_response.json` and the seven arrays' files (the module doc's
-/// "Its files").
+/// `hessian_response.json` and the arrays' files, seven, or fourteen
+/// where the plan keeps the stacks (the module doc's "Its files").
 impl Files for HessianResponseStep {
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         std::iter::once((RECORD, Vec::new()))
-            .chain(array_files(dims))
+            .chain(array_files(config, dims))
             .collect()
     }
 }
