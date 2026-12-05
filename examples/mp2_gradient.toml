@@ -1,0 +1,47 @@
+# The analytic nuclear gradient of water's closed-shell DF-MP2 energy in
+# cc-pVDZ, over the DF-RHF's own fit in cc-pVDZ-JKFIT, the 1s core of oxygen
+# frozen. Writes the SCF's files and mp2.toml's, then gradient.npy (n_atom x
+# 3, hartree/bohr, the xyz file's atom order) and gradient.json (with the
+# SCF's commutator and the Z-vector's residual), beside budget.txt and
+# timing.json.
+calculation = "mp2_gradient"   # the chain to the SCF, the MP2 energy, then its gradient; a closed shell only
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the gradient reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the MP2 gradient is first order in the orbitals' error: tighten the SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[mp2]                  # optional
+frozen_core = true     # default true: the chemical core by element
+response_tolerance = 1e-10   # default 1e-10: the Z-vector's stopping rule, an absolute bound on its residual
+
+[gradient]             # optional; its terms alone, the gradient's files being [mp2_gradient]'s
+terms = false          # default false: gradient.json holds each of the six terms too
+
+[mp2_density]          # load: read Γ_ia and the unrelaxed density from the input's files; write: them, off by default
+load = false
+write = false
+
+[mp2_lagrangian]       # load: read the Z-vector's right-hand side and what it is formed from; write: them, off by default
+load = false
+write = false
+
+[mp2_response]         # load: read z, the relaxed and the energy-weighted densities; write: them, off by default
+load = false
+write = false
+
+[mp2_df_gradient]      # load: read the three-center term, W_PQ and the fitted store; write: them, off by default
+load = false
+write = false
+
+[mp2_gradient]         # load: read gradient.npy and gradient.json from the input; write: them, on by default
+load = false
+write = true

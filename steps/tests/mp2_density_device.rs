@@ -4,8 +4,9 @@
 //! (written by `data/mp2_gradient_reference.py` over the tree's own basis
 //! documents), and the Z-vector's right-hand side and the energy-weighted
 //! density against the host's dense formulas.
-//! No `calculation` plans the three steps yet, so each case builds the
-//! graph itself: the chain to the SCF, `mp2_pairs`, `mp2` and the three.
+//! Each case builds the graph itself, the chain to the SCF, `mp2_pairs`,
+//! `mp2` and the three, under `calculation = "mp2_gradient"`, which sizes
+//! the ERI buffer for them.
 //!
 //! The SCF is loaded from the case's committed run directory
 //! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10:
@@ -105,12 +106,12 @@ fn case(name: &str) -> Value {
 }
 
 /// The config over the run directory `fixture`, its SCF loaded, with
-/// `frozen` orbitals out of the correlation and `[mp2_lagrangian]` set, so
-/// the ERI buffer holds the Lagrangian's passes.
+/// `frozen` orbitals out of the correlation and `calculation =
+/// "mp2_gradient"`, so the ERI buffer holds the Lagrangian's passes.
 fn loaded(fixture: &str, frozen: usize) -> Config {
     let mut config = common::loaded(fixture, Calculation::Mp2);
     config.mp2.as_mut().expect("[mp2] is filled in").frozen_core = Some(frozen);
-    config.mp2_lagrangian = Some(StepTable::default());
+    config.calculation = Some(Calculation::Mp2Gradient);
     config
 }
 
@@ -288,7 +289,7 @@ fn ammonium() -> Config {
     let mut mp2 = fb_steps::Mp2Table::default();
     mp2.frozen_core = Some(0);
     config.mp2 = Some(mp2);
-    config.mp2_lagrangian = Some(StepTable::default());
+    config.calculation = Some(Calculation::Mp2Gradient);
     config
 }
 

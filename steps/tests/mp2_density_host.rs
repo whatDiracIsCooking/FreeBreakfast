@@ -1,8 +1,9 @@
 //! `mp2_density`, `mp2_lagrangian` and `mp2_response` with no device
 //! (tier 3, `docs/mp2_gradient.md`, "What it holds", "Config"): the three
 //! steps planned and budgeted dry, and their plan's refusals, each an
-//! `Error` value from a dry budget. No `calculation` plans the steps yet,
-//! so each case builds the graph itself.
+//! `Error` value from a dry budget. Each case builds the graph of the
+//! three itself, its config's `calculation` the `"mp2_gradient"` that sizes
+//! the ERI buffer for them.
 //!
 //! - Water with its core frozen: the three steps in the budget's table,
 //!   the density phase resident in one block, Γ_ia, the transposed Γ and
@@ -29,21 +30,22 @@ use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Mp2DensityStep,
-    Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep, OverlapStep,
-    ScfStep,
+    Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
+    Mp2DensityStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep,
+    OverlapStep, ScfStep,
 };
 
-/// `xyz`'s config in cc-pVDZ / cc-pVDZ-JKFIT with `[scf]`, `[mp2]` and
-/// `[mp2_lagrangian]`, `eri` appended to `[eri]` and `tables` after them:
-/// no `calculation`, the tables present read.
+/// `xyz`'s config in cc-pVDZ / cc-pVDZ-JKFIT with `[scf]`, `eri` appended
+/// to `[eri]` and `tables` after them, the tables present read; then
+/// `calculation = "mp2_gradient"` set, which sizes the ERI buffer.
 fn config(xyz: &str, eri: &str, tables: &str) -> Config {
     let text = format!(
         "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \
-         \"cc-pvdz-jkfit\"\n{eri}[scf]\n[mp2_lagrangian]\n{tables}"
+         \"cc-pvdz-jkfit\"\n{eri}[scf]\n{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
+    config.calculation = Some(Calculation::Mp2Gradient);
     config
 }
 

@@ -194,19 +194,8 @@ impl Step<MainBus> for EriStep {
             }
             _ => least,
         };
-        // With the DF-MP2 Lagrangian planned, its two passes at aux batches
-        // of one row too (`EriManager::lambda_least`), Λ°'s and Λᵛ's.
-        let least = match orbitals(&shared.config, d) {
-            Some((_, o, v)) if shared.aux.is_some() && mp2_gradient::planned(&shared.config) => {
-                mp2_gradient::passes(o, v)
-                    .iter()
-                    .fold(least, |least, &blocks| {
-                        let pass = EriManager::lambda_least(&d.eri, blocks);
-                        (least.0.max(pass.0), least.1.max(pass.1))
-                    })
-            }
-            _ => least,
-        };
+        // With the DF-MP2 gradient planned, its calls' least batches too.
+        let least = mp2_gradient::least(shared, budget.gpus(), least);
         // Unset: the buffer's batches within the default limit, and the
         // resident rows from what each GPU's cap leaves.
         let manager = EriManager::new(

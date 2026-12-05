@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 14] = [
+const EXAMPLES: [&str; 15] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -70,6 +70,7 @@ const EXAMPLES: [&str; 14] = [
     "gradient.toml",
     "hessian.toml",
     "mp2.toml",
+    "mp2_gradient.toml",
     "resources.toml",
     "two_gpus.toml",
 ];
@@ -501,6 +502,32 @@ fn mp2_example() {
         );
     }
     assert!(!dir.join("b_occupied_virtual.npy").exists(), "B_ia is off");
+}
+
+/// The DF-MP2 gradient's example writes both its files: `gradient.npy`,
+/// water's three atoms by three axes, and `gradient.json`, its sum over
+/// the atoms under 1e-8 an axis (`docs/mp2_gradient.md`, "The bars") and
+/// the Z-vector's residual beside the SCF's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn mp2_gradient_example() {
+    let dir = ran("example_mp2_gradient", "mp2_gradient.toml");
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");
+    println!("gradient.json: {text}");
+    for k in 0..3 {
+        let sum = json["sum_over_atoms"][k].as_f64().unwrap();
+        assert!(sum.abs() < 1e-8, "the sum over atoms: {text}");
+    }
+    let response = json["response_residual"].as_f64().unwrap();
+    assert!(response < 1e-9 && json["residual"].is_number(), "{text}");
+    assert!(dir.join("mp2.json").exists(), "the energy's files too");
+    assert!(
+        !dir.join("mp2_fitted_store.npy").exists(),
+        "the store is off"
+    );
 }
 
 /// `timing.json`'s scopes of the Hessian example: each Hessian step's
@@ -1072,21 +1099,6 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// instead: `input` names a previous run's directory, which must exist.
 const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 
-/// The keys of the DF-MP2 gradient's step tables and the Z-vector's
-/// `[mp2] response_tolerance`, whose steps no
-/// `calculation` plans until `examples/mp2_gradient.toml` runs the chain
-/// (`docs/mp2_gradient.md`, "Where the code goes", #2599): no example can
-/// set them yet, and the one that does drops them from this list.
-const AWAITING_THEIR_CALCULATION: [&str; 7] = [
-    "mp2.response_tolerance",
-    "mp2_density.load",
-    "mp2_density.write",
-    "mp2_lagrangian.load",
-    "mp2_lagrangian.write",
-    "mp2_response.load",
-    "mp2_response.write",
-];
-
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
 /// from the type"), the keys read from the type itself, so a key added to
@@ -1124,8 +1136,6 @@ fn every_key_is_set_by_an_example() {
                 comments.contains(&format!("{leaf} =")),
                 "{key} is shown in no example's comment"
             );
-        } else if AWAITING_THEIR_CALCULATION.contains(&key.as_str()) {
-            assert!(!set.contains(key), "{key} is set: drop it from the list");
         } else {
             assert!(set.contains(key), "{key} is set by no example");
         }

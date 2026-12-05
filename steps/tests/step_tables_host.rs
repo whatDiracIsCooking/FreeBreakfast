@@ -20,13 +20,14 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
-    HessianResponseStep, HessianStep, LocalizationStep, MainBus, MetricStep,
+    HessianResponseStep, HessianStep, LocalizationStep, MainBus, MetricStep, Mp2DensityStep,
+    Mp2DfGradientStep, Mp2GradientStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
     OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
     plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 15] = [
+const STEPS: [&str; 22] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -42,10 +43,17 @@ const STEPS: [&str; 15] = [
     <DfHessianStep as Step<MainBus>>::NAME,
     <HessianResponseStep as Step<MainBus>>::NAME,
     <HessianStep as Step<MainBus>>::NAME,
+    <Mp2PairsStep as Step<MainBus>>::NAME,
+    <Mp2Step as Step<MainBus>>::NAME,
+    <Mp2DensityStep as Step<MainBus>>::NAME,
+    <Mp2LagrangianStep as Step<MainBus>>::NAME,
+    <Mp2ResponseStep as Step<MainBus>>::NAME,
+    <Mp2DfGradientStep as Step<MainBus>>::NAME,
+    <Mp2GradientStep as Step<MainBus>>::NAME,
 ];
 
 /// The steps whose table holds `load` and `write` alone, new with them.
-const STEP_TABLES: [&str; 9] = [
+const STEP_TABLES: [&str; 15] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -55,10 +63,16 @@ const STEP_TABLES: [&str; 9] = [
     "one_electron_hessian",
     "df_hessian",
     "hessian_response",
+    "mp2_pairs",
+    "mp2_density",
+    "mp2_lagrangian",
+    "mp2_response",
+    "mp2_df_gradient",
+    "mp2_gradient",
 ];
 
 /// The steps with results, which write by default under any calculation.
-const RESULTS: [&str; 4] = ["scf", "localization", "gradient", "hessian"];
+const RESULTS: [&str; 5] = ["scf", "localization", "gradient", "hessian", "mp2"];
 
 const MOLECULE: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
 const ERI: &str = "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
@@ -77,7 +91,14 @@ fn bases() -> Vec<(Option<&'static str>, String)> {
             format!("calculation = \"guess\"\n{MOLECULE}"),
         ),
     ];
-    for name in ["rhf", "localization", "gradient", "hessian"] {
+    for name in [
+        "rhf",
+        "localization",
+        "gradient",
+        "hessian",
+        "mp2",
+        "mp2_gradient",
+    ] {
         bases.push((
             Some(name),
             format!("calculation = \"{name}\"\n{MOLECULE}{ERI}"),
