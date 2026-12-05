@@ -80,12 +80,14 @@ pub struct HessianInto<'a> {
 /// Coulomb's t, which reads only `d = 2 Σ_i c_ii` and `D = 2 C Cᵀ`; what
 /// turns is the factors, `C U`, the caller's, and the store's two indices,
 /// `S′_ab = Σ_ij U_ia S_ij U_jb`, formed here a batch at a time from the
-/// store at C. Each batch of columns b keeps one window of rows a, from
-/// the first to the last that has `‖L⁻¹ (ab|P)‖ = ‖Lᵀ S′_ab‖ ≥ τ` for
-/// some b of the batch, b itself always: so the rows dropped are a subset
-/// of the pairs under τ, and Y, Z, `X L`, `M^x c`, the trsm and the Gram
-/// product scale with the window. The orbitals' order is the caller's;
-/// sorted along the molecule, a batch's window is near its kept pairs.
+/// store at C. Each batch of columns b keeps the rows a that have
+/// `‖L⁻¹ (ab|P)‖ = ‖Lᵀ S′_ab‖ ≥ τ` for some b of the batch, b's own rows
+/// always, gathered into a contiguous block: the factor's columns and the
+/// rotated store's rows packed by the same list, a held U read through
+/// it. So the rows dropped are a subset of the pairs under τ, and Y, Z,
+/// `X L`, `M^x c`, the trsm and the Gram product scale with the gathered
+/// rows. The orbitals' order is the caller's; sorted along the molecule,
+/// a batch's rows fall in few runs, and a held U is read a run at a time.
 pub struct Localized<'a> {
     /// U, `n_occ × n_occ` column-major on the host, orthogonal.
     pub rotation: &'a [f64],
@@ -409,9 +411,9 @@ impl EriManager {
     ///    onto gpu0 (as a J/K pass's sums are), Coulomb's Gram matrix is
     ///    formed there, and both come down. With `into.localized` the
     ///    factors are `C U` and each batch first rotates its columns of the
-    ///    store and finds its window of rows ([`Localized`]); the walk's
-    ///    `X` and `X C` stay whole, and everything after them runs over
-    ///    the window.
+    ///    store and gathers its rows ([`Localized`]); the walk's `X` and
+    ///    `X C` stay whole, and everything after them runs over the
+    ///    gathered rows.
     ///
     /// The cross terms read the manager's L, their two stores, factors and
     /// pairs, not B nor the explicit pass's store; with the three-center term `Σ Γ d²(mn|P)` and the host's
@@ -763,8 +765,9 @@ fn explicit(
 /// column), the two Coulomb vectors t (`3 n_atom n_aux` each) and
 /// exchange's Gram matrix (`(3 n_atom)²`), both summed over the GPU's
 /// batches, the two pairs' fitted vectors; on a GPU past gpu0, its copies
-/// of both sides' factors (at k up to `n_ao`) and M¹; a localized run's U
-/// (`n_occ²`). Pinned: the twos,
+/// of both sides' factors (at k up to `n_ao`) and M¹, the second side's
+/// left region, on one side, a localized batch's gathered left factor on
+/// every GPU; a localized run's U (`n_occ²`). Pinned: the twos,
 /// one column of a slab (`n_aux n_occ`), a block's cells, the host end of
 /// a factor or M¹ crossing from gpu0, of the Gram matrix and t summed onto
 /// gpu0, and of the fitted vectors.
@@ -1055,9 +1058,9 @@ struct CrossPlan<'p> {
 /// each side, `− M^x S`, the trsm, and the batch's products added into the
 /// Gram matrix. gpu0's first batch also builds both sides' t: its walk
 /// contracts X with each pair's density, then `− M^x d` and the trsm.
-/// Localized, each batch's columns are rotated and its window of rows
-/// found first ([`window`]), and everything after the walk's X and `X C`
-/// runs over that window. It returns the pairs `(a, b)` its batches kept.
+/// Localized, each batch's columns are rotated and its rows gathered first
+/// ([`gather`]), and everything after the walk's X and `X C` runs over
+/// them. It returns the pairs `(a, b)` its batches kept.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the walk, step for step")]
 #[allow(
@@ -1090,15 +1093,23 @@ fn cross_columns(
     } = *plan;
     let ring: &ForkStream = &st.ring[0];
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
-    let lcs = l.lc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * o)));
+    let [lc0, lc1] = l.lc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * o)));
     let rcs = l.rc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * k)));
     let m1c = buf.tenant(&l.r.span::<f64>(l.m1, 3 * q * q));
     let on0 = gpu.gpu() == GPU0;
+    // On one side (as every localized run is) the partner's copy region
+    // is free, and holds the left factor's columns gathered a batch.
+    let (lc1, mut gathered) = if n_sides == 2 {
+        (Some(lc1), None)
+    } else {
+        (None, Some(lc1))
+    };
     let factors: [(Part<'_, f64>, Part<'_, f64>); 2] = std::array::from_fn(|s| {
-        if on0 {
-            (sides[s].1, sides[s].2)
-        } else {
-            (part(&lcs[s], 0, n * o), part(&rcs[s], 0, n * k))
+        match (on0, s, &lc1) {
+            (false, 0, _) => (part(&lc0, 0, n * o), part(&rcs[0], 0, n * k)),
+            (false, 1, Some(lc1)) => (part(lc1, 0, n * o), part(&rcs[1], 0, n * k)),
+            // gpu0's, or a second side that is never read.
+            _ => (sides[s].1, sides[s].2),
         }
     });
     let m1 = if on0 { m1 } else { part(&m1c, 0, 3 * q * q) };
@@ -1155,7 +1166,7 @@ fn cross_columns(
         // Each side's columns up, a column at a time, behind the GPU's
         // work so far (the last batch's reads of them), and on the first
         // batch the pairs' fitted vectors; localized, the rotated columns
-        // over the batch's window of rows i0..i0 + ob in their place.
+        // over the batch's gathered rows in their place.
         ring.fork_from(gpu.stream())?;
         if localized.is_none() {
             let qoj = q * o * jb;
@@ -1179,22 +1190,39 @@ fn cross_columns(
         }
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
-        let (i0, ob) = match localized {
-            Some((_, tau)) => window(
-                gpu,
-                ring,
-                (pinned, &l.p, l.h_pairs, l.h_x),
-                (sides[0].0, tau),
-                (&mut cf, &mut r, &mut x),
-                (&rot, l_fac),
-                (q, o, columns),
-                js,
-            )?,
-            None => (0, o),
+        // The batch's rows, runs (g, a, len) of rows a..a + len at gathered
+        // rows g..g + len, and their count ob; localized, the factor's
+        // columns gathered by the same runs into the free side's region.
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "small scratch: a batch's runs of rows, at most n_occ triples"
+        )]
+        let (runs, ob) = match localized {
+            Some((_, tau)) => {
+                let (runs, ob) = gather(
+                    gpu,
+                    ring,
+                    (pinned, &l.p, l.h_pairs, l.h_x),
+                    (sides[0].0, tau),
+                    (&mut cf, &mut r, &mut x),
+                    (&rot, l_fac),
+                    (q, o, columns),
+                    js,
+                )?;
+                let into = gathered.as_mut().expect("a localized run is over one side");
+                for &(g, a, len) in &runs {
+                    gpu.stream().copy_device(
+                        &mut part_mut(into, n * g, n * len),
+                        &part(&factors[0].0, n * a, n * len),
+                    )?;
+                }
+                (runs, ob)
+            }
+            None => (vec![(0, 0, o)], o),
         };
         pairs += ob * jb;
         // A coordinate's block of a side: n_aux × ob jb, column (i, j0 +
-        // jl) at i − i0 + ob jl, the window's rows i.
+        // jl) at g + ob jl, the batch's gathered row g of i.
         let (obi, qoj) = (ob as i32, q * ob * jb);
         gpu.stream()
             .zero(&mut part_mut(&mut r, 0, n_sides * n3 * qoj))?;
@@ -1279,6 +1307,11 @@ fn cross_columns(
                     stage.end([gpu.stream()])?;
                 }
                 for (s, &(lf, rf)) in factors[..n_sides].iter().enumerate() {
+                    // The left factor over the batch's rows.
+                    let lr = match (localized, &gathered) {
+                        (Some(_), Some(g)) => part(g, 0, n * ob),
+                        _ => lf,
+                    };
                     let stage = fb_core_gpu::scope!(trace, "X C");
                     let cj = part(&rf, n * j0, n * (k - j0));
                     // W[m](P, jl) = Σ_n X[m][n][P] R_n,j0+jl, at P + nb (jl + jb m).
@@ -1303,10 +1336,11 @@ fn cross_columns(
                     )?;
                     stage.end([gpu.stream()])?;
                     // U[m](P, i) = Σ_n X[m][n][P] L_ni at P + nb (i + uo m):
-                    // a block's own over the window's rows (uo = ob) or,
-                    // held, its slot of every block's over every row (uo =
-                    // n_occ), formed on the GPU's first batch.
-                    let (uo, ui) = if held { (o, i0) } else { (ob, 0) };
+                    // a block's own over the batch's gathered rows (uo =
+                    // ob) or, held, its slot of every block's over every
+                    // row (uo = n_occ), formed on the GPU's first batch
+                    // and read a run of the rows at a time.
+                    let uo = if held { o } else { ob };
                     let u0 = if held {
                         s * 3 * n * q + 3 * n * o * p0 + kx * n * nb * o
                     } else {
@@ -1314,7 +1348,7 @@ fn cross_columns(
                     };
                     if !held || at == 0 {
                         let stage = fb_core_gpu::scope!(trace, "X L");
-                        let (from, cols) = if held { (0, o) } else { (i0, ob) };
+                        let (lu, cols) = if held { (lf, o) } else { (lr, ob) };
                         gpu.gemm_strided_batched(
                             OP_N,
                             OP_N,
@@ -1325,7 +1359,7 @@ fn cross_columns(
                             &xk,
                             nbi,
                             (nb * n) as i64,
-                            &part(&lf, n * from, n * cols),
+                            &part(&lu, 0, n * cols),
                             ni,
                             0,
                             0.0,
@@ -1364,7 +1398,7 @@ fn cross_columns(
                                 &part(&w, nb * jb * m0, nb * jb * (n - m0)),
                                 nbi * jbi,
                                 nb as i64,
-                                &part(&lf, m0 + n * i0, n * ob - m0),
+                                &part(&lr, m0, n * ob - m0),
                                 ni,
                                 0,
                                 beta,
@@ -1373,23 +1407,29 @@ fn cross_columns(
                                 (nb * ob) as i64,
                                 jbi,
                             )?;
-                            // The swapped half: Σ_m U[m](P, i) R_mp.
-                            let us = nb * (uo * m0 + ui);
-                            gpu.gemm(
-                                OP_N,
-                                OP_N,
-                                nbi * obi,
-                                jbi,
-                                wa as i32,
-                                alpha,
-                                &part(&ub, us, nb * uo * n - us),
-                                nbi * uo as i32,
-                                &part(&cj, m0, n * jb - m0),
-                                ni,
-                                1.0,
-                                &mut v,
-                                nbi * obi,
-                            )?;
+                            // The swapped half: Σ_m U[m](P, i) R_mp, a run of
+                            // rows at a time when U is held, else at once.
+                            let whole = [(0, 0, ob)];
+                            let reads: &[(usize, usize, usize)] = if held { &runs } else { &whole };
+                            for &(g, a, len) in reads {
+                                let us = nb * (uo * m0 + a);
+                                let vg = nb * g;
+                                gpu.gemm(
+                                    OP_N,
+                                    OP_N,
+                                    (nb * len) as i32,
+                                    jbi,
+                                    wa as i32,
+                                    alpha,
+                                    &part(&ub, us, nb * uo * n - us),
+                                    nbi * uo as i32,
+                                    &part(&cj, m0, n * jb - m0),
+                                    ni,
+                                    1.0,
+                                    &mut part_mut(&mut v, vg, nb * ob * jb - vg),
+                                    nbi * obi,
+                                )?;
+                            }
                         }
                         // Into r's block at A: B's rows, column (i, p).
                         let slab = s * n3 * qoj + (3 * a + kx) * qoj + p0;
@@ -1559,11 +1599,13 @@ fn cross_columns(
 
 /// A localized batch's columns `js` of `store` (`n_aux × n_occ × n_occ` at
 /// C, [`EriManager::hessian`]'s layout), rotated by `rot` (U on the
-/// device, `n_occ²`), and its window ([`Localized`]): returns `(i0, ob)`
-/// and leaves in `cf` the rotated columns over the window's rows,
-/// `S′_ab` at `Q + n_aux (a − i0 + ob jl)` for `b = j0 + jl`. `r`, `x`
-/// and the pinned `h_pairs` (a column) and `h_x` are its scratch, which
-/// the walk rewrites after it:
+/// device, `n_occ²`), and its gathered rows ([`Localized`]): returns the
+/// rows as runs `(g, a, len)`, rows `a..a + len` at gathered rows `g..g +
+/// len` in increasing order, and their count `ob`, and leaves in `cf` the
+/// rotated columns over the gathered rows, `S′_ab` at `Q + n_aux (g + ob
+/// jl)` for `b = j0 + jl` and row a gathered at g. `r`, `x` and the
+/// pinned `h_pairs` (a column) and `h_x` are its scratch, which the walk
+/// rewrites after it:
 ///
 /// 1. `Ŝ = S U[:, js]`, `(n_aux n_occ) × jb`, through `cf` a run of at
 ///    most `columns` store columns at a time, then `S′_b = Ŝ_b U`, a
@@ -1571,10 +1613,12 @@ fn cross_columns(
 /// 2. `N = Lᵀ S′` at its third block, a panel of L's columns at a time
 ///    copied into `x` with their upper rows zeroed (the factor's buffer
 ///    keeps the metric's upper triangle), and `‖N_ab‖²` at its first;
-/// 3. those down, the window on the host, and `cf` packed from `S′`.
+/// 3. those down, the rows on the host, and `cf` packed from `S′` a run
+///    at a time.
 #[allow(clippy::too_many_arguments, reason = "a localized batch's inputs")]
-#[allow(clippy::too_many_lines, reason = "the window, step for step")]
-fn window(
+#[allow(clippy::too_many_lines, reason = "the gathered rows, step for step")]
+#[allow(clippy::type_complexity, reason = "the runs and their count, as above")]
+fn gather(
     gpu: &mut GpuResources,
     ring: &ForkStream,
     (pinned, lp, h_pairs, h_x): (&mut PinnedBuf<u8>, &Regions, usize, usize),
@@ -1587,7 +1631,7 @@ fn window(
     (rot, l_fac): (&impl DeviceSlice<f64>, &DeviceBuf<f64>),
     (q, o, columns): (usize, usize, usize),
     js: &Range<usize>,
-) -> Result<(usize, usize)> {
+) -> Result<(Vec<(usize, usize, usize)>, usize)> {
     let (j0, jb) = (js.start, js.len());
     let whole = q * o * jb;
     let (qi, oi, jbi, qoi) = (q as i32, o as i32, jb as i32, (q * o) as i32);
@@ -1704,33 +1748,41 @@ fn window(
     let home = ring_wait!(ring.stream().download(home, &part(&*r, 0, o * jb))?)?;
     ring.record_join()?;
     ring.join_into(gpu.stream())?;
-    let (mut lo, mut hi) = (j0, j0 + jb);
-    for jl in 0..jb {
-        for (a, &norm2) in home[o * jl..o * (jl + 1)].iter().enumerate() {
-            if norm2 >= tau * tau {
-                (lo, hi) = (lo.min(a), hi.max(a + 1));
-            }
-        }
-    }
+    // Row a is kept when some b of the batch has a pair at or past τ, and
+    // the batch's own rows always.
+    let keep: Vec<bool> = (0..o)
+        .map(|a| js.contains(&a) || (0..jb).any(|jl| home[a + o * jl] >= tau * tau))
+        .collect();
     drop(home);
-    let ob = hi - lo;
-    // cf packed from S′ over the window.
-    let turned = part(&*r, whole + q * lo, whole - q * lo);
-    gpu.geam(
-        OP_N,
-        OP_N,
-        (q * ob) as i32,
-        jbi,
-        1.0,
-        &turned,
-        qoi,
-        0.0,
-        &turned,
-        qoi,
-        &mut part_mut(&mut *cf, 0, q * ob * jb),
-        (q * ob) as i32,
-    )?;
-    Ok((lo, ob))
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    let mut ob = 0;
+    for a in (0..o).filter(|&a| keep[a]) {
+        match runs.last_mut() {
+            Some((_, a0, len)) if *a0 + *len == a => *len += 1,
+            _ => runs.push((ob, a, 1)),
+        }
+        ob += 1;
+    }
+    // cf packed from S′ a run at a time.
+    let obi = (q * ob) as i32;
+    for &(g, a, len) in &runs {
+        let turned = part(&*r, whole + q * a, whole - q * a);
+        gpu.geam(
+            OP_N,
+            OP_N,
+            (q * len) as i32,
+            jbi,
+            1.0,
+            &turned,
+            qoi,
+            0.0,
+            &turned,
+            qoi,
+            &mut part_mut(&mut *cf, q * g, q * ob * jb - q * g),
+            obi,
+        )?;
+    }
+    Ok((runs, ob))
 }
 
 #[cfg(test)]

@@ -240,11 +240,14 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    centroids along the centroids' principal axis. Each batch then
    rotates its columns of the store on the device (the whole store
    streamed through, `n_aux n_occ³` multiply-adds a run), forms the
-   fitted pair norms `‖Lᵀ c′_ab‖ = ‖L⁻¹ (ab|P)‖`, and keeps one window
-   of rows a, from the first to the last at or past τ for some b of the
-   batch, b itself always. Y, Z, `X L` (unheld), `M^x c`, the trsm and
-   the Gram product run over the window; X and `X C` stay whole. The
-   rows dropped are a subset of the pairs under τ. The C++ tree batched atoms instead
+   fitted pair norms `‖Lᵀ c′_ab‖ = ‖L⁻¹ (ab|P)‖`, and keeps the rows a
+   at or past τ for some b of the batch, b's own rows always, gathered
+   into a contiguous block (#2774): `C U`'s columns and the rotated
+   store's rows packed by the same list, a run of consecutive rows a
+   copy, and a held `X C_o` read a run at a time. Y, Z, `X L` (unheld),
+   `M^x c`, the trsm and the Gram product run over the gathered rows; X
+   and `X C` stay whole. The rows dropped are a subset of the pairs
+   under τ. The C++ tree batched atoms instead
    and walked again for every pair of atom batches, about `(n_atom / s)²
    / 2` walks at s atoms a batch (#2187).
 3. **The derivative J/K**, J^(x) and K^(x) for a batch of atoms:
@@ -602,7 +605,7 @@ refuses it. An optional `[hessian]` table:
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `"mp2_hessian"` on where the triangle and the store fit the host cap |
-| `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch's rows past the window of pairs whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length ("The bars"). Refused beside `"mp2_hessian"` |
+| `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `"mp2_hessian"` |
 | `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
@@ -1468,7 +1471,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | The translational sum rule | 1e-8 | the CPHF tolerance, over the second index | 8.7e-12 |
 | U's sum over the atoms, per axis, in norm (the stretched water dimer, unscreened) | the residuals' sum and the right-hand sides' rounding over M's smallest eigenvalue, floored on the host; 9.6e-10 | the CPHF identity ("The equations"); 2.7e-11 measured on the RTX 3080 | |
 | The Hessian at the default screen against the unscreened one, the stretched water dimer | the dropped columns' measured bound, 3.2e-12, through their second derivative and the response part, each CPHF's residual through U, and the orbitals' turn over M's floor through an estimated scale of the Hessian's dependence on them; 1.1e-6 | first order in what moves, the gradient's screen bar one derivative on (`hessian_device.rs`): an estimate, not a proven bound, leaving out the kept columns' term, which needs the fitted Bˣ's occupied-occupied block and ‖B^{xy}‖, never read back; 4.0e-12 measured on the RTX 3080 | |
-| The cross terms over localized pairs against the canonical ones, a water dimer 8 bohr apart at two columns a batch (`df_hessian_device.rs`) | every pair kept: 1e-10 of each term's largest element, the order of the sums and the two runs' SCFs; τ = 3.2e-6: 1e-6 an element | the rotation is exact; the dropped pairs' `2 r^x · r^y` at first order, the bar the count chose (#2701), an estimate, not a proven bound | |
+| The cross terms over localized pairs against the canonical ones, a water dimer 12 bohr apart at the fewest columns a batch the plan allows (`df_hessian_device.rs`) | every pair kept: 1e-10 of each term's largest element, the order of the sums; τ = 3.2e-6: 1e-6 an element; the same batches with their orbitals shuffled apart, τ = 3.2e-6: the same pairs kept, and 1e-10 of each term's largest element of the unshuffled run | the rotation is exact; the dropped pairs' `2 r^x · r^y` at first order, the bar the count chose (#2701), an estimate, not a proven bound; a permutation moves only the order of the sums | |
 | The total against a central difference of `calculation = "gradient"` | 1e-5 | h = 1e-3 bohr, the difference's truncation, each displacement a full SCF | 3.6e-7 |
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
