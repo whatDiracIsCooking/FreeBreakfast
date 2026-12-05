@@ -14,6 +14,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, part, part_mut,
     split_at_mut, wwr_blas_operation,
 };
+use fb_core_gpu::scope;
 
 use crate::pair_phase::{Staging, upload, wait};
 use crate::{amplitudes, density_factors};
@@ -420,27 +421,36 @@ impl DensityPhase {
         // is forked from the GPU's stream, behind what the caller enqueued
         // on the scratch; the rest run beside it, into parts nothing has
         // touched.
+        //
+        // Each stage below ends over the GPU's stream, which every copy on
+        // the ring is joined back into (`docs/diagnostics.md`, "Scopes").
+        let stage = scope!(trace, "rows");
         for up in (0..if self.resident { o } else { 0 }).step_by(w) {
             let len = run * w.min(o - up);
             let dst = &mut part_mut(&mut b, run * up, len);
             staging = upload(gpu, ring, staging, &b_ia[run * up..][..len], dst, up == 0)?;
         }
+        stage.end([gpu.stream()])?;
         for at in 0..blocks.len() {
             let i0 = w * (k + n_gpus * at);
             let ni = w.min(o - i0);
             let block_i = (i0 as i32, ni as i32);
             if !self.resident {
+                let stage = scope!(trace, "rows");
                 let dst = &mut part_mut(&mut b, 0, run * ni);
                 let src = &b_ia[run * i0..][..run * ni];
                 staging = upload(gpu, ring, staging, src, dst, true)?;
+                stage.end([gpu.stream()])?;
             }
             let mut row = part_mut(&mut row, 0, ni * slab);
             for j0 in (0..o).step_by(w) {
                 let nj = w.min(o - j0);
                 if !self.resident && j0 != i0 {
+                    let stage = scope!(trace, "rows");
                     let dst = &mut part_mut(&mut b, run * w, run * nj);
                     let src = &b_ia[run * j0..][..run * nj];
                     staging = upload(gpu, ring, staging, src, dst, true)?;
+                    stage.end([gpu.stream()])?;
                 }
                 // Where blocks I and J lie in the scratch: slices of B_ia,
                 // or the two streamed blocks, the diagonal's both I's.
@@ -453,6 +463,7 @@ impl DensityPhase {
                 let cols = (nj * v) as i32;
                 // (ia|jb) for an orbital i of the block against J: the
                 // tiles of i's row from j0, v × (nj v).
+                let stage = scope!(trace, "pairs");
                 for il in 0..ni {
                     gpu.gemm(
                         OP_T,
@@ -470,10 +481,14 @@ impl DensityPhase {
                         vi,
                     )?;
                 }
+                stage.end([gpu.stream()])?;
+                let stage = scope!(trace, "amplitudes");
                 let block_j = (j0 as i32, nj as i32);
                 amplitudes(gpu, oi, vi, block_i, block_j, eps_occ, eps_vir, &mut row)?;
+                stage.end([gpu.stream()])?;
                 // Γ_i += B_J T̃_i,Jᵀ, the first column block's overwriting
                 // what the row before left.
+                let stage = scope!(trace, "gamma");
                 for il in 0..ni {
                     gpu.gemm(
                         OP_N,
@@ -491,9 +506,11 @@ impl DensityPhase {
                         qi,
                     )?;
                 }
+                stage.end([gpu.stream()])?;
             }
             // The row from T̃ to X; its shares of the two densities are
             // then Gram matrices of it.
+            let stage = scope!(trace, "densities");
             density_factors(gpu, vi, (ni * o) as i32, &mut row)?;
             // P_ij's: an orbital of the block's tiles as the o columns of
             // a v² × o matrix.
@@ -537,8 +554,10 @@ impl DensityPhase {
                     vi,
                 )?;
             }
+            stage.end([gpu.stream()])?;
             // The row before's results, landed while this row was
             // enqueued: out of the landing buffer before it is rewritten.
+            let stage = scope!(trace, "download");
             let host = match landing {
                 Staging::Home(host) => host,
                 Staging::Copy(copy) => land(wait(copy)?, &mut blocks[at - 1]),
@@ -548,7 +567,9 @@ impl DensityPhase {
             landing = Staging::Copy(ring.stream().download(host, &down)?);
             ring.record_join()?;
             ring.join_into(gpu.stream())?;
+            stage.end([gpu.stream()])?;
         }
+        let stage = scope!(trace, "download");
         let staging = match staging {
             Staging::Home(host) => host,
             Staging::Copy(copy) => wait(copy)?,
@@ -559,6 +580,7 @@ impl DensityPhase {
             Staging::Home(host) => host,
             Staging::Copy(copy) => land(wait(copy)?, &mut blocks[last]),
         };
+        drop(stage);
         Ok((staging, landing))
     }
 

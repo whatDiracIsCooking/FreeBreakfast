@@ -427,6 +427,10 @@ plan's, from `budget.txt`: a step's `Output` on the host and its scratch
 on the device. The lambda passes, the transforms and pass two are tenants
 of the ERI buffer, `eri`'s, which also holds the resident rows of B.
 `steps/tests/mp2_gradient_scopes_device.rs` holds the scopes' rows.
+The table predates the stages of `fb-mp2`'s pair and density phases
+(`rows`, `pairs` and `energies`; `rows`, `pairs`, `amplitudes`, `gamma`,
+`densities` and `download`), which now split `mp2`'s and `mp2_density`'s
+rows by GPU (#2667); `steps/tests/mp2_phase_scopes_device.rs` holds them.
 
 **gly10's row predates the order of `mp2` and `mp2_density`.** When it
 was made nothing ordered the two steps, so their scratch, 1.98 GiB and

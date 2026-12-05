@@ -118,6 +118,10 @@ use crate::device::GpuResources;
 
 pub use dag::{Dag, Plan, StepTime};
 pub use fan_out::fan_out;
+/// A scope's level, [`ScopeTime::level`]'s type: re-exported so that
+/// [`scope!`](crate::scope)'s expansion names it, and a caller needs no
+/// `log` edge for its scopes.
+pub use log::Level;
 /// rustflow's executor, the one both modes run on: one per process, its
 /// thread count fixed at init from the config. Re-exported so that no
 /// member but this one names rustflow (`docs/programming_model.md`, "CPU

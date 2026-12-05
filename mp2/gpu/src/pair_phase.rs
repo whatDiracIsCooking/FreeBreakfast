@@ -13,6 +13,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, PartMut, Pending, part,
     part_mut, split_at_mut, wwr_blas_operation,
 };
+use fb_core_gpu::scope;
 
 use crate::pair_energies;
 
@@ -348,7 +349,10 @@ impl PairPhase {
             // most I. Only the first copy is forked from the GPU's stream,
             // behind what the caller enqueued on the scratch; no later one
             // writes what this run has read, so each runs beside the block
-            // pairs before it.
+            // pairs before it. Each stage ends over the GPU's stream, which
+            // every copy on the ring is joined back into
+            // (`docs/diagnostics.md`, "Scopes").
+            let stage = scope!(trace, "rows");
             while self.resident && up < i0 + ni {
                 let len = run * w.min(o - up);
                 let dst = &mut part_mut(&mut b, run * up, len);
@@ -367,6 +371,7 @@ impl PairPhase {
                 let src = &b_ia[run * j0..][..run * nj];
                 staging = upload(gpu, ring, staging, src, dst, true)?;
             }
+            stage.end([gpu.stream()])?;
             // Where blocks I and J lie in the scratch: slices of B_ia,
             // or the two streamed blocks, a diagonal pair's both I's.
             let (at_i, at_j) = match (self.resident, j0 == i0) {
@@ -381,6 +386,7 @@ impl PairPhase {
             // gemm an orbital j, B_i for the block's i ≥ j against B_j,
             // into the tiles of V's column j from the diagonal down.
             let columns = if j0 == i0 { ni } else { 1 };
+            let stage = scope!(trace, "pairs");
             for jl in 0..columns {
                 let (rows, cols) = if j0 == i0 { (ni - jl, 1) } else { (ni, nj) };
                 let (m, n) = (rows * v, cols * v);
@@ -400,10 +406,13 @@ impl PairPhase {
                     ld as i32,
                 )?;
             }
+            stage.end([gpu.stream()])?;
+            let stage = scope!(trace, "energies");
             let (block_i, block_j) = ((i0 as i32, ni as i32), (j0 as i32, nj as i32));
             pair_energies(
                 gpu, oi, vi, block_i, block_j, &v_ij, eps_occ, eps_vir, pairs,
             )?;
+            stage.end([gpu.stream()])?;
         }
         match staging {
             Staging::Home(host) => Ok(host),

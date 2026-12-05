@@ -35,7 +35,8 @@ use crate::device::{Range, Stream, sync_meter};
 /// out) or `info`, which decides only which of the step-end lines prints
 /// it ([`ScopeTime`]); it is recorded at every level. The name is a string
 /// literal, and the same name under the same parent is one row, its count
-/// and total. A caller depends on `log`, as every crate that logs does.
+/// and total. The level is named through [`Level`](crate::flow::Level), so
+/// a caller needs no `log` edge of its own.
 ///
 /// ```
 /// use fb_core_gpu::scope;
@@ -57,13 +58,13 @@ use crate::device::{Range, Stream, sync_meter};
 #[macro_export]
 macro_rules! scope {
     (trace, $name:literal) => {
-        $crate::flow::Scope::new(::log::Level::Trace, $name, $crate::scope!(@cstr $name))
+        $crate::flow::Scope::new($crate::flow::Level::Trace, $name, $crate::scope!(@cstr $name))
     };
     (debug, $name:literal) => {
-        $crate::flow::Scope::new(::log::Level::Debug, $name, $crate::scope!(@cstr $name))
+        $crate::flow::Scope::new($crate::flow::Level::Debug, $name, $crate::scope!(@cstr $name))
     };
     (info, $name:literal) => {
-        $crate::flow::Scope::new(::log::Level::Info, $name, $crate::scope!(@cstr $name))
+        $crate::flow::Scope::new($crate::flow::Level::Info, $name, $crate::scope!(@cstr $name))
     };
     (@cstr $name:literal) => {
         const {
