@@ -1,38 +1,25 @@
 //! The moment integrals at orders 1 to 3 about a non-zero origin, by both
-//! routes, and the dipole's nuclear derivative, against PySCF
-//! (`data/r_moment/reference.py`, libcint's `int1e_r`, `int1e_rr`,
-//! `int1e_rrr` and `int1e_irp` under `set_common_orig`, the derivative
-//! checked there against a central difference of `int1e_r`): water in
+//! routes, against PySCF (`data/r_moment/reference.py`, libcint's
+//! `int1e_r`, `int1e_rr` and `int1e_rrr` under `set_common_orig`): water in
 //! cc-pVDZ, CO in cc-pVTZ, its f shells on both atoms reaching every class
 //! through (ff), and ZnH2 in cc-pVTZ, zinc's g shell reaching (gg). The
 //! bar is [`BAR`] of the reference's largest element, 1e-12, as the other
-//! integrals': the same Gaussian sums in both codes, rounding apart. The
-//! derivative is taken at the reference's matrix `M_mn = 1 / (m + n + 1)`,
-//! no symmetry to hide a term. Then the atoms' sum of the derivative,
-//! `Σ_A G[3 A + k, c] = δ_kc Σ M S` (moving every atom is moving the
-//! origin back), within 1e-12 of `max |G|`; the origin's shift, the
-//! moments about `O + δ` against the binomial expansion of those about O
-//! in the lower orders and the overlap, within 1e-12 of their largest
-//! element (rounding of a sum of at most 8 terms); and the thread count
-//! changing no bit of either.
+//! integrals': the same Gaussian sums in both codes, rounding apart. Then
+//! the origin's shift, the moments about `O + δ` against the binomial
+//! expansion of those about O in the lower orders and the overlap, within
+//! 1e-12 of their largest element (rounding of a sum of at most 8 terms);
+//! and the thread count changing no bit. Their nuclear derivative is
+//! `tests/r_moment_gradient.rs`'.
 
 mod common;
 
 use common::{BAR, basis, data, same_bits_on_one_and_eight_threads};
 use fb_core::primitives::{binomial, lower_index};
-use fb_integrals_host::mu_dipole_gradient::dipole_gradient;
 use fb_integrals_host::r_moment::{MAX_ORDER, components, moment_into, moment_via_cartesian};
 use fb_integrals_host::s_overlap::overlap;
 
 /// The references' origin, bohr: `reference.py`'s `ORIGIN`.
 const ORIGIN: [f64; 3] = [0.7, -0.4, 0.25];
-
-/// The reference's matrix, `1 / (m + n + 1)`, `n × n`.
-fn recipe(n: usize) -> Vec<f64> {
-    (0..n * n)
-        .map(|i| 1.0 / ((i % n + i / n) as f64 + 1.0))
-        .collect()
-}
 
 fn max_abs(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
@@ -48,11 +35,10 @@ fn moments(basis: &fb_basis::BasisSet, origin: [f64; 3], order: usize) -> Vec<f6
 }
 
 /// `xyz` in `basis_name` against the reference files `<stem>_order<k>.npy`
-/// by both routes, and `<stem>_dipole_gradient.npy`.
+/// by both routes.
 fn check(xyz: &str, basis_name: &str, stem: &str) {
     let basis = basis(xyz, basis_name);
     let n = basis.nao_sphe() as usize;
-    let natom = basis.natoms() as usize;
     let tri = lower_index(n, 0);
 
     for order in 1..=MAX_ORDER {
@@ -83,39 +69,6 @@ fn check(xyz: &str, basis_name: &str, stem: &str) {
             "{stem} order {order} via cartesian: {worst_via:e}"
         );
     }
-
-    let m = recipe(n);
-    let g = dipole_gradient(&basis, ORIGIN, &m);
-    let want =
-        fb_io::npy::read_npy(&data("r_moment", &format!("{stem}_dipole_gradient.npy"))).unwrap();
-    assert_eq!(want.shape, [3, 3 * natom], "{stem}: 3 n_atom × 3");
-    let scale = max_abs(&want.data);
-    let worst = g
-        .iter()
-        .zip(&want.data)
-        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
-
-    // Σ M S over the packed triangle, the off-diagonal twice.
-    let s = overlap(&basis);
-    let mut trace = 0.0;
-    for p in 0..n {
-        for q in 0..n {
-            trace += m[p + n * q] * s[lower_index(p.max(q), p.min(q))];
-        }
-    }
-    let mut drift = 0.0_f64;
-    for k in 0..3 {
-        for c in 0..3 {
-            let sum: f64 = (0..natom).map(|a| g[(3 * a + k) * 3 + c]).sum();
-            let want = if k == c { trace } else { 0.0 };
-            drift = drift.max((sum - want).abs());
-        }
-    }
-    println!(
-        "{stem} gradient: max |ref| {scale:.4}, max |got - ref| {worst:.1e}, sum rule {drift:.1e}"
-    );
-    assert!(worst <= BAR * scale, "{stem} gradient: {worst:e}");
-    assert!(drift <= 1e-12 * scale, "{stem} sum rule: {drift:e}");
 }
 
 #[test]
@@ -217,14 +170,9 @@ fn moving_the_origin_is_the_binomial_expansion() {
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");
-    let n = basis.nao_sphe() as usize;
     for order in 1..=MAX_ORDER {
         assert!(same_bits_on_one_and_eight_threads(|| moments(
             &basis, ORIGIN, order
         )));
     }
-    let m = recipe(n);
-    assert!(same_bits_on_one_and_eight_threads(|| dipole_gradient(
-        &basis, ORIGIN, &m
-    )));
 }

@@ -35,8 +35,8 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
-use fb_integrals_host::mu_dipole_gradient::dipole_gradient;
 use fb_integrals_host::r_moment::moment_into;
+use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
 use serde::Deserialize;
@@ -578,7 +578,7 @@ fn dipole_derivative(
     let mut w = scratch.pinned(GPU0, spans.w);
     let explicit = shared.host_pool().install(|| {
         moment_into(basis, ORIGIN, 1, &mut mu);
-        dipole_gradient(basis, ORIGIN, scf.d())
+        moment_gradient(basis, ORIGIN, 1, scf.d())
     });
     let charges = point_charges(&shared.molecule);
     let dmu = &mut out.dipole_derivative;
