@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 15] = [
+const EXAMPLES: [&str; 16] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -73,6 +73,7 @@ const EXAMPLES: [&str; 15] = [
     "mp2_gradient.toml",
     "resources.toml",
     "two_gpus.toml",
+    "multipoles.toml",
 ];
 
 /// `examples/<file>`.
@@ -423,6 +424,50 @@ fn stability_example() {
         assert_eq!(check["stable"], true, "{kind}: {text}");
     }
     assert_eq!(json["stable"], true, "{text}");
+}
+
+/// The multipoles example: the SCF's products at the DF-RHF's bar, then
+/// `multipoles.json` at the example's origin and orders: each order's
+/// components named, the total each component's electronic part plus its
+/// nuclear one as the step summed them (serde_json's shortest round-trip
+/// form read back), and the nuclear part of a component odd in x exactly
+/// zero, every nucleus and the origin on x = 0. The values are held to
+/// PySCF's by `multipoles_device.rs`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn multipoles_example() {
+    let dir = ran("example_multipoles", "multipoles.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("multipoles.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("multipoles.json parses");
+    let origin: Vec<f64> = (json["origin"].as_array().unwrap().iter())
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    assert_eq!(origin, [0.0, 0.0, 0.5], "{text}");
+    assert_eq!(json["max_order"], 3, "{text}");
+    let numbers = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    for (name, count) in [("dipole", 3), ("quadrupole", 6), ("octupole", 10)] {
+        let order = &json["scf"][name];
+        let labels = order["components"].as_array().unwrap();
+        assert_eq!(labels.len(), count, "{name}: {text}");
+        let (e, n, t) = (
+            numbers(&order["electronic"]),
+            numbers(&order["nuclear"]),
+            numbers(&order["total"]),
+        );
+        for c in 0..count {
+            assert_eq!(e[c] + n[c], t[c], "{name} {}: the sum", labels[c]);
+            let x = labels[c].as_str().unwrap().matches('x').count();
+            if x % 2 == 1 {
+                assert_eq!(n[c], 0.0, "{name} {}: odd in x", labels[c]);
+            }
+        }
+    }
+    assert_eq!(numbers(&json["scf"]["traceless_quadrupole"]).len(), 6);
 }
 
 /// The gradient example: the SCF's products at the DF-RHF's bar, then

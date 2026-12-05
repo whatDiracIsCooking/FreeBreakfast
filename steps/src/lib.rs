@@ -46,6 +46,7 @@
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
 //! `mp2_df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
 //! and `mp2_gradient` reads `scf`, `mp2_response` and `mp2_df_gradient`;
+//! `multipoles` (with `[multipoles]`) reads `scf`;
 //! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
 //! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
 //! "Steps").
@@ -77,6 +78,7 @@
 //! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
 //! | [`MoStoreStep`] | every GPU, over the [`EriManager`], where the store is wanted | the [`EriManager`]'s, every GPU's, where it is wanted | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, with `[hessian] explicit_orbital_hessian` or `[mo_store]` writing or loading it; empty elsewhere | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
+//! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -121,6 +123,7 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 
 use crate::steps::Files;
 
+pub use bus::MultipolesTable;
 pub use bus::{
     BasisTable, Calculation, Config, Dims, EriMode, EriTable, GradientTable, GuessTable, GuessType,
     HessianTable, LocalizationMode, LocalizationTable, MainBus, MoleculeTable, Mp2Table,
@@ -150,6 +153,7 @@ pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
     Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
+pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
@@ -161,7 +165,8 @@ pub use steps::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 /// overlap alone and `"guess"` the guess alone; otherwise the one-electron
 /// steps, the guess and the orthogonalizer with `[basis]`, the metric and
 /// the ERI with `[eri]`, the SCF with `[scf]`, the localization with
-/// `[localization]`, the stability check with `[stability]`, the three gradient steps with `[gradient]`, the four
+/// `[localization]`, the stability check with `[stability]`, the multipole
+/// moments with `[multipoles]`, the three gradient steps with `[gradient]`, the four
 /// Hessian steps with `[hessian]`, the two MP2 steps with `[mp2]`, the
 /// tables `"rhf"`, `"localization"`,
 /// `"gradient"`, `"hessian"` and `"mp2"` read filled in as the config was parsed
@@ -222,6 +227,9 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             }
             if config.stability.is_some() {
                 add(d, shared, StabilityStep)?;
+            }
+            if config.multipoles.is_some() {
+                add(d, shared, MultipolesStep)?;
             }
             // The steps that need the fitted tensor's derivatives, which
             // the conventional mode has none of (`docs/conventional_eri.md`,

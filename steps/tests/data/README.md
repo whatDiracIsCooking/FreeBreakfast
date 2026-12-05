@@ -8,6 +8,7 @@ checkout root.
 
 | Data | Read by | Written by |
 |---|---|---|
+| `multipoles.json` | `tests/multipoles_device.rs`: water's moments through the octupole and the bar's inputs | `multipoles_reference.py`: `OMP_NUM_THREADS=4 uv run --frozen --group tools python steps/tests/data/multipoles_reference.py`; it asserts its dipole is PySCF's `dip_moment` and its quadrupole the shift theorem's before writing |
 | `mp2_gradient.json`, `mp2_gradient_<case>_{c,unrelaxed,relaxed}.npy` | `tests/mp2_gradient_host.rs`, and the DF-MP2 gradient's device cases | `mp2_gradient_reference.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python steps/tests/data/mp2_gradient_reference.py` |
 | `mp2_hessian_terms.json` | Nothing yet: `docs/mp2_hessian.md`, "What the equations were checked against", and #2624's generator, which imports the script's `gradient` and `relaxed_dipole` | `mp2_hessian_dense.py`: `OMP_NUM_THREADS=4 uv run --frozen --group tools python steps/tests/data/mp2_hessian_dense.py` |
 | `mp2_hessian.json`, `mp2_hessian_<case>_unrelaxed_derivative.npy` | Nothing yet: the DF-MP2 Hessian's device cases (#2634, #2636), and its first-order unrelaxed density's | `mp2_hessian_reference.py`: `OMP_NUM_THREADS=4 uv run --frozen --group tools python steps/tests/data/mp2_hessian_reference.py`; `tests/pytest/test_mp2_hessian_reference.py` guards its shape, keys and recorded bars |

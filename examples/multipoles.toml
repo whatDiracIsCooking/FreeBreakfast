@@ -1,0 +1,22 @@
+# The DF-RHF of water in cc-pVDZ over cc-pVDZ-JKFIT, then the multipole
+# moments of its density: the dipole, quadrupole and octupole about a fixed
+# origin, electronic, nuclear and total, in atomic units, raw Cartesian.
+# Writes scf.json, orbitals.npy and orbital_energies.npy, as rhf.toml
+# does, then multipoles.json, beside budget.txt and timing.json.
+calculation = "rhf"    # the chain to the SCF; [multipoles] adds the moments, as it
+                       # does beside "localization", "gradient", "hessian", "mp2", "mp2_gradient"
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required by "rhf"
+aux_basis = "cc-pvdz-jkfit"
+
+[multipoles]           # every key optional; these are the defaults but origin
+origin = [0.0, 0.0, 0.5]   # bohr, in the frame of the xyz file; default [0, 0, 0]
+max_order = 3          # 1 the dipole, 2 the quadrupole too, 3 the octupole too
+load = false           # load: read multipoles.json from the input; write: it, on by default
+write = true

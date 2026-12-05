@@ -22,12 +22,12 @@ use fb_steps::{
     Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
     HessianResponseStep, HessianShellStep, HessianStep, LocalizationStep, MainBus, MetricStep,
     MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2GradientStep, Mp2LagrangianStep,
-    Mp2PairsStep, Mp2ResponseStep, Mp2Step, OneElectronGradientStep, OneElectronHessianStep,
-    OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    Mp2PairsStep, Mp2ResponseStep, Mp2Step, MultipolesStep, OneElectronGradientStep,
+    OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 24] = [
+const STEPS: [&str; 25] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -52,6 +52,7 @@ const STEPS: [&str; 24] = [
     <Mp2GradientStep as Step<MainBus>>::NAME,
     <HessianShellStep as Step<MainBus>>::NAME,
     <MoStoreStep as Step<MainBus>>::NAME,
+    <MultipolesStep as Step<MainBus>>::NAME,
 ];
 
 /// The steps whose table holds `load` and `write` alone, new with them.
@@ -76,7 +77,14 @@ const STEP_TABLES: [&str; 17] = [
 ];
 
 /// The steps with results, which write by default under any calculation.
-const RESULTS: [&str; 5] = ["scf", "localization", "gradient", "hessian", "mp2"];
+const RESULTS: [&str; 6] = [
+    "scf",
+    "localization",
+    "gradient",
+    "hessian",
+    "mp2",
+    "multipoles",
+];
 
 const MOLECULE: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
 const ERI: &str = "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
