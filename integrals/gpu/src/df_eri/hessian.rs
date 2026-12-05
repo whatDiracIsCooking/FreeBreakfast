@@ -50,21 +50,30 @@ pub struct HessianInto<'a> {
     /// again at `ssgeri3`, over the same cells. It is what the explicit
     /// term is the derivative of at fixed Γ.
     pub gradient: Option<&'a mut [f64]>,
-    /// The cross terms over the fit: given `M¹` on gpu0,
-    /// `3 n_aux²`, `∂(P|Q)/∂A_k` with A the centre of P at
-    /// `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
-    /// `metric_derivative_into`), Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's
-    /// `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`, in that order, each laid out as
-    /// `three_center`.
-    pub cross: Option<(Part<'a, f64>, [&'a mut [f64]; 2])>,
+    /// The cross terms over the fit, `(M¹, [store, partner], [coulomb,
+    /// exchange])`: given `M¹` on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A
+    /// the centre of P at `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
+    /// `metric_derivative_into`), and a store and its partner, each
+    /// `(S, L, R, (d, D))` (`EriManager::hessian`'s step 3), Coulomb's
+    /// `½ (t_Sᵀ t_T + t_Tᵀ t_S)` and exchange's `−Σ_ip (r_S,ipᵀ r_T,ip +
+    /// r_T,ipᵀ r_S,ip)`, in that order, each laid out as `three_center`.
+    #[allow(
+        clippy::type_complexity,
+        reason = "a manager call's inputs spelled out, as the store's"
+    )]
+    pub cross: Option<(
+        Part<'a, f64>,
+        [(&'a [f64], Part<'a, f64>, Part<'a, f64>, CoulombPair<'a>); 2],
+        [&'a mut [f64]; 2],
+    )>,
 }
 
 /// The explicit pass's resident scratch on each GPU, in the caller's
 /// lease: the records the build's scratch holds (`scratch_layout`), then
 /// each Coulomb pair's fitted vector, the accumulators, the Hessian's two
 /// terms and the gradient's two, and the cross terms' two Gram matrices,
-/// each with its host end, and their Coulomb vectors summed over the GPUs
-/// (read on gpu0 alone).
+/// each with its host end, and their Coulomb vectors, the store's and the
+/// partner's, summed over the GPUs (read on gpu0 alone).
 struct HessianScratch {
     base: ScratchLayout,
     dv: Span<f64>,
@@ -90,7 +99,7 @@ fn hessian_scratch(d: &EriDims, n_atom: usize, pairs: usize) -> HessianScratch {
         base.device.span(hl),
         base.device.span(gl),
         base.device.span(hl),
-        base.device.span(3 * n_atom * q),
+        base.device.span(2 * 3 * n_atom * q),
     );
     let (h_dv, h_h, h_g, h_gram) = (
         base.pinned.span(pairs * q),
@@ -180,9 +189,10 @@ impl EriManager {
     /// (the build's scratch, formed again), each pair's fitted vector, the
     /// accumulators, `2 (3 n_atom)²` and `6 n_atom`, and the cross terms'
     /// Gram matrices, `2 (3 n_atom)²`, each with its host end, and their
-    /// Coulomb vectors summed, `3 n_atom n_aux`: nothing that grows with
-    /// the store's k columns, whose rows are tenants of the ERI buffer, as
-    /// [`Self::three_center_scratch`]'s are.
+    /// Coulomb vectors summed, the store's and the partner's, `2 · 3 n_atom
+    /// n_aux`: nothing that grows with the store's k columns, whose rows
+    /// are tenants of the ERI buffer, as [`Self::three_center_scratch`]'s
+    /// are.
     #[must_use]
     pub fn hessian_scratch(dims: &EriDims, n_atom: usize, pairs: usize) -> (usize, usize) {
         let s = hessian_scratch(dims, n_atom, pairs);
@@ -190,13 +200,16 @@ impl EriManager {
     }
 
     /// The `(device, pinned)` bytes of [`Self::hessian`]'s cross terms at
-    /// `columns` occupied columns a batch, at `n_occ` occupied orbitals,
-    /// the atoms of `aux` and every shell pair of `dims` kept: what a plan
-    /// that asks for them hands [`Self::new`] as its `least`, so the ERI
-    /// buffer and its staging hold them. One column is the least a call
-    /// runs with (`n_occ` walks); `n_occ` columns take every block in one
-    /// walk. It holds them on any number of GPUs: with room for C and
-    /// `M¹`, which a GPU past gpu0 holds copies of.
+    /// `columns` store columns a batch, a store of `n_occ` left columns
+    /// that is its own partner, the atoms of `aux` and every shell pair of
+    /// `dims` kept: what a plan that asks for them hands [`Self::new`] as
+    /// its `least`, so the ERI buffer and its staging hold them. One column
+    /// is the least a call runs with (k walks); k columns take every block
+    /// in one walk. A store with a partner of its own takes twice a
+    /// column's blocks, so its batch of c columns is held at `2 c`. It
+    /// holds them on any number of GPUs and any k: with room for both
+    /// sides' factors at k up to `n_ao` and for `M¹`, which a GPU past gpu0
+    /// holds copies of.
     #[must_use]
     pub fn hessian_least(
         dims: &EriDims,
@@ -206,7 +219,7 @@ impl EriManager {
     ) -> (usize, usize) {
         let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
         let n_atom = aux.natoms() as usize;
-        let l = cross_layout(dims, (n_occ, n_atom, columns, nb), (cells, h_cells));
+        let l = cross_layout(dims, (n_occ, n_atom, columns, nb), (cells, h_cells), 1);
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -264,34 +277,48 @@ impl EriManager {
     /// 2. **The sums.** Every GPU's accumulators come down and are summed
     ///    on the host in GPU order.
     /// 3. **The cross terms**, with `into.cross` (`docs/hessian.md`, "The
-    ///    passes", item 2): Gram matrices of `r^x = L⁻¹ R^x`, each
-    ///    `n_aux × n_occ²`, and of `t^x = L⁻¹ g^x = 2 Σ_i r^x_ii`, with
-    ///    `R^x_ij = T^x_ij − M^x c_ij` and `T^x_ij = C_iᵀ (∂(mn|P)/∂x) C_j`,
-    ///    c the store and C its left factor.
-    ///    Exchange's Gram matrix is a sum over the pairs (i, j), and L⁻¹
-    ///    and `M^x` act on each pair's column alone, so a **batch** is a
-    ///    run of occupied columns j: r for every coordinate x at the pairs
-    ///    (i, j) of its j, `3 n_atom n_aux n_occ` doubles a column. A walk
-    ///    over the aux atoms builds it: for aux atom B, `ssxeri3`'s block
-    ///    `X = (∇_k m n|P)` of B's functions, formed once a batch, and on
-    ///    B's rows, for each atom A, with
-    ///    `Y_ij = Σ_{m on A, n} C_mi C_nj X_mn,P` and Z the same over every
-    ///    m, `T^x_ij = −(Y_ij + Y_ji) + [P on A] (Z_ij + Z_ji)`. After the
-    ///    walk `M^x c` is subtracted through `M¹`, one trsm by L covers the
-    ///    batch, `−2 rᵀ r` adds into exchange's Gram matrix and the batch's
-    ///    diagonal pairs `2 r_jj` into t. A batch is the widest run of
-    ///    columns the ERI buffer holds, evened over the walks, so the walks
-    ///    are `n_occ` over that width, never fewer than the GPUs (or
-    ///    `n_occ`); [`Self::hessian_least`] is the `least` a plan hands
-    ///    [`Self::new`] for a width. The batches are independent, so every
-    ///    GPU takes its run of them, building against its own L, with C and
-    ///    `M¹` crossing from gpu0 through the host on several GPUs. Every
-    ///    GPU's Gram matrix and t are summed onto gpu0 (as a J/K pass's
-    ///    sums are), Coulomb's Gram matrix `tᵀ t` is formed there, and both
-    ///    come down.
+    ///    passes", item 2; `docs/mp2_hessian.md`, "The Hessian"): bilinear
+    ///    forms of `r^x = L⁻¹ R^x` between a store and its partner, each
+    ///    `(S, L, R, (d, D))` of the same shape `n_aux × n_occ × k`: S
+    ///    fitted, `M⁻¹` times its unfitted slab, laid out as the explicit
+    ///    pass's, its left factor L (`n_ao × n_occ`) and right R (`n_ao ×
+    ///    k`) on gpu0, and a Coulomb pair, D a symmetric density `n_ao²` on
+    ///    gpu0 and d its own fit `M⁻¹ (P|mn) D_mn`, `n_aux` on the host.
+    ///    With `R^x_ip = T^x_ip − M^x S_ip` and `T^x_ip = L_iᵀ (∂(mn|P)/∂x)
+    ///    R_p`, exchange's is `−Σ_ip (r^x_S,ip · r^y_T,ip + r^x_T,ip ·
+    ///    r^y_S,ip)`; with `t^x = L⁻¹ (g^x − M^x d)`, `g^x = Σ_mn
+    ///    ∂(mn|P)/∂x D_mn`, Coulomb's is `½ (t^x_S · t^y_T + t^x_T ·
+    ///    t^y_S)`. The DF-RHF Hessian's is the store its own partner, the
+    ///    fitted occupied pairs against C on both sides at `k = n_occ` with
+    ///    `(d, D)`: `−2 Σ_ij r^xᵀ_ij r^y_ij` and `t^xᵀ t^y`. The MP2
+    ///    Hessian's are its separable density's (`docs/mp2_hessian.md`, "The
+    ///    Hessian"). A partner that is the store, the same slab and factors,
+    ///    is built once.
+    ///    Exchange's sum is over the columns (i, p), and L⁻¹ and `M^x` act
+    ///    on each column alone, so a **batch** is a run of right columns p:
+    ///    r for every coordinate x at the columns (i, p) of its p, `3 n_atom
+    ///    n_aux n_occ` doubles a column and a side. A walk over the aux
+    ///    atoms builds it: for aux atom B, `ssxeri3`'s block `X = (∇_k m
+    ///    n|P)` of B's functions, formed once a batch for both sides, and on
+    ///    B's rows, for each atom A, with `Y_ip = Σ_{m on A, n} L_mi R_np
+    ///    X_mn,P`, `Y′_ip` the same with m and n swapped in the factors and
+    ///    Z, Z′ the same over every m, `T^x_ip = −(Y_ip + Y′_ip) + [P on A]
+    ///    (Z_ip + Z′_ip)`. After the walk `M^x S` is subtracted through `M¹`,
+    ///    one trsm by L covers the batch, and its products add into
+    ///    exchange's Gram matrix. gpu0's first batch's walk also contracts
+    ///    X with each side's D into g, and `M^x d` is subtracted and L⁻¹
+    ///    applied. A batch is the widest run of columns the ERI buffer
+    ///    holds, evened over the walks, so the walks are k over that width,
+    ///    never fewer than the GPUs (or k); [`Self::hessian_least`] is the
+    ///    `least` a plan hands [`Self::new`] for a width. The batches are
+    ///    independent, so every GPU takes its run of them, building against
+    ///    its own L, with the factors and `M¹` crossing from gpu0 through
+    ///    the host on several GPUs. Every GPU's Gram matrix and t are summed
+    ///    onto gpu0 (as a J/K pass's sums are), Coulomb's Gram matrix is
+    ///    formed there, and both come down.
     ///
-    /// The cross terms read the manager's L, the store and its left factor,
-    /// not B; with the three-center term `Σ Γ d²(mn|P)` and the host's
+    /// The cross terms read the manager's L, their two stores, factors and
+    /// pairs, not B nor the explicit pass's store; with the three-center term `Σ Γ d²(mn|P)` and the host's
     /// `Σ W d²(P|Q)` at the gradient's W they are the explicit part's
     /// two-electron terms.
     ///
@@ -344,19 +371,29 @@ impl EriManager {
             && into.gradient.as_ref().is_none_or(|g| {
                 g.len() == Kernel::Gradient.len(bases.0.natoms() as usize)
             })
-            && into.cross.as_ref().is_none_or(|(_, [j, k])| {
+            && into.cross.as_ref().is_none_or(|(_, _, [j, k])| {
                 j.len() == Kernel::Hessian.len(bases.0.natoms() as usize)
                     && k.len() == Kernel::Hessian.len(bases.0.natoms() as usize)
             }),
         "each term is 3 n_atom × 3 n_atom, the gradient n_atom × 3"
     )]
     #[debug_requires(
-        into.cross.as_ref().is_none_or(|(m1, _)| m1.len() == 3 * dims.n_aux * dims.n_aux),
+        into.cross.as_ref().is_none_or(|(m1, _, _)| m1.len() == 3 * dims.n_aux * dims.n_aux),
         "M¹ is 3 n_aux²"
     )]
     #[debug_requires(
-        into.cross.is_none() || (store.1.len() == store.2.len() && coulomb.len() == 1),
-        "the cross terms are the DF-RHF store's: k = n_occ and one pair"
+        into.cross.as_ref().is_none_or(|(_, [a, b], _)| {
+            [a, b].iter().all(|(s, l, r, (dv, density))| {
+                [l.len(), r.len()].iter().all(|len| {
+                    len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
+                }) && s.len() * dims.n_ao * dims.n_ao == dims.n_aux * l.len() * r.len()
+                    && dv.len() == dims.n_aux
+                    && density.len() == dims.n_ao * dims.n_ao
+            }) && a.1.len() == b.1.len()
+                && a.2.len() == b.2.len()
+        }),
+        "the cross terms' store and partner are each n_aux × n_occ × k with whole factors, \
+         of one shape, each pair n_aux against n_ao × n_ao"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[track_caller]
@@ -374,7 +411,6 @@ impl EriManager {
         Self::derivatives_reach(d)?;
         let (slab, left, right, scale) = store;
         let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
-        let o = shape.0;
         let n_atom = bases.0.natoms() as usize;
         let (hl, gl) = (Kernel::Hessian.len(n_atom), Kernel::Gradient.len(n_atom));
         let mut state = self
@@ -449,14 +485,13 @@ impl EriManager {
             gradient,
             cross,
         } = into;
-        if let Some((m1, terms)) = cross {
+        if let Some((m1, sides, terms)) = cross {
             cross_terms(
                 d,
                 bases,
                 (&mut gpus, &mut state, &self.l),
                 &mut ons,
-                (left, o),
-                slab,
+                &sides,
                 m1,
                 terms,
             )?;
@@ -578,18 +613,21 @@ fn explicit(
 }
 
 /// The ERI buffer and its staging during the cross terms, at `columns`
-/// occupied columns a batch with `n_occ` occupied orbitals over `n_atom`
-/// atoms, the largest aux atom `nb` functions, the largest launch `cells`
-/// cells and a block's cells `h_cells` bytes: a vector of twos (`n_occ`),
-/// the batch's fitted pairs c (`n_aux n_occ` a column, as the host's), one
-/// aux atom's X (`3 n_ao² nb`), its half-transforms W and V (`n_ao nb` a
-/// column each), the cells of the largest launch, then the batch's blocks,
-/// r for every coordinate (`3 n_atom n_aux n_occ` a column), the Coulomb
-/// vectors t (`3 n_atom n_aux`) and exchange's Gram matrix (`(3 n_atom)²`),
-/// both summed over the GPU's batches; on a GPU past gpu0, its copies of C
-/// and M¹. Pinned: the twos, one column of the pairs (`n_aux n_occ`), a
-/// block's cells, the host end of C and M¹ crossing from gpu0, and of the
-/// Gram matrix and t summed onto gpu0.
+/// store columns a batch of `sides` sides (one for a store that is its
+/// own partner, else two), `n_occ` left columns over `n_atom` atoms, the
+/// largest aux atom `nb` functions, the largest launch `cells` cells and a
+/// block's cells `h_cells` bytes: a vector of twos (`n_ao`), each side's
+/// fitted columns (`n_aux n_occ` a column), one aux atom's X (`3 n_ao²
+/// nb`), its half-transforms W and V (`n_ao nb` a column each, W also a
+/// density's contraction), the cells of the largest launch, then each
+/// side's blocks, r for every coordinate (`3 n_atom n_aux n_occ` a
+/// column), the two Coulomb vectors t (`3 n_atom n_aux` each) and
+/// exchange's Gram matrix (`(3 n_atom)²`), both summed over the GPU's
+/// batches, the two pairs' fitted vectors; on a GPU past gpu0, its copies
+/// of both sides' factors (at k up to `n_ao`) and M¹. Pinned: the twos,
+/// one column of a slab (`n_aux n_occ`), a block's cells, the host end of
+/// a factor or M¹ crossing from gpu0, of the Gram matrix and t summed onto
+/// gpu0, and of the fitted vectors.
 struct CrossLayout {
     r: Regions,
     p: Regions,
@@ -602,7 +640,9 @@ struct CrossLayout {
     blocks: usize,
     t: usize,
     gram: usize,
-    cc: usize,
+    dd: usize,
+    lc: [usize; 2],
+    rc: [usize; 2],
     m1: usize,
     h_twos: usize,
     h_pairs: usize,
@@ -610,59 +650,63 @@ struct CrossLayout {
     h_x: usize,
     h_gram: usize,
     h_t: usize,
+    h_dd: usize,
 }
 
 fn cross_layout(
     d: &EriDims,
     (n_occ, n_atom, columns, nb): (usize, usize, usize, usize),
     (cells, h_cells): (usize, usize),
+    sides: usize,
 ) -> CrossLayout {
     let (n, q, n3) = (d.n_ao, d.n_aux, 3 * n_atom);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     CrossLayout {
-        twos: r.add::<f64>(n_occ),
-        cf: r.add::<f64>(q * n_occ * columns),
+        twos: r.add::<f64>(n),
+        cf: r.add::<f64>(sides * q * n_occ * columns),
         x: r.add::<f64>(3 * n * n * nb),
         w: r.add::<f64>(n * nb * columns),
         v: r.add::<f64>(n * nb * columns),
         cells: r.add::<i32>(CELL_FIELDS * cells),
-        blocks: r.add::<f64>(n3 * q * n_occ * columns),
-        t: r.add::<f64>(n3 * q),
+        blocks: r.add::<f64>(sides * n3 * q * n_occ * columns),
+        t: r.add::<f64>(2 * n3 * q),
         gram: r.add::<f64>(n3 * n3),
-        cc: r.add::<f64>(n * n_occ),
+        dd: r.add::<f64>(2 * q),
+        lc: [r.add::<f64>(n * n_occ), r.add::<f64>(n * n_occ)],
+        rc: [r.add::<f64>(n * n), r.add::<f64>(n * n)],
         m1: r.add::<f64>(3 * q * q),
-        h_twos: p.add::<f64>(n_occ),
+        h_twos: p.add::<f64>(n),
         h_pairs: p.add::<f64>(q * n_occ),
         h_cells: p.add::<u8>(h_cells),
-        h_x: p.add::<f64>((n * n_occ).max(3 * q * q)),
+        h_x: p.add::<f64>((n * n).max(3 * q * q)),
         h_gram: p.add::<f64>(n3 * n3),
-        h_t: p.add::<f64>(n3 * q),
+        h_t: p.add::<f64>(2 * n3 * q),
+        h_dd: p.add::<f64>(q),
         r,
         p,
     }
 }
 
-/// The occupied columns a batch of the cross terms in an ERI buffer of
-/// `room` `(device, pinned)` bytes, at `n_occ` occupied orbitals over
-/// `n_atom` atoms and `sizes` ([`block_sizes`]), on `n_gpus` GPUs: the
-/// widest that fits, evened over the walks it gives, the walks at least
-/// one a GPU (at most `n_occ`); `None` when no column fits, or a BLAS or
-/// kernel extent of one passes an i32.
+/// The store columns a batch of the cross terms in an ERI buffer of
+/// `room` `(device, pinned)` bytes, at `n_occ` left and `k` right columns
+/// over `n_atom` atoms and `sizes` ([`block_sizes`]), `sides` sides, on
+/// `n_gpus` GPUs: the widest that fits, evened over the walks it gives,
+/// the walks at least one a GPU (at most k); `None` when no column fits,
+/// or a BLAS or kernel extent of one passes an i32.
 fn cross_batches(
     d: &EriDims,
-    (n_occ, n_atom, sizes): (usize, usize, (usize, usize, usize)),
+    (n_occ, k, n_atom, sizes): (usize, usize, usize, (usize, usize, usize)),
     room: (usize, usize),
-    n_gpus: usize,
+    (sides, n_gpus): (usize, usize),
 ) -> Option<usize> {
     let (nb, cells, h_cells) = sizes;
     let (q, max) = (d.n_aux, i32::MAX as usize);
     let fits = |columns: usize| {
-        let l = cross_layout(d, (n_occ, n_atom, columns, nb), (cells, h_cells));
+        let l = cross_layout(d, (n_occ, n_atom, columns, nb), (cells, h_cells), sides);
         [
             q * n_occ * columns,
-            3 * n_atom * n_occ * columns,
+            sides * 3 * n_atom * n_occ * columns,
             3 * d.n_ao * d.n_ao * nb,
-            q * (n_occ + 1),
         ]
         .iter()
         .all(|&e| e <= max)
@@ -672,53 +716,70 @@ fn cross_batches(
     if !fits(1) {
         return None;
     }
-    let walks = n_occ
-        .div_ceil(widest(1, n_occ, &fits))
-        .max(n_gpus.min(n_occ));
-    Some(n_occ.div_ceil(walks))
+    let walks = k.div_ceil(widest(1, k, &fits)).max(n_gpus.min(k));
+    Some(k.div_ceil(walks))
 }
 
 /// The cross terms ([`EriManager::hessian`]'s step 3), into `[coulomb,
-/// exchange]` on the host: the batches cut from gpu0's ERI buffer, on
-/// several GPUs C and M¹ to the others through the host, every GPU over
-/// its run of the batches ([`cross_columns`]), then the Gram matrix and t
-/// summed onto gpu0, `tᵀ t` there, and both down.
+/// exchange]` on the host: one side when the partner is the store (the
+/// same slab and factors), else two; the batches cut from gpu0's ERI
+/// buffer, on several GPUs the factors and M¹ to the others through the
+/// host, every GPU over its run of the batches ([`cross_columns`]), then
+/// the Gram matrix and both t summed onto gpu0, Coulomb's Gram matrix
+/// there, and both down.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
+#[allow(clippy::too_many_lines, reason = "the cross terms, step for step")]
+#[allow(
+    clippy::type_complexity,
+    reason = "a side spelled out, as `HessianInto::cross`'s"
+)]
 fn cross_terms(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
     (gpus, state, ls): (&mut [&mut GpuResources], &mut [GpuState], &[DeviceBuf<f64>]),
     ons: &mut [OnGpu<'_>],
-    (c, o): (Part<'_, f64>, usize),
-    pairs: &[f64],
+    sides: &[(&[f64], Part<'_, f64>, Part<'_, f64>, CoulombPair<'_>); 2],
     m1: Part<'_, f64>,
     [coulomb, exchange]: [&mut [f64]; 2],
 ) -> Status {
-    let (q, n_atom) = (d.n_aux, basis.natoms() as usize);
+    let (n, q, n_atom) = (d.n_ao, d.n_aux, basis.natoms() as usize);
     let (n3, n_gpus) = (3 * n_atom, gpus.len());
+    let [a, b] = sides;
+    let one_side =
+        std::ptr::eq(a.0, b.0) && a.1.as_ptr() == b.1.as_ptr() && a.2.as_ptr() == b.2.as_ptr();
+    let n_sides = if one_side { 1 } else { 2 };
+    let (o, k) = (a.1.len() / n, a.2.len() / n);
     let kept = kept_pairs(d, basis, &ons[GPU0].bra);
     let bra_recs = bra_work(&kept);
     let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-    let Some(columns) = cross_batches(d, (o, n_atom, sizes), room, n_gpus) else {
+    let Some(columns) = cross_batches(d, (o, k, n_atom, sizes), room, (n_sides, n_gpus)) else {
         return Err(Error::unsupported(
-            "[eri] mem_per_gpu: no batch of one occupied column of the Hessian's cross terms \
+            "[eri] mem_per_gpu: no batch of one store column of the Hessian's cross terms \
              fits the ERI buffer; raise it, and make the manager with EriManager::hessian_least",
         ));
     };
-    let l = cross_layout(d, (o, n_atom, columns, sizes.0), (sizes.1, sizes.2));
+    let l = cross_layout(
+        d,
+        (o, n_atom, columns, sizes.0),
+        (sizes.1, sizes.2),
+        n_sides,
+    );
     if n_gpus > 1 {
         for (gpu, st) in gpus.iter().zip(state.iter()) {
             st.ring[0].fork_from(gpu.stream())?;
         }
-        let (n, m) = (d.n_ao * o, 3 * q * q);
-        let (to_c, to_m1) = (l.r.span(l.cc, n), l.r.span(l.m1, m));
-        broadcast(state, &c, &to_c, &l.p.span(l.h_x, n))?;
-        broadcast(state, &m1, &to_m1, &l.p.span(l.h_x, m))?;
+        for (s, side) in sides[..n_sides].iter().enumerate() {
+            let (lo, ro) = (n * o, n * k);
+            broadcast(state, &side.1, &l.r.span(l.lc[s], lo), &l.p.span(l.h_x, lo))?;
+            broadcast(state, &side.2, &l.r.span(l.rc[s], ro), &l.p.span(l.h_x, ro))?;
+        }
+        let m = 3 * q * q;
+        broadcast(state, &m1, &l.r.span(l.m1, m), &l.p.span(l.h_x, m))?;
     }
-    let batches: Vec<Range<usize>> = (0..o)
+    let batches: Vec<Range<usize>> = (0..k)
         .step_by(columns)
-        .map(|j0| j0..o.min(j0 + columns))
+        .map(|j0| j0..k.min(j0 + columns))
         .collect();
     let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
         .zip(ls.iter())
@@ -726,6 +787,8 @@ fn cross_terms(
         .collect();
     let plan = CrossPlan {
         l: &l,
+        shape: (o, k),
+        n_sides,
         columns,
         sizes,
         kept: &kept,
@@ -738,53 +801,55 @@ fn cross_terms(
             (basis, aux),
             (gpu, st, l_fac),
             on,
-            (c, o),
-            pairs,
+            sides,
             m1,
             &plan,
             mine,
         )
     })?;
 
-    // Exchange's Gram matrix and t summed onto gpu0's scratch, behind
-    // every GPU's walks; Coulomb's Gram matrix tᵀ t beside it.
+    // Exchange's Gram matrix and both t summed onto gpu0's scratch, behind
+    // every GPU's walks; Coulomb's Gram matrix beside it.
     for (gpu, st) in gpus.iter().zip(state.iter()) {
         st.ring[0].fork_from(gpu.stream())?;
     }
-    let hl = n3 * n3;
+    let (hl, tl) = (n3 * n3, n3 * q);
     let OnGpu {
         gram, t, h_gram, ..
     } = &mut ons[GPU0];
     {
         let (mut exchange_sum, mut t_sum) =
-            (part_mut(&mut *gram, 0, hl), part_mut(&mut *t, 0, n3 * q));
+            (part_mut(&mut *gram, 0, hl), part_mut(&mut *t, 0, 2 * tl));
         let mut fragments = [
             Fragment::new(
                 l.r.span(l.gram, hl),
                 l.p.span(l.h_gram, hl),
                 &mut exchange_sum,
             ),
-            Fragment::new(l.r.span(l.t, n3 * q), l.p.span(l.h_t, n3 * q), &mut t_sum),
+            Fragment::new(l.r.span(l.t, 2 * tl), l.p.span(l.h_t, 2 * tl), &mut t_sum),
         ];
         reduce(gpus, state, &mut fragments)?;
     }
+    // ½ (t_Sᵀ t_T + t_Tᵀ t_S).
     let (n3i, qi) = (n3 as i32, q as i32);
     let gpu0 = &mut *gpus[GPU0];
-    gpu0.gemm(
-        OP_T,
-        OP_N,
-        n3i,
-        n3i,
-        qi,
-        1.0,
-        &part(&*t, 0, n3 * q),
-        qi,
-        &part(&*t, 0, n3 * q),
-        qi,
-        0.0,
-        &mut part_mut(&mut *gram, hl, hl),
-        n3i,
-    )?;
+    for (first, second, beta) in [(0, tl, 0.0), (tl, 0, 1.0)] {
+        gpu0.gemm(
+            OP_T,
+            OP_N,
+            n3i,
+            n3i,
+            qi,
+            0.5,
+            &part(&*t, first, tl),
+            qi,
+            &part(&*t, second, tl),
+            qi,
+            beta,
+            &mut part_mut(&mut *gram, hl, hl),
+            n3i,
+        )?;
+    }
     let ring: &ForkStream = &state[GPU0].ring[0];
     ring.fork_from(gpu0.stream())?;
     let home = h_gram.take().expect("the Gram matrices' host end is home");
@@ -804,30 +869,38 @@ fn cross_terms(
 }
 
 /// What every GPU's share of the cross terms reads of their cut: the
-/// layout, the occupied columns a batch, [`block_sizes`], the kept
-/// pairs and each class's bra records over them ([`bra_work`]).
+/// layout, the store's `(n_occ, k)`, its sides, the store columns a
+/// batch, [`block_sizes`], the kept pairs and each class's bra records
+/// over them ([`bra_work`]).
 struct CrossPlan<'p> {
     l: &'p CrossLayout,
+    shape: (usize, usize),
+    n_sides: usize,
     columns: usize,
     sizes: (usize, usize, usize),
     kept: &'p [Vec<[i32; 4]>],
     bra_recs: &'p [usize],
 }
 
-/// One GPU's batches `mine`, each a run of occupied columns j, its C and
-/// M¹ gpu0's or its copies: its Gram matrix and t zeroed and the twos up,
-/// then for each batch its pairs up, a walk over the aux atoms building
-/// `T^x` for every coordinate at the batch's pairs, `− M^x c`, the trsm,
-/// and the batch added into t and the Gram matrix.
+/// One GPU's batches `mine`, each a run of store columns p, its factors
+/// and M¹ gpu0's or its copies: its Gram matrix and t zeroed and the twos
+/// up, then for each batch each side's columns up, a walk over the aux
+/// atoms building `T^x` for every coordinate at the batch's columns of
+/// each side, `− M^x S`, the trsm, and the batch's products added into the
+/// Gram matrix. gpu0's first batch also builds both sides' t: its walk
+/// contracts X with each pair's density, then `− M^x d` and the trsm.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the walk, step for step")]
+#[allow(
+    clippy::type_complexity,
+    reason = "a side spelled out, as `HessianInto::cross`'s"
+)]
 fn cross_columns(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
     (gpu, st, l_fac): (&mut GpuResources, &mut GpuState, &DeviceBuf<f64>),
     on: &mut OnGpu<'_>,
-    (c, o): (Part<'_, f64>, usize),
-    pairs: &[f64],
+    sides: &[(&[f64], Part<'_, f64>, Part<'_, f64>, CoulombPair<'_>); 2],
     m1: Part<'_, f64>,
     plan: &CrossPlan<'_>,
     mine: &[Range<usize>],
@@ -837,6 +910,8 @@ fn cross_columns(
     let n3 = 3 * n_atom;
     let CrossPlan {
         l,
+        shape: (o, k),
+        n_sides,
         columns,
         sizes,
         kept,
@@ -844,24 +919,28 @@ fn cross_columns(
     } = *plan;
     let ring: &ForkStream = &st.ring[0];
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
-    let (cc, m1c) = (
-        buf.tenant(&l.r.span::<f64>(l.cc, n * o)),
-        buf.tenant(&l.r.span::<f64>(l.m1, 3 * q * q)),
-    );
-    let (c, m1) = if gpu.gpu() == GPU0 {
-        (c, m1)
-    } else {
-        (part(&cc, 0, n * o), part(&m1c, 0, 3 * q * q))
-    };
-    let mut twos = buf.tenant(&l.r.span::<f64>(l.twos, o));
-    let mut cf = buf.tenant(&l.r.span::<f64>(l.cf, q * o * columns));
+    let lcs = l.lc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * o)));
+    let rcs = l.rc.map(|at| buf.tenant(&l.r.span::<f64>(at, n * k)));
+    let m1c = buf.tenant(&l.r.span::<f64>(l.m1, 3 * q * q));
+    let on0 = gpu.gpu() == GPU0;
+    let factors: [(Part<'_, f64>, Part<'_, f64>); 2] = std::array::from_fn(|s| {
+        if on0 {
+            (sides[s].1, sides[s].2)
+        } else {
+            (part(&lcs[s], 0, n * o), part(&rcs[s], 0, n * k))
+        }
+    });
+    let m1 = if on0 { m1 } else { part(&m1c, 0, 3 * q * q) };
+    let mut twos = buf.tenant(&l.r.span::<f64>(l.twos, n));
+    let mut cf = buf.tenant(&l.r.span::<f64>(l.cf, n_sides * q * o * columns));
     let mut x = buf.tenant(&l.r.span::<f64>(l.x, 3 * n2 * sizes.0));
     let mut w = buf.tenant(&l.r.span::<f64>(l.w, n * sizes.0 * columns));
     let mut v = buf.tenant(&l.r.span::<f64>(l.v, n * sizes.0 * columns));
     let mut cells_dev = buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
-    let mut r = buf.tenant(&l.r.span::<f64>(l.blocks, n3 * q * o * columns));
-    let mut t = buf.tenant(&l.r.span::<f64>(l.t, n3 * q));
+    let mut r = buf.tenant(&l.r.span::<f64>(l.blocks, n_sides * n3 * q * o * columns));
+    let mut t = buf.tenant(&l.r.span::<f64>(l.t, 2 * n3 * q));
     let mut gram = buf.tenant(&l.r.span::<f64>(l.gram, n3 * n3));
+    let mut dd = buf.tenant(&l.r.span::<f64>(l.dd, 2 * q));
     let (left, lower, non_unit) = (
         wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
         wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
@@ -873,7 +952,7 @@ fn cross_columns(
 
     // The twos up on the ring stream, behind the GPU's work so far.
     ring.fork_from(gpu.stream())?;
-    let mut h_twos = pinned.tenant(&l.p.span::<f64>(l.h_twos, o));
+    let mut h_twos = pinned.tenant(&l.p.span::<f64>(l.h_twos, n));
     h_twos.fill(2.0);
     drop(ring_wait!(ring.stream().upload(&mut twos, h_twos)?)?);
     ring.record_join()?;
@@ -881,29 +960,42 @@ fn cross_columns(
 
     let blocks = atom_blocks(aux);
     let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-    for js in mine {
+    for (at, js) in mine.iter().enumerate() {
+        // gpu0's first batch is the first of all: its walk builds t.
+        let coulomb = on0 && at == 0;
         let (j0, jb) = (js.start, js.len());
         let (jbi, qoj) = (jb as i32, q * o * jb);
-        // A coordinate's block: n_aux × n_occ jb, pair (i, j0 + jl) the
-        // column i + n_occ jl.
+        // A coordinate's block of a side: n_aux × n_occ jb, column (i, j0
+        // + jl) at i + n_occ jl.
         let (nbj, qo) = (|nb: usize| (nb * jb) as i64, (q * o) as i64);
-        let cj = part(&c, n * j0, n * (o - j0));
-        // The batch's pairs up, a column at a time, behind the GPU's work
-        // so far (the last batch's reads of them).
+        // Each side's columns up, a column at a time, behind the GPU's
+        // work so far (the last batch's reads of them), and on the first
+        // batch the pairs' fitted vectors.
         ring.fork_from(gpu.stream())?;
         let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_pairs, q * o));
-        for jl in 0..jb {
-            h_col.copy_from_slice(&pairs[q * o * (j0 + jl)..][..q * o]);
-            let col_up =
-                (ring.stream()).upload(&mut part_mut(&mut cf, q * o * jl, q * o), h_col)?;
-            h_col = ring_wait!(col_up)?;
+        for (s, side) in sides[..n_sides].iter().enumerate() {
+            for jl in 0..jb {
+                h_col.copy_from_slice(&side.0[q * o * (j0 + jl)..][..q * o]);
+                let col_up = (ring.stream())
+                    .upload(&mut part_mut(&mut cf, s * qoj + q * o * jl, q * o), h_col)?;
+                h_col = ring_wait!(col_up)?;
+            }
         }
         drop(h_col);
+        if coulomb {
+            let mut h_d = pinned.tenant(&l.p.span::<f64>(l.h_dd, q));
+            for (s, side) in sides.iter().enumerate() {
+                h_d.copy_from_slice(side.3.0);
+                let d_up = (ring.stream()).upload(&mut part_mut(&mut dd, s * q, q), h_d)?;
+                h_d = ring_wait!(d_up)?;
+            }
+        }
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
-        gpu.stream().zero(&mut part_mut(&mut r, 0, n3 * qoj))?;
+        gpu.stream()
+            .zero(&mut part_mut(&mut r, 0, n_sides * n3 * qoj))?;
 
-        // T^x over the walk.
+        // T^x over the walk, and on the first batch g^x.
         for (block_atom, (shells, funcs)) in blocks.iter().enumerate() {
             let nb = funcs.len();
             if nb == 0 {
@@ -920,185 +1012,279 @@ fn cross_columns(
                 &mut cells_dev,
                 &mut x,
             )?;
-            for k in 0..3 {
-                let xk = part(&x, k * n2 * nb, n2 * nb);
-                // W[m](P, jl) = Σ_n X[m][n][P] C_n,j0+jl, at P + nb (jl + jb m).
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    nbi,
-                    jbi,
-                    ni,
-                    1.0,
-                    &xk,
-                    nbi,
-                    (nb * n) as i64,
-                    &cj,
-                    ni,
-                    0,
-                    0.0,
-                    &mut w,
-                    nbi,
-                    nbj(nb),
-                    ni,
-                )?;
-                for (a, ma) in orbital.iter().enumerate() {
-                    let own = a == block_atom;
-                    if ma.is_empty() && !own {
-                        continue;
-                    }
-                    let slab = (3 * a + k) * qoj + p0;
-                    let mut out = part_mut(&mut r, slab, qoj - p0);
-                    let (m0, wa) = (ma.start, ma.len() as i32);
-                    let ca = part(&c, m0, n * o - m0);
-                    if wa > 0 {
-                        // −Y_ij at pair (i, j): Σ_{m on A} C_mi W[m](P, j).
+            for kx in 0..3 {
+                let xk = part(&x, kx * n2 * nb, n2 * nb);
+                if coulomb {
+                    for (s, side) in sides.iter().enumerate() {
+                        // E(P, m) = Σ_n X[m][n][P] D_nm into W, at P + nb m.
                         gpu.gemm_strided_batched(
                             OP_N,
                             OP_N,
                             nbi,
-                            oi,
-                            wa,
-                            -1.0,
-                            &part(&w, nb * jb * m0, nb * jb * (n - m0)),
-                            nbi * jbi,
-                            nb as i64,
-                            &ca,
-                            ni,
-                            0,
-                            1.0,
-                            &mut out,
-                            qi,
-                            qo,
-                            jbi,
-                        )?;
-                        // V[n](P, jl) = −Σ_{m on A} X[m][n][P] C_m,j0+jl.
-                        gpu.gemm_strided_batched(
-                            OP_N,
-                            OP_N,
-                            nbi,
-                            jbi,
-                            wa,
-                            -1.0,
-                            &part(&xk, nb * n * m0, nb * n * (n - m0)),
-                            nbi * ni,
-                            nb as i64,
-                            &part(&cj, m0, n * jb - m0),
-                            ni,
-                            0,
-                            0.0,
-                            &mut v,
-                            nbi,
-                            nbj(nb),
-                            ni,
-                        )?;
-                    }
-                    if own {
-                        // [P on A]: +Z_ij, and V += Σ_m X[m][n][P] C_mj.
-                        gpu.gemm_strided_batched(
-                            OP_N,
-                            OP_N,
-                            nbi,
-                            oi,
-                            ni,
-                            1.0,
-                            &w,
-                            nbi * jbi,
-                            nb as i64,
-                            &c,
-                            ni,
-                            0,
-                            1.0,
-                            &mut out,
-                            qi,
-                            qo,
-                            jbi,
-                        )?;
-                        gpu.gemm_strided_batched(
-                            OP_N,
-                            OP_N,
-                            nbi,
-                            jbi,
+                            1,
                             ni,
                             1.0,
                             &xk,
-                            nbi * ni,
-                            nb as i64,
-                            &cj,
-                            ni,
-                            0,
-                            if wa > 0 { 1.0 } else { 0.0 },
-                            &mut v,
                             nbi,
-                            nbj(nb),
+                            (nb * n) as i64,
+                            &side.3.1,
+                            ni,
+                            n as i64,
+                            0.0,
+                            &mut w,
+                            nbi,
+                            nb as i64,
                             ni,
                         )?;
+                        for (a, ma) in orbital.iter().enumerate() {
+                            let at = s * n3 * q + (3 * a + kx) * q + p0;
+                            let mut out = part_mut(&mut t, at, nb);
+                            // g^x = −2 Σ_{m on A} E(P, m) + [P on A] 2 Σ_m E(P, m).
+                            if !ma.is_empty() {
+                                gpu.gemv(
+                                    OP_N,
+                                    nbi,
+                                    ma.len() as i32,
+                                    -1.0,
+                                    &part(&w, nb * ma.start, nb * ma.len()),
+                                    nbi,
+                                    &part(&twos, 0, ma.len()),
+                                    1.0,
+                                    &mut out,
+                                )?;
+                            }
+                            if a == block_atom {
+                                gpu.gemv(
+                                    OP_N,
+                                    nbi,
+                                    ni,
+                                    1.0,
+                                    &part(&w, 0, nb * n),
+                                    nbi,
+                                    &part(&twos, 0, n),
+                                    1.0,
+                                    &mut out,
+                                )?;
+                            }
+                        }
                     }
-                    // The (j, i) half at pair (i, j): Σ_n V[n](P, j) C_ni.
+                }
+                for (s, &(lf, rf)) in factors[..n_sides].iter().enumerate() {
+                    let cj = part(&rf, n * j0, n * (k - j0));
+                    // W[m](P, jl) = Σ_n X[m][n][P] R_n,j0+jl, at P + nb (jl + jb m).
                     gpu.gemm_strided_batched(
                         OP_N,
                         OP_N,
                         nbi,
-                        oi,
+                        jbi,
                         ni,
                         1.0,
-                        &v,
-                        nbi * jbi,
-                        nb as i64,
-                        &c,
+                        &xk,
+                        nbi,
+                        (nb * n) as i64,
+                        &cj,
                         ni,
                         0,
-                        1.0,
-                        &mut out,
-                        qi,
-                        qo,
-                        jbi,
+                        0.0,
+                        &mut w,
+                        nbi,
+                        nbj(nb),
+                        ni,
                     )?;
+                    for (a, ma) in orbital.iter().enumerate() {
+                        let own = a == block_atom;
+                        if ma.is_empty() && !own {
+                            continue;
+                        }
+                        let slab = s * n3 * qoj + (3 * a + kx) * qoj + p0;
+                        let mut out = part_mut(&mut r, slab, qoj - p0);
+                        let (m0, wa) = (ma.start, ma.len() as i32);
+                        let la = part(&lf, m0, n * o - m0);
+                        if wa > 0 {
+                            // −Y_ip at column (i, p): Σ_{m on A} L_mi W[m](P, p).
+                            gpu.gemm_strided_batched(
+                                OP_N,
+                                OP_N,
+                                nbi,
+                                oi,
+                                wa,
+                                -1.0,
+                                &part(&w, nb * jb * m0, nb * jb * (n - m0)),
+                                nbi * jbi,
+                                nb as i64,
+                                &la,
+                                ni,
+                                0,
+                                1.0,
+                                &mut out,
+                                qi,
+                                qo,
+                                jbi,
+                            )?;
+                            // V[n](P, jl) = −Σ_{m on A} X[m][n][P] R_m,j0+jl.
+                            gpu.gemm_strided_batched(
+                                OP_N,
+                                OP_N,
+                                nbi,
+                                jbi,
+                                wa,
+                                -1.0,
+                                &part(&xk, nb * n * m0, nb * n * (n - m0)),
+                                nbi * ni,
+                                nb as i64,
+                                &part(&cj, m0, n * jb - m0),
+                                ni,
+                                0,
+                                0.0,
+                                &mut v,
+                                nbi,
+                                nbj(nb),
+                                ni,
+                            )?;
+                        }
+                        if own {
+                            // [P on A]: +Z_ip, and V += Σ_m X[m][n][P] R_mp.
+                            gpu.gemm_strided_batched(
+                                OP_N,
+                                OP_N,
+                                nbi,
+                                oi,
+                                ni,
+                                1.0,
+                                &w,
+                                nbi * jbi,
+                                nb as i64,
+                                &lf,
+                                ni,
+                                0,
+                                1.0,
+                                &mut out,
+                                qi,
+                                qo,
+                                jbi,
+                            )?;
+                            gpu.gemm_strided_batched(
+                                OP_N,
+                                OP_N,
+                                nbi,
+                                jbi,
+                                ni,
+                                1.0,
+                                &xk,
+                                nbi * ni,
+                                nb as i64,
+                                &cj,
+                                ni,
+                                0,
+                                if wa > 0 { 1.0 } else { 0.0 },
+                                &mut v,
+                                nbi,
+                                nbj(nb),
+                                ni,
+                            )?;
+                        }
+                        // The swapped half at column (i, p): Σ_n V[n](P, p) L_ni.
+                        gpu.gemm_strided_batched(
+                            OP_N,
+                            OP_N,
+                            nbi,
+                            oi,
+                            ni,
+                            1.0,
+                            &v,
+                            nbi * jbi,
+                            nb as i64,
+                            &lf,
+                            ni,
+                            0,
+                            1.0,
+                            &mut out,
+                            qi,
+                            qo,
+                            jbi,
+                        )?;
+                    }
                 }
             }
         }
-        // − M^x c: M¹[k]'s rows on A against c, and their transpose
-        // against c's rows on A.
-        let qoji = qoj as i32;
+        // − M^x S and on the first batch − M^x d: M¹[k]'s rows on A against
+        // the columns, and their transpose against the columns' rows on A.
+        let (qoji, owide) = (qoj as i32, oi * jbi);
         for (a, (_, pa)) in blocks.iter().enumerate() {
             if pa.is_empty() {
                 continue;
             }
             let qai = pa.len() as i32;
-            let cs = part(&cf, pa.start, qoj - pa.start);
-            for k in 0..3 {
-                let slab = (3 * a + k) * qoj;
-                let m1k = part(&m1, k * q * q + pa.start, q * q - pa.start);
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    qai,
-                    oi * jbi,
-                    qi,
-                    -1.0,
-                    &m1k,
-                    qi,
-                    &cf,
-                    qi,
-                    1.0,
-                    &mut part_mut(&mut r, slab + pa.start, qoj - pa.start),
-                    qi,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    qi,
-                    oi * jbi,
-                    qai,
-                    -1.0,
-                    &m1k,
-                    qi,
-                    &cs,
-                    qi,
-                    1.0,
-                    &mut part_mut(&mut r, slab, qoj),
-                    qi,
-                )?;
+            for kx in 0..3 {
+                let m1k = part(&m1, kx * q * q + pa.start, q * q - pa.start);
+                for s in 0..n_sides {
+                    let (cs, slab) = (part(&cf, s * qoj, qoj), s * n3 * qoj + (3 * a + kx) * qoj);
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        qai,
+                        owide,
+                        qi,
+                        -1.0,
+                        &m1k,
+                        qi,
+                        &cs,
+                        qi,
+                        1.0,
+                        &mut part_mut(&mut r, slab + pa.start, qoj - pa.start),
+                        qi,
+                    )?;
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        qi,
+                        owide,
+                        qai,
+                        -1.0,
+                        &m1k,
+                        qi,
+                        &part(&cs, pa.start, qoj - pa.start),
+                        qi,
+                        1.0,
+                        &mut part_mut(&mut r, slab, qoj),
+                        qi,
+                    )?;
+                }
+                if coulomb {
+                    for s in 0..2 {
+                        let (ds, slab) = (part(&dd, s * q, q), s * n3 * q + (3 * a + kx) * q);
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            qai,
+                            1,
+                            qi,
+                            -1.0,
+                            &m1k,
+                            qi,
+                            &ds,
+                            qi,
+                            1.0,
+                            &mut part_mut(&mut t, slab + pa.start, q - pa.start),
+                            qi,
+                        )?;
+                        gpu.gemm(
+                            OP_T,
+                            OP_N,
+                            qi,
+                            1,
+                            qai,
+                            -1.0,
+                            &m1k,
+                            qi,
+                            &part(&ds, pa.start, q - pa.start),
+                            qi,
+                            1.0,
+                            &mut part_mut(&mut t, slab, q),
+                            qi,
+                        )?;
+                    }
+                }
             }
         }
         fb_recipes::trsm(
@@ -1108,43 +1294,53 @@ fn cross_columns(
             OP_N,
             non_unit,
             qi,
-            n3i * oi * jbi,
+            n_sides as i32 * n3i * owide,
             1.0,
             l_fac,
             qi,
-            &mut part_mut(&mut r, 0, n3 * qoj),
+            &mut part_mut(&mut r, 0, n_sides * n3 * qoj),
             qi,
         )?;
-        // t^x += 2 Σ_j r^x_jj, pair (j, j) at column j0 + jl (n_occ + 1).
-        for xl in 0..n3 {
-            gpu.gemv(
+        if coulomb {
+            fb_recipes::trsm(
+                gpu,
+                left,
+                lower,
                 OP_N,
+                non_unit,
                 qi,
-                jbi,
+                2 * n3i,
                 1.0,
-                &part(&r, xl * qoj + q * j0, qoj - q * j0),
-                qi * (oi + 1),
-                &part(&twos, 0, jb),
-                1.0,
-                &mut part_mut(&mut t, xl * q, q),
+                l_fac,
+                qi,
+                &mut t,
+                qi,
             )?;
         }
-        // Exchange's Gram matrix += −2 rᵀ r.
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            n3i,
-            n3i,
-            qoji,
-            -2.0,
-            &part(&r, 0, n3 * qoj),
-            qoji,
-            &part(&r, 0, n3 * qoj),
-            qoji,
-            1.0,
-            &mut gram,
-            n3i,
-        )?;
+        // Exchange's Gram matrix += −(r_Sᵀ r_T + r_Tᵀ r_S), −2 r_Sᵀ r_S on
+        // one side.
+        let pairs: &[(usize, usize, f64)] = if n_sides == 1 {
+            &[(0, 0, -2.0)]
+        } else {
+            &[(0, 1, -1.0), (1, 0, -1.0)]
+        };
+        for &(first, second, alpha) in pairs {
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                n3i,
+                n3i,
+                qoji,
+                alpha,
+                &part(&r, first * n3 * qoj, n3 * qoj),
+                qoji,
+                &part(&r, second * n3 * qoj, n3 * qoj),
+                qoji,
+                1.0,
+                &mut gram,
+                n3i,
+            )?;
+        }
     }
     Ok(())
 }
@@ -1177,14 +1373,16 @@ mod tests {
     /// column, at every column one walk, evened over the walks between
     /// (three columns of five fit: two walks, three columns a batch), at
     /// least one walk a GPU, and a byte less than one column, of either
-    /// kind, is refused (the call's `Unsupported`).
+    /// kind, is refused (the call's `Unsupported`). A store with a partner
+    /// of its own at `k = n_mo` columns takes one column a batch at the
+    /// least of two, and none at the least of one.
     #[test]
     fn the_least_holds_one_column_and_a_byte_less_is_refused() {
         let (d, aux) = &water();
         let (o, n_atom) = (5, 3);
         let sizes = block_sizes(aux, &Sizing::Plan(d));
         let least = |columns| EriManager::hessian_least(d, aux, o, columns);
-        let batches = |room, n_gpus| cross_batches(d, (o, n_atom, sizes), room, n_gpus);
+        let batches = |room, n_gpus| cross_batches(d, (o, o, n_atom, sizes), room, (1, n_gpus));
         let one = least(1);
         assert_eq!(batches(one, 1), Some(1));
         assert_eq!(batches(least(3), 1), Some(3));
@@ -1193,5 +1391,8 @@ mod tests {
         assert_eq!(batches(least(o), 9), Some(1));
         assert_eq!(batches((one.0 - 1, one.1), 1), None);
         assert_eq!(batches((one.0, one.1 - 1), 1), None);
+        let partnered = |room| cross_batches(d, (o, d.n_ao, n_atom, sizes), room, (2, 1));
+        assert_eq!(partnered(least(2)), Some(1));
+        assert_eq!(partnered(one), None);
     }
 }

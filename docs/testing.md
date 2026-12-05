@@ -1198,6 +1198,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   occupied column against one walk;
   `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
   family's representative.
+- `fb-steps`'
+  `a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run`
+  (`tests/df_hessian_device.rs`), the cross terms over a store and its
+  partner a batch for each of the water's orbitals, and on two logical
+  GPUs of one card, against one walk on one;
+  `a_store_and_its_partner_of_every_orbital_match_pyscf` is its family's
+  representative.
 - `fb-steps`' `gpus_of_one_card_give_one_gpus_explicit_and_cross_terms`
   (`tests/df_hessian_device.rs`), the explicit pass and the cross terms
   on two and three logical GPUs of one card against one;
