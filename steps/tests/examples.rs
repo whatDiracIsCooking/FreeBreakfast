@@ -1072,15 +1072,19 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// instead: `input` names a previous run's directory, which must exist.
 const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 
-/// The keys of the DF-MP2 gradient's step tables, whose steps no
+/// The keys of the DF-MP2 gradient's step tables and the Z-vector's
+/// `[mp2] response_tolerance`, whose steps no
 /// `calculation` plans until `examples/mp2_gradient.toml` runs the chain
 /// (`docs/mp2_gradient.md`, "Where the code goes", #2599): no example can
 /// set them yet, and the one that does drops them from this list.
-const AWAITING_THEIR_CALCULATION: [&str; 4] = [
+const AWAITING_THEIR_CALCULATION: [&str; 7] = [
+    "mp2.response_tolerance",
     "mp2_density.load",
     "mp2_density.write",
     "mp2_lagrangian.load",
     "mp2_lagrangian.write",
+    "mp2_response.load",
+    "mp2_response.write",
 ];
 
 /// Every key the config accepts is set by an example
