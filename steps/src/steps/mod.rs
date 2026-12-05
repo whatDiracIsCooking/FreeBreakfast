@@ -138,7 +138,7 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> 
 /// The steps that say something: a step's row here is all
 /// [`Run::report`](crate::Run::report) and `timing.json`
 /// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 19] = [
+static REPORTS: [Reporter; 20] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
@@ -158,6 +158,7 @@ static REPORTS: [Reporter; 19] = [
     Reporter::of::<multipoles::MultipolesStep>(),
     Reporter::of::<mp2_df_hessian::Mp2DfHessianStep>(),
     Reporter::of::<mp2_hessian_response::Mp2HessianAmplitudesStep>(),
+    Reporter::of::<mp2_hessian_response::Mp2HessianResponseStep>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
@@ -577,7 +578,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 29, "the steps");
+        assert_eq!(steps, 30, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

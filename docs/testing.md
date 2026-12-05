@@ -1275,6 +1275,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   card against the plain run;
   `waters_first_order_density_and_amplitudes_part_match_the_references` is
   its family's representative.
+- `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_response_part`
+  (`tests/mp2_hessian_response_device.rs`), the chain to the DF-MP2
+  Hessian's response part three times, at the least `[eri] mem_per_gpu`
+  and on two logical GPUs of one card against the plain run;
+  `waters_response_part_matches_the_dense_script_and_sums_symmetric` is its
+  family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

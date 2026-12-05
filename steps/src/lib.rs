@@ -58,6 +58,12 @@
 //! plans it yet: `[mp2_hessian_amplitudes]` beside `"mp2_gradient"`, with
 //! `[hessian]` beside `[mp2]`, sizes the ERI buffer for it, for a caller's
 //! own `Dag`;
+//! `mp2_hessian_response` reads `eri`, `scf`, `overlap`, `hessian_shell`,
+//! `hessian_response`, `mp2_density`, `mp2_response` and
+//! `mp2_hessian_amplitudes`, and no calculation plans it yet:
+//! `[mp2_hessian_response]` beside `[mp2_hessian_amplitudes]` sizes the ERI
+//! buffer for it and keeps `mp2_response`'s `G(P_AO)`, for a caller's own
+//! `Dag`;
 //! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
 //! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
 //! "Steps").
@@ -91,6 +97,7 @@
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | the fit's and pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x` and a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, and pinned their host ends |
+//! | [`Mp2HessianResponseStep`] | every GPU, over the [`EriManager`], the products on gpu0 and the host | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's response part and its eight terms, `3 n_atom × 3 n_atom` each, and seven `n_mo² × 3 n_atom` stacks, on the host | the derivative calls' records and the fit's; on gpu0 M¹, `½ C P`, `S C`, the MO-basis D̄, W, P and `G(P)`, U^x and its four products, and a run's `3 s` slabs and their MO images, and pinned their host ends; the fit's on every other GPU |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -168,7 +175,10 @@ pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
     Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
-pub use steps::mp2_hessian_response::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
+pub use steps::mp2_hessian_response::{
+    Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep, Mp2HessianResponseOutput,
+    Mp2HessianResponseStep,
+};
 pub use steps::multipoles::{Moments, Mp2MultipolesStep, MultipolesOutput, MultipolesStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
