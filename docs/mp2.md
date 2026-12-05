@@ -401,10 +401,9 @@ What follows from it:
   resident rows from the SCF. A grant past `B_ia` and the bound's V is
   no longer taken. No width under the bound is preferred: 19 is gly10's
   fastest, but it rides the odd and even effect above, which is
-  unexplained, and it divides gly10's 114 orbitals exactly. The value
-  is one card's over two molecules, to be revisited across cards and
-  molecules (a follow-up issue). A streamed block is not capped: a
-  narrower one uploads more of `B_ia`, and none was timed.
+  unexplained, and it divides gly10's 114 orbitals exactly. "Across
+  cards and molecules" below holds it to two more cards and a third
+  molecule, and says why a streamed block is not capped.
 - **The bound is not faster at every grant.** Neither molecule was
   timed at 32 in the harness. Through the binary, below, gly10 at 8 GiB
   now cuts 32 where it cut 49, and takes 1.48 s against 1.44 s, just
@@ -439,6 +438,94 @@ gly10's "before" at 30 GiB is the table above's. At 8 GiB and at
 and at 30 GiB all 3606 rows of B stay resident, where 1692 left the
 card. E_corr is unchanged to 3e-12 Eh at every row (gly5
 -3.238269484278 Eh, gly10 -6.272225924354 to -6.272225924356 Eh).
+
+**Across cards and molecules** (#2618). The phase at four widths on
+three molecules' dimensions: gly5 and gly10 in cc-pVDZ as above, and
+gly5 in cc-pVTZ over cc-pVTZ-JKFIT (2169 aux functions, 59 occupied,
+788 virtual), 13 virtuals an occupied orbital against 5. The
+harness is `PairPhase::run` to the read-back of its pair energies over
+a seeded resident `B_ia`, after an untimed warm-up phase, on an RTX
+3080 (CUDA, 10 GB) and a gfx1200 (HIP, 16 GB), each held to itself,
+release builds, one run each, a process a molecule. The cap cannot be
+timed past: a resident grant past it cuts 32.
+
+| Card | Molecule | 8 | 16 | 24 | 32 | Best | 32 against the best |
+|---|---|---|---|---|---|---|---|
+| RTX 3080 | gly5 cc-pVDZ | 1.503 s | 1.458 s | 1.489 s | 1.500 s | 16 | +2.9% |
+| RTX 3080 | gly10 cc-pVDZ | 37.64 s | 37.33 s | 37.29 s | 37.32 s | 24 | +0.1% |
+| RTX 3080 | gly5 cc-pVTZ | 11.18 s | 11.22 s | 11.28 s | does not fit | 8 | not reached |
+| gfx1200 | gly5 cc-pVDZ | 1.668 s | 1.570 s | 1.547 s | 1.538 s | 32 | 0 |
+| gfx1200 | gly10 cc-pVDZ | 37.74 s | 38.24 s | 38.27 s | 38.42 s | 8 | +1.8% |
+| gfx1200 | gly5 cc-pVTZ | 11.67 s | 12.08 s | 12.19 s | 12.34 s | 8 | +5.7% |
+
+On the gfx1200 the 32 of gly10 and of gly5 in cc-pVTZ were each a
+process of their own, the other widths' process having stopped at a
+harness fault before them. On the 3080, gly5 in cc-pVTZ at 32 takes
+5.9 GB of scratch, past what the card's budget grants beside its
+device margin, so no grant on that card reaches the cap there. E_corr
+of the seeded `B_ia` is the same to 12 digits at every width of a
+molecule.
+
+- **On these two cards the width hardly matters.** Neither has a full
+  fp64 rate, and the phase is its gemm: gly10's gemm alone runs at 0.41
+  to 0.44 TFLOP/s on both, and the whole walk, 1.6e13 flops, takes
+  within 4% of what they cost at that rate. The launches and uploads
+  that set the A100's optimum hide behind it. Across the six rows a
+  width moves the phase by at most 6%, and the
+  best width differs by card and molecule (8, 16, 24 and 32 each win a
+  row). That gly5 in cc-pVTZ is 5.7% slower at 32 than at 8 on the
+  gfx1200 and flat on the 3080 is not explained: the diagonal blocks'
+  gemms, one an orbital with `n_vir` columns, hold about half its tiles
+  at 32 against a seventh at 8, but they were not timed apart.
+- **The odd and even effect does not reproduce on either card.** gly10
+  at every width from 16 to 22, one process a card, and its
+  off-diagonal gemm alone at the same sides (the width times 579 square,
+  3606 deep), one gemm a width:
+
+  | Width | 16 | 17 | 18 | 19 | 20 | 21 | 22 |
+  |---|---|---|---|---|---|---|---|
+  | RTX 3080, walk | 37.06 s | 36.95 s | 36.97 s | 36.93 s | 36.96 s | 36.96 s | 37.27 s |
+  | RTX 3080, gemm | 0.435 | 0.439 | 0.439 | 0.440 | 0.440 | 0.441 | 0.436 |
+  | gfx1200, walk | 38.36 s | 38.21 s | 38.20 s | 38.18 s | 38.19 s | 38.12 s | 38.33 s |
+  | gfx1200, gemm | 0.407 | 0.414 | 0.420 | 0.426 | 0.427 | 0.428 | 0.426 |
+
+  The gemm rows are TFLOP/s. Both walks are flat to 1%, and neither
+  gemm's rate turns with the side's parity: the 3080's is flat, the
+  gfx1200's rises with the side. Nor does the ragged last block cost
+  anything: on the gfx1200, the walk over the most orbitals a whole
+  number of blocks holds (112 at 16, 102 at 17, … 110 at 22) takes the
+  same seconds a tile `i ≥ j` as the walk over 114, within 0.5% at
+  every width. The A100's table rules out the block pair count on its
+  own terms (20 and 21 walk the same 21 block pairs, 20 slow and 21 fast)
+  and the ragged block (17 and 21 are ragged and fast). What is left is
+  the A100's fp64 tensor-core gemm at sides whose parity is the
+  width's, 579 being odd; that was not timed, there being no A100 on
+  the box these rows were made on, and the effect stays **unexplained**.
+- **The cap stays 32.** It loses at most 5.7% to a row's best on these
+  two cards (2.9% and under but for one row), and nothing narrower is
+  no slower on every row: 24 and 16 each lose to 32 on the gfx1200's
+  gly5 in cc-pVDZ. No rule from `n_vir` or the card's launch capacity
+  holds: a gemm-bound card prefers no width, and the one card where
+  the width matters, the A100, has the unexplained effect across the
+  very widths a rule would pick between. What 32 bounds is still what
+  the A100's tables show, very wide blocks losing and a large grant
+  taking B's rows from the SCF.
+- **A streamed block stays uncapped.** The regime bounds its own width:
+  streamed means `B_ia` does not fit beside one orbital's V, and two
+  blocks beside their V must, so `(width n_vir)²` is under
+  `n_aux n_occ n_vir`, a width under `√(n_aux n_occ / n_vir)`: 19.2
+  for gly5, 26.6 for gly10, 12.7 for gly5 in cc-pVTZ and 32.4 for
+  gly15 in cc-pVDZ (5351, 169, 859). Under the cap, then, but for
+  molecules past gly15's size, where a cap would buy narrower blocks
+  at the price of more uploads of `B_ia`, block J's once a block pair. gly5 in blocks
+  of 8, streamed, took 1.574 s on the 3080 and 1.600 s on the gfx1200,
+  within 5% of the resident rows; gly10 streamed on the gfx1200 took
+  39.85 s in blocks of 8 and 39.36 s in blocks of 16, 5.6% and 2.9%
+  over the resident rows at those widths, the narrower block paying
+  more uploads. A streamed phase past 32 was not timed.
+
+The harness, a cargo example of `fb-mp2`, is quoted in the PR that
+closes #2618 and not kept in the tree.
 
 What the prototype left undone, and this page's steps with it: open
 shells (UMP2, RMP2), and an MP2 fitting set other than the SCF's, not

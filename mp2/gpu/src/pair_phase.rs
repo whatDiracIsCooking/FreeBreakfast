@@ -101,11 +101,13 @@ pub(crate) enum Staging<'s, H, const UPLOAD: bool = true> {
 impl PairPhase {
     /// The widest block of a resident phase, in occupied orbitals: a
     /// bound, not an optimum. Very wide resident blocks were slower on
-    /// both molecules timed, and the grant they take is the SCF's
-    /// resident rows of B (`docs/mp2.md`, "The block's width"); no width
-    /// under the bound is preferred, and the value is to be revisited
-    /// across cards and molecules. A streamed phase is not held to it: a
-    /// narrower streamed block uploads more of `B_ia`, and none was timed.
+    /// the A100, and the grant they take is the SCF's resident rows of B;
+    /// on cards without a full fp64 rate the width moves the phase by a
+    /// few percent and no width wins everywhere, so no width under the
+    /// bound is preferred (`docs/mp2.md`, "The block's width"). A
+    /// streamed phase is not held to it: its regime keeps the width under
+    /// `√(n_aux n_occ / n_vir)`, and a narrower streamed block uploads
+    /// more of `B_ia`.
     pub const RESIDENT_WIDTH: usize = 32;
 
     /// The fewest device bytes the phase runs at, [`PairPhase::new`]'s
