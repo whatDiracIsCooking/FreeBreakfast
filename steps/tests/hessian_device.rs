@@ -312,7 +312,7 @@ fn hessian_on(
         higher: [2, 3].map(|order| out.moment_derivative(order).to_vec()),
         intensities: out.intensities().to_vec(),
         polarizability: response.polarizability().to_vec(),
-        dipole_residual: max_abs(response.dipole_residuals()),
+        dipole_residual: max_abs(response.moment_residuals(1)),
         de,
     };
     (found, atoms)
@@ -941,37 +941,40 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
 }
 
 /// What a Hessian run left for the CPHF's default against a tight solve:
-/// the response part H_resp and the dipole derivative, the largest coordinate and dipole
-/// residuals, the most sweeps a batch took, and the singlet orbital
-/// Hessian's lowest eigenvalue less its Davidson residual, when the run
-/// checked its stability; at `[hessian] tolerance`. And what the bar's
-/// rounding reads: `√(n_aux n_ao²)`, the length of the J/K pass's sums
-/// behind each element of `M U`; `n_vir n_occ`, a column's; the largest
-/// `‖U^x‖`; the largest `ε_a − ε_i`, M's diagonal, which estimates `‖M‖`;
-/// and the largest `‖μ_c,vo‖`.
+/// the response part H_resp and the moments' derivatives through
+/// `[hessian] moment_derivatives`, the largest coordinate residual and
+/// each order's moments' largest, the most sweeps a batch took, and the
+/// singlet orbital Hessian's lowest eigenvalue less its Davidson
+/// residual, when the run checked its stability; at `[hessian]
+/// tolerance`. And what the bar's rounding reads: `√(n_aux n_ao²)`, the
+/// length of the J/K pass's sums behind each element of `M U`; `n_vir
+/// n_occ`, a column's; the largest `‖U^x‖`; the largest `ε_a − ε_i`, M's
+/// diagonal, which estimates `‖M‖`; and each order's largest `‖M_e,vo‖`.
 struct Solved {
     tolerance: f64,
     response: Vec<f64>,
-    dipole_derivative: Vec<f64>,
+    derivatives: Vec<Vec<f64>>,
     residual: f64,
-    dipole_residual: f64,
+    moment_residuals: Vec<f64>,
     sweeps: usize,
     floor: Option<f64>,
     sums: f64,
     vo: f64,
     u: f64,
     lambda_max: f64,
-    mu: f64,
+    norms: Vec<f64>,
 }
 
 /// The skew water's Hessian at `[hessian] tolerance` `tolerance`, or at
-/// its default for `None`, its SCF loaded, with the stability check when
-/// `stability`.
-fn solved_at(tolerance: Option<f64>, stability: bool) -> Solved {
+/// its default for `None`, and `[hessian] moment_derivatives` `highest`,
+/// its SCF loaded, with the stability check when `stability`.
+fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved {
     let case = case("h2o");
     let mut config = common::loaded(fixture(&case), Calculation::Hessian);
     let tolerance = tolerance.unwrap_or(HessianTable::default().tolerance);
-    config.hessian.as_mut().unwrap().tolerance = tolerance;
+    let table = config.hessian.as_mut().unwrap();
+    table.tolerance = tolerance;
+    table.moment_derivatives = highest;
     if stability {
         config.stability = Some(fb_steps::StabilityTable::default());
     }
@@ -989,26 +992,31 @@ fn solved_at(tolerance: Option<f64>, stability: bool) -> Solved {
         .chunks(vo)
         .map(|x| x.iter().map(|v| v * v).sum::<f64>().sqrt())
         .fold(0.0, f64::max);
-    // ‖μ_c,vo‖ = ‖C_vᵀ μ_c C_o‖_F, μ about the xyz frame's origin as the
-    // step takes it.
-    let mut mu = vec![0.0; 3 * n * n];
-    fb_integrals_host::r_moment::moment_into(&shared.basis, [0.0; 3], 1, &mut mu);
-    let mu = (0..3)
-        .map(|k| {
-            let m = &mu[k * n * n..(k + 1) * n * n];
-            let mut sum = 0.0;
-            for i in 0..o {
-                let t: Vec<f64> = (0..n)
-                    .map(|p| (0..n).map(|q| m[p + n * q] * c[q + n * i]).sum())
-                    .collect();
-                for a in o..n {
-                    let v: f64 = (0..n).map(|p| c[p + n * a] * t[p]).sum();
-                    sum += v * v;
-                }
-            }
-            sum.sqrt()
+    // ‖M_e,vo‖ = ‖C_vᵀ M_e C_o‖_F, M_e about the xyz frame's origin as
+    // the step takes it, each order's largest.
+    let norms = (1..=highest)
+        .map(|order| {
+            let nc = (order + 1) * (order + 2) / 2;
+            let mut moments = vec![0.0; nc * n * n];
+            fb_integrals_host::r_moment::moment_into(&shared.basis, [0.0; 3], order, &mut moments);
+            moments
+                .chunks_exact(n * n)
+                .map(|m| {
+                    let mut sum = 0.0;
+                    for i in 0..o {
+                        let t: Vec<f64> = (0..n)
+                            .map(|p| (0..n).map(|q| m[p + n * q] * c[q + n * i]).sum())
+                            .collect();
+                        for a in o..n {
+                            let v: f64 = (0..n).map(|p| c[p + n * a] * t[p]).sum();
+                            sum += v * v;
+                        }
+                    }
+                    sum.sqrt()
+                })
+                .fold(0.0, f64::max)
         })
-        .fold(0.0, f64::max);
+        .collect();
     let floor = stability.then(|| {
         let check = run.plan.output(fb_steps::StabilityStep);
         let singlet = check.singlet().expect("the singlet check ran");
@@ -1017,16 +1025,20 @@ fn solved_at(tolerance: Option<f64>, stability: bool) -> Solved {
     Solved {
         tolerance,
         response: response.response().to_vec(),
-        dipole_derivative: out.dipole_derivative().to_vec(),
+        derivatives: (1..=highest)
+            .map(|order| out.moment_derivative(order).to_vec())
+            .collect(),
         residual: max_abs(response.residuals()),
-        dipole_residual: max_abs(response.dipole_residuals()),
+        moment_residuals: (1..=highest)
+            .map(|order| max_abs(response.moment_residuals(order)))
+            .collect(),
         sweeps: response.sweeps(),
         floor,
         sums: ((dims.eri.n_aux * n * n) as f64).sqrt(),
         vo: vo as f64,
         u,
         lambda_max: eps[n - 1] - eps[0],
-        mu,
+        norms,
     }
 }
 
@@ -1064,22 +1076,27 @@ fn solved_at(tolerance: Option<f64>, stability: bool) -> Solved {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative() {
-    let loose = solved_at(None, true);
-    let tight = solved_at(Some(common::TIGHT_CPHF), false);
+    let loose = solved_at(None, 1, true);
+    let tight = solved_at(Some(common::TIGHT_CPHF), 1, false);
     let lambda = loose.floor.unwrap();
     assert!(lambda > 0.0, "M is positive definite: floor {lambda:e}");
     let eps = f64::EPSILON;
-    let (sums, vo, u, lambda_max, mu) = (tight.sums, tight.vo, tight.u, tight.lambda_max, tight.mu);
+    let (sums, vo, u, lambda_max, mu) = (
+        tight.sums,
+        tight.vo,
+        tight.u,
+        tight.lambda_max,
+        tight.norms[0],
+    );
+    let (loose_dipole, tight_dipole) = (loose.moment_residuals[0], tight.moment_residuals[0]);
     let solves_h = 4.0 * (loose.residual.powi(2) + tight.residual.powi(2)) / lambda;
     let rounding_h = 2.0 * 4.0 * eps * lambda_max * u * u * (2.0 * sums + vo.sqrt());
     let h_bar = solves_h + rounding_h;
-    let solves_d = 4.0
-        * (loose.dipole_residual * loose.residual + tight.dipole_residual * tight.residual)
-        / lambda;
+    let solves_d = 4.0 * (loose_dipole * loose.residual + tight_dipole * tight.residual) / lambda;
     let rounding_d = 2.0 * 4.0 * eps * mu * u * (2.0 * sums * lambda_max / lambda + vo.sqrt());
     let d_bar = solves_d + rounding_d;
     let h_off = max_abs_difference(&loose.response, &tight.response);
-    let d_off = max_abs_difference(&loose.dipole_derivative, &tight.dipole_derivative);
+    let d_off = max_abs_difference(&loose.derivatives[0], &tight.derivatives[0]);
     let report = format!(
         "skew water: CPHF at {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); at \
          {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); λ_min(M) ≥ {lambda:.3}, \
@@ -1090,11 +1107,11 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative
         loose.tolerance,
         loose.sweeps,
         loose.residual,
-        loose.dipole_residual,
+        loose_dipole,
         tight.tolerance,
         tight.sweeps,
         tight.residual,
-        tight.dipole_residual,
+        tight_dipole,
     );
     println!("{report}");
     assert!(!h_off.is_nan() && h_off <= h_bar, "{report}");
@@ -1175,6 +1192,68 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
         );
         if worst > bar || drift > sum_bar {
             over.push(key.to_owned());
+        }
+    }
+    println!("{report}");
+    assert!(over.is_empty(), "{over:?}: {report}");
+}
+
+/// **The quadrupole's and the octupole's derivatives at the CPHF's
+/// default against a tight solve** (#2699, `docs/hessian.md`,
+/// "Intensities", "The bars"): the skew water's, `[hessian]
+/// moment_derivatives = 3`, its SCF loaded, at the default `[hessian]
+/// tolerance` against the same at [`common::TIGHT_CPHF`], one run each.
+/// Each order's moments are response columns of their own, read in the
+/// stationary form as the dipole's are, so the bar is the dipole's of
+/// [`the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`]
+/// at each order's own residuals and moment integrals:
+///
+/// - **the solves' error**, `4 (‖r_Z^e‖ ‖r^x‖ + the tight run's) /
+///   λ_min(M)`, `r_Z^e` the order's columns' largest residual, λ_min
+///   floored by the stability check's lowest singlet eigenvalue less its
+///   residual;
+/// - **each run's rounding**, the computed `r = B − M U` read at first
+///   order through `4 ‖Z^e‖ ≤ 4 ‖M_e,vo‖ / λ_min`, and `M_e·U`'s `4
+///   √(n_vir n_occ) ε ‖M_e,vo‖ ‖U‖`, twice.
+///
+/// The host terms take no U and the same loaded D. U read at first order,
+/// as before #2699, would miss by `4 ‖M_e,vo‖ ‖r^x‖ / λ_min`, about 7e-5
+/// e bohr² for the octupole here, orders over this bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_derivatives() {
+    let loose = solved_at(None, 3, true);
+    let tight = solved_at(Some(common::TIGHT_CPHF), 3, false);
+    let lambda = loose.floor.unwrap();
+    assert!(lambda > 0.0, "M is positive definite: floor {lambda:e}");
+    let eps = f64::EPSILON;
+    let (sums, vo, u, lambda_max) = (tight.sums, tight.vo, tight.u, tight.lambda_max);
+    let mut report = format!(
+        "skew water: CPHF at {:e}, {} sweeps, residual {:.1e}; at {:e}, {} sweeps, residual \
+         {:.1e}; λ_min(M) ≥ {lambda:.3}, λ_max ≈ {lambda_max:.1}, max ‖U‖ {u:.2}",
+        loose.tolerance,
+        loose.sweeps,
+        loose.residual,
+        tight.tolerance,
+        tight.sweeps,
+        tight.residual,
+    );
+    let mut over = Vec::new();
+    for (order, name) in [(2, "quadrupole"), (3, "octupole")] {
+        let at = order - 1;
+        let norm = tight.norms[at];
+        let (r_loose, r_tight) = (loose.moment_residuals[at], tight.moment_residuals[at]);
+        let solves = 4.0 * (r_loose * loose.residual + r_tight * tight.residual) / lambda;
+        let rounding = 2.0 * 4.0 * eps * norm * u * (2.0 * sums * lambda_max / lambda + vo.sqrt());
+        let bar = solves + rounding;
+        let off = max_abs_difference(&loose.derivatives[at], &tight.derivatives[at]);
+        report += &format!(
+            "; {name}: residuals {r_loose:.1e} and {r_tight:.1e}, max ‖M_e,vo‖ {norm:.2}, \
+             max |Δ∂M/∂x| {off:.1e} against {bar:.1e} ({solves:.1e} solves + {rounding:.1e} \
+             rounding)"
+        );
+        if off.is_nan() || off > bar {
+            over.push(name);
         }
     }
     println!("{report}");

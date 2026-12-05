@@ -601,8 +601,8 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   atoms a batch; with `[hessian] explicit_orbital_hessian`, the explicit
   orbital Hessian's triangle, built from `mo_store`'s blocks before the
   first batch. U is an `Output` for its file,
-  `orbital_response.npy`; the dipole derivative reads
-  `dipole_response`.
+  `orbital_response.npy`; the moments' derivatives read
+  `moment_response`.
 - **`hessian`**, on gpu0 under its lock: `Σ W d²(P|Q)` in the host pool at each W, the
   five terms, their sum, its asymmetry and its symmetrized form; the
   dipole derivative from U ("Intensities"); then the harmonic analysis
@@ -1262,7 +1262,7 @@ batch's CPHF and so in the same passes, and
 stands for `Σ_ai U^x_ai μ_c,ai`, second order in the two solves'
 errors, at most `‖r_Z^c‖ ‖r^x‖ / λ_min(M)`. `hessian_response` forms it
 on the host after its last batch, from U, `B̃ − B` and Z
-(`HessianResponseOutput::dipole_response`), and `hessian` reads it.
+(`HessianResponseOutput::moment_response`), and `hessian` reads it.
 **The static polarizability** (#2653) is what the same three columns
 give: `Z^c` is the dipole's static response, the field's orbital response
 being `U^F = −Z^c` for the core Hamiltonian's `+F_c r_c`, so `α_cd =
@@ -1299,17 +1299,27 @@ power e of the order in `r_moment::components`' order, at `x = 3 A + k`,
 
 in one routine with the dipole's, which is its order 1, one order's
 integrals in gpu0's pinned scratch at a time (`n_c n_ao²`, 10 at the
-octupole). **Past the dipole, U is read at first order**, by decision:
-off by `4 ‖M_e,vo‖ ‖r^x‖ / λ_min(M)`, which is not the stationary form's
-second order. Their own response columns, `M Z^e = M_e,vo`, would make
-it stationary at the cost of 6 more columns in the last batch's CPHF at
-the quadrupole and 16 at the octupole: for water 12 columns become 28,
-every sweep's J/K pass of that batch over them, and each column's B, U
-and solver vectors on gpu0 narrowing the atom batch. They have no
-consumer in the run, unlike the dipole's intensities; so they take U as
-it is, for no pass and the host's `n_ao² n_occ` products, and a run that
-wants them tight sets `[hessian] tolerance` (at 1e-10 the bound is 7e-9 e
-bohr² for the skew water's octupole, at the 1e-6 default 7e-5). Their
+octupole). **Their U term is read in the stationary form too** (#2699,
+reversing #2641's first-order read): each power's own response, `M Z^e
+= M_e,vo`, is solved beside the dipole's in the last batch's CPHF, and
+`M_e·U^x + Z^e·r^x` stands for `Σ_ai U^x_ai M_e,ai`, off at most `4
+‖r_Z^e‖ ‖r^x‖ / λ_min(M)` an element where U read as solved was off by
+`4 ‖M_e,vo‖ ‖r^x‖ / λ_min(M)`, 7e-5 e bohr² for the skew water's
+octupole at the 1e-6 default. `hessian_response` forms every order's in
+one host loop beside the dipole's (`moment_response(order)`), `3 n_atom
+vo` products a power, and the record carries them as
+`quadrupole_response` and `octupole_response` with their columns'
+residuals. The cost is the columns: 3 + 6 = 9 at the quadrupole and 3 +
+6 + 10 = 19 at the octupole, where the dipole alone has 3, so the last
+batch solves `3 s + 9` or `3 s + 19` columns (water's one batch 9 + 19 =
+28, against 12); every sweep's product of that batch runs over them, and
+each column's B, U, right-hand side `M_e,vo` and solver vectors on gpu0
+narrow the atom batch (`atom_batch` sizes every batch for `3 s + m`);
+the S^x stack and the pinned staging widen to the octupole's 10 `n_ao²`
+or the last batch's U where a batch is narrower. The default, 1, solves
+the dipole's 3 alone and holds what it did. No pass of their own: they
+ride the last batch's sweeps, and its sweeps are the most any of its
+columns takes. Their
 check is the translation sum `Σ_A ∂M_e/∂R_Ak = e_k M_(e − 1_k)`, the
 order below's moment, the total charge at the dipole.
 
@@ -1385,7 +1395,8 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
 | The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[hessian] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K pass's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
 | The static polarizability against PySCF's dense solve of the same CPHF over the fit (`dipole_derivative_reference.py`, itself held to a finite field of its DF-RHF dipole within 1e-5 bohr³), the skew water and formaldehyde (`hessian_device.rs`, `polarizability_bar`) | `16 ‖μ_vo‖² τ / λ_min²` bohr³ plus `4 ‖r_Z‖² / λ_min`: the two codes' orbitals each off by a rotation of the SCF's commutator τ = 1e-10 over λ_min, through μ_vo and through M at about `8 ‖μ_vo‖² / λ_min` each, an estimate; the solve's at second order (the stationary form); 2.4e-8 and 2.3e-7 | the orbitals' at first order, the CPHF's at second; 1.1e-10 and 2.9e-10 measured on the gfx1200 | |
-| The skew water's quadrupole and octupole derivatives against PySCF's (`dipole_derivative_reference.py`), at `TIGHT_CPHF`, and their translation sum | the dipole's 1e-8 e scaled by the order's largest `‖M_e,vo‖` over the dipole's, plus U's first-order `4 ‖M_e,vo‖ τ / λ_min` at the reference's M: 2.0e-8 e bohr and 5.4e-8 e bohr²; the sum within 1e-8 plus that error over √n_atom | the dipole's terms through the moment integrals, and U read at first order ("Intensities"); 7.5e-11 and 2.7e-10 measured on the RTX 3080 | |
+| The skew water's quadrupole and octupole derivatives against PySCF's (`dipole_derivative_reference.py`), at `TIGHT_CPHF`, and their translation sum | the dipole's 1e-8 e scaled by the order's largest `‖M_e,vo‖` over the dipole's, plus U's first-order `4 ‖M_e,vo‖ τ / λ_min` at the reference's M: 2.0e-8 e bohr and 5.4e-8 e bohr²; the sum within 1e-8 plus that error over √n_atom | the dipole's terms through the moment integrals, and U read at first order, as it was read before #2699: since the stationary form ("Intensities") that term is a loose bound the case keeps unchanged; 7.5e-11 and 2.7e-10 measured on the RTX 3080 | |
+| The skew water's quadrupole and octupole derivatives at the default `[hessian] tolerance` against the same at 1e-10 (`hessian_device.rs`, #2699) | the dipole derivative's bar above at each order's own: `4 (‖r_Z^e‖ ‖r‖ + the tight run's) / λ_min` plus each run's rounding through `4 ‖M_e,vo‖ / λ_min` and `4 √(n_vir n_occ) ε ‖M_e,vo‖ ‖U‖`, `r_Z^e` and `‖M_e,vo‖` the order's largest | the stationary form's second-order bound; U read at first order would miss by `4 ‖M_e,vo‖ ‖r‖ / λ_min`, 7e-5 at the octupole | |
 | Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
 
 The skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and

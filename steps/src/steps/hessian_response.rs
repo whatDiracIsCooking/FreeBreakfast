@@ -25,8 +25,11 @@
 //! - `hessian_response.json`, `sweeps` and `passes`, the dipole's
 //!   response term `dipole_response` (`3 n_atom` rows of three), its
 //!   three columns' true residuals `dipole_residuals` and the static
-//!   polarizability `polarizability` (three rows of three), which a load
-//!   reads;
+//!   polarizability `polarizability` (three rows of three), and under
+//!   `[hessian] moment_derivatives` 2 or 3 the quadrupole's and the
+//!   octupole's `quadrupole_response` and `octupole_response` (`3 n_atom`
+//!   rows of six and of ten) and `quadrupole_residuals` and
+//!   `octupole_residuals`, which a load reads;
 //! - under `calculation = "mp2_hessian"`, which keeps them
 //!   ([`keeps_stacks`]), the whole MO stacks of S^x, F^(x) and G(D^x),
 //!   `overlap_derivative_whole_mo.npy`, `fock_derivative_whole_mo.npy`
@@ -56,7 +59,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::r_moment::moment_into;
+use fb_integrals_host::r_moment::{components, moment_into};
 
 use fb_scf::OrbitalHessian;
 use serde::Deserialize;
@@ -88,17 +91,19 @@ use crate::write::write_json;
 /// B̃^x = B^x + r^x,  r^x = B^x − M U^x
 /// Σ_xy = Σ_ij S^x_ij F^(y)_ij,  Ω_xy = Σ_ij S^x_ij S^y_ij (ε_i + ε_j),
 /// Θ_xy = 2 Σ_ij S^x_ij G(D_S^y)_ij
-/// M Z^c = μ_c,vo,   d^x_c = μ_c·U^x + Z^c·r^x
+/// M Z^e = M_e,vo,   d^x_e = M_e·U^x + Z^e·r^x
 /// ```
 ///
-/// with `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)` and μ_c the dipole integrals
-/// about the xyz frame's origin. `B̃^x·U^y + B̃^y·U^x` is the symmetrized
-/// form stationary in both solutions, and `d^x_c`, the dipole
+/// with `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)` and M_e the moment integrals
+/// of each Cartesian power e about the xyz frame's origin, the dipole's
+/// three and, under `[hessian] moment_derivatives` 2 or 3, the
+/// quadrupole's six and the octupole's ten. `B̃^x·U^y + B̃^y·U^x` is the
+/// symmetrized form stationary in both solutions, and `d^x_e`, the moment
 /// derivative's response term (`docs/hessian.md`, "Intensities"), in U
 /// and Z: each is off its exact value at second order in the solves'
-/// errors, `−r^x·M⁻¹ r^y` and `−r_Z^c·M⁻¹ r^x`, so `[hessian] tolerance`
+/// errors, `−r^x·M⁻¹ r^y` and `−r_Z^e·M⁻¹ r^x`, so `[hessian] tolerance`
 /// is set from that bound (`docs/hessian.md`, "The equations", "The
-/// bars"). The dipole's three columns join the last batch's CPHF. Both
+/// bars"). The moments' columns, 3, 9 or 19, join the last batch's CPHF. Both
 /// response densities are
 /// a left factor against C_o (`Density::Shared`): `C_o S^x_oo` for D_S^x,
 /// `2 C_v U` for D_U. A port of `cpp-final:src/hessian`'s
@@ -128,12 +133,12 @@ use crate::write::write_json;
 ///    blocks, or with the key off one `build_jk` over the active columns'
 ///    `2 C_v U` (`docs/hessian.md`, "The CPHF's product from the MO
 ///    store"), the last
-///    batch's with the dipole's three columns `μ_c,vo` beside its
-///    coordinates (carried to the MO basis once before the first batch);
-///    U and `B̃ = B − (M U − B)`, from the solve's final residual vectors,
-///    to the heap. A direction with `p·Mp ≤ 0` is an unstable reference.
-///    After the last batch, `d^x_c` on the host from U, `B̃ − B`, Z and
-///    `μ_c,vo`.
+///    batch's with the moments' columns `M_e,vo` beside its coordinates
+///    (carried to the MO basis once before the first batch, an order at a
+///    time); U and `B̃ = B − (M U − B)`, from the solve's final residual
+///    vectors, to the heap. A direction with `p·Mp ≤ 0` is an unstable
+///    reference. After the last batch, `d^x_e` on the host from U, `B̃ −
+///    B`, Z and `M_e,vo`.
 /// 4. **The closing products**, a pair of batches at a time over the
 ///    heap's stacks: `P = B̃ᵀ U + S_ooᵀ F_oo` and `Q = S_ooᵀ (G_oo + S_oo ∘
 ///    E)`, `E_ij = ε_i + ε_j`, then `H_resp = R + Rᵀ` with `R = −2 P + Q`,
@@ -196,7 +201,7 @@ pub struct HessianResponseOutput {
     /// U, `n_vir n_occ × 3 n_atom`, `U^x_ai` at `a + n_vir i` of column x.
     u: HeapSlab<f64>,
     /// Each column's true residual `‖M U^x − B^x‖`, the `3 n_atom`
-    /// coordinates' then the dipole's three.
+    /// coordinates' then the moments' ([`columns`]).
     residuals: HeapSlab<f64>,
     /// The MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), `n_ao n_occ`
     /// a coordinate; and B, as U.
@@ -207,11 +212,15 @@ pub struct HessianResponseOutput {
     /// `B̃ = B + r`, as U: the closing products' left factor, the run's
     /// own (a load reads the response part whole).
     stationary: HeapSlab<f64>,
-    /// [`HessianResponseOutput::dipole_response`].
-    dipole_response: HeapSlab<f64>,
+    /// [`HessianResponseOutput::moment_response`] of each order, one
+    /// after the other.
+    moment_response: HeapSlab<f64>,
+    /// `[hessian] moment_derivatives`, the highest order solved.
+    highest: usize,
     /// [`HessianResponseOutput::polarizability`].
     polarizability: [f64; DIPOLE * DIPOLE],
-    /// The J/K weights of a pass of `3 s + 3` densities, each its own sum:
+    /// The J/K weights of a pass of `3 s + m` densities, m the moments'
+    /// columns ([`columns`]), each its own sum:
     /// the identity, then it times −½.
     weights: HeapSlab<f64>,
     atoms: usize,
@@ -255,25 +264,53 @@ impl HessianResponseOutput {
     /// at or under `[hessian] tolerance` up to the recurrence's drift.
     #[must_use]
     pub fn residuals(&self) -> &[f64] {
-        &self.residuals[..self.residuals.len() - DIPOLE]
+        &self.residuals[..self.coordinates()]
     }
 
-    /// The dipole's three columns' true residuals `‖M Z^c − μ_c,vo‖`, as
-    /// [`HessianResponseOutput::residuals`].
+    /// The true residuals `‖M Z^e − M_e,vo‖` of the columns of the
+    /// moments of `order`, one a Cartesian power e in [`components`]'
+    /// order, as [`HessianResponseOutput::residuals`]: three at the
+    /// dipole, six at the quadrupole, ten at the octupole; empty past
+    /// `[hessian] moment_derivatives` or outside 1 to 3.
+    ///
+    /// [`components`]: fb_integrals_host::r_moment::components
     #[must_use]
-    pub fn dipole_residuals(&self) -> &[f64] {
-        &self.residuals[self.residuals.len() - DIPOLE..]
+    pub fn moment_residuals(&self, order: usize) -> &[f64] {
+        let x = self.coordinates();
+        self.order_range(order)
+            .map_or(&[], |r| &self.residuals[x + r.start..x + r.end])
     }
 
-    /// The dipole derivative's response term in its stationary form,
-    /// `d^x_c = μ_c·U^x + Z^c·r^x` (`M Z^c = μ_c,vo`, `r^x = B^x − M
-    /// U^x`), `3 n_atom` rows of three, `d^x_c` at `3 x + c`, in e as
-    /// `∂μ/∂x` is: `−4 d^x_c` is what the response density adds to `∂μ_c/∂x`
-    /// (`docs/hessian.md`, "Intensities"), off its exact value by
-    /// `−r_Z^c·M⁻¹ r^x`, second order in the two solves' residuals.
+    /// The response term of the derivative of the moments of `order` in
+    /// its stationary form, `d^x_e = M_e·U^x + Z^e·r^x` (`M Z^e =
+    /// M_e,vo`, `r^x = B^x − M U^x`), `3 n_atom` rows of the order's
+    /// Cartesian powers in [`components`]' order, `d^x_e` at `n_c x + e`,
+    /// in the derivative's units: `−4 d^x_e` is what the response density
+    /// adds to `∂M_e/∂x` (`docs/hessian.md`, "Intensities"), off its exact
+    /// value by `−r_Z^e·M⁻¹ r^x`, second order in the two solves'
+    /// residuals. The dipole's at order 1, `3 n_atom` rows of three; empty
+    /// past `[hessian] moment_derivatives` or outside 1 to 3.
+    ///
+    /// [`components`]: fb_integrals_host::r_moment::components
     #[must_use]
-    pub fn dipole_response(&self) -> &[f64] {
-        &self.dipole_response
+    pub fn moment_response(&self, order: usize) -> &[f64] {
+        let x = self.coordinates();
+        self.order_range(order)
+            .map_or(&[], |r| &self.moment_response[x * r.start..x * r.end])
+    }
+
+    /// The `3 n_atom` coordinates, the residuals' columns before the
+    /// moments'.
+    fn coordinates(&self) -> usize {
+        self.residuals.len() - columns(self.highest)
+    }
+
+    /// The columns of the moments of `order` among the run's
+    /// ([`columns`]); `None` past its highest order or at 0.
+    fn order_range(&self, order: usize) -> Option<Range<usize>> {
+        (1..=self.highest)
+            .contains(&order)
+            .then(|| columns(order - 1)..columns(order))
     }
 
     /// The static polarizability in its stationary form, `α_cd = 4
@@ -414,9 +451,23 @@ fn frozen(config: &Config, dims: &Dims) -> usize {
     }
 }
 
-/// The dipole's right-hand sides, one a Cartesian component, which join
-/// the last batch's CPHF.
+/// The dipole's right-hand sides, one a Cartesian component, the first
+/// of the moments' columns ([`columns`]).
 pub(crate) const DIPOLE: usize = 3;
+
+/// The moments' right-hand sides `M_e,vo` the last batch's CPHF solves
+/// beside its coordinates through order `highest`, one a Cartesian power
+/// of each order (`docs/hessian.md`, "Intensities"): the dipole's three,
+/// then the quadrupole's six and the octupole's ten, so 3, 9 or 19.
+fn columns(highest: usize) -> usize {
+    (1..=highest).map(|order| components(order).len()).sum()
+}
+
+/// The highest order of the moments whose columns the run solves:
+/// `[hessian] moment_derivatives`, 1 without the table.
+fn highest(config: &Config) -> usize {
+    config.hessian.as_ref().map_or(1, |h| h.moment_derivatives)
+}
 
 /// Whether a batch of the run makes fitted J/K passes over its response
 /// densities: `[hessian] mo_store_product` off, whose G(D_S^x) and CPHF
@@ -434,7 +485,7 @@ fn fitted_passes(config: &Config) -> bool {
 /// [`EriManager::new`] as its `least`: the batch's derivative J/K run
 /// ([`EriManager::jk_derivative_least`]), and, where the batch makes
 /// fitted passes ([`fitted_passes`]), the larger, each, of it and its pass
-/// of `3 s` response densities and the dipole's three
+/// of `3 s` response densities and the moments' ([`columns`])
 /// ([`EriManager::jk_least`], each a left factor of `n_occ` columns with
 /// its own sum). So the buffer's staging is
 /// sized to the pass too, and a larger `[eri] mem_per_gpu` widens the
@@ -450,13 +501,15 @@ pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -
     if !fitted_passes(&shared.config) {
         return run;
     }
-    let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + DIPOLE, ring));
+    let m = columns(highest(&shared.config));
+    let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + m, ring));
     (run.0.max(pass.0), run.1.max(pass.1))
 }
 
 /// The atoms a batch of `hessian_response` takes: the most, `s`, whose
 /// [`batch_least`], its derivative J/K run and, making fitted passes
-/// ([`fitted_passes`]), its pass of `3 s + 3` response densities at one
+/// ([`fitted_passes`]), its pass of `3 s + m` response densities, m the
+/// moments' ([`columns`]), at one
 /// aux row, is within the Hessian's limit ([`eri_limit`]: the key, or
 /// unset at least a batch of one atom), device and pinned, and whose pass,
 /// if it makes one, the ERI buffer holds when the manager is made with it
@@ -478,6 +531,7 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
     let (v, coordinates) = (n.saturating_sub(o), 3 * dims.n_atom);
     let limit = eri_limit(shared);
     let fitted = fitted_passes(&shared.config);
+    let m = columns(highest(&shared.config));
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
     (1..=dims.n_atom)
         .filter(|&s| {
@@ -485,7 +539,7 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
             let least = batch_least(shared, aux, s);
             fits_i32(w.checked_mul(n * n))
                 && fits_i32(coordinates.checked_mul(coordinates))
-                && fits_i32((w + DIPOLE).checked_mul(n * o.max(v)))
+                && fits_i32((w + m).checked_mul(n * o.max(v)))
                 && least.0 as u64 <= limit
                 && least.1 as u64 <= limit
                 && (!fitted
@@ -496,7 +550,7 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
                         eri.mem_per_gpu,
                         least,
                         n_gpus,
-                    ) >= w + DIPOLE)
+                    ) >= w + m)
         })
         .max()
         .unwrap_or(0)
@@ -516,9 +570,11 @@ struct Tenants {
     /// `w` times and `E_ij = ε_i + ε_j`; and their host end.
     small: Span<f64>,
     h_small: Span<f64>,
-    /// The dipole's right-hand sides `μ_c,vo`, `n_vir n_occ` each.
+    /// The moments' right-hand sides `M_e,vo`, `n_vir n_occ` each, m of
+    /// them ([`columns`]).
     mu_vo: Span<f64>,
-    /// A batch's AO stacks S^x and h^x → F^(x), `w n_ao²` each.
+    /// A batch's AO stacks S^x and h^x → F^(x), `w n_ao²` each, S^x's
+    /// wide enough for the highest order's moment integrals, `n_c n_ao²`.
     sx: Span<f64>,
     hx: Span<f64>,
     /// A batch's MO blocks, `n_ao n_occ w` each: S_po, F_po and G_po; the
@@ -526,8 +582,8 @@ struct Tenants {
     s_mo: Span<f64>,
     f_mo: Span<f64>,
     g_mo: Span<f64>,
-    /// A batch's B and U, `n_vir n_occ (w + 3)` each: its coordinates'
-    /// columns, then the last batch's dipole's.
+    /// A batch's B and U, `n_vir n_occ (w + m)` each: its coordinates'
+    /// columns, then the last batch's moments'.
     b: Span<f64>,
     u: Span<f64>,
     /// The closing products' packed occupied blocks, `n_occ² w` each: a
@@ -537,16 +593,18 @@ struct Tenants {
     /// P, Q and R, `(3 n_atom)²` each; the response part's host end.
     products: [Span<f64>; 3],
     h_products: Span<f64>,
-    /// The pinned staging: three AO stacks, `w n_ao²` each, which the later
-    /// phases' MO blocks reuse, and one block of `n_ao n_occ w`, or of a
-    /// batch's B and U if longer.
+    /// The pinned staging: three AO stacks, `w n_ao²` each, or the
+    /// highest order's moment integrals, `n_c n_ao²`, or a last batch's U,
+    /// `n_vir n_occ (w + m)`, if longer, which the later phases' MO blocks
+    /// reuse; and one block of `n_ao n_occ w`, or of a batch's B and U if
+    /// longer.
     stage: [Span<f64>; 3],
     stage_mo: Span<f64>,
     /// The CPHF's system: its product's left factors, half-transformed
     /// block and a pass's sums, `n_ao²` each, one per density where the
     /// batch makes fitted passes ([`fitted_passes`]) and else one, which
     /// the other phases borrow; its diagonal; and the solver's vectors: for
-    /// `w + 3` columns.
+    /// `w + m` columns.
     cphf: Cphf,
 }
 
@@ -562,7 +620,8 @@ impl Tenants {
         let dims = &shared.dims;
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (v, w, n2) = (n - o, 3 * atoms, n * n);
-        let k = w + DIPOLE;
+        let highest = highest(&shared.config);
+        let (k, nc) = (w + columns(highest), components(highest).len());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The derivative J/K's records: the gradient pass's scratch, at the
         // start of each kind.
@@ -572,15 +631,15 @@ impl Tenants {
         let constants: usize = small(o, w).iter().sum();
         let (m1, h_m1) = (device.span(3 * q * q), pinned.span(3 * q * q));
         let (small, h_small) = (device.span(constants), pinned.span(constants));
-        let mu_vo = device.span(DIPOLE * v * o);
-        let (sx, hx) = (device.span(w * n2), device.span(w * n2));
+        let mu_vo = device.span((k - w) * v * o);
+        let (sx, hx) = (device.span(w.max(nc) * n2), device.span(w * n2));
         let mut mo = || device.span(n * o * w);
         let (s_mo, f_mo, g_mo) = (mo(), mo(), mo());
         let (b, u) = (device.span(v * o * k), device.span(v * o * k));
         let oo = std::array::from_fn(|_| device.span(o * o * w));
         let products = std::array::from_fn(|_| device.span(x * x));
         let h_products = pinned.span(x * x);
-        let stage = std::array::from_fn(|_| pinned.span(w * n2));
+        let stage = std::array::from_fn(|_| pinned.span((w.max(nc) * n2).max(v * o * k)));
         let stage_mo = pinned.span((n * o * w).max(v * o * k));
         let cphf = if fitted_passes(&shared.config) {
             Cphf::new(&mut device, &mut pinned, (n, o), k)
@@ -629,8 +688,8 @@ impl Step<MainBus> for HessianResponseStep {
     /// first, which the derivative J/K reads, then M¹, a batch's AO stacks,
     /// MO blocks, B and U, the solver's vectors, the closing products and
     /// the pinned staging); the manager's lock and every GPU's; and on the
-    /// heap the response part, U, B and `B̃`, the residuals, the dipole's
-    /// response term and the MO stacks over every coordinate; with
+    /// heap the response part, U, B and `B̃`, the residuals, the moments'
+    /// response terms and the MO stacks over every coordinate; with
     /// `[hessian] explicit_orbital_hessian` the explicit orbital Hessian's
     /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`;
     /// keeping the stacks ([`HessianResponseOutput::stacks`]), the three whole MO stacks,
@@ -689,19 +748,22 @@ impl Step<MainBus> for HessianResponseStep {
         budget.scratch(GPU0, Kind::Device, tenants.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
         lock_eri_and_every_gpu(budget);
-        let (vo, k) = ((n - o) * o, 3 * atoms + DIPOLE);
+        let highest = highest(&shared.config);
+        let m = columns(highest);
+        let (vo, k) = ((n - o) * o, 3 * atoms + m);
         let nf = frozen(&shared.config, &shared.dims);
         let whole = if keep { n * n * x } else { 0 };
         Ok(HessianResponseOutput {
             response: budget.heap(x * x),
             u: budget.heap(vo * x),
-            residuals: budget.heap(x + DIPOLE),
+            residuals: budget.heap(x + m),
             s_po: budget.heap(n * o * x),
             f_po: budget.heap(n * o * x),
             g_po: budget.heap(n * o * x),
             b: budget.heap(vo * x),
             stationary: budget.heap(vo * x),
-            dipole_response: budget.heap(DIPOLE * x),
+            moment_response: budget.heap(m * x),
+            highest,
             polarizability: [0.0; DIPOLE * DIPOLE],
             weights: budget.heap(2 * k * k),
             atoms,
@@ -734,7 +796,8 @@ impl Step<MainBus> for HessianResponseStep {
     ) -> Status {
         let shared = view.shared();
         let w = 3 * out.atoms;
-        OrbitalHessian::weights(&mut out.weights, w + DIPOLE);
+        let m = columns(out.highest);
+        OrbitalHessian::weights(&mut out.weights, w + m);
         if shared.loads(Self::NAME) {
             return load(out, shared);
         }
@@ -991,77 +1054,82 @@ impl Step<MainBus> for HessianResponseStep {
 
         // 2 and 3, a batch at a time: G and B, then the batch's CPHF.
         let phase = scope!(info, "response");
-        // The dipole's right-hand sides μ_c,vo = C_vᵀ μ_c C_o, once: μ on
-        // the host pool into a stack's staging, carried as S^x is, its vo
-        // blocks packed.
+        // The moments' right-hand sides M_e,vo = C_vᵀ M_e C_o, once, an
+        // order at a time: M_e on the host pool into a stack's staging,
+        // carried as S^x is through the CPHF's left factors, its vo blocks
+        // packed after the order below's.
         {
             let mut h_mu = stage[0].take().expect("staged");
-            pool.install(|| moment_into(basis, ORIGIN, 1, &mut h_mu[..DIPOLE * n2]));
-            let gpu = held.gpu(GPU0);
-            side.fork_from(gpu.stream())?;
-            let up_mu = side
-                .stream()
-                .upload(&mut part_mut(&mut sx, 0, DIPOLE * n2), h_mu)?;
-            side.record_join()?;
-            side.join_into(gpu.stream())?;
-            to_mo(
-                gpu,
-                (n, o, DIPOLE),
-                &c_all,
-                (&sx, n2),
-                &mut cphf.half,
-                &mut s_mo,
-            )?;
-            let blocks = part(&s_mo, o, DIPOLE * no - o);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                vi,
-                oi * DIPOLE as i32,
-                1.0,
-                &blocks,
-                ni,
-                0.0,
-                &blocks,
-                ni,
-                &mut mu_vo,
-                vi,
-            )?;
-            // Keeping the stacks: `Cᵀ μ_c C` whole, the field's F^[F],
-            // through the AO stacks' space, brought down after the upload's
-            // turn.
-            if keep {
-                let dipole = DIPOLE as i32;
-                gpu.gemm_strided_batched(
-                    OP_N, OP_N, ni, ni, ni, 1.0, &sx, ni, n2 as i64, &c_all, ni, 0, 0.0, &mut hx,
-                    ni, n2 as i64, dipole,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    ni,
-                    ni * dipole,
-                    ni,
-                    1.0,
+            let mut at = 0;
+            for order in 1..=out.highest {
+                let nc = components(order).len();
+                pool.install(|| moment_into(basis, ORIGIN, order, &mut h_mu[..nc * n2]));
+                let gpu = held.gpu(GPU0);
+                side.fork_from(gpu.stream())?;
+                let up_mu = side
+                    .stream()
+                    .upload(&mut part_mut(&mut sx, 0, nc * n2), h_mu)?;
+                side.record_join()?;
+                side.join_into(gpu.stream())?;
+                to_mo(
+                    gpu,
+                    (n, o, nc),
                     &c_all,
-                    ni,
-                    &part(&hx, 0, DIPOLE * n2),
+                    (&sx, n2),
+                    &mut cphf.half,
+                    &mut cphf.left,
+                )?;
+                // In range: `atom_batch` held `(w + m) n_ao n_occ` to i32.
+                let blocks = part(&cphf.left, o, nc * no - o);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    vi,
+                    oi * nc as i32,
+                    1.0,
+                    &blocks,
                     ni,
                     0.0,
-                    &mut part_mut(&mut sx, 0, DIPOLE * n2),
+                    &blocks,
                     ni,
+                    &mut part_mut(&mut mu_vo, at * vo, nc * vo),
+                    vi,
                 )?;
+                at += nc;
+                // Keeping the stacks: `Cᵀ μ_c C` whole, the field's F^[F],
+                // through the AO stacks' space, brought down after the
+                // upload's turn.
+                let field = keep && order == 1;
+                if field {
+                    let dipole = DIPOLE as i32;
+                    gpu.gemm_strided_batched(
+                        OP_N, OP_N, ni, ni, ni, 1.0, &sx, ni, n2 as i64, &c_all, ni, 0, 0.0,
+                        &mut hx, ni, n2 as i64, dipole,
+                    )?;
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        ni,
+                        ni * dipole,
+                        ni,
+                        1.0,
+                        &c_all,
+                        ni,
+                        &part(&hx, 0, DIPOLE * n2),
+                        ni,
+                        0.0,
+                        &mut part_mut(&mut sx, 0, DIPOLE * n2),
+                        ni,
+                    )?;
+                }
+                h_mu = turn_read!(up_mu)?;
+                if field {
+                    let gpu = held.gpu(GPU0);
+                    let down = gpu.stream().download(h_mu, &part(&sx, 0, DIPOLE * n2))?;
+                    h_mu = turn_read!(down)?;
+                    out.field[1].copy_from_slice(&h_mu[..DIPOLE * n2]);
+                }
             }
-            let h_mu = turn_read!(up_mu)?;
-            let h_mu = if keep {
-                let gpu = held.gpu(GPU0);
-                let down = gpu.stream().download(h_mu, &part(&sx, 0, DIPOLE * n2))?;
-                let h_mu = turn_read!(down)?;
-                out.field[1].copy_from_slice(&h_mu[..DIPOLE * n2]);
-                h_mu
-            } else {
-                h_mu
-            };
             stage[0] = Some(h_mu);
         }
         // The explicit orbital Hessian, once before the first batch, from
@@ -1102,9 +1170,9 @@ impl Step<MainBus> for HessianResponseStep {
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
             let (nob, vob) = (len * no, len * vo);
             let li = len as i32;
-            // The last batch solves the dipole's columns beside its own.
+            // The last batch solves the moments' columns beside its own.
             let k = if atoms.end == dims.n_atom {
-                len + DIPOLE
+                len + m
             } else {
                 len
             };
@@ -1292,13 +1360,13 @@ impl Step<MainBus> for HessianResponseStep {
             if k > len {
                 let gpu = held.gpu(GPU0);
                 gpu.stream().copy_device(
-                    &mut part_mut(&mut b_dev, vob, DIPOLE * vo),
-                    &part(&mu_vo, 0, DIPOLE * vo),
+                    &mut part_mut(&mut b_dev, vob, m * vo),
+                    &part(&mu_vo, 0, m * vo),
                 )?;
             }
             // The batch's CPHF (`Cphf`): M's product is (ε_a − ε_i) ∘ U plus
             // C_vᵀ G(D_U) C_o, D_U against C_o with the left factor 2 C_v U.
-            // The last batch's columns run on into the dipole's residuals.
+            // The last batch's columns run on into the moments' residuals.
             let residuals = &mut out.residuals[x0..x0 + k];
             let sweeps = cphf
                 .solve_with(
@@ -1340,13 +1408,11 @@ impl Step<MainBus> for HessianResponseStep {
             let down_u = gpu.stream().download(h_b, &part(&u_dev, 0, k * vo))?;
             let down_b = gpu.stream().download(mo_b, &part(&g_mo, 0, vob))?;
             let (h_a, h_b, mo_b, h_c) = if k > len {
-                // μ_vo and the dipole's residual vectors `M Z − μ_vo`, into
+                // M_vo and the moments' residual vectors `M Z − M_vo`, into
                 // the stages spent since the upload's turn.
-                let down_mu = gpu.stream().download(h_c, &part(&mu_vo, 0, DIPOLE * vo))?;
+                let down_mu = gpu.stream().download(h_c, &part(&mu_vo, 0, m * vo))?;
                 let residual = cphf.residual(k);
-                let down_r = gpu
-                    .stream()
-                    .download(h_a, &part(&residual, vob, DIPOLE * vo))?;
+                let down_r = gpu.stream().download(h_a, &part(&residual, vob, m * vo))?;
                 let (((h_b, mo_b), h_c), h_a) =
                     turn_read!(down_u.join(down_b)?.join(down_mu)?.join(down_r)?)?;
                 (h_a, h_b, mo_b, h_c)
@@ -1358,17 +1424,18 @@ impl Step<MainBus> for HessianResponseStep {
             out.stationary[x0 * vo..x0 * vo + vob].copy_from_slice(&mo_b[..vob]);
             if k > len {
                 // Every coordinate's U and B̃ are on the host now, and Z is
-                // beside the last batch's U.
-                dipole_response(
-                    &mut out.dipole_response,
+                // beside the last batch's U, the dipole's columns first.
+                let (z, mu) = (&h_b[vob..k * vo], &h_c[..m * vo]);
+                moment_response(
+                    &mut out.moment_response,
                     (&out.u, &out.b, &out.stationary),
-                    (&h_b[vob..k * vo], &h_c[..DIPOLE * vo]),
-                    vo,
+                    (z, mu),
+                    (vo, out.highest),
                 );
-                out.polarizability =
-                    polarizability(&h_b[vob..k * vo], &h_c[..DIPOLE * vo], &h_a[..DIPOLE * vo]);
+                let dipole = DIPOLE * vo;
+                out.polarizability = polarizability(&z[..dipole], &mu[..dipole], &h_a[..dipole]);
                 if keep {
-                    field_rotations(&mut out.field[0], &h_b[vob..k * vo], (n, o));
+                    field_rotations(&mut out.field[0], &z[..dipole], (n, o));
                 }
             }
             // Keeping the stacks: G(D^x) at the total first-order density,
@@ -1438,6 +1505,8 @@ impl Step<MainBus> for HessianResponseStep {
                         DIPOLE as i32,
                     )?;
                 }
+                // The field's densities are the dipole's alone.
+                let k = k.min(len + DIPOLE);
                 cphf.two_electron(held, (manager, shared), orbitals, k)?;
                 let gpu = held.gpu(GPU0);
                 for (c, sum) in cphf.sums.iter().take(len).enumerate() {
@@ -1695,9 +1764,9 @@ fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> 
 
 /// The `Output`'s arrays, in [`array_files`]' order under a plan that
 /// keeps the stacks or not (`keep`): the coordinates' residuals alone,
-/// the dipole's being the record's.
+/// the moments' being the record's.
 fn arrays(out: &mut HessianResponseOutput, keep: bool) -> Vec<&mut [f64]> {
-    let x = out.residuals.len() - DIPOLE;
+    let x = out.coordinates();
     let mut arrays: Vec<&mut [f64]> = Vec::from([
         &mut out.response[..],
         &mut out.u[..],
@@ -1717,7 +1786,9 @@ fn arrays(out: &mut HessianResponseOutput, keep: bool) -> Vec<&mut [f64]> {
 
 /// The fields of `hessian_response.json` a load reads: the CPHF's record,
 /// the dipole's response term, its columns' residuals and the
-/// polarizability.
+/// polarizability; and under `[hessian] moment_derivatives` 2 or 3 the
+/// quadrupole's and the octupole's response terms and residuals, which a
+/// record written at a lower order leaves empty.
 #[derive(Deserialize)]
 struct Record {
     sweeps: usize,
@@ -1725,25 +1796,57 @@ struct Record {
     dipole_response: Vec<f64>,
     dipole_residuals: [f64; DIPOLE],
     polarizability: [f64; DIPOLE * DIPOLE],
+    #[serde(default)]
+    quadrupole_response: Vec<f64>,
+    #[serde(default)]
+    quadrupole_residuals: Vec<f64>,
+    #[serde(default)]
+    octupole_response: Vec<f64>,
+    #[serde(default)]
+    octupole_residuals: Vec<f64>,
+}
+
+/// The record's names of the moments of each order, 1 to 3, the prefix of
+/// its `_response` and `_residuals` fields.
+const MOMENTS: [&str; 3] = ["dipole", "quadrupole", "octupole"];
+
+impl Record {
+    /// The response term and the residuals of the moments of `order`, 1 to
+    /// 3, as the record holds them.
+    fn order(&self, order: usize) -> (&[f64], &[f64]) {
+        match order {
+            1 => (&self.dipole_response, &self.dipole_residuals),
+            2 => (&self.quadrupole_response, &self.quadrupole_residuals),
+            _ => (&self.octupole_response, &self.octupole_residuals),
+        }
+    }
 }
 
 /// `hessian_response.json` from `input`, read as [`Record`].
 ///
 /// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
+/// `InvalidConfig`, naming
 /// `[hessian_response]` and the file, for one that does not parse as the
-/// record or whose dipole response is not `3 n_atom` rows of three.
+/// record or whose response term of an order through `[hessian]
+/// moment_derivatives` is not `3 n_atom` rows of its Cartesian powers, or
+/// its residuals not one a power: a record written at a lower order.
 fn read_record(shared: &Shared) -> Result<Record> {
     let record = super::read_record::<HessianResponseStep, Record>(shared, RECORD)?;
     let refused = |why: String| Error::config(format!("[hessian_response] load = true: {why}"));
     let path = super::input::<HessianResponseStep>(shared)?.join(RECORD);
-    let expected = DIPOLE * 3 * shared.dims.n_atom;
-    if record.dipole_response.len() != expected {
-        return Err(refused(format!(
-            "'{}': dipole_response holds {} values, not {expected}",
-            path.display(),
-            record.dipole_response.len()
-        )));
+    for (order, name) in (1..=highest(&shared.config)).zip(MOMENTS) {
+        let nc = components(order).len();
+        let (response, residuals) = record.order(order);
+        let expected = nc * 3 * shared.dims.n_atom;
+        if response.len() != expected || residuals.len() != nc {
+            return Err(refused(format!(
+                "'{}': {name}_response holds {} values, not {expected}, or {name}_residuals {}, \
+                 not {nc}",
+                path.display(),
+                response.len(),
+                residuals.len()
+            )));
+        }
     }
     Ok(record)
 }
@@ -1770,9 +1873,13 @@ fn load(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
     }
     let record = read_record(shared)?;
     (out.sweeps, out.passes) = (record.sweeps, record.passes);
-    out.dipole_response.copy_from_slice(&record.dipole_response);
-    let tail = out.residuals.len() - DIPOLE;
-    out.residuals[tail..].copy_from_slice(&record.dipole_residuals);
+    let x = out.coordinates();
+    for order in 1..=out.highest {
+        let (response, residuals) = record.order(order);
+        let (start, end) = (columns(order - 1), columns(order));
+        out.moment_response[x * start..x * end].copy_from_slice(response);
+        out.residuals[x + start..x + end].copy_from_slice(residuals);
+    }
     out.polarizability = record.polarizability;
     write_files(out, shared)
 }
@@ -1793,13 +1900,17 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
     else {
         return Ok(());
     };
-    let record = json!({
+    let mut record = json!({
         "sweeps": out.sweeps,
         "passes": out.passes,
-        "dipole_response": &out.dipole_response[..],
-        "dipole_residuals": out.dipole_residuals(),
+        "dipole_response": out.moment_response(1),
+        "dipole_residuals": out.moment_residuals(1),
         "polarizability": out.polarizability(),
     });
+    for (order, name) in (2..=out.highest).zip(&MOMENTS[1..]) {
+        record[format!("{name}_response")] = json!(out.moment_response(order));
+        record[format!("{name}_residuals")] = json!(out.moment_residuals(order));
+    }
     let keep = keeps_stacks(config);
     for ((file, shape), data) in array_files(config, &shared.dims)
         .into_iter()
@@ -1947,29 +2058,35 @@ fn to_mo(
     )
 }
 
-/// `d^x_c = μ_c·U^x + Z^c·r^x` into `into`, three a coordinate x, from
-/// the heap's U, B and `B̃`, columns of `vo`, `r^x = B̃^x − B^x`, and the
-/// dipole's solutions `z` and right-hand sides `mu`, three columns of `vo`
-/// each: `3 n_atom vo` products a component, on the step's thread.
-fn dipole_response(
+/// `d^x_e = M_e·U^x + Z^e·r^x` into `into`, an order after the other
+/// through `highest`, each `3 n_atom` rows of its `n_c` powers, from the
+/// heap's U, B and `B̃`, columns of `vo`, `r^x = B̃^x − B^x`, and the
+/// moments' solutions `z` and right-hand sides `mu`, [`columns`] of `vo`
+/// each in the same order: `3 n_atom vo` products a power, on the step's
+/// thread.
+fn moment_response(
     into: &mut [f64],
     (u, b, stationary): (&[f64], &[f64], &[f64]),
     (z, mu): (&[f64], &[f64]),
-    vo: usize,
+    (vo, highest): (usize, usize),
 ) {
-    let columns = u.chunks_exact(vo).zip(b.chunks_exact(vo));
-    for ((d, (u, b)), stationary) in into
-        .as_chunks_mut::<DIPOLE>()
-        .0
-        .iter_mut()
-        .zip(columns)
-        .zip(stationary.chunks_exact(vo))
-    {
-        for (c, d) in d.iter_mut().enumerate() {
-            let (z, mu) = (&z[c * vo..(c + 1) * vo], &mu[c * vo..(c + 1) * vo]);
-            *d = (0..vo)
-                .map(|e| mu[e] * u[e] + z[e] * (stationary[e] - b[e]))
-                .sum();
+    let x = u.len() / vo;
+    for order in 1..=highest {
+        let (start, nc) = (columns(order - 1), components(order).len());
+        let block = &mut into[x * start..x * (start + nc)];
+        let coordinates = u.chunks_exact(vo).zip(b.chunks_exact(vo));
+        for ((d, (u, b)), stationary) in block
+            .chunks_exact_mut(nc)
+            .zip(coordinates)
+            .zip(stationary.chunks_exact(vo))
+        {
+            for (c, d) in d.iter_mut().enumerate() {
+                let column = (start + c) * vo..(start + c + 1) * vo;
+                let (z, mu) = (&z[column.clone()], &mu[column]);
+                *d = (0..vo)
+                    .map(|e| mu[e] * u[e] + z[e] * (stationary[e] - b[e]))
+                    .sum();
+            }
         }
     }
 }

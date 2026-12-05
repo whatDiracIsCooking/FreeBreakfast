@@ -8,8 +8,10 @@
 //! bitwise: the response part, U and the residuals are the bytes the first
 //! run wrote, read back with no arithmetic between them,
 //! `hessian_response.json`'s `sweeps` and `passes` are integers, and its
-//! dipole response and dipole residuals are doubles written in their
-//! shortest round-tripping form and read back exactly (`float_roundtrip`). The MO
+//! moments' response terms and residuals, the dipole's, the quadrupole's
+//! and the octupole's under `[hessian] moment_derivatives = 3`, are
+//! doubles written in their shortest round-tripping form and read back
+//! exactly (`float_roundtrip`). The MO
 //! stacks and B have no accessor: the helper holds the loaded run's
 //! files, written from the `Output` it read, to the first run's bytes,
 //! which the first run wrote from its own. The Hessian after the loaded
@@ -41,6 +43,9 @@ const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
+/// The key that adds the quadrupole's and the octupole's columns.
+const OCTUPOLE: &str = "[hessian]\nmoment_derivatives = 3\n";
+
 /// The step's files.
 const FILES: [&str; 8] = [
     "hessian_response.json",
@@ -67,15 +72,17 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
     assert!(bitwise(&read, data), "{file} holds the Output's bytes");
 }
 
-/// Water's response written, then loaded: each file the `Output`'s bytes
-/// in C order; the loaded response part, U, residuals, sweeps and passes
-/// bitwise; the Hessian after it at its bar. A `hessian_response.json`
-/// that is not the record is refused at a dry setup.
+/// Water's response written, then loaded, its moments' columns through
+/// the octupole's: each file the `Output`'s bytes in C order; the loaded
+/// response part, U, residuals, the moments' response terms and
+/// residuals, sweeps and passes bitwise; the Hessian after it at its bar.
+/// A `hessian_response.json` that is not the record, or that holds no
+/// octupole's response term, is refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_hessian_response_gives_the_same_hessian() {
     let (ran, loaded) = common::round_trip::<HessianResponseStep>(
-        &format!("{WATER}[hessian_response]\n"),
+        &format!("{WATER}{OCTUPOLE}[hessian_response]\n"),
         Backing::Real,
         "hessian_response_files_device",
         &FILES,
@@ -93,14 +100,27 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         ("response part", b.response(), a.response()),
         ("U", b.u(), a.u()),
         ("residuals", b.residuals(), a.residuals()),
-        (
-            "dipole residuals",
-            b.dipole_residuals(),
-            a.dipole_residuals(),
-        ),
-        ("dipole response", b.dipole_response(), a.dipole_response()),
     ] {
         assert!(bitwise(got, want), "the loaded {what}");
+    }
+    for order in 1..=3 {
+        let nc = (order + 1) * (order + 2) / 2;
+        assert_eq!(a.moment_response(order).len(), x * nc, "order {order}");
+        assert_eq!(a.moment_residuals(order).len(), nc, "order {order}");
+        for (what, got, want) in [
+            (
+                "residuals",
+                b.moment_residuals(order),
+                a.moment_residuals(order),
+            ),
+            (
+                "response",
+                b.moment_response(order),
+                a.moment_response(order),
+            ),
+        ] {
+            assert!(bitwise(got, want), "the loaded order {order}'s {what}");
+        }
     }
     assert_eq!(
         (b.sweeps(), b.passes(), b.atoms()),
@@ -108,8 +128,8 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
         "the CPHF's record and the batch"
     );
     println!(
-        "water: the loaded response part, U, residuals and dipole response bitwise; {} sweeps, \
-         {} passes",
+        "water: the loaded response part, U, residuals and moments' response bitwise; {} \
+         sweeps, {} passes",
         b.sweeps(),
         b.passes()
     );
@@ -156,6 +176,28 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     assert!(
         error.message.starts_with("[hessian_response] load = true")
             && error.message.contains(FILES[0]),
+        "{}",
+        error.message
+    );
+
+    // A record written below the octupole: its octupole's term missing.
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(FILES[0])).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("octupole_response");
+    std::fs::write(input.join(FILES[0]), record.to_string()).unwrap();
+    let mut config = Config::parse(
+        &format!("{WATER}{OCTUPOLE}[hessian_response]\nload = true\n"),
+        &common::geometry(""),
+    )
+    .unwrap();
+    config.output = None;
+    config.input = Some(input.clone());
+    let Err(error) = run(config, Backing::Dry) else {
+        panic!("a record with no octupole's response term is refused at order 3");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+    assert!(
+        error.message.contains("octupole_response holds 0 values"),
         "{}",
         error.message
     );
