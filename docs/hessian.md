@@ -612,13 +612,26 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
 - **`EriManager::hessian`**, the explicit pass and the cross terms
   (`df_eri/hessian.rs`), the cross terms' least buffer
   `EriManager::hessian_least` and its scratch
-  `EriManager::hessian_scratch`. The gradient pass's second pass is
+  `EriManager::hessian_scratch`, at the number of Coulomb pairs. The
+  explicit pass takes what `EriManager::three_center` takes, a store
+  `n_aux × n_occ × k` in [`mp2_gradient.md`](mp2_gradient.md)'s layout
+  ("The store") with its left and right factors and scale, and a list of
+  Coulomb pairs, and the DF-RHF Hessian is its case k = `n_occ`: one pass,
+  `df_hessian` handing it the gradient pass's fitted pairs, C on both
+  sides at s = −1, and one pair, `d = 2 Σ_i c_ii` against the SCF's D.
+  Its batches are `three_center`'s at the J/K width, so
+  `three_center_least` and `three_center_fits` at the same store and
+  pairs are its least and the plan's question; nothing in its scratch
+  grows with k. The cross terms read the store as the DF-RHF pairs and
+  its left factor as C, so a call that asks for them passes k = `n_occ`
+  and one pair. The gradient pass's second pass is
   shared, so that the Γ of a batch feeds either kernel: the
   `ssd2eri3` launch is a match arm beside `ssgeri3`'s in `gradient.rs`'s
   batch launch, since both take the same cells and Γ, and `hessian.rs`
   holds the call, its scratch and the walk. `HessianInto::gradient`
   runs `ssgeri3` at the same Γ beside it, the gradient at fixed Γ whose
-  difference the explicit term is.
+  difference the explicit term is, and `three_center`'s term at the same
+  store and pairs.
 - **`EriManager::jk_derivative`**, J^(x) and K^(x) for a run of atoms
   (`df_eri/jk_derivative.rs`), with its least buffer
   `EriManager::jk_derivative_least` and `jk_derivative_fits`.

@@ -175,6 +175,8 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
+    /// The store probes' ([`StoreProbe`]), by `WHICH`.
+    store: [Slot<StoreOutput>; 5],
 }
 
 impl Bus for Run {
@@ -322,7 +324,7 @@ impl Step<Run> for Probe {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
         let (device, pinned) = match s.job {
             Job::Gradient => EriManager::gradient_scratch(&s.dims, n_atom),
-            Job::Hessian { .. } => EriManager::hessian_scratch(&s.dims, n_atom),
+            Job::Hessian { .. } => EriManager::hessian_scratch(&s.dims, n_atom, 1),
         };
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
@@ -363,33 +365,33 @@ impl Step<Run> for Probe {
         let eri = view.read(EriS);
         out.jk_width = eri.manager.jk_width();
         let c = part(&out.c, 0, n * o);
+        // D = 2 C Cᵀ, the gradient's Coulomb density and the explicit
+        // pass's pair's.
+        let (op_n, op_t) = (
+            wwr_blas_operation::WWR_BLAS_OP_N,
+            wwr_blas_operation::WWR_BLAS_OP_T,
+        );
+        gpu.gemm(
+            op_n, op_t, ni, ni, o as i32, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
+        )?;
         match s.job {
-            Job::Gradient => {
-                let (op_n, op_t) = (
-                    wwr_blas_operation::WWR_BLAS_OP_N,
-                    wwr_blas_operation::WWR_BLAS_OP_T,
-                );
-                gpu.gemm(
-                    op_n, op_t, ni, ni, o as i32, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
-                )?;
-                eri.manager.gradient(
-                    &s.dims,
-                    (&s.basis, &s.aux),
-                    held,
-                    scratch,
-                    part(&out.d, 0, n * n),
-                    &[(c, o, -1.0)],
-                    &mut out.pairs,
-                    {
-                        let ([gj, gk], [wj, wk]) = (&mut out.three_center, &mut out.w);
-                        GradientInto {
-                            three_center: gj,
-                            w: wj,
-                            exchange: Some((gk, wk)),
-                        }
-                    },
-                )
-            }
+            Job::Gradient => eri.manager.gradient(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                scratch,
+                part(&out.d, 0, n * n),
+                &[(c, o, -1.0)],
+                &mut out.pairs,
+                {
+                    let ([gj, gk], [wj, wk]) = (&mut out.three_center, &mut out.w);
+                    GradientInto {
+                        three_center: gj,
+                        w: wj,
+                        exchange: Some((gk, wk)),
+                    }
+                },
+            ),
             Job::Hessian { split, cross } => {
                 if cross.is_some() {
                     let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
@@ -398,13 +400,16 @@ impl Step<Run> for Probe {
                 }
                 let [three_center, h_k] = &mut out.hessian;
                 let [cj, ck] = &mut out.cross;
+                // The DF-RHF store: the pairs against C on both sides, and
+                // its one pair, d = 2 Σ_i c_ii against D.
+                let d = fitted_coulomb(&s.pairs, q, o);
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
                     held,
                     scratch,
-                    (c, o),
-                    &s.pairs,
+                    &[(&d, part(&out.d, 0, n * n))],
+                    (&s.pairs, c, c, -1.0),
                     HessianInto {
                         three_center,
                         exchange: split.then_some(h_k.as_mut_slice()),
@@ -416,6 +421,14 @@ impl Step<Run> for Probe {
             }
         }
     }
+}
+
+/// The DF-RHF pass's fitted Coulomb vector, `d = 2 Σ_i c_ii` over the
+/// fitted pairs `pairs`, `n_aux = q` rows of `o²` pairs.
+fn fitted_coulomb(pairs: &[f64], q: usize, o: usize) -> Vec<f64> {
+    (0..q)
+        .map(|row| 2.0 * (0..o).map(|i| pairs[q * (i + o * i) + row]).sum::<f64>())
+        .collect()
 }
 
 /// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
@@ -518,6 +531,7 @@ fn run_on(
         },
         eri: Slot::new(),
         probe: Slot::new(),
+        store: std::array::from_fn(|_| Slot::new()),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
@@ -1021,4 +1035,338 @@ fn gpus_of_one_card_give_one_gpus_explicit_and_cross_terms() {
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_devices_give_one_gpus_explicit_and_cross_terms() {
     across_gpus_against_one(&[0, 1]);
+}
+
+/// What a store probe computes ([`StoreProbe`]'s `WHICH`): the explicit
+/// pass over the seeded store and both Coulomb pairs, with the gradient's
+/// term at the same Γ beside it (`HessianInto::gradient`).
+const WHOLE: usize = 0;
+/// The store alone, beside a pair of a zero vector.
+const STORE: usize = 1;
+/// The first Coulomb pair alone, beside a zero store.
+const FIRST: usize = 2;
+/// The second Coulomb pair alone, beside a zero store.
+const SECOND: usize = 3;
+/// `EriManager::three_center` at the whole's store and pairs.
+const THREE_CENTER: usize = 4;
+
+/// What a store probe leaves: its right factor and two densities on gpu0,
+/// their staging, and on the host the explicit pass's term, the
+/// gradient's term at the same Γ, and the J/K width its batches keep.
+struct StoreOutput {
+    r: DeviceBuf<f64>,
+    d1: DeviceBuf<f64>,
+    d2: DeviceBuf<f64>,
+    h_n2: Option<PinnedBuf<f64>>,
+    hessian: Vec<f64>,
+    gradient: Vec<f64>,
+    jk_width: usize,
+}
+
+/// A seeded `q × m` of mixed sign, column-major.
+fn seeded(q: usize, m: usize, seed: usize) -> Vec<f64> {
+    (0..q * m)
+        .map(|i| (((i + seed) * 6007 % 1009) as f64 / 1009.0 - 0.5) * 0.6)
+        .collect()
+}
+
+/// The second Coulomb pair's density, `n × n` of mixed sign, not
+/// symmetric: Γ need not be.
+fn density_of(n: usize) -> Vec<f64> {
+    (0..n * n)
+        .map(|i| ((i * 4999 % 997) as f64 / 997.0 - 0.5) * 0.3)
+        .collect()
+}
+
+/// A reader of the manager that calls the explicit pass, or
+/// `EriManager::three_center`, at the piece `WHICH` names, on a seeded
+/// store of `N_OCC × n_mo` columns: the left factor the fixed C
+/// ([`c_of`]), the right one an `n_ao × n_mo` whose first columns are C,
+/// the scale −1, and the pairs a seeded vector against `2 C Cᵀ` and another
+/// against [`density_of`]. A step each, since a call carves its scratch
+/// once a step.
+#[derive(Clone, Copy)]
+struct StoreProbe<const WHICH: usize>;
+
+impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
+    const NAME: &'static str = ["whole", "store", "first", "second", "three_center"][WHICH];
+    type Output = StoreOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<StoreOutput> {
+        &bus.store[WHICH]
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
+        let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
+        let pairs = if matches!(WHICH, WHOLE | THREE_CENTER) {
+            2
+        } else {
+            1
+        };
+        let (device, pinned) = if WHICH == THREE_CENTER {
+            EriManager::three_center_scratch(&s.dims, n_atom, pairs, (0, 0))
+        } else {
+            EriManager::hessian_scratch(&s.dims, n_atom, pairs)
+        };
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        let n3 = 3 * n_atom;
+        Ok(StoreOutput {
+            r: budget.device(0, n * n),
+            d1: budget.device(0, n * n),
+            d2: budget.device(0, n * n),
+            h_n2: Some(budget.pinned(0, n * n)),
+            hessian: vec![0.0; n3 * n3],
+            gradient: vec![0.0; n3],
+            jk_width: 0,
+        })
+    }
+
+    fn run(
+        out: &mut StoreOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, N_OCC);
+        let ni = n as i32;
+        let gpu = held.gpu(0);
+        let mut h = out.h_n2.take().expect("the staging is home");
+        h.copy_from_slice(&c_of(n, n));
+        let mut h = gpu.stream().upload(&mut out.r, h)?.sync()?;
+        h.copy_from_slice(&density_of(n));
+        out.h_n2 = Some(gpu.stream().upload(&mut out.d2, h)?.sync()?);
+        // The first pair's density, 2 C Cᵀ at the left factor.
+        let (op_n, op_t) = (
+            wwr_blas_operation::WWR_BLAS_OP_N,
+            wwr_blas_operation::WWR_BLAS_OP_T,
+        );
+        gpu.gemm(
+            op_n,
+            op_t,
+            ni,
+            ni,
+            o as i32,
+            2.0,
+            &out.r,
+            ni,
+            &out.r,
+            ni,
+            0.0,
+            &mut out.d1,
+            ni,
+        )?;
+        let (d1, d2, zero) = (seeded(q, 1, 1), seeded(q, 1, 3), vec![0.0; q]);
+        let first = (&d1[..], part(&out.d1, 0, n * n));
+        let second = (&d2[..], part(&out.d2, 0, n * n));
+        // The store, `(Q, i, p)` at `Q + q (i + o p)`, or zeros.
+        let mut store = seeded(q, o * n, 5);
+        if matches!(WHICH, FIRST | SECOND) {
+            store.fill(0.0);
+        }
+        let pairs: &[_] = match WHICH {
+            STORE => &[(&zero[..], part(&out.d1, 0, n * n))],
+            FIRST => &[first],
+            SECOND => &[second],
+            _ => &[first, second],
+        };
+        let (left, right) = (part(&out.r, 0, n * o), part(&out.r, 0, n * n));
+        let manager = &view.read(EriS).manager;
+        out.jk_width = manager.jk_width();
+        if WHICH == THREE_CENTER {
+            return manager.three_center(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                (scratch, (0, 0)),
+                pairs,
+                (&store, left, right, -1.0),
+                &mut out.gradient,
+                None,
+            );
+        }
+        manager.hessian(
+            &s.dims,
+            (&s.basis, &s.aux),
+            held,
+            scratch,
+            pairs,
+            (&store, left, right, -1.0),
+            HessianInto {
+                three_center: &mut out.hessian,
+                exchange: None,
+                gradient: (WHICH == WHOLE).then_some(out.gradient.as_mut_slice()),
+                cross: None,
+            },
+        )
+    }
+}
+
+/// What a plan of the store probes left, by `WHICH`: each explicit term
+/// and each gradient term (empty where its probe did not run), and the
+/// whole's J/K width with the aux functions.
+struct StoreFound {
+    hessian: [Vec<f64>; 5],
+    gradient: [Vec<f64>; 5],
+    jk_width: usize,
+    n_aux: usize,
+}
+
+/// The store probes on the skew water, on a GPU on each device of
+/// `devices`, at `mem_per_gpu`: all five with `pieces`, else the whole
+/// alone.
+fn store_on(devices: &[i32], mem_per_gpu: Option<u64>, pieces: bool) -> StoreFound {
+    let m = water();
+    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            mem_per_gpu,
+            c: c_of(n, N_OCC),
+            n_occ: N_OCC,
+            job: EXPLICIT,
+            pairs: Vec::new(),
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+        store: std::array::from_fn(|_| Slot::new()),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(StoreProbe::<WHOLE>);
+    if pieces {
+        dag.add(StoreProbe::<STORE>)
+            .add(StoreProbe::<FIRST>)
+            .add(StoreProbe::<SECOND>)
+            .add(StoreProbe::<THREE_CENTER>);
+    }
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let mut found = StoreFound {
+        hessian: std::array::from_fn(|_| Vec::new()),
+        gradient: std::array::from_fn(|_| Vec::new()),
+        jk_width: plan.output(StoreProbe::<WHOLE>).jk_width,
+        n_aux: q,
+    };
+    let mut keep = |which: usize, out: &StoreOutput| {
+        found.hessian[which].clone_from(&out.hessian);
+        found.gradient[which].clone_from(&out.gradient);
+    };
+    keep(WHOLE, &plan.output(StoreProbe::<WHOLE>));
+    if pieces {
+        keep(STORE, &plan.output(StoreProbe::<STORE>));
+        keep(FIRST, &plan.output(StoreProbe::<FIRST>));
+        keep(SECOND, &plan.output(StoreProbe::<SECOND>));
+        keep(THREE_CENTER, &plan.output(StoreProbe::<THREE_CENTER>));
+    }
+    found
+}
+
+/// The bar of the store's pass against its pieces, the narrowest batches
+/// and two logical GPUs against the plain run, hartree/bohr², and of its
+/// gradient against `EriManager::three_center`'s, hartree/bohr: `√N ε` of
+/// the kernels' atomic adds over terms of a few units.
+const STORE_BAR: f64 = 1e-11;
+
+/// The explicit pass on the skew water at a seeded store of `k = n_mo`
+/// columns and two Coulomb pairs (`docs/mp2_hessian.md`, "The Hessian"),
+/// each within 1e-11, `√N ε` of the atomic adds:
+///
+/// - against the sum of its pieces, the store alone (beside a pair of a
+///   zero vector) and each pair alone (beside a zero store), a call each:
+///   Γ is linear, and so is `ssd2eri3` in it, so the split is exact but
+///   for the order of the sums;
+/// - its gradient at the same Γ (`HessianInto::gradient`), hartree/bohr,
+///   against `EriManager::three_center`'s at the same store and pairs:
+///   the same second pass at `ssgeri3`, but at the J/K width.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn explicit_pass_over_a_store_of_every_orbital_is_the_sum_of_its_pieces() {
+    let plain = store_on(&[0], None, true);
+    let whole = &plain.hessian[WHOLE];
+    let size = worst(whole, whole).1;
+    println!(
+        "max |H| = {size:.3e}, max |g| = {:.3e}; batches of at most {} rows of {}",
+        worst(&plain.gradient[WHOLE], &plain.gradient[WHOLE]).1,
+        plain.jk_width,
+        plain.n_aux
+    );
+    assert!(size > 1e-2, "the term is not empty: {whole:?}");
+    for piece in [STORE, FIRST, SECOND] {
+        let largest = worst(&plain.hessian[piece], &plain.hessian[piece]).1;
+        assert!(largest > 1e-3, "piece {piece} is not empty");
+    }
+    let pieces: Vec<f64> = (0..whole.len())
+        .map(|i| plain.hessian[STORE][i] + plain.hessian[FIRST][i] + plain.hessian[SECOND][i])
+        .collect();
+    for (what, got, want) in [
+        ("the sum of the pieces", &pieces, whole),
+        (
+            "the gradient beside it against three_center's",
+            &plain.gradient[WHOLE],
+            &plain.gradient[THREE_CENTER],
+        ),
+    ] {
+        let (off, largest) = worst(got, want);
+        println!("{what}: max |difference| = {off:.2e} of {largest:.3e}");
+        assert!(largest > 1e-3, "{what}: not empty");
+        assert!(off <= STORE_BAR, "{what}: {got:?} against {want:?}");
+    }
+}
+
+/// The store's pass at the narrowest batches the least `[eri]
+/// mem_per_gpu` gives, many of them, and on two logical GPUs of one card,
+/// against the plain run, within 1e-11 hartree/bohr²: the whole store's
+/// pass alone in each plan.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_stores_pass_at_the_narrowest_batches_and_on_two_gpus_is_the_plain_ones() {
+    let plain = store_on(&[0], None, false);
+    let narrow = store_on(&[0], Some(least(&water())), false);
+    let two = store_on(&[0, 0], None, false);
+    assert!(
+        8 * narrow.jk_width < narrow.n_aux,
+        "the narrowest batches are many: {} rows of {}",
+        narrow.jk_width,
+        narrow.n_aux
+    );
+    for (what, found) in [("narrowest", &narrow), ("two logical GPUs", &two)] {
+        let (off, largest) = worst(&found.hessian[WHOLE], &plain.hessian[WHOLE]);
+        println!(
+            "{what}: batches of at most {} rows of {}, max |against the plain run| = {off:.2e} \
+             of {largest:.3e}",
+            found.jk_width, found.n_aux
+        );
+        assert!(off <= STORE_BAR, "{what}: off the plain run by {off:e}");
+    }
 }

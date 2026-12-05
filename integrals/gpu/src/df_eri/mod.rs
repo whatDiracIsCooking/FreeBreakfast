@@ -32,8 +32,9 @@
 //!   exchange factors ([`ExchangeFactor`]), its terms left in a
 //!   [`GradientInto`] (`docs/gradient.md`, "The manager's call").
 //! - [`EriManager::hessian`]: the Hessian's explicit pass, the gradient
-//!   pass's second pass at the second-derivative kernel over the pairs the
-//!   gradient pass left, and its cross terms over the fit, its terms left
+//!   pass's second pass at the second-derivative kernel over a caller's
+//!   store and Coulomb pairs, as [`EriManager::three_center`]'s, and its
+//!   cross terms over the fit, its terms left
 //!   in a [`HessianInto`] (`docs/hessian.md`, "The manager's calls").
 //! - [`EriManager::transform`]: B's rows carried into a left and a right
 //!   block of orbital columns, `(C_leftᵀ B_Q C_right)_pq`, left in the

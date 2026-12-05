@@ -86,14 +86,14 @@ pub type CoulombPair<'a> = (&'a [f64], Part<'a, f64>);
 /// factor on both sides ([`stores_of`]).
 #[derive(Clone, Copy)]
 pub(super) struct Store<'a> {
-    left: Part<'a, f64>,
-    right: Part<'a, f64>,
-    shape: (usize, usize),
-    scale: f64,
+    pub(super) left: Part<'a, f64>,
+    pub(super) right: Part<'a, f64>,
+    pub(super) shape: (usize, usize),
+    pub(super) scale: f64,
 }
 
 /// Each exchange factor's store: the factor on both sides, `k × k`.
-pub(super) fn stores_of<'a>(exchange: &[ExchangeFactor<'a>]) -> Vec<Store<'a>> {
+fn stores_of<'a>(exchange: &[ExchangeFactor<'a>]) -> Vec<Store<'a>> {
     (exchange.iter())
         .map(|&(c, k, scale)| Store {
             left: c,
@@ -469,7 +469,7 @@ pub(super) fn records<'s>(
 
 /// A GPU's D and factors: gpu0's the caller's, every other GPU's its
 /// copies in `copies`, D's then each factor's.
-pub(super) fn inputs<'a>(
+fn inputs<'a>(
     copies: &'a [DeviceTenant<f64>],
     coulomb: Part<'a, f64>,
     exchange: &[ExchangeFactor<'a>],
@@ -488,7 +488,7 @@ pub(super) fn inputs<'a>(
 /// On several GPUs, gpu0's D and each factor to every other GPU through
 /// the host, into the copies of `gl`, behind the work on `gpu0`'s stream
 /// so far; nothing on one GPU.
-pub(super) fn copy_out(
+fn copy_out(
     state: &mut [GpuState],
     gpu0: &GpuResources,
     gl: &GradientLayout,
@@ -504,7 +504,7 @@ pub(super) fn copy_out(
 /// On several GPUs, gpu0's `srcs` to every other GPU through the host,
 /// into the copies of `gl` in their order, behind the work on `gpu0`'s
 /// stream so far; nothing on one GPU.
-fn copy_parts(
+pub(super) fn copy_parts(
     state: &mut [GpuState],
     gpu0: &GpuResources,
     gl: &GradientLayout,
@@ -778,24 +778,32 @@ impl EriManager {
         Some((staged, widest(staged, most, &|w| fits((staged, w)))))
     }
 
-    /// The cut of a three-center pass on `n_gpus` GPUs, from gpu0's
-    /// records `bra`, with exchange factors of `ks` columns: each class's
-    /// kept pairs, the aux batch width (the widest whose batch fits the ERI
-    /// buffer and pinned staging of `room` bytes, never past
-    /// [`Self::jk_width`]), the batches, their launches and the layout;
-    /// `None` when no batch of one aux shell fits. `split` puts Coulomb's
-    /// and exchange's terms apart.
+    /// The cut of the Hessian's explicit pass on `n_gpus` GPUs, from
+    /// gpu0's records `bra`, over a store of `shape` left and right
+    /// columns and `pairs` Coulomb pairs, as [`Self::three_center`]'s:
+    /// each class's kept pairs, the aux batch width (the widest whose
+    /// batch fits the ERI buffer and pinned staging of `room` bytes, never
+    /// past [`Self::jk_width`]), the batches, their launches and the
+    /// layout; `None` when no batch of one aux shell fits. `split` puts
+    /// Coulomb's and exchange's terms apart.
     pub(super) fn plan<'p>(
         &self,
         d: &'p EriDims,
         bases: (&'p BasisSet, &'p BasisSet),
         bra: &BraRecords<'_>,
-        (ks, n_gpus): (&[usize], usize),
+        (shape, pairs, n_gpus): ((usize, usize), usize, usize),
         room: (usize, usize),
         split: bool,
     ) -> Option<Plan<'p>> {
-        let stores = (&square(ks)[..], copy_lens(d.n_ao, ks, n_gpus), n_gpus);
-        self.cut(d, bases, bra, stores, room, (split, false))
+        let copies = store_copy_lens(d.n_ao, shape, pairs, n_gpus);
+        self.cut(
+            d,
+            bases,
+            bra,
+            (&[shape], copies, n_gpus),
+            room,
+            (split, false),
+        )
     }
 
     /// [`Self::plan`] over stores of `shapes` left and right columns, a

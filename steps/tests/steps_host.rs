@@ -1397,7 +1397,7 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 /// `[gradient]` and `[hessian]` filled at their defaults; `df_hessian` and
 /// `hessian_response` on every GPU (here one) under the manager's lock and
 /// `hessian` on gpu0. Their scratch: `df_hessian`'s the manager's
-/// `hessian_scratch` on every GPU, then M¹ and its host end on gpu0;
+/// `hessian_scratch` on every GPU, then M¹, its host end and d's on gpu0;
 /// `hessian_response`'s on gpu0 alone, the derivative J/K's records first
 /// (`EriManager::gradient_scratch`), then at least its batch's two AO
 /// stacks on the device and three pinned beside M¹; `hessian`'s the
@@ -1460,12 +1460,13 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     assert!((1..=dims.n_atom).contains(&atoms), "{atoms}");
     let w = 3 * atoms;
 
-    let (device, pinned) = EriManager::hessian_scratch(&dims.eri, dims.n_atom);
+    let (device, pinned) = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1);
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     dev.span::<u8>(device);
     pin.span::<u8>(pinned);
     dev.span::<f64>(3 * q * q);
     pin.span::<f64>(3 * q * q);
+    pin.span::<f64>(q);
     assert_eq!(
         regions_of(&plan, "df_hessian"),
         [
