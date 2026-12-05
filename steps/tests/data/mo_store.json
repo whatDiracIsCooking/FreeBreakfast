@@ -1,0 +1,47 @@
+{
+ "name": "h2o",
+ "command": "OMP_NUM_THREADS=1 uv run --frozen --group tools python steps/tests/data/mo_store_reference.py",
+ "atoms": [
+  {
+   "symbol": "O",
+   "coord": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    1.43,
+    0.21,
+    -1.07
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    -1.38,
+    0.35,
+    -1.12
+   ]
+  }
+ ],
+ "basis": "cc-pvdz",
+ "aux_basis": "cc-pvdz-jkfit",
+ "conv_tol": 1e-12,
+ "conv_tol_grad": 1e-10,
+ "nao": 24,
+ "naux": 116,
+ "nocc": 5,
+ "energy": -76.02674469539535,
+ "largest": 1.3293756808969444,
+ "f_vo": 1.7994661843935753e-11,
+ "m_lowest": 0.35124328191073834,
+ "b_norm": 1.3862261217840985,
+ "s_max": 40.95325797642151,
+ "c": "mo_store_h2o_c.npy",
+ "oo": "mo_store_h2o_oo.npy",
+ "vo": "mo_store_h2o_vo.npy",
+ "vv": "mo_store_h2o_vv.npy"
+}

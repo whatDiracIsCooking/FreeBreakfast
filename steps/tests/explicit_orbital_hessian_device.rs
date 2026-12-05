@@ -29,6 +29,12 @@
 //!   `common::round_trip`, which loads one step alone: the store is in its
 //!   writer's orbitals, and a Hessian over another SCF's, whose signs need
 //!   not match, is off by 1e-2 hartree/bohr² (measured once, then refused).
+//! - **The written MO store against PySCF** (tier 4): the skew water's
+//!   store written beside its loaded SCF, the three files against PySCF's
+//!   `cderi` carried to its orbitals (`tests/data/mo_store_reference.py`),
+//!   each orbital's sign aligned to the reference's, at
+//!   [`mo_store_bar`]'s bar from the SCFs' convergence and the transforms'
+//!   rounding.
 
 #![allow(
     clippy::disallowed_macros,
@@ -39,11 +45,13 @@ mod common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Executor};
+use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, HessianResponseStep, HessianStep, MainBus,
-    MoStoreStep, Run, plan, run,
+    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
+    HessianStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Run, ScfStep,
+    StepTable, plan, run,
 };
+use serde_json::Value;
 
 use common::{max_abs, max_abs_difference};
 
@@ -264,4 +272,137 @@ fn waters_loaded_mo_store_gives_the_same_hessian() {
         "{}",
         error.message
     );
+}
+
+/// The bar of the written store against PySCF's, from `reference`
+/// (`tests/data/mo_store.json`) and the loaded SCF's `residual`, its
+/// `‖Xᵀ (F D S − S D F) X‖_F`.
+///
+/// **The SCFs' convergence.** Each SCF's orbitals are a rotation κ off the
+/// converged ones, `κ = M⁻¹ F_vo` to first order, M the real RHF orbital
+/// Hessian, so `‖κ‖_F ≤ ‖F_vo‖_F / λ_min(M)`. The tree's commutator in an
+/// orthonormal basis has the blocks `±2 F_ai`, so its `‖F_vo‖_F` is
+/// `residual / (2√2)`; PySCF's is the reference's `f_vo`. A rotation κ
+/// moves `(pq|Q) = c_pᵀ B_Q c_q` by at most `2 ‖κ‖_F ‖B̃_Q‖₂`, B̃_Q row
+/// Q over every orbital, of which the reference records the largest
+/// spectral norm (`b_norm`) and `λ_min(M)` (`m_lowest`).
+///
+/// **The transforms' rounding.** An element is two dot products of
+/// `n_ao` terms on each side, `B_Q C_p` then `C_qᵀ (B_Q C_p)`, each
+/// rounding at most `2 n_ao ε S`, `S = Σ_mn |C_mp| |B_Q,mn| |C_nq|`, whose
+/// largest the reference records (`s_max`): `4 n_ao ε S` for the two
+/// sides. B itself is the tree's fit against PySCF's `cderi` within 1e-10
+/// of its largest element (`chain_device.rs`'s `waters_b_matches_pyscf`),
+/// a term of this rounding's size carried through `|C| |ΔB| |C|`, not
+/// counted apart.
+fn mo_store_bar(reference: &Value, residual: f64) -> f64 {
+    let at = |key: &str| reference[key].as_f64().unwrap();
+    let n_ao = at("nao");
+    let f_vo = residual / (2.0 * std::f64::consts::SQRT_2) + at("f_vo");
+    let rotation = 2.0 * f_vo / at("m_lowest") * at("b_norm");
+    rotation + 4.0 * n_ao * f64::EPSILON * at("s_max")
+}
+
+/// The skew water's MO store written beside its loaded SCF
+/// (`common::loaded`), the chain to the store alone, against PySCF's
+/// `cderi` in the SCF's orbitals (`tests/data/mo_store_reference.py`):
+/// each orbital's sign is fixed by its overlap with the reference's
+/// orbital, `s_p = sign(Σ_m C_mp C^ref_mp)` (the skew water has no
+/// degenerate orbital, so each overlap is near `±‖C^ref_p‖²`), and every
+/// element `(pq|Q)` of the three files, times `s_p s_q`, is held to the
+/// reference at [`mo_store_bar`]. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_written_mo_store_is_pyscfs_transformed_cderi() {
+    let reference: Value =
+        serde_json::from_str(&std::fs::read_to_string(common::data("mo_store.json")).unwrap())
+            .unwrap();
+    let array = |key: &str| {
+        fb_io::npy::read_npy(&common::data(reference[key].as_str().unwrap()))
+            .unwrap()
+            .data
+    };
+    let dir = common::fresh_output("explicit_orbital_hessian_device_mo_store");
+    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    config.mo_store = Some(StepTable {
+        load: false,
+        write: Some(true),
+    });
+    config.output = Some(dir.clone());
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(MoStoreStep);
+    let executor = Executor::new(config.resources.host_task_threads);
+    let plan = dag
+        .build(MainBus::setup(config, Backing::Real).unwrap())
+        .unwrap();
+    plan.budget(&executor).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    plan.execute(&executor)
+        .expect("the chain to the MO store runs");
+    let scf = plan.output(ScfStep);
+    assert!(scf.converged());
+    let dims = &plan.bus().shared().dims;
+    let (n, o) = (dims.n_ao, dims.n_beta);
+    let v = n - o;
+    let as_usize = |key: &str| reference[key].as_u64().unwrap() as usize;
+    assert_eq!(
+        (n, o, dims.eri.n_aux),
+        (as_usize("nao"), as_usize("nocc"), as_usize("naux"))
+    );
+    let (c, c_ref) = (scf.c(), array("c"));
+    let sign: Vec<f64> = (0..n)
+        .map(|p| {
+            let column = |c: &[f64]| c[n * p..][..n].to_vec();
+            let (mine, theirs) = (column(c), column(&c_ref));
+            let dot: f64 = mine.iter().zip(&theirs).map(|(x, y)| x * y).sum();
+            let norm: f64 = theirs.iter().map(|y| y * y).sum();
+            assert!(
+                dot.abs() >= 0.5 * norm,
+                "orbital {p} is the reference's: {dot} of {norm}"
+            );
+            dot.signum()
+        })
+        .collect();
+    // Each block's pairs, `(p, q)` in the file's order.
+    let triangle = |base: usize, k: usize| {
+        (0..k).flat_map(move |p| (0..=p).map(move |q| (base + p, base + q)))
+    };
+    let pairs: [Vec<(usize, usize)>; 3] = [
+        triangle(0, o).collect(),
+        (0..o)
+            .flat_map(|i| (0..v).map(move |a| (o + a, i)))
+            .collect(),
+        triangle(o, v).collect(),
+    ];
+    let bar = mo_store_bar(&reference, scf.residual());
+    let mut report = format!("skew water's MO store against PySCF, bar {bar:.2e}:");
+    for ((file, key), pairs) in ["mo_store_oo.npy", "mo_store_vo.npy", "mo_store_vv.npy"]
+        .into_iter()
+        .zip(["oo", "vo", "vv"])
+        .zip(&pairs)
+    {
+        let written = fb_io::npy::read_npy(&dir.join(file)).unwrap();
+        let want = array(key);
+        assert_eq!(written.shape, [pairs.len(), dims.eri.n_aux], "{file}");
+        let mut off = 0.0_f64;
+        for (at, (got, want)) in written.data.iter().zip(&want).enumerate() {
+            let (p, q) = pairs[at % pairs.len()];
+            let d = (sign[p] * sign[q] * got - want).abs();
+            off = if d.is_nan() {
+                f64::INFINITY
+            } else {
+                off.max(d)
+            };
+        }
+        report += &format!(" {key} {off:.2e} of max {:.3};", max_abs(&want));
+        assert!(off <= bar, "{report}");
+    }
+    println!("{report}");
 }
