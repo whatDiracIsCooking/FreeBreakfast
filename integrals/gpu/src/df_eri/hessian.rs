@@ -21,12 +21,13 @@ use fb_core_gpu::flow::{Held, fan_out};
 
 use super::fragments::{Fragment, broadcast, reduce};
 use super::gradient::{
-    CoulombPair, Kernel, Plan, Store, copies_of, copy_parts, records, three_center,
+    Carved, CoulombPair, Kernel, Plan, ResidentScratch, Store, copies_of, copy_parts, records,
+    three_center,
 };
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_pairs,
 };
-use super::layout::{Regions, ScratchLayout, scratch_layout, share, widest};
+use super::layout::{Regions, ScratchLayout, scratch_layout_past, share, widest};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
 use crate::records::BraRecords;
@@ -69,7 +70,8 @@ pub struct HessianInto<'a> {
 }
 
 /// The explicit pass's resident scratch on each GPU, in the caller's
-/// lease: the records the build's scratch holds (`scratch_layout`), then
+/// lease past another tenant's bytes: the records the build's scratch
+/// holds (`scratch_layout_past`), then
 /// each Coulomb pair's fitted vector, the accumulators, the Hessian's two
 /// terms and the gradient's two, and the cross terms' two Gram matrices,
 /// each with its host end, and their Coulomb vectors, the store's and the
@@ -87,8 +89,13 @@ struct HessianScratch {
     h_gram: Span<f64>,
 }
 
-fn hessian_scratch(d: &EriDims, n_atom: usize, pairs: usize) -> HessianScratch {
-    let mut base = scratch_layout(d);
+fn hessian_scratch(
+    d: &EriDims,
+    n_atom: usize,
+    pairs: usize,
+    past: (usize, usize),
+) -> HessianScratch {
+    let mut base = scratch_layout_past(d, past);
     let q = d.n_aux;
     let (hl, gl) = (
         2 * Kernel::Hessian.len(n_atom),
@@ -121,9 +128,10 @@ fn hessian_scratch(d: &EriDims, n_atom: usize, pairs: usize) -> HessianScratch {
     }
 }
 
-/// One GPU's part of the explicit pass: its records, formed again on its
-/// stream, and its tenants of the caller's scratch, each carved once.
-struct OnGpu<'s> {
+/// One GPU's part of the explicit pass: its records, formed once on its
+/// stream, and its tenants of the caller's scratch, carved by the first
+/// pass.
+pub(super) struct OnGpu<'s> {
     bra: BraRecords<'s>,
     aux_dev: DeviceScratch<'s, f64>,
     aux_rec: Vec<i32>,
@@ -140,26 +148,21 @@ struct OnGpu<'s> {
 }
 
 impl<'s> OnGpu<'s> {
-    /// GPU `g`'s records and scratch, on its stream, in `sl`'s spans of
-    /// `scratch`: its accumulators zeroed, and each of `coulomb`'s fitted
-    /// vectors in the host end they go up from.
-    fn form(
+    /// GPU `g`'s records, on its stream, and its tenants, in `scratch`'s
+    /// regions of `g` past `past`, at `pairs` Coulomb pairs.
+    fn carve(
         d: &EriDims,
         bases: (&BasisSet, &BasisSet),
         threshold: f64,
         gpu: &GpuResources,
-        scratch: &'s Lease<'_>,
-        coulomb: &[CoulombPair<'_>],
+        (scratch, past): (&'s Lease<'_>, (usize, usize)),
+        pairs: usize,
     ) -> fb_core::error_handling::Result<Self> {
         let g = gpu.gpu();
-        let sl = hessian_scratch(d, bases.0.natoms() as usize, coulomb.len());
+        let sl = hessian_scratch(d, bases.0.natoms() as usize, pairs, past);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
             records(d, bases, threshold, gpu, scratch, sl.base)?;
-        let mut h_dv = scratch.pinned(g, sl.h_dv);
-        for (to, (from, _)) in h_dv.chunks_mut(d.n_aux).zip(coulomb) {
-            to.copy_from_slice(from);
-        }
-        let mut on = OnGpu {
+        Ok(OnGpu {
             bra,
             aux_dev,
             aux_rec,
@@ -169,23 +172,48 @@ impl<'s> OnGpu<'s> {
             g: scratch.device(g, sl.g),
             gram: scratch.device(g, sl.gram),
             t: scratch.device(g, sl.t),
-            h_dv: Some(h_dv),
+            h_dv: Some(scratch.pinned(g, sl.h_dv)),
             h_h: Some(scratch.pinned(g, sl.h_h)),
             h_g: Some(scratch.pinned(g, sl.h_g)),
             h_gram: Some(scratch.pinned(g, sl.h_gram)),
-        };
-        gpu.stream().zero(&mut on.h)?;
-        gpu.stream().zero(&mut on.g)?;
-        Ok(on)
+        })
+    }
+
+    /// A pass's start on GPU `gpu`: its accumulators zeroed, and each of
+    /// `coulomb`'s fitted vectors, `n_aux` each, in the host end they go
+    /// up from.
+    ///
+    /// # Panics
+    /// If the tenants were carved at another count of Coulomb pairs.
+    fn prepare(&mut self, gpu: &GpuResources, coulomb: &[CoulombPair<'_>], q: usize) -> Status {
+        let h_dv = self
+            .h_dv
+            .as_mut()
+            .expect("the fitted vectors' host end is home");
+        assert_eq!(
+            h_dv.len(),
+            q * coulomb.len(),
+            "the resident scratch was carved by a pass at another count of Coulomb pairs"
+        );
+        for (to, (from, _)) in h_dv.chunks_mut(q).zip(coulomb) {
+            to.copy_from_slice(from);
+        }
+        gpu.stream().zero(&mut self.h)?;
+        gpu.stream().zero(&mut self.g)
     }
 }
 
 impl EriManager {
-    /// The bytes of the explicit pass's resident scratch on each GPU,
-    /// `(device, pinned)`, for a molecule of `n_atom` atoms and `pairs`
-    /// Coulomb pairs: what the caller's `mem_budget` declares on every GPU
-    /// of the run, at the start of its region of each kind, and hands
-    /// [`Self::hessian`] the lease of. It holds the bra and aux records
+    /// The bytes of a step's scratch on each GPU, `(device, pinned)`, that
+    /// ends with the explicit pass's resident scratch, for a molecule of
+    /// `n_atom` atoms and `pairs` Coulomb pairs: what the caller's
+    /// `mem_budget` declares on every GPU of the run, and hands
+    /// [`Self::hessian`] a [`ResidentScratch`] of at the same `past`, the
+    /// `(device, pinned)` bytes at the start of the region that are
+    /// another tenant's (`(0, 0)` with none; a step that fits too lays
+    /// [`Self::fit_scratch`]'s first), as [`Self::three_center_scratch`]
+    /// takes it. The first pass carves it and every later one reuses it.
+    /// It holds the bra and aux records
     /// (the build's scratch, formed again), each pair's fitted vector, the
     /// accumulators, `2 (3 n_atom)²` and `6 n_atom`, and the cross terms'
     /// Gram matrices, `2 (3 n_atom)²`, each with its host end, and their
@@ -194,8 +222,13 @@ impl EriManager {
     /// are tenants of the ERI buffer, as [`Self::three_center_scratch`]'s
     /// are.
     #[must_use]
-    pub fn hessian_scratch(dims: &EriDims, n_atom: usize, pairs: usize) -> (usize, usize) {
-        let s = hessian_scratch(dims, n_atom, pairs);
+    pub fn hessian_scratch(
+        dims: &EriDims,
+        n_atom: usize,
+        pairs: usize,
+        past: (usize, usize),
+    ) -> (usize, usize) {
+        let s = hessian_scratch(dims, n_atom, pairs, past);
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 
@@ -245,9 +278,10 @@ impl EriManager {
     /// Hessian's is the MP2 gradient's store at `k = n_mo` and its two
     /// pairs. It has no first pass and no fit: it reads the store, not B,
     /// and L only for the cross terms, which read the store as the DF-RHF
-    /// pairs and L as C. `scratch` is the caller's lease, whose regions on
-    /// every GPU start with [`Self::hessian_scratch`]'s bytes at
-    /// `coulomb`'s count. It takes no lock: the GPU guards and the
+    /// pairs and L as C. `scratch` holds the pass's tenants of the step's
+    /// lease, carved by the first pass made with it: the step's regions on
+    /// every GPU hold [`Self::hessian_scratch`]'s bytes at `coulomb`'s
+    /// count and at the scratch's `past`. It takes no lock: the GPU guards and the
     /// manager's come in `held`, as for [`Self::build_jk`]; `dims` and
     /// `bases` are the ones the manager was made and built for. It writes
     /// `into` and keeps nothing of the caller's.
@@ -336,7 +370,8 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock.
+    /// the manager's lock. If another kind of call carved `scratch`, or a
+    /// pass at another count of Coulomb pairs.
     #[allow(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
@@ -402,7 +437,7 @@ impl EriManager {
         dims: &EriDims,
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
-        scratch: &Lease<'_>,
+        scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
         store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
         into: HessianInto<'_>,
@@ -420,12 +455,25 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
 
-        // The records on every GPU, the accumulators zeroed and each
-        // pair's fitted vector in its host end.
+        // The records and tenants on every GPU, carved by the first pass;
+        // then the accumulators zeroed and each pair's fitted vector in
+        // its host end.
         let threshold = self.threshold;
-        let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
-            OnGpu::form(d, bases, threshold, gpu, scratch, coulomb)
-        })?;
+        let (lease, past, carved) = scratch.parts("hessian", |c| matches!(c, Carved::Hessian(_)));
+        if matches!(carved, Carved::Nothing) {
+            let pairs = coulomb.len();
+            *carved = Carved::Hessian(fan_out(
+                gpus.iter_mut().collect(),
+                |gpu: &mut &mut GpuResources| {
+                    OnGpu::carve(d, bases, threshold, gpu, (lease, past), pairs)
+                },
+            )?);
+        }
+        let Carved::Hessian(ons) = carved else {
+            unreachable!("the scratch holds a pass's tenants")
+        };
+        let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
+        fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
         let st0 = &state[GPU0];
         let Some(p) = self.plan(
             d,
@@ -490,24 +538,28 @@ impl EriManager {
                 d,
                 bases,
                 (&mut gpus, &mut state, &self.l),
-                &mut ons,
+                ons,
                 &sides,
                 m1,
                 terms,
             )?;
         }
 
-        // The sums over the GPUs in GPU order, on the host.
-        let mut ons = ons.into_iter();
-        let mut on0 = ons.next().expect("at least one GPU");
-        let (mut h_h, mut h_g) = (
-            on0.h_h.take().expect("the accumulators' host end is home"),
-            on0.h_g.take().expect("the accumulators' host end is home"),
+        // The sums over the GPUs in GPU order, on the host, onto gpu0's
+        // host ends, which the next pass zeroes on the device first.
+        let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
+        let (h_h, h_g) = (
+            on0.h_h
+                .as_mut()
+                .expect("the accumulators' host end is home"),
+            on0.h_g
+                .as_mut()
+                .expect("the accumulators' host end is home"),
         );
-        for mut on in ons {
+        for on in ons {
             let (h, g) = (
-                on.h_h.take().expect("the accumulators' host end is home"),
-                on.h_g.take().expect("the accumulators' host end is home"),
+                on.h_h.as_ref().expect("the accumulators' host end is home"),
+                on.h_g.as_ref().expect("the accumulators' host end is home"),
             );
             h_h.iter_mut().zip(h.iter()).for_each(|(s, x)| *s += x);
             h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);

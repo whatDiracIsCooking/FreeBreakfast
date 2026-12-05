@@ -55,7 +55,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, Density, EriManager, JkSum};
+use fb_integrals::df_eri::{CoulombPair, Density, EriManager, JkSum, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_mp2::DensityPhase;
 use fb_scf::OrbitalHessian;
@@ -1729,7 +1729,7 @@ fn df_gradient_tenants(dims: &Dims) -> DfGradientTenants {
         &dims.eri,
         dims.n_atom,
         2,
-        EriManager::fit_scratch(&dims.eri),
+        EriManager::fit_scratch(&dims.eri, (0, 0)),
     );
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(manager.0);
@@ -1973,7 +1973,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         manager.fit(
             &dims.eri,
             held,
-            scratch,
+            &mut ResidentScratch::new(scratch, (0, 0)),
             usize::MAX,
             &mut out.store[..],
             &out.partner[..],
@@ -2021,7 +2021,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             &dims.eri,
             (&shared.basis, aux),
             held,
-            (scratch, EriManager::fit_scratch(&dims.eri)),
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&dims.eri, (0, 0))),
             &pairs,
             (&out.store[..len], c_occ, c, -1.0),
             &mut out.three_center[..],

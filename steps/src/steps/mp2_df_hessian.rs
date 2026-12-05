@@ -28,7 +28,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, EriManager, HessianInto};
+use fb_integrals::df_eri::{CoulombPair, EriManager, HessianInto, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -156,7 +156,7 @@ struct Gpu0 {
 /// The layout at `dims` on GPU `gpu`.
 fn tenants(dims: &Dims, gpu: usize) -> Tenants {
     let (n2, q) = (dims.n_ao * dims.n_ao, dims.eri.n_aux);
-    let pass = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 2);
+    let pass = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 2, (0, 0));
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(pass.0);
     let _: Span<u8> = pinned.span(pass.1);
@@ -402,7 +402,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
             &dims.eri,
             (&shared.basis, aux),
             held,
-            scratch,
+            &mut ResidentScratch::new(scratch, (0, 0)),
             &pairs,
             (pass.store(), c_occ, c, -1.0),
             HessianInto {

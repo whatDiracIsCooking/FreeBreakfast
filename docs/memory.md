@@ -347,6 +347,17 @@ tenant can be stored in an `Output`. A span is neither `Copy` nor
 carved panics, so two layouts over one region cannot hand out one byte
 twice; a step holds one lease at a time.
 
+**A manager call made again carves once.** An ERI manager call whose
+resident tenants are the step's lease (`fit`, `three_center`, `hessian`,
+`transform_derivative`) takes them in a `ResidentScratch`, carved by its
+first call at the offset the step names and reused by every later one,
+which zeroes or writes each tenant before it reads it. So a step that
+walks a molecule a batch of atoms at a time makes each call once a batch
+from one region, its bytes the call's `*_scratch` at that offset, not a
+batch's count of them, and a call made again gives what it gives once.
+One scratch serves one kind of call; a step that makes several lays
+their regions one past another, each call's `past` the bytes before it.
+
 **Addresses hold over a replay; contents do not.** A step gets the same
 region on every run, and what is in it on entry is undefined. With the
 ledger's `nan_fill`, the wrapper fills each lease's host regions with

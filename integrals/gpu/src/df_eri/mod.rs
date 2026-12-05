@@ -153,7 +153,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 // The conventional ERI's pass crosses its vectors and sums its fragments as
 // a J/K pass does (`crate::conventional`).
 pub(crate) use fragments::{Fragment, broadcast, reduce};
-pub use gradient::{CoulombPair, ExchangeFactor, GradientInto};
+pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch};
 pub use hessian::HessianInto;
 pub use manager::EriManager;
 pub use pass::pair_columns;

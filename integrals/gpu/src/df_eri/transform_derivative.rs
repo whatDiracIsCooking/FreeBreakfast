@@ -12,23 +12,22 @@ use std::sync::PoisonError;
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
-use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceTenant, Lease, LockId, ManagerId};
+use fb_core::{eq, fits_i32, le, lt};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, wwr_blas_diag_type,
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
-use super::builder::upload_aux;
 use super::fragments::broadcast;
+use super::gradient::{Carved, GpuRecords, ResidentScratch, records};
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
     sum_onto_gpu0, walk_b,
 };
-use super::layout::{Regions, scratch_layout, widest};
+use super::layout::{Regions, scratch_layout_past, widest};
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0};
-use crate::records::BraRecords;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -133,6 +132,40 @@ fn batch_rows(
 }
 
 impl EriManager {
+    /// The bytes of a step's scratch on gpu0, `(device, pinned)`, that
+    /// ends with [`Self::transform_derivative`]'s resident scratch, the
+    /// bra and aux records (the build's scratch, formed again): what the
+    /// caller's `mem_budget` declares on gpu0, and hands the call a
+    /// [`ResidentScratch`] of at the same `past`, the `(device, pinned)`
+    /// bytes at the start of the region that are another tenant's, `(0,
+    /// 0)` with none. The first call carves it and every later one reuses
+    /// it; the other GPUs read their ERI buffers alone.
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// // The records alone: the gradient's scratch holds them and its own.
+    /// let alone = EriManager::transform_derivative_scratch(&dims, (0, 0));
+    /// let gradient = EriManager::gradient_scratch(&dims, 1);
+    /// assert!(alone.0 < gradient.0 && alone.1 < gradient.1);
+    /// // Past the fit's bytes, a step's region of both.
+    /// let fit = EriManager::fit_scratch(&dims, (0, 0));
+    /// let both = EriManager::transform_derivative_scratch(&dims, fit);
+    /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
+    /// ```
+    #[must_use]
+    pub fn transform_derivative_scratch(dims: &EriDims, past: (usize, usize)) -> (usize, usize) {
+        let s = scratch_layout_past(dims, past);
+        (s.device.bytes(), s.pinned.bytes())
+    }
+
     /// The `(device, pinned)` bytes of [`Self::transform_derivative`]
     /// between blocks of `(n_left, n_right)` orbitals at aux batches of one
     /// row, every shell pair of `dims` kept: what a plan that calls it
@@ -218,8 +251,9 @@ impl EriManager {
     }
 
     /// The fitted derivative of B's orbital block at fixed orbitals, in the
-    /// half gauge, for every nuclear coordinate `x = 3 A + k`, a run of
-    /// atoms at a time (`docs/mp2_hessian.md`, "The equations"):
+    /// half gauge, for each nuclear coordinate `x = 3 A + k` of the atoms
+    /// `atoms`, a run of them at a time (`docs/mp2_hessian.md`, "The
+    /// equations"):
     ///
     /// ```text
     /// B^[x]_Q,pq = [L⁻¹ (T^[x] − ½ M^x c)]_Q,pq = (r^x + ½ m^x B)_Q,pq
@@ -235,14 +269,16 @@ impl EriManager {
     /// DF-MP2's active occupied orbitals against its virtuals. `m1` is `M¹`
     /// on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A the centre of P at
     /// `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
-    /// `metric_derivative_into`). `scratch` is the caller's lease, whose
-    /// regions on gpu0 start with [`Self::gradient_scratch`]'s bytes: the
-    /// other GPUs read their ERI buffers alone. It takes no lock: the GPU
+    /// `metric_derivative_into`). `scratch` holds the call's records on
+    /// gpu0 ([`Self::transform_derivative_scratch`]), formed by the first
+    /// call made with it and read by every later one. It takes no lock: the GPU
     /// guards and the manager's come in `held`, as for [`Self::build_jk`];
     /// `dims` and `bases` are the ones the manager was made and built for.
     ///
-    /// **A run at a time.** The atoms are taken in runs of `most`, the last
-    /// run the rest. Each run's blocks are written into `slab`, the
+    /// **A run at a time.** The atoms of `atoms` are taken in runs of
+    /// `most` from its first, the last run the rest; a step that walks the
+    /// molecule a batch of atoms at a time calls it once a batch, with the
+    /// batch's atoms, and gets each batch's coordinates alone. Each run's blocks are written into `slab`, the
     /// caller's on gpu0, `3 most` blocks long: coordinate
     /// `3 (A − first) + k` the block at that index, each laid out as
     /// [`Self::transform`]'s slab, element `(Q, q, p)` at
@@ -289,8 +325,9 @@ impl EriManager {
     /// flops for `w` rows; summed over a walk, about
     /// `4 n_aux n_ao² (n_left + n_right)` for the whole blocks and
     /// `4 n_aux n_ao n_left n_right` a run atom. Step 1 is once a call, a
-    /// pass over B's rows (`2 n_aux n_ao² n_left` flops), and each run's
-    /// trsm is `n_aux² · 3 s n_left n_right`.
+    /// pass over B's rows (`2 n_aux n_ao² n_left` flops), so a step that
+    /// calls it a batch of atoms at a time pays it once a batch; each
+    /// run's trsm is `n_aux² · 3 s n_left n_right`.
     ///
     /// **The screen.** The cells skip the shell pairs B's build dropped, as
     /// the derivative J/K's do, and the rows of X a call reads are zeroed
@@ -310,7 +347,7 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock.
+    /// the manager's lock. If another kind of call carved `scratch`.
     #[allow(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
@@ -328,6 +365,10 @@ impl EriManager {
     #[requires(
         le!(1, most) && le!(most, bases.0.natoms() as usize),
         "a run is at least one atom and at most every atom"
+    )]
+    #[debug_requires(
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        "the atoms are a run of at least one of the molecule's"
     )]
     #[requires(
         fits_i32!((3 * most).checked_mul(n_left * n_right)),
@@ -350,7 +391,8 @@ impl EriManager {
         dims: &EriDims,
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
-        scratch: &Lease<'_>,
+        scratch: &mut ResidentScratch<'_>,
+        atoms: Range<usize>,
         (left, n_left): (Part<'_, f64>, usize),
         (right, n_right): (Part<'_, f64>, usize),
         m1: Part<'_, f64>,
@@ -387,26 +429,32 @@ impl EriManager {
             st.ring[0].fork_from(gpu.stream())?;
         }
 
-        // The records, formed again on gpu0's stream in the caller's
-        // scratch, the screen with them.
-        let sl = scratch_layout(d);
-        let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
-            d,
-            aux,
-            gpus[GPU0].stream(),
-            (scratch.device(GPU0, sl.aux), scratch.pinned(GPU0, sl.h_aux)),
-        )?;
-        let bra = BraRecords::form(
-            basis,
-            (d.n_shell, d.n_prim),
-            &d.classes,
-            self.threshold,
-            gpus[GPU0].stream(),
-            scratch,
-            GPU0,
-            sl.records,
-        )?;
-        let kept = kept_pairs(d, basis, &bra);
+        // The records, formed on gpu0's stream in the caller's scratch by
+        // the first call, the screen with them.
+        let (lease, past, carved) = scratch.parts("transform_derivative", |c| {
+            matches!(c, Carved::Transform(_))
+        });
+        if matches!(carved, Carved::Nothing) {
+            let at = scratch_layout_past(d, past);
+            let (bra, (aux_dev, aux_rec, aux_sph)) =
+                records(d, bases, self.threshold, gpus[GPU0], lease, at)?;
+            *carved = Carved::Transform(Box::new(GpuRecords {
+                bra,
+                aux_dev,
+                aux_rec,
+                aux_sph,
+            }));
+        }
+        let Carved::Transform(recs) = carved else {
+            unreachable!("the scratch holds the transform's records")
+        };
+        let GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        } = &**recs;
+        let kept = kept_pairs(d, basis, bra);
         let bra_recs = bra_work(&kept);
 
         let blocks = (n_left, n_right);
@@ -554,10 +602,9 @@ impl EriManager {
         let (ring, pinned) = (&st.ring[0], &mut st.pinned);
         let aux_atoms = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-        let n_atom = orbital.len();
-        let mut first = 0;
-        while first < n_atom {
-            let run = first..(first + most).min(n_atom);
+        let mut first = atoms.start;
+        while first < atoms.end {
+            let run = first..(first + most).min(atoms.end);
             let s = run.len();
             let cols = 3 * s * blk;
             gpu.stream().zero(&mut part_mut(slab, 0, cols))?;
@@ -627,7 +674,7 @@ impl EriManager {
                     gpu,
                     ring,
                     (d, aux, bk, &bra_recs),
-                    (&bra, &aux_dev, &aux_rec, &aux_sph),
+                    (bra, aux_dev, aux_rec, aux_sph),
                     (shells, funcs, br),
                     (pinned, &l.p, l.h_cells),
                     &mut cells_dev,
