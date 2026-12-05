@@ -27,14 +27,13 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out}
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::PairPhase;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table, write_file,
 };
 use crate::write::write_json;
 
@@ -59,23 +58,6 @@ pub(crate) fn orbitals(config: &Config, dims: &Dims) -> Option<(usize, usize, us
 fn orbitals_of<S: Step<MainBus>>(shared: &Shared) -> Result<(usize, usize, usize)> {
     orbitals(&shared.config, &shared.dims)
         .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", S::NAME)))
-}
-
-/// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
-/// its `Output` holds.
-///
-/// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
-/// table and the file, for one that does not parse as the record.
-fn read_record<S: Step<MainBus>, R: DeserializeOwned>(shared: &Shared, file: &str) -> Result<R> {
-    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(file);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
 }
 
 /// The `mp2_pairs` step: all-GPU, reading the manager and the SCF.

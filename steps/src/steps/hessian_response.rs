@@ -1537,15 +1537,9 @@ struct Record {
 /// `[hessian_response]` and the file, for one that does not parse as the
 /// record or whose dipole response is not `3 n_atom` rows of three.
 fn read_record(shared: &Shared) -> Result<Record> {
+    let record = super::read_record::<HessianResponseStep, Record>(shared, RECORD)?;
     let refused = |why: String| Error::config(format!("[hessian_response] load = true: {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(RECORD);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    let record: Record =
-        serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))?;
+    let path = super::input::<HessianResponseStep>(shared)?.join(RECORD);
     let expected = DIPOLE * 3 * shared.dims.n_atom;
     if record.dipole_response.len() != expected {
         return Err(refused(format!(

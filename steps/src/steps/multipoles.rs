@@ -402,15 +402,9 @@ struct Record {
 /// is taken about another origin or to another order, holds other than an
 /// order's components a part, or, with `mp2`, has no `mp2` record.
 fn read_record(shared: &Shared, options: &MultipolesTable, mp2: bool) -> Result<Record> {
+    let json = super::read_record::<MultipolesStep, serde_json::Value>(shared, RECORD)?;
     let refused = |why: String| Error::config(format!("[multipoles] load = true: {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(RECORD);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    let json: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))?;
+    let path = super::input::<MultipolesStep>(shared)?.join(RECORD);
     let origin: [f64; 3] = serde_json::from_value(json["origin"].clone())
         .map_err(|e| refused(format!("'{}': origin: {e}", path.display())))?;
     let max_order = json["max_order"].as_u64();

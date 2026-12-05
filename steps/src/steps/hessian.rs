@@ -53,7 +53,8 @@ use crate::steps::hessian_response::{HessianResponseStep, batch_least};
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+    Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table,
+    write_file,
 };
 use crate::write::write_json;
 
@@ -529,22 +530,6 @@ struct Record {
     gradient_max_abs: f64,
 }
 
-/// `hessian.json` from `input`, read as [`Record`].
-///
-/// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[hessian]` and the file, for one that does not parse as the record.
-fn read_record(shared: &Shared) -> Result<Record> {
-    let refused = |why: String| Error::config(format!("[hessian] load = true: {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(RECORD);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
-}
-
 /// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
 fn sum_rule(h: &[f64], x: usize) -> f64 {
     let mut largest = 0.0_f64;
@@ -764,7 +749,7 @@ impl Step<MainBus> for HessianStep {
                      reads holds; a load reads the total alone",
                 ));
             }
-            read_record(shared)?;
+            read_record::<Self, Record>(shared, RECORD)?;
         }
         let n_atom = shared.dims.n_atom;
         let x = 3 * n_atom;
@@ -819,7 +804,7 @@ impl Step<MainBus> for HessianStep {
         let response = view.read(HessianResponseStep);
         if shared.loads(Self::NAME) {
             read_file::<Self>(shared, FILE, &[x, x], &mut out.total)?;
-            let record = read_record(shared)?;
+            let record: Record = read_record::<Self, _>(shared, RECORD)?;
             (out.asymmetry, out.sum_rule, out.gradient_max_abs) =
                 (record.asymmetry, record.sum_rule, record.gradient_max_abs);
         } else {

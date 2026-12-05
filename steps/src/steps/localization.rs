@@ -95,7 +95,9 @@ use serde_json::json;
 use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, LEFT, OP_N, OP_T, Report, read_file, table, write_file};
+use crate::steps::{
+    Files, GPU0, LEFT, OP_N, OP_T, Report, read_file, read_record, table, write_file,
+};
 use crate::write::write_json;
 
 /// The step.
@@ -157,23 +159,6 @@ struct Record {
     functional_before: f64,
     functional_after: f64,
     sweeps: usize,
-}
-
-/// `localization.json` from `input`.
-///
-/// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[localization]` and the file, for one that does not parse as the
-/// record.
-fn read_record(shared: &Shared) -> Result<Record> {
-    let refused = |why: String| Error::config(format!("[localization] load = true: {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(RECORD);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
 }
 
 /// The step's files into `output` when it writes, at its end
@@ -538,7 +523,7 @@ impl Step<MainBus> for LocalizationStep {
         check_dims(dims)?;
         if shared.config.loads(Self::NAME) {
             // The record parses, at setup.
-            read_record(shared)?;
+            read_record::<Self, Record>(shared, RECORD)?;
         }
         let n = dims.n_ao;
         let (mut dev, mut pin) = (Layout::new(), Layout::new());
@@ -571,7 +556,7 @@ impl Step<MainBus> for LocalizationStep {
         if shared.loads(Self::NAME) {
             // The step's files in place of the sweeps.
             read_file::<Self>(shared, ORBITALS, &[n, out.n_cols], &mut out.c_host)?;
-            let record = read_record(shared)?;
+            let record: Record = read_record::<Self, _>(shared, RECORD)?;
             (out.before, out.after, out.sweeps) = (
                 record.functional_before,
                 record.functional_after,

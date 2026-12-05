@@ -54,6 +54,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{ForkStream, upload_each, wwr_blas_operation, wwr_blas_side_mode};
 use fb_core_gpu::flow::{Bus, Plan, ScopeTime, Step, StepStreams, StepTime};
+use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 
@@ -322,11 +323,32 @@ pub(crate) fn read_triangle<S: Step<MainBus>>(
     Ok(())
 }
 
+/// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
+/// its `Output` holds. The one reader of every step's JSON record; a step
+/// whose record must also agree with its config checks the `R` it returns.
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
+/// table and the file, for one that does not parse as the record.
+pub(crate) fn read_record<S: Step<MainBus>, R: DeserializeOwned>(
+    shared: &Shared,
+    file: &str,
+) -> Result<R> {
+    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
+    let Some(input) = &shared.config.input else {
+        return Err(refused("no input is set".to_owned()));
+    };
+    let path = input.join(file);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
+}
+
 /// The directory step `S`'s load reads from, `input`.
 ///
 /// # Errors
 /// `InvalidConfig` with no `input`, which setup refuses first.
-fn input<S: Step<MainBus>>(shared: &Shared) -> Result<&Path> {
+pub(crate) fn input<S: Step<MainBus>>(shared: &Shared) -> Result<&Path> {
     shared
         .config
         .input
