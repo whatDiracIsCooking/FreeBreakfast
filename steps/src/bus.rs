@@ -339,7 +339,7 @@ impl MoleculeTable {
 /// | `"rhf"` | the chain to the SCF, and with `[stability]` its stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[stability]`, `[multipoles]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[hessian] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
 /// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
 ///
@@ -1885,6 +1885,13 @@ impl GradientTable {
 /// let table = config.hessian.unwrap();
 /// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
 /// assert!(!table.explicit_orbital_hessian);
+/// assert_eq!(table.moment_derivatives, 1);
+/// let error = Config::parse(
+///     &format!("{base}[hessian]\nmoment_derivatives = 4\n"),
+///     Path::new("."),
+/// )
+/// .unwrap_err();
+/// assert!(error.message.contains("moment_derivatives = 4"), "{}", error.message);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
@@ -1920,6 +1927,15 @@ pub struct HessianTable {
     /// Default false: the fitted pass, which every size runs at; the plan
     /// refuses the store past the host cap, naming its bytes.
     pub explicit_orbital_hessian: bool,
+    /// The highest order of the moments whose derivatives by the nuclei
+    /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
+    /// intensities; 2 the quadrupole's too and 3 the octupole's, written
+    /// to `hessian.json` as `quadrupole_derivative` and
+    /// `octupole_derivative` (`docs/hessian.md`, "Intensities"). Past the
+    /// dipole they read U at first order, off by `‖M_e,vo‖ ‖r‖ /
+    /// λ_min(M)` at the CPHF's residual r, so a run that wants them tight
+    /// sets `tolerance`. Default 1.
+    pub moment_derivatives: usize,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -1938,6 +1954,7 @@ impl Default for HessianTable {
             tolerance: 1e-6,
             max_iterations: 100,
             explicit_orbital_hessian: false,
+            moment_derivatives: 1,
             load: false,
             write: None,
             at: String::new(),
@@ -1947,8 +1964,9 @@ impl Default for HessianTable {
 
 impl HessianTable {
     /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line, and
-    /// a tolerance that is not a positive finite number or a
-    /// `max_iterations` of 0, `InvalidConfig` naming the key.
+    /// a tolerance that is not a positive finite number, a
+    /// `max_iterations` of 0 or a `moment_derivatives` outside 1 to the
+    /// moment integrals' highest order, `InvalidConfig` naming the key.
     fn check(&self, molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
         if dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(
@@ -1967,6 +1985,14 @@ impl HessianTable {
         if self.max_iterations == 0 {
             return Err(Error::config(format!(
                 "{at}: [hessian] max_iterations is at least 1"
+            )));
+        }
+        let most = fb_integrals_host::r_moment::MAX_ORDER;
+        if !(1..=most).contains(&self.moment_derivatives) {
+            return Err(Error::config(format!(
+                "{at}: [hessian] moment_derivatives = {}, not between 1 (the dipole) and {most} \
+                 (the octupole)",
+                self.moment_derivatives
             )));
         }
         Ok(())

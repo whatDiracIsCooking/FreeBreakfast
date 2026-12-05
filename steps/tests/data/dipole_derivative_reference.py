@@ -1,5 +1,6 @@
-"""PySCF's DF-RHF dipole derivatives and IR intensities, for fb-steps'
-`hessian_device` test (`docs/hessian.md`, "Intensities"). A port of
+"""PySCF's DF-RHF dipole, quadrupole and octupole derivatives and IR
+intensities, for fb-steps' `hessian_device` test (`docs/hessian.md`,
+"Intensities"). A port of
 `cpp-final:tools/emit/dipole_derivative_reference.py`'s `rhf` cases onto
 this directory's reference helpers.
 
@@ -13,12 +14,32 @@ nuclei's Z_A, for x = 3 A + k,
     D^x      = 2 (C1^x C_o^T + C_o C1^x^T),
 
 C1^x = C U^x PySCF's mo1 (its occupied block -S^x_oo / 2), mu_c^x the
-dipole integrals' derivative from libcint's `int1e_irp`. Before it writes,
+dipole integrals' derivative from libcint's `int1e_irp`. The quadrupole's
+and the octupole's are the same at orders 2 and 3, raw Cartesian, each
+Cartesian power e of the order in lexicographic order (xx, xy, xz, yy, yz,
+zz; xxx, ...; `fb_integrals_host::r_moment::components`'), their moment
+integrals from `int1e_rr` and `int1e_rrr`, the nuclei's term
+`Z_A e_k R_A^(e - 1_k)` and the integrals' derivative `SUM D dM_e/dx` a
+five-point central difference of `SUM D M_e` with atom A's functions moved
+(libcint has no `int1e_irrrp`), at h = 1e-3 bohr: exact for the pairs on
+one atom, whose moment is a polynomial of degree at most 3 in R_A, and
+for the others off by h^4/30 of their fifth derivative. The difference is
+guarded by the dipole's: at order 1 it is held to `int1e_irp`'s within
+1e-10 e. Before it writes,
 it checks each case against a central difference of PySCF's own DF-RHF
 dipole (h = 1e-3 bohr, each a converged SCF) within 1e-5 e, the
 difference's h^2 truncation and the SCF's convergence over 2h, and against
 the sum rule (a neutral molecule's dipole does not move under a
-translation) within 1e-8 e, the CPHF's tolerance.
+translation) within 1e-8 e, the CPHF's tolerance; and each higher order
+likewise, its sum rule `SUM_A dM_e/dR_Ak = e_k M_(e - 1_k)`, the order
+below's total moment, within the same 1e-8.
+
+For the device's bar on the higher orders, which read U at first order,
+each case records `moment_vo_norms`, per order the largest Frobenius norm
+of a component's `C_v^T M_e C_o`, and `lambda_min`, the smallest
+eigenvalue of the CPHF's matrix M, `(M U)_ai = (e_a - e_i) U_ai + [C_v^T
+G(D_U) C_o]_ai` with `D_U = 2 (C_v U C_o^T + C_o U^T C_v^T)` and `G = J -
+K / 2` over the fit, built column by column.
 
 Cases, in cc-pVDZ / cc-pVDZ-JKFIT over the BSE documents the binary
 compiles in (`molecule.py`):
@@ -40,10 +61,12 @@ compiles in (`molecule.py`):
   `prop.infrared` is in pyscf-properties, not in the `tools` group; this is
   its formula.)
 
-The dipole derivative depends on neither the functions' normalization nor
-the orbitals' signs. `dipole_derivative.json` holds, per case, the atoms
-(bohr), the sets, the dipole (e bohr), the dipole derivative as 3 n_atom
-rows x of three components, its central difference, and for the minimum
+The derivatives depend on neither the functions' normalization nor the
+orbitals' signs. `dipole_derivative.json` holds, per case, the atoms
+(bohr), the sets, the dipole (e bohr) and the quadrupole (e bohr^2), the
+dipole derivative as 3 n_atom rows x of three components, its central
+difference, the quadrupole's and the octupole's as rows of six and ten
+with theirs, `moment_vo_norms`, `lambda_min`, and for the minimum
 the frequencies (cm^-1) and intensities (km/mol). BLAS and OpenMP are
 pinned to one thread, so a rerun writes the same bytes.
 
@@ -73,6 +96,10 @@ from pyscf.hessian import thermo  # noqa: E402
 HERE = Path(__file__).resolve().parent
 MANIFEST = HERE / "dipole_derivative.json"
 FD_STEP = 1e-3
+# The five-point difference of the moment integrals' derivative, bohr, and
+# its guard against int1e_irp at order 1, e.
+STENCIL_STEP = 1e-3
+STENCIL_TOLERANCE = 1e-10
 FD_TOLERANCE = 1e-5
 SUM_RULE_TOLERANCE = 1e-8
 # CODATA 2018: the Avogadro constant (mol^-1), the vacuum permittivity
@@ -129,6 +156,56 @@ def dipole(mf) -> np.ndarray:
     return electronic + mol.atom_charges() @ mol.atom_coords()
 
 
+def powers(order: int) -> list:
+    """The Cartesian powers of total degree `order`, lexicographic."""
+    return [
+        (x, y, order - x - y)
+        for x in range(order, -1, -1)
+        for y in range(order - x, -1, -1)
+    ]
+
+
+def moment_integrals(mol, order: int) -> np.ndarray:
+    """<m| r^e |n> about the origin for each power e of `order`, (n_c, nao,
+    nao), picked from int1e_r, int1e_rr or int1e_rrr."""
+    name = {1: "int1e_r", 2: "int1e_rr", 3: "int1e_rrr"}[order]
+    full = mol.intor(name, comp=3**order)
+    picked = []
+    for e in powers(order):
+        axes = [q for q in range(3) for _ in range(e[q])]
+        picked.append(full[sum(a * 3 ** (order - 1 - i) for i, a in enumerate(axes))])
+    return np.array(picked)
+
+
+def moment(mf, order: int) -> np.ndarray:
+    """The SCF's moments of `order` about the origin (e bohr^order),
+    electrons -1, nuclei Z, one a power."""
+    mol = mf.mol
+    electronic = -np.einsum("cmn,nm->c", moment_integrals(mol, order), mf.make_rdm1())
+    nuclei = list(zip(mol.atom_charges(), mol.atom_coords(), strict=True))
+    nuclear = [
+        sum(z * np.prod(r**e) for z, r in nuclei) for e in map(np.array, powers(order))
+    ]
+    return electronic + np.array(nuclear)
+
+
+def explicit_difference(mol, density: np.ndarray, order: int) -> np.ndarray:
+    """SUM D dM_e / dR_{A,k}, (3 n_atom, n_c): a five-point central
+    difference of SUM D M_e with atom A's functions moved along k."""
+    coords = mol.atom_coords()
+    out = np.zeros((3 * mol.natm, len(powers(order))))
+    for x in range(3 * mol.natm):
+        values = []
+        for step in (-2, -1, 1, 2):
+            moved = coords.copy()
+            moved.reshape(-1)[x] += step * STENCIL_STEP
+            m = mol.set_geom_(moved, unit="Bohr", inplace=False)
+            values.append(np.einsum("cmn,nm->c", moment_integrals(m, order), density))
+        stencil = values[0] - 8 * values[1] + 8 * values[2] - values[3]
+        out[x] = stencil / (12 * STENCIL_STEP)
+    return out
+
+
 def explicit(mol, density: np.ndarray) -> np.ndarray:
     """SUM D d mu_c / dR_{A,k}, (3 n_atom, 3), from int1e_irp: <m| r_c
     nabla_k |n> at 3 c + k, nabla minus the derivative by n's centre."""
@@ -157,18 +234,81 @@ def dipole_derivative(mf, mo1) -> np.ndarray:
     return out
 
 
-def finite_difference(ref, response, atoms: list) -> np.ndarray:
+def higher_derivative(mf, mo1, order: int) -> np.ndarray:
+    """dM_e / dx, (3 n_atom, n_c), at `order` 2 or 3, from PySCF's mo1."""
+    mol = mf.mol
+    nocc = int((mf.mo_occ > 0).sum())
+    c_occ = mf.mo_coeff[:, :nocc]
+    m = moment_integrals(mol, order)
+    out = -explicit_difference(mol, mf.make_rdm1(), order)
+    for x in range(3 * mol.natm):
+        a, k = divmod(x, 3)
+        c1 = mo1[a][k]
+        d1 = 2.0 * (c1 @ c_occ.T + c_occ @ c1.T)
+        out[x] -= np.einsum("cmn,nm->c", m, d1)
+        r = mol.atom_coord(a)
+        for c, e in enumerate(powers(order)):
+            if e[k]:
+                lowered = np.array(e) - np.eye(3, dtype=int)[k]
+                out[x, c] += mol.atom_charge(a) * e[k] * np.prod(r**lowered)
+    return out
+
+
+def sum_rule(derivative: np.ndarray, order: int, below: np.ndarray, natm: int) -> float:
+    """The largest |SUM_A dM_e/dR_Ak - e_k M_(e - 1_k)|, `below` the order
+    below's total moments (none at order 1: a neutral molecule's charge)."""
+    sums = derivative.reshape(natm, 3, -1).sum(axis=0)
+    lower = powers(order - 1) if order > 1 else []
+    worst = 0.0
+    for k in range(3):
+        for c, e in enumerate(powers(order)):
+            want = 0.0
+            if e[k] and order > 1:
+                lowered = tuple(np.array(e) - np.eye(3, dtype=int)[k])
+                want = e[k] * below[lower.index(lowered)]
+            worst = max(worst, abs(sums[k, c] - want))
+    return worst
+
+
+def lambda_min(mf) -> float:
+    """The smallest eigenvalue of the CPHF's matrix M, built column by
+    column through the fit's J and K."""
+    nocc = int((mf.mo_occ > 0).sum())
+    c_o, c_v = mf.mo_coeff[:, :nocc], mf.mo_coeff[:, nocc:]
+    eps = mf.mo_energy
+    nvir = c_v.shape[1]
+    gap = (eps[nocc:, None] - eps[None, :nocc]).reshape(-1)
+    dms = []
+    for col in range(nvir * nocc):
+        u = np.zeros(nvir * nocc)
+        u[col] = 1.0
+        u = u.reshape(nvir, nocc)
+        half = c_v @ u @ c_o.T
+        dms.append(2.0 * (half + half.T))
+    vj, vk = mf.get_jk(mf.mol, np.array(dms))
+    m = np.array(
+        [(c_v.T @ (j - 0.5 * k) @ c_o).reshape(-1) for j, k in zip(vj, vk, strict=True)]
+    ).T + np.diag(gap)
+    assert np.abs(m - m.T).max() < 1e-10
+    return float(np.linalg.eigvalsh(0.5 * (m + m.T)).min())
+
+
+def finite_difference(ref, response, atoms: list) -> list:
+    """The central differences of the moments at orders 1 to 3, each (3
+    n_atom, n_c)."""
     symbols = [s for s, _ in atoms]
     coords = np.array([c for _, c in atoms], dtype=float)
-    out = np.zeros((coords.size, 3))
+    out = [np.zeros((coords.size, len(powers(order)))) for order in (1, 2, 3)]
     for x in range(coords.size):
         values = []
         for sign in (1.0, -1.0):
             shifted = coords.copy()
             shifted.reshape(-1)[x] += sign * FD_STEP
             moved = list(zip(symbols, map(tuple, shifted), strict=True))
-            values.append(dipole(df_rhf(ref, moved, response)[1]))
-        out[x] = (values[0] - values[1]) / (2 * FD_STEP)
+            mf = df_rhf(ref, moved, response)[1]
+            values.append([moment(mf, order) for order in (1, 2, 3)])
+        for order in range(3):
+            out[order][x] = (values[0][order] - values[1][order]) / (2 * FD_STEP)
     return out
 
 
@@ -178,14 +318,31 @@ def case(ref, response, name: str, atoms: list, minimum: bool) -> dict:
     h1ao = hobj.make_h1(mf.mo_coeff, mf.mo_occ)
     mo1, mo_e1, _ = response.column_mo1(mf, h1ao, response.overlap_derivatives(mol))
     analytic = dipole_derivative(mf, mo1)
-    fd = finite_difference(ref, response, atoms)
-    err = np.abs(fd - analytic).max()
-    assert err < FD_TOLERANCE, (name, "fd", err)
-    drift = np.abs(analytic.reshape(mol.natm, 3, 3).sum(axis=0)).max()
-    assert drift < SUM_RULE_TOLERANCE, (name, "sum rule", drift)
+    density = mf.make_rdm1()
+    stencil = np.abs(explicit_difference(mol, density, 1) - explicit(mol, density))
+    assert stencil.max() < STENCIL_TOLERANCE, (name, "stencil", stencil.max())
+    higher = [higher_derivative(mf, mo1, order) for order in (2, 3)]
+    fds = finite_difference(ref, response, atoms)
+    fd = fds[0]
+    below = [None, dipole(mf), moment(mf, 2)]
+    for order, derivative in enumerate([analytic, *higher], start=1):
+        err = np.abs(fds[order - 1] - derivative).max()
+        assert err < FD_TOLERANCE, (name, order, "fd", err)
+        drift = sum_rule(derivative, order, below[order - 1], mol.natm)
+        assert drift < SUM_RULE_TOLERANCE, (name, order, "sum rule", drift)
+        print(
+            f"{name} order {order}: max |dM/dx| {np.abs(derivative).max():.4f}, "
+            f"|FD| {err:.1e}, sum rule {drift:.1e}"
+        )
+    nocc = int((mf.mo_occ > 0).sum())
+    c_o, c_v = mf.mo_coeff[:, :nocc], mf.mo_coeff[:, nocc:]
+    vo_norms = [
+        float(max(np.linalg.norm(c_v.T @ m @ c_o) for m in moment_integrals(mol, o)))
+        for o in (1, 2, 3)
+    ]
+    smallest = lambda_min(mf)
     print(
-        f"{name}: max |dmu/dx| {np.abs(analytic).max():.4f}, |FD| {err:.1e}, "
-        f"sum rule {drift:.1e}"
+        f"  stencil {stencil.max():.1e}, |M_vo| {vo_norms}, lambda_min {smallest:.4f}"
     )
     out = {
         "name": name,
@@ -197,6 +354,13 @@ def case(ref, response, name: str, atoms: list, minimum: bool) -> dict:
         "dipole": [float(v) for v in dipole(mf)],
         "dipole_derivative": analytic.tolist(),
         "finite_difference": fd.tolist(),
+        "quadrupole": [float(v) for v in moment(mf, 2)],
+        "quadrupole_derivative": higher[0].tolist(),
+        "quadrupole_finite_difference": fds[1].tolist(),
+        "octupole_derivative": higher[1].tolist(),
+        "octupole_finite_difference": fds[2].tolist(),
+        "moment_vo_norms": vo_norms,
+        "lambda_min": smallest,
     }
     if minimum:
         eps, c, occ = mf.mo_energy, mf.mo_coeff, mf.mo_occ
@@ -226,11 +390,13 @@ def main() -> None:
     cases = [(c["name"], c["atoms"], False) for c in response.CASES]
     cases.append(("h2o_minimum", minimum, True))
     doc = {
-        "description": "PySCF's DF-RHF dipole derivatives (electrons -1, nuclei "
-        "Z, origin 0, e), 3 n_atom rows x = 3 A + k of three components, from "
+        "description": "PySCF's DF-RHF dipole, quadrupole and octupole "
+        "derivatives (electrons -1, nuclei Z, origin 0, raw Cartesian, atomic "
+        "units), 3 n_atom rows x = 3 A + k of 3, 6 and 10 components, from "
         "its CPHF solved column by column to 1e-12, with their central "
-        "differences, and at the minimum the harmonic frequencies (cm^-1) and "
-        "IR intensities (km/mol)",
+        "differences, the moments' largest vo-block norms and the CPHF "
+        "matrix's smallest eigenvalue, and at the minimum the harmonic "
+        "frequencies (cm^-1) and IR intensities (km/mol)",
         "km_per_mol": KM_PER_MOL,
         "provenance": {
             "pyscf": pyscf.__version__,

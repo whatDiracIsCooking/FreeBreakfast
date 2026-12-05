@@ -225,6 +225,8 @@ struct Found {
     sum_rule: f64,
     frequencies: Vec<f64>,
     dipole_derivative: Vec<f64>,
+    /// The quadrupole's and the octupole's, empty unless asked for.
+    higher: [Vec<f64>; 2],
     intensities: Vec<f64>,
     de: f64,
 }
@@ -299,6 +301,7 @@ fn hessian_on(
         sum_rule: out.sum_rule(),
         frequencies: out.frequencies().to_vec(),
         dipole_derivative: out.dipole_derivative().to_vec(),
+        higher: [2, 3].map(|order| out.moment_derivative(order).to_vec()),
         intensities: out.intensities().to_vec(),
         de,
     };
@@ -1058,4 +1061,84 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative
     println!("{report}");
     assert!(!h_off.is_nan() && h_off <= h_bar, "{report}");
     assert!(!d_off.is_nan() && d_off <= d_bar, "{report}");
+}
+
+/// The skew water's quadrupole and octupole derivatives, `[hessian]
+/// moment_derivatives = 3`, its SCF loaded and the CPHF at
+/// [`common::TIGHT_CPHF`], against PySCF's
+/// (`data/dipole_derivative_reference.py`), and their translational sum
+/// rule (`docs/hessian.md`, "Intensities", "The bars"). By analysis, one
+/// run: past the dipole the response term reads U at first order, off by
+/// `4 ‖M_e,vo‖ ‖r^x‖ / λ_min(M)`, at the CPHF's tolerance and the
+/// reference's `moment_vo_norms` and `lambda_min` (its M's, the same
+/// approximation's) 2.7e-9 e bohr and 7.3e-9 e bohr²; beside it the
+/// dipole's own [`DIPOLE_BAR`], whose terms (the orbitals' at the SCF's
+/// commutator, the explicit integrals' and the fit's rounding) each go
+/// through the moment integrals and so scale by the order's `‖M_e,vo‖`
+/// over the dipole's: 1.7e-8 and 4.7e-8. The sum `Σ_A ∂M_e/∂R_Ak` is
+/// `e_k M_(e − 1_k)`, the order below's moment, PySCF's, within
+/// [`SUM_RULE_BAR`] plus U's first-order error summed over the atoms, `4
+/// ‖M_e,vo‖ √n_atom τ / λ_min`. The dipole derivative is held at its own
+/// bar beside them, and the key leaves it the dipole's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
+    let case = case("h2o");
+    let reference = dipole_case("h2o");
+    let mut config = config(&case, false);
+    config.hessian.as_mut().unwrap().moment_derivatives = 3;
+    let found = hessian_on(config, &case, false, &[0], None, 2).0;
+    let n_atom = case["atoms"].as_array().unwrap().len();
+    let norms = flattened(&reference["moment_vo_norms"]);
+    let lambda = reference["lambda_min"].as_f64().unwrap();
+    let first_order = |order: usize| 4.0 * norms[order - 1] * common::TIGHT_CPHF / lambda;
+    let dipole = max_abs_difference(
+        &found.dipole_derivative,
+        &flattened(&reference["dipole_derivative"]),
+    );
+    let mut report = format!("h2o: ∂μ/∂x {dipole:.1e} off PySCF's");
+    let mut over = Vec::new();
+    if dipole > DIPOLE_BAR {
+        over.push("dipole".to_owned());
+    }
+    // The order below's moments, PySCF's: the dipole, the quadrupole.
+    let below = [
+        flattened(&reference["dipole"]),
+        flattened(&reference["quadrupole"]),
+    ];
+    let powers = |order: usize| fb_integrals_host::r_moment::components(order);
+    for (order, key) in [(2, "quadrupole_derivative"), (3, "octupole_derivative")] {
+        let got = &found.higher[order - 2];
+        let want = flattened(&reference[key]);
+        let nc = powers(order).len();
+        assert_eq!(got.len(), 3 * n_atom * nc, "{key}: 3 n_atom × {nc}");
+        let worst = max_abs_difference(got, &want);
+        let bar = DIPOLE_BAR * (norms[order - 1] / norms[0]).max(1.0) + first_order(order);
+        // Σ_A ∂M_e/∂R_Ak against e_k M_(e − 1_k).
+        let lower = powers(order - 1);
+        let mut drift = 0.0_f64;
+        for k in 0..3 {
+            for (c, e) in powers(order).into_iter().enumerate() {
+                let sum: f64 = (0..n_atom).map(|a| got[nc * (3 * a + k) + c]).sum();
+                let want = if e[k] == 0 {
+                    0.0
+                } else {
+                    let mut lowered = e;
+                    lowered[k] -= 1;
+                    let at = lower.iter().position(|p| *p == lowered).unwrap();
+                    e[k] as f64 * below[order - 2][at]
+                };
+                drift = drift.max((sum - want).abs());
+            }
+        }
+        let sum_bar = SUM_RULE_BAR + first_order(order) * (n_atom as f64).sqrt();
+        report += &format!(
+            ", {key} {worst:.1e} (bar {bar:.1e}), sum rule {drift:.1e} (bar {sum_bar:.1e})"
+        );
+        if worst > bar || drift > sum_bar {
+            over.push(key.to_owned());
+        }
+    }
+    println!("{report}");
+    assert!(over.is_empty(), "{over:?}: {report}");
 }

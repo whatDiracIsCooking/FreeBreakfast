@@ -2,8 +2,10 @@
 //! "Steps"): `df_hessian`, the [`EriManager`]'s explicit pass and cross
 //! terms at the SCF's occupied C and the gradient pass's fitted pairs, and
 //! `hessian` on gpu0, the metric's `Σ W d²(P|Q)` at the pass's W, the sum
-//! of the five terms, its symmetrized form, the dipole derivative, the
-//! harmonic analysis with the IR intensities and the products. Every term and the sum are `3 n_atom × 3 n_atom`, element
+//! of the five terms, its symmetrized form, the dipole derivative and,
+//! under `[hessian] moment_derivatives`, the quadrupole's and the
+//! octupole's, the harmonic analysis with the IR intensities and the
+//! products. Every term and the sum are `3 n_atom × 3 n_atom`, element
 //! `(x, y)` at `x 3 n_atom + y` with `x = 3 A + k`, in hartree/bohr², in
 //! the atoms' order.
 //!
@@ -20,10 +22,11 @@
 //! - `hessian` (on by default): `hessian.npy`, the symmetrized total, and
 //!   `hessian.json`, whose `asymmetry`, `sum_rule` and `gradient_max_abs`
 //!   a load reads and whose `cphf`, `frequencies`, `intensities`,
-//!   `dipole_derivative` and `terms` are a report's, never read back: a
-//!   loaded step takes the CPHF's record and the dipole's response term
-//!   from `hessian_response`, as a run does, and forms the dipole derivative and runs the harmonic
-//!   analysis again on the total it read. A load beside `[hessian] terms`
+//!   `dipole_derivative`, `quadrupole_derivative`, `octupole_derivative`
+//!   and `terms` are a report's, never read back: a loaded step takes the
+//!   CPHF's record, U and the dipole's response term from
+//!   `hessian_response`, as a run does, and forms the moments' derivatives
+//!   and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms`
 //!   is refused at setup: the terms are in no file a load reads.
 //!
 //! [`EriManager`]: crate::EriManager
@@ -35,7 +38,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
-use fb_integrals_host::r_moment::moment_into;
+use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
@@ -385,7 +388,8 @@ impl Files for DfHessianStep {
 /// symmetrized form `(H + Hᵀ) / 2`, exactly symmetric, and the
 /// translational sum rule over the first index; the dipole derivative
 /// `∂μ/∂x` from U's stationary form (`docs/hessian.md`, "Intensities"),
-/// on the host; then
+/// and under `[hessian] moment_derivatives` the quadrupole's and the
+/// octupole's from U at first order, on the host; then
 /// the harmonic analysis of that form with the IR intensities, its one
 /// `3 n_atom` eigensolve gpu0's. The run warns when
 /// the gradient's largest component is above 1e-4 hartree/bohr, since the
@@ -414,7 +418,9 @@ pub struct HessianOutput {
     total: HeapSlab<f64>,
     terms: Option<HeapSlab<f64>>,
     frequencies: HeapSlab<f64>,
-    dipole_derivative: HeapSlab<f64>,
+    /// [`HessianOutput::moment_derivative`] of each order, 1 to 3, empty
+    /// past `[hessian] moment_derivatives`.
+    derivatives: [HeapSlab<f64>; 3],
     intensities: HeapSlab<f64>,
     modes: usize,
     projected: f64,
@@ -460,7 +466,24 @@ impl HessianOutput {
     /// frame: the electrons' charge −1, the nuclei's Z.
     #[must_use]
     pub fn dipole_derivative(&self) -> &[f64] {
-        &self.dipole_derivative
+        &self.derivatives[0]
+    }
+
+    /// The derivative by the nuclei of the moments of `order` about the
+    /// origin of the xyz frame, `∂M_e/∂x` for each Cartesian power `e` of
+    /// [`components`]`(order)`, raw Cartesian in atomic units (e
+    /// bohr^(order − 1)), `3 n_atom × n_c` at `n_c x + c`, the electrons'
+    /// charge −1 and the nuclei's Z: order 1 is
+    /// [`Self::dipole_derivative`], 2 the quadrupole's (`n_c` = 6) and 3
+    /// the octupole's (10). Empty for an order past `[hessian]
+    /// moment_derivatives` or outside 1 to 3.
+    ///
+    /// [`components`]: fb_integrals_host::r_moment::components
+    #[must_use]
+    pub fn moment_derivative(&self, order: usize) -> &[f64] {
+        self.derivatives
+            .get(order.wrapping_sub(1))
+            .map_or(&[], |d| &d[..])
     }
 
     /// The internal modes' IR intensities, km/mol, in
@@ -496,8 +519,8 @@ const RECORD: &str = "hessian.json";
 const FILE: &str = "hessian.npy";
 
 /// The fields of `hessian.json` a load reads. Its `cphf`, `frequencies`,
-/// `intensities`, `dipole_derivative` and `terms` are a report's, never
-/// read back.
+/// `intensities`, the moments' derivatives and `terms` are a report's,
+/// never read back.
 #[derive(Deserialize)]
 struct Record {
     asymmetry: f64,
@@ -533,9 +556,10 @@ fn sum_rule(h: &[f64], x: usize) -> f64 {
     largest
 }
 
-/// The dipole derivative's tenants of gpu0's pinned scratch, its host
-/// work's: the dipole integrals μ, `3 n_ao²`; a product T and `C_pᵀ μ_c
-/// C_o`, `n_ao n_occ` each; and `W_c = 2 C_o μ_c,oo C_oᵀ`, `n_ao²`.
+/// The moments' derivatives' tenants of gpu0's pinned scratch, their host
+/// work's, one order at a time: its moment integrals M_e, `n_c n_ao²` at
+/// the highest order's `n_c`, 3, 6 or 10; a product T and `C_pᵀ M_e C_o`,
+/// `n_ao n_occ` each; and `W_e = 2 C_o M_e,oo C_oᵀ`, `n_ao²`.
 struct Infrared {
     mu: Span<f64>,
     t: Span<f64>,
@@ -544,13 +568,17 @@ struct Infrared {
 }
 
 /// The harmonic analysis's tenants of gpu0's scratch at syevd's `lwork`,
-/// then the dipole derivative's.
-fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, Infrared) {
+/// then the moments' derivatives' through order `highest`.
+fn harmonic_layout(
+    dims: &Dims,
+    lwork: usize,
+    highest: usize,
+) -> (Layout, Layout, Harmonic, Infrared) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
     let (n, o) = (dims.n_ao, dims.n_beta);
     let infrared = Infrared {
-        mu: pinned.span(3 * n * n),
+        mu: pinned.span(components(highest).len() * n * n),
         t: pinned.span(n * o),
         mu_po: pinned.span(n * o),
         w: pinned.span(n * n),
@@ -563,100 +591,134 @@ fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, Infr
 /// derivative does not depend on it.
 pub(crate) const ORIGIN: [f64; 3] = [0.0; 3];
 
-/// The dipole moment's derivative by the nuclei into
-/// `out.dipole_derivative` (`docs/hessian.md`, "Intensities"), on the
-/// host: with the SCF's D and orbitals, `S^x_ij = (C_oᵀ S^x C_o)_ij` and
-/// the response's stationary `d^x_c = μ_c·U^x + Z^c·r^x`
-/// ([`HessianResponseOutput::dipole_response`]),
+/// The derivatives by the nuclei of the moments through order `highest`
+/// into `out.derivatives` (`docs/hessian.md`, "Intensities"), on the
+/// host: with the SCF's D and orbitals, `S^x_ij = (C_oᵀ S^x C_o)_ij`, the
+/// moment integrals M_e of each power `e` of an order and, at `x = 3 A +
+/// k`,
 ///
 /// ```text
-/// ∂μ_c/∂x = Z_A δ_kc − Σ D ∂μ_c/∂x − 4 d^x_c + 2 Σ_ij S^x_ij μ_c,ij
+/// ∂M_e/∂x = Z_A e_k (R_A − O)^(e − 1_k) − Σ D ∂M_e/∂x − 4 d^x_e + 2 Σ_ij S^x_ij M_e,ij
 /// ```
 ///
-/// at `x = 3 A + k`, `d^x_c` standing for `Σ_ai U^x_ai μ_c,ai` at second
-/// order in the CPHF's residuals, the last term `Σ S^x W_c` with `W_c = 2
-/// C_o μ_c,oo C_oᵀ`, the overlap's gradient at `W_c`. The integrals run in
-/// the host pool; the products `C_pᵀ μ_c C_o` and `W_c` are loops on this
-/// thread, `n_ao² n_occ` each, into `spans`.
+/// `d^x_e` standing for `Σ_ai U^x_ai M_e,ai`: at order 1 the response's
+/// stationary `μ_c·U^x + Z^c·r^x`, second order in the CPHF's residuals
+/// ([`HessianResponseOutput::dipole_response`]); past it, U read at first
+/// order, `Σ_ai U^x_ai M_e,ai` itself, off by `‖M_e,vo‖ ‖r^x‖ /
+/// λ_min(M)`. The last term is `Σ S^x W_e` with `W_e = 2 C_o M_e,oo
+/// C_oᵀ`, the overlap's gradient at `W_e`. The integrals run in the host
+/// pool; the products `C_pᵀ M_e C_o`, `W_e` and U's are loops on this
+/// thread, `n_ao² n_occ` and `n_vir n_occ 3 n_atom` each, into `spans`.
 ///
 /// [`HessianResponseOutput::dipole_response`]: crate::HessianResponseOutput::dipole_response
-fn dipole_derivative(
+fn moment_derivatives(
     out: &mut HessianOutput,
     view: &View<'_, MainBus, HessianStep>,
     scratch: &Lease<'_>,
     spans: Infrared,
+    highest: usize,
 ) {
     let shared = view.shared();
     let scf = view.read(ScfStep);
     let response = view.read(HessianResponseStep);
     let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
+    let (v, n2) = (n - o, n * n);
     let basis = &shared.basis;
     let c = scf.c();
-    let mut mu = scratch.pinned(GPU0, spans.mu);
+    let mut moments = scratch.pinned(GPU0, spans.mu);
     let mut t = scratch.pinned(GPU0, spans.t);
     let mut mu_po = scratch.pinned(GPU0, spans.mu_po);
     let mut w = scratch.pinned(GPU0, spans.w);
-    let explicit = shared.host_pool().install(|| {
-        moment_into(basis, ORIGIN, 1, &mut mu);
-        moment_gradient(basis, ORIGIN, 1, scf.d())
-    });
     let charges = point_charges(&shared.molecule);
-    let dmu = &mut out.dipole_derivative;
-    for (i, d) in dmu.iter_mut().enumerate() {
-        let (coordinate, component) = (i / 3, i % 3);
-        let nucleus = if coordinate % 3 == component {
-            charges[coordinate / 3].charge
-        } else {
-            0.0
-        };
-        *d = nucleus - explicit[i] - 4.0 * response.dipole_response()[i];
-    }
-    for component in 0..3 {
-        let mu_c = &mu[component * n * n..(component + 1) * n * n];
-        // T = μ_c C_o, then C_pᵀ T.
-        t.fill(0.0);
-        for i in 0..o {
-            for k in 0..n {
-                let ck = c[k + n * i];
-                for (tm, mk) in t[n * i..n * (i + 1)]
-                    .iter_mut()
-                    .zip(&mu_c[n * k..n * (k + 1)])
-                {
-                    *tm = mk.mul_add(ck, *tm);
+    for (order, derivative) in (1..=highest).zip(&mut out.derivatives) {
+        let powers = components(order);
+        let nc = powers.len();
+        let explicit = shared.host_pool().install(|| {
+            moment_into(basis, ORIGIN, order, &mut moments[..nc * n2]);
+            moment_gradient(basis, ORIGIN, order, scf.d())
+        });
+        for (i, d) in derivative.iter_mut().enumerate() {
+            let (coordinate, e) = (i / nc, powers[i % nc]);
+            let (atom, k) = (charges[coordinate / 3], coordinate % 3);
+            // Z_A e_k (R_A − O)^(e − 1_k), nothing where e_k is 0.
+            let nucleus = if e[k] == 0 {
+                0.0
+            } else {
+                let mut value = atom.charge * e[k] as f64;
+                for q in 0..3 {
+                    let power = e[q] - usize::from(q == k);
+                    value *= (atom.position[q] - ORIGIN[q]).powi(power as i32);
                 }
+                value
+            };
+            *d = nucleus - explicit[i];
+            if order == 1 {
+                *d -= 4.0 * response.dipole_response()[i];
             }
         }
-        for i in 0..o {
-            for p in 0..n {
-                mu_po[p + n * i] = c[n * p..n * (p + 1)]
-                    .iter()
-                    .zip(&t[n * i..n * (i + 1)])
-                    .map(|(a, b)| a * b)
-                    .sum();
-            }
-        }
-        // T = C_o μ_c,oo, then W_c = 2 T C_oᵀ.
-        t.fill(0.0);
-        for j in 0..o {
+        for component in 0..nc {
+            let m_e = &moments[component * n2..(component + 1) * n2];
+            // T = M_e C_o, then C_pᵀ T.
+            t.fill(0.0);
             for i in 0..o {
-                let m_ij = mu_po[i + n * j];
-                for (tm, cm) in t[n * j..n * (j + 1)].iter_mut().zip(&c[n * i..n * (i + 1)]) {
-                    *tm = cm.mul_add(m_ij, *tm);
+                for k in 0..n {
+                    let ck = c[k + n * i];
+                    for (tm, mk) in t[n * i..n * (i + 1)]
+                        .iter_mut()
+                        .zip(&m_e[n * k..n * (k + 1)])
+                    {
+                        *tm = mk.mul_add(ck, *tm);
+                    }
                 }
             }
-        }
-        w.fill(0.0);
-        for l in 0..n {
+            for i in 0..o {
+                for p in 0..n {
+                    mu_po[p + n * i] = c[n * p..n * (p + 1)]
+                        .iter()
+                        .zip(&t[n * i..n * (i + 1)])
+                        .map(|(a, b)| a * b)
+                        .sum();
+                }
+            }
+            if order > 1 {
+                // −4 Σ_ai U^x_ai M_e,ai, U at first order: column x's
+                // U^x_ai at a + n_vir i, M_e,ai the vo rows of C_pᵀ M_e C_o.
+                for (x, u) in response.u().chunks_exact(v * o).enumerate() {
+                    let sum: f64 = (0..o)
+                        .map(|i| {
+                            u[v * i..v * (i + 1)]
+                                .iter()
+                                .zip(&mu_po[n * i + o..n * (i + 1)])
+                                .map(|(a, b)| a * b)
+                                .sum::<f64>()
+                        })
+                        .sum();
+                    derivative[nc * x + component] -= 4.0 * sum;
+                }
+            }
+            // T = C_o M_e,oo, then W_e = 2 T C_oᵀ.
+            t.fill(0.0);
             for j in 0..o {
-                let cl = 2.0 * c[l + n * j];
-                for (wm, tm) in w[n * l..n * (l + 1)].iter_mut().zip(&t[n * j..n * (j + 1)]) {
-                    *wm = tm.mul_add(cl, *wm);
+                for i in 0..o {
+                    let m_ij = mu_po[i + n * j];
+                    for (tm, cm) in t[n * j..n * (j + 1)].iter_mut().zip(&c[n * i..n * (i + 1)]) {
+                        *tm = cm.mul_add(m_ij, *tm);
+                    }
                 }
             }
-        }
-        let overlap = shared.host_pool().install(|| overlap_gradient(basis, &w));
-        for (coordinate, s) in overlap.iter().enumerate() {
-            dmu[3 * coordinate + component] += s;
+            w.fill(0.0);
+            for l in 0..n {
+                for j in 0..o {
+                    let cl = 2.0 * c[l + n * j];
+                    for (wm, tm) in w[n * l..n * (l + 1)].iter_mut().zip(&t[n * j..n * (j + 1)]) {
+                        *wm = tm.mul_add(cl, *wm);
+                    }
+                }
+            }
+            let overlap = shared.host_pool().install(|| overlap_gradient(basis, &w));
+            for (coordinate, s) in overlap.iter().enumerate() {
+                derivative[nc * coordinate + component] += s;
+            }
         }
     }
 }
@@ -682,8 +744,11 @@ impl Step<MainBus> for HessianStep {
     }
 
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
-    /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies and, under
-    /// `[hessian] terms`, the five terms on the heap.
+    /// `3 n_atom`), then the moments' derivatives' (the integrals of one
+    /// order at a time, `n_c n_ao²` at `[hessian] moment_derivatives`'
+    /// order), and gpu0's lock; the Hessian, the frequencies, each formed
+    /// order's moment derivative and, under `[hessian] terms`, the five
+    /// terms on the heap.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]`, and for a load beside
@@ -702,7 +767,9 @@ impl Step<MainBus> for HessianStep {
         }
         let n_atom = shared.dims.n_atom;
         let x = 3 * n_atom;
-        let (device, pinned, _, _) = harmonic_layout(&shared.dims, shared.syevd_lwork(budget, x)?);
+        let highest = options.moment_derivatives;
+        let lwork = shared.syevd_lwork(budget, x)?;
+        let (device, pinned, _, _) = harmonic_layout(&shared.dims, lwork, highest);
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
@@ -710,7 +777,14 @@ impl Step<MainBus> for HessianStep {
             total: budget.heap(x * x),
             terms: options.terms.then(|| budget.heap(TERMS.len() * x * x)),
             frequencies: budget.heap(x),
-            dipole_derivative: budget.heap(3 * x),
+            derivatives: std::array::from_fn(|i| {
+                let order = i + 1;
+                budget.heap(if order <= highest {
+                    components(order).len() * x
+                } else {
+                    0
+                })
+            }),
             intensities: budget.heap(x),
             modes: 0,
             projected: 0.0,
@@ -761,11 +835,12 @@ impl Step<MainBus> for HessianStep {
         out.passes = response.passes();
         out.residual = response.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
 
+        let highest = table::<Self, _>(shared.config.hessian.as_ref())?.moment_derivatives;
         let lwork = held.gpu(GPU0).syevd_lwork(x)?;
-        let (_, _, harmonic, infrared) = harmonic_layout(&shared.dims, lwork);
-        let dipole_scope = scope!("dipole derivative");
-        dipole_derivative(out, view, scratch, infrared);
-        drop(dipole_scope);
+        let (_, _, harmonic, infrared) = harmonic_layout(&shared.dims, lwork, highest);
+        let moments_scope = scope!("moment derivatives");
+        moment_derivatives(out, view, scratch, infrared, highest);
+        drop(moments_scope);
         let harmonic_scope = scope!(info, "harmonic analysis");
         let vibrations = harmonic.analyse(
             held.gpu(GPU0),
@@ -773,7 +848,7 @@ impl Step<MainBus> for HessianStep {
             shared.molecule.atoms(),
             &out.total,
             &mut out.frequencies,
-            Some((&out.dipole_derivative, &mut out.intensities)),
+            Some((&out.derivatives[0], &mut out.intensities)),
         )?;
         (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
         drop(harmonic_scope);
@@ -896,7 +971,10 @@ impl Report for HessianStep {
 /// batch took; `passes`, the J/K passes; `residual`, the largest
 /// column's), `frequencies` in cm⁻¹, `intensities`, each mode's in km/mol,
 /// `dipole_derivative`, `3 n_atom` rows of three in e, `gradient_max_abs`,
-/// and each term under `[hessian] terms`. Nothing with `output` unset.
+/// and under `[hessian] moment_derivatives` `quadrupole_derivative` and
+/// `octupole_derivative`, `3 n_atom` rows of six and ten in e bohr and e
+/// bohr², and each term under `[hessian] terms`. Nothing with `output`
+/// unset.
 ///
 /// # Errors
 /// `Io`, naming the file that cannot be written.
@@ -924,6 +1002,12 @@ fn write_hessian_files(out: &HessianOutput, shared: &Shared) -> Status {
         "dipole_derivative": rows(out.dipole_derivative(), 3),
         "gradient_max_abs": out.gradient_max_abs,
     });
+    for (order, key) in [(2, "quadrupole_derivative"), (3, "octupole_derivative")] {
+        let derivative = out.moment_derivative(order);
+        if !derivative.is_empty() {
+            record[key] = rows(derivative, components(order).len());
+        }
+    }
     if out.terms.is_some() {
         record["terms"] = out
             .terms()
