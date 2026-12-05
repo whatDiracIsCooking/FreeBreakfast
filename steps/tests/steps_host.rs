@@ -1789,6 +1789,10 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
             config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
             config.gradient = None;
             config.mp2 = Some(fb_steps::Mp2Table::default());
+            // The stacks alone: unset, the chain takes the explicit
+            // orbital Hessian's triangle too (`docs/mp2_hessian.md`,
+            // "Config").
+            config.hessian.as_mut().unwrap().explicit_orbital_hessian = Some(false);
         }
         let mut dag = Dag::new();
         dag.add(OverlapStep)
