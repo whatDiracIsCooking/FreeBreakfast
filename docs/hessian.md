@@ -1473,18 +1473,35 @@ apart, so it is read off the phase, whose J/K is the same:
 The store's build grew by the first derivatives' 1.9 s and still ends
 before the SCF; about 2.2 s left the response's path.
 
+So the candidate of #2648, ordering the one-electron Hessian off the
+response's path, is not built: nothing of it is left on that path. gly5
+as above, at 34303812, with `[hessian] tolerance = 1e-2` to stop the
+CPHF early (7 sweeps, which moves the wall time, not the phase),
+`log_level = "debug"` and the phase's fill, uploads and `Cphf::carve` in
+scopes of a local edit, one run on 2026-12-05; the times beside
+the steps' names are `timing.json`'s, from the start of the execute:
+
+| | gly5 |
+|---|---|
+| `hessian_shell`'s build, beside the SCF (1.36–7.89 s) | 2.50 s, ending at 2.50 s |
+| `one_electron_hessian`, its contractions | 0.052 s, 7.89–7.94 s |
+| `one_electron_gradient`, on the same pool | 0.67 s, 7.89–8.55 s |
+| The constants phase, from 7.89 s | 0.052 s |
+| Its M¹ gather | 0.052 s |
+| Its fill; the uploads, enqueued; `Cphf::carve` | 23 µs; 45 µs; 74 µs |
+| The derivative J/K's first-derivative gathers | 0.029 s |
+
+The phase is M¹'s gather, twice the bench's 0.025 s for M¹, on a pool
+it shares with `one_electron_gradient`, and it closes 0.6 s before that
+step does, so it waits for none of it: what #2399 saw was V's second
+derivative, which is now the store's, beside the SCF.
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 933 s on the RTX
   3080 ("What a run measured"), 833 s of it the CPHF's passes, each
   `build_jk`'s per-density exchange cost over 114 densities (#2188).
   gly10's row waits for that.
-- **The host pool on the response's path** (#2648). The second
-  derivatives are off it since #2500, built beside the SCF;
-  `one_electron_gradient`'s contracted first derivatives still hold the
-  host pool as `hessian_response` starts, and the constants phase is
-  0.66 s at gly5 on the 3080, against M¹'s 0.025 s ("The constants
-  phase").
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.
