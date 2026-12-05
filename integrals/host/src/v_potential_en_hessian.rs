@@ -13,11 +13,17 @@
 //! by the ket, by the bra twice, by each once, by the ket twice, `E`
 //! expanded two powers up on each side and `R` read to `la + lb + 2`.
 //!
-//! **One contraction per primitive pair.** The basis centers' second
-//! derivatives are 21: bra-bra and ket-ket on `k <= l`, six each, and
-//! bra-ket on every `k, l`, nine. Per primitive pair the pair's block of
-//! the matrix is carried into Hermite space once for each, 21 cubes over
-//! `tuv`. Each nucleus then costs its `R_tuv` and 21 dot products.
+//! **One contraction per distinct primitive pair.** The basis centers'
+//! second derivatives are 21: bra-bra and ket-ket on `k <= l`, six each,
+//! and bra-ket on every `k, l`, nine. A carried cc set is generally
+//! contracted, stored as segments, so an atom's shells repeat their
+//! exponents, as [`potential_en`]'s module says. So a pair of atoms first
+//! sums each of its shell pairs' blocks of the matrix, times the two
+//! coefficients, into a block per distinct primitive pair and pair of
+//! momenta; each distinct primitive pair's blocks are then carried into
+//! Hermite space once for each term, 21 cubes over `tuv`, interleaved by
+//! `tuv`. Each nucleus then costs its `R_tuv` and one walk over the cubes
+//! that takes all 21 dot products at once.
 //!
 //! **The nuclei's own motion, by translation.** The operator moves with
 //! its nucleus and the integral depends only on the differences of `A`,
@@ -30,28 +36,38 @@
 //! **The matrix and the threads.** As [`potential_en_gradient`]'s: `n × n`
 //! column-major over the solid harmonics, only `(M + Mᵀ) / 2` reaching the
 //! result, each shell pair carrying its own block to its Cartesian
-//! functions, one rayon task per atom. A pair adds to its nuclei's rows,
+//! functions, one rayon task per atom, which takes each pair of atoms
+//! whole at its first shell pair. A pair adds to its nuclei's rows,
 //! any atom's, so each task folds into a `(3 n_atom)²` accumulator of its
 //! own, summed in the atoms' order: bitwise the same on any thread count.
-//! No pair is screened.
+//!
+//! **Negligible pairs and far nuclei**, as [`potential_en`]'s. A distinct
+//! primitive pair is skipped when `mu |A - B|²` is past the energy's
+//! bound two orders up, its Coulomb factor taken at the largest value of
+//! its blocks and raised by `(2 max(a, b) + la + lb)²`, the most the two
+//! derivatives by a center multiply a term by. A nucleus past the Boys
+//! function's far-field bound at order `la + lb + 2` takes the closed form
+//! of `R`'s seeds.
 //!
 //! The Boys tables reach order 20 and the second derivative reads two
 //! orders past the integral's, so shells through `l = 9`; the carried
 //! orbital sets reach i.
 //!
 //! [`potential_en_gradient`]: crate::v_potential_en_gradient::potential_en_gradient
+//! [`potential_en`]: crate::v_potential_en::potential_en
 
 use std::f64::consts::PI;
+use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::{eq, le, lt};
 
 use crate::boys::MAX_ORDER;
-use crate::gradients::{by_center, cartesian_block, gradient_shells, per_atom};
-use crate::hermite::{HermiteCoulomb, hermite_expansion};
+use crate::gradients::{GradientShell, by_center, cartesian_block, gradient_shells, per_atom};
+use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{l_max, norm2, sub};
-use crate::v_potential_en::PointCharge;
+use crate::v_potential_en::{PointCharge, charge_sum, is_negligible};
 
 /// What an axis's expansion becomes under the derivatives that fall on
 /// it: none, the bra's, the ket's, the bra's twice, one of each, the
@@ -66,6 +82,10 @@ const KIND_OF: [[usize; 3]; 3] = [[0, 2, 5], [1, 4, 0], [3, 0, 0]];
 
 /// How many distinct second derivatives by the basis centers there are.
 const TERMS: usize = 21;
+
+/// [`TERMS`] rounded up to whole 256-bit vectors of doubles: the stride of
+/// [`Scratch::lanes`], whose last three are zero.
+const LANES: usize = 24;
 
 /// One second derivative by the basis centers: by center `sides[0]` (0
 /// the bra's, 1 the ket's) along `axes[0]`, then by `sides[1]` along
@@ -97,21 +117,37 @@ fn terms() -> Vec<Term> {
     out
 }
 
-/// What a pair is built in, one per rayon job, sized for the basis's
-/// highest momentum `l` and its `natom` nuclei.
+/// No class of a distinct primitive pair: [`Scratch::index`]'s empty slot.
+const NONE: usize = usize::MAX;
+
+/// What a pair of atoms is built in, one per rayon job, sized for the
+/// basis's highest momentum `l` and its `natom` nuclei, the classes'
+/// blocks growing to the largest pair of atoms.
 struct Scratch {
-    /// The pair's Cartesian block of the matrix.
+    /// A shell pair's Cartesian block of the matrix.
     block: Vec<f64>,
+    /// Each distinct primitive pair's class `(la, lb)`: where its block
+    /// starts in `blocks`, or [`NONE`], at
+    /// `((i nb + j) (l + 1) + la) (l + 1) + lb`, `i` and `j` the
+    /// exponents' places on their atoms and `nb` the ket atom's count.
+    index: Vec<usize>,
+    /// The classes' Cartesian blocks, each `Σ w c_a c_b` over the shell
+    /// pairs that hold the primitive pair of the shells' blocks.
+    blocks: Vec<f64>,
     /// The three axes' Hermite expansions, two powers up on each side.
     e: Vec<f64>,
     /// Each axis's expansion under each kind, for every power of the pair.
     kinds: Vec<f64>,
     /// The 21 cubes, the matrix in Hermite space under each term.
     x: Vec<f64>,
+    /// The cubes' `t + u + v <= lr` interleaved, [`LANES`] values for each
+    /// `tuv` in the order the nuclei's dot products walk them, so one walk
+    /// takes all 21 at once.
+    lanes: Vec<f64>,
     /// `R_tuv` of one nucleus.
     table: HermiteCoulomb,
-    /// Each nucleus's 27 values of the pair: its rows against the bra's
-    /// and the ket's three axes, then its own nine.
+    /// Each nucleus's 27 values of the pair of atoms: its rows against the
+    /// bra's and the ket's three axes, then its own nine.
     nuclei: Vec<f64>,
 }
 
@@ -121,13 +157,50 @@ impl Scratch {
         let side = 2 * l + 3;
         Scratch {
             block: vec![0.0; ncart * ncart],
+            index: Vec::new(),
+            blocks: Vec::new(),
             e: vec![0.0; 3 * (l + 3) * (l + 3) * (2 * l + 5)],
             kinds: vec![0.0; 3 * (l + 1) * (l + 1) * KINDS * side],
             x: vec![0.0; TERMS * side * side * side],
+            lanes: vec![0.0; LANES * side * side * side],
             table: HermiteCoulomb::new(2 * l + 2),
             nuclei: vec![0.0; 27 * natom],
         }
     }
+}
+
+/// Each atom's distinct exponents, in order (equal to the bit), and each
+/// shell's primitives' places among its atom's.
+fn distinct_exponents(
+    shells: &[GradientShell],
+    atoms: &[Range<usize>],
+) -> (Vec<Vec<f64>>, Vec<Vec<usize>>) {
+    let mut places = Vec::with_capacity(shells.len());
+    let exponents = atoms
+        .iter()
+        .map(|range| {
+            let mut exponents: Vec<f64> = Vec::new();
+            for shell in &shells[range.clone()] {
+                places.push(
+                    shell
+                        .primitives
+                        .iter()
+                        .map(|&(a, _)| {
+                            exponents
+                                .iter()
+                                .position(|&e| e.to_bits() == a.to_bits())
+                                .unwrap_or_else(|| {
+                                    exponents.push(a);
+                                    exponents.len() - 1
+                                })
+                        })
+                        .collect(),
+                );
+            }
+            exponents
+        })
+        .collect();
+    (exponents, places)
 }
 
 /// `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` over `basis` and the nuclei `charges`,
@@ -178,8 +251,11 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
+    let (exponents, places) = distinct_exponents(&shells, &atoms);
     let l = views.len() - 1;
+    let classes = (l + 1) * (l + 1);
     let all = terms();
+    let charge_sum = charge_sum(charges);
     let n3 = 3 * atoms.len();
     let slot = |row: [usize; 2], col: [usize; 2]| (3 * row[0] + row[1]) * n3 + 3 * col[0] + col[1];
     let mut h = vec![0.0; n3 * n3];
@@ -189,45 +265,106 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
         true,
         n3 * n3,
         || Scratch::new(l, charges.len()),
-        |scratch, g, a, b| {
-            let (va, vb) = (&views[a.l], &views[b.l]);
-            cartesian_block(m, n, (a, va), (b, vb), &mut scratch.block);
-            let ncb = vb.ncart();
-            // E two powers up on each side; R to la + lb + 2.
-            let (la, lb) = (a.l + 2, b.l + 2);
-            let (d, db) = (la + lb + 1, lb + 1);
-            let stride = (la + 1) * db * d;
-            let lr = a.l + b.l + 2;
-            let dr = lr + 1;
-            let cube = dr * dr * dr;
-            // The kinds' layout: ((q plane + i w + j) KINDS + kind) dr + t.
-            let w = b.l + 1;
-            let plane = (a.l + 1) * w;
-            // Both orders of a pair of two shells.
-            let weight = if a.row0 == b.row0 { 1.0 } else { 2.0 };
-            let ab2 = norm2(sub(a.center, b.center));
+        |scratch, g, first_a, first_b| {
+            // The pair of atoms at its first shell pair; the rest add
+            // nothing of their own.
+            let (ca, cb) = (first_a.atom, first_b.atom);
+            if !std::ptr::eq(first_a, &shells[atoms[ca].start])
+                || !std::ptr::eq(first_b, &shells[atoms[cb].start])
+            {
+                return;
+            }
+            let (exps_a, exps_b) = (&exponents[ca], &exponents[cb]);
+            let nb = exps_b.len();
+            // Both orders of a pair of two atoms; of an atom with itself,
+            // every ordered shell pair once.
+            let weight = if ca == cb { 1.0 } else { 2.0 };
+            let (at_a, at_b) = (first_a.center, first_b.center);
+            let ab2 = norm2(sub(at_a, at_b));
+
+            // Each distinct primitive pair's classes, the shell pairs'
+            // blocks summed in.
+            scratch.index.clear();
+            scratch.index.resize(exps_a.len() * nb * classes, NONE);
+            scratch.blocks.clear();
+            for sa in atoms[ca].clone() {
+                for sb in atoms[cb].clone() {
+                    let (a, b) = (&shells[sa], &shells[sb]);
+                    let (va, vb) = (&views[a.l], &views[b.l]);
+                    cartesian_block(m, n, (a, va), (b, vb), &mut scratch.block);
+                    let size = va.ncart() * vb.ncart();
+                    let block = &scratch.block[..size];
+                    for (&(_, c_a), &i) in a.primitives.iter().zip(&places[sa]) {
+                        for (&(_, c_b), &j) in b.primitives.iter().zip(&places[sb]) {
+                            let at = ((i * nb + j) * (l + 1) + a.l) * (l + 1) + b.l;
+                            if scratch.index[at] == NONE {
+                                scratch.index[at] = scratch.blocks.len();
+                                scratch.blocks.resize(scratch.blocks.len() + size, 0.0);
+                            }
+                            let c = weight * c_a * c_b;
+                            let to = &mut scratch.blocks[scratch.index[at]..][..size];
+                            for (o, &v) in to.iter_mut().zip(block) {
+                                *o = c.mul_add(v, *o);
+                            }
+                        }
+                    }
+                }
+            }
+
             let mut ab = [0.0; TERMS];
-            let nuclei = &mut scratch.nuclei;
-            nuclei.fill(0.0);
-            for &(ea, ca) in &a.primitives {
-                for &(eb, cb) in &b.primitives {
+            scratch.nuclei.fill(0.0);
+            for (i, &ea) in exps_a.iter().enumerate() {
+                for (j, &eb) in exps_b.iter().enumerate() {
+                    let held = &scratch.index[(i * nb + j) * classes..][..classes];
+                    // The classes held, their highest momenta and the
+                    // largest value of their blocks.
+                    let (mut top_a, mut top_b, mut order, mut largest) = (0, 0, None, 0.0_f64);
+                    for (class, &at) in held.iter().enumerate() {
+                        if at == NONE {
+                            continue;
+                        }
+                        let (la, lb) = (class / (l + 1), class % (l + 1));
+                        top_a = top_a.max(la);
+                        top_b = top_b.max(lb);
+                        order = Some(order.map_or(la + lb, |o: usize| o.max(la + lb)));
+                        let size = views[la].ncart() * views[lb].ncart();
+                        largest = scratch.blocks[at..at + size]
+                            .iter()
+                            .fold(largest, |m, v| m.max(v.abs()));
+                    }
+                    let Some(order) = order else { continue };
                     let p = ea + eb;
-                    let pc = [0, 1, 2].map(|k| (ea * a.center[k] + eb * b.center[k]) / p);
+                    // The energy's bound, two orders up and raised by the
+                    // most two derivatives by a center multiply a term by.
+                    let reach = 2.0 * ea.max(eb) + (top_a + top_b) as f64;
+                    let scale = charge_sum * 2.0 * PI / p * largest * reach * reach;
+                    if is_negligible(ea * eb / p, ab2, order + 2, scale) {
+                        continue;
+                    }
+                    let pc = [0, 1, 2].map(|k| (ea * at_a[k] + eb * at_b[k]) / p);
                     let kab = (-ea * eb / p * ab2).exp();
+                    // E two powers up on each side; R to the order + 2.
+                    let (la, lb) = (top_a + 2, top_b + 2);
+                    let (d, db) = (la + lb + 1, lb + 1);
+                    let stride = (la + 1) * db * d;
                     for (k, &pk) in pc.iter().enumerate() {
                         hermite_expansion(
                             la,
                             lb,
                             p,
-                            pk - a.center[k],
-                            pk - b.center[k],
+                            pk - at_a[k],
+                            pk - at_b[k],
                             &mut scratch.e[k * stride..(k + 1) * stride],
                         );
                     }
+                    // The kinds' layout: ((q plane + i w + j) KINDS + kind) side + t.
+                    let side = top_a + top_b + 3;
+                    let w = top_b + 1;
+                    let plane = (top_a + 1) * w;
                     let e = &scratch.e;
                     for q in 0..3 {
-                        for i in 0..=a.l {
-                            for j in 0..=b.l {
+                        for i in 0..=top_a {
+                            for j in 0..=top_b {
                                 let base = (q * plane + i * w + j) * KINDS;
                                 for t in 0..=i + j + 2 {
                                     let ex =
@@ -243,67 +380,102 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
                                         by_center(eb, j, |j| ket(i, j)),
                                     ];
                                     for (kind, v) in six.into_iter().enumerate() {
-                                        scratch.kinds[(base + kind) * dr + t] = v;
+                                        scratch.kinds[(base + kind) * side + t] = v;
                                     }
                                 }
                             }
                         }
                     }
+                    let lr = order + 2;
+                    let dr = lr + 1;
+                    let cube = dr * dr * dr;
                     let kinds = &scratch.kinds;
                     let x = &mut scratch.x[..TERMS * cube];
                     x.fill(0.0);
-                    for (ma, pa) in va.powers().iter().enumerate() {
-                        for (mb, pb) in vb.powers().iter().enumerate() {
-                            let mv = scratch.block[ma * ncb + mb];
-                            if mv == 0.0 {
-                                continue;
-                            }
-                            for (term, out) in all.iter().zip(x.chunks_exact_mut(cube)) {
-                                // One axis's factor, to the last t it reaches.
-                                let line = |q: usize| {
-                                    let kind = term.kinds[q];
-                                    let at = ((q * plane + pa[q] * w + pb[q]) * KINDS + kind) * dr;
-                                    &kinds[at..=at + pa[q] + pb[q] + ORDER[kind]]
-                                };
-                                let (fx, fy, fz) = (line(0), line(1), line(2));
-                                for (t, &ft) in fx.iter().enumerate() {
-                                    if ft == 0.0 {
-                                        continue;
-                                    }
-                                    for (u, &fu) in fy.iter().enumerate() {
-                                        let wv = mv * ft * fu;
-                                        if wv == 0.0 {
+                    for (class, &at) in held.iter().enumerate() {
+                        if at == NONE {
+                            continue;
+                        }
+                        let (va, vb) = (&views[class / (l + 1)], &views[class % (l + 1)]);
+                        let ncb = vb.ncart();
+                        for (ma, pa) in va.powers().iter().enumerate() {
+                            for (mb, pb) in vb.powers().iter().enumerate() {
+                                let mv = scratch.blocks[at + ma * ncb + mb];
+                                if mv == 0.0 {
+                                    continue;
+                                }
+                                for (term, out) in all.iter().zip(x.chunks_exact_mut(cube)) {
+                                    // One axis's factor, to the last t it reaches.
+                                    let line = |q: usize| {
+                                        let kind = term.kinds[q];
+                                        let at =
+                                            ((q * plane + pa[q] * w + pb[q]) * KINDS + kind) * side;
+                                        &kinds[at..=at + pa[q] + pb[q] + ORDER[kind]]
+                                    };
+                                    let (fx, fy, fz) = (line(0), line(1), line(2));
+                                    for (t, &ft) in fx.iter().enumerate() {
+                                        if ft == 0.0 {
                                             continue;
                                         }
-                                        let row = &mut out[(t * dr + u) * dr..][..fz.len()];
-                                        for (o, &fv) in row.iter_mut().zip(fz) {
-                                            *o = wv.mul_add(fv, *o);
+                                        for (u, &fu) in fy.iter().enumerate() {
+                                            let wv = mv * ft * fu;
+                                            if wv == 0.0 {
+                                                continue;
+                                            }
+                                            let row = &mut out[(t * dr + u) * dr..][..fz.len()];
+                                            for (o, &fv) in row.iter_mut().zip(fz) {
+                                                *o = wv.mul_add(fv, *o);
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    // Interleave the cubes for the nuclei's walk.
+                    let mut walked = 0;
+                    for t in 0..=lr {
+                        for u in 0..=lr - t {
+                            for v in 0..=lr - t - u {
+                                let at = (t * dr + u) * dr + v;
+                                let to = &mut scratch.lanes[LANES * walked..][..TERMS];
+                                for (term, o) in to.iter_mut().enumerate() {
+                                    *o = x[term * cube + at];
+                                }
+                                walked += 1;
+                            }
+                        }
+                    }
+                    let lanes = &scratch.lanes.as_chunks::<LANES>().0[..walked];
+                    let nuclei = &mut scratch.nuclei;
                     for (charge, mine) in charges.iter().zip(nuclei.as_chunks_mut::<27>().0) {
-                        scratch.table.fill(lr, p, sub(pc, charge.position));
+                        let r = sub(pc, charge.position);
+                        if is_far(p * norm2(r), lr) {
+                            scratch.table.fill_far(lr, 0.5 * (PI / p).sqrt(), r);
+                        } else {
+                            scratch.table.fill(lr, p, r);
+                        }
                         let r = scratch.table.cube();
-                        let pref = -charge.charge * 2.0 * PI / p * kab * ca * cb * weight;
-                        // f[(side, k)][(side, l)]: the basis centers' second
-                        // derivatives at this nucleus.
-                        let mut f = [[0.0; 6]; 6];
-                        for (term, x) in all.iter().zip(scratch.x.chunks_exact(cube)).take(TERMS) {
-                            // Order lr and below: past it x is zero and r
-                            // is another fill's.
-                            let mut dot = 0.0;
-                            for t in 0..=lr {
-                                for u in 0..=lr - t {
-                                    let at = (t * dr + u) * dr;
-                                    let len = lr - t - u + 1;
-                                    for (xv, rv) in x[at..at + len].iter().zip(&r[at..at + len]) {
-                                        dot = xv.mul_add(*rv, dot);
+                        // The 21 dot products in one walk over order lr and
+                        // below: past it x is zero and r is another fill's.
+                        let mut dots = [0.0; LANES];
+                        let mut next = lanes.iter();
+                        for t in 0..=lr {
+                            for u in 0..=lr - t {
+                                let at = (t * dr + u) * dr;
+                                for &rv in &r[at..=at + lr - t - u] {
+                                    let Some(xs) = next.next() else { break };
+                                    for (dot, &xv) in dots.iter_mut().zip(xs) {
+                                        *dot = xv.mul_add(rv, *dot);
                                     }
                                 }
                             }
+                        }
+                        let pref = -charge.charge * 2.0 * PI / p * kab;
+                        // f[(side, k)][(side, l)]: the basis centers' second
+                        // derivatives at this nucleus.
+                        let mut f = [[0.0; 6]; 6];
+                        for (term, dot) in all.iter().zip(dots) {
                             let row = 3 * term.sides[0] + term.axes[0];
                             let col = 3 * term.sides[1] + term.axes[1];
                             f[row][col] = pref * dot;
@@ -323,7 +495,7 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
                     }
                 }
             }
-            let centers = [a.atom, b.atom];
+            let centers = [ca, cb];
             for (term, v) in all.iter().zip(ab) {
                 let row = [centers[term.sides[0]], term.axes[0]];
                 let col = [centers[term.sides[1]], term.axes[1]];
