@@ -43,6 +43,7 @@ use crate::steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DfGradientOutput, Mp2GradientOutput, Mp2LagrangianOutput,
     Mp2ResponseOutput,
 };
+use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
@@ -210,6 +211,8 @@ pub struct Config {
     /// `[hessian] explicit_orbital_hessian` is on or this table writes or
     /// loads it.
     pub mo_store: Option<StepTable>,
+    /// The SCF density's multipole moments; absent, no `multipoles` step.
+    pub multipoles: Option<MultipolesTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -328,12 +331,12 @@ impl MoleculeTable {
 /// |---|---|---|---|
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `guess.npy` |
-/// | `"rhf"` | the chain to the SCF, and with `[stability]` its stability check | `[guess]`, `[eri]` (required), `[scf]`, `[stability]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[stability]`, `stability.json` |
-/// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json` |
-/// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json` |
-/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json` |
-/// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json` |
-/// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[stability]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json` |
+/// | `"rhf"` | the chain to the SCF, and with `[stability]` its stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[stability]`, `[multipoles]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 ///
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
@@ -414,6 +417,7 @@ impl Calculation {
                     "eri",
                     "scf",
                     "stability",
+                    "multipoles",
                 ],
             ),
             Calculation::Localization => (
@@ -428,6 +432,7 @@ impl Calculation {
                     "scf",
                     "localization",
                     "stability",
+                    "multipoles",
                 ],
             ),
             Calculation::Gradient => (
@@ -444,6 +449,7 @@ impl Calculation {
                     "df_gradient",
                     "gradient",
                     "stability",
+                    "multipoles",
                 ],
             ),
             Calculation::Hessian => (
@@ -466,6 +472,7 @@ impl Calculation {
                     "hessian",
                     "mo_store",
                     "stability",
+                    "multipoles",
                 ],
             ),
             Calculation::Mp2 => (
@@ -481,6 +488,7 @@ impl Calculation {
                     "mp2_pairs",
                     "mp2",
                     "stability",
+                    "multipoles",
                 ],
             ),
             Calculation::Mp2Gradient => (
@@ -502,6 +510,7 @@ impl Calculation {
                     "mp2_gradient",
                     "gradient",
                     "stability",
+                    "multipoles",
                 ],
             ),
         }
@@ -516,7 +525,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 25] = [
+const OPTIONAL_TABLES: [OptionalTable; 26] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -848,6 +857,17 @@ const OPTIONAL_TABLES: [OptionalTable; 25] = [
             Ok(())
         },
     },
+    OptionalTable {
+        name: "multipoles",
+        load: |c| c.multipoles.as_ref().is_some_and(|t| t.load),
+        write: |c| c.multipoles.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("multipoles"),
+        span: |s| s.multipoles.as_ref().map(toml::Spanned::span),
+        at: |c| c.multipoles.as_mut().map(|t| &mut t.at),
+        absent: Absent::Allowed,
+        check: |c, _| c.multipoles.as_ref().map_or(Ok(()), MultipolesTable::check),
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -910,6 +930,7 @@ struct Spans {
     mp2_df_gradient: Option<toml::Spanned<toml::Value>>,
     mp2_gradient: Option<toml::Spanned<toml::Value>>,
     mo_store: Option<toml::Spanned<toml::Value>>,
+    multipoles: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -1676,6 +1697,92 @@ pub enum StabilityKind {
     Triplet,
     /// `"both"`: the singlet's, then the triplet's.
     Both,
+}
+
+/// `[multipoles]`: the multipole moments of the SCF's total density
+/// through `max_order` about a fixed `origin`
+/// ([`MultipolesStep`](crate::MultipolesStep)), every key at its default
+/// when absent. Its presence plans the `multipoles` step, beside no
+/// `calculation` or any that runs the SCF: `"rhf"`, `"localization"`,
+/// `"gradient"`, `"hessian"`, `"mp2"` and `"mp2_gradient"`; beside
+/// `"overlap"` or `"guess"` it is refused at its line, as any table a
+/// calculation does not read. Setup refuses a `max_order` outside 1 to
+/// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER) and an origin
+/// that is not finite, `InvalidConfig` naming the key.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_core_gpu::budget::Backing;
+/// use fb_steps::{Config, MainBus};
+///
+/// let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
+/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(&format!("{base}[multipoles]\n"), dir).unwrap();
+/// let table = config.multipoles.unwrap();
+/// assert_eq!((table.origin, table.max_order), ([0.0; 3], 3));
+/// let overlap = "calculation = \"overlap\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///                [basis]\nname = \"cc-pvdz\"\n[multipoles]\n";
+/// let error = Config::parse(overlap, dir).unwrap_err();
+/// assert!(error.message.starts_with("config:6: [multipoles] is set"), "{}", error.message);
+/// let fourth = Config::parse(&format!("{base}[multipoles]\nmax_order = 4\n"), dir).unwrap();
+/// let error = MainBus::setup(fourth, Backing::Dry).err().unwrap();
+/// assert!(error.message.contains("[multipoles] max_order = 4"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MultipolesTable {
+    /// The origin O the moments are taken about, `[x, y, z]` in bohr, in
+    /// the frame of `[molecule] xyz`. Default `[0, 0, 0]`. The moments
+    /// past the first nonzero order depend on it.
+    pub origin: [f64; 3],
+    /// The highest order written: 1 the dipole, 2 the quadrupole too, 3
+    /// the octupole too. Default 3.
+    pub max_order: usize,
+    /// Whether the `multipoles` step reads its file from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `multipoles` step writes `multipoles.json` at its end;
+    /// absent, the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+impl Default for MultipolesTable {
+    fn default() -> Self {
+        MultipolesTable {
+            origin: [0.0; 3],
+            max_order: fb_integrals_host::r_moment::MAX_ORDER,
+            load: false,
+            write: None,
+            at: String::new(),
+        }
+    }
+}
+
+impl MultipolesTable {
+    /// Refuse a `max_order` outside 1 to the integrals' highest and an
+    /// origin with a component that is not finite, `InvalidConfig` naming
+    /// the key.
+    fn check(&self) -> Result<()> {
+        let most = fb_integrals_host::r_moment::MAX_ORDER;
+        if !(1..=most).contains(&self.max_order) {
+            return Err(Error::config(format!(
+                "{}: [multipoles] max_order = {}, not between 1 (the dipole) and {most} (the \
+                 octupole)",
+                self.at, self.max_order
+            )));
+        }
+        if !self.origin.iter().all(|x| x.is_finite()) {
+            return Err(Error::config(format!(
+                "{}: [multipoles] origin = {:?}, which is not finite",
+                self.at, self.origin
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// `[localization] mode`.
@@ -2495,6 +2602,7 @@ pub struct MainBus {
     pub(crate) mp2_gradient: Slot<Mp2GradientOutput>,
     pub(crate) mo_store: Slot<crate::steps::mo_store::MoStoreOutput>,
     pub(crate) hessian_shell: Slot<crate::steps::hessian_shell::HessianShellOutput>,
+    pub(crate) multipoles: Slot<MultipolesOutput>,
     /// The CPHF's tests' probe of the system with no `hessian_response`.
     #[cfg(test)]
     pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
@@ -2670,6 +2778,7 @@ impl MainBus {
             mp2_gradient: Slot::new(),
             mo_store: Slot::new(),
             hessian_shell: Slot::new(),
+            multipoles: Slot::new(),
             #[cfg(test)]
             cphf_probe: Slot::new(),
             #[cfg(test)]
