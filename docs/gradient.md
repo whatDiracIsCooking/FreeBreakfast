@@ -438,6 +438,10 @@ the J/K pass's width. What is whole on a GPU beside L (the records formed
 again, Wᴷ, d, the accumulators) is the caller's step scratch on every GPU,
 whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host's
 `naux × nocc²` store of the fitted pairs is a slice the caller hands in.
+`EriManager::fit` is the same fit over a caller's store and a partner of
+its shape, with its weight `W[A, B]`
+([`mp2_gradient.md`](mp2_gradient.md), "The store"), its chunks in the
+ERI buffer and its sum in the scratch `EriManager::fit_scratch` sizes.
 Its caller reads the manager as any reader of it does
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
 pass reads B's rows as follows:

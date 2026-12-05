@@ -52,6 +52,14 @@
 //!   the steps, under `sync_stages`: `df_gradient`'s times hold the pass's
 //!   `pass one`, `fit` and `pass two` and, under each on the GPU's thread,
 //!   its stages (`docs/gradient.md`, "What the landed pass measures").
+//! - **The fit over a caller's store** (#2596). `EriManager::fit` on a
+//!   seeded store A (its partner plus a correction) and partner B of `5 ×
+//!   19` columns, the shape of water's
+//!   Γ_ia: `L⁻ᵀ A` against the host's back substitution within `n_aux ε
+//!   κ(L)` times its largest element, and `W[A, B]` against the host's
+//!   product at that bar times the columns; a chunk of one column, and two
+//!   logical GPUs, against the plain run within `m ε` times the weight's
+//!   largest element (`docs/mp2_gradient.md`, "The store", "The bars").
 
 #![allow(
     clippy::disallowed_macros,
@@ -116,6 +124,7 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
+    fit: [Slot<FitOutput>; 2],
 }
 
 impl Bus for Run {
@@ -473,6 +482,7 @@ fn run_on(
         shared,
         eri: Slot::new(),
         probe: Slot::new(),
+        fit: [Slot::new(), Slot::new()],
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
@@ -903,4 +913,253 @@ fn the_pass_reports_its_three_passes_and_their_stages() {
     let cells = under(Some(at));
     assert_eq!(names(&cells), ["cells"]);
     assert!(cells[0].1.count >= launches.count && cells[0].1.total <= launches.total);
+}
+
+/// The columns of the fit's store: Γ_ia's, `n_occ n_vir`.
+fn fit_columns(n: usize) -> usize {
+    N_OCC * (n - N_OCC)
+}
+
+/// A seeded `q × m` store of mixed sign, column-major.
+fn seeded(q: usize, m: usize, seed: usize) -> Vec<f64> {
+    (0..q * m)
+        .map(|i| (((i + seed) * 6007 % 1009) as f64 / 1009.0 - 0.5) * 0.6)
+        .collect()
+}
+
+/// The fit's partner B, and its store `A = B + ½ R`, R seeded apart: a
+/// store that is its partner plus a correction, as the MP2 gradient's
+/// `S⁰ = T D̄ − 2 Γ` is T plus one. So `W[A, B]` is `B Bᵀ`'s positive sum
+/// plus a part that cancels, and its largest element is of the order of
+/// its largest sum of magnitudes over the columns, which is what a bar of
+/// `m ε` times that element against a reordered sum rests on.
+fn store_and_partner(q: usize, m: usize) -> (Vec<f64>, Vec<f64>) {
+    let partner = seeded(q, m, 17);
+    let store = (partner.iter().zip(seeded(q, m, 0)))
+        .map(|(b, r)| b + 0.5 * r)
+        .collect();
+    (store, partner)
+}
+
+/// What a fit's probe leaves on the host: the fitted store and the weight.
+struct FitOutput {
+    store: Vec<f64>,
+    w: Vec<f64>,
+}
+
+/// A reader of the manager that calls `EriManager::fit` on the seeded
+/// store and partner: at the widest chunk, or with `ONE` at a chunk of one
+/// column. A step each, since a call carves its scratch once a step.
+#[derive(Clone, Copy)]
+struct FitProbe<const ONE: bool>;
+
+impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
+    const NAME: &'static str = if ONE { "fit_one" } else { "fit_plain" };
+    type Output = FitOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<FitOutput> {
+        &bus.fit[usize::from(ONE)]
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitOutput> {
+        let (q, m) = (s.dims.n_aux, fit_columns(s.dims.n_ao));
+        let (device, pinned) = EriManager::fit_scratch(&s.dims);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        Ok(FitOutput {
+            store: store_and_partner(q, m).0,
+            w: vec![0.0; q * q],
+        })
+    }
+
+    fn run(
+        out: &mut FitOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let partner = store_and_partner(s.dims.n_aux, fit_columns(s.dims.n_ao)).1;
+        view.read(EriS).manager.fit(
+            &s.dims,
+            held,
+            scratch,
+            if ONE { 1 } else { usize::MAX },
+            &mut out.store,
+            &partner,
+            &mut out.w,
+        )
+    }
+}
+
+/// The fit's probe on a GPU on each device of `devices`, on water: the
+/// fitted stores, the weights, and the metric.
+fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
+    let m = water();
+    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric: metric.clone(),
+            mem_per_gpu: None,
+            job: Job::Energy,
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+        fit: [Slot::new(), Slot::new()],
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let (plain, one) = (
+        plan.output(FitProbe::<false>),
+        plan.output(FitProbe::<true>),
+    );
+    (
+        [plain.store.clone(), one.store.clone()],
+        [plain.w.clone(), one.w.clone()],
+        metric,
+    )
+}
+
+/// The largest magnitude of `a`.
+fn largest(a: &[f64]) -> f64 {
+    a.iter().fold(0.0, |m, x| m.max(x.abs()))
+}
+
+/// `EriManager::fit` on water, a seeded store A and partner B
+/// ([`store_and_partner`]) of Γ_ia's `n_occ n_vir` columns (`docs/mp2_gradient.md`, "The store", "The bars").
+///
+/// - The fitted store against the host's `L⁻ᵀ A`, L the host's Cholesky
+///   factor of the case's metric and the solve a back substitution a
+///   column: within `n_aux ε κ(L)` times its largest element. κ(L) is read
+///   from the metric here, in the 1-norm, `‖L‖₁ ‖L⁻¹‖₁`, L⁻¹ by the same
+///   substitution, and printed: the triangular solve's conditioning.
+/// - The weight against the host's `½ (S Tᵀ + T Sᵀ)`, `S = L⁻ᵀ A` and
+///   `T = L⁻ᵀ B` the host's, with no other factor: within the same bar
+///   times the `n_occ n_vir` columns, and symmetric exactly.
+/// - A chunk of one column, and two logical GPUs of one card (the columns
+///   shared out, each GPU's sum added on the host), against the plain
+///   run: the weight within `m ε` times its largest element, the order of
+///   its sum over the m columns, and the fitted store within its bar. The
+///   reordered sum's error is bounded by `m ε` times an element's sum of
+///   magnitudes, which the store's seeding keeps of the order of the
+///   weight's largest element; a store seeded apart from its partner,
+///   whose weight is all cancellation, was 7.2e-12 off at a chunk of one
+///   column against 5.0e-12 of this bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_fit_over_a_callers_store_leaves_the_solve_and_its_metric_weight() {
+    let ([plain, one], [w_plain, w_one], metric) = fit_on(&[0]);
+    let q = metric.len().isqrt();
+    let m = plain.len() / q;
+    // The host's L, lower, M = L Lᵀ, in place over the metric's copy.
+    let mut l = metric;
+    for j in 0..q {
+        for k in 0..j {
+            let ljk = l[j + q * k];
+            for i in j..q {
+                l[i + q * j] -= l[i + q * k] * ljk;
+            }
+        }
+        let d = l[j + q * j].sqrt();
+        assert!(d.is_finite() && d > 0.0, "the metric is positive definite");
+        for i in j..q {
+            l[i + q * j] /= d;
+        }
+        for i in 0..j {
+            l[i + q * j] = 0.0;
+        }
+    }
+    // x := L⁻ᵀ x, a back substitution over one column.
+    let solve = |x: &mut [f64]| {
+        for i in (0..q).rev() {
+            let s: f64 = (i + 1..q).map(|k| l[k + q * i] * x[k]).sum();
+            x[i] = (x[i] - s) / l[i + q * i];
+        }
+    };
+    let (mut s, mut t) = store_and_partner(q, m);
+    s.chunks_mut(q).for_each(&solve);
+    t.chunks_mut(q).for_each(&solve);
+    // κ₁(L) = ‖L‖₁ ‖L⁻¹‖₁; L⁻ᵀ's rows are L⁻¹'s columns, so ‖L⁻¹‖₁ is
+    // L⁻ᵀ's largest row sum.
+    let mut inverse = vec![0.0; q * q];
+    (0..q).for_each(|i| inverse[i + q * i] = 1.0);
+    inverse.chunks_mut(q).for_each(&solve);
+    let norm = (0..q)
+        .map(|j| (0..q).map(|i| l[i + q * j].abs()).sum::<f64>())
+        .fold(0.0, f64::max);
+    let inverse_norm = (0..q)
+        .map(|i| (0..q).map(|j| inverse[i + q * j].abs()).sum::<f64>())
+        .fold(0.0, f64::max);
+    let kappa = norm * inverse_norm;
+    let bar = q as f64 * f64::EPSILON * kappa * largest(&s);
+    let mut w = vec![0.0; q * q];
+    for (sc, tc) in s.chunks(q).zip(t.chunks(q)) {
+        for qq in 0..q {
+            for p in 0..q {
+                w[p + q * qq] += 0.5 * (sc[p] * tc[qq] + tc[p] * sc[qq]);
+            }
+        }
+    }
+    let w_bar = q as f64 * f64::EPSILON * kappa * largest(&w) * m as f64;
+    let same_bar = m as f64 * f64::EPSILON * largest(&w);
+    let ([two, two_one], [w_two, w_two_one], _) = fit_on(&[0, 0]);
+    println!(
+        "{m} columns of {q} rows, κ₁(L) = {kappa:.3e}: the store's bar {bar:.3e}, the weight's \
+         {w_bar:.3e}, against the plain run {same_bar:.3e}"
+    );
+    for (what, store, found) in [
+        ("plain", &plain, &w_plain),
+        ("a chunk of one column", &one, &w_one),
+        ("two logical GPUs", &two, &w_two),
+        (
+            "two logical GPUs, a chunk of one column",
+            &two_one,
+            &w_two_one,
+        ),
+    ] {
+        let (ds, dw, dp) = (worst(store, &s), worst(found, &w), worst(found, &w_plain));
+        println!(
+            "{what}: the store off the host's by {ds:.3e}, the weight by {dw:.3e}, off the \
+             plain run's by {dp:.3e}"
+        );
+        assert!(ds <= bar, "{what}: the fitted store is off by {ds:e}");
+        assert!(dw <= w_bar, "{what}: the weight is off by {dw:e}");
+        assert!(dp <= same_bar, "{what}: off the plain run by {dp:e}");
+        assert!(
+            (0..q * q).all(|i| found[i] == found[i / q + q * (i % q)]),
+            "{what}: the weight is symmetric"
+        );
+    }
 }
