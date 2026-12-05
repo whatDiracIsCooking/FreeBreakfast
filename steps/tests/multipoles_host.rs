@@ -3,7 +3,9 @@
 //! does not, its keys refused out of range at setup, the step planned
 //! after the SCF only when the table is set, its scratch budgeted
 //! exactly, and its load's refusals of a record taken about another origin
-//! or to another order (`docs/step_files.md`, "Files").
+//! or to another order; and the MP2 record planned beside
+//! `"mp2_gradient"` alone, its load refusing a file without it
+//! (`docs/step_files.md`, "Files").
 
 #![allow(
     clippy::disallowed_macros,
@@ -15,7 +17,7 @@ mod common;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind, Layout};
 use fb_core_gpu::flow::{Bus, Executor};
-use fb_steps::{Config, MainBus, plan};
+use fb_steps::{Config, MainBus, MultipolesStep, plan};
 
 /// The ledger's alignment of a region.
 const ALIGN: u64 = 256;
@@ -215,4 +217,70 @@ fn a_load_refuses_a_record_of_another_origin_or_order() {
             error.message
         );
     }
+}
+
+/// The MP2 record is planned with the relaxed density alone: beside
+/// `calculation = "mp2_gradient"` the step reads `scf` and
+/// `mp2_response` and its budgeted `Output` holds the `mp2` record;
+/// beside `"mp2"`, which has no relaxed density, and every other SCF
+/// calculation it reads `scf` alone and holds none, the config not refused.
+#[test]
+fn the_mp2_record_is_planned_beside_mp2_gradient_alone() {
+    for calculation in SCF_CALCULATIONS {
+        let plan = plan(
+            MainBus::setup(parse(&water(calculation, "[multipoles]\n")), Backing::Dry).unwrap(),
+        )
+        .unwrap();
+        let reads = plan
+            .edges()
+            .into_iter()
+            .find(|(name, _)| *name == "multipoles")
+            .map(|(_, reads)| reads)
+            .unwrap();
+        plan.budget(&Executor::new(2)).unwrap();
+        let mp2 = plan.output(MultipolesStep).mp2().is_some();
+        if calculation == "mp2_gradient" {
+            assert_eq!(reads, ["scf", "mp2_response"], "{calculation}");
+            assert!(mp2, "{calculation}: the mp2 record");
+        } else {
+            assert_eq!(reads, ["scf"], "{calculation}");
+            assert!(!mp2, "{calculation}: no mp2 record");
+        }
+    }
+}
+
+/// Beside `"mp2_gradient"` a load refuses a `multipoles.json` with no
+/// `mp2` record, `InvalidConfig` naming `[multipoles]` and the record,
+/// and passes one that holds it; beside `"rhf"` the SCF's record alone
+/// passes.
+#[test]
+fn an_mp2_gradient_load_refuses_a_file_without_the_mp2_record() {
+    let dir = common::fresh_output("multipoles_host_mp2_load");
+    std::fs::create_dir_all(&dir).unwrap();
+    let order = |n: usize| {
+        let v = vec![0.5; n];
+        serde_json::json!({ "electronic": v, "nuclear": v, "total": v })
+    };
+    let orders =
+        serde_json::json!({ "dipole": order(3), "quadrupole": order(6), "octupole": order(10) });
+    let budget = |calculation: &str, json: &serde_json::Value| {
+        std::fs::write(dir.join("multipoles.json"), json.to_string()).unwrap();
+        let mut config = parse(&water(calculation, "[multipoles]\nload = true\n"));
+        config.input = Some(dir.clone());
+        let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
+        plan.budget(&Executor::new(2))
+    };
+    let scf = serde_json::json!({ "origin": [0.0, 0.0, 0.0], "max_order": 3, "scf": orders });
+    budget("rhf", &scf).expect("the SCF's record beside rhf");
+    let error = budget("mp2_gradient", &scf).expect_err("no mp2 record");
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    assert!(
+        error.message.starts_with("[multipoles] load = true:")
+            && error.message.contains("mp2.dipole"),
+        "{}",
+        error.message
+    );
+    let mut both = scf.clone();
+    both["mp2"] = orders;
+    budget("mp2_gradient", &both).expect("both records beside mp2_gradient");
 }

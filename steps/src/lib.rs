@@ -46,7 +46,9 @@
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
 //! `mp2_df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
 //! and `mp2_gradient` reads `scf`, `mp2_response` and `mp2_df_gradient`;
-//! `multipoles` (with `[multipoles]`) reads `scf`;
+//! `multipoles` (with `[multipoles]`) reads `scf`, and beside
+//! `calculation = "mp2_gradient"` `scf` and `mp2_response`
+//! ([`Mp2MultipolesStep`], the same step as another type);
 //! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
 //! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
 //! "Steps").
@@ -79,6 +81,7 @@
 //! | [`MoStoreStep`] | every GPU, over the [`EriManager`], where the store is wanted | the [`EriManager`]'s, every GPU's, where it is wanted | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, with `[hessian] explicit_orbital_hessian` or `[mo_store]` writing or loading it; empty elsewhere | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
+//! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -153,7 +156,7 @@ pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
     Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
-pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
+pub use steps::multipoles::{Moments, Mp2MultipolesStep, MultipolesOutput, MultipolesStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
@@ -166,7 +169,8 @@ pub use steps::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 /// steps, the guess and the orthogonalizer with `[basis]`, the metric and
 /// the ERI with `[eri]`, the SCF with `[scf]`, the localization with
 /// `[localization]`, the stability check with `[stability]`, the multipole
-/// moments with `[multipoles]`, the three gradient steps with `[gradient]`, the four
+/// moments with `[multipoles]` ([`Mp2MultipolesStep`] beside
+/// `"mp2_gradient"`, [`MultipolesStep`] beside the others), the three gradient steps with `[gradient]`, the four
 /// Hessian steps with `[hessian]`, the two MP2 steps with `[mp2]`, the
 /// tables `"rhf"`, `"localization"`,
 /// `"gradient"`, `"hessian"` and `"mp2"` read filled in as the config was parsed
@@ -229,7 +233,11 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, StabilityStep)?;
             }
             if config.multipoles.is_some() {
-                add(d, shared, MultipolesStep)?;
+                if config.calculation == Some(Calculation::Mp2Gradient) {
+                    add(d, shared, Mp2MultipolesStep)?;
+                } else {
+                    add(d, shared, MultipolesStep)?;
+                }
             }
             // The steps that need the fitted tensor's derivatives, which
             // the conventional mode has none of (`docs/conventional_eri.md`,
