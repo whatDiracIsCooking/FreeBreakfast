@@ -794,6 +794,23 @@ beside the code, on the items' rustdoc pages, each with its figures
   plan whose `[eri] mem_per_gpu` is under it, in `mem_budget`, before any
   device work. It keeps nothing of the caller's and releases nothing of
   the manager's: the resident rows stay held.
+- **A three-index density meets B on the manager.**
+  `EriManager::lambda(dims, basis, held, (slab, n_l), (factor, n_r), into)`
+  contracts a caller's host slab over two blocks of orbitals with B's
+  rows, one block's index back-transformed by its factor and the other
+  left free: `Λ_ml = Σ_Q Σ_n B_Q,mn (Σ_r G_Q,rl F_nr)`, the slab
+  `n_aux × n_r × n_l` with element `(Q, r, l)` at `Q + n_aux (r + n_r l)`,
+  the factor `n_ao × n_r` on gpu0, and Λ `n_ao × n_l` left on the host.
+  It is named by its blocks, as the transform is: the DF-MP2 Lagrangian
+  calls it twice, with the blocks exchanged over a transposed copy of its
+  slab ([`mp2_gradient.md`](mp2_gradient.md), "The Lagrangian"). It walks
+  B as the transform does, an aux batch at a time: the gather into
+  squares, the batch's rows of the slab up, a strided-batched gemm that
+  back-transforms them and one gemm of the batch's squares against the
+  result, added to the GPU's Λ; each GPU's Λ comes down once and the host
+  adds them in GPU order. `EriManager::lambda_least` is what the plan
+  hands the manager and `EriManager::lambda_fits` its refusal, as the
+  transform's are. It releases nothing of the manager's.
 
 ### What the model covers
 

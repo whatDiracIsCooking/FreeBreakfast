@@ -92,6 +92,7 @@ mod fragments;
 mod gradient;
 mod hessian;
 mod jk_derivative;
+mod lambda;
 mod layout;
 mod manager;
 mod pass;
