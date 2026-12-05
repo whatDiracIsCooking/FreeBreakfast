@@ -172,8 +172,8 @@ the recurrence's residual as drift, which the restart discards, so what
 the solve stops on and the residual it returns are the fp64 recurrence's,
 and the bars ("The bars") are the fp64 solve's: a bound early or late
 costs sweeps, never the result. Without the key every pass is fp64. The
-DF-RHF Hessian's CPHF shares the solver and stays fp64: its system is
-never given the bound. Why 1e-7 is "What a run measured"; the solve
+DF-RHF Hessian's CPHF shares the solver and, on its fitted passes, the
+bound ([`hessian.md`](hessian.md), "The solver"). Why 1e-7 is "What a run measured"; the solve
 reports its fp32 sweeps (`Mp2ResponseOutput::fp32_sweeps`, the report's
 line).
 

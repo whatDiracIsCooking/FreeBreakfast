@@ -139,7 +139,8 @@ use crate::write::write_json;
 ///    product [`EriManager::mo_rotation_product`] over the MO store's
 ///    blocks, or with the key off one `build_jk` over the active columns'
 ///    `2 C_v U` (`docs/hessian.md`, "The CPHF's product from the MO
-///    store"), the last
+///    store"), fp32 in the early sweeps with `[eri] fp32_copy` until the
+///    solve restarts from U in fp64 (`docs/hessian.md`, "The solver"), the last
 ///    batch's with the moments' columns `M_e,vo` beside its coordinates
 ///    (carried to the MO basis once before the first batch, an order at a
 ///    time); U and `B̃ = B − (M U − B)`, from the solve's final residual
@@ -247,6 +248,7 @@ pub struct HessianResponseOutput {
     /// `n_ao² × 3` each, when the plan keeps the stacks; empty otherwise.
     field: [HeapSlab<f64>; 3],
     sweeps: usize,
+    fp32_sweeps: usize,
     passes: usize,
 }
 
@@ -371,6 +373,14 @@ impl HessianResponseOutput {
     #[must_use]
     pub fn sweeps(&self) -> usize {
         self.sweeps
+    }
+
+    /// The most sweeps of a batch's CPHF whose J/K pass was fp32, before
+    /// the solve's restart: none without `[eri] fp32_copy`, on products
+    /// that make no J/K pass, and on a load.
+    #[must_use]
+    pub fn fp32_sweeps(&self) -> usize {
+        self.fp32_sweeps
     }
 
     /// The J/K passes the step made: on the fitted passes (`[hessian]
@@ -823,6 +833,7 @@ impl Step<MainBus> for HessianResponseStep {
             frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
             field: std::array::from_fn(|_| budget.heap(if keep { n * n * DIPOLE } else { 0 })),
             sweeps: 0,
+            fp32_sweeps: 0,
             passes: 0,
         })
     }
@@ -924,6 +935,11 @@ impl Step<MainBus> for HessianResponseStep {
         drop(gpu.stream().upload(&mut m1, h_m1)?);
         drop(gpu.stream().upload(&mut constants, h_small)?);
         let mut cphf = t.cphf.carve(scratch, gpu, eps)?;
+        // With `[eri] fp32_copy`, a fitted CPHF's early sweeps are fp32
+        // (`FP32_UNTIL`); the store's and the triangle's products ignore it.
+        if shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy) {
+            cphf.fp32_until = Some(FP32_UNTIL);
+        }
         let [l_eps, l_e] = small(o, w);
         let d_eps = part(&constants, 0, l_eps);
         let e = part(&constants, l_eps, l_e);
@@ -1227,7 +1243,7 @@ impl Step<MainBus> for HessianResponseStep {
             (None, None) => Product::Fitted,
         };
         let passes = manager.passes();
-        out.sweeps = 0;
+        (out.sweeps, out.fp32_sweeps) = (0, 0);
         let batches = batches(dims.n_atom, out.atoms);
         for atoms in batches.clone() {
             let _batch = scope!(trace, "batch");
@@ -1449,9 +1465,13 @@ impl Step<MainBus> for HessianResponseStep {
                 )
                 .map_err(unstable_reference)?;
             out.sweeps = out.sweeps.max(sweeps);
+            out.fp32_sweeps = out.fp32_sweeps.max(cphf.fp32_sweeps());
             progress(format_args!(
-                "CPHF of atoms {}..{} of {} in {sweeps} sweeps",
-                atoms.start, atoms.end, dims.n_atom
+                "CPHF of atoms {}..{} of {} in {sweeps} sweeps ({} fp32)",
+                atoms.start,
+                atoms.end,
+                dims.n_atom,
+                cphf.fp32_sweeps()
             ));
             // B̃ = B − (M U − B), from the solve's residual vectors, into
             // the spent G block.
@@ -1786,6 +1806,13 @@ impl Step<MainBus> for HessianResponseStep {
         write_files(out, shared)
     }
 }
+
+/// With `[eri] fp32_copy`, a fitted CPHF's sweeps make fp32 J/K passes
+/// until every column's recurrence residual is at or under this times
+/// its `‖B^x‖` or `[hessian] tolerance`, then restart from U and finish
+/// in fp64 (`Cphf`'s `System::fp32_until`; `docs/hessian.md`, "The
+/// solver").
+const FP32_UNTIL: f64 = 1e-7;
 
 /// `hessian_response.json`'s name.
 const RECORD: &str = "hessian_response.json";
@@ -2270,10 +2297,11 @@ impl Report for HessianResponseStep {
         let largest = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
         Vec::from([format!(
             "hessian_response: {} coordinates in batches of {} atoms, CPHF at most {} sweeps a \
-             batch, largest residual {largest:.2e}, {} J/K passes{}",
+             batch ({} fp32), largest residual {largest:.2e}, {} J/K passes{}",
             3 * shared.dims.n_atom,
             out.atoms,
             out.sweeps,
+            out.fp32_sweeps,
             out.passes,
             if out.store.is_empty() {
                 String::new()
