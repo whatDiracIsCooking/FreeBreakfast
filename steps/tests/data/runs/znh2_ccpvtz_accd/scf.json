@@ -1,6 +1,6 @@
 {
   "converged": true,
-  "energy": -1778.9699361814216,
+  "energy": -1778.9699361814205,
   "follow_unconverged": false,
   "follows": [],
   "fp32_iterations": 0,
@@ -10,5 +10,5 @@
   "macro_iterations": 0,
   "n_alpha": 16,
   "n_beta": 16,
-  "residual": 4.6071204593034783e-11
+  "residual": 4.60671332566571e-11
 }

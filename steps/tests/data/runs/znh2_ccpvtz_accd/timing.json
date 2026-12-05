@@ -1,107 +1,107 @@
 {
-  "budget": 39499361,
-  "execute": 1784990597,
+  "budget": 34700740,
+  "execute": 1812345979,
   "profile": "release",
-  "setup": 219322944,
+  "setup": 247582560,
   "steps": [
     {
-      "began": 26921,
-      "ended": 296641360,
-      "held": 30511,
+      "began": 21150,
+      "ended": 288142183,
+      "held": 25500,
       "loaded": false,
       "locks": [],
       "name": "overlap",
-      "released": 296640300,
-      "run": 296604059,
+      "released": 288141073,
+      "run": 288110213,
       "scopes": [],
-      "sync": 5710,
+      "sync": 5310,
       "waited": false
     },
     {
-      "began": 24841,
-      "ended": 296655271,
-      "held": 28901,
+      "began": 18910,
+      "ended": 288157753,
+      "held": 23260,
       "loaded": false,
       "locks": [],
       "name": "core_hamiltonian",
-      "released": 296654571,
-      "run": 296621910,
+      "released": 288156993,
+      "run": 288129673,
       "scopes": [],
-      "sync": 3740,
+      "sync": 3870,
       "waited": false
     },
     {
-      "began": 19661,
-      "ended": 143653,
-      "held": 22171,
+      "began": 13360,
+      "ended": 139372,
+      "held": 15690,
       "loaded": false,
       "locks": [],
       "name": "guess",
-      "released": 143193,
-      "run": 115291,
+      "released": 138842,
+      "run": 116542,
       "scopes": [],
-      "sync": 5681,
+      "sync": 6670,
       "waited": false
     },
     {
-      "began": 296645031,
-      "ended": 337979910,
-      "held": 296652911,
+      "began": 288146073,
+      "ended": 329909144,
+      "held": 288153993,
       "loaded": false,
       "locks": [
         "Gpu(0)"
       ],
       "name": "orthogonalizer",
-      "released": 337979050,
-      "run": 41319659,
+      "released": 329908124,
+      "run": 41746901,
       "scopes": [],
-      "sync": 6540,
+      "sync": 7210,
       "waited": false
     },
     {
-      "began": 30041,
-      "ended": 850291257,
-      "held": 33771,
+      "began": 28400,
+      "ended": 874593070,
+      "held": 32101,
       "loaded": false,
       "locks": [],
       "name": "metric",
-      "released": 850289947,
-      "run": 850064253,
+      "released": 874592090,
+      "run": 874422886,
       "scopes": [],
-      "sync": 191943,
+      "sync": 137183,
       "waited": false
     },
     {
-      "began": 850295557,
-      "ended": 1595047369,
-      "held": 850299757,
+      "began": 874595570,
+      "ended": 1625975208,
+      "held": 874598930,
       "loaded": false,
       "locks": [
         "Manager(Eri)",
         "Gpu(0)"
       ],
       "name": "eri",
-      "released": 1595046279,
-      "run": 744741482,
+      "released": 1625973638,
+      "run": 751369228,
       "scopes": [],
-      "sync": 5030,
+      "sync": 5480,
       "waited": false
     },
     {
-      "began": 1595050419,
-      "ended": 1784950827,
-      "held": 1595053039,
+      "began": 1625979018,
+      "ended": 1812318598,
+      "held": 1625982028,
       "loaded": false,
       "locks": [
         "Manager(Eri)",
         "Gpu(0)"
       ],
       "name": "scf",
-      "released": 1784949386,
-      "run": 189890397,
+      "released": 1812317078,
+      "run": 186328980,
       "scopes": [
         {
-          "blocked": 66441608,
+          "blocked": 65563160,
           "count": 1,
           "level": "debug",
           "name": "loop",
@@ -113,16 +113,16 @@
               "name": "broadcast",
               "scopes": [],
               "syncs": 0,
-              "total": 144313
+              "total": 130611
             },
             {
-              "blocked": 17630,
+              "blocked": 15011,
               "count": 18,
               "level": "debug",
               "name": "contract",
               "scopes": [],
               "syncs": 18,
-              "total": 9251402
+              "total": 8395204
             },
             {
               "blocked": 0,
@@ -131,7 +131,7 @@
               "name": "reduce",
               "scopes": [],
               "syncs": 0,
-              "total": 83441
+              "total": 74340
             },
             {
               "blocked": 0,
@@ -140,7 +140,7 @@
               "name": "fock",
               "scopes": [],
               "syncs": 0,
-              "total": 4594241
+              "total": 4633424
             },
             {
               "blocked": 0,
@@ -149,7 +149,7 @@
               "name": "diis",
               "scopes": [],
               "syncs": 0,
-              "total": 691840
+              "total": 695621
             },
             {
               "blocked": 0,
@@ -158,7 +158,7 @@
               "name": "eigensolve",
               "scopes": [],
               "syncs": 0,
-              "total": 104046237
+              "total": 102217417
             },
             {
               "blocked": 0,
@@ -167,32 +167,32 @@
               "name": "density",
               "scopes": [],
               "syncs": 0,
-              "total": 118194
+              "total": 100140
             },
             {
-              "blocked": 62944305,
+              "blocked": 62090164,
               "count": 18,
               "level": "debug",
               "name": "read",
               "scopes": [],
               "syncs": 18,
-              "total": 63316311
+              "total": 62417843
             },
             {
-              "blocked": 3479673,
+              "blocked": 3457985,
               "count": 1,
               "level": "debug",
               "name": "publish",
               "scopes": [],
               "syncs": 1,
-              "total": 4033822
+              "total": 3996713
             }
           ],
           "syncs": 37,
-          "total": 186315782
+          "total": 182693833
         }
       ],
-      "sync": 5870,
+      "sync": 6210,
       "waited": false
     }
   ]

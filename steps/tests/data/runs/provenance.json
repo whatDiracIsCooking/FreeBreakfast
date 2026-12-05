@@ -8,5 +8,5 @@
   "date": "2026-12-03",
   "co_ccpvtz": "mp2.json's case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at the revision that adds calculation = \"mp2\"",
   "h2o_ccpcvdz_accd": "mp2.json's all-electron core-valence case, added later by the same command on its config alone: NVIDIA A100-PCIE-40GB, CUDA, release, 2026-12-04, at 81ddacdf",
-  "znh2_ccpvtz_accd": "gradient.json's znh2_ccpvtz_accd and hessian.json's znh2_tz, added later by the same command on its config alone: NVIDIA GeForce RTX 3080, CUDA, release, 2026-12-05, at df5e7d33"
+  "znh2_ccpvtz_accd": "gradient.json's znh2_ccpvtz_accd and hessian.json's znh2_tz, added later by the same command on its config alone: NVIDIA GeForce RTX 3080, CUDA, release, 2026-12-05, at 74aed9f4; its energy test is 1e-10 Eh, not 1e-12, which is at the rounding of its 1779 Eh energy (its config says why), the commutator 1e-10 as every fixture's"
 }

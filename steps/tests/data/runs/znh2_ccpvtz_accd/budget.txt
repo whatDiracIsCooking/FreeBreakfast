@@ -15,9 +15,9 @@ scratch (packed)          17.22 MiB     1.94 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 25.03 MiB            -            -
 total                    371.54 MiB    52.28 MiB   144.75 KiB
-cap used                   4.94 GiB            -            -
+cap used                   4.86 GiB            -            -
 cap as written              default            -            -
-host: heap + pinned 52.42 MiB against 110.09 GiB used (default as written)
+host: heap + pinned 52.42 MiB against 109.14 GiB used (default as written)
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 17.22 MiB, plain sum 21.99 MiB, lower bound 17.22 MiB (core_hamiltonian + eri + orthogonalizer)
   core_hamiltonian        36.50 KiB at offset 17.19 MiB
