@@ -262,39 +262,47 @@ resident and 4100 of gly20's 7096. The pass's width is the J/K pass's in
 both: the table is the pass before its second pass took a width of its
 own ("The batch's width", which has both).
 
-| | gly10 | gly20 |
-|---|---|---|
-| Card | A100-PCIE-40GB | A100-PCIE-40GB |
-| `eri` / SCF turn (`contract`) | 3.05 s / 0.24 s | 20.9 s / 2.73 s |
-| `df_gradient` | 6.98 s | 40.30 s |
-| `one_electron_gradient`, beside it | 2.87 s | 18.10 s |
-| Width, rows a batch at most | 62 | 16 |
-| Batches, pass one / pass two | 59 / 60 | 444 / 489 |
-| Column chunks of the fit | 6 | 40 |
-| `ssgeri3` launches (a batch) | 1356 (22.6) | 5016 (10.3) |
+The same two on the RTX 3080 (sm_86, 10 GB) and 4 host compute threads,
+one run each, on 2026-12-05, as above but for the card: the J/K width
+held for every batch, by the binary of "The batch's width" built with
+`EriManager::gradient`'s call of `cut` given `false`. Both SCFs stopped as
+the A100's did, gly10 after 3 iterations and gly20 after 4. Under the
+default device cap 1600 of gly10's rows of B were resident and 221 of
+gly20's, so pass one streams on this card at both sizes.
+
+| | gly10 | gly20 | gly10 | gly20 |
+|---|---|---|---|---|
+| Card | A100-PCIE-40GB | A100-PCIE-40GB | RTX 3080 | RTX 3080 |
+| `eri` / SCF turn (`contract`) | 3.05 s / 0.24 s | 20.9 s / 2.73 s | 10.44 s / 3.14 s | 144.79 s / 49.63 s |
+| `df_gradient` | 6.98 s | 40.30 s | 13.30 s | 163.97 s |
+| `one_electron_gradient`, beside it | 2.87 s | 18.10 s | 4.05 s | 29.48 s |
+| Width, rows a batch at most | 62 | 16 | 62 | 16 |
+| Batches, pass one / pass two | 59 / 60 | 444 / 489 | 59 / 60 | 444 / 489 |
+| Column chunks of the fit | 6 | 40 | 6 | 40 |
+| `ssgeri3` launches (a batch) | 1356 (22.6) | 5016 (10.3) | 1356 (22.6) | 5016 (10.3) |
 
 Each stage's time and its share of `df_gradient`:
 
-| Stage | gly10 | | gly20 | |
-|---|---|---|---|---|
-| **`pass one`** | 0.392 s | 5.6 % | 7.229 s | 17.9 % |
-| `rows`: B's rows up and the gather | 0.115 s | 1.6 % | 3.383 s | 8.4 % |
-| `gemv`: u | 0.016 s | 0.2 % | 0.124 s | 0.3 % |
-| `gemms`: X and A | 0.062 s | 0.9 % | 1.192 s | 3.0 % |
-| `download`: A into the host's pairs | 0.198 s | 2.8 % | 2.522 s | 6.3 % |
-| **`fit`** | 0.240 s | 3.4 % | 2.438 s | 6.0 % |
-| `d`: u up and its trsm | 0.003 s | 0.0 % | 0.005 s | 0.0 % |
-| `upload`, a column chunk | 0.071 s | 1.0 % | 0.524 s | 1.3 % |
-| `trsm` | 0.059 s | 0.8 % | 0.808 s | 2.0 % |
-| `product`: into Wᴷ | 0.035 s | 0.5 % | 0.527 s | 1.3 % |
-| `download` | 0.071 s | 1.0 % | 0.573 s | 1.4 % |
-| **`pass two`** | 6.323 s | 90.6 % | 30.551 s | 75.8 % |
-| `rows`: c's rows up | 0.172 s | 2.5 % | 2.814 s | 7.0 % |
-| `gamma`: the gemms that form Γ | 0.117 s | 1.7 % | 3.545 s | 8.8 % |
-| `launches`: the cells and `ssgeri3` | 6.029 s | 86.4 % | 24.172 s | 60.0 % |
-| of which `cells`, the host's write | 4.031 s | 57.8 % | 16.072 s | 39.9 % |
-| of which the rest: uploads, kernel, waits | 1.998 s | 28.6 % | 8.100 s | 20.1 % |
-| outside the three | 0.023 s | 0.3 % | 0.082 s | 0.2 % |
+| Stage | gly10, A100 | | gly20, A100 | | gly10, 3080 | | gly20, 3080 | |
+|---|---|---|---|---|---|---|---|---|
+| **`pass one`** | 0.392 s | 5.6 % | 7.229 s | 17.9 % | 2.854 s | 21.5 % | 45.818 s | 27.9 % |
+| `rows`: B's rows up and the gather | 0.115 s | 1.6 % | 3.383 s | 8.4 % | 0.811 s | 6.1 % | 9.377 s | 5.7 % |
+| `gemv`: u | 0.016 s | 0.2 % | 0.124 s | 0.3 % | 0.025 s | 0.2 % | 0.237 s | 0.1 % |
+| `gemms`: X and A | 0.062 s | 0.9 % | 1.192 s | 3.0 % | 1.888 s | 14.2 % | 35.021 s | 21.4 % |
+| `download`: A into the host's pairs | 0.198 s | 2.8 % | 2.522 s | 6.3 % | 0.128 s | 1.0 % | 1.179 s | 0.7 % |
+| **`fit`** | 0.240 s | 3.4 % | 2.438 s | 6.0 % | 2.543 s | 19.1 % | 34.768 s | 21.2 % |
+| `d`: u up and its trsm | 0.003 s | 0.0 % | 0.005 s | 0.0 % | 0.003 s | 0.0 % | 0.007 s | 0.0 % |
+| `upload`, a column chunk | 0.071 s | 1.0 % | 0.524 s | 1.3 % | 0.094 s | 0.7 % | 0.759 s | 0.5 % |
+| `trsm` | 0.059 s | 0.8 % | 0.808 s | 2.0 % | 0.848 s | 6.4 % | 12.107 s | 7.4 % |
+| `product`: into Wᴷ | 0.035 s | 0.5 % | 0.527 s | 1.3 % | 1.494 s | 11.2 % | 21.119 s | 12.9 % |
+| `download` | 0.071 s | 1.0 % | 0.573 s | 1.4 % | 0.104 s | 0.8 % | 0.776 s | 0.5 % |
+| **`pass two`** | 6.323 s | 90.6 % | 30.551 s | 75.8 % | 7.879 s | 59.3 % | 83.313 s | 50.8 % |
+| `rows`: c's rows up | 0.172 s | 2.5 % | 2.814 s | 7.0 % | 0.124 s | 0.9 % | 1.159 s | 0.7 % |
+| `gamma`: the gemms that form Γ | 0.117 s | 1.7 % | 3.545 s | 8.8 % | 2.091 s | 15.7 % | 58.403 s | 35.6 % |
+| `launches`: the cells and `ssgeri3` | 6.029 s | 86.4 % | 24.172 s | 60.0 % | 5.657 s | 42.5 % | 23.720 s | 14.5 % |
+| of which `cells`, the host's write | 4.031 s | 57.8 % | 16.072 s | 39.9 % | 2.519 s | 18.9 % | 9.828 s | 6.0 % |
+| of which the rest: uploads, kernel, waits | 1.998 s | 28.6 % | 8.100 s | 20.1 % | 3.137 s | 23.6 % | 13.892 s | 8.5 % |
+| outside the three | 0.023 s | 0.3 % | 0.082 s | 0.2 % | 0.021 s | 0.2 % | 0.067 s | 0.0 % |
 
 The syncs cost little here: gly10 unmeasured took 6.54 s, pass two 5.90 s
 of it and `cells` 4.03 s again.
@@ -318,15 +326,36 @@ host's cells for the rest; its 1414 copies moved 4.41 GB in 0.24 s. So
 `launches` less `cells` is the kernel, 1.94 s of its 2.0 s, and a launch
 costs the host next to nothing beside its cells.
 
+**The device bounds the pass on the RTX 3080.** Its FP64 is a small
+fraction of the A100's, so the gemms and the kernel grow and the host's
+work does not: at gly20 pass one's `gemms`, the fit's `trsm` and
+`product` and pass two's `gamma` are 77.2 % of `df_gradient` (each of the
+four about `naux nao² nocc` or `naux² nocc²` multiply-adds), and
+`cells` is 6.0 %. Under `nsys` (gly10 at the landed width of "The
+batch's width", 173 rows, `sync_stages` off, one trace; pass two taken as
+above, 6.05 s): 510 `ssgeri3` launches of 0.55 to 19.56 ms each, median
+5.92 ms, a tenth under 2.06 ms and a tenth over 14.98 ms, 3.84 s
+together, which is 67.1 % of the GPU's kernel time in the pass; the
+DGEMMs that form Γ are the rest, 1.88 s. The GPU ran a kernel for 94.5 %
+of the pass, so the host's cells, 1.41 s of the synced run's pass two,
+are written while the kernels before them run; its 530 copies moved
+2.61 GB in 0.19 s.
+
 What each follow-on can remove at most, read off the table as shares of
 `df_gradient`:
 
-| Lever | gly10 | gly20 | Read from |
-|---|---|---|---|
-| A wider batch (#2581) | 38.4 % | 53.8 % | `launches` less `cells`, with all of pass one and of pass two's `rows` and `gamma`: every row a batch's count can move. The bound counts the kernel's own work and the gemms' flops, which a width leaves unless fuller launches run the kernel faster: at gly10 the kernel is 27.8 % of the 38.4 %; `cells` and the fit are not in it |
-| The fit over packed pairs (#2582) | 1.7 % | 3.0 % | half the `fit` but `d`; the product under emulation alone at most `product`, 0.5 % and 1.3 % |
-| Cells screened by Γ (#2584) | 86.4 % | 60.0 % | `launches`, where a screened cell is neither written nor launched; 28.6 % and 20.1 % if the host still writes it |
-| No pass one, from the MO store (#2583) | 5.6 % | 17.9 % | `pass one` |
+| Lever | gly10, A100 | gly20, A100 | gly10, 3080 | gly20, 3080 | Read from |
+|---|---|---|---|---|---|
+| A wider batch (#2581) | 38.4 % | 53.8 % | 61.7 % | 72.7 % | `launches` less `cells`, with all of pass one and of pass two's `rows` and `gamma`: every row a batch's count can move. The bound counts the kernel's own work and the gemms' flops, which a width leaves unless fuller launches run the kernel faster: at gly10 the kernel is 27.8 % of the 38.4 %; `cells` and the fit are not in it. On the 3080 most of it is the gemms' flops: what the width took there is in "The batch's width", 10.8 % and 16.0 % |
+| The fit over packed pairs (#2582) | 1.7 % | 3.0 % | 9.5 % | 10.6 % | half the `fit` but `d`; the product under emulation alone at most `product`, 0.5 % and 1.3 % on the A100, 11.2 % and 12.9 % on the 3080 |
+| Cells screened by Γ (#2584) | 86.4 % | 60.0 % | 42.5 % | 14.5 % | `launches`, where a screened cell is neither written nor launched; 28.6 % and 20.1 % if the host still writes it, 23.6 % and 8.5 % on the 3080 |
+| No pass one, from the MO store (#2583) | 5.6 % | 17.9 % | 21.5 % | 27.9 % | `pass one` |
+| The cells off the critical path (#2606) | 57.8 % | 39.9 % | 18.9 % | 6.0 % | `cells`, which a synced run serializes with the kernel. On the 3080 the unsynced trace has the GPU busy 94.5 % of pass two, so what a write off the critical path takes there is at most the GPU's idle in the pass, 0.33 s or 2.9 % of gly10's `df_gradient` at the landed width |
+
+At the landed width ("The batch's width", after) the same reading on
+the 3080 gives the fit over packed pairs 10.7 % and 12.6 %, cells
+screened by Γ 36.3 % and 14.3 %, no pass one 24.1 % and 33.3 %, and
+`cells` 11.9 % and 5.4 %.
 
 ### The batch's width
 
@@ -403,8 +432,51 @@ bar. The two gradients agree within 3.2e-12 hartree/bohr at gly10 and
   from the split's rule and the two rows, not counted. That is why
   gly10 lost a little more than "What the landed pass measures" bounded
   a wider batch at, 38.4 %, which left `cells` out.
-- **What is left is still the host's**: `cells` is 54.7 % of
+- **What is left on the A100 is still the host's**: `cells` is 54.7 % of
   `df_gradient` at gly10 and 41.5 % at gly20 after it.
+
+The same pair of binaries on the RTX 3080 (sm_86, 10 GB), 4 host compute
+threads and otherwise as above, one run each, on 2026-12-05; not held to
+a bar. gly10 was timed first (34 s and 35 s of wall clock a run), gly20
+after (494 s and 515 s); gly20 fits the card, its B on the host. The two
+gradients agree within 4.3e-12 hartree/bohr at gly10 and 5.4e-12 at
+gly20.
+
+| | gly10, before | gly10, after | gly20, before | gly20, after |
+|---|---|---|---|---|
+| Card | RTX 3080 | RTX 3080 | RTX 3080 | RTX 3080 |
+| Rows of B resident | 1600 of 3606 | 1600 of 3606 | 221 of 7096 | 222 of 7096 |
+| Width, pass one / pass two | 62 / 62 | 62 / 173 | 16 / 16 | 16 / 47 |
+| Batches, pass one / pass two | 59 / 60 | 59 / 22 | 444 / 489 | 444 / 153 |
+| `ssgeri3` launches | 1356 | 510 | 5016 | 3293 |
+| **`df_gradient`** | 13.296 s | 11.864 s | 163.966 s | 137.931 s |
+| **`pass one`** | 2.854 s | 2.857 s | 45.818 s | 45.903 s |
+| `rows` | 0.811 s | 0.809 s | 9.377 s | 9.384 s |
+| `gemv` | 0.025 s | 0.025 s | 0.237 s | 0.237 s |
+| `gemms` | 1.888 s | 1.894 s | 35.021 s | 35.092 s |
+| `download` | 0.128 s | 0.127 s | 1.179 s | 1.182 s |
+| **`fit`** | 2.543 s | 2.542 s | 34.768 s | 34.805 s |
+| **`pass two`** | 7.879 s | 6.447 s | 83.313 s | 57.142 s |
+| `rows` | 0.124 s | 0.121 s | 1.159 s | 1.038 s |
+| `gamma` | 2.091 s | 2.012 s | 58.403 s | 36.298 s |
+| `launches` | 5.657 s | 4.306 s | 23.720 s | 19.775 s |
+| of which `cells` | 2.519 s | 1.409 s | 9.828 s | 7.479 s |
+| of which the rest | 3.137 s | 2.898 s | 13.892 s | 12.296 s |
+
+- **Pass two is faster at its own width on the 3080 too**: 18.2 % less
+  at gly10 and 31.4 % at gly20, 10.8 % and 16.0 % of `df_gradient`.
+  Here the most of it is `gamma` at gly20, 22.1 s: the gemms that form Γ
+  over 16 rows a batch run well under the card's FP64, and over 47 nearer
+  it.
+- **Pass one over a resident share is not reached on the 3080**: under
+  the default device cap neither molecule's share is resident, so pass
+  one streams, keeps the J/K width and is unchanged at both sizes, as the
+  fit is.
+- **So the width is the same rule on both cards**: a batch that streams
+  no row of B takes the widest the buffer holds, and its scope was faster
+  wherever it ran, on the A100 bound by the host and on the 3080 by the
+  device. The width is no tuned constant but a bound from the sizes and
+  the buffer, so nothing is chosen per card.
 
 ## The screen
 
