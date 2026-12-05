@@ -524,11 +524,64 @@ mod tests {
         assert!(text.contains("[hessian] mo_store_product = true"), "{text}");
     }
 
+    /// `text`, a refusal carrying the budget table, with the host's memory
+    /// in use on the table's host line (`against … used`) replaced by
+    /// `<used>`: that figure is read from the box when each plan is
+    /// budgeted and moves with its load between two plans (#2731), and it
+    /// is the one figure of the text that does.
+    ///
+    /// # Panics
+    ///
+    /// If `text` has no host line, so a renamed line fails the comparing
+    /// test here rather than leaving the figure unmasked.
+    fn masked(text: &str) -> String {
+        let mut found = false;
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let host = line.strip_prefix("host: heap + pinned ").and_then(|rest| {
+                    let (heap, rest) = rest.split_once(" against ")?;
+                    let (_, written) = rest.split_once(" used (")?;
+                    Some(format!(
+                        "host: heap + pinned {heap} against <used> used ({written}"
+                    ))
+                });
+                found |= host.is_some();
+                host.unwrap_or_else(|| line.to_owned())
+            })
+            .collect();
+        assert!(found, "no host line in the refusal:\n{text}");
+        lines.join("\n")
+    }
+
+    /// Two refusals differing only in the host's memory in use, the input
+    /// #2731 failed on, mask to one text; a different heap + pinned
+    /// total, or anything else on the host line, still tells them apart.
+    #[test]
+    fn masking_hides_the_host_usage_alone() {
+        let refusal = |heap: &str, used: &str| {
+            format!(
+                "the plan is past gpu 0's device cap;\n  total  130.00 MiB\n\
+                 host: heap + pinned {heap} against {used} used (default as written)\n\
+                 heap, unbudgeted: not measured"
+            )
+        };
+        let text = refusal("3.42 MiB", "54.15 GiB");
+        assert_eq!(masked(&text), masked(&refusal("3.42 MiB", "54.17 GiB")));
+        assert_ne!(masked(&text), masked(&refusal("3.43 MiB", "54.15 GiB")));
+        assert_ne!(
+            masked(&text),
+            masked(&text.replace("default as written", "1.00 GiB as written"))
+        );
+        assert!(!masked(&text).contains("54.15 GiB"), "{}", masked(&text));
+    }
+
     /// At the key's default, a device cap under water's plan and the host
     /// cap unset, the store well inside it: the refusal is the device
     /// cap's, named, and `run` returns it as it is, the plan with the
-    /// store (the set key's refusal, word for word, and not the fitted
-    /// passes'), with nothing said of the host cap or the key (#2722).
+    /// store (the set key's refusal, word for word but the host's memory
+    /// in use, [`masked`], and not the fitted passes'), with nothing said
+    /// of the host cap or the key (#2722).
     #[test]
     fn a_device_refusal_is_not_retried_without_the_store() {
         let refusal = |key| {
@@ -538,7 +591,7 @@ mod tests {
                 fb_core::error_handling::ErrorKind::Allocation,
                 "{error}"
             );
-            error.to_string()
+            masked(&error.to_string())
         };
         let text = refusal(None);
         assert!(text.contains("past gpu 0's device cap;"), "{text}");
