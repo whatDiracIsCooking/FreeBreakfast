@@ -3096,7 +3096,8 @@ mod tests {
     /// - On two GPUs the buffer also holds a copy of each pair's density
     ///   and of the two factors, and the staging the longest of them.
     /// - The scratch is the DF-RHF pass's less `Wᴷ`, `n_aux²` of each
-    ///   kind, plus a fitted vector a pair past the first; no k is in it.
+    ///   kind, plus a fitted vector a pair past the first and accumulators
+    ///   for a launch's densities; no k is in it.
     /// - A plan at the least limit is taken, one with the key unset too,
     ///   and one a byte under it is refused `Unsupported`, naming `[eri]
     ///   mem_per_gpu`, its value and the bytes the least takes.
@@ -3144,7 +3145,11 @@ mod tests {
             )
         );
         assert_eq!((q * q) % 8, 0, "Wᴷ ends at a 64-byte boundary");
-        assert_eq!((hf.0 - one.0, hf.1 - one.1), (8 * q * q, 8 * q * q));
+        // The accumulators hold a launch's densities' terms, the DF-RHF
+        // pass's one.
+        let acc = 8 * 6 * n_atom * (MAX_DENSITIES - 1);
+        assert!((hf.0 + acc).abs_diff(one.0 + 8 * q * q) < 64);
+        assert!((hf.1 + acc).abs_diff(one.1 + 8 * q * q) < 64);
         assert!(two.0.abs_diff(one.0 + 8 * q) < 64 && two.1.abs_diff(one.1 + 8 * q) < 64);
 
         let least = at(n, 2, 1).0 as u64;
