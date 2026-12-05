@@ -1,7 +1,8 @@
 //! The MP2 library's safe call, on a GPU's guard and its one stream
 //! (`docs/gpu_layer.md`, "The safe wrapper"): [`pair_energies`], and the
 //! density phase's two in-place passes over a row of tiles, [`amplitudes`]
-//! and [`density_factors`].
+//! and [`density_factors`], and the response phase's general one,
+//! [`combine_tiles`].
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -10,7 +11,9 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, extent, launch_status, write_address,
 };
 
-use crate::{fb_mp2_amplitudes, fb_mp2_density_factors, fb_mp2_pair_energies};
+use crate::{
+    fb_mp2_amplitudes, fb_mp2_combine_tiles, fb_mp2_density_factors, fb_mp2_pair_energies,
+};
 
 /// The MP2 pair energies of one block pair of occupied orbitals, on
 /// `gpu`'s stream: the library's [`fb_mp2_pair_energies`], one block of
@@ -168,6 +171,87 @@ pub fn amplitudes(
         )
     };
     launch_status("fb_mp2_amplitudes", launch)
+}
+
+/// A block pair of a row of tiles turned in place into a combination of
+/// each tile and its transpose, on `gpu`'s stream: the library's
+/// [`fb_mp2_combine_tiles`], by the kernel [`amplitudes`] launches. With
+/// `(direct, exchange)` the two weights, for each occupied i of the `ni`
+/// from `i0` and j of the `nj` from `j0`, over the pair's tile `T_ab` of
+/// `row`,
+///
+/// ```text
+/// T_ab ← (direct T_ab + exchange T_ba) / Δ_ab
+/// Δ_ab = eps_occ[i] + eps_occ[j] − eps_vir[a] − eps_vir[b]
+/// ```
+///
+/// with `energies` `Some((eps_occ, eps_vir))`, and `Δ_ab = 1` with `None`.
+/// `row` is laid out as [`amplitudes`]' row, `ni n_occ` contiguous
+/// column-major tiles. Only the tiles of the `nj` orbitals from `j0` are
+/// read or written. A zero `Δ_ab` is not detected, and gives an Inf or a
+/// NaN. Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal of `ni nj` past `i32::MAX`
+/// blocks; a fault inside the kernel surfaces at the next sync.
+#[requires(
+    le!(1, n_occ) && le!(1, n_vir) && le!(1, ni) && le!(1, nj),
+    "an occupied orbital, a virtual one, and a block of each side"
+)]
+#[requires(
+    le!(0, i0) && le!(0, j0) && le!(ni, n_occ - i0) && le!(nj, n_occ - j0),
+    "the blocks lie in the occupied orbitals"
+)]
+#[requires(
+    le!(tiles_extent(n_vir, ni as u128 * n_occ as u128), row.len() as u128),
+    "row holds the ni orbitals' n_occ tiles"
+)]
+#[requires(
+    le!(n_occ as usize, energies.map_or(usize::MAX, |(eps_occ, _)| eps_occ.len()))
+        && le!(n_vir as usize, energies.map_or(usize::MAX, |(_, eps_vir)| eps_vir.len())),
+    "the orbital energies, when given, hold every orbital"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub fn combine_tiles<E: DeviceSlice<f64>>(
+    gpu: &GpuResources,
+    n_occ: i32,
+    n_vir: i32,
+    (i0, ni): (i32, i32),
+    (j0, nj): (i32, i32),
+    (direct, exchange): (f64, f64),
+    energies: Option<(&E, &E)>,
+    row: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let row = write_address(row);
+    let (eps_occ, eps_vir) = match energies {
+        Some((eps_occ, eps_vir)) => (eps_occ.as_ptr(), eps_vir.as_ptr()),
+        None => (std::ptr::null(), std::ptr::null()),
+    };
+    // SAFETY: `row` holds the ni orbitals' n_occ tiles of n_vir² doubles,
+    // and the energies, when given, n_occ and n_vir doubles, the blocks
+    // inside the n_occ orbitals (the contracts); both energies are null
+    // or neither. `row` has no other user until the work enqueued here
+    // finishes (DeviceSliceMut's promise), so it is apart from the two it
+    // reads, on the guard's live stream.
+    let launch = || unsafe {
+        fb_mp2_combine_tiles(
+            gpu.stream().raw(),
+            n_occ,
+            n_vir,
+            i0,
+            ni,
+            j0,
+            nj,
+            direct,
+            exchange,
+            eps_occ,
+            eps_vir,
+            row,
+        )
+    };
+    launch_status("fb_mp2_combine_tiles", launch)
 }
 
 /// `n_tiles` tiles of `T̃ = 2 t − tᵀ` turned in place into the unrelaxed
