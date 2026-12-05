@@ -419,7 +419,120 @@ the `terms` split of the explicit part, which are the pieces' own cases.
 
 ## What a run measured
 
-Nothing yet: the wall time by step on the RTX 3080 is #2635's.
+`calculation = "mp2_hessian"` as it is on main at 7c3dca27, before the
+dipole derivative's field columns (#2636): glycine, gly3 and gly5 in
+cc-pVDZ / cc-pVDZ-JKFIT, the core frozen, `[hessian] terms = true` and
+`sync_stages = true`, every other key at its default (the SCF converged
+at its defaults, the CPHF at this chain's 1e-10), `[resources]` at
+`host_task_threads = 4` and `host_compute_threads = 4`. The CUDA release
+binary on the RTX 3080 (sm_86, 10 GB), `devices = [0]`, the card held
+whole, one run each on 2026-12-05; not held to a bar. Times are each
+step's `run` from `timing.json` and its share of execute mode's; the
+steps' rows are those
+`steps/tests/mp2_hessian_scopes_device.rs` holds. Bytes are the plan's,
+from `budget.txt`, at 7c3dca27: #2666 has since packed `mp2`'s and
+`mp2_density`'s scratch at one offset. gly5 is `tests/data/gly5.xyz`; glycine and gly3
+are built from it: its first residue, or first three, and the
+C-terminal OH of its fifth residue translated by the difference of the
+two residues' carbonyl carbons (the odd residues share an orientation).
+The DF-RHF Hessian beside each is `calculation = "hessian"` on the same
+binary, card and geometry at its defaults ([`hessian.md`](hessian.md),
+"What a run measured", has gly5's, 267 s).
+
+| | glycine | gly3 | gly5, an estimate |
+|---|---|---|---|
+| Atoms; nao / naux | 10; 95 / 465 | 24; 237 / 1163 | 38; 379 / 1861 |
+| Frozen / active occupied / virtual | 5 / 15 / 75 | 13 / 37 / 187 | 21 / 59 / 299 |
+| `mp2_hessian_amplitudes`' batch; its phase | 1 of 10 atoms; resident, blocks of 15, 30 perturbations a pass | 3 of 10 atoms; resident, blocks of 2, 1 perturbation a pass | 38 of 1 atom, at the settings below |
+| CPHF sweeps; Z-vector sweeps | 21; 18 | 24; 20 | 25; not reached |
+| Estimate | 9.6 s, its one batch the run | about 620 s, glycine's scopes scaled | about 8,600 s, its first batch times 38 |
+| Execute mode | 9.56 s | 1189.45 s | not run |
+| The DF-RHF Hessian, execute | 2.59 s | 35.76 s | 267 s |
+
+| Step | glycine | | gly3 | | gly3's plan: host; device |
+|---|---|---|---|---|---|
+| `hessian_shell`, `scf`, `mo_store` | 0.27 s | 2.8 % | 2.32 s | 0.2 % | 0.41 GiB; the ERI buffer 1.74 GiB |
+| The gradient's chain, `mp2_pairs` to `mp2_gradient` | 0.22 s | 2.3 % | 4.67 s | 0.4 % | 0.72 GiB, `mp2_df_gradient`'s 554 MiB the most; `mp2_density`'s 488 MiB of scratch |
+| `hessian_response` | 1.86 s | 19.4 % | 46.68 s | 3.9 % | 128 MiB; 229 MiB of scratch |
+| `mp2_df_hessian` | 1.88 s | 19.7 % | 32.79 s | 2.8 % | 365 KiB; 54 MiB of scratch |
+| `mp2_hessian_amplitudes` | 4.15 s | **43.4 %** | 1091.87 s | **91.8 %** | **4.32 GiB**; **2.20 GiB** of scratch, cut from `[mp2] mem_per_gpu`'s 2 GiB |
+| `mp2_hessian_response` | 0.87 s | 9.1 % | 11.64 s | 1.0 % | 369 MiB; 158 MiB of scratch |
+| `mp2_hessian` | 0.001 s | 0.0 % | 0.003 s | 0.0 % | 163 KiB; 1.1 MiB of scratch |
+
+gly3's plan holds 5.94 GiB of heap and 2.25 GiB pinned on the host, and
+4.70 GiB on the device of the defaulted cap's 4.90 GiB, its scratch
+packed to 2.58 GiB; glycine's, 394 MiB and 988 MiB.
+
+The four steps' scopes, glycine then gly3; a count is how often the scope
+closed, once a batch or once a coordinate. #2636, merged since, adds
+the amplitudes' `the field's rotated stack` and `mp2_hessian`'s
+`dipole derivative`, which these runs do not have:
+
+| Step, scope | glycine | gly3 |
+|---|---|---|
+| `hessian_response`: `derivative J/K` | 0.34 s | 2.73 s |
+| `response`, G(D_S^x) and the CPHF (`G of the response density` 4.18 s at gly3) | 1.51 s | 43.95 s |
+| `mp2_df_hessian`: `one-electron and metric terms` | 0.03 s | 0.21 s |
+| `three-center and cross terms`: the explicit pass; the cross terms | 0.35 s; 1.50 s | 3.78 s; 28.77 s |
+| `mp2_hessian_amplitudes`: `first-order B_ia`, B^[x] and the rotations, a batch | 0.52 s ×1 | 21.60 s ×3 |
+| **`response phase`**, a batch | 1.46 s ×1 | **992.86 s ×3** |
+| `metric response`, a coordinate | 0.11 s ×30 | 4.52 s ×72 |
+| `first-order Y` | 0.20 s ×30 | 10.93 s ×72 |
+| `fit` (`trsm` 0.16 s, 11.92 s; `product` 0.12 s, 11.08 s) | 0.41 s ×30 | 31.45 s ×72 |
+| `pass two` (`launches` 1.28 s, 22.73 s) | 1.37 s ×30 | 29.66 s ×72 |
+| `metric` | 0.06 s ×30 | 0.67 s ×72 |
+| `mp2_hessian_response`: `store of Γ against the derivative integrals` | 0.40 s | 3.03 s |
+| `derivative J/K at P` | 0.40 s | 5.86 s |
+| `products`, the stacks on gpu0 | 0.01 s | 0.06 s |
+| `terms`, the pairwise traces on the host | 0.07 s | 2.68 s |
+| `mp2_hessian`: `sum and symmetrize`; `harmonic analysis` | 0.00 s; 0.00 s | 0.00 s; 0.00 s |
+
+**gly5 is an estimate, and does not plan on this card at the
+defaults** (#2746). `mp2_hessian_response`'s derivative J/K at P's two
+factors of 379 columns needs 5,197,167,504 bytes of the ERI buffer for a
+run of one atom, past `[eri] mem_per_gpu`'s 2 GiB; at that buffer the
+plan's 8.60 GiB passes the defaulted cap of 4.89 GiB. Its run was set
+to `[eri] mem_per_gpu = 5200000000`, `[mp2] mem_per_gpu = 950000000` and
+`[resources] device_cap_mib = 8900` (8.45 GiB planned), and stopped at
+600 s, its first batch of the amplitudes' loop timed by its scopes'
+profiler ranges (the same sources, built with `fb-core-gpu`'s `tx`
+feature, under `nsys`): the SCF's loop 10.3 s; `hessian_response`'s
+derivative J/K 13.9 s and its CPHF, one batch of 38 atoms, 361.9 s in 25
+sweeps; then the amplitudes' first batch, one atom, `first-order B_ia`
+6.9 s and `response phase` 189.5 s, 63 s a coordinate. 38 such batches,
+about 4 s a coordinate of fit and pass two, and the explicit and
+response parts at gly3's scaled put the run near 8,600 s, past the hour:
+gly3 is the full run.
+
+What the tables say:
+
+- **The amplitudes' response phase is the run**: 83.5 % of gly3, and 84 %
+  of gly5's estimate. Its width is what moved it: glycine's phase took
+  all 30 perturbations a pass in blocks of 15 occupied, 0.049 s a
+  coordinate; gly3's, one a pass in blocks of 2, 13.8 s. The batch is
+  cut first, the most atoms whose `B̃^x` fits `[mp2] mem_per_gpu`, and
+  the phase gets what is left (#2743).
+- **The estimates.** Glycine's one batch is its run. gly3's, from
+  glycine's scopes scaled by their orders (the response phase by
+  `n_act² n_vir² n_aux` a coordinate), was about 620 s against the
+  measured 1189 s, within a factor of two; the scope it missed is the
+  response phase, 332 s against 993 s, since the scaling held the phase's
+  width and gly3's is narrower. gly5's estimate is from its own first
+  batch, at its own narrower phase.
+- **The CPHF is second**: 43.4 s at gly3 in 24 sweeps, 358 s at gly5 in
+  25, against the DF-RHF Hessian's 15 and 16 at its 1e-6 (#2744).
+- **Third is the amplitudes' per-coordinate fit** of Γ^(x), 31.4 s at
+  gly3, with `pass two` at 29.7 s beside it: each coordinate fits and
+  contracts alone (#2745).
+- **The response part's pairwise traces do not show.** The `terms`
+  scope, `O(n_coord² n_mo²)` on the step's thread, is 2.68 s at gly3,
+  0.2 % of the run; by that order about 17 s at gly5. Moving them to
+  gpu0's BLAS is not yet worth it.
+- **The MP2 Hessian against the DF-RHF Hessian**: 3.7× at glycine and 33×
+  at gly3. "The decisions"' cost, about `3 n_atom` times the MP2-specific
+  part of a gradient, would be 72 × gly3's gradient chain of 4.67 s,
+  336 s; the amplitudes' loop is 1092 s, 234×, the response phase's
+  narrow width again.
 
 ## Where the code goes
 
