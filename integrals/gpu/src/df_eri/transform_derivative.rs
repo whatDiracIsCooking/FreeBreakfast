@@ -675,7 +675,7 @@ impl EriManager {
                     ring,
                     (d, aux, bk, &bra_recs),
                     (bra, aux_dev, aux_rec, aux_sph),
-                    (shells, funcs, br),
+                    (shells, funcs, br, false),
                     (pinned, &l.p, l.h_cells),
                     &mut cells_dev,
                     &mut x,

@@ -415,7 +415,10 @@ pub(super) fn kept_on(kept: &[Vec<[i32; 4]>], rows: &Range<usize>) -> Vec<Vec<[i
 /// `(n, m)` slots alone, so `rows` of X, zeroed first, are whole; the rest
 /// are not zeroed, hold what the cells added onto what the last block
 /// left, and are never read. Every row, `0..n_ao`, with every kept pair,
-/// is the whole block.
+/// is the whole block. `windowed` holds the rows alone instead: X is `3
+/// rows.len() n_ao nb` at `P + nb (n + n_ao (m − rows.start + rows.len()
+/// k))`, the kernel's row window, so a block over many more aux functions
+/// fits the same room; `rows` must then cut no shell.
 #[allow(clippy::too_many_arguments, reason = "the block's inputs spelled out")]
 #[allow(clippy::type_complexity, reason = "the records and the aux's three")]
 pub(super) fn derivative_block(
@@ -423,7 +426,7 @@ pub(super) fn derivative_block(
     ring: &ForkStream,
     (d, aux, kept, work): (&EriDims, &BasisSet, &[Vec<[i32; 4]>], &[usize]),
     (bra, aux_dev, aux_rec, aux_sph): (&BraRecords<'_>, &DeviceScratch<'_, f64>, &[i32], &[i32]),
-    (shells, funcs, rows): (&Range<usize>, &Range<usize>, Range<usize>),
+    (shells, funcs, rows, windowed): (&Range<usize>, &Range<usize>, Range<usize>, bool),
     (pinned, p, at): (&mut PinnedBuf<u8>, &Regions, usize),
     cells_dev: &mut impl DeviceSliceMut<i32>,
     x: &mut impl DeviceSliceMut<f64>,
@@ -432,8 +435,13 @@ pub(super) fn derivative_block(
     let ls = sub_launches(aux, &Sizing::Kept(kept, work), shells);
     ring.fork_from(gpu.stream())?;
     let up = ring.stream();
-    let mut xb = part_mut(x, 0, 3 * n * n * nb);
-    if rows == (0..n) {
+    let (window, n_row) = if windowed {
+        (rows.clone(), rows.len())
+    } else {
+        (0..n, n)
+    };
+    let mut xb = part_mut(x, 0, 3 * n_row * n * nb);
+    if windowed || rows == (0..n) {
         up.zero(&mut xb)?;
     } else {
         for k in 0..3 {
@@ -484,7 +492,7 @@ pub(super) fn derivative_block(
             n_cell,
             h,
             cells_dev,
-            (n, nb),
+            (n, nb, window.clone()),
             &mut xb,
         )?);
     }
@@ -503,9 +511,11 @@ pub(super) fn derivative_block(
 /// holds at most `nb` functions and its launches over `kept`, the run's
 /// pairs, split over `work` ([`Sizing::Kept`]), fit `cells` sub-cells a
 /// launch and `h_cells` bytes a block: the room the call sized for the
-/// largest atom's block. A block outside the run is read only on the run's
-/// rows, which are linear in its aux functions, so a joined block is its
-/// atoms' blocks side by side, launched once a class and aux momentum.
+/// largest atom's block, its X held on the run's rows alone (the caller's
+/// `nb`, `n_ao / rows` times the largest atom's functions). A block outside
+/// the run is read only on the run's rows, which are linear in its aux
+/// functions, so a joined block is its atoms' blocks side by side, launched
+/// once a class and aux momentum over the row window (#2705).
 fn walk_blocks(
     aux: &BasisSet,
     blocks: &[(Range<usize>, Range<usize>)],
@@ -1221,7 +1231,12 @@ impl EriManager {
                 }
 
                 // The walk over the aux atoms.
-                let walk = walk_blocks(aux, &blocks, &run, (&run_kept, &bra_recs), sizes);
+                // A block outside the run holds the run's rows alone, so
+                // X's room holds `n_ao / rows` times the largest atom's
+                // functions of it.
+                let (nb_max, cells_max, h_max) = sizes;
+                let outside = (nb_max * n / rows.len().max(1), cells_max, h_max);
+                let walk = walk_blocks(aux, &blocks, &run, (&run_kept, &bra_recs), outside);
                 for (own, shells, funcs) in &walk {
                     let nb = funcs.len();
                     let (p0, nbi) = (funcs.start, nb as i32);
@@ -1239,16 +1254,19 @@ impl EriManager {
                         ring,
                         (d, aux, bk, &bra_recs),
                         (bra, aux_dev, aux_rec, aux_sph),
-                        (shells, funcs, br),
+                        (shells, funcs, br, !whole),
                         (pinned, &l.p, l.h_cells),
                         &mut cells_dev,
                         &mut x,
                     )?;
+                    // X's rows: every row of a run atom's block, the run's
+                    // alone of a block outside it (the row window).
+                    let (r0, n_row) = if whole {
+                        (0, n)
+                    } else {
+                        (rows.start, rows.len())
+                    };
                     let cb = part(&cf, p0, q * no - p0);
-                    // B's rows of c packed, at p + nb (i + o n').
-                    gpu.geam(
-                        OP_N, OP_N, nbi, noi, 1.0, &cb, qi, 0.0, &cb, qi, &mut cfb, nbi,
-                    )?;
                     if let Some(block_atom) = *own {
                         // Zb_P,ln = Σ_i c_P,in C_li at p + nb (l + n n'), and Zv
                         // the same at l + n (p + nb n').
@@ -1370,79 +1388,90 @@ impl EriManager {
                             }
                         }
                     }
-                    for k in 0..3 {
-                        // [m on A]: every run atom's orbital rows of X; K's
-                        // through Y_m,(P,i) = Σ_l X_ml,P C_li at
-                        // p + nb (i + o (m − m0)), then −Σ_(P,i) Y c_P,in
-                        // against B's rows of c packed.
-                        for a in run.clone() {
-                            let ma = &orbital[a];
-                            let w = ma.len();
-                            if w == 0 {
-                                continue;
-                            }
-                            let (m0, wi) = (ma.start, w as i32);
-                            let xl = 3 * (a - run.start) + k;
-                            let at = xl * n2;
-                            let xa = part(&x, k * n2 * nb + nb * n * m0, nb * n * w);
-                            if first_block {
-                                gpu.gemv(
-                                    OP_T,
-                                    nbi,
-                                    ni * wi,
-                                    -1.0,
-                                    &xa,
-                                    nbi,
-                                    &part(&dv, p0, nb),
-                                    1.0,
-                                    &mut part_mut(&mut jh, at + n * m0, n * w),
-                                )?;
-                                gpu.gemv(
+                    // [m on A]: every run atom's orbital rows of X; K's
+                    // through Y_m,(P,i) = Σ_l X_ml,P C_li at
+                    // p + nc (i + o (m − m0)), then −Σ_(P,i) Y c_P,in
+                    // against B's rows of c packed, at p + nc (i + o n'),
+                    // the block's functions `nc` at a time, at most the
+                    // largest atom's, which the packed rows' room holds.
+                    for c0 in (0..nb).step_by(nb_max) {
+                        let nc = nb_max.min(nb - c0);
+                        let nci = nc as i32;
+                        let cc = part(&cf, p0 + c0, q * no - p0 - c0);
+                        gpu.geam(
+                            OP_N, OP_N, nci, noi, 1.0, &cc, qi, 0.0, &cc, qi, &mut cfb, nci,
+                        )?;
+                        for k in 0..3 {
+                            for a in run.clone() {
+                                let ma = &orbital[a];
+                                let w = ma.len();
+                                if w == 0 {
+                                    continue;
+                                }
+                                let (m0, wi) = (ma.start, w as i32);
+                                let xl = 3 * (a - run.start) + k;
+                                let at = xl * n2;
+                                let at_x = nb * (k * n_row * n + n * (m0 - r0)) + c0;
+                                let xa = part(&x, at_x, nb * n * w - c0);
+                                if first_block {
+                                    gpu.gemv(
+                                        OP_T,
+                                        nci,
+                                        ni * wi,
+                                        -1.0,
+                                        &xa,
+                                        nbi,
+                                        &part(&dv, p0 + c0, nc),
+                                        1.0,
+                                        &mut part_mut(&mut jh, at + n * m0, n * w),
+                                    )?;
+                                    gpu.gemv(
+                                        OP_N,
+                                        nci,
+                                        ni * wi,
+                                        -2.0,
+                                        &xa,
+                                        nbi,
+                                        &part(&dm, n * m0, n * w),
+                                        1.0,
+                                        &mut part_mut(&mut g, p0 + c0 + q * xl, nc),
+                                    )?;
+                                }
+                                gpu.gemm_strided_batched(
                                     OP_N,
-                                    nbi,
-                                    ni * wi,
-                                    -2.0,
+                                    OP_N,
+                                    nci,
+                                    oi,
+                                    ni,
+                                    1.0,
                                     &xa,
                                     nbi,
-                                    &part(&dm, n * m0, n * w),
+                                    i64::from(nbi) * i64::from(ni),
+                                    &c,
+                                    ni,
+                                    0,
+                                    0.0,
+                                    &mut fm,
+                                    nci,
+                                    i64::from(nci) * i64::from(oi),
+                                    wi,
+                                )?;
+                                gpu.gemm(
+                                    OP_T,
+                                    OP_N,
+                                    wi,
+                                    ni,
+                                    nci * oi,
+                                    -1.0,
+                                    &part(&fm, 0, nc * o * w),
+                                    nci * oi,
+                                    &cfb,
+                                    nci * oi,
                                     1.0,
-                                    &mut part_mut(&mut g, p0 + q * xl, nb),
+                                    &mut part_mut(&mut kh, at + m0, n2 - m0),
+                                    ni,
                                 )?;
                             }
-                            gpu.gemm_strided_batched(
-                                OP_N,
-                                OP_N,
-                                nbi,
-                                oi,
-                                ni,
-                                1.0,
-                                &xa,
-                                nbi,
-                                i64::from(nbi) * i64::from(ni),
-                                &c,
-                                ni,
-                                0,
-                                0.0,
-                                &mut fm,
-                                nbi,
-                                i64::from(nbi) * i64::from(oi),
-                                wi,
-                            )?;
-                            gpu.gemm(
-                                OP_T,
-                                OP_N,
-                                wi,
-                                ni,
-                                nbi * oi,
-                                -1.0,
-                                &part(&fm, 0, nb * o * w),
-                                nbi * oi,
-                                &cfb,
-                                nbi * oi,
-                                1.0,
-                                &mut part_mut(&mut kh, at + m0, n2 - m0),
-                                ni,
-                            )?;
                         }
                     }
                     // [l on A]: every run atom's K term over l on A alone,
@@ -1480,7 +1509,7 @@ impl EriManager {
                         )?;
                         for k in 0..3 {
                             let at = (3 * (a - run.start) + k) * n2;
-                            let xa = part(&x, k * n2 * nb + nb * n * m0, nb * n * w);
+                            let xa = part(&x, nb * (k * n_row * n + n * (m0 - r0)), nb * n * w);
                             gpu.geam(
                                 OP_T,
                                 OP_T,

@@ -409,11 +409,18 @@ impl Geometry {
         host(budget, stream, &g)
     }
 
-    /// Aux atom `b`'s block, `3 × n_ao × n_ao × n_blk`, and its first
-    /// column, through `three_center_derivative_class`, one launch per
-    /// class into a zeroed buffer, its cells cut as the steps cut them
+    /// Aux atom `b`'s block on the row window `rows`, `3 × n_row × n_ao ×
+    /// n_blk` at the head of a zeroed buffer of `3 × n_ao × n_ao × n_blk`,
+    /// and its first column, through `three_center_derivative_class`, one
+    /// launch per class, its cells cut toward `target` as the steps cut them
     /// ([`cut::cut`]).
-    fn block(&self, budget: &Budget<'_>, stream: &Stream, b: i32) -> (Vec<f64>, usize, usize) {
+    fn block(
+        &self,
+        budget: &Budget<'_>,
+        stream: &Stream,
+        b: i32,
+        (rows, target): (std::ops::Range<usize>, i32),
+    ) -> (Vec<f64>, usize, usize) {
         let mine: Vec<&AuxShell> = self.aux_shells.iter().filter(|s| s.atom == b).collect();
         let aux0 = mine
             .iter()
@@ -440,7 +447,7 @@ impl Geometry {
                     .flat_map(|p| shells.iter().map(move |s| (p, **s)))
                     .collect();
                 let ranges: Vec<_> = whole.iter().map(|(p, s)| (p.rec, s.rec)).collect();
-                let subs = cut::cut(&ranges, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET);
+                let subs = cut::cut(&ranges, target);
                 let n_cell = subs.len();
                 let mut cells = vec![0; DERIVATIVE_CELL_FIELDS * n_cell];
                 for (k, (c, bra, aux)) in subs.into_iter().enumerate() {
@@ -472,7 +479,7 @@ impl Geometry {
                         n_cell,
                         h_cells,
                         &mut d_cells,
-                        (n_ao, n_blk),
+                        (n_ao, n_blk, rows.clone()),
                         &mut x,
                     )
                     .expect("the derivative launch")
@@ -492,7 +499,8 @@ impl Geometry {
         let mut g = vec![0.0; 3 * self.n_atom];
         let mut largest = 0.0_f64;
         for b in 0..self.n_atom {
-            let (x, aux0, n_blk) = self.block(budget, stream, b as i32);
+            let whole = (0..n_ao, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET);
+            let (x, aux0, n_blk) = self.block(budget, stream, b as i32, whole);
             let at =
                 |k: usize, m: usize, n: usize, p: usize| x[((k * n_ao + m) * n_ao + n) * n_blk + p];
             for k in 0..3 {
@@ -587,6 +595,48 @@ fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {
     check(&zinc_hydride(), ("cc-pvtz", "cc-pvtz-accd-6-6"));
 }
 
+/// The row window (#2705): each aux atom's block on each orbital atom's
+/// rows, the rest of the buffer zero, is the whole block's rows bit for
+/// bit. Its cells are launched whole (a target of 0, one sub-cell a
+/// launch's work, which no cell exceeds), so each slot is one thread's adds
+/// in that thread's order in both launches, the same arithmetic.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_row_window_is_the_whole_blocks_rows() {
+    check_library().expect("the library is the bindings'");
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let here = Geometry::new(&budget, &stream, &water(), ("cc-pvdz", "cc-pvdz-jkfit"));
+    let n = here.n_ao;
+    let atoms: Vec<std::ops::Range<usize>> = (0..here.n_atom)
+        .map(|a| {
+            let at: Vec<usize> = (0..n).filter(|&m| here.ao_atom[m] == a).collect();
+            at[0]..at[at.len() - 1] + 1
+        })
+        .collect();
+    for b in 0..here.n_atom as i32 {
+        let (whole, _, n_blk) = here.block(&budget, &stream, b, (0..n, 0));
+        for rows in &atoms {
+            let (got, _, _) = here.block(&budget, &stream, b, (rows.clone(), 0));
+            let len = 3 * rows.len() * n * n_blk;
+            for k in 0..3 {
+                let want = &whole[n * n_blk * (k * n + rows.start)..][..n * n_blk * rows.len()];
+                let have = &got[n * n_blk * (k * rows.len())..][..n * n_blk * rows.len()];
+                assert_eq!(have, want, "aux atom {b}, rows {rows:?}, axis {k}");
+            }
+            assert!(
+                got[len..].iter().all(|&v| v == 0.0),
+                "nothing past the window"
+            );
+            assert!(
+                got[..len].iter().any(|&v| v != 0.0),
+                "the window is written"
+            );
+        }
+    }
+}
+
 /// A cell whose aux shell lies past the block is refused before anything
 /// is enqueued, naming the kernel, the cell and the block: the block still
 /// holds the zeros it was given.
@@ -635,7 +685,7 @@ fn an_aux_shell_past_the_block_is_refused_before_anything_is_enqueued() {
             1,
             h_cells,
             &mut d_cells,
-            (here.n_ao, n_blk),
+            (here.n_ao, n_blk, 0..here.n_ao),
             &mut x,
         );
     }))

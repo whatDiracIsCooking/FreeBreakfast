@@ -362,7 +362,8 @@ plan's least, and a large molecule runs at the narrowest atom batch:
 gly10 in cc-pVDZ / cc-pVDZ-JKFIT at one atom a batch. The unset key is
 not widened from the card: "Batched only" takes no exception (#2428).
 A one-atom batch builds only its own cells of the derivative J/K's
-walk, but still pays about a walk's launches per atom ("The atom batch's
+walk, and walks the aux atoms outside it in a few blocks, each launched
+once a class and aux momentum over its rows (#2705, "The atom batch's
 width").
 `hessian_response` logs at `info`, once a run before its first batch,
 the atoms a batch it chose, the bytes it was sized within and, short of
@@ -1669,6 +1670,8 @@ streamed, one run a row on 2026-12-04:
 | #2428 | 86.7 s | 18.5 s | 4.7 |
 | 133e41da, after #2535 | 30.6 s | 13.9 s | 2.2 |
 | #2528 | 28.1 s | 13.7 s | 2.1 |
+| #2746, the columns in blocks | 28.3 s | 13.8 s | 2.1 |
+| #2705, the row window | 16.6 s | 13.8 s | 1.2 |
 
 The last two rows are the same walk on 2026-12-05, a harness of the same
 kind, one run each, the screen at its default 1e-12 (unscreened, 32.9 s
@@ -1691,9 +1694,26 @@ gly5 only hydrogens join, three at most, about a fifth of a one-atom
 batch's launches: 28.1 s against 13.7 s. The pass over B's rows a batch
 repeats was 1.4 s over all 38 batches streamed, against 0.9 s for the
 widest's one, so holding every batch's G to take the passes together
-would save under 1 s, and is not done. Fewer launches still would need
-a launch over more aux functions than the largest atom's block holds,
-or more than one thread a heavy cell (#2705).
+would save under 1 s, and is not done.
+
+A block outside the run is read only on the run's rows, so since #2705
+`ssxeri3` writes it on those rows alone: the kernel takes a row window
+`[row0, row0 + n_row)`, X at `P + nb (n + n_ao (m − row0 + n_row k))`,
+and a cell computes and writes a side only where its shell starts in the
+window (which a run's atom-aligned rows never cut). One aux atom's room
+for X, `3 n_ao² n_blk` ("What it holds", unchanged), then holds
+`n_ao / rows` times the largest atom's functions of an outside block,
+and the aux atoms outside a one-atom run take a few blocks at
+gly5, launched once a class and aux momentum, within the launches'
+device cells and pinned bytes already sized. The packed rows of c, whose
+room is the largest atom's, are taken that many functions at a time. The
+last two rows above are the same harness at 505cb319 and with #2705, one
+run each on 2026-12-05: 28.3 s against 16.6 s at one atom a batch, the
+widest unmoved at 13.8 s, J^(x) and K^(x) within 2.0e-14 of max |K^(x)|
+of the 505cb319 run at either width. The 2.8 s left is about one
+widest walk's launches again per batch, the run atom's own block, and the
+B passes a batch repeats; more than one thread a heavy cell would cut both
+widths alike and is not done.
 
 With the products from the MO store ("The CPHF's product from the MO
 store") a batch makes no fitted pass, so since #2718 its least is its
@@ -2098,7 +2118,8 @@ clears the issue's 10 %, and the build is #2767.
     occupied pairs in localized orbitals (counted by #2701, about 13 % of
     gly10's `df_hessian` at the bar; built by #2767).
   - **The derivative J/K's launches** at one atom a batch, 257 s at
-    gly10 (#2705).
+    gly10 before #2705, whose row window brought gly5's one-atom walk
+    from 2.1 to 1.2 times the widest's ("The atom batch's width").
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.
