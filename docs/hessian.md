@@ -1057,16 +1057,53 @@ derivative J/K's S^x, T^x and V^x builds are on the same pool and would
 wait for V instead. The fix is where the one-electron Hessian runs, or
 what V costs (#2457).
 
+V costs less since #2457. Where its time went, on gly10 on the 4-thread
+pool: a carried cc set repeats an atom's exponents across its
+segments, so most of a pair of atoms' primitive pairs were the same
+pair again, each with its 21 Hermite cubes and, per nucleus, its `R`
+table and 21 dot products, each dot product one serial chain of FMAs.
+Summing a pair of atoms' shell-pair blocks into one per distinct
+primitive pair before the cubes are built, as the energy's `W` tables
+are, skipping the negligible pairs and taking far nuclei's `R` in
+closed form took it from 18.8 s to 0.94 s, of which the 21 dot products
+and their fold were 0.71 s, the `R` tables 0.11 s, the cubes 0.03 s,
+the expansions 0.01 s and the blocks 0.02 s. Walking each nucleus's `R`
+once for all 21 dot products, the cubes interleaved, took the dot
+products to about 0.14 s, the same bits. The host bench, a pool of 4
+threads, cc-pVDZ, a random M, one run each:
+
+| `potential_en_hessian` | gly5 | gly10 |
+|---|---|---|
+| before (00108725) | 2.90 s | 18.79 s |
+| after | 0.084 s | 0.31 s |
+| T's, for scale | 0.04 s | 0.15 s |
+
+gly5's run as above, the CUDA release binary on the RTX 3080, before
+and after, one run each:
+
+| | before | after |
+|---|---|---|
+| `one_electron_hessian`'s integrals | 2.60 s | 0.81 s |
+| The constants phase | 3.20 s | 0.82 s |
+| The run's `execute` | 908.4 s | 909.6 s |
+
+In the run the integrals take five to ten times the bench's time (a
+second run, its CPHF loosened to stop early, had 0.44 s and the phase
+0.78 s), and the phase is still well past M¹'s own 0.025 s. Ordering
+the one-electron Hessian off the response's path is #2457's candidate
+1 (#2648).
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 933 s on the RTX
   3080 ("What a run measured"), 833 s of it the CPHF's passes, each
   `build_jk`'s per-density exchange cost over 114 densities (#2188).
   gly10's row waits for that.
-- **The host pool on the response's path** (#2457).
-  `one_electron_hessian`'s V second derivative holds the host pool as
-  `hessian_response` starts, and the response waits it out: 3.9 s at
-  gly5 on the 3080, 17 s at gly10 on the GH200 ("The constants phase").
+- **The host pool on the response's path** (#2648).
+  `one_electron_hessian`'s second derivatives hold the host pool as
+  `hessian_response` starts: V's costs a thirtieth to a sixtieth of what it did
+  (#2457), and the constants phase is 0.8 s at gly5 on the 3080, against
+  M¹'s 0.025 s ("The constants phase").
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.

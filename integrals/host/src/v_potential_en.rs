@@ -116,7 +116,7 @@ pub fn point_charges(molecule: &fb_basis::molecule::Molecule) -> Vec<PointCharge
 /// its primitives: a larger exponent raises `mu` and `p` both. The margin
 /// `4 order` is the overlap's, for the polynomial the momenta put in front
 /// of `exp(-mu r²)`; `negligible_pairs_are_below_1e_15` checks through i.
-fn is_negligible(mu: f64, r2: f64, order: usize, scale: f64) -> bool {
+pub(crate) fn is_negligible(mu: f64, r2: f64, order: usize, scale: f64) -> bool {
     mu * r2 >= tail_bound(order) + scale.max(1.0).ln()
 }
 
@@ -135,7 +135,7 @@ fn pair_is_negligible(a: &ShellData, b: &ShellData, r2: f64, charge_sum: f64) ->
 }
 
 /// `sum |Z|` over `charges`.
-fn charge_sum(charges: &[PointCharge]) -> f64 {
+pub(crate) fn charge_sum(charges: &[PointCharge]) -> f64 {
     charges.iter().map(|c| c.charge.abs()).sum()
 }
 
