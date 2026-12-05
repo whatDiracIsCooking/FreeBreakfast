@@ -16,8 +16,8 @@ use fb_core::error_handling::Result;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::{
-    DeviceBuf, DeviceScratch, DeviceTenant, Lease, LockId, ManagerId, PinnedBuf, PinnedScratch,
-    PinnedTenant, Span,
+    DeviceBuf, DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf,
+    PinnedScratch, PinnedTenant, Span,
 };
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, PartMut, Pending, part, part_mut,
@@ -980,6 +980,124 @@ impl EriManager {
         }
         Ok(())
     }
+
+    /// The bytes of [`Self::fit`]'s resident scratch on each GPU,
+    /// `(device, pinned)`: what the caller's `mem_budget` declares on every
+    /// GPU of the run, at the start of its region of each kind, and hands
+    /// [`Self::fit`] the lease of. It holds the weight's sum, `n_aux²`,
+    /// and its host end; the column chunks are tenants of the ERI buffer.
+    /// A step's lease is carved once, so a step that calls [`Self::fit`]
+    /// calls it once.
+    #[must_use]
+    pub fn fit_scratch(dims: &EriDims) -> (usize, usize) {
+        let s = fit_scratch(dims.n_aux);
+        (s.device.bytes(), s.pinned.bytes())
+    }
+
+    /// The fit over a caller's store, with its metric weight
+    /// (`docs/mp2_gradient.md`, "The store"): `store` is A, `n_aux × m`
+    /// column-major on the host, and `partner` is B, of the same shape.
+    /// It leaves `L⁻ᵀ A` in `store`, B as it was, and in `w`, `n_aux ×
+    /// n_aux` column-major, the weight the host's `Σ W d(P|Q)/dR`
+    /// contracts,
+    ///
+    /// ```text
+    /// W[A, B] = ½ L⁻ᵀ (A Bᵀ + B Aᵀ) L⁻¹
+    /// ```
+    ///
+    /// with no other factor: a caller's scale is in A. The DF-RHF
+    /// gradient's `Wᴷ = c cᵀ` is `W[A, A]` over the occupied pairs, which
+    /// [`Self::gradient`] fits itself; the MP2 gradient's is `W[S⁰, T]`.
+    ///
+    /// The `m` columns are shared out over the GPUs as B's rows are, and
+    /// each GPU fits its own against its own L, a chunk of columns at a
+    /// time in the ERI buffer: the chunk of A and of B up, one trsm each,
+    /// `X += (L⁻ᵀ a)(L⁻ᵀ b)ᵀ` by one gemm, and the fitted chunk of A down.
+    /// A chunk is the widest the ERI buffer and its staging hold twice,
+    /// and at most `width` columns (`usize::MAX` for the widest). Every
+    /// GPU's X comes down and is summed on the host in GPU order, and `w`
+    /// is `½ (X + Xᵀ)`, symmetric to the last bit. The fitted store does
+    /// not depend on the chunks or the GPU count; the weight does only by
+    /// the order of its sum over the columns.
+    ///
+    /// **Its stages** are scopes of the caller's step: `fit`, ended over
+    /// every GPU's stream, and under it at `trace`, on every GPU's thread,
+    /// a column chunk each `upload`, `trsm`, `product` and `download`, as
+    /// [`Self::gradient`]'s fit, then `weight`, X's download.
+    ///
+    /// # Errors
+    /// A copy's or the library's failure. `Unsupported` when the ERI
+    /// buffer does not hold one column of the store and of its partner,
+    /// `2 n_aux` doubles: raise `[eri] mem_per_gpu`.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(lt!(0, width), "a chunk of at least one column")]
+    #[debug_requires(
+        eq!(store.len() % dims.n_aux, 0),
+        "the store is whole columns of n_aux rows"
+    )]
+    #[debug_requires(eq!(partner.len(), store.len()), "the partner has the store's shape")]
+    #[debug_requires(eq!(w.len(), dims.n_aux * dims.n_aux), "W is n_aux × n_aux")]
+    #[track_caller]
+    pub fn fit(
+        &self,
+        dims: &EriDims,
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        width: usize,
+        store: &mut [f64],
+        partner: &[f64],
+        w: &mut [f64],
+    ) -> Status {
+        let q = dims.n_aux;
+        let m = store.len() / q;
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        let mut gpus = held.all_gpus();
+        let n_gpus = gpus.len();
+        let stage = scope!("fit");
+        let mut cols: Vec<(&mut [f64], &[f64])> = Vec::new();
+        let (mut rest, mut rest_of): (&mut [f64], &[f64]) = (store, partner);
+        for g in 0..n_gpus {
+            let len = q * share(m, g, n_gpus).len();
+            let (here, after) = std::mem::take(&mut rest).split_at_mut(len);
+            let (its, after_of) = rest_of.split_at(len);
+            cols.push((here, its));
+            (rest, rest_of) = (after, after_of);
+        }
+        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+            .zip(self.l.iter())
+            .zip(cols)
+            .collect();
+        let sums = fan_out(work, |(((gpu, st), l), cols)| {
+            fit_store((q, width), gpu, st, l, scratch, cols)
+        })?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
+        // X summed over the GPUs in GPU order, then W = ½ (X + Xᵀ).
+        let mut sums = sums.into_iter();
+        let mut x = sums.next().expect("at least one GPU");
+        for other in sums {
+            x.iter_mut().zip(other.iter()).for_each(|(s, v)| *s += v);
+        }
+        for (col, out) in w.chunks_mut(q).enumerate() {
+            for (row, v) in out.iter_mut().enumerate() {
+                *v = 0.5 * (x[row + q * col] + x[col + q * row]);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Pass one on one GPU, over its `share` of B's rows, the first `on_card`
@@ -1214,42 +1332,184 @@ fn fit(
     let chunk = (sq_len / q).min((p.rows_max * n_col).max(q) / q).max(1);
     for (&(_, k, scale), &at) in exchange.iter().zip(&p.at_pair) {
         let (lo, hi) = (at.max(cols.start), (at + k * k).min(cols.end));
-        for c0 in (lo..hi).step_by(chunk) {
-            let count = chunk.min(hi - c0);
-            let ci = count as i32;
-            let len = q * count;
-            let host_cols = &mut host[q * (c0 - cols.start)..][..len];
-            let stage = scope!(trace, "upload");
-            let mut staged = h_packed.take().expect("the staging's host end is home");
-            staged[..len].copy_from_slice(host_cols);
-            ring.fork_from(gpu.stream())?;
-            let chunk_up = up.upload(&mut part_mut(&mut squares, 0, len), staged)?;
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
-            stage.end([gpu.stream(), up])?;
-            let stage = scope!(trace, "trsm");
-            let mut cs = part_mut(&mut squares, 0, len);
-            fb_recipes::trsm(
-                gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi,
+        if lo < hi {
+            let mine = &mut host[q * (lo - cols.start)..q * (hi - cols.start)];
+            fit_chunks(
+                gpu,
+                ring,
+                l,
+                (q, chunk),
+                (mine, (&mut squares, &mut h_packed)),
+                None,
+                (-scale, &mut on.wk),
             )?;
-            stage.end([gpu.stream()])?;
-            let stage = scope!(trace, "product");
-            let cs = part(&squares, 0, len);
-            gpu.gemm(
-                OP_N, OP_T, qi, qi, ci, -scale, &cs, qi, &cs, qi, 1.0, &mut on.wk, qi,
-            )?;
-            stage.end([gpu.stream()])?;
-            let stage = scope!(trace, "download");
-            ring.fork_from(gpu.stream())?;
-            let staged = ring_wait!(chunk_up)?;
-            let down = up.download(staged, &part(&squares, 0, len))?;
-            let staged = ring_wait!(down)?;
-            host_cols.copy_from_slice(&staged[..len]);
-            h_packed = Some(staged);
-            stage.end([up])?;
         }
     }
     Ok(())
+}
+
+/// A column chunk's room in the ERI buffer and its staging on the host.
+type Room<'r> = (&'r mut DeviceTenant<f64>, &'r mut Option<PinnedTenant<f64>>);
+
+/// The chunk loop the two fits share, on one GPU: `host`'s columns, `q`
+/// rows each, with `L⁻ᵀ` applied in place, at most `chunk` columns at a
+/// time through their room (up, trsm, down), and per chunk `weight += alpha
+/// c pᵀ`: p is the fitted chunk c itself or, with a `partner`, the
+/// partner's same columns, fitted in a room of their own and not brought
+/// down. Its stages are the fit's, a chunk each (`upload`, `trsm`,
+/// `product`, `download`), a partner's copy and solve inside the same two.
+fn fit_chunks(
+    gpu: &mut GpuResources,
+    ring: &ForkStream,
+    l: &DeviceBuf<f64>,
+    (q, chunk): (usize, usize),
+    (host, (room, staging)): (&mut [f64], Room<'_>),
+    mut partner: Option<(&[f64], Room<'_>)>,
+    (alpha, weight): (f64, &mut DeviceScratch<'_, f64>),
+) -> Status {
+    let up = ring.stream();
+    let (left, lower, non_unit) = (
+        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
+        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+    );
+    let qi = q as i32;
+    let cols = host.len() / q;
+    for c0 in (0..cols).step_by(chunk) {
+        let count = chunk.min(cols - c0);
+        let ci = count as i32;
+        let len = q * count;
+        let host_cols = &mut host[q * c0..][..len];
+        let stage = scope!(trace, "upload");
+        let mut staged = staging.take().expect("the staging's host end is home");
+        staged[..len].copy_from_slice(host_cols);
+        ring.fork_from(gpu.stream())?;
+        let chunk_up = up.upload(&mut part_mut(room, 0, len), staged)?;
+        let partner_up = match partner.as_mut() {
+            Some((from, (room, staging))) => {
+                let mut staged = staging.take().expect("the partner's host end is home");
+                staged[..len].copy_from_slice(&from[q * c0..][..len]);
+                Some(up.upload(&mut part_mut(&mut **room, 0, len), staged)?)
+            }
+            None => None,
+        };
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        stage.end([gpu.stream(), up])?;
+        let stage = scope!(trace, "trsm");
+        let mut cs = part_mut(room, 0, len);
+        fb_recipes::trsm(
+            gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi,
+        )?;
+        if let Some((_, (room, _))) = partner.as_mut() {
+            let mut ps = part_mut(&mut **room, 0, len);
+            fb_recipes::trsm(
+                gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut ps, qi,
+            )?;
+        }
+        stage.end([gpu.stream()])?;
+        let stage = scope!(trace, "product");
+        let cs = part(room, 0, len);
+        let ps = match partner.as_ref() {
+            Some((_, (room, _))) => part(&**room, 0, len),
+            None => part(room, 0, len),
+        };
+        gpu.gemm(
+            OP_N, OP_T, qi, qi, ci, alpha, &cs, qi, &ps, qi, 1.0, weight, qi,
+        )?;
+        stage.end([gpu.stream()])?;
+        let stage = scope!(trace, "download");
+        ring.fork_from(gpu.stream())?;
+        let staged = ring_wait!(chunk_up)?;
+        let down = up.download(staged, &part(room, 0, len))?;
+        let staged = ring_wait!(down)?;
+        host_cols.copy_from_slice(&staged[..len]);
+        *staging = Some(staged);
+        if let (Some(partner_up), Some((_, (_, staging)))) = (partner_up, partner.as_mut()) {
+            **staging = Some(ring_wait!(partner_up)?);
+        }
+        stage.end([up])?;
+    }
+    Ok(())
+}
+
+/// The spans of the fit over a caller's store in the caller's scratch, on
+/// each GPU: the weight's sum `n_aux × n_aux` and its host end.
+struct FitScratch {
+    device: Layout,
+    pinned: Layout,
+    weight: Span<f64>,
+    h_weight: Span<f64>,
+}
+
+fn fit_scratch(q: usize) -> FitScratch {
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (weight, h_weight) = (device.span(q * q), pinned.span(q * q));
+    FitScratch {
+        device,
+        pinned,
+        weight,
+        h_weight,
+    }
+}
+
+/// The two rooms of `chunk` columns of `q` rows, the store's and the
+/// partner's, in a buffer's layout.
+fn fit_rooms(q: usize, chunk: usize) -> (Layout, Span<f64>, Span<f64>) {
+    let mut layout = Layout::new();
+    let (store, partner) = (layout.span(q * chunk), layout.span(q * chunk));
+    (layout, store, partner)
+}
+
+/// The fit over a caller's store on one GPU ([`EriManager::fit`]): its
+/// columns `store` fitted in place against `partner`'s same columns, a
+/// chunk of at most `width` columns at a time in the ERI buffer, and the
+/// GPU's share of `Σ (L⁻ᵀ a)(L⁻ᵀ b)ᵀ` down into its host end in `scratch`.
+fn fit_store<'s>(
+    (q, width): (usize, usize),
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    l: &DeviceBuf<f64>,
+    scratch: &'s Lease<'_>,
+    (store, partner): (&mut [f64], &[f64]),
+) -> Result<PinnedScratch<'s, f64>> {
+    let g = gpu.gpu();
+    let sl = fit_scratch(q);
+    let mut weight = scratch.device(g, sl.weight);
+    let h_weight = scratch.pinned(g, sl.h_weight);
+    gpu.stream().zero(&mut weight)?;
+    // The widest chunk whose two rooms the ERI buffer and its staging
+    // hold, within the caller's width and a 32-bit column count.
+    let room = st.buf.len().min(st.pinned.len());
+    let fits = |c: usize| fit_rooms(q, c).0.bytes() <= room;
+    let most = width.min(i32::MAX as usize / q.max(1)).max(1);
+    let chunk = widest(1, most, &fits);
+    if !fits(chunk) {
+        return Err(Error::unsupported(
+            "[eri] mem_per_gpu: no chunk of one column of the store and its partner fits the              ERI buffer; raise it",
+        ));
+    }
+    let (_, a, b) = fit_rooms(q, chunk);
+    let (mut a_dev, mut b_dev) = (st.buf.tenant(&a), st.buf.tenant(&b));
+    let (mut h_a, mut h_b) = (Some(st.pinned.tenant(&a)), Some(st.pinned.tenant(&b)));
+    let ring: &ForkStream = &st.ring[0];
+    fit_chunks(
+        gpu,
+        ring,
+        l,
+        (q, chunk),
+        (store, (&mut a_dev, &mut h_a)),
+        Some((partner, (&mut b_dev, &mut h_b))),
+        (1.0, &mut weight),
+    )?;
+    // The sum down on the ring stream behind every chunk.
+    let stage = scope!(trace, "weight");
+    ring.fork_from(gpu.stream())?;
+    let h_weight = ring_wait!(ring.stream().download(h_weight, &weight)?)?;
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    stage.end([ring.stream()])?;
+    Ok(h_weight)
 }
 
 /// Pass two on one GPU, over its `run` of the aux batches: the gradient's
