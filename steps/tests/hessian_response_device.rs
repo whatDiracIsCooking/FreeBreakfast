@@ -36,6 +36,13 @@
 //!   plain run within 1e-10 of max |H|: the batches change only the
 //!   solver's path, which stops within the tolerance, so the two differ by
 //!   the tolerance through B.
+//! - **S^x, T^x and V^x built a batch at a time past the host cap**
+//!   (`docs/hessian.md`, "The one-electron store"), forced on the skew
+//!   water by `[hessian] one_electron_bytes = 0`, where `hessian_shell`
+//!   holds M¹ alone, against the gathered run within 1e-10 of max |H|,
+//!   the forced-batches bar: S's and T's built matrices are the gathered
+//!   ones' bits, V's differ by the rounding of its three parts' sum and
+//!   at most V's `dropped_bound`, both far under the bar.
 //!
 //! - **The whole stacks `calculation = "mp2_hessian"` keeps**, on the skew water
 //!   with its oxygen's 1s frozen, `[hessian_response] write` on: S^x's and
@@ -284,6 +291,44 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
     assert!(
         off <= BATCH_BAR * largest,
         "the fitted passes off by {off:e}"
+    );
+}
+
+/// The skew water with `[hessian] one_electron_bytes = 0`: `hessian_shell`
+/// holds M¹ alone of the first derivatives, the step builds each batch's
+/// S^x, T^x and V^x and says so in its batch line, and H_resp is the
+/// gathered run's within [`BATCH_BAR`] of max |H|.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_response_past_the_cap_builds_the_first_derivatives() {
+    let run = "h2o_skew_ccpvdz";
+    let gathered = executed(run, |_| {});
+    let built = executed(run, |config| {
+        config.hessian.as_mut().unwrap().one_electron_bytes = Some(0);
+    });
+    let shell = built.output(HessianShellStep);
+    assert!(shell.overlap_first().is_empty() && shell.potential_first().is_empty());
+    assert!(!shell.metric_first().is_empty());
+    assert!(!gathered.output(HessianShellStep).overlap_first().is_empty());
+    let (want, got) = (
+        gathered.output(HessianResponseStep),
+        built.output(HessianResponseStep),
+    );
+    assert!(
+        got.batch()
+            .contains("S^x, T^x and V^x built a batch at a time"),
+        "{}",
+        got.batch()
+    );
+    let largest = common::max_abs(want.response());
+    let off = common::max_abs_difference(got.response(), want.response());
+    println!(
+        "h2o, S^x, T^x and V^x built against gathered: |H - H_gathered| {off:.1e} of max \
+         {largest:.3}"
+    );
+    assert!(
+        off <= BATCH_BAR * largest,
+        "the built first derivatives off by {off:e}"
     );
 }
 

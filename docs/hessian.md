@@ -543,7 +543,7 @@ refuses it. An optional `[hessian]` table:
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
-| `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
+| `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 | `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
 | `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
 
@@ -696,10 +696,21 @@ atoms' order whichever run holds it, so the terms are bitwise the whole
 store's. The path costs the build's overlap with the SCF, not its
 result, and the step logs at `info` the runs and their space. The first
 derivatives stay whole: the response gathers them a run of atoms of its
-own batch at a time, so only first derivatives past the host cap refuse
-the plan, `Unsupported` naming their lengths and the cap, when the step
-is budgeted, so `--budget-only` says so before the SCF; at gly5 they are
-94 MB of the 429. A step that holds no second derivative has no files,
+own batch at a time; at gly5 they are 94 MB of the 429. When they and
+M¹ pass the host cap too, or S's, T's and V's first derivatives pass
+the key when it is set, `hessian_shell` holds M¹ alone, and
+`hessian_response` builds each batch's S^x, T^x and V^x on the host
+pool into the pinned staging the gathers fill, by
+`one_electron_derivative`'s direct builds (#2721), the path before
+#2586: a batch of atoms is already the response's unit, so the path
+costs the build's overlap with the SCF and no byte. Its batch line says
+so, made with the plan. The built matrices are the gathered ones' to
+V's map and rounding (above), so the Hessian is the store's within the
+forced batches' bar, 1e-10 of max |H|. M¹ stays in the store, which
+`df_hessian` and the DF-MP2 Hessian's response gather too: only M¹ past
+the host cap refuses the plan, `Unsupported` naming its length and the
+cap, when the step is budgeted, so `--budget-only` says so before the
+SCF. A step that holds no second or no first derivative has no files,
 so its plan's `[hessian_shell] load` or `write` is refused.
 
 **The build.** One rayon task per shell pair, each block written once

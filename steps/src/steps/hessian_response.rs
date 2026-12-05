@@ -59,7 +59,11 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
+use fb_integrals_host::one_electron_derivative::{
+    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
+};
 use fb_integrals_host::r_moment::{components, moment_into};
+use fb_integrals_host::v_potential_en::point_charges;
 
 use fb_scf::OrbitalHessian;
 use serde::Deserialize;
@@ -69,7 +73,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cphf::{Cphf, Product};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::{ORIGIN, eri_limit};
-use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
@@ -119,7 +123,10 @@ use crate::write::write_json;
 ///    [`EriManager::jk_derivative`] of the run, a lease's records being
 ///    carved once a run: each run of atoms' S^x, T^x and V^x are gathered
 ///    from `hessian_shell`'s store, built beside the SCF, on the host pool
-///    into pinned scratch and uploaded, as M¹ is once a run,
+///    into pinned scratch and uploaded, as M¹ is once a run (past the
+///    host cap, where the store holds M¹ alone, built there instead by
+///    `one_electron_derivative`'s contracted forms, `docs/hessian.md`,
+///    "The one-electron store"),
 ///    `T^x + V^x + J^(x) − ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
 ///    the host heap.
 /// 2. **G and B, a batch at a time**: the batch's `C_o S^x_oo` against C_o
@@ -391,9 +398,12 @@ impl HessianResponseOutput {
     /// 2 GiB default and the plan's least, and, short of every atom, that
     /// a larger `[eri] mem_per_gpu` widens the batch and the value that
     /// holds every atom in one (`docs/hessian.md`, "The atom batch's
-    /// width"). The width is never read off what the
-    /// card has left (`docs/memory.md`, "Batched only"), so an unset key
-    /// runs a large molecule at the narrowest batch, and this line says so.
+    /// width"); and, where `hessian_shell` holds `M¹` alone of the first
+    /// derivatives, that the run builds S^x, T^x and V^x a batch at a time
+    /// (`docs/hessian.md`, "The one-electron store"). The width is never
+    /// read off what the card has left (`docs/memory.md`, "Batched only"),
+    /// so an unset key runs a large molecule at the narrowest batch, and
+    /// this line says so.
     #[must_use]
     pub fn batch(&self) -> &str {
         &self.batch
@@ -849,9 +859,11 @@ impl Step<MainBus> for HessianResponseStep {
         // rewrites, so their `Pending`s are dropped (the bytes stay carved
         // to the step-end sync).
         // M¹ and the derivative matrices are hessian_shell's store's,
-        // gathered: no first-derivative integral is computed here.
+        // gathered; past the host cap it holds M¹ alone, and each run's
+        // S^x, T^x and V^x are built here.
         let store = view.read(HessianShellStep);
         let layout = store.layout();
+        let charges = (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule));
         let gather = scope!("first-derivative gathers");
         shared
             .host_pool()
@@ -900,25 +912,38 @@ impl Step<MainBus> for HessianResponseStep {
                 let (stack, nob) = (len * n2, len * no);
                 let [h_s, h_t, h_v] = stage.each_mut().map(|s| s.take().expect("staged"));
                 let (mut h_s, mut h_t, mut h_v) = (h_s, h_t, h_v);
-                let gather = scope!("first-derivative gathers");
-                pool.install(|| {
-                    layout.gather_invariant(
-                        store.overlap_first(),
-                        atoms.clone(),
-                        &mut h_s[..stack],
-                    );
-                    layout.gather_invariant(
-                        store.kinetic_first(),
-                        atoms.clone(),
-                        &mut h_t[..stack],
-                    );
-                    layout.gather_potential_en(
-                        store.potential_first(),
-                        atoms.clone(),
-                        &mut h_v[..stack],
-                    );
-                });
-                drop(gather);
+                if let Some(charges) = &charges {
+                    let _build = scope!("first-derivative builds");
+                    pool.install(|| {
+                        overlap_derivative_into(basis, atoms.clone(), &mut h_s[..stack]);
+                        kinetic_derivative_into(basis, atoms.clone(), &mut h_t[..stack]);
+                        potential_en_derivative_into(
+                            basis,
+                            charges,
+                            atoms.clone(),
+                            &mut h_v[..stack],
+                        );
+                    });
+                } else {
+                    let _gather = scope!("first-derivative gathers");
+                    pool.install(|| {
+                        layout.gather_invariant(
+                            store.overlap_first(),
+                            atoms.clone(),
+                            &mut h_s[..stack],
+                        );
+                        layout.gather_invariant(
+                            store.kinetic_first(),
+                            atoms.clone(),
+                            &mut h_t[..stack],
+                        );
+                        layout.gather_potential_en(
+                            store.potential_first(),
+                            atoms.clone(),
+                            &mut h_v[..stack],
+                        );
+                    });
+                }
                 for (t, v) in h_t[..stack].iter_mut().zip(&h_v[..stack]) {
                     *t += *v;
                 }
@@ -1942,7 +1967,8 @@ fn progress(args: std::fmt::Arguments<'_>) {
 /// [`HessianResponseOutput::batch`] at batches of `atoms` atoms. The
 /// bytes that hold every atom are the larger, device or pinned, of a batch
 /// of them all's [`batch_least`], the least `[eri] mem_per_gpu` at which
-/// [`atom_batch`] takes one batch.
+/// [`atom_batch`] takes one batch, and the path of the first derivatives
+/// ([`holds_first_derivatives`]).
 fn batch_line(shared: &Shared, atoms: usize) -> String {
     let n_atom = shared.dims.n_atom;
     let set = shared.config.eri.as_ref().and_then(|eri| eri.mem_per_gpu);
@@ -1963,9 +1989,15 @@ fn batch_line(shared: &Shared, atoms: usize) -> String {
         }
         _ => String::new(),
     };
+    let built = if holds_first_derivatives(shared) {
+        ""
+    } else {
+        "; S^x, T^x and V^x built a batch at a time, past the host cap or [hessian] \
+         one_electron_bytes, where hessian_shell holds M¹ alone of the first derivatives"
+    };
     format!(
         "{} coordinates in batches of {atoms} of the {n_atom} atoms, the widest the ERI buffer \
-         holds within {} B ({key}){wider}",
+         holds within {} B ({key}){wider}{built}",
         3 * n_atom,
         eri_limit(shared)
     )

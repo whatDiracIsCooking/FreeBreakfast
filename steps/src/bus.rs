@@ -2054,9 +2054,12 @@ pub struct HessianTable {
     /// `hessian_shell` holds their first derivatives alone and
     /// `one_electron_hessian` builds and contracts the second a run of
     /// atoms at a time, each run's S, T and V within it (an atom past it a
-    /// run alone), in its pinned scratch, to the same Hessian. Absent, the
-    /// whole store is held when it fits the host cap, and otherwise the
-    /// runs are of 256 MiB.
+    /// run alone), in its pinned scratch, to the same Hessian; and the most
+    /// bytes of S's, T's and V's first derivatives held: past it
+    /// `hessian_shell` holds `M¹` alone of them and `hessian_response`
+    /// builds each batch's S^x, T^x and V^x. Absent, the whole store is
+    /// held when it fits the host cap, and otherwise the runs are of
+    /// 256 MiB.
     pub one_electron_bytes: Option<u64>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
