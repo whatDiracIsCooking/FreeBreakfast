@@ -2415,6 +2415,7 @@ pub struct MainBus {
     pub(crate) mp2_response: Slot<Mp2ResponseOutput>,
     pub(crate) mp2_df_gradient: Slot<Mp2DfGradientOutput>,
     pub(crate) mp2_gradient: Slot<Mp2GradientOutput>,
+    pub(crate) mo_store: Slot<crate::steps::mo_store::MoStoreOutput>,
     /// The CPHF's tests' probe of the system with no `hessian_response`.
     #[cfg(test)]
     pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
@@ -2588,6 +2589,7 @@ impl MainBus {
             mp2_response: Slot::new(),
             mp2_df_gradient: Slot::new(),
             mp2_gradient: Slot::new(),
+            mo_store: Slot::new(),
             #[cfg(test)]
             cphf_probe: Slot::new(),
             #[cfg(test)]

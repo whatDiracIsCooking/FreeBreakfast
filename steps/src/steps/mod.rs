@@ -27,6 +27,11 @@ pub mod hessian;
 pub mod hessian_response;
 pub mod localization;
 pub mod metric;
+#[allow(
+    dead_code,
+    reason = "its first reader plans it (#2483, #2491, #2583); until then its tests do"
+)]
+pub(crate) mod mo_store;
 pub mod mp2;
 pub mod mp2_gradient;
 pub mod one_electron_gradient;
