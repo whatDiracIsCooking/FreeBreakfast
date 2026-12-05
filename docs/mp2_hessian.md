@@ -342,9 +342,10 @@ record `z_vector` beside the CPHF's, `terms` the three parts here
 (`explicit`, `amplitudes`, `response`) and its `intensities` and
 `dipole_derivative`; `mp2_gradient` writes the gradient's two files
 as under `"mp2_gradient"`, and the other steps' files are off by
-default. A load of `hessian_response` is refused `Unsupported`: the whole
-stacks and the frozen-active block it keeps for this chain are no file
-of the step.
+default. Under this calculation `hessian_response`'s files also hold the
+whole stacks, the frozen-active block and the field's three columns it
+keeps for this chain, so a load of it resumes the chain past it
+([`step_files.md`](step_files.md), "Files").
 
 ## What it holds
 

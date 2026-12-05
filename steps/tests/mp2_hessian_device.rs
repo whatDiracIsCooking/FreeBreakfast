@@ -63,10 +63,12 @@
 
 mod common;
 
+use fb_core::error_handling::ErrorKind;
+use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
     Calculation, Config, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2HessianStep, ScfStep,
+    Mp2HessianResponseStep, Mp2HessianStep, ScfStep, StepTable,
 };
 use serde_json::Value;
 
@@ -369,5 +371,115 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
         );
         println!("{what}: dipole derivative {off:.2e} off the plain run's, of {largest:.3e}");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: dipole {off:e}");
+    }
+}
+
+/// The files `hessian_response` writes under the calculation beside the
+/// eight of every plan: what the chain reads past them.
+const KEPT_FILES: [&str; 7] = [
+    "overlap_derivative_whole_mo.npy",
+    "fock_derivative_whole_mo.npy",
+    "first_order_two_electron_whole_mo.npy",
+    "frozen_active_orbital_response.npy",
+    "field_orbital_response.npy",
+    "dipole_whole_mo.npy",
+    "field_two_electron_whole_mo.npy",
+];
+
+/// Water with its core frozen, `hessian_response` written under the
+/// calculation, then loaded from that run's directory: the loaded step's
+/// U, whole stacks, frozen-active block and field bitwise the first run's,
+/// the Hessian within [`PLACEMENT_BAR`] of max |H|, one run against
+/// another of the tree (the chain's other steps run again on the card,
+/// their sums in another order), and the reference's; and
+/// each of [`KEPT_FILES`] missing is refused at a dry setup.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain twice;
+/// `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+/// family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_loaded_hessian_response_gives_the_same_hessian() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    let dir = common::fresh_output("mp2_hessian_device_response");
+    let mut config = loaded("h2o_skew_ccpvdz", 1);
+    config.output = Some(dir.clone());
+    config.hessian_response = Some(StepTable {
+        load: false,
+        write: Some(true),
+    });
+    let ran = fb_steps::run(config, Backing::Real).expect("the run writing the response");
+    for file in KEPT_FILES {
+        assert!(dir.join(file).is_file(), "{file} is written");
+    }
+
+    // The SCF from the first run's files, which it wrote from the fixture's.
+    let loading = || {
+        let mut config = loaded("h2o_skew_ccpvdz", 1);
+        config.input = Some(dir.clone());
+        config.output = None;
+        config.hessian_response = Some(StepTable {
+            load: true,
+            write: None,
+        });
+        config
+    };
+    let again = fb_steps::run(loading(), Backing::Real).expect("the run loading the response");
+    assert!(again.loaded("hessian_response"), "the response is loaded");
+    let (a, b) = (
+        ran.plan.output(HessianResponseStep),
+        again.plan.output(HessianResponseStep),
+    );
+    let bitwise = |x: &[f64], y: &[f64]| {
+        x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p.to_bits() == q.to_bits())
+    };
+    assert!(!a.frozen_active().is_empty(), "a block of the frozen core");
+    for (what, got, want) in [
+        ("U", b.u(), a.u()),
+        ("S^x", b.stacks()[0], a.stacks()[0]),
+        ("F^(x)", b.stacks()[1], a.stacks()[1]),
+        ("G(D^x)", b.stacks()[2], a.stacks()[2]),
+        (
+            "the frozen-active block",
+            b.frozen_active(),
+            a.frozen_active(),
+        ),
+        ("U^F", b.field()[0], a.field()[0]),
+        ("μ", b.field()[1], a.field()[1]),
+        ("G(D^F)", b.field()[2], a.field()[2]),
+    ] {
+        assert!(bitwise(got, want), "the loaded {what}");
+    }
+    let (want, got) = (
+        ran.plan.output(Mp2HessianStep),
+        again.plan.output(Mp2HessianStep),
+    );
+    let largest = common::max_abs(want.total());
+    let off = common::max_abs_difference(got.total(), want.total());
+    println!(
+        "water, response loaded: max |H_loaded - H| = {off:.2e} of max |H| {largest:.4} \
+         (bar {PLACEMENT_BAR:e} of it)"
+    );
+    assert!(!off.is_nan() && off <= PLACEMENT_BAR * largest, "{off:e}");
+    check("h2o_ccpvdz_fc", &again.plan);
+
+    for file in KEPT_FILES {
+        let (path, aside) = (dir.join(file), dir.join(format!("{file}.aside")));
+        std::fs::rename(&path, &aside).unwrap();
+        let refused = fb_steps::run(loading(), Backing::Dry);
+        std::fs::rename(&aside, &path).unwrap();
+        let Err(error) = refused else {
+            panic!("a load without {file} is refused at setup");
+        };
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+        assert!(
+            error.message.starts_with("[hessian_response] load = true")
+                && error.message.contains(file),
+            "{}",
+            error.message
+        );
     }
 }

@@ -1738,23 +1738,16 @@ fn the_hessians_refusals() {
 /// and the plain plan, its products from the MO store, makes none and
 /// keeps one sum (`docs/hessian.md`, "What it holds"). The plain plan
 /// charges no stack of them (`the_hessian_calculation_is_the_gradient_then_four_steps`
-/// holds its heap exactly). A load under `"mp2_hessian"` is refused
-/// `Unsupported` when budgeted: the stacks are no file.
+/// holds its heap exactly).
 #[test]
 fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
-    let budgeted = |mp2: bool, load: bool| {
+    let budgeted = |mp2: bool| {
         let (_, config) = hessian_config("h2o_hessian_response_stacks.toml", 1, "");
         let mut config = config.unwrap();
         if mp2 {
             config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
             config.gradient = None;
             config.mp2 = Some(fb_steps::Mp2Table::default());
-        }
-        if load {
-            config.hessian_response = Some(fb_steps::StepTable {
-                load: true,
-                write: None,
-            });
         }
         let mut dag = Dag::new();
         dag.add(OverlapStep)
@@ -1772,8 +1765,8 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
             .unwrap();
         plan.budget(&Executor::new(2)).map(|()| plan)
     };
-    let plain = budgeted(false, false).unwrap();
-    let kept = budgeted(true, false).unwrap();
+    let plain = budgeted(false).unwrap();
+    let kept = budgeted(true).unwrap();
     let dims = plain.bus().shared().dims.clone();
     let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
     let nf = fb_steps::Mp2Table::default().frozen(&dims);
@@ -1801,17 +1794,5 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
         out.stacks().iter().all(|s| s.is_empty())
             && out.frozen_active().is_empty()
             && out.field().iter().all(|s| s.is_empty())
-    );
-
-    let Err(error) = budgeted(true, true) else {
-        panic!("a load under mp2_hessian");
-    };
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    assert!(
-        error
-            .message
-            .contains("[hessian_response] load = true beside calculation = \"mp2_hessian\""),
-        "{}",
-        error.message
     );
 }
