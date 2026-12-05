@@ -2044,10 +2044,10 @@ pub struct HessianTable {
     /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
     /// intensities; 2 the quadrupole's too and 3 the octupole's, written
     /// to `hessian.json` as `quadrupole_derivative` and
-    /// `octupole_derivative` (`docs/hessian.md`, "Intensities"). Past the
-    /// dipole they read U at first order, off by `‖M_e,vo‖ ‖r‖ /
-    /// λ_min(M)` at the CPHF's residual r, so a run that wants them tight
-    /// sets `tolerance`. Default 1.
+    /// `octupole_derivative` (`docs/hessian.md`, "Intensities"). Each
+    /// order's moments are response columns of their own in the last
+    /// batch's CPHF, 6 more at 2 and 16 at 3, read in the stationary form
+    /// as the dipole's are. Default 1.
     pub moment_derivatives: usize,
     /// The most bytes of the one-electron second derivatives held at once
     /// (`docs/hessian.md`, "The one-electron store"). Past it,

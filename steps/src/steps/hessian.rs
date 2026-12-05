@@ -25,7 +25,7 @@
 //!   a load reads and whose `cphf`, `frequencies`, `intensities`,
 //!   `dipole_derivative`, `polarizability`, `quadrupole_derivative`,
 //!   `octupole_derivative` and `terms` are a report's, never read back: a
-//!   loaded step takes the CPHF's record, U, the dipole's response term
+//!   loaded step takes the CPHF's record, U, the moments' response terms
 //!   and the polarizability from `hessian_response`, as a run does, and forms the moments' derivatives
 //!   and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms`
 //!   is refused at setup: the terms are in no file a load reads.
@@ -400,9 +400,9 @@ impl Files for DfHessianStep {
 /// the host pool, the five terms and their sum H, H's asymmetry, its
 /// symmetrized form `(H + Hᵀ) / 2`, exactly symmetric, and the
 /// translational sum rule over the first index; the dipole derivative
-/// `∂μ/∂x` from U's stationary form (`docs/hessian.md`, "Intensities"),
-/// and under `[hessian] moment_derivatives` the quadrupole's and the
-/// octupole's from U at first order, on the host; then
+/// `∂μ/∂x` and under `[hessian] moment_derivatives` the quadrupole's and
+/// the octupole's, each from U's stationary form with its own response
+/// columns (`docs/hessian.md`, "Intensities"), on the host; then
 /// the harmonic analysis of that form with the IR intensities, its one
 /// `3 n_atom` eigensolve gpu0's. The run warns when
 /// the gradient's largest component is above 1e-4 hartree/bohr, since the
@@ -598,16 +598,15 @@ pub(crate) const ORIGIN: [f64; 3] = [0.0; 3];
 /// ∂M_e/∂x = Z_A e_k (R_A − O)^(e − 1_k) − Σ D ∂M_e/∂x − 4 d^x_e + 2 Σ_ij S^x_ij M_e,ij
 /// ```
 ///
-/// `d^x_e` standing for `Σ_ai U^x_ai M_e,ai`: at order 1 the response's
-/// stationary `μ_c·U^x + Z^c·r^x`, second order in the CPHF's residuals
-/// ([`HessianResponseOutput::dipole_response`]); past it, U read at first
-/// order, `Σ_ai U^x_ai M_e,ai` itself, off by `‖M_e,vo‖ ‖r^x‖ /
-/// λ_min(M)`. The last term is `Σ S^x W_e` with `W_e = 2 C_o M_e,oo
-/// C_oᵀ`, the overlap's gradient at `W_e`. The integrals run in the host
-/// pool; the products `C_pᵀ M_e C_o`, `W_e` and U's are loops on this
-/// thread, `n_ao² n_occ` and `n_vir n_occ 3 n_atom` each, into `spans`.
+/// `d^x_e` standing for `Σ_ai U^x_ai M_e,ai`, read in the response's
+/// stationary `M_e·U^x + Z^e·r^x` at every order, its own columns solved
+/// beside the coordinates', second order in the CPHF's residuals
+/// ([`HessianResponseOutput::moment_response`]). The last term is
+/// `Σ S^x W_e` with `W_e = 2 C_o M_e,oo C_oᵀ`, the overlap's gradient at
+/// `W_e`. The integrals run in the host pool; the products `C_pᵀ M_e C_o`
+/// and `W_e` are loops on this thread, `n_ao² n_occ` each, into `spans`.
 ///
-/// [`HessianResponseOutput::dipole_response`]: crate::HessianResponseOutput::dipole_response
+/// [`HessianResponseOutput::moment_response`]: crate::HessianResponseOutput::moment_response
 fn moment_derivatives(
     out: &mut HessianOutput,
     view: &View<'_, MainBus, HessianStep>,
@@ -619,7 +618,7 @@ fn moment_derivatives(
     let scf = view.read(ScfStep);
     let response = view.read(HessianResponseStep);
     let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
-    let (v, n2) = (n - o, n * n);
+    let n2 = n * n;
     let basis = &shared.basis;
     let c = scf.c();
     let mut moments = scratch.pinned(GPU0, spans.mu);
@@ -648,10 +647,7 @@ fn moment_derivatives(
                 }
                 value
             };
-            *d = nucleus - explicit[i];
-            if order == 1 {
-                *d -= 4.0 * response.dipole_response()[i];
-            }
+            *d = nucleus - explicit[i] - 4.0 * response.moment_response(order)[i];
         }
         for component in 0..nc {
             let m_e = &moments[component * n2..(component + 1) * n2];
@@ -675,22 +671,6 @@ fn moment_derivatives(
                         .zip(&t[n * i..n * (i + 1)])
                         .map(|(a, b)| a * b)
                         .sum();
-                }
-            }
-            if order > 1 {
-                // −4 Σ_ai U^x_ai M_e,ai, U at first order: column x's
-                // U^x_ai at a + n_vir i, M_e,ai the vo rows of C_pᵀ M_e C_o.
-                for (x, u) in response.u().chunks_exact(v * o).enumerate() {
-                    let sum: f64 = (0..o)
-                        .map(|i| {
-                            u[v * i..v * (i + 1)]
-                                .iter()
-                                .zip(&mu_po[n * i + o..n * (i + 1)])
-                                .map(|(a, b)| a * b)
-                                .sum::<f64>()
-                        })
-                        .sum();
-                    derivative[nc * x + component] -= 4.0 * sum;
                 }
             }
             // T = C_o M_e,oo, then W_e = 2 T C_oᵀ.
