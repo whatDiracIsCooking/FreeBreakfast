@@ -1524,6 +1524,76 @@ it shares with `one_electron_gradient`, and it closes 0.6 s before that
 step does, so it waits for none of it: what #2399 saw was V's second
 derivative, which is now the store's, beside the SCF.
 
+#### One response pass by stage
+
+A response pass, split by `build_jk`'s `contract` stages
+(`EriManager::build_jk`'s rustdoc): gly5 in cc-pVDZ / cc-pVDZ-JKFIT as above, the CUDA
+release binary of #2482 on 35cd9ccb, so after #2484 (the 1e-6
+tolerance and the stationary forms), #2491 (`[hessian]
+explicit_orbital_hessian`, off here) and #2500 and #2586 (the constants
+phase at 0.054 s). It ran on the RTX 3080 under the card lock, one run a
+column on 2026-12-05, with `sync_stages = true`, `[hessian] tolerance =
+1e-2` to stop the CPHF after 7 sweeps, and the rest at the defaults and
+`[resources]` as above. All 1861 rows of B are resident at the defaults
+on this card, so `rows of B` is the gather from them and no upload.
+
+G(D_S^x)'s pass, the `G and B` scope's one `build_jk`, is the one pass
+of the table: 114 `Density::Shared` densities, `L = C_o S^x_oo` against
+`R = C_o`, in 19 aux batches. The CPHF's passes are the same operation
+at its left factors `2 C_v U`, and their 8 passes (7 sweeps and the
+true residual's product) split in the same shares:
+
+| Stage | G(D_S^x)'s pass, fp64 | Share | The CPHF's 8 passes, fp64 | Share | G(D_S^x)'s pass, fp32 | Share |
+|---|---|---|---|---|---|---|
+| `rows of B`: the gather from the resident rows | 0.019 s | 0.05 % | 0.16 s | 0.10 % | 0.016 s | 1.0 % |
+| `shared half-transform`, `X_Q = B_Q C_o`, once a batch | 0.117 s | 0.32 % | 0.94 s | 0.61 % | 0.004 s | 0.27 % |
+| `half-transform`, `Y_Q = B_Q L`, each density | 13.38 s | 36.3 % | 55.82 s | 36.2 % | 0.446 s | 29.8 % |
+| `K`: `Y Xᵀ + X Yᵀ` into the sums | 22.77 s | 61.8 % | 95.36 s | 61.8 % | 0.781 s | 52.1 % |
+| `J`: `γ_Q = 2 X_Q · L` and `Σ_Q γ_Q B_Q` | 0.546 s | 1.48 % | 2.11 s | 1.36 % | 0.251 s | 16.7 % |
+| `contract` | 36.84 s | | 154.42 s | | 1.499 s | |
+| `broadcast` and `reduce`, one GPU | 0.006 s | | 0.024 s | | 0.007 s | |
+| The solver's own work: `cphf` less its passes' `contract` and `reduce` | | | 0.12 s, 15 ms a pass | | | |
+
+The shares are of `contract`, whose stages sum to it within 0.01 s. The
+pass is the two gemm stages: `Y_Q = B_Q L` and the K products are
+98.1 % of it, in the ratio 1 : 1.70 against the count's 1 : 2 (the K
+products are two `n_ao × n_ao × n_occ n_aux` gemms, `Y_Q` one
+`n_ao × n_occ × n_ao` per row), and run at 0.36 and 0.43 TFLOP/s, about
+the card's fp64 rate. So the products `Y_Q X_Qᵀ`, the stage the vir-occ
+block (#2483) removes, are **62 %** of a response pass; the solver's own
+work between passes, the MO projections of each product (the left
+factors `2 C_v U` and the carry `C_vᵀ G C_o`), its vector updates and its
+two joined reads a sweep, is 0.08 % of the CPHF's time. Under the syncs
+each stage drains before the next, so the stages are the device's and
+the sum is a serial pass; the pass is gemm-bound, so the syncs cost
+little: of the pass's 36.84 s, 36.67 s is the host blocked in its 8705
+syncs, and 0.17 s is everything else on the host.
+
+**The emulated-K row does not apply.** `[resources]
+fp64_emulation_bits` (PR 2228) emulates the `f64` syrks alone
+(`GpuResources::emulate_fp64`), K's products from `Density::Occupied`;
+a `Density::Shared` pass's K is two gemms, which stay native whatever
+the key, so a response pass runs as it does without it.
+
+**The fp32 row** is the same pass by the fp32 pass (`build_jk` given
+`fp32`, with `[eri] fp32_copy = true`), the response's passes forced to
+it by a local edit of `cphf.rs`, not committed, which `OrbitalHessian`
+does not offer; its 10 aux batches are twice the fp64 pass's width. The
+fp32 pass is **24.6 times** faster, 1.50 s against 36.84 s: the 3080's
+fp32 rate is 64 times its fp64, and the J stage's gemvs and axpys, bound
+by memory, rise to 17 % of it. So on this card fp32 early sweeps with an
+fp64 residual would buy most of a sweep's cost; on a card with full-rate
+fp64 the ratio is at most 2. The CPHF's 8 passes in fp32 took 6.25 s,
+against 154.4 s in fp64, in the same 7 sweeps to the same largest
+residual, 9.90e-3.
+
+With `[hessian] explicit_orbital_hessian = true` (#2491), the same run
+otherwise: G(D_S^x)'s pass is the fitted one above, 37.25 s; the
+triangle's build takes 16.5 s, and the CPHF's 8 products, each a pass
+over the 2.29 GB triangle streamed from the host, 2.14 s together,
+0.27 s a product against the fitted pass's 19 s. Its products have no
+stages of their own.
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 933 s on the RTX
