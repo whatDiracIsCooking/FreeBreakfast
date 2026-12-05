@@ -1950,11 +1950,9 @@ cross terms' gemms are about 98,000 small strided-batched products
   kernel is a quarter of the step. #2312 bounded the derived form at
   about zero on gfx1200, where the kernel's time was within the step's
   noise, so its method was repeated on the 3080 (#2700).
-- **The cross terms' occupied pairs in localized orbitals**: the work by
-  pair, `Y and Z`, `M^x`, `trsm` and `Gram`, is 22.74 s, 47.6 % of the
-  step, and a dropped pair cuts each in proportion; gly5's heavy-atom
-  pairs past 8 Å are about a third of all, a share that grows with the
-  chain (#2701).
+- **The cross terms' occupied pairs in localized orbitals**: counted,
+  not built (#2701; the build is #2767). It does not pay at gly5 and
+  pays at gly10, by the count after #2702's table below.
 - **The cross terms' walk building only the cells a batch reads**: no
   issue. #2428's finding does not carry: a derivative J/K batch is a
   batch of atoms, which reads only the cells with a shell on them, but a
@@ -2016,6 +2014,68 @@ to about 4, and `[eri] mem_per_gpu = 4 GiB` is past the 3080's
 defaulted device cap, so the held path is the cases' alone here. gly10
 does not run on the 3080 ("Open").
 
+**The cross terms' pairs in localized orbitals, counted** (#2701).
+Exchange's Gram matrix `−2 Σ_ij r^xᵀ_ij r^y_ij` is invariant under a
+rotation of the occupied orbitals. In Pipek-Mezey orbitals, dropping a
+set of pairs moves it by exactly the dropped pairs' terms. Coulomb's
+`t = L⁻¹ g` reads only the diagonal pairs, whose norms are the largest,
+so it does not move. The bar is a chosen accuracy, like the screen bars
+in "The bars": 1e-6 hartree/bohr² on any element. That is the order of
+the default Schwarz screen's bar on the Hessian, and 1e-6 of gly5's
+largest element, 0.97.
+
+The count is on the host. PySCF's DF-RHF in the tree's cc-pVDZ /
+cc-pVDZ-JKFIT JSON is localized by `pyscf.lo.PM`. Each pair's `r^x_ij`
+is formed for every coordinate by the walk's own formula, Y, its
+swapped half and `[P on A]` Z from libcint's `int3c2e_ip1`, less
+`M^x c_ij`, then L⁻¹. The Gram terms are summed in bins of two pair
+measures: the centroids' distance, and the fitted pair norm
+`‖L⁻¹ (ij|P)‖`, which the store gives with no derivative integral.
+Summed over every bin, they match `df_hessian_reference.py`'s
+`cross_terms` on benzene within 7e-8 of 0.42. That gap is the two
+scripts' SCF convergence, each run to its own tolerance. gly5 is exact.
+gly10 (734 / 3606 / 155) has its pair measures computed, and its error
+is gly5's per-pair contribution in each bin times gly10's count there,
+summed over the dropped bins. That sum is an estimate, and the larger
+side of the true value: on gly5 it gives 9.1e-7 where the dropped bins
+measure 8.1e-7.
+
+| Kept pairs | gly5 kept | gly5's largest error, measured | gly10 kept | gly10's largest error, estimated |
+|---|---|---|---|---|
+| distance ≤ 10 Å | 76.9 % | 5.2e-6 | 46.4 % | 1.9e-5 |
+| distance ≤ 12 Å | 84.6 % | 8.1e-7 | 52.8 % | 3.4e-6 |
+| distance ≤ 14 Å | 92.1 % | 4.9e-8 | 60.3 % | 3.5e-7 |
+| `‖L⁻¹ (ij\|P)‖` ≥ 1e-5 | 76.1 % | 3.2e-6 | 46.3 % | 1.1e-5 |
+| `‖L⁻¹ (ij\|P)‖` ≥ 3.2e-6 | 83.6 % | 1.4e-7 | 52.7 % | 5.9e-7 |
+| `‖L⁻¹ (ij\|P)‖` ≥ 1e-6 | 90.5 % | 1.7e-8 | 59.8 % | 8.6e-8 |
+
+The decay is slow. On gly5 the largest `‖r^x_ij‖` falls about a decade
+every 4 Å: 0.22 within 2 Å, 4.1e-3 at 6 to 8 Å, 3.0e-4 at 12 to 14 Å and
+2.4e-6 at 18 to 20 Å. So the bar keeps gly5's pairs out to about 13 Å,
+most of a 19 Å chain. The pair norm selects better than the distance:
+at about the same error, 1.4e-7 against 2.0e-7, it keeps 83.6 %
+(τ = 3.2e-6) where the distance keeps 89.0 % (13 Å). The orbitals can be sorted along the chain's axis. A
+batch's kept rows i are then one window, close to the kept pairs: at
+12 Å and twelve columns a batch, it is 89.2 % at gly5 and 57.7 % at
+gly10.
+
+What it would save, against today's gly5: the release binary at
+6a5f050f on the RTX 3080 under the card lock, one run on 2026-12-05,
+with gly5's inputs and `[resources]` as above, `sync_stages` on and
+`[hessian] tolerance = 1e-2`. `df_hessian` takes 39.38 s, the cross
+terms 27.89 s. The work by kept row is the following. `X L` 4.28 s,
+`Y and Z` 1.54 s, `M^x` 1.00 s, `trsm` 6.54 s and `Gram` 1.21 s come to
+14.57 s, 37.0 % of the step. `X` (11.67 s) and `X C` (1.51 s) scale with
+the columns. At gly5, keeping 83.6 % saves about 2.4 s, 6 % of the step,
+so it is not built for gly5. gly10's scopes are not measured
+("Open"). Scaled from gly5's by each scope's arithmetic, the four
+terms of the issue, `trsm` (`n_aux² n_atom n_occ²`, ×27.1), `Gram`
+(×26.8), `M^x` and `Y and Z` (×14.1 each), are about 245 s. At 52.7 %
+kept that saves about 116 s, 13 % of the 866 s gly10's `df_hessian`
+last took. Fewer rows a column also widen the batch the ERI buffer
+holds, so `X L` and the walks, and with them X, shrink too. That
+clears the issue's 10 %, and the build is #2767.
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 267 s on the RTX
@@ -2035,7 +2095,8 @@ does not run on the 3080 ("Open").
     pass here.
   - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
     and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
-    occupied pairs in localized orbitals (#2701).
+    occupied pairs in localized orbitals (counted by #2701, about 13 % of
+    gly10's `df_hessian` at the bar; built by #2767).
   - **The derivative J/K's launches** at one atom a batch, 257 s at
     gly10 (#2705).
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
