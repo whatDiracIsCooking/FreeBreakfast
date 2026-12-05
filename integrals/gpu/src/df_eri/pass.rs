@@ -10,6 +10,7 @@ use fb_core_gpu::device::{
     Blas, DeviceSlice, GpuResources, Part, Pending, Stream, part, part_mut, wwr_blas_fill_mode,
     wwr_blas_operation,
 };
+use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
 
 use super::layout::{JkLayout, class_of};
@@ -310,6 +311,7 @@ pub(crate) fn gpu_pass<T: Element>(
             let fork = &ring[s];
             let up = fork.stream();
             let rows = width.min(end - first);
+            let stage = scope!(trace, "rows of B");
             // The buffer's first batch of the pass: its gather tables,
             // checked and uploaded on its stream ahead of every gather
             // through them, their copy in flight with the batch's.
@@ -349,6 +351,7 @@ pub(crate) fn gpu_pass<T: Element>(
                 .as_ref()
                 .expect("made at the buffer's first batch");
             packed_gather(gather, rows, &gather_weights, &rows_of_b, &mut sq)?;
+            stage.end([up])?;
             // The contraction after the gather: the ring buffer joined into
             // the GPU's stream.
             fork.record_join()?;
@@ -515,7 +518,9 @@ fn contract(
         };
     // With a shared right factor R: X_Q = B_Q R once for every density.
     if let Some((r_m, k)) = dms.iter().find_map(|m| m.right().zip(m.cols())) {
+        let stage = scope!(trace, "shared half-transform");
         half(gpu, &r_m, k, x)?;
+        stage.end([gpu.stream()])?;
     }
     for (i, &dm) in dms.iter().enumerate() {
         let on_j = || weights.iter().map(|(j, _)| j[i]);
@@ -525,35 +530,50 @@ fn contract(
             Density::Dense(m) => {
                 // γ_Q = B_Q · D; K += Σ_Q (B_Q D) B_Qᵀ, the blocks side by
                 // side as one n × (n rows) matrix times B's.
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
+                stage.end([gpu.stream()])?;
                 if wants_k {
+                    let stage = scope!(trace, "half-transform");
                     half(gpu, &m, n, bd)?;
+                    stage.end([gpu.stream()])?;
                 }
             }
             Density::Occupied(c, k) => {
                 // With D = 2 C Cᵀ: M_Q = B_Q C, γ_Q = 2 M_Q · C, K += 2 M Mᵀ.
+                let stage = scope!(trace, "half-transform");
                 half(gpu, &c, k, bd)?;
+                stage.end([gpu.stream()])?;
                 let no = (n * k) as i32;
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_t, no, r, 2.0, bd, no, &c, 0.0, gamma)?;
+                stage.end([gpu.stream()])?;
             }
             Density::Shared(l, _, k) => {
                 // With D = L Rᵀ + R Lᵀ: γ_Q = 2 L · X_Q, Y_Q = B_Q L,
                 // K += Y Xᵀ + X Yᵀ.
                 let no = (n * k) as i32;
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_t, no, r, 2.0, x, no, &l, 0.0, gamma)?;
+                stage.end([gpu.stream()])?;
                 if wants_k {
+                    let stage = scope!(trace, "half-transform");
                     half(gpu, &l, k, bd)?;
+                    stage.end([gpu.stream()])?;
                 }
             }
         }
         for (s, (wj, wk)) in sums.iter_mut().zip(on_j().zip(on_k())) {
             if wj != 0.0 {
                 // J += Σ_Q γ_Q B_Q.
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_n, n2i, r, wj, sq, n2i, gamma, 1.0, s)?;
+                stage.end([gpu.stream()])?;
             }
             if wk == 0.0 {
                 continue;
             }
+            let stage = scope!(trace, "K");
             match dm {
                 Density::Dense(_) => {
                     gpu.gemm(op_n, op_t, ni, ni, ni * r, wk, bd, ni, sq, ni, 1.0, s, ni)?;
@@ -574,6 +594,7 @@ fn contract(
                     gpu.gemm(op_n, op_t, ni, ni, kr, wk, x, ni, bd, ni, 1.0, s, ni)?;
                 }
             }
+            stage.end([gpu.stream()])?;
         }
     }
     Ok(())
@@ -637,7 +658,9 @@ fn contract32(
         right.as_ref(),
         dms.iter().find_map(|m| m.right().and(m.cols())),
     ) {
+        let stage = scope!(trace, "shared half-transform");
         half(gpu, &part(r_m, 0, r_m.len()), k, x)?;
+        stage.end([gpu.stream()])?;
     }
     for (i, (&dm, m)) in dms.iter().zip(mats.iter()).enumerate() {
         let m = part(m, 0, m.len());
@@ -646,36 +669,51 @@ fn contract32(
         let wants_k = on_k().any(|w| w != 0.0);
         match dm {
             Density::Dense(_) => {
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
+                stage.end([gpu.stream()])?;
                 if wants_k {
+                    let stage = scope!(trace, "half-transform");
                     half(gpu, &m, n, bd)?;
+                    stage.end([gpu.stream()])?;
                 }
             }
             Density::Occupied(_, k) => {
+                let stage = scope!(trace, "half-transform");
                 half(gpu, &m, k, bd)?;
+                stage.end([gpu.stream()])?;
                 let no = (n * k) as i32;
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_t, no, r, 2.0, bd, no, &m, 0.0, gamma)?;
+                stage.end([gpu.stream()])?;
             }
             Density::Shared(_, _, k) => {
                 let no = (n * k) as i32;
+                let stage = scope!(trace, "J");
                 gpu.gemv(op_t, no, r, 2.0, x, no, &m, 0.0, gamma)?;
+                stage.end([gpu.stream()])?;
                 if wants_k {
+                    let stage = scope!(trace, "half-transform");
                     half(gpu, &m, k, bd)?;
+                    stage.end([gpu.stream()])?;
                 }
             }
         }
         // The batch's J = Σ_Q γ_Q B_Q, once, then into each sum.
         if on_j().any(|w| w != 0.0) {
+            let stage = scope!(trace, "J");
             gpu.gemv(op_n, n2i, r, 1.0, sq, n2i, gamma, 0.0, jk)?;
             for (s, wj) in sums.iter_mut().zip(on_j()) {
                 if wj != 0.0 {
                     fb_recipes::axpy(gpu, wj, jk, s)?;
                 }
             }
+            stage.end([gpu.stream()])?;
         }
         if !wants_k {
             continue;
         }
+        let stage = scope!(trace, "K");
         // The batch's K, once, then into each sum. From C by a syrk its
         // lower triangle alone: the upper is mirrored in each sum once
         // the pass's batches are done, as `contract`'s.
@@ -698,6 +736,7 @@ fn contract32(
                 fb_recipes::axpy(gpu, wk, jk, s)?;
             }
         }
+        stage.end([gpu.stream()])?;
     }
     Ok(())
 }

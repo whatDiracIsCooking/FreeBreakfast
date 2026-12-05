@@ -1158,7 +1158,16 @@ impl EriManager {
     /// statement to its last, each ended as a stage over every GPU's
     /// stream ([`Scope::end`](fb_core_gpu::flow::Scope::end)): under the
     /// run's `sync_stages`, a measurement, each runs to the slowest GPU's
-    /// end of it; without it the pass adds no sync.
+    /// end of it; without it the pass adds no sync. `contract`'s own
+    /// stages, `trace` scopes on each GPU's thread, are an aux batch's
+    /// `rows of B` (its host copy, upload and gather, or its gather from
+    /// the resident rows, ended on its ring buffer's stream) and, on the
+    /// GPU's stream, the `shared half-transform` `X_Q = B_Q R`, each
+    /// density's `half-transform` (`B_Q C`, `B_Q L` or `B_Q D`), its `J`
+    /// (`γ_Q` and `Σ_Q γ_Q B_Q`) and its `K` products into the sums: under
+    /// `sync_stages` each ends in a sync of its stream, which also ends a
+    /// batch's overlap of its upload with the last one's contraction
+    /// (`docs/hessian.md`, "One response pass by stage").
     ///
     /// # The pass's ring
     ///
