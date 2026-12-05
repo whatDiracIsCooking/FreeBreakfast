@@ -8,8 +8,9 @@
 //
 //     T_ab <- (direct T_ab + exchange T_ba) / D_ab,
 //
-// D_ab symmetric in a and b, so the elements (a, b) and (b, a) are read and
-// written together by one thread and no second buffer is needed:
+// D_ab symmetric in a and b, so the elements (a, b) and (b, a) are turned
+// together by one thread, staged in shared memory a 32 x 32 piece and its
+// mirror at a time, and no second buffer is needed:
 //
 //   - the amplitudes: (ia|jb) into 2 t - t^T, t = (ia|jb) / D_ab, with
 //     D_ab = eps_i + eps_j - eps_a - eps_b: direct 2, exchange -1;
@@ -28,7 +29,7 @@
 
 // block_reduce.cuh first: it orders its standard headers ahead of the vendor
 // runtime header, which under HIP must not precede libc++. It brings
-// block_params.h with it.
+// primitives.h's math::, cooperative groups and block_params.h with it.
 #include "block_reduce.cuh"
 
 #include "amplitudes/amplitudes.h"
@@ -45,12 +46,28 @@ namespace free_breakfast::device {
 
 namespace {
 
+namespace cg = cooperative_groups;
+
+// The side of the square pieces a tile is turned in: a piece and its
+// mirror are each kPiece columns of kPiece contiguous doubles, a warp's
+// coalesced reads and writes, so neither T_ab nor T_ba is touched a column
+// apart a lane. Reading and writing T_ba straight from the tile, a lane a
+// column apart, took a cache line for each double, as it did in
+// pair_energies (#2763, #2770).
+constexpr uint32_t kPiece = 32;
+static_assert(kPiece * kPiece % kFourWarps == 0, "a piece is whole rounds of the block");
+
 // One block per tile, blockIdx.x = jl + nj il, kFourWarps threads: tile
-// (il, jl) is the one n_vir^2 (jl + row_tiles il) doubles past tiles. A
-// thread takes the rows a a stride of the block apart, and for each the
-// elements (a, b) and (b, a) for b >= a, so every unordered pair of
-// virtuals is one thread's and the tile is turned in place with no shared
-// memory and no barrier.
+// (il, jl) is the one n_vir^2 (jl + row_tiles il) doubles past tiles. The
+// tile is walked a pair of pieces at a time, P = T[A, B] and Q = T[B, A]
+// for the row piece A at or before the column piece B, each staged in
+// shared memory with coalesced reads. A thread takes an element of P and
+// its mirror in Q, which share one D_ab, and turns both in shared memory;
+// the pair is then written back, coalesced, before the next is staged.
+// So every unordered pair of virtuals is one thread's and the tile is
+// turned in place with no second buffer. On a diagonal piece P and Q are
+// two copies of one piece, the mirror of (a, b) another thread's (b, a),
+// which turns them to the same two values; P alone is written back.
 //
 // With eps_vir null the divisor is one and eps_i and eps_j are not read;
 // otherwise it is eps_i[il] + eps_j[jl] - eps_vir[a] - eps_vir[b].
@@ -65,15 +82,55 @@ __global__ void __launch_bounds__(kFourWarps)
   double *const tile = tiles + (nv * nv * (jl + (static_cast<size_t>(row_tiles) * il)));
   const bool divide = eps_vir != nullptr;
   const double e_ij = divide ? eps_i[il] + eps_j[jl] : 0.0;
+  const auto block = cg::this_thread_block();
 
-  for (size_t a = threadIdx.x; a < nv; a += kFourWarps) {
-    const double e_ija = divide ? e_ij - eps_vir[a] : 0.0;
-    for (size_t b = a; b < nv; ++b) {
-      const double t_ab = tile[a + (nv * b)];
-      const double t_ba = tile[b + (nv * a)];
-      const double over = divide ? e_ija - eps_vir[b] : 1.0;
-      tile[a + (nv * b)] = ((direct * t_ab) + (exchange * t_ba)) / over;
-      tile[b + (nv * a)] = ((direct * t_ba) + (exchange * t_ab)) / over;
+  // Column c of a piece is p[c][0..kPiece); the padding staggers a column
+  // read across a warp, Q's, over the banks.
+  __shared__ double p[kPiece][kPiece + 1];
+  __shared__ double q[kPiece][kPiece + 1];
+  const size_t pieces = math::idivup(nv, size_t{kPiece});
+
+  for (size_t bp = 0; bp < pieces; ++bp) {
+    for (size_t ap = 0; ap <= bp; ++ap) {
+      const size_t a0 = ap * kPiece;
+      const size_t b0 = bp * kPiece;
+      for (uint32_t e = threadIdx.x; e < kPiece * kPiece; e += kFourWarps) {
+        const uint32_t r = e % kPiece;
+        const uint32_t c = e / kPiece;
+        const bool in_p = a0 + r < nv && b0 + c < nv;
+        const bool in_q = b0 + r < nv && a0 + c < nv;
+        p[c][r] = in_p ? tile[(a0 + r) + (nv * (b0 + c))] : 0.0;
+        q[c][r] = in_q ? tile[(b0 + r) + (nv * (a0 + c))] : 0.0;
+      }
+      block.sync();
+      for (uint32_t e = threadIdx.x; e < kPiece * kPiece; e += kFourWarps) {
+        const uint32_t r = e % kPiece;
+        const uint32_t c = e / kPiece;
+        const size_t a = a0 + r;
+        const size_t b = b0 + c;
+        if (a < nv && b < nv) {
+          // T_ab and T_ba, a = a0 + r and b = b0 + c: p[c][r] and q[r][c]
+          // are this thread's alone, read before either is written.
+          const double t_ab = p[c][r];
+          const double t_ba = q[r][c];
+          const double over = divide ? e_ij - eps_vir[a] - eps_vir[b] : 1.0;
+          p[c][r] = ((direct * t_ab) + (exchange * t_ba)) / over;
+          q[r][c] = ((direct * t_ba) + (exchange * t_ab)) / over;
+        }
+      }
+      block.sync();
+      for (uint32_t e = threadIdx.x; e < kPiece * kPiece; e += kFourWarps) {
+        const uint32_t r = e % kPiece;
+        const uint32_t c = e / kPiece;
+        if (a0 + r < nv && b0 + c < nv) {
+          tile[(a0 + r) + (nv * (b0 + c))] = p[c][r];
+        }
+        if (ap != bp && b0 + r < nv && a0 + c < nv) {
+          tile[(b0 + r) + (nv * (a0 + c))] = q[c][r];
+        }
+      }
+      // The next pair's staging overwrites what this one wrote back.
+      block.sync();
     }
   }
 }
