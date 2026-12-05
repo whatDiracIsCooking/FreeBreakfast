@@ -24,7 +24,7 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::{eq, lt};
 
 use crate::gradients::{by_center, cartesian_block, gradient_shells, per_atom};
-use crate::mu_dipole::moment;
+use crate::r_moment::moment;
 use crate::shells::obara_saika;
 
 /// `Σ_μν M_μν ∂μ^c_μν/∂R_Ak` over `basis`, `μ^c = <μ| (r − O)_c |ν>`
@@ -32,7 +32,7 @@ use crate::shells::obara_saika;
 /// column-major: `3 n_atom × 3`, derivative coordinate `3 A + k` by
 /// dipole component c at `(3 A + k) 3 + c`. The coefficients are used as
 /// `basis` holds them; place it `primitive_normalized()`, as
-/// [`dipole_into`](crate::mu_dipole::dipole_into)'s.
+/// [`moment_into`](crate::r_moment::moment_into)'s.
 ///
 /// ```
 /// use fb_integrals_host::mu_dipole_gradient::dipole_gradient;

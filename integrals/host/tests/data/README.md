@@ -183,32 +183,34 @@ OMP_NUM_THREADS=8 uv run --group tools python $D/reference.py \
     tests/data/feh2o.xyz def2-universal-jkfit $D/feh2o_def2-universal-jkfit.npy
 ```
 
-## The dipole's reference data (`mu_dipole/`)
+## The moments' reference data (`r_moment/`)
 
-PySCF's spherical dipole integrals about the origin, `int1e_r`, and their
-nuclear derivative contracted with the matrix `1 / (m + n + 1)`, from
-`int1e_irp`, for the two fixtures `tests/dipole.rs` compares against, so the
-tests need no PySCF.
+PySCF's spherical moment integrals at orders 1 to 3 about a non-zero origin,
+`int1e_r`, `int1e_rr` and `int1e_rrr` under `set_common_orig`, and the
+dipole's nuclear derivative about the same origin contracted with the matrix
+`1 / (m + n + 1)`, from `int1e_irp`, for the three fixtures
+`tests/r_moment.rs` compares against, so the tests need no PySCF.
 
 | File | What |
 |---|---|
-| `tests/data/h2o.xyz`, `tests/data/co.xyz` | The molecules, the overlap's |
-| `h2o_cc-pvdz_dipole.npy`, `co_cc-pvtz_dipole.npy` | μ, float64, `nao × nao × 3` in Fortran order, component c's matrix at `c nao²`, the crate's layout |
-| `h2o_cc-pvdz_dipole_gradient.npy`, `co_cc-pvtz_dipole_gradient.npy` | `Σ M ∂μ_c/∂R_Ak`, `3 × 3 n_atom` in Fortran order, element `(c, 3 A + k)` at `c + 3 (3 A + k)`, the crate's layout |
+| `tests/data/h2o.xyz`, `tests/data/co.xyz`, `tests/data/znh2.xyz` | The molecules: the overlap's two, and ZnH2, whose zinc carries cc-pVTZ's g shell |
+| `<stem>_order1.npy`, `<stem>_order2.npy`, `<stem>_order3.npy` for `h2o_cc-pvdz`, `co_cc-pvtz`, `znh2_cc-pvtz` | `M^e = <m\| (r − O)^e \|n>` about O = (0.7, −0.4, 0.25) bohr for each power e of the order in `r_moment::components`' order, float64, each matrix's lower triangle packed row by row, `n (n + 1) / 2 × n_c` in Fortran order, the crate's `moment_via_cartesian` layout |
+| `h2o_cc-pvdz_dipole_gradient.npy`, `co_cc-pvtz_dipole_gradient.npy`, `znh2_cc-pvtz_dipole_gradient.npy` | `Σ M ∂μ_c/∂R_Ak` about the same O, `3 × 3 n_atom` in Fortran order, element `(c, 3 A + k)` at `c + 3 (3 A + k)`, the crate's layout |
 | `reference.py` | The script that wrote them, which checks the derivative against a central difference of `int1e_r` (h = 1e-4 bohr, within 1e-8 of its largest element) and its sum over the atoms before it writes |
 
 The basis digits, the coordinates and the contraction normalization are the
 overlap's (its section above; the script loads `s_overlap/reference.py`'s
-helpers): μ = D μ_pyscf D, and the derivative is PySCF's at D M D.
+helpers): `M^e = D M^e_pyscf D`, and the derivative is PySCF's at D M D.
 
 ### A new reference
 
 From the checkout root (PySCF is in the `tools` dependency group):
 
 ```bash
-D=integrals/host/tests/data/mu_dipole
-uv run --group tools python $D/reference.py tests/data/h2o.xyz cc-pvdz h2o_cc-pvdz
-uv run --group tools python $D/reference.py tests/data/co.xyz cc-pvtz co_cc-pvtz
+D=integrals/host/tests/data/r_moment
+OMP_NUM_THREADS=4 uv run --group tools python $D/reference.py tests/data/h2o.xyz cc-pvdz h2o_cc-pvdz
+OMP_NUM_THREADS=4 uv run --group tools python $D/reference.py tests/data/co.xyz cc-pvtz co_cc-pvtz
+OMP_NUM_THREADS=4 uv run --group tools python $D/reference.py tests/data/znh2.xyz cc-pvtz znh2_cc-pvtz
 ```
 
 ## The finite-difference references (`*_fd.json`)

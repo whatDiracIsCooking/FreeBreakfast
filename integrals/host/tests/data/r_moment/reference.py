@@ -1,30 +1,36 @@
-"""PySCF's spherical AO dipole integrals and their nuclear derivative, for
-fb-integrals-host's `tests/dipole.rs`.
+"""PySCF's spherical AO moment integrals at orders 1 to 3 and the dipole's
+nuclear derivative, for fb-integrals-host's `tests/r_moment.rs`.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     uv run --group tools python \
-        integrals/host/tests/data/mu_dipole/reference.py \
+        integrals/host/tests/data/r_moment/reference.py \
         tests/data/h2o.xyz cc-pvdz h2o_cc-pvdz
 
-writes, beside this script, `<stem>_dipole.npy`, mu^c = <m| r_c |n> about the
-origin (libcint's `int1e_r`), shape (nao, nao, 3) in Fortran order, so
-element (m, n, c) at m + nao n + nao^2 c, the crate's layout; and
-`<stem>_dipole_gradient.npy`, G[3 A + k, c] = SUM_mn M_mn d mu^c_mn / dR_{A,k},
+writes, beside this script, for each order k of 1, 2 and 3,
+`<stem>_order<k>.npy`: M^e = <m| (r - O)^e |n> about the origin O below
+(libcint's `int1e_r`, `int1e_rr` and `int1e_rrr` under `set_common_orig`, the
+unique component of each Cartesian power e picked out), for every power e of
+total degree k in lexicographic order (x, y, z; xx, xy, xz, yy, yz, zz; xxx,
+xxy, ...), each matrix's lower triangle packed row by row, shape
+(n (n + 1) / 2, n_c) in Fortran order, so element (lower_index(m, n), c) at
+m (m + 1) / 2 + n + n (n + 1) / 2 c for n <= m, the crate's
+`moment_via_cartesian` layout. And `<stem>_dipole_gradient.npy`,
+G[3 A + k, c] = SUM_mn M_mn d mu^c_mn / dR_{A,k} about the same origin,
 shape (3, 3 n_atom) in Fortran order, so element (c, 3 A + k) at
-c + 3 (3 A + k), the crate's layout, at the recipe
-M_mn = 1 / (m + n + 1), from libcint's `int1e_irp` (<m| r_c nabla_k |n> at
-3 c + k, the nabla on the ket, minus the derivative by that function's
-centre), as `cpp-final:tools/emit/dipole_derivative_reference.py` formed it.
-Before it writes, G is checked against central differences of `int1e_r` with
-the atom moved (h = 1e-4 bohr, within 1e-8 of max |G|) and against its sum
-rule, SUM_A G[3 A + k, c] = delta_kc SUM_mn M_mn S_mn (moving every atom by t
-is moving the origin by -t), within 1e-12 of max |G|.
+c + 3 (3 A + k), the crate's layout, at the recipe M_mn = 1 / (m + n + 1),
+from libcint's `int1e_irp` (<m| r_c nabla_k |n> at 3 c + k, the nabla on the
+ket, minus the derivative by that function's centre), as
+`cpp-final:tools/emit/dipole_derivative_reference.py` formed it. Before it
+writes, G is checked against central differences of `int1e_r` with the atom
+moved (h = 1e-4 bohr, within 1e-8 of max |G|) and against its sum rule,
+SUM_A G[3 A + k, c] = delta_kc SUM_mn M_mn S_mn (moving every atom by t is
+moving the origin by -t), within 1e-12 of max |G|.
 
 The basis digits, the coordinates and the contraction normalization are the
 overlap's (`../s_overlap/reference.py`, whose helpers this loads): a
 free_breakfast function is PySCF's times its contraction's norm D_ii, so
-mu = D mu_pyscf D, and G is PySCF's at D M D.
+M^e = D M^e_pyscf D, and G is PySCF's at D M D.
 """
 
 from __future__ import annotations
@@ -37,6 +43,10 @@ import numpy as np
 from pyscf import gto
 
 HERE = Path(__file__).resolve().parent
+# The origin, bohr: off every axis and off every atom, so each binomial term
+# of the moment enters. `tests/r_moment.rs`'s ORIGIN.
+ORIGIN = (0.7, -0.4, 0.25)
+INTORS = {1: "int1e_r", 2: "int1e_rr", 3: "int1e_rrr"}
 STEP = 1e-4
 FD_TOLERANCE = 1e-8
 SUM_RULE_TOLERANCE = 1e-12
@@ -50,6 +60,27 @@ def overlap_reference():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def components(order: int) -> list[tuple[int, int, int]]:
+    """The powers of total degree `order`, lexicographic: r_moment's."""
+    return [
+        (x, y, order - x - y)
+        for x in range(order, -1, -1)
+        for y in range(order - x, -1, -1)
+    ]
+
+
+def moments(mol, order: int) -> np.ndarray:
+    """(n_c, nao, nao): each power's matrix from libcint's tensor of the
+    order, r_i r_j ... at the index 3^(k-1) i + 3^(k-2) j + ...; the
+    tensor is symmetric, so the sorted axes pick each power's one copy."""
+    tensor = mol.intor(INTORS[order], comp=3**order)
+    picked = []
+    for e in components(order):
+        axes = [0] * e[0] + [1] * e[1] + [2] * e[2]
+        picked.append(tensor[sum(a * 3 ** (order - 1 - p) for p, a in enumerate(axes))])
+    return np.array(picked)
 
 
 def gradient(mol, matrix: np.ndarray) -> np.ndarray:
@@ -75,13 +106,15 @@ def main() -> None:
     basis = {s: ref.basis_from_bse(doc, s) for s in symbols}
 
     def molecule(coords):
-        return gto.M(
+        mol = gto.M(
             atom=[(s, tuple(r)) for (s, _), r in zip(atoms, coords, strict=True)],
             basis=basis,
             unit="Bohr",
             cart=False,
             verbose=0,
         )
+        mol.set_common_orig(ORIGIN)
+        return mol
 
     coords = np.array([r for _, r in atoms], dtype=float)
     mol = molecule(coords)
@@ -108,8 +141,11 @@ def main() -> None:
     trace = np.einsum("mn,mn->", m, mol.intor("int1e_ovlp"))
     drift = np.abs(g.reshape(mol.natm, 3, 3).sum(axis=0) - trace * np.eye(3)).max()
     assert drift < SUM_RULE_TOLERANCE * scale, ("sum rule", drift)
-    mu = d[None, :, None] * mol.intor("int1e_r", comp=3) * d[None, None, :]
-    np.save(HERE / f"{stem}_dipole.npy", np.asfortranarray(mu.transpose(1, 2, 0)))
+    lower = np.tril_indices(mol.nao)
+    for order in INTORS:
+        mu = d[None, :, None] * moments(mol, order) * d[None, None, :]
+        packed = np.array([c[lower] for c in mu])
+        np.save(HERE / f"{stem}_order{order}.npy", np.asfortranarray(packed.T))
     np.save(HERE / f"{stem}_dipole_gradient.npy", np.asfortranarray(g.T))
     print(
         f"{stem}: nao {mol.nao}, max |G| {scale:.4f}, |G - FD| {err:.1e}, "

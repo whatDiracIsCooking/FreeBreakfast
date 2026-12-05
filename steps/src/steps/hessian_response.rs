@@ -40,10 +40,10 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
-use fb_integrals_host::mu_dipole::dipole_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
+use fb_integrals_host::r_moment::moment_into;
 use fb_integrals_host::v_potential_en::point_charges;
 
 use fb_scf::OrbitalHessian;
@@ -711,7 +711,7 @@ impl Step<MainBus> for HessianResponseStep {
         // blocks packed.
         {
             let mut h_mu = stage[0].take().expect("staged");
-            pool.install(|| dipole_into(basis, ORIGIN, &mut h_mu[..DIPOLE * n2]));
+            pool.install(|| moment_into(basis, ORIGIN, 1, &mut h_mu[..DIPOLE * n2]));
             let gpu = held.gpu(GPU0);
             side.fork_from(gpu.stream())?;
             let up_mu = side
