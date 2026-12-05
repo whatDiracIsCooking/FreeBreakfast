@@ -4,7 +4,11 @@
 //! every GPU's resident rows of B read where they lie and the rest
 //! streamed from its host copy. Its second pass ([`three_center`]) feeds
 //! a batch's Γ to either kernel ([`Kernel`]): the gradient's here, the
-//! Hessian's explicit pass in `hessian.rs`.
+//! Hessian's explicit pass in `hessian.rs`. Γ is a list of stores, each
+//! against a left and a right factor, and of Coulomb pairs: the DF-RHF
+//! pass's are its exchange factors' fitted pairs and its one `(d, D)`,
+//! and [`EriManager::three_center`] runs the second pass alone over a
+//! caller's.
 
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -68,6 +72,36 @@ pub struct GradientInto<'a> {
 /// One exchange factor of a gradient pass: `C`, `n_ao × k` column-major on
 /// gpu0, `k`, and the scale `s` of its energy `s tr(P K(P))`, `P = C Cᵀ`.
 pub type ExchangeFactor<'a> = (Part<'a, f64>, usize, f64);
+
+/// One Coulomb pair of a second pass over a caller's store
+/// ([`EriManager::three_center`]): a fitted vector d, `n_aux` on the host,
+/// against a density D, `n_ao²` on gpu0, for `Γᴶ += d ⊗ vec D`.
+pub type CoulombPair<'a> = (&'a [f64], Part<'a, f64>);
+
+/// One store of a second pass, as a GPU reads it: the left factor,
+/// `n_ao × n_l`, the right one, `n_ao × k`, `(n_l, k)`, and the scale s of
+/// `Γᴷ += 2 s Σ S_P,ip L_mi R_np` over the store's block `n_aux × n_l × k`,
+/// `(Q, i, p)` at `Q + n_aux (i + n_l p)`. An exchange factor's is the
+/// factor on both sides ([`stores_of`]).
+#[derive(Clone, Copy)]
+pub(super) struct Store<'a> {
+    left: Part<'a, f64>,
+    right: Part<'a, f64>,
+    shape: (usize, usize),
+    scale: f64,
+}
+
+/// Each exchange factor's store: the factor on both sides, `k × k`.
+pub(super) fn stores_of<'a>(exchange: &[ExchangeFactor<'a>]) -> Vec<Store<'a>> {
+    (exchange.iter())
+        .map(|&(c, k, scale)| Store {
+            left: c,
+            right: c,
+            shape: (k, k),
+            scale,
+        })
+        .collect()
+}
 
 /// The pass's resident scratch on gpu0, in the caller's lease: the
 /// records the build's scratch holds (`scratch_layout`), then the fit's
@@ -190,7 +224,8 @@ fn most_sub_cells(aux: &BasisSet, bra: &[Vec<(usize, usize)>], shells: &Range<us
 /// copy: the gather weights (the J/K pass's first region, written by the
 /// build), the gather tables, the `staged` packed rows of one batch, a
 /// batch's squares (then Γ, then a column chunk of the fit), X (then Y),
-/// its occupied pairs of every factor (then their fitted rows), one
+/// its occupied pairs of every factor (then their fitted rows, or a
+/// caller's store's rows), one
 /// launch's cells, and on several GPUs a GPU's copies of D and of each
 /// factor; pinned, the tables, the `staged` packed rows (then a column
 /// chunk), the occupied pairs, one launch's cells, and on several GPUs
@@ -217,12 +252,14 @@ pub(super) struct GradientLayout {
 }
 
 /// The layout at `staged` rows of B's packed staging and batches of
-/// `rows` rows, `staged` at most `rows`, with `pairs` occupied pairs a row
-/// over every factor, the widest factor `k`, a launch's `cells` cells;
-/// with `copies` the lengths of D and of each factor on a GPU past gpu0,
-/// empty on one GPU. A row of a batch takes `n_ao² + n_ao k + pairs`
-/// doubles of the buffer and `pairs` of its staging, and a staged row
-/// `n_col` more of each.
+/// `rows` rows, `staged` at most `rows`, with `pairs` elements a row over
+/// every store (a factor's `k²` occupied pairs, a caller's store's
+/// `n_occ k`), the widest left factor `k` (Y is a row's `n_ao` by its
+/// store's left columns), a launch's `cells` cells; with `copies` the
+/// lengths of each density and factor on a GPU past gpu0, empty on one
+/// GPU. A row of a batch takes `n_ao² + n_ao k + pairs` doubles of the
+/// buffer and `pairs` of its staging, and a staged row `n_col` more of
+/// each.
 fn gradient_layout(
     d: &EriDims,
     (staged, rows): (usize, usize),
@@ -280,8 +317,10 @@ pub(super) struct Plan<'p> {
     /// Each class's kept pairs: record range, spherical offsets, atoms.
     kept: Vec<Vec<[i32; 6]>>,
     pub(super) aux_atom: Vec<i32>,
-    /// Each factor's columns k, and its first occupied pair of `Σ k²`.
-    ks: Vec<usize>,
+    /// Each store's left and right columns `(n_l, k)`, a factor's `(k, k)`,
+    /// its first element of a row's `Σ n_l k`, that sum, and the widest
+    /// left factor.
+    shapes: Vec<(usize, usize)>,
     at_pair: Vec<usize>,
     all_pairs: usize,
     kmax: usize,
@@ -339,6 +378,56 @@ impl<'s> OnGpu<'s> {
         };
         gpu.stream().zero(&mut on.wk)?;
         gpu.stream().zero(&mut on.fitted)?;
+        gpu.stream().zero(&mut on.g)?;
+        Ok(on)
+    }
+}
+
+/// One GPU's part of a pass over a caller's store
+/// ([`EriManager::three_center`]): its records, formed again on its
+/// stream, and its tenants of the caller's scratch, each carved once.
+struct StoreOnGpu<'s> {
+    bra: BraRecords<'s>,
+    aux_dev: DeviceScratch<'s, f64>,
+    aux_rec: Vec<i32>,
+    aux_sph: Vec<i32>,
+    /// Each Coulomb pair's fitted vector, `n_aux` each.
+    fitted: DeviceScratch<'s, f64>,
+    g: DeviceScratch<'s, f64>,
+    h_d: Option<PinnedScratch<'s, f64>>,
+    h_g: Option<PinnedScratch<'s, f64>>,
+}
+
+impl<'s> StoreOnGpu<'s> {
+    /// GPU `g`'s records and scratch, on its stream, in `scratch`'s
+    /// regions of `g`: its accumulators zeroed, and each of `coulomb`'s
+    /// fitted vectors in the host end they go up from.
+    fn form(
+        d: &EriDims,
+        (basis, aux): (&BasisSet, &BasisSet),
+        threshold: f64,
+        gpu: &GpuResources,
+        scratch: &'s Lease<'_>,
+        coulomb: &[CoulombPair<'_>],
+    ) -> Result<Self> {
+        let g = gpu.gpu();
+        let sl = store_scratch(d, basis.natoms() as usize, coulomb.len());
+        let (bra, (aux_dev, aux_rec, aux_sph)) =
+            records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
+        let mut h_d = scratch.pinned(g, sl.h_d);
+        for (to, (from, _)) in h_d.chunks_mut(d.n_aux).zip(coulomb) {
+            to.copy_from_slice(from);
+        }
+        let mut on = StoreOnGpu {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+            fitted: scratch.device(g, sl.d),
+            g: scratch.device(g, sl.g),
+            h_d: Some(h_d),
+            h_g: Some(scratch.pinned(g, sl.h_g)),
+        };
         gpu.stream().zero(&mut on.g)?;
         Ok(on)
     }
@@ -405,13 +494,27 @@ pub(super) fn copy_out(
     coulomb: Part<'_, f64>,
     exchange: &[ExchangeFactor<'_>],
 ) -> Status {
+    let srcs: Vec<_> = std::iter::once(coulomb)
+        .chain(exchange.iter().map(|f| f.0))
+        .collect();
+    copy_parts(state, gpu0, gl, &srcs)
+}
+
+/// On several GPUs, gpu0's `srcs` to every other GPU through the host,
+/// into the copies of `gl` in their order, behind the work on `gpu0`'s
+/// stream so far; nothing on one GPU.
+fn copy_parts(
+    state: &mut [GpuState],
+    gpu0: &GpuResources,
+    gl: &GradientLayout,
+    srcs: &[Part<'_, f64>],
+) -> Status {
     let Some(h_copy) = gl.h_copy else {
         return Ok(());
     };
     state[GPU0].ring[0].fork_from(gpu0.stream())?;
-    let srcs = std::iter::once(coulomb).chain(exchange.iter().map(|f| f.0));
-    for (src, &(at, len)) in srcs.zip(&gl.copies) {
-        broadcast(state, &src, &gl.r.span(at, len), &gl.p.span(h_copy, len))?;
+    for (src, &(at, len)) in srcs.iter().zip(&gl.copies) {
+        broadcast(state, src, &gl.r.span(at, len), &gl.p.span(h_copy, len))?;
     }
     Ok(())
 }
@@ -443,26 +546,38 @@ fn batch_rows(aux: &BasisSet, w: usize) -> usize {
 /// Whether a gradient pass's batches at a width of `w` rows, the staging
 /// for B's rows at a width of `staged`, fit an ERI buffer of `buf` bytes
 /// and a pinned staging of `pinned`, with `kept` the kept pairs of each
-/// class, exchange factors of `ks` columns and `copies` the lengths a GPU
-/// past gpu0 holds copies of.
+/// class, stores of `shapes` left and right columns and `copies` the
+/// lengths a GPU past gpu0 holds copies of.
 fn batch_fits(
     d: &EriDims,
     aux: &BasisSet,
     kept: &[usize],
-    (ks, copies): (&[usize], &[usize]),
+    (shapes, copies): (&[(usize, usize)], &[usize]),
     (buf, pinned): (usize, usize),
     (staged, w): (usize, usize),
 ) -> bool {
-    let pairs: usize = ks.iter().map(|k| k * k).sum();
-    let kmax = ks.iter().copied().max().unwrap_or(0);
+    let l = batch_layout(d, aux, kept, (shapes, copies), (staged, w));
+    l.r.bytes() <= buf && l.p.bytes() <= pinned
+}
+
+/// The layout of a pass's batches at a width of `w` rows and a staging
+/// for B's rows at a width of `staged`, as [`batch_fits`] asks of it.
+fn batch_layout(
+    d: &EriDims,
+    aux: &BasisSet,
+    kept: &[usize],
+    (shapes, copies): (&[(usize, usize)], &[usize]),
+    (staged, w): (usize, usize),
+) -> GradientLayout {
+    let pairs: usize = shapes.iter().map(|(l, k)| l * k).sum();
+    let kmax = shapes.iter().map(|s| s.0).max().unwrap_or(0);
     let cells = (aux_batches(aux, w).iter())
         .flat_map(|b| launches(aux, kept, b))
         .map(|l| l.2)
         .max()
         .unwrap_or(0);
     let rows = (batch_rows(aux, staged), batch_rows(aux, w));
-    let l = gradient_layout(d, rows, (pairs, kmax), cells, copies);
-    l.r.bytes() <= buf && l.p.bytes() <= pinned
+    gradient_layout(d, rows, (pairs, kmax), cells, copies)
 }
 
 /// The lengths a GPU past gpu0 holds copies of on `n_gpus` GPUs, D's
@@ -474,6 +589,55 @@ fn copy_lens(n_ao: usize, ks: &[usize], n_gpus: usize) -> Vec<usize> {
             .collect()
     } else {
         Vec::new()
+    }
+}
+
+/// Each exchange factor's shape as a store's, `(k, k)`.
+fn square(ks: &[usize]) -> Vec<(usize, usize)> {
+    ks.iter().map(|&k| (k, k)).collect()
+}
+
+/// The lengths a GPU past gpu0 holds copies of in a pass over a caller's
+/// store on `n_gpus` GPUs: each Coulomb pair's density, `n_ao²`, then the
+/// left factor, `n_ao × n_occ`, and the right one, `n_ao × k`; none on one
+/// GPU.
+fn store_copy_lens(
+    n_ao: usize,
+    (n_occ, k): (usize, usize),
+    pairs: usize,
+    n_gpus: usize,
+) -> Vec<usize> {
+    if n_gpus > 1 {
+        (std::iter::repeat_n(n_ao * n_ao, pairs))
+            .chain([n_ao * n_occ, n_ao * k])
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The spans of a pass over a caller's store in the caller's scratch, on
+/// each GPU: the records the build's scratch holds, then each Coulomb
+/// pair's fitted vector and the accumulators, each with its host end.
+struct StoreScratch {
+    base: ScratchLayout,
+    d: Span<f64>,
+    g: Span<f64>,
+    h_d: Span<f64>,
+    h_g: Span<f64>,
+}
+
+fn store_scratch(d: &EriDims, n_atom: usize, pairs: usize) -> StoreScratch {
+    let mut base = scratch_layout(d);
+    let (len, acc) = (pairs * d.n_aux, 6 * n_atom);
+    let (d_, g) = (base.device.span(len), base.device.span(acc));
+    let (h_d, h_g) = (base.pinned.span(len), base.pinned.span(acc));
+    StoreScratch {
+        base,
+        d: d_,
+        g,
+        h_d,
+        h_g,
     }
 }
 
@@ -565,7 +729,7 @@ impl EriManager {
             d,
             aux,
             &kept,
-            (ks, &copy_lens(d.n_ao, ks, n_gpus)),
+            (&square(ks), &copy_lens(d.n_ao, ks, n_gpus)),
             (
                 pair.r.bytes().max(jk.r.bytes()),
                 pair.p.bytes().max(jk.p.bytes()),
@@ -594,11 +758,11 @@ impl EriManager {
         d: &EriDims,
         aux: &BasisSet,
         kept: &[usize],
-        (ks, copies, n_gpus): (&[usize], &[usize], usize),
+        (shapes, copies, n_gpus): (&[(usize, usize)], &[usize], usize),
         (buf, pinned): (usize, usize),
         past_jk: bool,
     ) -> Option<(usize, usize)> {
-        let fits = |w| batch_fits(d, aux, kept, (ks, copies), (buf, pinned), w);
+        let fits = |w| batch_fits(d, aux, kept, (shapes, copies), (buf, pinned), w);
         let index = i32::MAX as usize / (d.n_ao * d.n_ao).max(1);
         let staged = widest(1, self.jk_width.min(index).max(1), &|w| fits((w, w)));
         if !fits((staged, staged)) {
@@ -624,22 +788,25 @@ impl EriManager {
         d: &'p EriDims,
         bases: (&'p BasisSet, &'p BasisSet),
         bra: &BraRecords<'_>,
-        gpus: (&[usize], usize),
+        (ks, n_gpus): (&[usize], usize),
         room: (usize, usize),
         split: bool,
     ) -> Option<Plan<'p>> {
-        self.cut(d, bases, bra, gpus, room, (split, false))
+        let stores = (&square(ks)[..], copy_lens(d.n_ao, ks, n_gpus), n_gpus);
+        self.cut(d, bases, bra, stores, room, (split, false))
     }
 
-    /// [`Self::plan`], and with `past_jk` the batches that stream no row
-    /// of B at a width of their own, past [`Self::jk_width`]
+    /// [`Self::plan`] over stores of `shapes` left and right columns, a
+    /// factor's `(k, k)`, with `copies` the lengths a GPU past gpu0 holds
+    /// copies of; and with `past_jk` the batches that stream no row of B
+    /// at a width of their own, past [`Self::jk_width`]
     /// ([`Self::gradient_batch_width`]).
     fn cut<'p>(
         &self,
         d: &'p EriDims,
         bases: (&'p BasisSet, &'p BasisSet),
         bra: &BraRecords<'_>,
-        (ks, n_gpus): (&[usize], usize),
+        (shapes, copies, n_gpus): (&[(usize, usize)], Vec<usize>, usize),
         room: (usize, usize),
         (split, past_jk): (bool, bool),
     ) -> Option<Plan<'p>> {
@@ -665,11 +832,9 @@ impl EriManager {
             }
         });
 
-        // On several GPUs, D's and each factor's copy on the others.
-        let copies = copy_lens(d.n_ao, ks, n_gpus);
         let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
-        let (staged, width) =
-            self.gradient_batch_width(d, aux, &n_kept, (ks, &copies, n_gpus), room, past_jk)?;
+        let stores = (shapes, &copies[..], n_gpus);
+        let (staged, width) = self.gradient_batch_width(d, aux, &n_kept, stores, room, past_jk)?;
         let batches = aux_batches(aux, width);
         let (rows_max, rows_wide) = (
             batch_rows(aux, staged).max(1),
@@ -680,8 +845,8 @@ impl EriManager {
             .map(|l| l.2)
             .max()
             .unwrap_or(0);
-        let kmax = ks.iter().copied().max().unwrap_or(0);
-        let all_pairs: usize = ks.iter().map(|k| k * k).sum();
+        let kmax = shapes.iter().map(|s| s.0).max().unwrap_or(0);
+        let all_pairs: usize = shapes.iter().map(|(l, k)| l * k).sum();
         // The cells a launch is made of: the most sub-cells of any launch
         // (`docs/gpu_layer.md`, "Deep contractions"), or as many as the
         // room left at this width holds, never fewer than the whole cells
@@ -709,15 +874,15 @@ impl EriManager {
             slot,
             kept,
             aux_atom: shell_atoms(aux),
-            at_pair: ks
+            at_pair: shapes
                 .iter()
-                .scan(0, |at, k| {
+                .scan(0, |at, (l, k)| {
                     let first = *at;
-                    *at += k * k;
+                    *at += l * k;
                     Some(first)
                 })
                 .collect(),
-            ks: ks.to_vec(),
+            shapes: shapes.to_vec(),
             all_pairs,
             kmax,
             rows_max,
@@ -911,7 +1076,7 @@ impl EriManager {
             d,
             bases,
             &ons[GPU0].bra,
-            (&ks, n_gpus),
+            (&square(&ks), copy_lens(d.n_ao, &ks, n_gpus), n_gpus),
             (st0.buf.len(), st0.pinned.len()),
             (into.exchange.is_some(), true),
         ) else {
@@ -1035,6 +1200,290 @@ impl EriManager {
                 w_k.copy_from_slice(&h_wk);
             }
             None => w.iter_mut().zip(h_wk.iter()).for_each(|(v, x)| *v += x),
+        }
+        Ok(())
+    }
+
+    /// The bytes of [`Self::three_center`]'s resident scratch on each GPU,
+    /// `(device, pinned)`, for a molecule of `n_atom` atoms and `pairs`
+    /// Coulomb pairs: what the caller's `mem_budget` declares on every GPU
+    /// of the run, at the start of its region of each kind, and hands
+    /// [`Self::three_center`] the lease of. It holds the bra and aux
+    /// records (the build's scratch, formed again), each pair's fitted
+    /// vector and the accumulators, each with its host end: nothing that
+    /// grows with the store's k columns, whose rows are tenants of the ERI
+    /// buffer ([`Self::three_center_least`]).
+    #[must_use]
+    pub fn three_center_scratch(dims: &EriDims, n_atom: usize, pairs: usize) -> (usize, usize) {
+        let s = store_scratch(dims, n_atom, pairs);
+        (s.base.device.bytes(), s.base.pinned.bytes())
+    }
+
+    /// The `(device, pinned)` bytes of [`Self::three_center`] over a store
+    /// of `n_occ` by `k` orbitals and `pairs` Coulomb pairs on `n_gpus`
+    /// GPUs, at aux batches of one aux shell and every shell pair of
+    /// `dims` kept: what a plan that calls it hands [`Self::new`] as its
+    /// `least`, so the ERI buffer and its staging hold a batch. A batch of
+    /// `r` rows, the widest aux shell's, takes `r (n_col + n_ao² + n_ao
+    /// n_occ + n_occ k)` doubles of the buffer beside the gather's `2
+    /// n_col`, its cells and, on several GPUs, the copies of the pairs'
+    /// densities and the two factors: the DF-RHF pass's bytes with the
+    /// store's `n_occ k` a row where the fitted pairs' `n_occ²` were
+    /// (`docs/mp2_gradient.md`, "What it holds").
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// // Oxygen's five occupied orbitals against its fourteen, two pairs.
+    /// let (n, k) = (dims.n_ao, dims.n_ao);
+    /// let least = |k| EriManager::three_center_least(&dims, &aux, (5, k), 2, 1);
+    /// // The widest aux shell's rows of the store, 8 bytes a double, each
+    /// // region at its 64-byte boundary: nothing else moves with k.
+    /// let rows = (0..aux.nshells())
+    ///     .map(|s| 2 * aux.shells()[s as usize].angular_momentum() as usize + 1)
+    ///     .max()
+    ///     .unwrap();
+    /// let more = 8 * rows * 5 * (k - 5);
+    /// assert!(least(k).0.abs_diff(least(5).0 + more) < 64);
+    /// assert!(least(k).1.abs_diff(least(5).1 + more) < 64);
+    /// let at = |limit| EriManager::three_center_fits(&dims, &aux, (5, n), 2, 1, limit);
+    /// assert!(at(Some(least(k).0 as u64)).is_ok());
+    /// assert!(at(Some(least(k).0 as u64 - 1)).is_err());
+    /// assert!(at(None).is_ok());
+    /// ```
+    #[must_use]
+    pub fn three_center_least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        (n_occ, k): (usize, usize),
+        pairs: usize,
+        n_gpus: usize,
+    ) -> (usize, usize) {
+        let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
+        let copies = store_copy_lens(dims.n_ao, (n_occ, k), pairs, n_gpus);
+        let l = batch_layout(dims, aux, &kept, (&[(n_occ, k)], &copies), (1, 1));
+        (l.r.bytes(), l.p.bytes())
+    }
+
+    /// Refuse a plan whose `[eri] mem_per_gpu` is under what
+    /// [`Self::three_center`] takes at aux batches of one aux shell
+    /// ([`Self::three_center_least`], its arguments): the plan's question,
+    /// which a caller's `mem_budget` asks before any device work, and
+    /// before it hands that least to [`Self::new`], whose limit must hold
+    /// it. With the key unset nothing is refused: the buffer is raised to
+    /// the least ("Sizing", on [`EriManager`]).
+    ///
+    /// # Errors
+    /// `Unsupported`, naming `[eri] mem_per_gpu`, its value and the bytes
+    /// the pass's least batch takes of the ERI buffer.
+    pub fn three_center_fits(
+        dims: &EriDims,
+        aux: &BasisSet,
+        (n_occ, k): (usize, usize),
+        pairs: usize,
+        n_gpus: usize,
+        mem_per_gpu: Option<u64>,
+    ) -> Status {
+        let least = Self::three_center_least(dims, aux, (n_occ, k), pairs, n_gpus).0;
+        match mem_per_gpu {
+            Some(limit) if limit < least as u64 => Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {limit}: the gradient's second pass over a store of \
+                 {n_occ} × {k} orbitals takes {least} bytes of the ERI buffer at aux batches \
+                 of one aux shell; raise it"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// The gradient's three-center term at a caller's three-index density:
+    /// [`Self::gradient`]'s pass two alone, with no pass one and no fit,
+    /// over a store of `n_occ` by `k` orbitals and a list of Coulomb pairs
+    /// (`docs/mp2_gradient.md`, "The store"),
+    ///
+    /// ```text
+    /// Γ_P,mn = 2 s Σ_ip S_P,ip L_mi R_np + Σ_pairs d_P D_mn
+    /// ```
+    ///
+    /// and `Σ Γ d(mn|P)/dR` left in `three_center`, `n_atom × 3` at
+    /// `3 A + k`, hartree/bohr: over the whole Γ, or with `exchange` the
+    /// pairs' part there and the store's in `exchange`, a second `ssgeri3`
+    /// launch per class over the same cells. `store` is `(S, L, R, s)`: S
+    /// the host's `n_aux × n_occ × k`, element `(Q, i, p)` at
+    /// `Q + n_aux (i + n_occ p)`, fitted by its caller
+    /// ([`Self::fit`]); L the left factor, `n_ao × n_occ`, and R the right
+    /// one, `n_ao × k`, both on gpu0, their columns counted from their
+    /// lengths; and the scale s, −1 for the closed-shell exchange. Each of
+    /// `coulomb` is a fitted vector d, `n_aux` on the host, against a
+    /// density D, `n_ao²` on gpu0 ([`CoulombPair`]). The metric's weight is
+    /// the caller's: the pass leaves none.
+    ///
+    /// The DF-RHF gradient is the case `k = n_occ`, `R = L = C_occ`, the
+    /// store the fitted occupied pairs and one pair `(d, D)`, which
+    /// [`Self::gradient`] runs through the same batches, gemms and
+    /// launches; the MP2 gradient's is `k = n_mo`, `R = C`, and the pairs
+    /// `(d, D_rel)` and `(d_rel − d, D)`.
+    ///
+    /// `scratch` is the caller's lease, whose regions on every GPU start
+    /// with [`Self::three_center_scratch`]'s bytes at `coulomb`'s count.
+    /// The locks, `dims` and `bases` are as for [`Self::gradient`]. It
+    /// reads the store, the factors and the densities, and keeps nothing
+    /// of the caller's.
+    ///
+    /// # The pass
+    ///
+    /// The records are formed again on every GPU's stream, gpu0's cut the
+    /// batches, and on several GPUs each density and the two factors
+    /// cross from gpu0 through the host. Then every GPU runs over its run
+    /// of the aux batches, the `g`-th of `n` equal runs, whole aux shells
+    /// at the width [`Self::gradient`]'s pass two takes
+    /// ([`Self::gradient_width`], `docs/gradient.md`, "The batch's
+    /// width"): a batch's rows of S go up, `Y = S Rᵀ`, `r n_occ × n_ao`,
+    /// and `Γᴷ = 2 s Y L`, then each pair's `d ⊗ vec D`, by gemms,
+    /// spherical as built; then `ssgeri3`, one launch per class and aux
+    /// momentum. A batch of `r` rows takes `r (n_ao² + n_ao n_occ + n_occ
+    /// k)` doubles of the ERI buffer. Every GPU's accumulators come down
+    /// and are summed on the host in GPU order. The term does not depend
+    /// on the batches or the GPU count but for the order of the kernels'
+    /// atomic adds and of the sums over the GPUs.
+    ///
+    /// **Its stages** are [`Self::gradient`]'s pass two's: the scope
+    /// `pass two` of the caller's step, and under it on every GPU's
+    /// thread, a batch each, `rows`, `gamma` and `launches`, with `cells`
+    /// under the last.
+    ///
+    /// # Errors
+    /// A launch's, a copy's or the library's failure. `Unsupported` when no
+    /// batch of one aux shell fits the ERI buffer: raise `[eri]
+    /// mem_per_gpu`; [`Self::three_center_fits`] asks the same of a plan.
+    /// `Unsupported`, before anything is launched, for an orbital shell past
+    /// g or an aux shell past l = 8 ([`Self::derivatives_reach`]).
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(lt!(0, coulomb.len()), "at least one Coulomb pair")]
+    #[debug_requires(
+        coulomb.iter().all(|(d, density)| {
+            d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao
+        }),
+        "each pair is n_aux against n_ao × n_ao"
+    )]
+    #[debug_requires(
+        [store.1.len(), store.2.len()].iter().all(|len| {
+            len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
+        }),
+        "each factor is whole columns of n_ao rows, one to n_ao of them"
+    )]
+    #[debug_requires(
+        eq!(store.0.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.1.len() * store.2.len()),
+        "the store is n_aux × n_occ × k"
+    )]
+    #[debug_requires(
+        eq!(three_center.len(), 3 * bases.0.natoms() as usize)
+            && exchange.as_ref().is_none_or(|g| g.len() == 3 * bases.0.natoms() as usize),
+        "each term is n_atom × 3"
+    )]
+    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[track_caller]
+    pub fn three_center(
+        &self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        coulomb: &[CoulombPair<'_>],
+        store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        three_center: &mut [f64],
+        exchange: Option<&mut [f64]>,
+    ) -> Status {
+        let d = dims;
+        Self::derivatives_reach(d)?;
+        let n_atom = bases.0.natoms() as usize;
+        let (slab, left, right, scale) = store;
+        let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        let mut gpus = held.all_gpus();
+        let n_gpus = gpus.len();
+
+        // The records on every GPU, the accumulators zeroed and each
+        // pair's fitted vector in its host end.
+        let threshold = self.threshold;
+        let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
+            StoreOnGpu::form(d, bases, threshold, gpu, scratch, coulomb)
+        })?;
+        let st0 = &state[GPU0];
+        let copies = store_copy_lens(d.n_ao, shape, coulomb.len(), n_gpus);
+        let Some(p) = self.cut(
+            d,
+            bases,
+            &ons[GPU0].bra,
+            (&[shape], copies, n_gpus),
+            (st0.buf.len(), st0.pinned.len()),
+            (exchange.is_some(), true),
+        ) else {
+            return Err(Error::unsupported(
+                "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
+                 raise it",
+            ));
+        };
+        self.gradient_width.store(p.width, Ordering::Relaxed);
+
+        // Each density and the two factors to the other GPUs through the
+        // host, behind the caller's work and the records.
+        let srcs: Vec<Part<'_, f64>> = (coulomb.iter().map(|pair| pair.1))
+            .chain([left, right])
+            .collect();
+        copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
+
+        // The pass, every GPU over its run of the aux batches.
+        let stage = scope!("pass two");
+        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+            .zip(ons.iter_mut())
+            .collect();
+        fan_out(work, |((gpu, st), on)| {
+            let g = gpu.gpu();
+            let run = share(p.batches.len(), g, n_gpus);
+            let copies = copies_of(g, st, &p.gl);
+            let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
+                srcs.clone()
+            } else {
+                (copies.iter().zip(&srcs))
+                    .map(|(copy, src)| part(copy, 0, src.len()))
+                    .collect()
+            };
+            store_pass(&p, run, gpu, st, on, &mine, (shape, scale), slab)
+        })?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
+
+        // The sums over the GPUs in GPU order, on the host.
+        let mut ons = ons.into_iter();
+        let mut on0 = ons.next().expect("at least one GPU");
+        let mut h_g = on0.h_g.take().expect("the accumulators' host end is home");
+        for mut on in ons {
+            let g = on.h_g.take().expect("the accumulators' host end is home");
+            h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
+        }
+        three_center.copy_from_slice(&h_g[..3 * n_atom]);
+        if let Some(g_k) = exchange {
+            g_k.copy_from_slice(&h_g[3 * n_atom..]);
         }
         Ok(())
     }
@@ -1319,8 +1768,8 @@ fn pass_one(
         };
         {
             let mut pairs = pairs.lock().unwrap_or_else(PoisonError::into_inner);
-            for (&k, &at) in p.ks.iter().zip(&p.at_pair) {
-                for col in 0..k * k {
+            for (&(l, k), &at) in p.shapes.iter().zip(&p.at_pair) {
+                for col in 0..l * k {
                     let from = &a_host[rows * (at + col)..][..rows];
                     pairs[q * (at + col) + p0..][..rows].copy_from_slice(from);
                 }
@@ -1604,7 +2053,11 @@ fn pass_two(
         gpu,
         st,
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
-        (&*fitted, inputs, pairs),
+        (
+            &[(part(&*fitted, 0, p.d.n_aux), inputs.0)],
+            &stores_of(&inputs.1),
+            pairs,
+        ),
         (Kernel::Gradient, g),
     )?;
     // The results down on the ring stream behind every launch, one wait.
@@ -1617,6 +2070,72 @@ fn pass_two(
         .join(up.download(h_g.take().expect("the accumulators' host end is home"), &*g)?)?;
     let ((wk_home, d_home), g_home) = ring_wait!(downs)?;
     (*h_wk, *h_d, *h_g) = (Some(wk_home), Some(d_home), Some(g_home));
+    ring.record_join()?;
+    ring.join_into(gpu.stream())
+}
+
+/// A pass over a caller's store on one GPU ([`EriManager::three_center`]),
+/// over its `run` of the aux batches: the pairs' fitted vectors up from
+/// their host end, then the gradient's [`three_center`] into `on.g` at
+/// `mine`, the GPU's densities, one a pair, then its left and right
+/// factors, of `shape` columns at `scale`; at the end the accumulators
+/// down into their host end.
+#[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
+fn store_pass(
+    p: &Plan<'_>,
+    run: Range<usize>,
+    gpu: &mut GpuResources,
+    st: &mut GpuState,
+    on: &mut StoreOnGpu<'_>,
+    mine: &[Part<'_, f64>],
+    (shape, scale): ((usize, usize), f64),
+    slab: &[f64],
+) -> Status {
+    let StoreOnGpu {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+        fitted,
+        g,
+        h_d,
+        h_g,
+    } = on;
+    let q = p.d.n_aux;
+    // The fitted vectors up on the ring stream, behind the records.
+    {
+        let ring: &ForkStream = &st.ring[0];
+        ring.fork_from(gpu.stream())?;
+        let home = h_d.take().expect("the fitted vectors' host end is home");
+        let d_up = ring.stream().upload(&mut *fitted, home)?;
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        *h_d = Some(ring_wait!(d_up)?);
+    }
+    let (densities, factors) = mine.split_at(mine.len() - 2);
+    let coulomb: Vec<_> = (densities.iter().enumerate())
+        .map(|(i, &density)| (part(&*fitted, q * i, q), density))
+        .collect();
+    let stores = [Store {
+        left: factors[0],
+        right: factors[1],
+        shape,
+        scale,
+    }];
+    three_center(
+        p,
+        run,
+        gpu,
+        st,
+        (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
+        (&coulomb, &stores, slab),
+        (Kernel::Gradient, g),
+    )?;
+    // The accumulators down on the ring stream behind every launch.
+    let ring: &ForkStream = &st.ring[0];
+    ring.fork_from(gpu.stream())?;
+    let home = h_g.take().expect("the accumulators' host end is home");
+    *h_g = Some(ring_wait!(ring.stream().download(home, &*g)?)?);
     ring.record_join()?;
     ring.join_into(gpu.stream())
 }
@@ -1652,9 +2171,10 @@ impl Kernel {
 }
 
 /// A three-center pass's second pass on one GPU, over its `run` of the aux
-/// batches: a batch's rows of each fitted c up from `pairs`, then `Y = c
-/// Cᵀ` and `Γᴷ += 2 s Y C`, and `Γᴶ = d ⊗ vec D` at d's rows of `fitted`,
-/// by gemms, spherical as built; then `kernel`, one launch per class and
+/// batches: a batch's rows of each store up from `pairs`, then per store
+/// `Y = S Rᵀ` and `Γᴷ += 2 s Y L`, its right and left factors, and per
+/// Coulomb pair `Γᴶ += d ⊗ vec D` at d's rows of the batch, by gemms,
+/// spherical as built; then `kernel`, one launch per class and
 /// aux momentum on the ring stream, the batch's row count its `n_aux`,
 /// adding into `acc`: its first term over Γᴶ + Γᴷ, or with `p.split` Γᴶ's
 /// into its first term and Γᴷ's into its second, each
@@ -1670,11 +2190,7 @@ pub(super) fn three_center(
         &BraRecords<'_>,
         (&DeviceScratch<'_, f64>, &[i32], &[i32]),
     ),
-    (fitted, (coulomb, exchange), pairs): (
-        &DeviceScratch<'_, f64>,
-        (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
-        &[f64],
-    ),
+    (coulomb, stores, pairs): (&[(Part<'_, f64>, Part<'_, f64>)], &[Store<'_>], &[f64]),
     (kernel, acc): (Kernel, &mut DeviceScratch<'_, f64>),
 ) -> Status {
     let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_wide, p.all_pairs);
@@ -1702,8 +2218,8 @@ pub(super) fn three_center(
         let (ni, n2i) = (n as i32, n2 as i32);
         let stage = scope!(trace, "rows");
         let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
-        for (&k, &at) in p.ks.iter().zip(&p.at_pair) {
-            for col in 0..k * k {
+        for (&(l, k), &at) in p.shapes.iter().zip(&p.at_pair) {
+            for col in 0..l * k {
                 c_host[rows * (at + col)..][..rows]
                     .copy_from_slice(&pairs[q * (at + col) + p0..][..rows]);
             }
@@ -1713,41 +2229,41 @@ pub(super) fn three_center(
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
         stage.end([gpu.stream(), up])?;
-        let d_rows = part(fitted, p0, rows);
         let mut gamma = part_mut(&mut squares, 0, rows * n2);
-        // Γᴷ: per factor Y_(Q i),n = Σ_j c_Q,ij C_nj, then for each n the
-        // rows × n_ao block 2 s Σ_i Y_(Q i),n C_mi, at Q + rows (m + n_ao n).
+        // Γᴷ: per store Y_(Q i),n = Σ_p S_Q,ip R_np, then for each n the
+        // rows × n_ao block 2 s Σ_i Y_(Q i),n L_mi, at Q + rows (m + n_ao n).
         let mut exchange_terms =
             |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
-                for (i, (&(c, k, scale), &at)) in exchange.iter().zip(&p.at_pair).enumerate() {
-                    let ki = k as i32;
-                    let rk = r * ki;
+                for (i, (store, &at)) in stores.iter().zip(&p.at_pair).enumerate() {
+                    let (l, k) = store.shape;
+                    let (li, ki) = (l as i32, k as i32);
+                    let rl = r * li;
                     gpu.gemm(
                         OP_N,
                         OP_T,
-                        rk,
+                        rl,
                         ni,
                         ki,
                         1.0,
-                        &part(&ab, rows * at, rows * k * k),
-                        rk,
-                        &c,
+                        &part(&ab, rows * at, rows * l * k),
+                        rl,
+                        &store.right,
                         ni,
                         0.0,
-                        &mut part_mut(&mut xy, 0, rows * n * k),
-                        rk,
+                        &mut part_mut(&mut xy, 0, rows * n * l),
+                        rl,
                     )?;
                     gpu.gemm_strided_batched(
                         OP_N,
                         OP_T,
                         r,
                         ni,
-                        ki,
-                        2.0 * scale,
-                        &part(&xy, 0, rows * n * k),
+                        li,
+                        2.0 * store.scale,
+                        &part(&xy, 0, rows * n * l),
                         r,
-                        i64::from(rk),
-                        &c,
+                        i64::from(rl),
+                        &store.left,
                         ni,
                         0,
                         if i == 0 { beta } else { 1.0 },
@@ -1759,12 +2275,18 @@ pub(super) fn three_center(
                 }
                 Ok(())
             };
-        // Γᴶ = d ⊗ vec D over the batch's rows, added at `beta`.
+        // Γᴶ = Σ d ⊗ vec D over the batch's rows, each pair's d and D,
+        // added at `beta`.
         let coulomb_term =
             |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
-                gpu.gemm(
-                    OP_N, OP_N, r, n2i, 1, 1.0, &d_rows, r, &coulomb, 1, beta, gamma, r,
-                )
+                for (i, (fitted, density)) in coulomb.iter().enumerate() {
+                    let d_rows = part(fitted, p0, rows);
+                    let beta = if i == 0 { beta } else { 1.0 };
+                    gpu.gemm(
+                        OP_N, OP_N, r, n2i, 1, 1.0, &d_rows, r, density, 1, beta, gamma, r,
+                    )?;
+                }
+                Ok(())
             };
         let mut uploads = Vec::new();
         let stage = scope!(trace, "gamma");
@@ -1815,7 +2337,7 @@ pub(super) fn three_center(
         } else {
             // Both kernels are linear in Γ: one pass over Γᴶ + Γᴷ.
             exchange_terms(gpu, &mut gamma, 0.0)?;
-            coulomb_term(gpu, &mut gamma, if exchange.is_empty() { 0.0 } else { 1.0 })?;
+            coulomb_term(gpu, &mut gamma, if stores.is_empty() { 0.0 } else { 1.0 })?;
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
             let stage = scope!(trace, "launches");
@@ -1958,4 +2480,98 @@ fn launch_batch<'s>(
         }
     }
     Ok(flight)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The pass over a caller's store against its ERI buffer and its
+    //! scratch, and the plan's refusal (host arithmetic, no device).
+
+    use fb_core::error_handling::ErrorKind;
+
+    use super::*;
+
+    /// Water's dimensions and aux basis in cc-pVDZ with cc-pVDZ-JKFIT.
+    fn water() -> (EriDims, BasisSet) {
+        let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
+        let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
+        let basis = fb_io::basis::resolve_basis("cc-pvdz")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap();
+        let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+            .unwrap()
+            .primitive_normalized()
+            .place(&molecule)
+            .unwrap();
+        (EriDims::count(&basis, Some(&aux)), aux)
+    }
+
+    /// The dry plan's bytes at k = `n_mo`, water's five occupied orbitals
+    /// against its 24, on one GPU and on two.
+    ///
+    /// - At k = `n_occ`, one Coulomb pair and one GPU the least is the
+    ///   DF-RHF pass's layout at a batch of one aux shell, to the byte:
+    ///   the same regions.
+    /// - At k = `n_mo` a batch of r rows, the widest aux shell's, takes
+    ///   `r n_occ (k − n_occ)` doubles more of the buffer and of its
+    ///   staging, the store's rows, and nothing else moves: Y is `r n_ao
+    ///   n_occ` at either k. To a region's 64-byte boundary.
+    /// - On two GPUs the buffer also holds a copy of each pair's density
+    ///   and of the two factors, and the staging the longest of them.
+    /// - The scratch is the DF-RHF pass's less `Wᴷ`, `n_aux²` of each
+    ///   kind, plus a fitted vector a pair past the first; no k is in it.
+    /// - A plan at the least limit is taken, one with the key unset too,
+    ///   and one a byte under it is refused `Unsupported`, naming `[eri]
+    ///   mem_per_gpu`, its value and the bytes the least takes.
+    #[test]
+    fn the_stores_least_at_every_orbital_is_the_hf_batch_and_its_wider_rows() {
+        let (d, aux) = &water();
+        let (n, q, o) = (d.n_ao, d.n_aux, 5);
+        let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
+        let rows = batch_rows(aux, 1);
+        assert_eq!((n, rows), (24, 7), "water's orbitals and widest aux shell");
+        let hf = batch_layout(d, aux, &kept, (&square(&[o]), &[]), (1, 1));
+        let at = |k, pairs, gpus| EriManager::three_center_least(d, aux, (o, k), pairs, gpus);
+        assert_eq!(at(o, 1, 1), (hf.r.bytes(), hf.p.bytes()));
+        let more = 8 * rows * o * (n - o);
+        for (kind, narrow, wide) in [
+            ("device", at(o, 2, 1).0, at(n, 2, 1).0),
+            ("pinned", at(o, 2, 1).1, at(n, 2, 1).1),
+        ] {
+            assert!(
+                wide.abs_diff(narrow + more) < 64,
+                "{kind}: {wide} bytes at k = n_mo against {narrow} and {more} more"
+            );
+        }
+        // Two densities and the two factors on a GPU past gpu0, each at
+        // its 64-byte boundary; the staging holds the longest, a density.
+        let copies = 8 * (2 * n * n + n * o + n * n);
+        let (one, two) = (at(n, 2, 1), at(n, 2, 2));
+        assert!(two.0.abs_diff(one.0 + copies) < 4 * 64);
+        assert!(two.1.abs_diff(one.1 + 8 * n * n) < 64);
+
+        let n_atom = aux.natoms() as usize;
+        let hf = EriManager::gradient_scratch(d, n_atom);
+        let one = EriManager::three_center_scratch(d, n_atom, 1);
+        let two = EriManager::three_center_scratch(d, n_atom, 2);
+        assert_eq!((q * q) % 8, 0, "Wᴷ ends at a 64-byte boundary");
+        assert_eq!((hf.0 - one.0, hf.1 - one.1), (8 * q * q, 8 * q * q));
+        assert!(two.0.abs_diff(one.0 + 8 * q) < 64 && two.1.abs_diff(one.1 + 8 * q) < 64);
+
+        let least = at(n, 2, 1).0 as u64;
+        let plan = |limit| EriManager::three_center_fits(d, aux, (o, n), 2, 1, limit);
+        assert!(plan(Some(least)).is_ok() && plan(None).is_ok());
+        let refused = plan(Some(least - 1)).unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Unsupported);
+        let said = refused.to_string();
+        for part in [
+            "[eri] mem_per_gpu".to_owned(),
+            (least - 1).to_string(),
+            least.to_string(),
+        ] {
+            assert!(said.contains(&part), "{said}: no {part}");
+        }
+    }
 }

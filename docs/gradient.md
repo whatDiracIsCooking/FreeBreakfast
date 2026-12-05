@@ -524,6 +524,23 @@ whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host'
 its shape, with its weight `W[A, B]`
 ([`mp2_gradient.md`](mp2_gradient.md), "The store"), its chunks in the
 ERI buffer and its sum in the scratch `EriManager::fit_scratch` sizes.
+`EriManager::three_center` is pass two alone, with no pass one and no
+fit, over a caller's three-index density
+([`mp2_gradient.md`](mp2_gradient.md), "The store"): a host store
+`n_aux × n_occ × k`, a left factor of `n_occ` columns and a right one of
+k on gpu0, a scale, and a list of Coulomb pairs, each a fitted vector on
+the host against a density on gpu0. Γ of a batch is their sum,
+`2 s Σ S L R + Σ d ⊗ vec D`, by the same gemms: `Y = S Rᵀ`, a row's
+`n_ao n_occ`, then `Γᴷ = 2 s Y L`, then each pair's rank-one update. The
+DF-RHF pass is its case k = `n_occ`, both factors C_occ, the store the
+fitted pairs and the one pair `(d, D)`, and runs the same batches and
+launches, as the Hessian's explicit pass does. A batch of r rows takes
+`r (n_ao² + n_ao n_occ + n_occ k)` doubles of the buffer, the store's
+`n_occ k` where the fitted pairs' `n_occ²` were, and its width is pass
+two's; `EriManager::three_center_least` is the bytes a plan hands the
+manager for a batch of one aux shell, `EriManager::three_center_fits`
+its refusal, and `EriManager::three_center_scratch` the records, the
+pairs' vectors and the accumulators in the caller's scratch.
 Its caller reads the manager as any reader of it does
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
 pass reads B's rows as follows:

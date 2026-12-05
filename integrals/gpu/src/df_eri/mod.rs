@@ -49,6 +49,13 @@
 //!   weight, `L⁻ᵀ A` left in the store and `W[A, B]` on the host, its
 //!   resident scratch [`EriManager::fit_scratch`]'s
 //!   (`docs/mp2_gradient.md`, "The store").
+//! - [`EriManager::three_center`]: the gradient pass's second pass alone
+//!   over a caller's store of `n_occ` by k orbitals, its two factors and
+//!   its Coulomb pairs ([`CoulombPair`]), the three-center term left on
+//!   the host, with [`EriManager::three_center_scratch`],
+//!   [`EriManager::three_center_least`] and
+//!   [`EriManager::three_center_fits`] the plan's questions
+//!   (`docs/mp2_gradient.md`, "The store").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -119,7 +126,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 // The conventional ERI's pass crosses its vectors and sums its fragments as
 // a J/K pass does (`crate::conventional`).
 pub(crate) use fragments::{Fragment, broadcast, reduce};
-pub use gradient::{ExchangeFactor, GradientInto};
+pub use gradient::{CoulombPair, ExchangeFactor, GradientInto};
 pub use hessian::HessianInto;
 pub use manager::EriManager;
 pub use pass::pair_columns;
