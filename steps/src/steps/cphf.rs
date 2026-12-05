@@ -222,6 +222,13 @@ impl System<'_> {
         )
     }
 
+    /// `M U − B` of the last [`System::solve`]'s first `columns` columns,
+    /// `n_vir n_occ` each, side by side: the vectors whose norms are its
+    /// true residuals ([`Solver::residual`]), held until the next solve.
+    pub(crate) fn residual(&self, columns: usize) -> Part<'_, f64> {
+        self.solver.residual(columns)
+    }
+
     /// `G = J − ½ K` of the first `m` densities `L_c C_oᵀ + C_o L_cᵀ`,
     /// `L_c` the `n_ao × n_occ` blocks the caller wrote into
     /// [`System::left`], into the first `m` of [`System::sums`]: the

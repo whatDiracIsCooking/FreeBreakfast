@@ -377,6 +377,15 @@ impl Solver<'_> {
         *home = Some(h);
         Ok(sweeps)
     }
+
+    /// `A x − b` of the last solve's first `columns` columns, side by side,
+    /// `n` each: the vectors whose norms are its true residuals, held
+    /// until the next solve. The stationary forms that read a solution's
+    /// error at second order take it (`docs/hessian.md`, "The equations").
+    #[debug_requires(le!(columns, self.k), "at most the layout's k columns")]
+    pub(crate) fn residual(&self, columns: usize) -> Part<'_, f64> {
+        part(&self.gathered, 0, self.n * columns)
+    }
 }
 
 /// `into[i] = u_i · v_i` for the `m` columns of order `n` of `u` and `v`,

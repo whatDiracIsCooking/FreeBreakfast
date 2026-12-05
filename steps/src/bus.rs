@@ -1710,7 +1710,7 @@ impl GradientTable {
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.hessian.unwrap();
-/// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-10, 100));
+/// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
@@ -1728,7 +1728,11 @@ pub struct HessianTable {
     /// explicit part reads. Default false: the sum alone.
     pub terms: bool,
     /// The CPHF's absolute tolerance on each column's residual norm,
-    /// positive. Default 1e-10.
+    /// positive. Default 1e-6: the Hessian's response term and the dipole
+    /// derivative read U in forms stationary in the solves, off by at most
+    /// `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, 4e-11 at 1e-6 and a gap of 0.1
+    /// hartree, against the 1e-7 and 1e-8 bars (`docs/hessian.md`, "The
+    /// bars").
     pub tolerance: f64,
     /// The most sweeps a batch of the CPHF takes, at least 1; a column
     /// still above the tolerance after them fails the run with
@@ -1749,7 +1753,7 @@ impl Default for HessianTable {
     fn default() -> Self {
         HessianTable {
             terms: false,
-            tolerance: 1e-10,
+            tolerance: 1e-6,
             max_iterations: 100,
             load: false,
             write: None,

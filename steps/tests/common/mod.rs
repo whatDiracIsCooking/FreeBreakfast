@@ -50,6 +50,12 @@ static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::Allo
 /// within a few 1e-11 (`chain_device.rs`).
 pub const ENERGY_BAR: f64 = 1e-9;
 
+/// The CPHF tolerance the reference cases keep, `[hessian] tolerance`
+/// before the stationary forms loosened its default (`docs/hessian.md`,
+/// "The bars"): U is held to PySCF's at first order in it, and the
+/// stretched dimer's bars carry each column's residual through U.
+pub const TIGHT_CPHF: f64 = 1e-10;
+
 /// v0.0.2's recorded DF-RHF energies in cc-pVDZ over cc-pVDZ-JKFIT,
 /// hartree, of `tests/data`'s `h2o.xyz`, `benzene.xyz` and
 /// `ethylene_meci856.xyz`: `experimental/rust/v0.0.2/README.md` (the
@@ -190,7 +196,8 @@ fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
 /// upstream of it with files loaded from the case's committed run
 /// directory, `runs/<case>` (`docs/testing.md`, "The steps' tests"): its
 /// geometry, charge, multiplicity, sets and `[eri]` the fixture's, `input`
-/// the directory and `[scf] load = true`; `output` unset, NaN-filled. The
+/// the directory and `[scf] load = true`; a Hessian's CPHF at
+/// [`TIGHT_CPHF`]; `output` unset, NaN-filled. The
 /// fixtures hold the SCF's files, so the SCF is the step loaded; the
 /// steps before it run, and so does the ERI, whose `b.npy` is not
 /// committed (`docs/step_files.md`, "B's layout"). A downstream step's
@@ -224,6 +231,9 @@ pub fn loaded(case: &str, calculation: Calculation) -> Config {
         .as_mut()
         .expect("a fixture's config has [scf]")
         .load = true;
+    if let Some(hessian) = config.hessian.as_mut() {
+        hessian.tolerance = TIGHT_CPHF;
+    }
     config
 }
 
