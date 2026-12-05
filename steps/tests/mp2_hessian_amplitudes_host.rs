@@ -13,6 +13,8 @@
 //!   slabs are a third of the whole batch's (nothing of `3 n_atom n_aux
 //!   n_act n_vir` is held: the slabs go with the batch); a byte under
 //!   it, `InvalidConfig` naming the key, its value and the bytes.
+//! - `[mp2] mem_per_gpu` where every atom's batch fits but leaves the
+//!   phase narrow: the batch of the fewest phase tasks, one atom.
 //! - The step in a graph under `calculation = "mp2_gradient"`:
 //!   `InvalidConfig` naming `"mp2_hessian"`.
 //! - `[eri] mem_per_gpu` a byte under the least of the calculation's
@@ -163,6 +165,25 @@ fn the_least_mp2_limit_holds_one_atom_and_a_byte_under_is_refused() {
         )) && error.message.contains(&format!("need {least} bytes")),
         "{error}"
     );
+}
+
+/// `[mp2] mem_per_gpu = 1000000` holds every atom's first-order `B_ia`
+/// in one batch, 634,752 bytes, beside the phase's least, 125,832; but
+/// what that batch leaves cuts the phase to one orbital a block and two
+/// perturbations a pass, 20 tasks, where a batch of one atom leaves it
+/// all four orbitals and the atom's three coordinates in one pass, three
+/// batches of one task each. The step takes the batch of the fewest
+/// tasks, one atom.
+#[test]
+fn the_batch_is_the_one_of_the_fewest_tasks_not_the_widest() {
+    let limit = 1_000_000;
+    assert!(9 * 8 * SLAB + fb_mp2::ResponsePhase::least_bytes(116, 4, 19) <= limit);
+    let plan = dry(
+        config("", &tables(&format!("mem_per_gpu = {limit}\n"))),
+        true,
+    )
+    .expect("the limit plans");
+    assert_eq!(plan.output(Mp2HessianAmplitudesStep).atoms(), 1);
 }
 
 /// The step in a graph whose config does not plan it, `calculation =
