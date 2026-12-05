@@ -616,11 +616,13 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   gradient's `A` before its fit, held once: where a run's graph has the
   store, the gradient reads `(ij|Q)` from it and skips its first pass
   (#2583), rather than forming a second copy.
-- **Its files come with its plan.** `plan` adds only a step with its
-  files ([`step_files.md`](step_files.md), "Files"), and no calculation
-  plans this one yet: the reader that first plans it gives it `[mo_store]
-  write` and `load`, the three blocks as `.npy` files in their rows, which
-  are also the direct check against PySCF's transformed `cderi`.
+- **Its files are the blocks.** `mo_store_oo.npy`, `mo_store_vo.npy`
+  and `mo_store_vv.npy`, each `n_pair × n_aux` in Fortran order, the
+  rows' bytes as they are, so numpy's transpose is PySCF's transformed
+  `cderi` and a written store is a direct check against it
+  ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table,
+  with `write` and `load`, comes with the first reader that plans the
+  step; until then it writes nothing.
 - **What the plan refuses**: a set `[eri] mem_per_gpu` under the store's
   least transform at one aux row (`EriManager::mo_store_fits`), and the
   blocks with the chunk past the host cap, naming their bytes, both in

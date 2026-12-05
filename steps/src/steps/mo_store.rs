@@ -3,8 +3,15 @@
 //! [`mo_store`](EriManager::mo_store) at the converged C, on every GPU,
 //! its `Output` the blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` on the host
 //! heap beside AO B, which stays `eri`'s `Output`. It reads `eri` and
-//! `scf`. No calculation plans it yet: its first reader does, and gives it
-//! its files, which [`plan`](crate::plan) asks of a step it adds.
+//! `scf`. No calculation plans it yet: its first reader does, with a
+//! `[mo_store]` table for its `write` and `load`.
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), written at the step's
+//! end when it writes and read in place of the work by its load:
+//! `mo_store_oo.npy`, `mo_store_vo.npy` and `mo_store_vv.npy`, each block
+//! `n_pair × n_aux` in Fortran order, the slab's bytes as they are: row `Q`
+//! of the store is column `Q` of the file, so numpy's transpose is PySCF's
+//! transformed `cderi`, `(n_aux, n_pair)`.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
@@ -12,10 +19,25 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 
-use crate::bus::{MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Files, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file};
+
+/// The blocks' files, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`.
+const FILES: [&str; 3] = ["mo_store_oo.npy", "mo_store_vo.npy", "mo_store_vv.npy"];
+
+/// The blocks' shapes at `dims`, `n_pair × n_aux` each; empty for a shell
+/// the step refuses.
+fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
+    let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
+    let q = dims.eri.n_aux;
+    [
+        Vec::from([o * (o + 1) / 2, q]),
+        Vec::from([v * o, q]),
+        Vec::from([v * (v + 1) / 2, q]),
+    ]
+}
 
 /// The `mo_store` step: all-GPU, reading the manager and the SCF.
 #[derive(Clone, Copy)]
@@ -143,10 +165,12 @@ impl Step<MainBus> for MoStoreStep {
         })
     }
 
-    /// The store at the SCF's C.
+    /// The store at the SCF's C, or, loading, the step's files in its
+    /// place; then its files when it writes.
     ///
     /// # Errors
-    /// [`EriManager::mo_store`]'s; the wrapper names the step.
+    /// [`EriManager::mo_store`]'s; the wrapper names the step. A file's
+    /// `Io`.
     fn run(
         out: &mut MoStoreOutput,
         view: &View<'_, MainBus, Self>,
@@ -156,18 +180,55 @@ impl Step<MainBus> for MoStoreStep {
     ) -> Status {
         let shared = view.shared();
         let (o, v) = orbitals(shared)?;
-        let n = shared.dims.n_ao;
-        let scf = view.read(ScfStep);
-        let manager = view.read(EriStep);
-        out.width = manager.fitted()?.mo_store(
-            (&shared.dims.eri, &shared.basis),
-            held,
-            (part(scf.c_device(), 0, n * (o + v)), o, v),
-            &mut out.chunk,
-            (&mut out.oo, &mut out.vo, &mut out.vv),
-        )?;
+        let shapes = shapes(&shared.dims);
+        if shared.loads(Self::NAME) {
+            for ((file, shape), block) in
+                FILES
+                    .iter()
+                    .zip(&shapes)
+                    .zip([&mut out.oo, &mut out.vo, &mut out.vv])
+            {
+                read_file::<Self>(shared, file, shape, block)?;
+            }
+        } else {
+            build(out, view, held, (o, v))?;
+        }
+        for ((file, shape), block) in FILES.iter().zip(&shapes).zip([&out.oo, &out.vo, &out.vv]) {
+            write_file::<Self>(shared, file, shape, block)?;
+        }
         Ok(())
     }
+}
+
+/// The blocks' files (the module doc's "Its files").
+impl Files for MoStoreStep {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        FILES.into_iter().zip(shapes(dims)).collect()
+    }
+}
+
+/// The store's build at the SCF's C into `out`.
+///
+/// # Errors
+/// [`EriManager::mo_store`]'s.
+fn build(
+    out: &mut MoStoreOutput,
+    view: &View<'_, MainBus, MoStoreStep>,
+    held: &mut Held<'_>,
+    (o, v): (usize, usize),
+) -> Status {
+    let shared = view.shared();
+    let n = shared.dims.n_ao;
+    let scf = view.read(ScfStep);
+    let manager = view.read(EriStep);
+    out.width = manager.fitted()?.mo_store(
+        (&shared.dims.eri, &shared.basis),
+        held,
+        (part(scf.c_device(), 0, n * (o + v)), o, v),
+        &mut out.chunk,
+        (&mut out.oo, &mut out.vo, &mut out.vv),
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

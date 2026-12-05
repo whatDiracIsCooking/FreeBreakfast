@@ -573,7 +573,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 23, "the steps");
+        assert_eq!(steps, 24, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric
