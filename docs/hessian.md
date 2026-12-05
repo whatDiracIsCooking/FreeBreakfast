@@ -2207,10 +2207,13 @@ and card, one run, at `[resources] device_cap_mib = 7168` and `[hessian]
 max_iterations = 1` (the CPHF then fails after one sweep, after
 `df_hessian`): Pipek-Mezey in 6 sweeps, 0.085 s, and the window keeps
 16524 of 24025 pairs, 68.8 %, against the count's 70 %. `df_hessian`'s
-pass took 734.9 s. The four terms
-that scale with the rows were about 245 s by #2701's scaling, so the
-window's 31 % is about 76 s; gathered rows in place of the window would
-keep the pairs' 52.7 % (#2774).
+pass took 734.9 s against 863.4 s
+with the key absent, the same binary and config otherwise, the next
+run: 128.5 s, 14.9 % of the step, more than the about 76 s the window's
+31 % of #2701's 245 s scaled terms gives, its batch's walks over fewer
+rows cheaper than their scaling. The exchange cross terms differ by
+3.0e-9 of 0.71, Coulomb's by 9.4e-11, against the bar's 1e-6. Gathered
+rows in place of the window would keep the pairs' 52.7 % (#2774).
 
 ## Open
 
