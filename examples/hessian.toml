@@ -38,6 +38,7 @@ write = false
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
 tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, the default
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
+moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
 explicit_orbital_hessian = false  # default false: true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true
