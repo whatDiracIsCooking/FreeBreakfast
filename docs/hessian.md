@@ -854,8 +854,8 @@ within the 8,192 B target in its default form keeps it; every other
 takes its lowest-stack form, which `lowstack.py` lists: compact for 40
 classes of `ssgeri3` and the same 40 of `ssxeri3`, the spanning windows
 for every class of `ssd2eri3` but ⟨0,0,7⟩, ⟨0,0,8⟩, ⟨0,1,7⟩ and
-⟨0,1,8⟩ and, since the timing below (#2481), but ⟨2,4,4⟩ and ⟨4,4,4⟩,
-in the warp-shared tower. The default, per-item `ssd2eri3⟨4,4,7⟩` and `⟨4,4,8⟩`, 41,392
+⟨0,1,8⟩ and, since the timings below (#2481, #2689), but ⟨2,4,4⟩,
+⟨2,4,5⟩, ⟨2,4,6⟩, ⟨3,4,5⟩ and ⟨4,4,4⟩, in the warp-shared tower. The default, per-item `ssd2eri3⟨4,4,7⟩` and `⟨4,4,8⟩`, 41,392
 and 45,408 B, would pass the 41,120 B bar; in the spanning windows they
 hold 13,008 and 16,208 B, with 8.7 to 37.7 KB of shared memory a warp
 over the family's new classes. The largest stack of the three families
@@ -887,8 +887,37 @@ time on both cards in both systems.
 the family's largest, the per-item (df|d)'s 16,816 B. ⟨4,4,8⟩ is slower
 in it on the 3080 in both systems. ⟨3,4,6⟩ is too, by 8 %, in ZnH₂ alone,
 whose 200 cells are not one wave of the 3080, and 0.59–0.73× everywhere
-else; by the rule it stays in the spanning windows. Every untimed class
-keeps the form stack picked.
+else; by the rule it stays in the spanning windows.
+
+**Their neighbours** (#2689): ⟨2,4,5–8⟩, ⟨3,4,5–7⟩ and ⟨4,4,5–7⟩,
+timed the same way and by the same rule, ⟨3,4,6⟩ again beside them, in
+one process a card and form: ZnH₂ first, the median of 3 launches after
+one warm-up, then Zn₄, one launch a class, its kernels already loaded.
+⟨3,4,6⟩ repeats #2481's numbers within 2 %.
+
+| Class | Cells, ZnH₂ / Zn₄ | 3080 ZnH₂, ms | 3080 Zn₄, ms | gfx1200 ZnH₂, ms | gfx1200 Zn₄, ms | Stack / shared a warp, sm_86, spanning → tower | Form |
+|---|---|---|---|---|---|---|---|
+| `⟨2,4,5⟩` | 2,720 / 4,096 | 647 → 527 (0.81×) | 38,592 → 32,297 (0.84×) | 1,154 → 842 (0.73×) | 68,157 → 50,333 (0.74×) | 4,480 / 19,040 → 8,160 / 9,520 B | tower |
+| `⟨2,4,6⟩` | 1,700 / 3,840 | 360 → 279 (0.77×) | 18,934 → 15,706 (0.83×) | 561 → 416 (0.74×) | 29,180 → 26,283 (0.90×) | 5,016 / 20,960 → 8,656 / 10,480 B | tower |
+| `⟨2,4,7⟩` | 136 / 3,072 | 52 → 55 (1.06×) | 2,031 → 1,441 (0.71×) | 70 → 47 (0.66×) | 3,576 → 2,484 (0.69×) | 6,144 / 23,136 → 8,896 / 11,568 B | spanning |
+| `⟨2,4,8⟩` | 34 / 2,048 | 48 → 53 (1.11×) | 788 → 521 (0.66×) | 48 → 46 (0.97×) | 1,310 → 857 (0.65×) | 8,920 / 25,584 → 9,328 / 12,792 B | spanning |
+| `⟨3,4,5⟩` | 640 / 3,072 | 277 → 231 (0.83×) | 14,888 → 11,628 (0.78×) | 440 → 316 (0.72×) | 25,557 → 20,132 (0.79×) | 5,456 / 23,984 → 10,768 / 11,992 B | tower |
+| `⟨3,4,6⟩` | 200 / 5,120 | 127 → 138 (1.09×) | 7,965 → 4,689 (0.59×) | 237 → 175 (0.74×) | 12,748 → 8,925 (0.70×) | 6,544 / 26,160 → 11,040 / 13,080 B | spanning |
+| `⟨3,4,7⟩` | 16 / 1,024 | 99 → 104 (1.05×) | 911 → 577 (0.63×) | 76 → 79 (1.04×) | 1,634 → 943 (0.58×) | 9,008 / 28,608 → 11,200 / 14,304 B | spanning |
+| `⟨4,4,5⟩` | 160 / 2,240 | 192 → 216 (1.12×) | 6,229 → 4,168 (0.67×) | 303 → 253 (0.83×) | 10,485 → 7,489 (0.71×) | 7,104 / 29,520 → 12,800 / 14,760 B | spanning |
+| `⟨4,4,6⟩` | 50 / 2,000 | 170 → 179 (1.05×) | 2,624 → 1,700 (0.65×) | 146 → 155 (1.06×) | 4,646 → 3,360 (0.72×) | 9,472 / 31,968 → 13,072 / 15,984 B | spanning |
+| `⟨4,4,7⟩` | 4 / 160 | 195 → 214 (1.10×) | 501 → 358 (0.72×) | 162 → 163 (1.01×) | 694 → 450 (0.65×) | 13,008 / 34,704 → 14,608 / 17,352 B | spanning |
+
+⟨2,4,5⟩, ⟨2,4,6⟩ and ⟨3,4,5⟩ take the tower, 0.72–0.90× in every
+measurement, at more stack by decision, for the speed (8,160, 8,656 and
+10,768 B, under the per-item (df|d)'s 16,816 B). The other seven are
+0.58–0.83× in Zn₄ on both cards but 1.05–1.12× on the 3080 in ZnH₂,
+where each has 200 cells or fewer, and stay in the spanning windows. The
+tower wins once a class has enough deep cells, but no cell count alone
+parts the outcomes: ⟨4,4,7⟩ is 0.72× at Zn₄'s 160 cells and ⟨3,4,6⟩
+1.09× at ZnH₂'s 200, and ⟨4,4,5⟩ at ZnH₂'s 160 is 1.12× on the 3080 and
+0.83× on the gfx1200. So the form stays one a class, chosen by the rule.
+Every untimed class keeps the form stack picked.
 
 | New classes | Form | sm_86 stack, B, by `lP` |
 |---|---|---|
@@ -937,10 +966,11 @@ keeps the form stack picked.
 | `ssd2eri3⟨1,4,lP⟩`, lP = 0–8 | spanning | 2,400, 2,512, 2,624, 2,816, 3,072, 3,472, 4,128, 4,784, 5,984 |
 | `ssd2eri3⟨2,2,lP⟩`, lP = 7–8 | spanning | 4,064, 4,720 |
 | `ssd2eri3⟨2,3,lP⟩`, lP = 7–8 | spanning | 4,832, 5,984 |
-| `ssd2eri3⟨2,4,lP⟩`, lP = 0–3, 5–8 | spanning | 3,032, 3,168, 3,192, 3,472, 4,480, 5,016, 6,144, 8,920 |
-| `ssd2eri3⟨2,4,lP⟩`, lP = 4 | warp-shared | 7,848 |
+| `ssd2eri3⟨2,4,lP⟩`, lP = 0–3, 7–8 | spanning | 3,032, 3,168, 3,192, 3,472, 6,144, 8,920 |
+| `ssd2eri3⟨2,4,lP⟩`, lP = 4–6 | warp-shared | 7,848, 8,160, 8,656 |
 | `ssd2eri3⟨3,3,lP⟩`, lP = 7–8 | spanning | 6,160, 8,928 |
-| `ssd2eri3⟨3,4,lP⟩`, lP = 0–8 | spanning | 3,776, 3,904, 4,048, 4,352, 4,928, 5,456, 6,544, 9,008, 12,544 |
+| `ssd2eri3⟨3,4,lP⟩`, lP = 0–4, 6–8 | spanning | 3,776, 3,904, 4,048, 4,352, 4,928, 6,544, 9,008, 12,544 |
+| `ssd2eri3⟨3,4,lP⟩`, lP = 5 | warp-shared | 10,768 |
 | `ssd2eri3⟨4,4,lP⟩`, lP = 0–3, 5–8 | spanning | 4,608, 4,816, 5,008, 5,568, 7,104, 9,472, 13,008, 16,208 |
 | `ssd2eri3⟨4,4,lP⟩`, lP = 4 | warp-shared | 12,528 |
 

@@ -84,8 +84,15 @@ and on the gfx1200 (RX 9060 XT), in every system (ZnH2 and a Zn4
 tetrahedron, cc-pVTZ / cc-pVTZ-acCD-6-6), each the median of 5 launches
 of one run. `<2,4,4>` (0.74-0.90x) and `<4,4,4>` (0.62-0.67x) take it
 (`_G_D2ERI3_SHARED`); `<4,4,8>` (1.09x on the 3080) and `<3,4,6>` (1.08x
-on the 3080 in ZnH2, though 0.59-0.73x elsewhere) keep SPAN, as does
-every class not timed. docs/hessian.md, "The kernels", has the table.
+on the 3080 in ZnH2, though 0.59-0.73x elsewhere) keep SPAN.
+Their neighbours `<2,4,5..8>`, `<3,4,5..7>` and `<4,4,5..7>` were timed
+the same way (#2689, one launch a class in Zn4): `<2,4,5>`, `<2,4,6>`
+and `<3,4,5>` (0.72-0.90x everywhere) take the tower too; the other
+seven are 0.58-0.83x in Zn4 on both cards but 1.05-1.12x on the 3080 in
+ZnH2, where each has 200 cells or fewer, and keep SPAN, as does every
+class not timed. No cell count alone parts the two outcomes (`<4,4,7>`
+wins at Zn4's 160 cells, `<3,4,6>` loses at ZnH2's 200), so the form
+stays one a class. docs/hessian.md, "The kernels", has the tables.
 `ssgeri3` / `ssxeri3` at `<4,4,7>` and `<4,4,8>` stay over
 2 GiB / 104,448 threads = 20,560 B in every form (FelizJueves#779), and
 fit the 3080's device margin since its floor became 4 GiB, 41,120 B
@@ -97,11 +104,12 @@ lowest-stack form. That is COMPACT for 40 `geri3` and the same 40 `xeri3`
 classes (`_G_ERI3`), up to `<4,4,8>`'s 24,496 B, and SPAN for every
 `d2eri3` class it adds but `<0,0,7>`, `<0,0,8>`, `<0,1,7>`, `<0,1,8>`
 (`_G_D2ERI3`), up to 16,208 B, where the per-item default reaches
-45,408 B at `<4,4,8>`, past the 3080's 41,120 B bar. The two of them
-timed faster in the warp-shared tower (#2481, above) take it instead, at
-more stack, by decision, for the speed: `<2,4,4>` 3,800 -> 7,848 B,
-`<4,4,4>` 6,048 -> 12,528 B (sm_86), under the family's largest, the
-per-item `<2,3,2>`'s 16,816 B.
+45,408 B at `<4,4,8>`, past the 3080's 41,120 B bar. The five of them
+timed faster in the warp-shared tower (#2481, #2689, above) take it
+instead, at more stack, by decision, for the speed: `<2,4,4>` 3,800 ->
+7,848 B, `<2,4,5>` 4,480 -> 8,160 B, `<2,4,6>` 5,016 -> 8,656 B,
+`<3,4,5>` 5,456 -> 10,768 B, `<4,4,4>` 6,048 -> 12,528 B (sm_86), under
+the family's largest, the per-item `<2,3,2>`'s 16,816 B.
 
 The classes over the target that no form brings under it (the per-item
 `d2eri3`s above, the low-stack `geri3` / `xeri3` / `gk` /
@@ -172,7 +180,7 @@ COMPACT: dict[str, frozenset[tuple[int, ...]]] = {
 
 # d2eri3's g classes timed faster in the warp-shared tower than in the
 # spanning windows on both cards (module docstring, AT G).
-_G_D2ERI3_SHARED = frozenset({(2, 4, 4), (4, 4, 4)})
+_G_D2ERI3_SHARED = frozenset({(2, 4, 4), (2, 4, 5), (2, 4, 6), (3, 4, 5), (4, 4, 4)})
 
 # family -> the classes emitted with shared=True (over compact tables).
 SHARED: dict[str, frozenset[tuple[int, ...]]] = {
