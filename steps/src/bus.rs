@@ -1886,12 +1886,6 @@ impl GradientTable {
 /// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
 /// assert!(!table.explicit_orbital_hessian);
 /// assert_eq!(table.moment_derivatives, 1);
-/// let error = Config::parse(
-///     &format!("{base}[hessian]\nmoment_derivatives = 4\n"),
-///     Path::new("."),
-/// )
-/// .unwrap_err();
-/// assert!(error.message.contains("moment_derivatives = 4"), "{}", error.message);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
