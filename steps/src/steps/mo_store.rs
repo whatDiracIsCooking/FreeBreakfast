@@ -44,14 +44,23 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
     ]
 }
 
+/// Whether `config` takes the CPHF's products from the store, `[hessian]
+/// mo_store_product` (`docs/hessian.md`, "The CPHF's product from the MO
+/// store").
+pub(crate) fn product(config: &Config) -> bool {
+    config.hessian.as_ref().is_some_and(|h| h.mo_store_product)
+}
+
 /// Whether `config` wants the store built: `[hessian]
-/// explicit_orbital_hessian`, whose triangle is built from it, or
-/// `[mo_store]` writing or loading it.
+/// explicit_orbital_hessian`, whose triangle is built from it, `[hessian]
+/// mo_store_product`, whose products read it, or `[mo_store]` writing or
+/// loading it.
 pub(crate) fn wanted(config: &Config) -> bool {
     config
         .hessian
         .as_ref()
         .is_some_and(|h| h.explicit_orbital_hessian)
+        || product(config)
         || config.writes(MoStoreStep::NAME)
         || config.loads(MoStoreStep::NAME)
 }
@@ -60,7 +69,9 @@ pub(crate) fn wanted(config: &Config) -> bool {
 /// build ([`EriManager::mo_store_least`]) where it is [`wanted`], and to
 /// the explicit orbital Hessian's build and product
 /// ([`EriManager::orbital_hessian_least`]) where `[hessian]
-/// explicit_orbital_hessian` is on: what the `eri` step makes the manager
+/// explicit_orbital_hessian` is on, and to the products from it
+/// ([`EriManager::mo_product_least`]) where `[hessian] mo_store_product`
+/// is: what the `eri` step makes the manager
 /// at. A plan the step refuses is left as it is.
 pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let config = &shared.config;
@@ -79,7 +90,12 @@ pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     } else {
         (0, 0)
     };
-    [store, hessian]
+    let products = if product(config) {
+        EriManager::mo_product_least(orbitals)
+    } else {
+        (0, 0)
+    };
+    [store, hessian, products]
         .into_iter()
         .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
 }
@@ -208,7 +224,10 @@ impl Step<MainBus> for MoStoreStep {
         else {
             return Err(Error::unsupported(format!(
                 "the MO store of {o} occupied and {v} virtual orbitals over {q} aux functions \
-                 takes {} bytes of the host heap with its build's chunk, past the host cap's {}",
+                 takes {} bytes of the host heap with its build's chunk, past the host cap's {}; \
+                 turn off what wants it ([hessian] mo_store_product, the default, and \
+                 explicit_orbital_hessian, [mo_store] write and load), and the CPHF runs over \
+                 the fitted tensor",
                 bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
                 shared.host_cap
             )));

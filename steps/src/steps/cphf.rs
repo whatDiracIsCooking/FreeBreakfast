@@ -2,7 +2,8 @@
 //! columns (`docs/hessian.md`, "The solver"): the operator M
 //! ([`fb_scf::OrbitalHessian`]'s product, the orbital-energy diagonal plus
 //! one `build_jk` over the columns' `Density::Shared` densities carried
-//! back to the MO basis), its preconditioner `(ε_a − ε_i)⁻¹` and the
+//! back to the MO basis, or a [`Product`] from the MO store or the
+//! explicit orbital Hessian), its preconditioner `(ε_a − ε_i)⁻¹` and the
 //! lockstep solver ([`Pcg`]) as one type, for every step that solves it:
 //! `hessian_response` with a batch of nuclear coordinates' right-hand
 //! sides, and a Z-vector equation with its one.
@@ -67,6 +68,19 @@ pub(crate) struct System<'a> {
     /// preconditioner.
     diagonal: DeviceScratch<'a, f64>,
     solver: Solver<'a>,
+}
+
+/// Where each product of [`System::solve_with`] comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Product<'a> {
+    /// One [`EriManager::build_jk`] over the columns' densities.
+    Fitted,
+    /// A pass over the explicit orbital Hessian's triangle
+    /// ([`EriManager::orbital_hessian`]).
+    Triangle(&'a [f64]),
+    /// The MO store's blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`
+    /// ([`EriManager::mo_store`]).
+    MoStore((&'a [f64], &'a [f64], &'a [f64])),
 }
 
 impl Cphf {
@@ -190,13 +204,24 @@ impl System<'_> {
         residuals: &mut [f64],
     ) -> Result<usize> {
         let system = (manager, shared);
-        self.solve_with(held, step, system, orbitals, (b, x), stop, residuals, None)
+        let fitted = Product::Fitted;
+        self.solve_with(
+            held,
+            step,
+            system,
+            orbitals,
+            (b, x),
+            stop,
+            residuals,
+            fitted,
+        )
     }
 
-    /// [`System::solve`], and given `store`, the explicit orbital
-    /// Hessian's triangle ([`EriManager::orbital_hessian`]), each product
-    /// a pass over it instead ([`EriManager::orbital_hessian_product`]):
-    /// the same M to the rounding, with no J/K pass.
+    /// [`System::solve`], each product as `product` says: the fitted
+    /// J/K pass, a pass over the explicit orbital Hessian's triangle
+    /// ([`EriManager::orbital_hessian_product`]), or the product from the
+    /// MO store's blocks ([`EriManager::mo_rotation_product`]): the same
+    /// M to the rounding, the last two with no J/K pass.
     ///
     /// # Errors
     /// [`System::solve`]'s.
@@ -216,7 +241,7 @@ impl System<'_> {
         (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
         stop: (f64, usize),
         residuals: &mut [f64],
-        store: Option<&[f64]>,
+        product: Product<'_>,
     ) -> Result<usize> {
         let System {
             n,
@@ -238,16 +263,29 @@ impl System<'_> {
             stop,
             residuals,
             |held, columns, input, output| {
-                if let Some(store) = store {
-                    let gap = part(&*diagonal, 0, vo);
-                    return manager.orbital_hessian_product(
-                        held,
-                        (*o, *n - *o),
-                        store,
-                        &gap,
-                        (input, columns.len()),
-                        output,
-                    );
+                let gap = part(&*diagonal, 0, vo);
+                match product {
+                    Product::Fitted => {}
+                    Product::Triangle(store) => {
+                        return manager.orbital_hessian_product(
+                            held,
+                            (*o, *n - *o),
+                            store,
+                            &gap,
+                            (input, columns.len()),
+                            output,
+                        );
+                    }
+                    Product::MoStore(blocks) => {
+                        return manager.mo_rotation_product(
+                            held,
+                            (*o, *n - *o, shared.dims.eri.n_aux),
+                            blocks,
+                            &gap,
+                            (input, columns.len()),
+                            output,
+                        );
+                    }
                 }
                 hessian.apply(
                     held,

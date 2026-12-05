@@ -618,15 +618,19 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   into the blocks' rows.
 - **No resident MO row.** A GPU has one remainder claim and `eri` holds
   it for B's rows. The store keeps nothing on a GPU: every reader streams
-  its rows. Its first reader, the explicit orbital Hessian, reads the
-  blocks once, in its build, and then streams its own triangle, never
+  its rows. The CPHF's products stream every block once a product, an
+  aux batch at a time through the ERI buffer. The explicit orbital
+  Hessian reads the blocks once, in its build, and then streams its own triangle, never
   resident either ([`hessian.md`](hessian.md), "The explicit orbital
   Hessian"): at gly5 a sweep's pass over the 2.29 GB triangle is short
   beside the fitted pass it replaces, so the remainder stays B's.
 - **Every block, where it is wanted.** `calculation = "hessian"` plans
   `mo_store`, since `hessian_response` reads it, and the step builds all
-  three blocks only with `[hessian] explicit_orbital_hessian` or with
-  its `[mo_store]` table writing or loading them; elsewhere its `Output`
+  three blocks only with `[hessian] mo_store_product` (on by default:
+  the CPHF's products and G(D_S^x) read them, [`hessian.md`](hessian.md),
+  "The CPHF's product from the MO store"), with `[hessian]
+  explicit_orbital_hessian` or with its `[mo_store]` table writing or
+  loading them; elsewhere its `Output`
   is empty and it charges and locks nothing. The vir-vir block is the
   large one and only the response reads it, so a gradient alone does not
   plan the step. The occupied block is the

@@ -37,7 +37,9 @@ use std::ops::Range;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
@@ -49,11 +51,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cphf::Cphf;
+use crate::steps::cphf::{Cphf, Product};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::{ORIGIN, eri_limit};
 use crate::steps::hessian_shell::HessianShellStep;
-use crate::steps::mo_store::MoStoreStep;
+use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
@@ -103,11 +105,16 @@ use crate::write::write_json;
 ///    `T^x + V^x + J^(x) − ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
 ///    the host heap.
 /// 2. **G and B, a batch at a time**: the batch's `C_o S^x_oo` against C_o
-///    through one [`EriManager::build_jk`], `G_po = Cᵀ G C_o` to the heap,
-///    and B, one geam, one dgmm and one geam.
+///    through one [`EriManager::build_jk`], or with `[hessian]
+///    mo_store_product` (the default) `S^x_oo` through
+///    [`EriManager::mo_occupied_product`] over the MO store's blocks,
+///    `G_po = Cᵀ G C_o` to the heap, and B, one geam, one dgmm and one geam.
 /// 3. **The CPHF of the batch**, at once, by the lockstep preconditioned
 ///    conjugate gradient, the preconditioner `(ε_a − ε_i)⁻¹`, each sweep's
-///    product one `build_jk` over the active columns' `2 C_v U`, the last
+///    product [`EriManager::mo_rotation_product`] over the MO store's
+///    blocks, or with the key off one `build_jk` over the active columns'
+///    `2 C_v U` (`docs/hessian.md`, "The CPHF's product from the MO
+///    store"), the last
 ///    batch's with the dipole's three columns `μ_c,vo` beside its
 ///    coordinates (carried to the MO basis once before the first batch);
 ///    U and `B̃ = B − (M U − B)`, from the solve's final residual vectors,
@@ -150,6 +157,8 @@ use crate::write::write_json;
 ///
 /// [`EriManager::jk_derivative`]: crate::EriManager::jk_derivative
 /// [`EriManager::build_jk`]: crate::EriManager::build_jk
+/// [`EriManager::mo_occupied_product`]: crate::EriManager::mo_occupied_product
+/// [`EriManager::mo_rotation_product`]: crate::EriManager::mo_rotation_product
 #[derive(Clone, Copy)]
 pub struct HessianResponseStep;
 
@@ -265,9 +274,11 @@ impl HessianResponseOutput {
         self.sweeps
     }
 
-    /// The J/K passes the step made: one a batch for G(D_S^x), and one a
-    /// sweep and one for the true residuals for each batch's CPHF; keeping
-    /// the stacks, one more a batch for G(D^x).
+    /// The J/K passes the step made: on the fitted passes (`[hessian]
+    /// mo_store_product` off), one a batch for G(D_S^x), and one a sweep
+    /// and one for the true residuals for each batch's CPHF; keeping the
+    /// stacks, one more a batch for G(D^x). The MO store's products are
+    /// no J/K pass.
     #[must_use]
     pub fn passes(&self) -> usize {
         self.passes
@@ -964,6 +975,15 @@ impl Step<MainBus> for HessianResponseStep {
             ));
             Some(&out.store[..])
         };
+        // The CPHF's products and G(D_S^x) from the MO store, with
+        // `[hessian] mo_store_product`.
+        let mo = view.read(MoStoreStep);
+        let mo_blocks = mo_store::product(&shared.config).then(|| (mo.oo(), mo.vo(), mo.vv()));
+        let product = match (store, mo_blocks) {
+            (Some(store), _) => Product::Triangle(store),
+            (None, Some(blocks)) => Product::MoStore(blocks),
+            (None, None) => Product::Fitted,
+        };
         let passes = manager.passes();
         out.sweeps = 0;
         let batches = batches(dims.n_atom, out.atoms);
@@ -1013,41 +1033,102 @@ impl Step<MainBus> for HessianResponseStep {
                 no as i64,
                 li,
             )?;
-            cphf.two_electron(held, (manager, shared), orbitals, len)?;
-            let gpu = held.gpu(GPU0);
-            let (half, sums) = (&mut cphf.half, &cphf.sums);
-            for (c, sum) in sums.iter().take(len).enumerate() {
-                gpu.gemm(
+            if let Some((oo, vo, _)) = mo_blocks {
+                // G(D_S^x) from the MO store: T = S^x_oo of each
+                // coordinate, n_occ² apart, into the left factors' space;
+                // its products' occ-occ and vir-occ blocks into the
+                // half-transformed block's, then laid into G_po's rows.
+                let gpu = held.gpu(GPU0);
+                gpu.geam(
                     OP_N,
                     OP_N,
-                    ni,
                     oi,
-                    ni,
+                    oi * li,
                     1.0,
-                    sum,
-                    ni,
-                    &c_o,
+                    &part(&s_mo, 0, nob),
                     ni,
                     0.0,
-                    &mut part_mut(half, c * no, no),
+                    &part(&s_mo, 0, nob),
+                    ni,
+                    &mut cphf.left,
+                    oi,
+                )?;
+                let (mut g_oo, mut g_vo) = split_at_mut(&mut cphf.half, len * o * o);
+                manager.mo_occupied_product(
+                    held,
+                    (o, v, q),
+                    (oo, vo),
+                    (&part(&cphf.left, 0, len * o * o), len),
+                    (&mut g_oo, &mut g_vo),
+                )?;
+                let gpu = held.gpu(GPU0);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    oi,
+                    oi * li,
+                    1.0,
+                    &g_oo,
+                    oi,
+                    0.0,
+                    &g_oo,
+                    oi,
+                    &mut g_mo,
+                    ni,
+                )?;
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    vi,
+                    oi * li,
+                    1.0,
+                    &g_vo,
+                    vi,
+                    0.0,
+                    &g_vo,
+                    vi,
+                    &mut part_mut(&mut g_mo, o, nob - o),
+                    ni,
+                )?;
+            } else {
+                cphf.two_electron(held, (manager, shared), orbitals, len)?;
+                let gpu = held.gpu(GPU0);
+                let (half, sums) = (&mut cphf.half, &cphf.sums);
+                for (c, sum) in sums.iter().take(len).enumerate() {
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        oi,
+                        ni,
+                        1.0,
+                        sum,
+                        ni,
+                        &c_o,
+                        ni,
+                        0.0,
+                        &mut part_mut(half, c * no, no),
+                        ni,
+                    )?;
+                }
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ni,
+                    oi * li,
+                    ni,
+                    1.0,
+                    &c_all,
+                    ni,
+                    &*half,
+                    ni,
+                    0.0,
+                    &mut g_mo,
                     ni,
                 )?;
             }
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ni,
-                oi * li,
-                ni,
-                1.0,
-                &c_all,
-                ni,
-                &*half,
-                ni,
-                0.0,
-                &mut g_mo,
-                ni,
-            )?;
+            let gpu = held.gpu(GPU0);
+            let half = &mut cphf.half;
             // B = (−F_vo + G_vo) + S_vo diag(ε_o), the vo blocks rows o.. of
             // the MO blocks at leading dimension n.
             gpu.geam(
@@ -1122,7 +1203,7 @@ impl Step<MainBus> for HessianResponseStep {
                     ),
                     (options.tolerance, options.max_iterations),
                     residuals,
-                    store,
+                    product,
                 )
                 .map_err(unstable_reference)?;
             out.sweeps = out.sweeps.max(sweeps);

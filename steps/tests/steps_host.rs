@@ -1505,7 +1505,10 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let [st, v] = dims.hessian_shell;
     let [st1, v1, m1] = dims.hessian_shell_first;
     let store = 2 * st + v + 2 * st1 + v1 + m1;
-    let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store;
+    // The MO store's blocks and its build's chunk, `[hessian]
+    // mo_store_product`'s by default.
+    let mo_store: usize = EriManager::mo_store_lens(q, (o, n - o)).map_or(0, |l| l.iter().sum());
+    let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store + mo_store;
     assert_eq!(with - without, 8 * heap as u64);
 }
 

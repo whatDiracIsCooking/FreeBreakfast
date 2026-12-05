@@ -1904,6 +1904,7 @@ impl GradientTable {
 /// let table = config.hessian.unwrap();
 /// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
 /// assert!(!table.explicit_orbital_hessian);
+/// assert!(table.mo_store_product);
 /// assert_eq!(table.moment_derivatives, 1);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
@@ -1940,6 +1941,16 @@ pub struct HessianTable {
     /// Default false: the fitted pass, which every size runs at; the plan
     /// refuses the store past the host cap, naming its bytes.
     pub explicit_orbital_hessian: bool,
+    /// The CPHF's products from the MO store: each sweep's `M U` and
+    /// G(D_S^x) contracted from its blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`,
+    /// the vir-occ and occ-occ blocks alone, in place of a J/K pass over
+    /// the fitted tensor that forms each density's whole `n_ao²` J and K
+    /// (`docs/hessian.md`, "The CPHF's product from the MO store"). The
+    /// `mo_store` step builds the store for it, about one more packed B
+    /// on the host heap, which the plan refuses past the host cap.
+    /// `explicit_orbital_hessian` takes the sweeps' products before it.
+    /// Default true.
+    pub mo_store_product: bool,
     /// The highest order of the moments whose derivatives by the nuclei
     /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
     /// intensities; 2 the quadrupole's too and 3 the octupole's, written
@@ -1967,6 +1978,7 @@ impl Default for HessianTable {
             tolerance: 1e-6,
             max_iterations: 100,
             explicit_orbital_hessian: false,
+            mo_store_product: true,
             moment_derivatives: 1,
             load: false,
             write: None,
