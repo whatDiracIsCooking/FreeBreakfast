@@ -34,9 +34,23 @@
 //!
 //! The bindings are generated from `mp2/kernels/fb_mp2.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
-//! and diffs them. The one launch wrapper is `unsafe`: the C side trusts
+//! and diffs them. The launch wrappers hold the `unsafe`: the C side trusts
 //! its device pointers and lengths, and only enqueues on the stream it is
 //! given.
+//!
+//! **The density phase** is the gradient's amplitude half over the same
+//! `B_ia` and the same two regimes ([`DensityPhase`]; `docs/mp2_gradient.md`,
+//! "The amplitudes and the densities"): with `t = (ia|jb) / Δ` and
+//! `T̃_ij^ab = 2 t_ij^ab − t_ij^ba`, the three-index density
+//! `Γ_Q,ia = Σ_jb T̃_ij^ab B_Q,jb`, unfitted and laid out as `B_ia`, and the
+//! unrelaxed density's two blocks, `P_ij = −2 Σ_kab t_ik^ab T̃_jk^ab` and
+//! `P_ab = 2 Σ_ijc t_ij^ac T̃_ij^bc`. It walks by occupied block over every
+//! active orbital, a block's row of `(ia|jb)` turned in place by two
+//! launches ([`amplitudes`], [`density_factors`]), and its blocks are
+//! dealt over a run's GPUs as the pair phase's block pairs are
+//! ([`DensityPhase::run_share`], [`DensityPhase::deal`]), the host adding
+//! the blocks' shares of the density in block order
+//! ([`DensityPhase::add`]).
 //!
 //! One crate, not a `-sys` crate and a safe one, as `fb-recipes` is: it
 //! declares the library's `links` key, so a change under `mp2/kernels/`
@@ -44,7 +58,7 @@
 //! "Selection: the workspace graph is the selection graph"). `bindings`
 //! and `launch` are the two modules that hold `unsafe`
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints");
-//! the block walk forbids it.
+//! the block walks forbid it.
 //!
 //! The kernel library has no C++ ancestor. A one-GPU prototype, since
 //! deleted, came first (`docs/mp2.md`, "Measured"): its gemm, block walk
@@ -55,11 +69,13 @@
 
 #[rustfmt::skip]
 mod bindings;
+mod density_phase;
 mod launch;
 mod pair_phase;
 
 pub use bindings::*;
-pub use launch::pair_energies;
+pub use density_phase::DensityPhase;
+pub use launch::{amplitudes, density_factors, pair_energies};
 pub use pair_phase::{PairPhase, sum};
 
 use fb_kernel_abi::Backend;

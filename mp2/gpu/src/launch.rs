@@ -1,5 +1,7 @@
 //! The MP2 library's safe call, on a GPU's guard and its one stream
-//! (`docs/gpu_layer.md`, "The safe wrapper"): [`pair_energies`].
+//! (`docs/gpu_layer.md`, "The safe wrapper"): [`pair_energies`], and the
+//! density phase's two in-place passes over a row of tiles, [`amplitudes`]
+//! and [`density_factors`].
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -8,7 +10,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, extent, launch_status, write_address,
 };
 
-use crate::fb_mp2_pair_energies;
+use crate::{fb_mp2_amplitudes, fb_mp2_density_factors, fb_mp2_pair_energies};
 
 /// The MP2 pair energies of one block pair of occupied orbitals, on
 /// `gpu`'s stream: the library's [`fb_mp2_pair_energies`], one block of
@@ -94,4 +96,125 @@ pub fn pair_energies(
         )
     };
     launch_status("fb_mp2_pair_energies", launch)
+}
+
+/// A block pair of a row of `(ia|jb)` turned in place into `T̃ = 2 t − tᵀ`,
+/// `t = (ia|jb) / Δ`, on `gpu`'s stream: the library's
+/// [`fb_mp2_amplitudes`], one block of threads a tile. For each occupied i
+/// of the `ni` from `i0` and j of the `nj` from `j0`, with `T_ab` the
+/// pair's `n_vir × n_vir` tile of `row`,
+///
+/// ```text
+/// T_ab ← (2 T_ab − T_ba) / Δ_ab
+/// Δ_ab = eps_occ[i] + eps_occ[j] − eps_vir[a] − eps_vir[b]
+/// ```
+///
+/// `row` is the `ni` orbitals' integrals against every occupied orbital,
+/// `ni n_occ` contiguous column-major tiles: `(ia|jb)` at
+/// `a + n_vir (b + n_vir (j + n_occ (i − i0)))`. Only the tiles of the
+/// `nj` orbitals from `j0` are read or written. A zero `Δ_ab` is not
+/// detected, and gives an Inf or a NaN. Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal of `ni nj` past `i32::MAX`
+/// blocks; a fault inside the kernel surfaces at the next sync.
+#[requires(
+    le!(1, n_occ) && le!(1, n_vir) && le!(1, ni) && le!(1, nj),
+    "an occupied orbital, a virtual one, and a block of each side"
+)]
+#[requires(
+    le!(0, i0) && le!(0, j0) && le!(ni, n_occ - i0) && le!(nj, n_occ - j0),
+    "the blocks lie in the occupied orbitals"
+)]
+#[requires(
+    le!(tiles_extent(n_vir, ni as u128 * n_occ as u128), row.len() as u128),
+    "row holds the ni orbitals' n_occ tiles"
+)]
+#[requires(
+    le!(n_occ as usize, eps_occ.len()) && le!(n_vir as usize, eps_vir.len()),
+    "the orbital energies hold every orbital"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub fn amplitudes(
+    gpu: &GpuResources,
+    n_occ: i32,
+    n_vir: i32,
+    (i0, ni): (i32, i32),
+    (j0, nj): (i32, i32),
+    eps_occ: &impl DeviceSlice<f64>,
+    eps_vir: &impl DeviceSlice<f64>,
+    row: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let row = write_address(row);
+    // SAFETY: `row` holds the ni orbitals' n_occ tiles of n_vir² doubles,
+    // `eps_occ` n_occ doubles and `eps_vir` n_vir, the blocks inside the
+    // n_occ orbitals (the contracts); `row` has no other user until the
+    // work enqueued here finishes (DeviceSliceMut's promise), so it is
+    // apart from the two it reads, on the guard's live stream.
+    let launch = || unsafe {
+        fb_mp2_amplitudes(
+            gpu.stream().raw(),
+            n_occ,
+            n_vir,
+            i0,
+            ni,
+            j0,
+            nj,
+            eps_occ.as_ptr(),
+            eps_vir.as_ptr(),
+            row,
+        )
+    };
+    launch_status("fb_mp2_amplitudes", launch)
+}
+
+/// `n_tiles` tiles of `T̃ = 2 t − tᵀ` turned in place into the unrelaxed
+/// density's factors, on `gpu`'s stream: the library's
+/// [`fb_mp2_density_factors`], one block of threads a tile. With
+/// `c = √3 / 6`, over the `n_vir` virtuals a and b of each tile,
+///
+/// ```text
+/// X_ab ← (½ + c) T̃_ab + (½ − c) T̃_ba
+/// ```
+///
+/// which is `s + √3 u`, s and u the symmetric and antisymmetric parts of
+/// t. A symmetric tile against an antisymmetric one sums to zero, so for
+/// two tiles `Σ_ab X_ab X′_ab = Σ_ab t_ab T̃′_ab`, the occupied density's
+/// sum, and `X Xᵀ` is `t T̃ᵀ` less a term that changes sign with the tile's
+/// transpose, which the sum over every ordered pair of occupied orbitals
+/// cancels: both densities are then Gram matrices of X, with no second
+/// copy of a tile. `tiles` holds `n_tiles` contiguous `n_vir × n_vir`
+/// tiles, element `(a, b)` of tile `k` at `a + n_vir (b + n_vir k)`.
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(le!(1, n_vir) && le!(1, n_tiles), "a virtual orbital and a tile")]
+#[requires(
+    le!(tiles_extent(n_vir, n_tiles as u128), tiles.len() as u128),
+    "tiles holds n_tiles tiles"
+)]
+#[track_caller]
+pub fn density_factors(
+    gpu: &GpuResources,
+    n_vir: i32,
+    n_tiles: i32,
+    tiles: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let tiles = write_address(tiles);
+    // SAFETY: `tiles` holds n_tiles tiles of n_vir² doubles (the
+    // contract), with no other user until the work enqueued here finishes
+    // (DeviceSliceMut's promise), on the guard's live stream.
+    let launch = || unsafe { fb_mp2_density_factors(gpu.stream().raw(), n_vir, n_tiles, tiles) };
+    launch_status("fb_mp2_density_factors", launch)
+}
+
+/// The doubles `count` tiles of `n_vir × n_vir` take. No overflow: a
+/// positive `i32` squared, times a product of two more.
+fn tiles_extent(n_vir: i32, count: u128) -> u128 {
+    (n_vir as u128) * (n_vir as u128) * count
 }
