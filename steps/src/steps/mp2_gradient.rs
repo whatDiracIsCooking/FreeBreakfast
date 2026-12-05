@@ -186,7 +186,9 @@ fn write_files<S: Step<MainBus>>(shared: &Shared, files: &[(&str, Vec<usize>, &[
 }
 
 /// The `mp2_density` step: all-GPU, reading B_ia and the SCF's orbital
-/// energies.
+/// energies, after `mp2`, whose output it does not use: the edge orders
+/// the two phases, so their scratch packs at one offset
+/// (`docs/memory.md`, "Step scratch").
 #[derive(Clone, Copy)]
 pub struct Mp2DensityStep;
 
@@ -316,7 +318,7 @@ impl Step<MainBus> for Mp2DensityStep {
     /// and a row's results down on.
     const STREAMS: usize = 1;
     type Output = Mp2DensityOutput;
-    type Reads = (ScfStep, Mp2PairsStep);
+    type Reads = (ScfStep, Mp2PairsStep, Mp2Step);
 
     fn slot(bus: &MainBus) -> &Slot<Mp2DensityOutput> {
         &bus.mp2_density

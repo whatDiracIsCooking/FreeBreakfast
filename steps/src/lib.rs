@@ -42,7 +42,8 @@
 //! `scf`, `mo_store` and `hessian_shell`, and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads
 //! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
-//! The DF-MP2 gradient's `mp2_density` reads `scf` and `mp2_pairs`, and
+//! The DF-MP2 gradient's `mp2_density` reads `scf`, `mp2_pairs` and
+//! `mp2`, the last for the order alone, so the two phases' scratch shares, and
 //! `mp2_lagrangian` reads `eri`, `scf` and `mp2_density`, and
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
 //! `mp2_df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
