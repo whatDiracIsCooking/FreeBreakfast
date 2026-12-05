@@ -1774,6 +1774,28 @@ fn local_dimer(shift: f64) -> (Molecule, Vec<f64>) {
     (m, c)
 }
 
+/// The permutation U of `o` orbitals that keeps each run of `columns`
+/// (a batch's, the last full one the last) whole and interleaves the first
+/// half of the full runs with the second, a short run left last: run
+/// order `0, h, 1, h + 1, …` at h half the full runs rounded up, so a
+/// batch's orbitals are its own at U = 1 and the rows of one water fall
+/// apart. Column b of `C U` is C's column `π(b)`.
+fn shuffled(o: usize, columns: usize) -> Vec<f64> {
+    let full = o / columns;
+    let h = full.div_ceil(2);
+    let order = (0..h).flat_map(|i| [Some(i), (h + i < full).then_some(h + i)]);
+    let mut from: Vec<usize> = order
+        .flatten()
+        .flat_map(|run| run * columns..(run + 1) * columns)
+        .collect();
+    from.extend(full * columns..o);
+    let mut u = vec![0.0; o * o];
+    for (b, &i) in from.iter().enumerate() {
+        u[i + o * b] = 1.0;
+    }
+    u
+}
+
 /// A product of Givens rotations of `o` orbitals, every pair turned by
 /// its own angle: orthogonal, mixing every column with every other.
 fn rotation(o: usize) -> Vec<f64> {
@@ -1798,8 +1820,8 @@ fn rotation(o: usize) -> Vec<f64> {
 /// The cross terms over localized pairs (`Localized`) against the plain
 /// ones, on a water dimer 12 bohr apart at a C of columns local to one
 /// water each ([`local_dimer`]), the ERI buffer sized for the fewest
-/// occupied columns a batch the plan allows (at most five), so a batch's
-/// window can leave rows out.
+/// occupied columns a batch the plan allows (at most five), so a batch
+/// can leave rows out.
 ///
 /// - **Rotated, every pair kept** (a Givens product U mixing all ten
 ///   orbitals, τ = 0): the factors `C U` and the store rotated in the
@@ -1810,6 +1832,20 @@ fn rotation(o: usize) -> Vec<f64> {
 ///   #2701): fewer pairs than `n_occ²`, and each element within the bar of
 ///   `docs/hessian.md`, "The bars", 1e-6 hartree/bohr², the first-order
 ///   estimate the count fixed.
+/// - **The same batches shuffled** (U the permutation that interleaves
+///   the first half of the batches with the second ([`shuffled`]), τ =
+///   3.2e-6): every batch holds the same orbitals as at U = 1, its rows
+///   now spread among the other batches', so the gathered rows keep
+///   exactly the pairs U = 1 kept, where one window a batch would span
+///   the rows between, and both terms within 1e-10 of each term's largest
+///   element of U = 1's.
+/// - **U held, read a run at a time** (the shuffled U, τ = 3.2e-6, a GPU
+///   of one card a batch, so that U is held at the narrow batch): the ERI
+///   buffer at `EriManager::hessian_held_least` holds U over the walks
+///   and reads a batch's gathered rows through it a run at a time; at
+///   `EriManager::hessian_least` it forms U each walk over them. The
+///   same pairs kept as U = 1's, and both terms within 1e-10 of each
+///   term's largest element of the formed run's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn localized_cross_terms_hold_to_the_canonical_ones() {
@@ -1856,27 +1892,73 @@ fn localized_cross_terms_hold_to_the_canonical_ones() {
         identity[i + o * i] = 1.0;
     }
     let dropped = at(Some((identity, 3.2e-6)));
+    let spread = at(Some((shuffled(o, columns), 3.2e-6)));
     let mut report = format!(
         "water dimer 12 bohr apart, {columns} columns a batch: rotated keeps {}, τ = 3.2e-6 \
-         keeps {} of {}",
+         keeps {} of {}, shuffled {}",
         turned.kept,
         dropped.kept,
-        o * o
+        o * o,
+        spread.kept
     );
     let mut fails = Vec::new();
     for (t, name) in ["coulomb", "exchange"].iter().enumerate() {
         let (miss, largest) = worst(&turned.cross[t], &plain.cross[t]);
         let (gone, _) = worst(&dropped.cross[t], &plain.cross[t]);
-        report += &format!("; {name}: rotated {miss:.1e} of {largest:.3}, dropped {gone:.1e}");
+        let (moved, _) = worst(&spread.cross[t], &dropped.cross[t]);
+        report += &format!(
+            "; {name}: rotated {miss:.1e} of {largest:.3}, dropped {gone:.1e}, shuffled \
+             {moved:.1e}"
+        );
         if miss > 1e-10 * largest {
             fails.push(format!("{name} rotated"));
         }
         if gone > 1e-6 {
             fails.push(format!("{name} dropped"));
         }
+        if moved > 1e-10 * largest {
+            fails.push(format!("{name} shuffled"));
+        }
     }
-    println!("{report}");
     assert_eq!(turned.kept, o * o, "{report}");
     assert!(dropped.kept < o * o, "nothing dropped: {report}");
+    assert_eq!(spread.kept, dropped.kept, "{report}");
+    // U held against formed every walk: a GPU a batch, since the plan
+    // holds U only at no more walks than without it, and the walks are
+    // never fewer than the GPUs.
+    let (free, held) = (
+        EriManager::hessian_least(&dims, &aux, o, columns).0 as u64,
+        EriManager::hessian_held_least(&dims, &aux, o, columns).0 as u64,
+    );
+    assert!(held > free, "U held fits the narrow limit {free} ({held})");
+    let devices = vec![0; o.div_ceil(columns)];
+    let on_each = |mem| {
+        run_full(
+            &devices,
+            &m,
+            Some(&c),
+            Some(mem),
+            job,
+            &gradient.pairs,
+            Some((shuffled(o, columns), 3.2e-6)),
+        )
+    };
+    let (formed, kept) = (on_each(free), on_each(held));
+    report += &format!(
+        "; shuffled on {} GPUs: formed keeps {}, held {}",
+        devices.len(),
+        formed.kept,
+        kept.kept
+    );
+    for (t, name) in ["coulomb", "exchange"].iter().enumerate() {
+        let (off, largest) = worst(&kept.cross[t], &formed.cross[t]);
+        report += &format!("; {name}: held {off:.1e} of {largest:.3}");
+        if off > 1e-10 * largest {
+            fails.push(format!("{name} held"));
+        }
+    }
+    println!("{report}");
+    assert_eq!(formed.kept, dropped.kept, "{report}");
+    assert_eq!(kept.kept, dropped.kept, "{report}");
     assert!(fails.is_empty(), "{fails:?}: {report}");
 }

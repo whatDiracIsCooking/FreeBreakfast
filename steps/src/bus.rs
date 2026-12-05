@@ -2079,11 +2079,12 @@ pub struct HessianTable {
     /// τ, the fitted pair norm `‖L⁻¹ (ij|P)‖` under which `df_hessian`'s
     /// cross terms drop an occupied pair: set, positive, the cross terms
     /// run over Pipek-Mezey orbitals sorted along the molecule's long
-    /// axis, each batch of columns over the one window of rows that holds
-    /// every pair at or past τ (`docs/hessian.md`, "The passes", item 2).
-    /// Absent, the default, every pair in the canonical orbitals: no τ
-    /// keeps a bar on every molecule, since the dropped pairs' sum grows
-    /// with its length (`docs/hessian.md`, "The bars").
+    /// axis, each batch of columns over the rows that have a pair at or
+    /// past τ with one of its columns, gathered (`docs/hessian.md`, "The
+    /// passes", item 2). Absent, the default, every pair in the canonical
+    /// orbitals: no τ keeps a bar on every molecule, since the dropped
+    /// pairs' sum grows with its length and the pair norms do not bound
+    /// it (`docs/hessian.md`, "The bars").
     pub cross_pair_threshold: Option<f64>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
