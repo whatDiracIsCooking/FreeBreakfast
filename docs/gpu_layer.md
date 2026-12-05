@@ -123,8 +123,9 @@ for a library of its own, then as that query left for the runtime's own
 library, then as the Jacobi eigensolve joined, then as the DIIS solve came
 back with the EDIIS solve and blend, its library folded in;
 `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
-`FB_MP2_ABI_VERSION` is 1, the pair energies' launcher,
-`fb_mp2_pair_energies`;
+`FB_MP2_ABI_VERSION` is 2, the pair energies' launcher,
+`fb_mp2_pair_energies`, then as the density phase's two in-place passes
+joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`;
 `FB_INTEGRALS_ABI_VERSION` is 29, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -923,7 +924,14 @@ GPUs onto one of them.
   alone before it rewrites the buffer or returns it; over several GPUs
   each GPU's share has a staging buffer and a fork stream of its own, and
   nothing crosses between GPUs: the pair energies come down from each and
-  the host's `PairPhase::gather` lays them out by pair). Between a ring buffer's stream and the GPU's the order
+  the host's `PairPhase::gather` lays them out by pair;
+  `fb_mp2::DensityPhase::run_share`, whose staging buffer goes up the same
+  way and whose one pinned landing buffer is a second ring of one on the
+  same fork stream: a row's results come down into it forked from the
+  GPU's stream behind the row's last gemm and joined back before the next
+  row's first write, and the host waits on that copy alone, once the next
+  row is enqueued, before it reads the buffer and hands it to the next
+  download). Between a ring buffer's stream and the GPU's the order
   is the ring buffer's `ForkStream`, never a sync and never an event found
   by index: the build's fit runs after the ring buffer is joined into the
   GPU's stream behind the batch's kernels, and the ring buffer's download
@@ -1194,7 +1202,10 @@ rotations, functional and identity: `fb_pm_*`) and
 `libfb_mp2_kernels.so` (the closed-shell DF-MP2 pair energies of a block
 pair of occupied orbitals, one block of threads reducing each pair's
 `n_vir × n_vir` tile of `(ia|jb)`, which holds its own exchange partner:
-`fb_mp2_pair_energies`)
+`fb_mp2_pair_energies`; and the density phase's two passes over a row of
+such tiles, each turned in place by one block of threads with no shared
+memory, `(ia|jb)` into `2 t − tᵀ` and that into the unrelaxed density's
+factors: `fb_mp2_amplitudes`, `fb_mp2_density_factors`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each uses
@@ -1220,7 +1231,8 @@ three crates with no `-sys` crate, each holding its bindings and its safe
 layer together: `fb-recipes` at `recipes/gpu`, with the recipes and the
 DIIS cursor and ring over them (`fb_recipes::diis`),
 `fb-mp2` at `mp2/gpu`, with the DF-MP2 pair phase's block walk over its
-launch (`fb_mp2::PairPhase`),
+launch (`fb_mp2::PairPhase`) and the gradient's density phase's over its
+two (`fb_mp2::DensityPhase`),
 and `fb-core-gpu` at `core/gpu`, over the runtime's own
 `libfb_core_kernels.so`,
 which is the workspace graph the test selection runs on. Their `build.rs`

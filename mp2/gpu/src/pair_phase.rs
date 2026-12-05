@@ -87,9 +87,9 @@ pub struct PairPhase {
 
 /// The staging buffer's host end: home, or held by the copy that last
 /// read it.
-enum Staging<'s, H> {
+pub(crate) enum Staging<'s, H, const UPLOAD: bool = true> {
     Home(H),
-    Copy(Pending<'s, H>),
+    Copy(Pending<'s, H, UPLOAD>),
 }
 
 impl PairPhase {
@@ -454,7 +454,7 @@ impl PairPhase {
 /// GPU's stream, behind whatever last read or wrote `dst`; without, the
 /// copy runs beside what the GPU's stream holds, which must not touch
 /// `dst`.
-fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+pub(crate) fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     ring: &'s ForkStream,
     staging: Staging<'s, H>,
@@ -477,7 +477,7 @@ fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// The staging's host end, once the copy that read it has run.
-fn wait<H>(copy: Pending<'_, H>) -> Result<H> {
+pub(crate) fn wait<H, const UPLOAD: bool>(copy: Pending<'_, H, UPLOAD>) -> Result<H> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a ring waits on one ring buffer's copy before it rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"

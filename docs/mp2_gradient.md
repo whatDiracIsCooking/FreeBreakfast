@@ -302,7 +302,7 @@ aux batch's rows.
 
 | Step | On the host | On a GPU |
 |---|---|---|
-| `mp2_density` | Γ_ia, `n_aux n_act n_vir`, charged whole and refused past the host cap as `B_ia` is; P_ij `n_act²`, P_ab `n_vir²` | Within `[mp2] mem_per_gpu`, the same on every GPU: `B_ia` whole or two blocks of it; Γ_I, `n_aux w n_vir`; the row `V_I`, `w n_act n_vir²`; P_ij and P_ab; the orbital energies. The least is `fb-mp2`'s own function, at w = 1 |
+| `mp2_density` | Γ_ia, `n_aux n_act n_vir`, charged whole and refused past the host cap as `B_ia` is; P_ij `n_act²`, P_ab `n_vir²`, and every block's share of the two until they are added in block order, `n_act² + n_vir²` a block, `n_act / w` blocks | Within `[mp2] mem_per_gpu`, the same on every GPU: `B_ia` whole or two blocks of it; Γ_I, `n_aux w n_vir`; the row `V_I`, `w n_act n_vir²`; P_ij and P_ab; the orbital energies. The least is `fb-mp2`'s own function, at w = 1 |
 | `mp2_lagrangian` | Γ transposed, `n_aux n_act n_vir`, for Λᵛ's pass; Λ° `n_ao n_act` and Λᵛ `n_ao n_vir`; P⁰ and `G(P⁰_AO)`, `n_ao²` each; ℓ `n_vir n_occ` | The pass's batches, tenants of the ERI buffer: `r (n_col + n_ao² + n_r n_l + n_ao n_l)`, widest at Λᵛ, `n_l = n_vir`; the `build_jk`'s |
 | `mp2_response` | z, P_AO, W, `n_ao²` each | On gpu0: the solver's four vectors and the operator's scratch at one column, `n_vir n_occ` each |
 | `mp2_df_gradient` | S⁰, then the store, and T: `n_aux n_occ n_mo` each, charged and refused past the host cap; W_PQ `n_aux²` | The transforms' and pass two's batches in the ERI buffer, a batch of pass two `r (n_col + n_ao² + n_ao n_mo + n_occ n_mo)`; the fit's chunk; what `gradient_scratch` gives at k = `n_mo` |
