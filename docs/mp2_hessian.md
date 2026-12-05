@@ -502,9 +502,10 @@ gly3's plan holds 5.94 GiB of heap and 2.25 GiB pinned on the host, and
 packed to 2.58 GiB; glycine's, 394 MiB and 988 MiB.
 
 The four steps' scopes, glycine then gly3; a count is how often the scope
-closed, once a batch or once a coordinate. #2636, merged since, adds
-the amplitudes' `the field's rotated stack` and `mp2_hessian`'s
-`dipole derivative`, which these runs do not have:
+closed, once a batch or once a coordinate. #2636 and #2741, merged
+since, add the amplitudes' `the field's first-order amplitudes` (the
+field's K^F, response phase and Y) and `mp2_hessian`'s `dipole
+derivative`, which these runs do not have:
 
 | Step, scope | glycine | gly3 |
 |---|---|---|
