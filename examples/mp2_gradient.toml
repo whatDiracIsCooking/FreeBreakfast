@@ -53,3 +53,7 @@ write = false
 [mp2_hessian_amplitudes] # load: read the amplitudes' Hessian part and its first-order stacks; write: them, off by default. Beside "mp2_gradient", with [hessian] beside [mp2], it sizes the ERI buffer for a caller's own Dag (stand-in for "mp2_hessian", #2634)
 load = false
 write = false
+
+[mp2_hessian_response] # load: read the response Hessian part's seven terms; write: them, off by default. Beside "mp2_gradient" and [mp2_hessian_amplitudes], it sizes the ERI buffer and keeps mp2_response's G(P_AO) for a caller's own Dag (stand-in for "mp2_hessian", #2634)
+load = false
+write = false

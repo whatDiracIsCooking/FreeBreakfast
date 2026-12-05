@@ -987,6 +987,7 @@ pub struct Mp2ResponseOutput {
     p_mo: HeapSlab<f64>,
     p_ao: HeapSlab<f64>,
     w_ao: HeapSlab<f64>,
+    g_ao: HeapSlab<f64>,
     residual: f64,
     sweeps: usize,
 }
@@ -1021,6 +1022,16 @@ impl Mp2ResponseOutput {
     #[must_use]
     pub fn w_ao(&self) -> &[f64] {
         &self.w_ao
+    }
+
+    /// `G(P_AO) = J − ½ K` at the relaxed density's correction, `n_ao ×
+    /// n_ao` column-major, symmetric: the Lagrangian's `G(P⁰_AO)` plus z's
+    /// block's, which W's occupied block reads. Kept when the plan has
+    /// `mp2_hessian_response` (`docs/mp2_hessian.md`, "The Hessian");
+    /// empty otherwise.
+    #[must_use]
+    pub fn g_ao(&self) -> &[f64] {
+        &self.g_ao
     }
 
     /// The true residual `‖M z − ℓ‖`, at or under `[mp2]
@@ -1145,6 +1156,7 @@ struct ResponseTenants {
     h_z: Span<f64>,
     h_p_ao: Span<f64>,
     h_w_ao: Span<f64>,
+    h_g_z: Span<f64>,
 }
 
 /// The layout at `n` AOs and `o` occupied orbitals, frozen and active:
@@ -1172,6 +1184,7 @@ fn response_tenants(n: usize, o: usize) -> ResponseTenants {
         h_z: pinned.span(vo),
         h_p_ao: pinned.span(n * n),
         h_w_ao: pinned.span(n * n),
+        h_g_z: pinned.span(n * n),
         device,
         pinned,
     }
@@ -1207,6 +1220,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
         }
         let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
+        let keeps_g = crate::steps::mp2_hessian_response::response_planned(&shared.config);
         // What `Cphf::new` and the gemms take as 32-bit extents.
         dim::<Self>(n.saturating_mul(n))?;
         let t = response_tenants(n, o);
@@ -1218,6 +1232,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             p_mo: budget.heap(n * n),
             p_ao: budget.heap(n * n),
             w_ao: budget.heap(n * n),
+            g_ao: budget.heap(if keeps_g { n * n } else { 0 }),
             residual: f64::NAN,
             sweeps: 0,
         })
@@ -1459,13 +1474,19 @@ impl Step<MainBus> for Mp2ResponseStep {
         let read = stream
             .download(scratch.pinned(GPU0, t.h_z), &z)?
             .join(stream.download(scratch.pinned(GPU0, t.h_p_ao), &p_ao)?)?
-            .join(stream.download(scratch.pinned(GPU0, t.h_w_ao), &w_ao)?)?;
+            .join(stream.download(scratch.pinned(GPU0, t.h_w_ao), &w_ao)?)?
+            .join(stream.download(scratch.pinned(GPU0, t.h_g_z), &system.sums[0])?)?;
         #[allow(
             clippy::disallowed_methods,
             reason = "the mp2_response step reads z, the relaxed density and W on the host, its Output, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
-        let ((h_z, h_p_ao), h_w_ao) = read.sync()?;
+        let (((h_z, h_p_ao), h_w_ao), h_g_z) = read.sync()?;
         drop(stage);
+        if !out.g_ao.is_empty() {
+            for ((g, p0), z) in out.g_ao.iter_mut().zip(lagrangian.g_ao()).zip(h_g_z.iter()) {
+                *g = p0 + z;
+            }
+        }
         out.z.copy_from_slice(&h_z);
         out.p_ao.copy_from_slice(&h_p_ao);
         out.w_ao.copy_from_slice(&h_w_ao);
