@@ -126,6 +126,9 @@ mod lambda;
 mod layout;
 mod manager;
 mod mo_store;
+mod orbital_hessian;
+#[cfg(test)]
+mod orbital_hessian_tests;
 mod pass;
 mod rotation;
 mod slab;

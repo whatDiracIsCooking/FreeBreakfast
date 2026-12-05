@@ -54,6 +54,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cphf::Cphf;
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::{ORIGIN, eri_limit};
+use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
@@ -159,6 +160,11 @@ pub struct HessianResponseOutput {
     atoms: usize,
     /// [`HessianResponseOutput::batch`].
     batch: String,
+    /// The explicit orbital Hessian's two-electron part, its lower
+    /// triangle in packed rows over the rotations `i + n_occ a`, with
+    /// `[hessian] explicit_orbital_hessian` ([`EriManager::orbital_hessian`]);
+    /// empty without it.
+    store: HeapSlab<f64>,
     sweeps: usize,
     passes: usize,
 }
@@ -239,6 +245,40 @@ impl HessianResponseOutput {
     #[must_use]
     pub fn batch(&self) -> &str {
         &self.batch
+    }
+}
+
+/// The explicit orbital Hessian's triangle's doubles at `(n_occ, n_vir)`
+/// orbitals, `n_vo (n_vo + 1) / 2` at `n_vo = n_vir n_occ`, with `[hessian]
+/// explicit_orbital_hessian`; 0 without it.
+///
+/// # Errors
+/// `Unsupported` for a triangle, with the MO store it is built from
+/// ([`EriManager::mo_store_lens`]), past the host cap, naming the bytes
+/// of each and the cap's, so `--budget-only` refuses it before the SCF.
+fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
+    if !shared
+        .config
+        .hessian
+        .as_ref()
+        .is_some_and(|h| h.explicit_orbital_hessian)
+    {
+        return Ok(0);
+    }
+    let n_vo = o * v;
+    let len = n_vo.checked_mul(n_vo + 1).map(|t| t / 2);
+    let mo_store = EriManager::mo_store_lens(shared.dims.eri.n_aux, (o, v))
+        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)));
+    let bytes = |len: Option<usize>| len.and_then(|l| l.checked_mul(size_of::<f64>()));
+    let (store, blocks) = (bytes(len), bytes(mo_store));
+    match (len, store.zip(blocks).and_then(|(s, b)| s.checked_add(b))) {
+        (Some(len), Some(both)) if both as u64 <= shared.host_cap => Ok(len),
+        _ => Err(Error::unsupported(format!(
+            "[hessian] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied              and {v} virtual orbitals takes {} bytes of the host heap and the MO store it is              built from {} more, past the host cap's {}; turn the key off, and the CPHF runs              over the fitted tensor",
+            store.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+            blocks.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+            shared.host_cap
+        ))),
     }
 }
 
@@ -420,7 +460,7 @@ impl Tenants {
 impl Step<MainBus> for HessianResponseStep {
     const NAME: &'static str = "hessian_response";
     type Output = HessianResponseOutput;
-    type Reads = (EriStep, ScfStep);
+    type Reads = (EriStep, ScfStep, MoStoreStep);
 
     fn slot(bus: &MainBus) -> &Slot<HessianResponseOutput> {
         &bus.hessian_response
@@ -435,7 +475,9 @@ impl Step<MainBus> for HessianResponseStep {
     /// MO blocks, B and U, the solver's vectors, the closing products and
     /// the pinned staging); the manager's lock and every GPU's; and on the
     /// heap the response part, U, B and `B̃`, the residuals, the dipole's
-    /// response term and the MO stacks over every coordinate.
+    /// response term and the MO stacks over every coordinate; with
+    /// `[hessian] explicit_orbital_hessian` the explicit orbital Hessian's
+    /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
@@ -443,7 +485,9 @@ impl Step<MainBus> for HessianResponseStep {
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
     /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
-    /// ERI buffer it gives holds no batch of one atom, so
+    /// ERI buffer it gives holds no batch of one atom; with `[hessian]
+    /// explicit_orbital_hessian`, the triangle and the MO store past the
+    /// host cap, naming their bytes and the cap's. So
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
@@ -480,6 +524,7 @@ impl Step<MainBus> for HessianResponseStep {
                 Self::NAME
             )));
         }
+        let store = store_len(shared, (o, n - o))?;
         let tenants = Tenants::new(shared, atoms);
         budget.scratch(GPU0, Kind::Device, tenants.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
@@ -498,6 +543,7 @@ impl Step<MainBus> for HessianResponseStep {
             weights: budget.heap(2 * k * k),
             atoms,
             batch: batch_line(shared, atoms),
+            store: budget.heap(store),
             sweeps: 0,
             passes: 0,
         })
@@ -744,6 +790,26 @@ impl Step<MainBus> for HessianResponseStep {
             )?;
             stage[0] = Some(turn_read!(up_mu)?);
         }
+        // The explicit orbital Hessian, once before the first batch, from
+        // the MO store `mo_store` built.
+        let store = if out.store.is_empty() {
+            None
+        } else {
+            let _build = scope!(info, "orbital Hessian");
+            let mo = view.read(MoStoreStep);
+            let width = manager.orbital_hessian(
+                &dims.eri,
+                held,
+                (o, v),
+                (mo.oo(), mo.vo(), mo.vv()),
+                &mut out.store,
+            )?;
+            progress(format_args!(
+                "explicit orbital Hessian of {} bytes built at aux batches of {width} rows",
+                8 * out.store.len()
+            ));
+            Some(&out.store[..])
+        };
         let passes = manager.passes();
         out.sweeps = 0;
         let batches = batches(dims.n_atom, out.atoms);
@@ -891,7 +957,7 @@ impl Step<MainBus> for HessianResponseStep {
             // The last batch's columns run on into the dipole's residuals.
             let residuals = &mut out.residuals[x0..x0 + k];
             let sweeps = cphf
-                .solve(
+                .solve_with(
                     held,
                     Self::NAME,
                     (manager, shared),
@@ -902,6 +968,7 @@ impl Step<MainBus> for HessianResponseStep {
                     ),
                     (options.tolerance, options.max_iterations),
                     residuals,
+                    store,
                 )
                 .map_err(unstable_reference)?;
             out.sweeps = out.sweeps.max(sweeps);
@@ -1371,11 +1438,19 @@ impl Report for HessianResponseStep {
         let largest = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
         Vec::from([format!(
             "hessian_response: {} coordinates in batches of {} atoms, CPHF at most {} sweeps a \
-             batch, largest residual {largest:.2e}, {} J/K passes",
+             batch, largest residual {largest:.2e}, {} J/K passes{}",
             3 * shared.dims.n_atom,
             out.atoms,
             out.sweeps,
-            out.passes
+            out.passes,
+            if out.store.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", products over an explicit orbital Hessian of {} bytes",
+                    8 * out.store.len()
+                )
+            }
         )])
     }
 }

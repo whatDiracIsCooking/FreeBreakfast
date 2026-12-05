@@ -184,10 +184,39 @@ impl System<'_> {
         held: &mut Held<'_>,
         step: &str,
         (manager, shared): (&EriManager, &Shared),
+        orbitals: (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
+        stop: (f64, usize),
+        residuals: &mut [f64],
+    ) -> Result<usize> {
+        let system = (manager, shared);
+        self.solve_with(held, step, system, orbitals, (b, x), stop, residuals, None)
+    }
+
+    /// [`System::solve`], and given `store`, the explicit orbital
+    /// Hessian's triangle ([`EriManager::orbital_hessian`]), each product
+    /// a pass over it instead ([`EriManager::orbital_hessian_product`]):
+    /// the same M to the rounding, with no J/K pass.
+    ///
+    /// # Errors
+    /// [`System::solve`]'s.
+    ///
+    /// # Panics
+    /// [`System::solve`]'s.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its right-hand sides, its stop and its result"
+    )]
+    pub(crate) fn solve_with(
+        &mut self,
+        held: &mut Held<'_>,
+        step: &str,
+        (manager, shared): (&EriManager, &Shared),
         (c_o, c_v, weights): (Part<'_, f64>, Part<'_, f64>, &[f64]),
         (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
         stop: (f64, usize),
         residuals: &mut [f64],
+        store: Option<&[f64]>,
     ) -> Result<usize> {
         let System {
             n,
@@ -209,6 +238,17 @@ impl System<'_> {
             stop,
             residuals,
             |held, columns, input, output| {
+                if let Some(store) = store {
+                    let gap = part(&*diagonal, 0, vo);
+                    return manager.orbital_hessian_product(
+                        held,
+                        (*o, *n - *o),
+                        store,
+                        &gap,
+                        (input, columns.len()),
+                        output,
+                    );
+                }
                 hessian.apply(
                     held,
                     &mut |held, d, into| {

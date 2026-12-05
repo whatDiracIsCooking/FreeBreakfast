@@ -196,6 +196,9 @@ impl Step<MainBus> for EriStep {
         };
         // With the DF-MP2 gradient planned, its calls' least batches too.
         let least = mp2_gradient::least(shared, budget.gpus(), least);
+        // With the MO store wanted, its build's, and with [hessian]
+        // explicit_orbital_hessian the explicit orbital Hessian's.
+        let least = crate::steps::mo_store::least(shared, least);
         // Unset: the buffer's batches within the default limit, and the
         // resident rows from what each GPU's cap leaves.
         let manager = EriManager::new(

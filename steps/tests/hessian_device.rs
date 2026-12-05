@@ -19,9 +19,11 @@
 //! **The bars, one run, by analysis** (`docs/hessian.md`, "The bars").
 //!
 //! - **The total and each of the five terms within 1e-7 hartree/bohr²** of
-//!   PySCF's: the response part carries the two CPHF tolerances (1e-10
-//!   here, 1e-12 there) through B, whose elements are a few hartree/bohr,
-//!   over the orbital gap of about half a hartree; the explicit terms move
+//!   PySCF's: the response part carries the two CPHF tolerances (here the
+//!   1e-6 default on the full-chain skew water, whose stationary forms
+//!   leave `4 τ² / λ_min(M)`, and `common::TIGHT_CPHF`, 1e-10, on the
+//!   loaded cases; 1e-12 there) through B, whose elements are a few
+//!   hartree/bohr, over the orbital gap of about half a hartree; the explicit terms move
 //!   at first order in the SCF's commutator of 1e-10 through second
 //!   derivative integrals of a few to ten hartree/bohr², and the two codes'
 //!   fits differ by their solves' rounding at the JKFIT metric's
@@ -36,8 +38,10 @@
 //!   cells, far under the bar.
 //! - **The translational sum rule within 1e-8** hartree/bohr²: zero in
 //!   exact arithmetic, since every coordinate is solved; its residual is
-//!   the CPHF tolerance, 1e-10, through the response part's sums over the
-//!   atoms of B, a few hartree/bohr, over the gap.
+//!   the CPHF's, through the response part's sums over the atoms of B, a
+//!   few hartree/bohr, over the gap: second order in the tolerance in the
+//!   stationary forms, `4 τ² / λ_min(M)`, at the full chain's 1e-6 as at
+//!   the loaded cases' 1e-10.
 //!
 //! **Every GPU and forced batches**, the skew water in cc-pVDZ: two logical
 //! GPUs of one card (and two devices, tier 5), plain and at the least
@@ -47,8 +51,9 @@
 //! largest element (`docs/hessian.md`, "The bars"): the same arithmetic but
 //! for the order of the sums across GPUs and batches, about `√N ε` of the
 //! largest element, and the CPHF's path, which stops within its tolerance
-//! of 1e-10, a change in H of the tolerance through B over the gap, about
-//! 1e-11 of the largest element.
+//! of 1e-10 (these cases load the SCF, `common::TIGHT_CPHF`), a change in
+//! H of the tolerance through B over the gap, about 1e-11 of the largest
+//! element.
 //!
 //! Beside them, what the run writes holds the frequencies of every
 //! internal mode, `3 n_atom − 6`, whatever the gradient (here not

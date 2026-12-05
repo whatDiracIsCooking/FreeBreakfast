@@ -204,6 +204,11 @@ pub struct Config {
     /// `gradient.json`, written by default under `calculation =
     /// "mp2_gradient"`.
     pub mp2_gradient: Option<StepTable>,
+    /// The `mo_store` step's files ([`StepTable`]): its three blocks,
+    /// under `calculation = "hessian"`, where the store is built when
+    /// `[hessian] explicit_orbital_hessian` is on or this table writes or
+    /// loads it.
+    pub mo_store: Option<StepTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -334,7 +339,7 @@ impl MoleculeTable {
 /// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
 /// `[metric]`, the gradient's `[one_electron_gradient]` and
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]` and `[hessian_shell]`, and the MP2's `[mp2_pairs]`.
+/// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]` and `[mo_store]`, and the MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
 /// `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`
 /// and `[mp2_gradient]` are the DF-MP2 gradient's (`docs/mp2_gradient.md`,
@@ -458,6 +463,7 @@ impl Calculation {
                     "df_hessian",
                     "hessian_response",
                     "hessian",
+                    "mo_store",
                     "stability",
                 ],
             ),
@@ -509,7 +515,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 24] = [
+const OPTIONAL_TABLES: [OptionalTable; 25] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -818,6 +824,29 @@ const OPTIONAL_TABLES: [OptionalTable; 24] = [
             _ => Ok(()),
         },
     },
+    OptionalTable {
+        name: "mo_store",
+        load: |c| c.mo_store.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mo_store.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("hessian"),
+        span: |s| s.mo_store.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        // The blocks are in the writing run's orbitals, whose signs another
+        // SCF need not share: a reader that multiplies them into its own
+        // orbitals' vectors (the explicit orbital Hessian) needs that SCF.
+        check: |c, _| {
+            if c.loads("mo_store") && !c.loads("scf") {
+                return Err(Error::config(
+                    "[mo_store] load = true beside an [scf] that does not load: the MO store \
+                     is in the orbitals of the run that wrote it, whose signs another SCF need \
+                     not share; load [scf] from the same run",
+                ));
+            }
+            Ok(())
+        },
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -879,6 +908,7 @@ struct Spans {
     mp2_response: Option<toml::Spanned<toml::Value>>,
     mp2_df_gradient: Option<toml::Spanned<toml::Value>>,
     mp2_gradient: Option<toml::Spanned<toml::Value>>,
+    mo_store: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -1728,6 +1758,7 @@ impl GradientTable {
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.hessian.unwrap();
 /// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
+/// assert!(!table.explicit_orbital_hessian);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
@@ -1755,6 +1786,14 @@ pub struct HessianTable {
     /// still above the tolerance after them fails the run with
     /// `MaxIterationsExceeded`, naming the step. Default 100.
     pub max_iterations: usize,
+    /// The CPHF's product from the explicit orbital Hessian, its
+    /// two-electron part `4 (ai|bj) − (ab|ij) − (aj|bi)` built once from
+    /// the MO store into a triangle on the host heap, `(n_vir n_occ)² / 2`
+    /// doubles, and each sweep a pass over it, in place of a pass over the
+    /// fitted tensor (`docs/hessian.md`, "The explicit orbital Hessian").
+    /// Default false: the fitted pass, which every size runs at; the plan
+    /// refuses the store past the host cap, naming its bytes.
+    pub explicit_orbital_hessian: bool,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -1772,6 +1811,7 @@ impl Default for HessianTable {
             terms: false,
             tolerance: 1e-6,
             max_iterations: 100,
+            explicit_orbital_hessian: false,
             load: false,
             write: None,
             at: String::new(),
@@ -2022,7 +2062,7 @@ impl Mp2Table {
 /// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
 /// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]`, `[mp2_pairs]`, `[mp2_density]`,
 /// `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`,
-/// `[mp2_gradient]`): its `load` and `write` alone
+/// `[mp2_gradient]`, `[mo_store]`): its `load` and `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
 /// step by being present: a table whose step the config does not plan is
 /// refused at its line, `InvalidConfig`.

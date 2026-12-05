@@ -28,11 +28,7 @@ pub mod hessian_response;
 pub mod hessian_shell;
 pub mod localization;
 pub mod metric;
-#[allow(
-    dead_code,
-    reason = "its first reader plans it (#2483, #2491, #2583); until then its tests do"
-)]
-pub(crate) mod mo_store;
+pub mod mo_store;
 pub mod mp2;
 pub mod mp2_gradient;
 pub mod one_electron_gradient;
@@ -139,7 +135,7 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> 
 /// The steps that say something: a step's row here is all
 /// [`Run::report`](crate::Run::report) and `timing.json`
 /// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 15] = [
+static REPORTS: [Reporter; 16] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
@@ -155,6 +151,7 @@ static REPORTS: [Reporter; 15] = [
     Reporter::of::<mp2_gradient::Mp2ResponseStep>(),
     Reporter::of::<mp2_gradient::Mp2DfGradientStep>(),
     Reporter::of::<mp2_gradient::Mp2GradientStep>(),
+    Reporter::of::<mo_store::MoStoreStep>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
