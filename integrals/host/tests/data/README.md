@@ -229,6 +229,7 @@ and the revision; never edit one by hand.
 | `one_electron_hessian_fd.json` | `tests/one_electron_hessian.rs`: S, T and V's Hessians |
 | `metric_hessian_fd.json` | `tests/metric_hessian.rs`: the metric's Hessian |
 | `r_moment_gradient_fd.json` | `tests/r_moment_gradient.rs`: the moments' gradient at orders 2 and 3, the difference of the contracted moments |
+| `r_moment_hessian_fd.json` | `tests/r_moment_hessian.rs`: the moments' Hessian at orders 1 to 3, the difference of their gradient |
 
 ### A new reference
 

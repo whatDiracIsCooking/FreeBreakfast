@@ -1070,6 +1070,15 @@ molecule's derivative does not depend on the origin; a charged one's
 does, as PySCF's. `∂μ/∂Q` is one gemm on gpu0 against the eigenvectors
 of the harmonic analysis, read with its eigenvalues.
 
+**The moments' second derivative has no consumer, by decision.**
+`fb-integrals-host`'s `r_moment_hessian::moment_hessian` is the moment
+integrals' second nuclear derivative at any order from the dipole to the
+octupole, contracted with a matrix, the port of
+`experimental/one_electron_hessians`' `moments_hessian`. A second
+derivative of a moment becomes a property, the electrical anharmonicity,
+only through second-order response, and no step builds one, so no step
+reads it.
+
 ### What a run writes
 
 `hessian.npy`, `3 n_atom × 3 n_atom` float64 in hartree/bohr², exactly
