@@ -143,7 +143,7 @@ fn forced(config: &Config, ring: usize) -> u64 {
 fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
     let hessian = config.hessian.as_mut().unwrap();
-    hessian.explicit_orbital_hessian = key;
+    hessian.explicit_orbital_hessian = Some(key);
     // Against the fitted passes: `[hessian] mo_store_product` off.
     hessian.mo_store_product = Some(false);
     config.resources.devices = devices.to_vec();

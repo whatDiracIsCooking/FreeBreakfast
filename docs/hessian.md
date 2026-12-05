@@ -263,7 +263,9 @@ A preconditioned conjugate gradient from U = 0, every column of a batch
 in lockstep, the preconditioner `(ε_a − ε_i)⁻¹`. Each sweep applies M
 once to the columns still above the tolerance, by default a product
 from the MO store's blocks ("The CPHF's product from the MO store"),
-else one `build_jk` over their densities, and leaves the stopped columns
+under `calculation = "mp2_hessian"` a pass over the explicit orbital
+Hessian where the host holds it ("The explicit orbital Hessian"), else
+one `build_jk` over their densities, and leaves the stopped columns
 as they are. The
 stopping rule is an absolute tolerance on each column's recurrence
 residual norm; the true residual from one more product at the end is
@@ -393,9 +395,10 @@ A run on one GPU is the same arithmetic.
 
 ### The explicit orbital Hessian
 
-An option, `[hessian] explicit_orbital_hessian`, off by default (#2491):
-the CPHF's product from the orbital Hessian written out, in place of a
-pass over the fitted tensor every sweep. With the diagonal left out,
+An option, `[hessian] explicit_orbital_hessian`, off by default under
+`calculation = "hessian"` (#2491) and on under `"mp2_hessian"` where the
+host holds it (#2744): the CPHF's product from the orbital Hessian
+written out, in place of a pass over the fitted tensor every sweep. With the diagonal left out,
 
 ```text
 A_ai,bj = 4 (ai|bj) − (ab|ij) − (aj|bi),    (M U)_ai = (ε_a − ε_i) U_ai + (A U)_ai
@@ -447,9 +450,25 @@ n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at gly10.
   the triangle holds: it is the MO store's occ-occ and vir-occ products
   with `[hessian] mo_store_product` (the default), else one fitted pass
   a batch ("The CPHF's product from the MO store").
-- **What the plan refuses and reports.** The triangle and the MO store it
-  is built from past the host cap, `Unsupported` naming the key, each
-  one's bytes and the cap's, in budget mode; the MO store's own refusals
+- **The MP2 Hessian's default.** Under `calculation = "mp2_hessian"` the
+  CPHF stops at 1e-10 ([`mp2_hessian.md`](mp2_hessian.md), "The bars"),
+  in half again the sweeps of this Hessian's 1e-6, so a sweep's cost is
+  what the response phase is: a product from the MO store contracts
+  every aux row, about `n_aux (n_vir² n_occ + 3 n_vir n_occ²)` a column,
+  where one over the triangle does `(n_vir n_occ)²`, `n_aux (1 / n_occ
+  + 3 / n_vir)` times fewer (42 at gly3's 1163 aux functions, 50
+  occupied and 187 virtual), and streams the triangle, 350 MB at gly3,
+  once a sweep for every column; its build is about `1.5 n_aux` such
+  columns, once. With the key unset
+  there, setup turns it on where the triangle and the MO store fit the
+  host cap together, the count the key's own refusal reads, and off
+  elsewhere, the products then the store's; a plan the host cap
+  refuses with it on is planned once more with both off, as the store's
+  default is ("The CPHF's product from the MO store"). gly3's `cphf`
+  scope is in [`mp2_hessian.md`](mp2_hessian.md), "What a run measured".
+- **What the plan refuses and reports.** With the key set, the triangle
+  and the MO store it is built from past the host cap, `Unsupported`
+  naming the key, each one's bytes and the cap's, in budget mode; the MO store's own refusals
   besides. `hessian_response` logs the triangle's bytes and the build's
   aux batch once it is built, its report line says the products were
   the store's, and its time is the step's `orbital Hessian` scope.
@@ -524,8 +543,10 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   never refused for the store. Set `true`, that refusal stands, its
   context naming the key; `false` is the fitted passes. A device cap's
   refusal is not the store's, which is on the host heap: it reaches the
-  user as it is, naming the device cap. No other key and no other
-  refusal is retried.
+  user as it is, naming the device cap. Under `"mp2_hessian"` the
+  retry turns off `explicit_orbital_hessian`'s default with it, the
+  triangle being built from the store ("The explicit orbital Hessian").
+  No other key and no other refusal is retried.
 
 ## The Hessian's landing
 
@@ -545,7 +566,7 @@ refuses it. An optional `[hessian]` table:
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
-| `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
+| `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `"mp2_hessian"` on where the triangle and the store fit the host cap |
 | `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
@@ -1864,8 +1885,9 @@ syncs, and 0.17 s is everything else on the host.
 **The emulated-K row does not apply.** `[resources]
 fp64_emulation_bits` (PR 2228) emulates the `f64` syrks alone
 (`GpuResources::emulate_fp64`), K's products from `Density::Occupied`;
-a `Density::Shared` pass's K is two gemms, which stay native whatever
-the key, so a response pass runs as it does without it.
+a `Density::Shared` pass's K is one gemm, `Y Xᵀ`, and its transpose
+added once the batches are done (#2665), which stay native whatever the
+key, so a response pass runs as it does without it.
 
 **The fp32 row** is the same pass by the fp32 pass (`build_jk` given
 `fp32`, with `[eri] fp32_copy = true`), the response's passes forced to

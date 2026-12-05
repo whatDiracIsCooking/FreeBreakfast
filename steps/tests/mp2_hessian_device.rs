@@ -483,3 +483,51 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
         );
     }
 }
+
+/// Water with its core frozen at the calculation's defaults, whose CPHF
+/// takes the explicit orbital Hessian's products where the host holds the
+/// triangle (`docs/mp2_hessian.md`, "Config"), against `[hessian]
+/// explicit_orbital_hessian = false`, the MO store's products: the
+/// Hessian and the dipole derivative within [`PLACEMENT_BAR`] of their
+/// largest elements, each run's CPHF at 1e-10 entering both first order,
+/// 2.9e-2 τ and 0.12 τ an element; and the default's the reference's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain twice;
+/// `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+/// family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_triangle_gives_the_mo_store_s_hessian() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    let triangle = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
+    let held = |plan: &Plan<MainBus>| {
+        let config = &plan.bus().shared().config;
+        config.hessian.as_ref().unwrap().explicit_orbital_hessian
+    };
+    assert_eq!(
+        held(&triangle),
+        Some(true),
+        "the default takes the triangle"
+    );
+    check("h2o_ccpvdz_fc", &triangle);
+    let mut config = loaded("h2o_skew_ccpvdz", 1);
+    config.hessian.as_mut().unwrap().explicit_orbital_hessian = Some(false);
+    let store = common::planned_and_run(config);
+    assert_eq!(held(&store), Some(false));
+    let [want, got] = [&triangle, &store].map(|p| p.output(Mp2HessianStep));
+    for (what, want, got) in [
+        ("Hessian", want.total(), got.total()),
+        (
+            "dipole derivative",
+            want.dipole_derivative(),
+            got.dipole_derivative(),
+        ),
+    ] {
+        let (off, largest) = (common::max_abs_difference(got, want), common::max_abs(want));
+        println!("{what}: the MO store's {off:.2e} off the triangle's, of {largest:.3e}");
+        assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
+    }
+}

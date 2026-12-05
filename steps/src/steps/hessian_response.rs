@@ -410,35 +410,75 @@ impl HessianResponseOutput {
     }
 }
 
-/// The explicit orbital Hessian's triangle's doubles at `(n_occ, n_vir)`
-/// orbitals, `n_vo (n_vo + 1) / 2` at `n_vo = n_vir n_occ`, with `[hessian]
-/// explicit_orbital_hessian`; 0 without it.
+/// The explicit orbital Hessian's triangle at `(n_occ, n_vir)` orbitals
+/// over `n_aux` aux functions: its doubles, `n_vo (n_vo + 1) / 2` at `n_vo
+/// = n_vir n_occ`, its bytes and the bytes of the MO store it is built
+/// from ([`EriManager::mo_store_lens`]), each `None` past a `usize`.
+fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
+    let n_vo = o * v;
+    let len = n_vo.checked_mul(n_vo + 1).map(|t| t / 2);
+    let mo_store = EriManager::mo_store_lens(n_aux, (o, v))
+        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)));
+    let bytes = |len: Option<usize>| len.and_then(|l| l.checked_mul(size_of::<f64>()));
+    [len, bytes(len), bytes(mo_store)]
+}
+
+/// Whether the triangle and the MO store it is built from fit the host
+/// cap together: where `[hessian] explicit_orbital_hessian` takes the
+/// sweeps' products under `calculation = "mp2_hessian"` with the key
+/// unset ([`resolve_explicit`]), and past which the key set refuses.
+fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool {
+    store
+        .zip(blocks)
+        .and_then(|(s, b)| s.checked_add(b))
+        .is_some_and(|both| both as u64 <= host_cap)
+}
+
+/// `[hessian] explicit_orbital_hessian` unset under `calculation =
+/// "mp2_hessian"`, set by setup at `(n_occ, n_vir, n_aux)` and the host
+/// cap: on where the triangle and the MO store fit the cap, else off and
+/// the CPHF's products are `mo_store_product`'s (`docs/mp2_hessian.md`,
+/// "Config"). The chain's CPHF stops at 1e-10 in half again the DF-RHF
+/// Hessian's sweeps, and a sweep over the triangle streams it where one
+/// from the store contracts every aux row. A key set, and any other
+/// calculation's, is left as it is: unset is off there.
+pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
+    if !crate::steps::mp2_hessian::planned(config) {
+        return;
+    }
+    let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
+    let fits = triangle_fits(triangle(dims.eri.n_aux, (o, v)), host_cap);
+    if let Some(hessian) = config.hessian.as_mut() {
+        hessian.explicit_orbital_hessian.get_or_insert(fits);
+    }
+}
+
+/// The explicit orbital Hessian's triangle's doubles, with `[hessian]
+/// explicit_orbital_hessian` on; 0 with it off.
 ///
 /// # Errors
-/// `Unsupported` for a triangle, with the MO store it is built from
-/// ([`EriManager::mo_store_lens`]), past the host cap, naming the bytes
-/// of each and the cap's, so `--budget-only` refuses it before the SCF.
+/// `Unsupported` for a triangle, with the MO store it is built from,
+/// past the host cap, naming the bytes of each and the cap's, so
+/// `--budget-only` refuses it before the SCF.
 fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
     if !shared
         .config
         .hessian
         .as_ref()
-        .is_some_and(|h| h.explicit_orbital_hessian)
+        .is_some_and(|h| h.explicit_orbital_hessian == Some(true))
     {
         return Ok(0);
     }
-    let n_vo = o * v;
-    let len = n_vo.checked_mul(n_vo + 1).map(|t| t / 2);
-    let mo_store = EriManager::mo_store_lens(shared.dims.eri.n_aux, (o, v))
-        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)));
-    let bytes = |len: Option<usize>| len.and_then(|l| l.checked_mul(size_of::<f64>()));
-    let (store, blocks) = (bytes(len), bytes(mo_store));
-    match (len, store.zip(blocks).and_then(|(s, b)| s.checked_add(b))) {
-        (Some(len), Some(both)) if both as u64 <= shared.host_cap => Ok(len),
+    let sizes = triangle(shared.dims.eri.n_aux, (o, v));
+    match sizes[0] {
+        Some(len) if triangle_fits(sizes, shared.host_cap) => Ok(len),
         _ => Err(Error::unsupported(format!(
-            "[hessian] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied              and {v} virtual orbitals takes {} bytes of the host heap and the MO store it is              built from {} more, past the host cap's {}; turn the key off, and the CPHF runs              over the fitted tensor",
-            store.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-            blocks.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+            "[hessian] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied \
+             and {v} virtual orbitals takes {} bytes of the host heap and the MO store it is \
+             built from {} more, past the host cap's {}; turn the key off, and the CPHF runs \
+             over the fitted tensor",
+            sizes[1].map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+            sizes[2].map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
             shared.host_cap
         ))),
     }
@@ -2315,6 +2355,120 @@ mod tests {
                 "the stacks kept, at {s} atoms"
             );
         }
+    }
+
+    /// `[hessian] explicit_orbital_hessian` unset is on under `calculation
+    /// = "mp2_hessian"` where the triangle and the MO store fit the host
+    /// cap, to the byte, and off a byte under it; set, it is kept; under
+    /// `"hessian"` it stays unset, off (`docs/mp2_hessian.md`, "Config").
+    #[test]
+    fn the_mp2_hessian_takes_the_triangle_where_the_host_holds_it() {
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let setup = |calculation: &str, hessian: &str| {
+            let text = format!(
+                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{hessian}"
+            );
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+            let mut config = Config::parse(&text, &dir).unwrap();
+            config.output = None;
+            MainBus::setup(config, Backing::Dry).unwrap()
+        };
+        let key = |bus: &MainBus| {
+            let hessian = bus.shared().config.hessian.as_ref().unwrap();
+            hessian.explicit_orbital_hessian
+        };
+        let bus = setup("mp2_hessian", "");
+        assert_eq!(key(&bus), Some(true));
+        assert_eq!(key(&setup("hessian", "")), None);
+        let off = "[hessian]\nexplicit_orbital_hessian = false\n";
+        assert_eq!(key(&setup("mp2_hessian", off)), Some(false));
+
+        let shared = bus.shared();
+        let dims = &shared.dims;
+        let (o, v) = (dims.n_beta, dims.n_ao - dims.n_beta);
+        let [_, store, blocks] = triangle(dims.eri.n_aux, (o, v)).map(Option::unwrap);
+        let both = (store + blocks) as u64;
+        for (cap, on) in [(both, true), (both - 1, false)] {
+            let mut config = shared.config.clone();
+            config.hessian.as_mut().unwrap().explicit_orbital_hessian = None;
+            resolve_explicit(&mut config, dims, cap);
+            let held = config.hessian.unwrap().explicit_orbital_hessian;
+            assert_eq!(
+                held,
+                Some(on),
+                "at a host cap of {cap} bytes, {both} wanted"
+            );
+        }
+    }
+
+    /// Water's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
+    /// explicit_orbital_hessian` and `mo_store_product` as given (absent
+    /// for `None`), at a host cap of `cap_mib`, through [`crate::run`] dry:
+    /// its host heap and the two keys the plan it accepted holds, or the
+    /// refusal.
+    fn mp2_water(
+        keys: [Option<bool>; 2],
+        cap_mib: Option<u64>,
+    ) -> Result<(u64, [Option<bool>; 2])> {
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                    name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let mut config = Config::parse(text, &dir).unwrap();
+        config.output = None;
+        let hessian = config.hessian.as_mut().unwrap();
+        [hessian.explicit_orbital_hessian, hessian.mo_store_product] = keys;
+        config.resources.host_cap_mib = cap_mib;
+        let run = crate::run(config, Backing::Dry)?;
+        let shared = run.plan.bus().shared();
+        let held = shared.config.hessian.as_ref().unwrap();
+        let held = [held.explicit_orbital_hessian, held.mo_store_product];
+        Ok((run.plan.bus().ledger().heap_total(), held))
+    }
+
+    /// Under `"mp2_hessian"`, a host cap a MiB under the least that holds
+    /// the plan with the triangle, which holds the plan without it and
+    /// the store: `run` falls back once with both off, the fitted passes;
+    /// at that least the unset key is on (`docs/hessian.md`, "The CPHF's
+    /// product from the MO store").
+    #[test]
+    fn the_mp2_hessian_s_default_falls_back_with_the_store() {
+        let both = [Some(true), Some(true)];
+        let least = {
+            let (mut lo, mut hi) = (1u64, 1 << 16);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if mp2_water(both, Some(mid)).is_ok() {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            lo
+        };
+        let (with, _) = mp2_water(both, None).unwrap();
+        let (without, _) = mp2_water([Some(false), Some(false)], None).unwrap();
+        assert!(
+            without < (least - 1) << 20,
+            "the fitted passes' plan fits a MiB under"
+        );
+        let fell = mp2_water([None, None], Some(least - 1)).expect("the default falls back");
+        assert_eq!(
+            fell,
+            (without, [Some(false), Some(false)]),
+            "the fitted passes' plan"
+        );
+        let (heap, held) = mp2_water([None, None], Some(least)).unwrap();
+        assert_eq!(
+            (heap, held),
+            (with, [Some(true), None]),
+            "at the least, the triangle"
+        );
     }
 
     /// The batches cover every atom once, in order, the last shorter.

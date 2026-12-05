@@ -1299,6 +1299,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   twice, the second loading `hessian_response` from the first's files;
   `waters_hessian_with_its_core_frozen_matches_the_reference` is its
   family's representative.
+- `fb-steps`' `the_default_triangle_gives_the_mo_store_s_hessian`
+  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` on water
+  twice, its CPHF over the explicit orbital Hessian, the default, and
+  over the MO store;
+  `waters_hessian_with_its_core_frozen_matches_the_reference` is its
+  family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
