@@ -17,8 +17,8 @@ use fb_mp2::{PairPhase, sum};
 
 /// 140 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
 /// an odd occupied count, so a block of two leaves a ragged last block; a
-/// tile past the kernel's block of threads, so a thread adds more than one
-/// row; and `3 n_vir < n_aux (n_occ - 4)`, so a grant holds two streamed
+/// tile of five of the kernel's pieces a side, the last ragged, so it
+/// reads pieces off the diagonal and past the tile's edge; and `3 n_vir < n_aux (n_occ - 4)`, so a grant holds two streamed
 /// blocks of two orbitals and not `B_ia` whole.
 const DIMS: (usize, usize, usize) = (140, 7, 130);
 
@@ -94,8 +94,8 @@ fn host_pairs(b_ia: &[f64], eps_occ: &[f64], eps_vir: &[f64]) -> Vec<f64> {
 /// The bar: a pair energy is a sum of `n_vir² = 16,900` terms, each an
 /// `(ia|jb)` that is itself a sum of 140 products, and an energy a sum of
 /// 28 of them. The device and the host add in different orders (the gemm's
-/// over the auxiliary index, then each thread's rows and a fold over the
-/// block, against the host's column-major loop), so they differ by the
+/// over the auxiliary index, then each thread's elements piece by piece
+/// and a fold over the block, against the host's column-major loop), so they differ by the
 /// rounding of those sums: `n ε` relative at worst for the opposite-spin
 /// part, whose terms share a sign, `140 ε ≈ 1.6e-14` from the gemm and
 /// `16,900 ε ≈ 1.9e-12` from the tile if every rounding went one way, and
