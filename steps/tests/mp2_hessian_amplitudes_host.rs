@@ -16,6 +16,10 @@
 //!   it, `InvalidConfig` naming the key, its value and the bytes.
 //! - The step in a graph whose config lacks `[mp2_hessian_amplitudes]`:
 //!   `InvalidConfig` naming the table.
+//! - `[eri] mem_per_gpu` a byte under the fitted derivative transform's
+//!   least, the plan's largest call of the manager: `Unsupported` from
+//!   `eri`'s budget naming the key, its value and the bytes; at the least
+//!   `eri` accepts it and `hessian_response`'s batch refuses it.
 
 #![allow(
     clippy::disallowed_macros,
@@ -28,9 +32,9 @@ use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep, HessianShellStep,
-    HessianTable, MainBus, MetricStep, MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep,
-    Mp2PairsStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
+    HessianShellStep, HessianTable, MainBus, MetricStep, MoStoreStep, Mp2DensityStep,
+    Mp2HessianAmplitudesStep, Mp2PairsStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `calculation =
@@ -178,4 +182,32 @@ fn the_step_unplanned_is_refused_by_name() {
             && error.message.contains("[mp2_hessian_amplitudes]"),
         "{error}"
     );
+}
+
+/// `[eri] mem_per_gpu` a byte under the fitted derivative transform's
+/// least (`EriManager::transform_derivative_least` between the active
+/// occupied orbitals and the virtuals), the plan's largest call, and over
+/// setup's: `Unsupported` from `eri`'s budget naming the key, its value
+/// and the bytes, before the manager is made. At the least `eri` accepts
+/// it: what refuses it there is `hessian_response`'s batch of one atom,
+/// which takes more of the buffer than any call `eri` folds.
+#[test]
+fn an_eri_limit_under_the_derivative_transforms_least_is_refused_by_eri() {
+    let bus = MainBus::setup(config("", &tables("")), Backing::Dry).unwrap();
+    let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
+    let (a, v) = (d.n_beta - 1, d.n_ao - d.n_beta);
+    let least = EriManager::transform_derivative_least(&d.eri, aux, (a, v)).0 as u64;
+    assert!(EriStep::least_mem_per_gpu(d, 2) < least, "setup's refusal");
+    let eri = |limit: u64| config(&format!("mem_per_gpu = {limit}\n"), &tables(""));
+    let error = refused("a byte under", dry(eri(least - 1), true));
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    let named = format!("[eri] mem_per_gpu = {}: the plan's calls", least - 1);
+    assert!(error.message.contains(&named), "{error}");
+    assert!(
+        error.message.contains(&format!("take {least} bytes")),
+        "{error}"
+    );
+    let at = refused("the least", dry(eri(least), true));
+    assert!(!at.message.contains("[step 'eri'"), "{at}");
+    assert!(at.message.contains("hessian_response batch"), "{at}");
 }
