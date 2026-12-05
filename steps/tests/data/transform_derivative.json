@@ -1,0 +1,40 @@
+{
+ "name": "h2o",
+ "atoms": [
+  {
+   "symbol": "O",
+   "coord": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    1.43,
+    0.21,
+    -1.07
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    -1.38,
+    0.35,
+    -1.12
+   ]
+  }
+ ],
+ "basis": "cc-pvdz",
+ "aux_basis": "cc-pvdz-jkfit",
+ "nao": 24,
+ "naux": 116,
+ "n_left": 3,
+ "n_right": 5,
+ "seed": 2627,
+ "kappa_l": 1560.0807746233334,
+ "left": "transform_derivative_h2o_left.npy",
+ "right": "transform_derivative_h2o_right.npy",
+ "bx": "transform_derivative_h2o_bx.npy"
+}

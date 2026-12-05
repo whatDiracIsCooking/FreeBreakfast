@@ -179,34 +179,43 @@ pub(super) fn atom_blocks(basis: &BasisSet) -> Vec<(Range<usize>, Range<usize>)>
 /// uploaded from `b`, the host copy, first, on `ring`'s stream through the
 /// J/K pass's gather; then `f(gpu, first row, rows, squares)` on the GPU's
 /// stream, the ring stream joined into it behind the gather and forked
-/// from it behind `f`.
-fn walk_b(
+/// from it behind `f`. The pass stages in regions of the caller's layout,
+/// `r` of the ERI buffer and `p` of its pinned staging: the gather weights
+/// (the J/K pass's first region, written by the build), the gather tables,
+/// a batch's packed rows and its squares; the tables' and the packed rows'
+/// host ends.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the pass's inputs and its regions spelled out"
+)]
+pub(super) fn walk_b(
     (d, basis, b, rows): (&EriDims, &BasisSet, &[f64], usize),
     (share, on_card): (Range<usize>, usize),
     gpu: &mut GpuResources,
     ring: &ForkStream,
     (buf, pinned, resident): (&mut DeviceBuf<u8>, &mut PinnedBuf<u8>, &DeviceBuf<f64>),
-    l: &DerivativeLayout,
+    (r, [weights, tables, staging, squares]): (&Regions, [usize; 4]),
+    (p, [h_tables, h_packed]): (&Regions, [usize; 2]),
     mut f: impl FnMut(&mut GpuResources, usize, usize, Part<'_, f64>) -> Status,
 ) -> Status {
     let (n, n_col) = (d.n_ao, d.n_col);
     let n2 = n * n;
     let up = ring.stream();
-    let weights = buf.tenant(&l.r.span::<f64>(l.weights, n_col));
-    let mut staging = buf.tenant(&l.r.span::<f64>(l.staging, rows * n_col));
-    let mut squares = buf.tenant(&l.r.span::<f64>(l.squares, rows * n2));
-    let t_dev = buf.tenant(&l.r.span::<i32>(l.tables, 2 * n_col));
+    let weights = buf.tenant(&r.span::<f64>(weights, n_col));
+    let mut staging = buf.tenant(&r.span::<f64>(staging, rows * n_col));
+    let mut squares = buf.tenant(&r.span::<f64>(squares, rows * n2));
+    let t_dev = buf.tenant(&r.span::<i32>(tables, 2 * n_col));
     // The gather tables, checked and uploaded on the ring stream behind
     // the GPU's work so far.
     ring.fork_from(gpu.stream())?;
-    let mut h_t = pinned.tenant(&l.p.span::<i32>(l.h_tables, 2 * n_col));
+    let mut h_t = pinned.tenant(&p.span::<i32>(h_tables, 2 * n_col));
     pair_columns(d, basis, |col, m, nn, _| {
         h_t[col] = m;
         h_t[n_col + col] = nn;
     });
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
     drop(ring_wait!(tables_up)?);
-    let mut h_packed = Some(pinned.tenant(&l.p.span::<f64>(l.h_packed, rows * n_col)));
+    let mut h_packed = Some(pinned.tenant(&p.span::<f64>(h_packed, rows * n_col)));
     let mut p0 = share.start;
     while p0 < share.end {
         let r = rows.min(share.end - p0);
@@ -254,14 +263,14 @@ fn walk_b(
 /// `len` elements at `at` of region `region` of every GPU's ERI buffer
 /// summed onto gpu0's, on the host in GPU order: each GPU's piece down on
 /// its first ring stream, forked from its stream behind the work that
-/// wrote it, into its host end of what crosses; each added into gpu0's,
-/// and the sum up into gpu0's piece, every copy waited for. `gpu0s` is
-/// gpu0's tenant of the region, which the caller holds; every other GPU's
-/// is carved here.
-fn sum_onto_gpu0(
+/// wrote it, into its host end of what crosses, region `h_x` of `p`; each
+/// added into gpu0's, and the sum up into gpu0's piece, every copy waited
+/// for. `gpu0s` is gpu0's tenant of the region, which the caller holds;
+/// every other GPU's is carved here, at region `region` of `r`.
+pub(super) fn sum_onto_gpu0(
     gpus: &[&mut GpuResources],
     state: &mut [GpuState],
-    l: &DerivativeLayout,
+    (r, p, h_x): (&Regions, &Regions, usize),
     (region, at, len): (usize, usize, usize),
     gpu0s: &mut DeviceTenant<f64>,
 ) -> Status {
@@ -269,9 +278,9 @@ fn sum_onto_gpu0(
     for (gpu, st) in gpus.iter().zip(state.iter_mut()) {
         let ring = &st.ring[0];
         ring.fork_from(gpu.stream())?;
-        let theirs = (gpu.gpu() != GPU0).then(|| st.buf.tenant(&l.r.span::<f64>(region, at + len)));
+        let theirs = (gpu.gpu() != GPU0).then(|| st.buf.tenant(&r.span::<f64>(region, at + len)));
         let piece = part(theirs.as_ref().unwrap_or(gpu0s), at, len);
-        let h = st.pinned.tenant(&l.p.span::<f64>(l.h_x, len));
+        let h = st.pinned.tenant(&p.span::<f64>(h_x, len));
         let h = ring_wait!(ring.stream().download(h, &piece)?)?;
         match &mut sum {
             None => sum = Some(h),
@@ -378,6 +387,16 @@ pub(super) fn kept_pairs(
         }
     });
     kept
+}
+
+/// The pairs of `kept` with a shell whose first function is among `rows`,
+/// a run's orbital functions: all an aux atom outside the run reads of
+/// its block ([`derivative_block`] at those rows).
+pub(super) fn kept_on(kept: &[Vec<[i32; 4]>], rows: &Range<usize>) -> Vec<Vec<[i32; 4]>> {
+    let on = |f: i32| rows.contains(&(f as usize));
+    (kept.iter())
+        .map(|k| k.iter().copied().filter(|p| on(p[2]) || on(p[3])).collect())
+        .collect()
 }
 
 /// One aux atom's block of `ssxeri3`, `X = (∇_k m n|P)` for its `shells`
@@ -826,7 +845,8 @@ impl EriManager {
                 gpu,
                 ring,
                 (&mut st.buf, &mut st.pinned, &st.resident),
-                &l,
+                (&l.r, [l.weights, l.tables, l.staging, l.squares]),
+                (&l.p, [l.h_tables, l.h_packed]),
                 |gpu, p0, r, sq| {
                     let ri = r as i32;
                     gpu.gemv(
@@ -884,11 +904,23 @@ impl EriManager {
         // order, c a run of whole columns at a time; then on gpu0
         // d = L⁻ᵀ γ, c = L⁻ᵀ c.
         if several {
-            sum_onto_gpu0(&gpus, &mut state, &l, (l.dv, 0, q), &mut dv)?;
+            sum_onto_gpu0(
+                &gpus,
+                &mut state,
+                (&l.r, &l.p, l.h_x),
+                (l.dv, 0, q),
+                &mut dv,
+            )?;
             let cols = crossing(d, (atoms, o)) / q;
             for c0 in (0..no).step_by(cols) {
                 let len = q * cols.min(no - c0);
-                sum_onto_gpu0(&gpus, &mut state, &l, (l.cf, q * c0, len), &mut cf)?;
+                sum_onto_gpu0(
+                    &gpus,
+                    &mut state,
+                    (&l.r, &l.p, l.h_x),
+                    (l.cf, q * c0, len),
+                    &mut cf,
+                )?;
             }
         }
         let l_fac = &self.l[GPU0];
@@ -910,14 +942,7 @@ impl EriManager {
             // The run's orbital rows, and the kept pairs with a shell on
             // them: all an aux atom outside the run reads of X.
             let rows = orbital[run.start].start..orbital[run.end - 1].end;
-            let on_run = |f: i32| rows.contains(&(f as usize));
-            let run_kept: Vec<Vec<[i32; 4]>> = (kept.iter())
-                .map(|k| {
-                    (k.iter().copied())
-                        .filter(|p| on_run(p[2]) || on_run(p[3]))
-                        .collect()
-                })
-                .collect();
+            let run_kept = kept_on(&kept, &rows);
             // 2. The run's terms on gpu0, through G = L⁻¹ (u^x − M^x d).
             {
                 let gpu: &mut GpuResources = &mut *gpus[GPU0];
@@ -1329,7 +1354,8 @@ impl EriManager {
                     gpu,
                     ring,
                     (&mut st.buf, &mut st.pinned, &st.resident),
-                    &l,
+                    (&l.r, [l.weights, l.tables, l.staging, l.squares]),
+                    (&l.p, [l.h_tables, l.h_packed]),
                     |gpu, p0, r, sq| {
                         gpu.gemm(
                             OP_N,
@@ -1354,7 +1380,13 @@ impl EriManager {
                 let slabs = crossing(d, (atoms, o)) / n2;
                 for x0 in (0..3 * s).step_by(slabs) {
                     let len = n2 * slabs.min(3 * s - x0);
-                    sum_onto_gpu0(&gpus, &mut state, &l, (l.jp, n2 * x0, len), &mut jp)?;
+                    sum_onto_gpu0(
+                        &gpus,
+                        &mut state,
+                        (&l.r, &l.p, l.h_x),
+                        (l.jp, n2 * x0, len),
+                        &mut jp,
+                    )?;
                 }
             }
             let gpu: &mut GpuResources = &mut *gpus[GPU0];

@@ -134,6 +134,7 @@ mod rotation;
 mod slab;
 mod split;
 mod transform;
+mod transform_derivative;
 
 pub(crate) use layout::Regions;
 pub(crate) use manager::GpuState;
