@@ -459,6 +459,7 @@ impl EriManager {
         // then the accumulators zeroed and each pair's fitted vector in
         // its host end.
         let threshold = self.threshold;
+        let stage = fb_core_gpu::scope!("records");
         let (lease, past, carved) = scratch.parts("hessian", |c| matches!(c, Carved::Hessian(_)));
         if matches!(carved, Carved::Nothing) {
             let pairs = coulomb.len();
@@ -474,6 +475,7 @@ impl EriManager {
         };
         let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
         fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
+        stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         let st0 = &state[GPU0];
         let Some(p) = self.plan(
             d,
@@ -498,6 +500,7 @@ impl EriManager {
 
         // The pass, every GPU over its run of the aux batches.
         let gradient_too = into.gradient.is_some();
+        let stage = fb_core_gpu::scope!("explicit pass");
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(ons.iter_mut())
             .collect();
@@ -524,6 +527,7 @@ impl EriManager {
                 gradient_too,
             )
         })?;
+        stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         drop(p);
 
         // The cross terms, every GPU over its share of the pairs of batches.
@@ -534,6 +538,7 @@ impl EriManager {
             cross,
         } = into;
         if let Some((m1, sides, terms)) = cross {
+            let stage = fb_core_gpu::scope!("cross terms");
             cross_terms(
                 d,
                 bases,
@@ -543,6 +548,7 @@ impl EriManager {
                 m1,
                 terms,
             )?;
+            stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         }
 
         // The sums over the GPUs in GPU order, on the host, onto gpu0's
@@ -862,6 +868,7 @@ fn cross_terms(
 
     // Exchange's Gram matrix and both t summed onto gpu0's scratch, behind
     // every GPU's walks; Coulomb's Gram matrix beside it.
+    let stage = fb_core_gpu::scope!(trace, "sums");
     for (gpu, st) in gpus.iter().zip(state.iter()) {
         st.ring[0].fork_from(gpu.stream())?;
     }
@@ -917,6 +924,7 @@ fn cross_terms(
         }
     }
     *h_gram = Some(home);
+    stage.end([gpu0.stream()])?;
     Ok(())
 }
 
@@ -1015,6 +1023,8 @@ fn cross_columns(
     for (at, js) in mine.iter().enumerate() {
         // gpu0's first batch is the first of all: its walk builds t.
         let coulomb = on0 && at == 0;
+        let batch = fb_core_gpu::scope!("batch");
+        let stage = fb_core_gpu::scope!(trace, "columns up");
         let (j0, jb) = (js.start, js.len());
         let (jbi, qoj) = (jb as i32, q * o * jb);
         // A coordinate's block of a side: n_aux × n_occ jb, column (i, j0
@@ -1046,6 +1056,7 @@ fn cross_columns(
         ring.join_into(gpu.stream())?;
         gpu.stream()
             .zero(&mut part_mut(&mut r, 0, n_sides * n3 * qoj))?;
+        stage.end([gpu.stream()])?;
 
         // T^x over the walk, and on the first batch g^x.
         for (block_atom, (shells, funcs)) in blocks.iter().enumerate() {
@@ -1054,6 +1065,7 @@ fn cross_columns(
                 continue;
             }
             let (p0, nbi) = (funcs.start, nb as i32);
+            let stage = fb_core_gpu::scope!(trace, "X");
             derivative_block(
                 gpu,
                 ring,
@@ -1064,9 +1076,11 @@ fn cross_columns(
                 &mut cells_dev,
                 &mut x,
             )?;
+            stage.end([gpu.stream(), ring.stream()])?;
             for kx in 0..3 {
                 let xk = part(&x, kx * n2 * nb, n2 * nb);
                 if coulomb {
+                    let stage = fb_core_gpu::scope!(trace, "g^x");
                     for (s, side) in sides.iter().enumerate() {
                         // E(P, m) = Σ_n X[m][n][P] D_nm into W, at P + nb m.
                         gpu.gemm_strided_batched(
@@ -1120,8 +1134,10 @@ fn cross_columns(
                             }
                         }
                     }
+                    stage.end([gpu.stream()])?;
                 }
                 for (s, &(lf, rf)) in factors[..n_sides].iter().enumerate() {
+                    let stage = fb_core_gpu::scope!(trace, "X C");
                     let cj = part(&rf, n * j0, n * (k - j0));
                     // W[m](P, jl) = Σ_n X[m][n][P] R_n,j0+jl, at P + nb (jl + jb m).
                     gpu.gemm_strided_batched(
@@ -1143,6 +1159,8 @@ fn cross_columns(
                         nbj(nb),
                         ni,
                     )?;
+                    stage.end([gpu.stream()])?;
+                    let stage = fb_core_gpu::scope!(trace, "Y and Z");
                     for (a, ma) in orbital.iter().enumerate() {
                         let own = a == block_atom;
                         if ma.is_empty() && !own {
@@ -1256,11 +1274,13 @@ fn cross_columns(
                             jbi,
                         )?;
                     }
+                    stage.end([gpu.stream()])?;
                 }
             }
         }
         // − M^x S and on the first batch − M^x d: M¹[k]'s rows on A against
         // the columns, and their transpose against the columns' rows on A.
+        let stage = fb_core_gpu::scope!(trace, "M^x");
         let (qoji, owide) = (qoj as i32, oi * jbi);
         for (a, (_, pa)) in blocks.iter().enumerate() {
             if pa.is_empty() {
@@ -1339,6 +1359,8 @@ fn cross_columns(
                 }
             }
         }
+        stage.end([gpu.stream()])?;
+        let stage = fb_core_gpu::scope!(trace, "trsm");
         fb_recipes::trsm(
             gpu,
             left,
@@ -1369,6 +1391,8 @@ fn cross_columns(
                 qi,
             )?;
         }
+        stage.end([gpu.stream()])?;
+        let stage = fb_core_gpu::scope!(trace, "Gram");
         // Exchange's Gram matrix += −(r_Sᵀ r_T + r_Tᵀ r_S), −2 r_Sᵀ r_S on
         // one side.
         let pairs: &[(usize, usize, f64)] = if n_sides == 1 {
@@ -1393,6 +1417,8 @@ fn cross_columns(
                 n3i,
             )?;
         }
+        stage.end([gpu.stream()])?;
+        batch.end([gpu.stream()])?;
     }
     Ok(())
 }
