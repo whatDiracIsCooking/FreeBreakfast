@@ -217,14 +217,21 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    uncontracted derivative kernel gives X = (∇_k m n|P) for B's rows,
    once a batch; with Y_ij = Σ_{m on A, n} C_mi C_nj X_mn,P and Z the
    same over every m, `T^x_ij = −(Y_ij + Y_ji) + [P on A] (Z_ij + Z_ji)`
-   on those rows, for every atom A. After the walk M^x c is subtracted
-   through M¹, one trsm by L covers the batch, `−2 rᵀ r` adds into
-   exchange's Gram matrix and the batch's `2 r_jj` into t = L⁻¹ g. After
-   the last batch Coulomb's `tᵀ t` is formed and both come down. The
-   walks are `n_occ` over the batch's width, so X and X·C are formed that
-   many times. The C++ tree batched atoms instead and walked again for
-   every pair of atom batches, about `(n_atom / s)² / 2` walks at s atoms
-   a batch (#2187).
+   on those rows, for every atom A. Y_ji, the swapped half, goes through
+   `U[m](P, i) = Σ_n X_mn,P C_ni`, formed once a block whatever A: each
+   atom's is then one gemm of C's rows on A against it, where forming it
+   per atom from X was `n_atom` times the arithmetic of Y (#2702). U is
+   held over the walks, `3 n_ao n_aux n_occ` doubles a side, formed on a
+   GPU's first walk, only where the ERI buffer holds it at no more walks
+   than without it; else it is formed again every walk, which already
+   paid at gly5 ("What a run measured"). After the walk M^x c is
+   subtracted through M¹, one trsm by L covers the batch, `−2 rᵀ r` adds
+   into exchange's Gram matrix and the batch's `2 r_jj` into t = L⁻¹ g.
+   After the last batch Coulomb's `tᵀ t` is formed and both come down.
+   The walks are `n_occ` over the batch's width, so X, X·C and, unheld,
+   X·C_o are formed that many times. The C++ tree batched atoms instead
+   and walked again for every pair of atom batches, about `(n_atom / s)²
+   / 2` walks at s atoms a batch (#2187).
 3. **The derivative J/K**, J^(x) and K^(x) for a batch of atoms:
    `J^(x) = T^x d + T M⁻¹ (u^x − M^x d)` and exchange's analogue with
    c_ij (notes, section rhf-df), from the same uncontracted derivative
@@ -292,6 +299,7 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | M¹ | `3 n_aux²` | Device scratch, resident: O(N²) |
 | The cross terms' batch of j occupied columns, t and exchange's Gram matrix | `3 n_atom n_aux n_occ j`, `3 n_atom n_aux`, `(3 n_atom)²` | The ERI buffer; one column at the least |
 | One aux atom's X | `3 n_ao² n_blk`, `n_blk` the largest atom's aux count | The ERI buffer |
+| The cross terms' U = X C_o, and one atom's T^x on B's rows | `n_ao n_blk n_occ`, or held over the walks `3 n_ao n_aux n_occ` a side; `n_blk n_occ j` | The ERI buffer; U held only where that costs no walk |
 | A batch's AO stacks: J^(x), K^(x); S^x, h^x | `4 × 3 s n_ao²` | J^(x) and K^(x) in the ERI buffer, the derivative J/K's; S^x and h^x in device scratch on gpu0, with three stacks of pinned staging |
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
 | Under `calculation = "mp2_hessian"`, the DF-MP2 Hessian's chain: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
@@ -1901,9 +1909,30 @@ cross terms' gemms are about 98,000 small strided-batched products
   walk, 1.67 s a walk; fewer walks need a wider buffer, about 136 MB a
   column (#2187).
 
-`Y and Z` is the largest row, and nearly all of it is the swapped half,
-formed for every orbital atom: through `X L` formed once a block, held
-over the walks, it would be formed once (#2702).
+`Y and Z` was the largest row, and nearly all of it the swapped half,
+formed for every orbital atom (#2702). The same binary with the
+swapped half in a scope of its own, then through `U = X C_o` formed
+once a block (`X L`, and `Y and Z` now each atom's Y, Z and swapped
+half against W and U into one block, copied once into r), gly5 as
+above, one run each on 2026-12-05 at 5faa29ac:
+
+| Scope (count) | Before | After |
+|---|---|---|
+| `df_hessian` | 47.92 s | 40.20 s |
+| `cross terms` | 36.29 s | 28.56 s |
+| — `X` (266) | 11.78 s | 11.91 s |
+| — `X C` (798) | 1.54 s | 1.56 s |
+| — `Y and Z` (798) | 0.77 s, Y and Z alone | 1.61 s, with the swapped half |
+| — the swapped half (798) | 13.15 s, from X per atom | 4.40 s, `X L` |
+| — `trsm`, `M^x`, `Gram` | 6.65 s, 1.02 s, 1.23 s | 6.67 s, 1.04 s, 1.23 s |
+
+The swapped half was 94 % of the old row; it and Y together now take
+6.01 s against 13.92 s, and the step 16 % less. The Hessians differ by
+1.9e-12 of the largest element. U was not held: at the default ERI
+buffer (2 GiB) holding its 1.35 GB would cut the batch from 12 columns
+to about 4, and `[eri] mem_per_gpu = 4 GiB` is past the 3080's
+defaulted device cap, so the held path is the cases' alone here. gly10
+does not run on the 3080 ("Open").
 
 ## Open
 
