@@ -3,10 +3,11 @@
 //! response 2) over the same documents, fitting set and geometry
 //! (`data/hessian_reference.py`, its CPHF column by column to 1e-12): a
 //! skew water and a skew formaldehyde (no symmetry to hide a sign) in
-//! cc-pVDZ / cc-pVDZ-JKFIT, and the skew water in cc-pVTZ / cc-pVTZ-JKFIT,
-//! f shells on the oxygen and g in the fitting set, a slow case
-//! (`docs/testing.md`, "Slow cases"; `the_skew_water_in_cc_pvdz_matches_pyscf`
-//! is its representative). Each runs the calculation's plan, `[hessian]
+//! cc-pVDZ / cc-pVDZ-JKFIT, the skew water in cc-pVTZ / cc-pVTZ-JKFIT,
+//! f shells on the oxygen and g in the fitting set, and a skew ZnH₂ in
+//! cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and l = 7 and 8 in its
+//! fitting set, each a slow case (`docs/testing.md`, "Slow cases";
+//! `the_skew_water_in_cc_pvdz_matches_pyscf` is their representative). Each runs the calculation's plan, `[hessian]
 //! terms = true`, the SCF converged to 1e-12 Eh and a commutator of 1e-10,
 //! no Schwarz screen, `[eri]` otherwise at its defaults, NaN-filled, under
 //! the allocation record every test binary of the steps installs
@@ -25,7 +26,9 @@
 //!   derivative integrals of a few to ten hartree/bohr², and the two codes'
 //!   fits differ by their solves' rounding at the JKFIT metric's
 //!   conditioning, about 1e-10 (`df_hessian_device.rs`). The water's fused
-//!   pass, `terms = false`, is held to the same total at the same bar.
+//!   pass, `terms = false`, is held to the same total at the same bar. The
+//!   ZnH₂'s Coulomb term and total are held to [`fit_conditioning_bar`],
+//!   1.0e-6, its acCD metric conditioned at 3.5e7.
 //! - **The terms' sum asymmetric by under 1e-10 of max |H|** before it is
 //!   symmetrized: every explicit term is symmetric but for rounding and
 //!   the response part is `R + Rᵀ`, so what is left is the explicit
@@ -123,6 +126,11 @@ use common::{fast_tests, fd, max_abs, max_abs_difference};
 
 /// The bar on each element of a term and of the total, hartree/bohr².
 const TERM_BAR: f64 = 1e-7;
+/// The condition number of cc-pVTZ-acCD-6-6's metric on the skew ZnH₂,
+/// as `data/hessian_reference.py` measured it (the JKFIT sets' on the
+/// water are 2.5e6). The reference's Coulomb term, and so its total, is
+/// held to [`fit_conditioning_bar`] rather than [`TERM_BAR`].
+const ACCD_METRIC_CONDITION: f64 = 3.5e7;
 /// The bar on the terms' sum's asymmetry, of its largest element.
 const ASYMMETRY_BAR: f64 = 1e-10;
 /// The bar on the translational sum rule, hartree/bohr².
@@ -222,6 +230,7 @@ fn fixture(case: &Value) -> &'static str {
         "h2o" => "h2o_skew_ccpvdz",
         "h2co" => "h2co_skew_ccpvdz",
         "h2o_tz" => "h2o_skew_ccpvtz",
+        "znh2_tz" => "znh2_ccpvtz_accd",
         "h2o_minimum" => "h2o_minimum_ccpvdz",
         name => panic!("{name} has no run directory"),
     }
@@ -332,12 +341,24 @@ fn check(name: &str, fused: bool, full: bool) {
             array(&case, "total"),
         ));
     }
-    let mut worst_all = 0.0_f64;
+    // The Coulomb term and the total of a case whose fit is conditioned
+    // past the JKFIT sets' carry the reference's own rounding.
+    let fit_bar = (name == "znh2_tz").then(|| fit_conditioning_bar(&case));
+    let mut over = Vec::new();
     for (key, got, want) in &held {
         assert_eq!(got.len(), want.len(), "{key}: 3 n_atom square");
         let worst = max_abs_difference(got, want);
+        let bar = match fit_bar {
+            Some(bar) if matches!(*key, "total" | "coulomb") => bar,
+            _ => TERM_BAR,
+        };
         report += &format!(", {key} {worst:.1e}");
-        worst_all = worst_all.max(worst);
+        if worst > bar {
+            over.push(format!("{key} over {bar:.1e}"));
+        }
+    }
+    if let Some(bar) = fit_bar {
+        report += &format!(" (coulomb and total held to {bar:.1e})");
     }
     let largest = max_abs(&found.total);
     report += &format!(
@@ -347,7 +368,7 @@ fn check(name: &str, fused: bool, full: bool) {
         found.frequencies.len()
     );
     // The dipole derivative, where the dipole reference has the case.
-    let dipole = (name != "h2o_tz").then(|| {
+    let dipole = (!matches!(name, "h2o_tz" | "znh2_tz")).then(|| {
         let want = flattened(&dipole_case(name)["dipole_derivative"]);
         assert_eq!(found.dipole_derivative.len(), want.len(), "3 n_atom × 3");
         max_abs_difference(&found.dipole_derivative, &want)
@@ -357,10 +378,28 @@ fn check(name: &str, fused: bool, full: bool) {
     }
     println!("{report}");
     assert!(dipole.is_none_or(|w| w <= DIPOLE_BAR), "{report}");
-    assert!(worst_all <= TERM_BAR, "{report}");
+    assert!(over.is_empty(), "{over:?}: {report}");
     assert!(found.asymmetry <= ASYMMETRY_BAR * largest, "{report}");
     assert!(found.sum_rule <= SUM_RULE_BAR, "{report}");
     assert_eq!(found.frequencies.len(), x - 6, "{report}");
+}
+
+/// The bar on the Coulomb term and the total against a reference whose fit
+/// is conditioned at [`ACCD_METRIC_CONDITION`], hartree/bohr²:
+/// `κ ε √n_aux` times the reference Coulomb term's largest element. Both
+/// codes solve with the metric's Cholesky factor, whose solve carries a
+/// relative error of about `κ ε` per column, accumulated over `n_aux`
+/// rows of rounding of random sign, `√n_aux`, onto a term of that size;
+/// every other term reads no fit, or reads it only through exchange's
+/// small product, and keeps [`TERM_BAR`]. For the skew ZnH₂, `3.5e7 ·
+/// 2.2e-16 · √680 · 5.07`, 1.0e-6. It is no tighter than the reference's
+/// own error: the same script rerun on another host moved its Coulomb term
+/// by 2.0e-7, and PySCF's own Coulomb term breaks the translational sum
+/// rule by 1.05e-7, where the device's whole Hessian is held to 1e-8
+/// ([`SUM_RULE_BAR`]).
+fn fit_conditioning_bar(case: &Value) -> f64 {
+    let n_aux = case["naux"].as_u64().unwrap() as f64;
+    ACCD_METRIC_CONDITION * f64::EPSILON * n_aux.sqrt() * max_abs(&array(case, "coulomb"))
 }
 
 /// The skew water in cc-pVDZ / cc-pVDZ-JKFIT, split and fused: the
@@ -388,6 +427,18 @@ fn the_skew_water_in_cc_pvtz_matches_pyscf() {
         return;
     }
     check("h2o_tz", false, false);
+}
+
+/// A skew ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6: g shells on the zinc, l = 7
+/// and 8 in the fitting set, the first through the second derivative
+/// integrals. Slow: the whole calculation over the larger sets.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_zinc_hydride_in_cc_pvtz_matches_pyscf() {
+    if fast_tests() {
+        return;
+    }
+    check("znh2_tz", false, false);
 }
 
 /// The least `[eri] mem_per_gpu` the skew water's calculation runs at on a
