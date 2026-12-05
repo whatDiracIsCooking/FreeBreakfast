@@ -51,7 +51,9 @@ pub const DENOMINATOR_FLOOR: f64 = 1e-8;
 /// It borrows what the product reads; the buffers it writes are the
 /// caller's, so one caller may lend them to other work between products.
 /// The J/K pass is a function with `Eri::build_jk`'s shape (densities,
-/// whether fp32, sums), the caller's manager.
+/// whether fp32, sums), the caller's manager; it is asked for the fp64
+/// pass unless [`OrbitalHessian::with_fp32`] says otherwise.
+#[derive(Clone, Copy)]
 pub struct OrbitalHessian<'a> {
     n: usize,
     o: usize,
@@ -59,6 +61,7 @@ pub struct OrbitalHessian<'a> {
     c_v: Part<'a, f64>,
     gap: Part<'a, f64>,
     weights: &'a [f64],
+    fp32: bool,
 }
 
 impl<'a> OrbitalHessian<'a> {
@@ -89,7 +92,16 @@ impl<'a> OrbitalHessian<'a> {
             c_v,
             gap,
             weights,
+            fp32: false,
         }
+    }
+
+    /// The same M, its J/K pass asked in fp32 when `fp32` (`build_jk`'s
+    /// fp32 pass, about `ε_f32` of G off the fp64 one): the Z-vector's
+    /// early sweeps' product (`docs/mp2_gradient.md`, "The Z-vector").
+    #[must_use]
+    pub fn with_fp32(self, fp32: bool) -> Self {
+        OrbitalHessian { fp32, ..self }
     }
 
     /// The J/K weights of a pass of `w` densities, each its own sum, into
@@ -248,7 +260,7 @@ impl<'a> OrbitalHessian<'a> {
                 into: part_mut(sum, 0, n * n),
             })
             .collect();
-        jk(held, (&densities, false), &mut into)
+        jk(held, (&densities, self.fp32), &mut into)
     }
 }
 

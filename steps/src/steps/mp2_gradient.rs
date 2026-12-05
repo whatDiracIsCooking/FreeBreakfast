@@ -1080,6 +1080,7 @@ pub struct Mp2ResponseOutput {
     g_ao: HeapSlab<f64>,
     residual: f64,
     sweeps: usize,
+    fp32_sweeps: usize,
 }
 
 impl Mp2ResponseOutput {
@@ -1136,11 +1137,24 @@ impl Mp2ResponseOutput {
     pub fn sweeps(&self) -> usize {
         self.sweeps
     }
+
+    /// The sweeps whose J/K pass was fp32, before the solve's restart
+    /// (`docs/mp2_gradient.md`, "The Z-vector"): none without `[eri]
+    /// fp32_copy`, and none on a load.
+    #[must_use]
+    pub fn fp32_sweeps(&self) -> usize {
+        self.fp32_sweeps
+    }
 }
 
 /// The sweeps the Z-vector's solve is allowed, `[hessian]
 /// max_iterations`' default: the system is the CPHF's, at one column.
 const MAX_SWEEPS: usize = 100;
+
+/// With `[eri] fp32_copy`, the Z-vector's sweeps make fp32 J/K passes
+/// until its recurrence residual is at or under this times `‖ℓ‖`, then
+/// restart from z and finish in fp64 (`System::fp32_until`).
+const FP32_UNTIL: f64 = 1e-7;
 
 /// `mp2_response.json`'s name.
 const RESPONSE_RECORD: &str = "mp2_response.json";
@@ -1325,6 +1339,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             g_ao: budget.heap(if keeps_g { n * n } else { 0 }),
             residual: f64::NAN,
             sweeps: 0,
+            fp32_sweeps: 0,
         })
     }
 
@@ -1453,6 +1468,9 @@ impl Step<MainBus> for Mp2ResponseStep {
         let mut weights = [0.0; 2];
         OrbitalHessian::weights(&mut weights, 1);
         let orbitals = (c_o, c_v, &weights[..]);
+        if shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy) {
+            system.fp32_until = Some(FP32_UNTIL);
+        }
         // The Z-vector's sweeps, each a J/K pass of the manager's.
         let stage = scope!("solve");
         out.sweeps = system.solve(
@@ -1464,6 +1482,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             (options.response_tolerance, MAX_SWEEPS),
             std::slice::from_mut(&mut out.residual),
         )?;
+        out.fp32_sweeps = system.fp32_sweeps();
         stage.end([held.gpu(GPU0).stream()])?;
         // z's block's J/K pass, P_AO and W, read once at the end.
         let stage = scope!("assembly");
@@ -1602,9 +1621,9 @@ impl Report for Mp2ResponseStep {
     fn lines(out: &Mp2ResponseOutput, _: &Shared) -> Vec<String> {
         let largest = out.z.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         Vec::from([format!(
-            "mp2_response: the Z-vector in {} sweeps, true residual {:.2e}; max |z| = \
+            "mp2_response: the Z-vector in {} sweeps ({} fp32), true residual {:.2e}; max |z| = \
              {largest:.6e}",
-            out.sweeps, out.residual
+            out.sweeps, out.fp32_sweeps, out.residual
         )])
     }
 }

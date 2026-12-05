@@ -162,6 +162,21 @@ P_ai = P_ia = z_ai          P_AO = C P Cᵀ          D_rel = D + P_AO
 That is PySCF's `make_rdm1_relaxed` less the HF part, and
 `tr(P_AO S) = 0`.
 
+**With `[eri] fp32_copy` the early sweeps are fp32.** The solve's
+products are then `build_jk`'s fp32 pass while the recurrence residual is
+above `1e-7 ‖ℓ‖`, for at most half the sweeps allowed; then the recurrence
+restarts from z with one fp64 product, `r = ℓ − M z`, and every later
+pass, the true residual's among them, is fp64 (`steps/src/steps/pcg.rs`,
+"fp32 sweeps, then fp64 from a restart"). An fp32 product's error enters
+the recurrence's residual as drift, which the restart discards, so what
+the solve stops on and the residual it returns are the fp64 recurrence's,
+and the bars ("The bars") are the fp64 solve's: a bound early or late
+costs sweeps, never the result. Without the key every pass is fp64. The
+DF-RHF Hessian's CPHF shares the solver and stays fp64: its system is
+never given the bound. Why 1e-7 is "What a run measured"; the solve
+reports its fp32 sweeps (`Mp2ResponseOutput::fp32_sweeps`, the report's
+line).
+
 ### The energy-weighted density
 
 The MP2 part X of the energy-weighted density, symmetric, in the MO
@@ -522,7 +537,7 @@ What the tables say:
   gly10 against the SCF turn's 2.94 s, 1.26× at gly5; the CPHF's density
   is a left factor against C_occ, not one factor against itself. Where
   the extra went, and the fold that took half of it, are the next table
-  (#2665); fp32 passes for the sweeps far above the tolerance are #2752.
+  (#2665); fp32 passes for the early sweeps (#2752) are the table after it.
 - **`mp2_df_gradient` is 4.1× the RHF gradient's `df_gradient` at
   gly10**, 3.0× at gly5, and the extra is the store's width: the two
   transforms (44.5 % of the step at gly10) and the fit, over
@@ -568,7 +583,36 @@ the table above's 1.5 GiB row and the SCF turn is 4.2 s, not 2.94 s.
 K now runs at the half-transforms' cost; what is left of the gap to the
 SCF's turn is `X_Q`, which is the same every pass of a solve: keeping
 it across the sweeps, `n_ao n_occ n_aux` doubles (3.3 GB at gly10),
-would take it out, and fp32 early sweeps (#2752) would cut the rest.
+would take it out, and with `[eri] fp32_copy` the early sweeps are fp32 (#2752, below).
+
+**The Z-vector's early sweeps in fp32 (#2752).** gly10 as the table
+above, `[mp2]` at its defaults, the release binary on the RTX 3080, one
+run each on 2026-12-05: before on main after #2665 and #2740, after with
+`[eri] fp32_copy = true` and the bound at 1e-7 ‖ℓ‖ ("The Z-vector").
+The key also makes the SCF's first turns fp32 and holds fewer of B's rows
+resident, its copy at 12 bytes an element, which every fp64 pass pays:
+
+| gly10 | Before | After |
+|---|---|---|
+| B's rows resident | 782 of 3606 | 519 of 3606 |
+| Sweeps, fp32 + fp64; J/K passes | 0 + 22; 23 | 15 + 8; 25 (the restart's one more) |
+| The restart: the recurrence's \|r\| / \|ℓ\|; the true one | | 7.9e-8; 8.0e-7 |
+| True residual | 5.33e-11 | 7.50e-11 |
+| `solve`'s `contract`, all its passes | 145.67 s | 67.85 s |
+| `mp2_response`'s `run` | **152.10 s** | **73.70 s** |
+| Execute mode | 450.37 s | 372.16 s |
+
+The two runs' SCFs stop at 4 and 11 turns of the loosened `[scf]` (the
+mixed loop converges only on an fp64 turn), so their orbitals, z and
+gradients differ by that, not by the solve. **The bound sits under the
+fp32 floor on purpose.** On gly5, one run each on the same card, the
+restart's true `‖r‖ / ‖ℓ‖` followed the recurrence's down to a floor of
+about 1e-6 (9.3e-6 at a bound of 1e-5, 1.6e-6 at 1e-7), while
+`mp2_response` took 6.39 s, 5.43 s and 4.46 s at bounds of 1e-3, 1e-5
+and 1e-7: the fp32 recurrence keeps falling past the floor, and the
+sweeps it spends there cost a few percent of an fp64 one each, while
+every decade the restart starts lower saves fp64 sweeps. A bound past
+the floor costs those cheap sweeps; one above it costs fp64 sweeps.
 
 ## Where the code goes
 
