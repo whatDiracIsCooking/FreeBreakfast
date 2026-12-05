@@ -67,8 +67,32 @@ fn inputs() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     (b_ia, eps_occ, eps_vir)
 }
 
+/// `Σ_k x_k y_k`, added in index order. The reference runs unoptimized in
+/// the gate's debug build, where an iterator chain is several calls an
+/// element and a loop over a slice's indices is none: these two loops are
+/// nearly all of its `2 n_aux n_occ² n_vir²` multiplications.
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    let (n, mut sum, mut k) = (x.len().min(y.len()), 0.0, 0);
+    while k < n {
+        sum += x[k] * y[k];
+        k += 1;
+    }
+    sum
+}
+
+/// `y += weight x`, element by element.
+fn add_scaled(weight: f64, x: &[f64], y: &mut [f64]) {
+    let (n, mut k) = (x.len().min(y.len()), 0);
+    while k < n {
+        y[k] += weight * x[k];
+        k += 1;
+    }
+}
+
 /// The host's Γ, P_ij and P_ab, by the page's formulas as written, t and
-/// T̃ each held whole: `t_ij^ab` at `a + v (b + v (j + o i))`.
+/// T̃ each held whole: `t_ij^ab` at `a + v (b + v (j + o i))`. An integral
+/// is computed once for `(ia|jb)` and `(jb|ia)`, the same products added
+/// in the same order.
 fn host_densities(
     b_ia: &[f64],
     eps_occ: &[f64],
@@ -78,14 +102,16 @@ fn host_densities(
     let at = |i: usize, j: usize, a: usize, b: usize| a + v * (b + v * (j + o * i));
     let mut t = vec![0.0; o * o * v * v];
     for i in 0..o {
-        for j in 0..o {
+        for j in i..o {
             for b in 0..v {
                 let bj = &b_ia[q * (b + v * j)..][..q];
-                for a in 0..v {
+                // On the diagonal pair, (ia|ib) is (ib|ia).
+                for a in if i == j { b..v } else { 0..v } {
                     let bi = &b_ia[q * (a + v * i)..][..q];
-                    let integral: f64 = bi.iter().zip(bj).map(|(x, y)| x * y).sum();
-                    t[at(i, j, a, b)] =
-                        integral / (eps_occ[i] + eps_occ[j] - eps_vir[a] - eps_vir[b]);
+                    let amplitude =
+                        dot(bi, bj) / (eps_occ[i] + eps_occ[j] - eps_vir[a] - eps_vir[b]);
+                    t[at(i, j, a, b)] = amplitude;
+                    t[at(j, i, b, a)] = amplitude;
                 }
             }
         }
@@ -107,8 +133,7 @@ fn host_densities(
             let out = &mut gamma[q * (a + v * i)..][..q];
             for j in 0..o {
                 for b in 0..v {
-                    let (weight, bj) = (tt[at(i, j, a, b)], &b_ia[q * (b + v * j)..][..q]);
-                    out.iter_mut().zip(bj).for_each(|(g, x)| *g += weight * x);
+                    add_scaled(tt[at(i, j, a, b)], &b_ia[q * (b + v * j)..][..q], out);
                 }
             }
         }
@@ -118,11 +143,10 @@ fn host_densities(
     for (i, j) in (0..o).flat_map(|i| (0..o).map(move |j| (i, j))) {
         let mut s = 0.0;
         for k in 0..o {
-            let (x, y) = (
+            s += dot(
                 &t[at(i, k, 0, 0)..][..v * v],
                 &tt[at(j, k, 0, 0)..][..v * v],
             );
-            s += x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
         }
         p_ij[i + o * j] = -2.0 * s;
     }
@@ -132,10 +156,11 @@ fn host_densities(
         let (x, y) = (&t[v * v * pair..][..v * v], &tt[v * v * pair..][..v * v]);
         for c in 0..v {
             for b in 0..v {
-                let weight = 2.0 * y[b + v * c];
-                for a in 0..v {
-                    p_ab[a + v * b] += x[a + v * c] * weight;
-                }
+                add_scaled(
+                    2.0 * y[b + v * c],
+                    &x[v * c..][..v],
+                    &mut p_ab[v * b..][..v],
+                );
             }
         }
     }
