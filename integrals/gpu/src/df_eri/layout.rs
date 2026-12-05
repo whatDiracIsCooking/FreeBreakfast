@@ -301,7 +301,19 @@ pub(crate) struct ScratchLayout {
 }
 
 pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
+    scratch_layout_past(d, (0, 0))
+}
+
+/// [`scratch_layout`] in a region whose first `past` bytes, `(device,
+/// pinned)`, are another tenant's: every span starts past them, at the
+/// next 64-byte boundary, and the layout's bytes are the region's whole
+/// length, `past` included. At `(0, 0)` it is [`scratch_layout`], span
+/// for span.
+pub(crate) fn scratch_layout_past(d: &EriDims, past: (usize, usize)) -> ScratchLayout {
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    // The caller's bytes, a tenant of no one here: the next span opens at
+    // the boundary past them, and none at all moves nothing.
+    let _ = (dev.span::<u8>(past.0), pin.span::<u8>(past.1));
     let n_shells = shells_len(d.n_shell, d.n_prim);
     let table = |n_pair: usize| tables_len(d.n_shell, n_pair);
     // In the order the spans were always carved: the aux records after
@@ -525,6 +537,26 @@ mod tests {
             message.contains("eri: pair batch 1 opens at column"),
             "{message}"
         );
+    }
+
+    /// The scratch past a caller's bytes (`scratch_layout_past`): with
+    /// none its bytes are `scratch_layout`'s, the same spans in the same
+    /// order from the same start, so the build's, the gradient's and the
+    /// Hessian's layouts do not move; past `(device, pinned)` bytes the
+    /// first span opens at the 64-byte boundary at or past them, and the
+    /// layout, every later span with it, grows by exactly that.
+    #[test]
+    fn the_scratch_past_a_callers_bytes_grows_by_them_and_none_moves_nothing() {
+        let d = &water();
+        let bytes = |past| {
+            let sl = scratch_layout_past(d, past);
+            (sl.device.bytes(), sl.pinned.bytes())
+        };
+        let plain = scratch_layout(d);
+        let plain = (plain.device.bytes(), plain.pinned.bytes());
+        assert_eq!(bytes((0, 0)), plain);
+        assert_eq!(bytes((1000, 70)), (plain.0 + 1024, plain.1 + 128));
+        assert_eq!(bytes((1024, 128)), (plain.0 + 1024, plain.1 + 128));
     }
 
     /// The build's run of sub-cells (`build_slot`): a slot of 0 is the

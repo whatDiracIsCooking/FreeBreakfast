@@ -540,7 +540,22 @@ launches, as the Hessian's explicit pass does. A batch of r rows takes
 two's; `EriManager::three_center_least` is the bytes a plan hands the
 manager for a batch of one aux shell, `EriManager::three_center_fits`
 its refusal, and `EriManager::three_center_scratch` the records, the
-pairs' vectors and the accumulators in the caller's scratch.
+pairs' vectors and the accumulators in the caller's scratch. A lease's
+carves last its step's `run`, so the pass carves past the bytes its
+caller names beside the lease, `(0, 0)` or another call's scratch at the
+start of the step's regions: one step declares
+`three_center_scratch(…, fit_scratch(dims))`, the fit's bytes then the
+pass's, and calls `fit` then `three_center`. The DF-RHF pass's own
+scratch starts its regions, as before.
+`EriManager::coulomb_vector` is pass one's gemv and the solve for d
+alone, at a caller's density on gpu0: `d = L⁻ᵀ B vec D`, `n_aux` left on
+the host, over every element of D with no factor and no weight, so at
+the pass's Coulomb density it is the pass's own d and `(d, D)` is a pair
+`three_center` takes. It walks B as the transform does, every GPU over
+its share in batches the ERI buffer holds, its rows of u added on the
+host and solved once on gpu0, and takes no scratch of its caller's;
+`EriManager::coulomb_vector_least` and `EriManager::coulomb_vector_fits`
+are its plan's questions.
 Its caller reads the manager as any reader of it does
 ([`programming_model.md`](programming_model.md), "The EriManager"). The
 pass reads B's rows as follows:

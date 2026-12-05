@@ -39,7 +39,8 @@ use fb_integrals_sys::{
 use super::builder::upload_aux;
 use super::fragments::broadcast;
 use super::layout::{
-    Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, share, widest,
+    Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, scratch_layout_past, share,
+    widest,
 };
 use super::manager::{GpuState, batch_widths, sized};
 use super::pass::pair_columns;
@@ -407,11 +408,11 @@ impl<'s> StoreOnGpu<'s> {
         (basis, aux): (&BasisSet, &BasisSet),
         threshold: f64,
         gpu: &GpuResources,
-        scratch: &'s Lease<'_>,
+        (scratch, past): (&'s Lease<'_>, (usize, usize)),
         coulomb: &[CoulombPair<'_>],
     ) -> Result<Self> {
         let g = gpu.gpu();
-        let sl = store_scratch(d, basis.natoms() as usize, coulomb.len());
+        let sl = store_scratch(d, basis.natoms() as usize, coulomb.len(), past);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
             records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
         let mut h_d = scratch.pinned(g, sl.h_d);
@@ -617,7 +618,8 @@ fn store_copy_lens(
 }
 
 /// The spans of a pass over a caller's store in the caller's scratch, on
-/// each GPU: the records the build's scratch holds, then each Coulomb
+/// each GPU, past its first `past` bytes, `(device, pinned)`, another
+/// tenant's: the records the build's scratch holds, then each Coulomb
 /// pair's fitted vector and the accumulators, each with its host end.
 struct StoreScratch {
     base: ScratchLayout,
@@ -627,8 +629,8 @@ struct StoreScratch {
     h_g: Span<f64>,
 }
 
-fn store_scratch(d: &EriDims, n_atom: usize, pairs: usize) -> StoreScratch {
-    let mut base = scratch_layout(d);
+fn store_scratch(d: &EriDims, n_atom: usize, pairs: usize, past: (usize, usize)) -> StoreScratch {
+    let mut base = scratch_layout_past(d, past);
     let (len, acc) = (pairs * d.n_aux, 6 * n_atom);
     let (d_, g) = (base.device.span(len), base.device.span(acc));
     let (h_d, h_g) = (base.pinned.span(len), base.pinned.span(acc));
@@ -1204,18 +1206,49 @@ impl EriManager {
         Ok(())
     }
 
-    /// The bytes of [`Self::three_center`]'s resident scratch on each GPU,
-    /// `(device, pinned)`, for a molecule of `n_atom` atoms and `pairs`
-    /// Coulomb pairs: what the caller's `mem_budget` declares on every GPU
-    /// of the run, at the start of its region of each kind, and hands
-    /// [`Self::three_center`] the lease of. It holds the bra and aux
-    /// records (the build's scratch, formed again), each pair's fitted
-    /// vector and the accumulators, each with its host end: nothing that
-    /// grows with the store's k columns, whose rows are tenants of the ERI
-    /// buffer ([`Self::three_center_least`]).
+    /// The bytes of a step's scratch on each GPU, `(device, pinned)`, that
+    /// ends with [`Self::three_center`]'s resident scratch, for a molecule
+    /// of `n_atom` atoms and `pairs` Coulomb pairs: what the caller's
+    /// `mem_budget` declares on every GPU of the run, and hands
+    /// [`Self::three_center`] the lease of. `past` is the `(device,
+    /// pinned)` bytes at the start of the step's region of each kind that
+    /// are another tenant's, `(0, 0)` for a step that calls nothing else:
+    /// the pass's scratch starts at the 64-byte boundary past them, and
+    /// the bytes given are the whole region's, `past` included. It holds
+    /// the bra and aux records (the build's scratch, formed again), each
+    /// pair's fitted vector and the accumulators, each with its host end:
+    /// nothing that grows with the store's k columns, whose rows are
+    /// tenants of the ERI buffer ([`Self::three_center_least`]).
+    ///
+    /// A lease's carves last the step's `run`, so a step that calls
+    /// [`Self::fit`] and then the pass lays the fit's scratch first and
+    /// the pass's past it, and hands the pass the same `past`:
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// let fit = EriManager::fit_scratch(&dims);
+    /// let alone = EriManager::three_center_scratch(&dims, 1, 2, (0, 0));
+    /// // What the step declares: the fit's bytes, then the pass's.
+    /// let both = EriManager::three_center_scratch(&dims, 1, 2, fit);
+    /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
+    /// assert!(both.1 >= fit.1 + alone.1 && both.1 < fit.1 + alone.1 + 64);
+    /// ```
     #[must_use]
-    pub fn three_center_scratch(dims: &EriDims, n_atom: usize, pairs: usize) -> (usize, usize) {
-        let s = store_scratch(dims, n_atom, pairs);
+    pub fn three_center_scratch(
+        dims: &EriDims,
+        n_atom: usize,
+        pairs: usize,
+        past: (usize, usize),
+    ) -> (usize, usize) {
+        let s = store_scratch(dims, n_atom, pairs, past);
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 
@@ -1330,8 +1363,13 @@ impl EriManager {
     /// launches; the MP2 gradient's is `k = n_mo`, `R = C`, and the pairs
     /// `(d, D_rel)` and `(d_rel − d, D)`.
     ///
-    /// `scratch` is the caller's lease, whose regions on every GPU start
-    /// with [`Self::three_center_scratch`]'s bytes at `coulomb`'s count.
+    /// `scratch` is the caller's lease and the `(device, pinned)` bytes at
+    /// the start of its regions that are another tenant's, `(0, 0)` with
+    /// none: the regions on every GPU hold
+    /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count and
+    /// those bytes, and the pass carves past them, so a step that fitted
+    /// its store first ([`Self::fit`], whose scratch starts its regions)
+    /// hands it [`Self::fit_scratch`]'s.
     /// The locks, `dims` and `bases` are as for [`Self::gradient`]. It
     /// reads the store, the factors and the densities, and keeps nothing
     /// of the caller's.
@@ -1405,7 +1443,7 @@ impl EriManager {
         dims: &EriDims,
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
-        scratch: &Lease<'_>,
+        scratch: (&Lease<'_>, (usize, usize)),
         coulomb: &[CoulombPair<'_>],
         store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
         three_center: &mut [f64],
@@ -1494,7 +1532,8 @@ impl EriManager {
     /// [`Self::fit`] the lease of. It holds the weight's sum, `n_aux²`,
     /// and its host end; the column chunks are tenants of the ERI buffer.
     /// A step's lease is carved once, so a step that calls [`Self::fit`]
-    /// calls it once.
+    /// calls it once; what it calls after it carves past these bytes
+    /// ([`Self::three_center_scratch`]).
     #[must_use]
     pub fn fit_scratch(dims: &EriDims) -> (usize, usize) {
         let s = fit_scratch(dims.n_aux);
@@ -2554,8 +2593,20 @@ mod tests {
 
         let n_atom = aux.natoms() as usize;
         let hf = EriManager::gradient_scratch(d, n_atom);
-        let one = EriManager::three_center_scratch(d, n_atom, 1);
-        let two = EriManager::three_center_scratch(d, n_atom, 2);
+        let one = EriManager::three_center_scratch(d, n_atom, 1, (0, 0));
+        let two = EriManager::three_center_scratch(d, n_atom, 2, (0, 0));
+        // Past the fit's scratch, a step's region of both: the fit's
+        // bytes to their 64-byte boundary, then the pass's as they are.
+        let fit = EriManager::fit_scratch(d);
+        let both = EriManager::three_center_scratch(d, n_atom, 2, fit);
+        assert_eq!(fit, (8 * q * q, 8 * q * q));
+        assert_eq!(
+            both,
+            (
+                two.0 + fit.0.next_multiple_of(64),
+                two.1 + fit.1.next_multiple_of(64)
+            )
+        );
         assert_eq!((q * q) % 8, 0, "Wᴷ ends at a 64-byte boundary");
         assert_eq!((hf.0 - one.0, hf.1 - one.1), (8 * q * q, 8 * q * q));
         assert!(two.0.abs_diff(one.0 + 8 * q) < 64 && two.1.abs_diff(one.1 + 8 * q) < 64);
