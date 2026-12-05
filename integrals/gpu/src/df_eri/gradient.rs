@@ -1063,10 +1063,14 @@ impl EriManager {
     ///    gemms), A down into `pairs` at the batch's rows. Each GPU's rows
     ///    of u come down and are summed on the host, the other rows zero.
     /// 2. **The fit.** u goes up to every GPU and each solves `d = L⁻ᵀ u`,
-    ///    one trsm against its own L; the factors' `Σ k²` columns of A are
+    ///    one trsm against its own L. A is symmetric in ij, so the fit
+    ///    runs over the factors' `Σ k (k + 1) / 2` packed pairs `i ≤ j`,
     ///    shared out as B's rows are, and each GPU fits its own, per factor
-    ///    `c = L⁻ᵀ A` a column chunk at a time (up, trsm, down) and
-    ///    `Wᴷ += −s c cᵀ` over its chunks; `Wᴶ = −½ d dᵀ` on the host.
+    ///    `c = L⁻ᵀ A` a column chunk at a time (up, trsm, down, each pair's
+    ///    column written to its mirror's too) and `Wᴷ += −s c cᵀ` over its
+    ///    chunks by syrks, a pair `i < j` at twice the weight, so the same
+    ///    sum over every column at half the trsm and half the product.
+    ///    `Wᴶ = −½ d dᵀ` on the host.
     /// 3. **Pass two,** every GPU over its run of the aux batches, the
     ///    `g`-th of `n` equal runs. A batch's rows of each c go up, then
     ///    `Y = c Cᵀ` and `Γᴷ += 2 s Y C`, and `Γᴶ = d ⊗ vec D`, by gemms,
@@ -1248,23 +1252,17 @@ impl EriManager {
             on.h_d = Some(u);
         }
 
-        // The fit, every GPU over its share of the occupied pairs' columns.
+        // The fit, every GPU over its share of the packed occupied pairs,
+        // each pair i ≤ j of a factor once.
         let stage = scope!("fit");
-        let mut cols: Vec<(Range<usize>, &mut [f64])> = Vec::new();
-        let mut rest: &mut [f64] = pairs;
-        for g in 0..n_gpus {
-            let mine = share(p.all_pairs, g, n_gpus);
-            let (here, after) = std::mem::take(&mut rest).split_at_mut(q * mine.len());
-            cols.push((mine, here));
-            rest = after;
-        }
+        let packed: usize = exchange.iter().map(|f| f.1 * (f.1 + 1) / 2).sum();
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(ons.iter_mut())
             .zip(self.l.iter())
-            .zip(cols)
             .collect();
-        fan_out(work, |((((gpu, st), on), l), cols)| {
-            fit(&p, exchange, gpu, st, l, on, cols)
+        fan_out(work, |(((gpu, st), on), l)| {
+            let mine = share(packed, gpu.gpu(), n_gpus);
+            fit(&p, exchange, gpu, st, l, on, (mine, &store))
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
 
@@ -1984,9 +1982,14 @@ fn pass_one(
 }
 
 /// The fit on one GPU: `d = L⁻ᵀ u` from u in `on.h_d`, then over its share
-/// `cols` of the occupied pairs' columns, `host` those columns of
-/// `pairs`, per factor `c = L⁻ᵀ A` a column chunk at a time, `Wᴷ += −s c
-/// cᵀ` over the chunks.
+/// `mine` of the factors' packed pairs ([`packed_column`]) in `pairs`, per
+/// factor `c = L⁻ᵀ A` a column chunk at a time, the diagonal pairs and
+/// then the pairs `i < j`, and `Wᴷ += −s c cᵀ` over the chunks, the
+/// latter's at `−2 s` since each stands for its mirror too: A is
+/// symmetric in ij, so half the trsm and half the product of every
+/// column, and the same sum. A chunk comes down packed and is written to
+/// its pair's column and its mirror's, so `pairs` is whole once every GPU
+/// has fitted. `Wᴷ`'s lower triangle is the syrks' and mirrored at the end.
 fn fit(
     p: &Plan<'_>,
     exchange: &[ExchangeFactor<'_>],
@@ -1994,7 +1997,7 @@ fn fit(
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
     on: &mut OnGpu<'_>,
-    (cols, host): (Range<usize>, &mut [f64]),
+    (mine, pairs): (Range<usize>, &Mutex<&mut [f64]>),
 ) -> Status {
     let (d, gl) = (p.d, &p.gl);
     let (n2, q, n_col) = (d.n_ao * d.n_ao, d.n_aux, d.n_col);
@@ -2036,41 +2039,90 @@ fn fit(
     on.h_d = Some(ring_wait!(u_up)?);
     stage.end([gpu.stream()])?;
     let chunk = (sq_len / q).min((p.rows_max * n_col).max(q) / q).max(1);
+    let mut base = 0;
     for (&(_, k, scale), &at) in exchange.iter().zip(&p.at_pair) {
-        let (lo, hi) = (at.max(cols.start), (at + k * k).min(cols.end));
-        if lo < hi {
-            let mine = &mut host[q * (lo - cols.start)..q * (hi - cols.start)];
-            fit_chunks(
-                gpu,
-                ring,
-                l,
-                (q, chunk),
-                (mine, (&mut squares, &mut h_packed)),
-                None,
-                (-scale, &mut on.wk),
-            )?;
+        // The diagonal pairs at the factor's weight, then the pairs i < j
+        // at twice it.
+        for (diagonal, count, alpha) in [(true, k, -scale), (false, k * (k - 1) / 2, -2.0 * scale)]
+        {
+            let (lo, hi) = (base.max(mine.start), (base + count).min(mine.end));
+            if lo < hi {
+                let from = lo - base;
+                let copy = |cols: Range<usize>, staged: &mut [f64], down: bool| {
+                    let mut pairs = pairs.lock().unwrap_or_else(PoisonError::into_inner);
+                    for (t, col) in cols.zip(staged.chunks_mut(q)) {
+                        let (c, mirror) = packed_column(diagonal, k, from + t);
+                        let (c, mirror) = (at + c, at + mirror);
+                        if down {
+                            pairs[q * c..][..q].copy_from_slice(col);
+                            if mirror != c {
+                                pairs[q * mirror..][..q].copy_from_slice(col);
+                            }
+                        } else {
+                            col.copy_from_slice(&pairs[q * c..][..q]);
+                        }
+                    }
+                };
+                fit_chunks(
+                    gpu,
+                    ring,
+                    l,
+                    (q, chunk),
+                    (hi - lo, copy),
+                    ((&mut squares, &mut h_packed), None),
+                    (alpha, &mut on.wk),
+                )?;
+            }
+            base += count;
         }
     }
-    Ok(())
+    // Wᴷ whole: its upper triangle from the syrks' lower, one q² copy
+    // in the fit's own time, no stage of its own.
+    fb_recipes::mirror_triangle(gpu, lower, qi, &mut on.wk, qi)
+}
+
+/// A factor of k columns' `t`-th packed pair, as its column in the
+/// factor's `k × k` block of the pairs and its mirror's: of the diagonal
+/// pairs `(t, t)`, its own mirror; of the pairs `i < j`, in the order of
+/// j then i, `(i, j)` and `(j, i)`.
+fn packed_column(diagonal: bool, k: usize, t: usize) -> (usize, usize) {
+    if diagonal {
+        return (t * (k + 1), t * (k + 1));
+    }
+    // The j whose pairs j (j − 1) / 2 ≤ t < j (j + 1) / 2 hold t.
+    let mut j = ((1.0 + (1.0 + 8.0 * t as f64).sqrt()) / 2.0) as usize;
+    while j * (j - 1) / 2 > t {
+        j -= 1;
+    }
+    while (j + 1) * j / 2 <= t {
+        j += 1;
+    }
+    let i = t - j * (j - 1) / 2;
+    (i + k * j, j + k * i)
 }
 
 /// A column chunk's room in the ERI buffer and its staging on the host.
 type Room<'r> = (&'r mut DeviceTenant<f64>, &'r mut Option<PinnedTenant<f64>>);
 
-/// The chunk loop the two fits share, on one GPU: `host`'s columns, `q`
-/// rows each, with `L⁻ᵀ` applied in place, at most `chunk` columns at a
-/// time through their room (up, trsm, down), and per chunk `weight += alpha
-/// c pᵀ`: p is the fitted chunk c itself or, with a `partner`, the
+/// The chunk loop the two fits share, on one GPU: `cols` columns of `q`
+/// rows, with `L⁻ᵀ` applied in place, at most `chunk` columns at a time
+/// through their room (up, trsm, down). `copy(cols, staged, down)` moves
+/// a run of them between the caller's store and the staging, into the
+/// staging before the chunk goes up and back out of it once it is down.
+/// Per chunk `weight += alpha c pᵀ`: with a `partner`, p is the
 /// partner's same columns, fitted in a room of their own and not brought
-/// down. Its stages are the fit's, a chunk each (`upload`, `trsm`,
-/// `product`, `download`), a partner's copy and solve inside the same two.
+/// down, by a gemm; without, p is c and the product a syrk into
+/// `weight`'s lower triangle alone (all of it under fp64 emulation,
+/// [`GpuResources::syrk`]), which the caller mirrors. Its stages are the
+/// fit's, a chunk each (`upload`, `trsm`, `product`, `download`), a
+/// partner's copy and solve inside the same two.
 fn fit_chunks(
     gpu: &mut GpuResources,
     ring: &ForkStream,
     l: &DeviceBuf<f64>,
     (q, chunk): (usize, usize),
-    (host, (room, staging)): (&mut [f64], Room<'_>),
-    mut partner: Option<(&[f64], Room<'_>)>,
+    (cols, mut copy): (usize, impl FnMut(Range<usize>, &mut [f64], bool)),
+    ((room, staging), mut partner): (Room<'_>, Option<(&[f64], Room<'_>)>),
     (alpha, weight): (f64, &mut DeviceScratch<'_, f64>),
 ) -> Status {
     let up = ring.stream();
@@ -2080,15 +2132,13 @@ fn fit_chunks(
         wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
     );
     let qi = q as i32;
-    let cols = host.len() / q;
     for c0 in (0..cols).step_by(chunk) {
         let count = chunk.min(cols - c0);
         let ci = count as i32;
         let len = q * count;
-        let host_cols = &mut host[q * c0..][..len];
         let stage = scope!(trace, "upload");
         let mut staged = staging.take().expect("the staging's host end is home");
-        staged[..len].copy_from_slice(host_cols);
+        copy(c0..c0 + count, &mut staged[..len], false);
         ring.fork_from(gpu.stream())?;
         let chunk_up = up.upload(&mut part_mut(room, 0, len), staged)?;
         let partner_up = match partner.as_mut() {
@@ -2116,20 +2166,31 @@ fn fit_chunks(
         stage.end([gpu.stream()])?;
         let stage = scope!(trace, "product");
         let cs = part(room, 0, len);
-        let ps = match partner.as_ref() {
-            Some((_, (room, _))) => part(&**room, 0, len),
-            None => part(room, 0, len),
-        };
-        gpu.gemm(
-            OP_N, OP_T, qi, qi, ci, alpha, &cs, qi, &ps, qi, 1.0, weight, qi,
-        )?;
+        match partner.as_ref() {
+            Some((_, (room, _))) => gpu.gemm(
+                OP_N,
+                OP_T,
+                qi,
+                qi,
+                ci,
+                alpha,
+                &cs,
+                qi,
+                &part(&**room, 0, len),
+                qi,
+                1.0,
+                weight,
+                qi,
+            )?,
+            None => gpu.syrk(lower, OP_N, qi, ci, alpha, &cs, qi, 1.0, weight, qi)?,
+        }
         stage.end([gpu.stream()])?;
         let stage = scope!(trace, "download");
         ring.fork_from(gpu.stream())?;
         let staged = ring_wait!(chunk_up)?;
         let down = up.download(staged, &part(room, 0, len))?;
-        let staged = ring_wait!(down)?;
-        host_cols.copy_from_slice(&staged[..len]);
+        let mut staged = ring_wait!(down)?;
+        copy(c0..c0 + count, &mut staged[..len], true);
         *staging = Some(staged);
         if let (Some(partner_up), Some((_, (_, staging)))) = (partner_up, partner.as_mut()) {
             **staging = Some(ring_wait!(partner_up)?);
@@ -2217,13 +2278,25 @@ fn fit_store(
     let (mut a_dev, mut b_dev) = (st.buf.tenant(&a), st.buf.tenant(&b));
     let (mut h_a, mut h_b) = (Some(st.pinned.tenant(&a)), Some(st.pinned.tenant(&b)));
     let ring: &ForkStream = &st.ring[0];
+    let m = store.len() / q.max(1);
+    let copy = |cols: Range<usize>, staged: &mut [f64], down: bool| {
+        let at = &mut store[q * cols.start..q * cols.end];
+        if down {
+            at.copy_from_slice(staged);
+        } else {
+            staged.copy_from_slice(at);
+        }
+    };
     fit_chunks(
         gpu,
         ring,
         l,
         (q, chunk),
-        (store, (&mut a_dev, &mut h_a)),
-        Some((partner, (&mut b_dev, &mut h_b))),
+        (m, copy),
+        (
+            (&mut a_dev, &mut h_a),
+            Some((partner, (&mut b_dev, &mut h_b))),
+        ),
         (1.0, &mut on.weight),
     )?;
     // The sum down on the ring stream behind every chunk.
