@@ -175,12 +175,16 @@ The second line is [`hessian.md`](hessian.md)'s explicit pass and
 `Σ W d²(P|Q)` at the gradient's total Γ and W_PQ: in the AO basis
 `L⁻ᵀ Λ` is the gradient's store against its two factors and its Coulomb
 pairs ([`mp2_gradient.md`](mp2_gradient.md), "The store"), and
-`L⁻ᵀ G_Λ L⁻¹` its W_PQ. The third is the cross terms over the separable
-store and its partner (#2629): Gram products of r^x over the store's
-columns as [`hessian.md`](hessian.md)'s are over the occupied pairs, the
-DF-RHF Hessian the case where the store is its own partner at
-k = `n_occ`. The MP2 pair term `Γ4ⁿˢ` has no cross term here: its r^x r^y
-product is in the amplitudes' part, through Γ^(x).
+`L⁻ᵀ G_Λ L⁻¹` its W_PQ. The third is the cross terms over two sides
+(#2629), each a slab fitted with M⁻¹ with its two factors and its fitted
+Coulomb pair: `(c = L⁻ᵀT, C_occ, C, (d, D))` and
+`(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, `d′ = d + 2 (d_rel − d)` by
+linearity. They are Gram products of r^x over the sides' columns as
+[`hessian.md`](hessian.md)'s are over the occupied pairs, the DF-RHF
+Hessian the case where one side is the other at k = `n_occ`. Not the
+gradient's store `L⁻ᵀ(T D̄ − 2Γ)`: the MP2 pair term `Γ4ⁿˢ` in it has no
+cross term here, its r^x r^y product being in the amplitudes' part,
+through Γ^(x).
 
 **The amplitudes' part**, `mp2_hessian_amplitudes`: the first-order Γ
 against every coordinate's derivative integrals with the fit's response.
@@ -270,7 +274,7 @@ scf ─ hessian_response ──────────────────�
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `hessian_response` | As in the DF-RHF Hessian, plus, when the plan asks: S^[x], the skeleton F^[x] and G(D^x) whole in the MO basis for every coordinate, the frozen-active block of U^x, and the three field columns | U^x and the stacks, host | #2625, #2636 |
-| `mp2_df_hessian` | The explicit pass over `mp2_df_gradient`'s store and Coulomb pairs, the cross terms over the store and its partner, on every GPU; the one-electron second derivatives at D_rel and W, `Σ W_PQ d²(P\|Q)` and V_nn's, on the host pool | H_explicit, by term | #2626, #2629, #2632 |
+| `mp2_df_hessian` | The explicit pass over `mp2_df_gradient`'s store and Coulomb pairs, the cross terms over the sides `(c = L⁻ᵀT, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, which `mp2_df_gradient` fits beside S⁰ in its one `fit` call when the plan has the step, on every GPU; the one-electron second derivatives at D_rel and W, `Σ W_PQ d²(P\|Q)` and V_nn's, on the host pool | H_explicit, by term | #2626, #2629, #2632 |
 | `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, `fit` and `three_center` | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks | #2627, #2628, #2631 |
 | `mp2_hessian_response` | #2630's call a batch of atoms at a time, then the closing products as BLAS on gpu0. No linear system | H_response, by term | #2630, #2633 |
 | `mp2_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrised form, the dipole derivative, the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636 |
@@ -303,7 +307,7 @@ In doubles. s is a batch's atoms, `3 s` its coordinates; `n = 3 n_atom`.
 | Step | On the host | On a GPU |
 |---|---|---|
 | `hessian_response` | Beside the DF-RHF Hessian's: S^[x], F^[x] and G(D^x), `3 n_mo² n` | A batch's stacks, `3 n_mo² · 3 s`, carried before the next |
-| `mp2_df_hessian` | The store and its partner T kept from `mp2_df_gradient`, `n_aux n_occ n_mo` each, d and d_rel; the parts, `n²` each | The explicit pass's and the cross terms' batches in the ERI buffer, a batch of store columns at a time, one at the least |
+| `mp2_df_hessian` | `mp2_df_gradient`'s two slabs kept, `2 n_aux n_occ n_mo + n_aux n_act n_vir` each, holding the store and the sides c and `L⁻ᵀ T D̄`; d and `d_rel − d`, `n_aux` each; the parts, `n²` each. A smaller footprint is #2696's follow-up | The explicit pass's and the cross terms' batches in the ERI buffer, a batch of columns at a time, one column a side at the least |
 | `mp2_hessian_amplitudes` | The rows, `n²`; P^(x)_ij `n_act² n`, P^(x)_ab `n_vir² n`; the first-order Y, `n_mo² n` | A batch's `B̃^x` and Γ^(x), `3 s n_aux n_act n_vir` each, within `[mp2] mem_per_gpu` and the ERI buffer; the gradient's calls' batches |
 | `mp2_hessian_response` | #2630's stacks, `n_mo² n`; the part, `n²` | #2630's batches in the ERI buffer; the closing products on gpu0, `n_mo²`-sized |
 | `mp2_hessian` | The sum and the dipole derivative, `n²` and `3 n` | The harmonic analysis's eigensolve on gpu0 |

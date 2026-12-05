@@ -389,9 +389,13 @@ table:
   alone, and selection decides how much of it a push spends; tiers 1 to 3
   are CI's, off the card.
 - **Debug and release are two runs, not one redundant one.** The PR gate
-  wants every contract on, so it builds debug. The timing records want the
-  code that ships, so the nightly builds release. The same case in both
-  profiles answers two different questions.
+  wants every contract on, so it builds debug, and the per-case bar ("Slow
+  cases", below) guards its budget, so the slow-case times are debug's:
+  the record the nightly's cargo half writes, which, like every nightly
+  leg today (its coverage run too), passes no `--release`. The step
+  timings want the code that ships, so they are to be a release run
+  ("Performance", below), not built yet. The same case in both profiles
+  answers two different questions.
 - **A skip is visible, never a silent pass.** A case that does not run says
   so, in a list the gate prints, as `FBF_REQUIRE_GPU()` and the `[gpu]`
   lines do today ("Selecting GPU tiers in cargo", below).

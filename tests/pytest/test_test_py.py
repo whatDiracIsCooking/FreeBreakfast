@@ -1477,6 +1477,29 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     assert "nightly:   tier 4: 3 passed, 0 failed, 0 ignored" in text
 
 
+def test_the_nightlys_cargo_half_builds_debug_as_testing_md_says(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2674: the slow-case times are the debug record the push gate's bar
+    guards, so no cargo call of the nightly's half picks another profile,
+    and "What runs when" says so."""
+    _tier4(monkeypatch, tmp_path, devices=2)  # installs the stand-ins
+    fake_cargo.write_text("")
+    night = gates.nightly_cargo(
+        "nightly", {"GPU_HIP_PRESETS": "hip"}, "hip", "4", tmp_path / "night.log"
+    )
+    assert night.rc == 0
+    calls = [c.split() for c in fake_cargo.read_text().splitlines()]
+    assert {c[0] for c in calls} >= {"test", "clippy", "doc"}
+    assert [c for c in calls if {"--release", "--profile"} & set(c)] == []
+    text = (_ROOT / "docs" / "testing.md").read_text()
+    rule = text.split("**Debug and release are two runs", 1)[1].split("\n- **", 1)[0]
+    assert "slow-case times are debug's" in " ".join(rule.split())
+    assert "nightly builds release" not in text
+
+
 def test_the_nightlys_cargo_tests_run_under_its_runner_and_sample_the_card(
     fake_cargo: Path,
     tmp_path: Path,
