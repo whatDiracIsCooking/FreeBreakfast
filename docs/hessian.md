@@ -502,16 +502,14 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   `mo_store`, one more packed B on the host heap, and no new device byte:
   the products' tenants are the ERI buffer's, and `hessian_response`'s
   scratch is as it was.
-- **A default never refuses.** Absent, the key takes the store only where
-  it fits the host cap beside everything else the plan holds: `mo_store`
-  budgets the calculation's plan without it, dry, at the cap less the
-  store's bytes (rounded down to the cap's MiB), and where that is
-  refused it builds nothing and the CPHF takes the fitted passes, which
-  `mo_store`'s report line and `hessian_response`'s log say, naming the
-  store's bytes, the cap and the key. Set `true`, a store that does not
-  fit is refused, `Unsupported` naming the key; `false` is the fitted
-  passes. So a run the fitted passes hold is never refused for the
-  store.
+- **A default never refuses: admission falls back once, for this key
+  only.** Absent, where the store is wanted by the key's default alone
+  and the budget refuses the plan over a cap (`Allocation`),
+  `fb_steps::run` plans it once more with the key off, the fitted passes,
+  and logs at `info` that it did, naming the store's bytes and the host
+  cap. So a run the fitted passes hold is never refused for the store.
+  Set `true`, the refusal stands, its context naming the key; `false` is
+  the fitted passes. No other key and no other refusal is retried.
 
 ## The Hessian's landing
 
@@ -531,7 +529,7 @@ refuses it. An optional `[hessian]` table:
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | `false` | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); the plan refuses the store past the host cap |
-| `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on where the store fits the host cap beside the rest of the plan, else the fitted passes, said in the report; `true` refuses a store that does not fit, naming the key; `false` a J/K pass over the fitted tensor |
+| `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
 `examples/hessian.toml` runs it on water.

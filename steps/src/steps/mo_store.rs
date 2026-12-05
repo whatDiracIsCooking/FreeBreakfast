@@ -17,9 +17,9 @@
 //! transformed `cderi`, `(n_aux, n_pair)`.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Backing, Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Executor, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -46,8 +46,8 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
 
 /// Whether `config` may take the CPHF's products from the store,
 /// `[hessian] mo_store_product` set or absent (`docs/hessian.md`, "The
-/// CPHF's product from the MO store"): absent, the step builds the store
-/// only where it fits the host cap ([`MoStoreOutput::fallback`]).
+/// CPHF's product from the MO store"): absent, [`crate::run`] re-plans
+/// with it off where the budget refuses the plan with the store.
 pub(crate) fn product(config: &Config) -> bool {
     config
         .hessian
@@ -56,9 +56,9 @@ pub(crate) fn product(config: &Config) -> bool {
 }
 
 /// Whether the store is wanted by `[hessian] mo_store_product`'s default
-/// alone, nothing asking for it by name: then a store past the host cap
-/// falls back to the fitted passes instead of refusing the plan.
-fn by_default(config: &Config) -> bool {
+/// alone, nothing asking for it by name: then [`crate::run`] takes the
+/// fitted passes for a plan the budget refuses with the store, once.
+pub(crate) fn by_default(config: &Config) -> bool {
     config
         .hessian
         .as_ref()
@@ -67,30 +67,23 @@ fn by_default(config: &Config) -> bool {
         && !config.loads(MoStoreStep::NAME)
 }
 
-/// Whether `bytes` of store fit the host cap beside everything else the
-/// plan holds: the calculation's plan with `[hessian] mo_store_product =
-/// false`, writing nothing, accepted dry at the cap less `bytes`, rounded
-/// down to the cap's MiB, so the check errs to the fitted passes by under
-/// a MiB. Where that plan is not set up, built or accepted at the whole
-/// cap either, for a cause the store does not change, the store is taken
-/// to fit, and the plan refuses as it would without it.
-fn fits_beside(shared: &Shared, bytes: Option<usize>) -> bool {
-    let Some(left) = bytes.and_then(|b| shared.host_cap.checked_sub(b as u64)) else {
-        return false;
-    };
-    let accepted = |cap_mib: Option<u64>| -> Result<bool> {
-        let mut config = shared.config.clone();
-        config.output = None;
-        if cap_mib.is_some() {
-            config.resources.host_cap_mib = cap_mib;
-        }
-        if let Some(h) = config.hessian.as_mut() {
-            h.mo_store_product = Some(false);
-        }
-        let plan = crate::plan(MainBus::setup(config, Backing::Dry)?)?;
-        Ok(plan.budget(&Executor::new(1)).is_ok())
-    };
-    !accepted(None).unwrap_or(false) || accepted(Some(left >> 20)).unwrap_or(false)
+/// The line [`crate::run`] logs where `[hessian] mo_store_product`'s
+/// default falls back: the store's bytes with its build's chunk, and the
+/// host cap's.
+pub(crate) fn fallback_line(shared: &Shared) -> String {
+    let d = &shared.dims;
+    let (o, v) = (d.n_beta, d.n_ao.saturating_sub(d.n_beta));
+    let bytes = EriManager::mo_store_lens(d.eri.n_aux, (o, v))
+        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)))
+        .and_then(|len| len.checked_mul(size_of::<f64>()));
+    format!(
+        "mo_store: not built, the CPHF's products are the fitted passes: the plan with the MO \
+         store of {o} occupied and {v} virtual orbitals, {} bytes of the host heap with its \
+         build's chunk, is over the host cap's {} ([hessian] mo_store_product absent; set it \
+         true to refuse instead)",
+        bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+        shared.host_cap
+    )
 }
 
 /// Whether `config` wants the store built: `[hessian]
@@ -156,7 +149,6 @@ pub struct MoStoreOutput {
     vv: HeapSlab<f64>,
     chunk: HeapSlab<f64>,
     width: usize,
-    fallback: Option<String>,
 }
 
 impl MoStoreOutput {
@@ -176,15 +168,6 @@ impl MoStoreOutput {
     #[must_use]
     pub fn vv(&self) -> &[f64] {
         &self.vv
-    }
-
-    /// Where `[hessian] mo_store_product` is absent and the store does not
-    /// fit the host cap beside the rest of the plan: why the CPHF takes the
-    /// fitted passes, the store's bytes, the plan's and the cap's. The
-    /// store is then empty.
-    #[must_use]
-    pub fn fallback(&self) -> Option<&str> {
-        self.fallback.as_deref()
     }
 
     /// The narrowest aux batch the build's transforms ran at, in rows of
@@ -258,7 +241,6 @@ impl Step<MainBus> for MoStoreStep {
                 vv: budget.heap(0),
                 chunk: budget.heap(0),
                 width: 0,
-                fallback: None,
             });
         }
         let (o, v) = orbitals(shared)?;
@@ -273,41 +255,6 @@ impl Step<MainBus> for MoStoreStep {
             .and_then(|len| len.checked_mul(size_of::<f64>()));
         // At the key's default, a store past the cap beside the rest of the
         // plan is the fitted passes, not a refusal.
-        let set_true = shared
-            .config
-            .hessian
-            .as_ref()
-            .is_some_and(|h| h.mo_store_product == Some(true));
-        if set_true && !fits_beside(shared, bytes) {
-            return Err(Error::unsupported(format!(
-                "[hessian] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
-                 orbitals takes {} bytes of the host heap with its build's chunk, which the host \
-                 cap's {} does not hold beside the rest of the plan; leave the key unset, and the \
-                 CPHF takes the fitted passes where the store does not fit",
-                bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-                shared.host_cap
-            )));
-        }
-        if by_default(&shared.config) && !fits_beside(shared, bytes) {
-            {
-                return Ok(MoStoreOutput {
-                    oo: budget.heap(0),
-                    vo: budget.heap(0),
-                    vv: budget.heap(0),
-                    chunk: budget.heap(0),
-                    width: 0,
-                    fallback: Some(format!(
-                        "mo_store: not built, the CPHF's products are the fitted passes: the MO \
-                         store of {o} occupied and {v} virtual orbitals takes {} bytes of the \
-                         host heap with its build's chunk, which the host cap's {} does not hold \
-                         beside the rest of the plan ([hessian] mo_store_product absent; set it \
-                         true to refuse instead)",
-                        bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-                        shared.host_cap
-                    )),
-                });
-            }
-        }
         let Some(([oo, vo, vv, chunk], _)) = lens
             .zip(bytes)
             .filter(|&(_, bytes)| bytes as u64 <= shared.host_cap)
@@ -329,7 +276,6 @@ impl Step<MainBus> for MoStoreStep {
             vv: budget.heap(vv),
             chunk: budget.heap(chunk),
             width: 0,
-            fallback: None,
         })
     }
 
@@ -387,12 +333,8 @@ impl Report for MoStoreStep {
     const STEP: Self = MoStoreStep;
 
     /// The store's bytes and the build's narrowest aux batch, where it
-    /// was built; why not, where the key's default fell back; nothing
-    /// elsewhere.
+    /// was built; nothing elsewhere.
     fn lines(out: &MoStoreOutput, _: &Shared) -> Vec<String> {
-        if let Some(why) = &out.fallback {
-            return Vec::from([why.clone()]);
-        }
         if out.vv.is_empty() {
             return Vec::new();
         }
@@ -502,9 +444,9 @@ mod tests {
 
     /// Water's Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
     /// mo_store_product` as given (absent for `None`), at a host cap of
-    /// `cap_mib`, budgeted dry: its host heap and `mo_store`'s fallback, or
-    /// the refusal.
-    fn water(key: Option<bool>, cap_mib: Option<u64>) -> Result<(u64, Option<String>)> {
+    /// `cap_mib`, through [`crate::run`] dry: its host heap and the key the
+    /// plan it accepted holds, or the refusal.
+    fn water(key: Option<bool>, cap_mib: Option<u64>) -> Result<(u64, Option<bool>)> {
         let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -512,10 +454,10 @@ mod tests {
         config.output = None;
         config.hessian.as_mut().unwrap().mo_store_product = key;
         config.resources.host_cap_mib = cap_mib;
-        let plan = crate::plan(MainBus::setup(config, Backing::Dry)?)?;
-        plan.budget(&Executor::new(2))?;
-        let fallback = plan.output(MoStoreStep).fallback().map(str::to_owned);
-        Ok((plan.bus().ledger().heap_total(), fallback))
+        let run = crate::run(config, Backing::Dry)?;
+        let shared = run.plan.bus().shared();
+        let held = shared.config.hessian.as_ref().unwrap().mo_store_product;
+        Ok((run.plan.bus().ledger().heap_total(), held))
     }
 
     /// The least whole MiB of host cap that holds water's plan with
@@ -534,56 +476,44 @@ mod tests {
     }
 
     /// At the key's default, a host cap a MiB under the least that holds
-    /// the plan with the store, which still holds the plan without it,
-    /// falls back: the plan is accepted with no store charged and says
-    /// why, naming the store's bytes and the key; at that least the store
-    /// is built.
+    /// the plan with the store, which still holds the plan without it:
+    /// `run` falls back once, accepting the plan with the key off and no
+    /// store charged; at that least the store is built.
     #[test]
     fn the_default_falls_back_to_the_fitted_passes_past_the_host_cap() {
         let (without, _) = water(Some(false), None).unwrap();
         let (with, _) = water(Some(true), None).unwrap();
         let [oo, vo, vv, chunk] = EriManager::mo_store_lens(116, (5, 19)).unwrap();
-        let store = 8 * (oo + vo + vv + chunk);
-        assert_eq!(with - without, store as u64);
+        assert_eq!(with - without, 8 * (oo + vo + vv + chunk) as u64);
         let least = least_mib();
-        let (heap, why) = water(None, Some(least - 1)).expect("the default falls back");
-        let why = why.expect("the fallback is said");
-        println!("water at {} MiB: {why}", least - 1);
-        assert_eq!(heap, without, "no store charged");
-        for named in [
-            "the CPHF's products are the fitted passes",
-            &format!("takes {store} bytes"),
-            "[hessian] mo_store_product",
-        ] {
-            assert!(why.contains(named), "{why}");
-        }
-        let (heap, why) = water(None, Some(least)).unwrap();
-        assert!(
-            why.is_none() && heap == with,
+        let (heap, held) = water(None, Some(least - 1)).expect("the default falls back");
+        assert_eq!(
+            (heap, held),
+            (without, Some(false)),
+            "the fitted passes' plan"
+        );
+        let (heap, held) = water(None, Some(least)).unwrap();
+        assert_eq!(
+            (heap, held),
+            (with, None),
             "at the least, the store is built"
         );
     }
 
     /// `mo_store_product = true` a MiB under the least that holds the plan
-    /// with the store is refused, `Unsupported` naming the key.
+    /// with the store stays refused, the budget's `Allocation` naming the
+    /// key.
     #[test]
     fn a_set_key_past_the_host_cap_is_refused_by_name() {
         let under = least_mib() - 1;
         let error = water(Some(true), Some(under)).unwrap_err();
-        println!("water at {under} MiB, set true: {}", error.message);
+        let text = error.to_string();
         assert_eq!(
             error.kind,
-            fb_core::error_handling::ErrorKind::Unsupported,
-            "{}",
-            error.message
+            fb_core::error_handling::ErrorKind::Allocation,
+            "{text}"
         );
-        assert!(
-            error
-                .message
-                .starts_with("[hessian] mo_store_product = true"),
-            "{}",
-            error.message
-        );
+        assert!(text.contains("[hessian] mo_store_product = true"), "{text}");
     }
 
     /// Water's dry plan charges the heap the three blocks and the chunk,

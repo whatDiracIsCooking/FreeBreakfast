@@ -84,6 +84,11 @@ const ALLOCATIONS: &[(&str, usize, &str)] = &[
         1,
         "`Error::allocation`, the constructor admission calls",
     ),
+    (
+        "steps/src/lib.rs",
+        1,
+        "`run` reading the final node's refusal once, to plan `[hessian] mo_store_product`'s default without the MO store (docs/diagnostics.md, \"Allocation is a planning-time error\")",
+    ),
 ];
 
 /// The names of a warp width or a launch shape, lowercased with `_`
@@ -659,6 +664,10 @@ fn allocations_outside_admission_fail() {
         (
             "core/gpu/src/budget/ledger.rs".to_owned(),
             "return Err(Error::allocation(table));".to_owned(),
+        ),
+        (
+            "steps/src/lib.rs".to_owned(),
+            "let refused = error.kind == ErrorKind::Allocation;".to_owned(),
         ),
         (
             "core/gpu/src/flow/dag.rs".to_owned(),

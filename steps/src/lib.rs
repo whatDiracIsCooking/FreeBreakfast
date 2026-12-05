@@ -131,7 +131,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 
@@ -429,10 +429,39 @@ impl Run {
 pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let executor = Executor::new(config.resources.host_task_threads);
     let start = Instant::now();
-    let plan = plan(MainBus::setup(config, backing)?)?;
-    let setup = start.elapsed();
+    // `[hessian] mo_store_product` absent: a plan the budget refuses with
+    // the MO store is planned once more without it, the fitted passes
+    // (`docs/hessian.md`, "The CPHF's product from the MO store").
+    let fallback = steps::mo_store::by_default(&config).then(|| config.clone());
+    let set_true = (config.hessian.as_ref()).is_some_and(|h| h.mo_store_product == Some(true));
+    let mut accepted = plan(MainBus::setup(config, backing)?)?;
+    let mut setup = start.elapsed();
     let start = Instant::now();
-    plan.budget(&executor)?;
+    if let Err(error) = accepted.budget(&executor) {
+        let refused = error.kind == ErrorKind::Allocation;
+        let Some(mut config) = fallback.filter(|_| refused) else {
+            return Err(if refused && set_true {
+                error.with_context(
+                    "[hessian] mo_store_product = true: the MO store is on the host heap; leave \
+                     the key unset, and the CPHF takes the fitted passes where it does not fit",
+                )
+            } else {
+                error
+            });
+        };
+        log::info!(
+            "{}",
+            steps::mo_store::fallback_line(accepted.bus().shared())
+        );
+        if let Some(hessian) = config.hessian.as_mut() {
+            hessian.mo_store_product = Some(false);
+        }
+        let again = Instant::now();
+        accepted = plan(MainBus::setup(config, backing)?)?;
+        setup += again.elapsed();
+        accepted.budget(&executor)?;
+    }
+    let plan = accepted;
     let budget = start.elapsed();
     let table = plan.bus().ledger().table();
     let mut run = Run {

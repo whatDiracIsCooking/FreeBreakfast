@@ -317,7 +317,10 @@ allocations the final node makes are under it: a card another process has
 emptied below the accepted budget aborts there. An `Allocation` error is a
 value in one place only: the final node refusing a plan over a cap, before
 anything is launched. It keeps the kind, and exit code 2, because it is the
-same failure reported earlier.
+same failure reported earlier. Admission reads it once: `fb_steps::run`,
+given that refusal of a plan whose MO store only `[hessian]
+mo_store_product`'s default wants, plans it once more without the store
+([`hessian.md`](hessian.md), "The CPHF's product from the MO store").
 
 ### Sticky faults
 

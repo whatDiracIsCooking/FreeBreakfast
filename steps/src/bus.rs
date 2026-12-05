@@ -1948,10 +1948,10 @@ pub struct HessianTable {
     /// (`docs/hessian.md`, "The CPHF's product from the MO store"). The
     /// `mo_store` step builds the store for it, about one more packed B
     /// on the host heap. `explicit_orbital_hessian` takes the sweeps'
-    /// products before it. Absent, the default: on where the store fits
-    /// the host cap beside everything else the plan holds, else the
-    /// fitted passes, which the run's report and log say; `true` refuses
-    /// a store past the cap, naming the key; `false` the fitted passes.
+    /// products before it. Absent, the default: on, and a plan the budget
+    /// refuses with the store is planned once more with it off, the fitted
+    /// passes, which `run` logs; `true` keeps that refusal, naming the key;
+    /// `false` the fitted passes.
     pub mo_store_product: Option<bool>,
     /// The highest order of the moments whose derivatives by the nuclei
     /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
