@@ -1744,11 +1744,16 @@ Each crate whose tests take differences keeps the helper in its own
 (`three_center_gradient.rs`, `three_center_hessian.rs`, #2385),
 `fb-integrals-host`'s integral gradients and one-electron and metric
 Hessians, and `fb-steps`' DF gradient pass, explicit Hessian pass and
-whole Hessian (#2506). The one difference still taken each run, by
-decision, is V_nn's Hessian against its gradient in `fb-basis`, a closed
-form over three atoms in microseconds. `doc_check/tests/fd_references.rs`
-fails a committed reference without its command, provenance, generator
-case or guard, and a stencil outside a generator case.
+whole Hessian (#2506). Two differences are still taken each run, by
+decision, each a function too cheap for a reference to save anything:
+V_nn's Hessian against its gradient in `fb-basis`, a closed form over
+three atoms in microseconds, and the GDM model gradient in `fb-scf`,
+a 12-orbital model energy at four rotations in milliseconds (#2643).
+`doc_check/tests/fd_references.rs` fails a committed reference without
+its command, provenance, generator case or guard, and a stencil outside a
+generator case, its step named anything; each exemption, and each
+division of that shape that is no difference (a Jacobi rotation's angle),
+carries its reason in the scan's list.
 
 ### Determinism and placements
 

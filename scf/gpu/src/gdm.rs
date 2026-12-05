@@ -1412,7 +1412,10 @@ mod tests {
     /// `4 Σ (U_vᵀ κ U_o) ∘ that`. The bar is twice the difference's error
     /// estimate: its truncation `|D(2h) − D(h)| / 3` (Richardson's, the
     /// error being `O(h²)`) plus its rounding `ε_E / h`, `ε_E = n ε Σ|terms|`
-    /// the energy's (`√N ε` over its `N = n²` terms).
+    /// the energy's (`√N ε` over its `N = n²` terms). The difference is
+    /// taken each run by decision, four model energies in milliseconds
+    /// (`docs/testing.md`, "Finite-difference references are generated,
+    /// not recomputed").
     #[test]
     #[ignore = "tier 4: needs a GPU"]
     fn the_gradient_is_the_energys_derivative_along_a_rotation() {

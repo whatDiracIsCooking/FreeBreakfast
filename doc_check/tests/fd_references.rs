@@ -10,10 +10,10 @@
 //! reference elsewhere (`fd::read(`), where the guard is.
 //!
 //! And no source takes a difference outside a generator case: the tree's
-//! stencils, the central one over `2h` and the fourth-order one over `12h`
-//! at its steps' names `H` and `STEP`, appear only in a generator case's
-//! body or a function exempt by decision. It is a text scan of those
-//! shapes, so a difference spelled another way is not seen.
+//! stencils, a parenthesised difference over `2.0 * h` or `12.0 * h`, the
+//! step `h` named anything, appear only in a generator case's body or a
+//! function exempt with its reason. It is a text scan of that shape, so a
+//! difference spelled another way is not seen.
 
 #![forbid(unsafe_code)]
 
@@ -147,44 +147,101 @@ fn a_reference_without_its_generator_or_guard_fails() {
     assert!(problems("r", json, Some(unguarded))[0].contains("reads the reference nowhere"));
 }
 
-/// The shapes of a finite difference as the tree writes them, rustfmt's
+/// The divisors of a finite difference as the tree writes them, rustfmt's
 /// spacing: the central one over twice the step and the fourth-order one
-/// over twelve times it, at the steps' names, `H` and `STEP`.
-const SHAPES: [&str; 4] = [
-    "/ (2.0 * H)",
-    "/ (12.0 * H)",
-    "/ (2.0 * STEP)",
-    "/ (12.0 * STEP)",
+/// over twelve times it, each followed by the step's name, whatever it is.
+const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
+
+/// The divisions shaped like a difference that are taken each run, by file
+/// and function, each with its reason: by decision, a difference too cheap
+/// to commit, and the divisions of that shape that are no difference.
+const EXEMPT: [(&str, &str, &str); 7] = [
+    (
+        "basis/src/molecule.rs",
+        "the_repulsion_hessian_is_its_gradients_central_difference",
+        "V_nn's Hessian, a closed form over three atoms in microseconds (#2506)",
+    ),
+    (
+        "scf/gpu/src/gdm.rs",
+        "the_gradient_is_the_energys_derivative_along_a_rotation",
+        "a 12-orbital model energy at four rotations, milliseconds; no step's \
+         quantity is differenced (#2643)",
+    ),
+    (
+        "recipes/gpu/src/davidson.rs",
+        "jacobi",
+        "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
+    ),
+    (
+        "stamps/src/atomic_scf/eigen.rs",
+        "jacobi_eigen",
+        "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
+    ),
+    (
+        "stamps/src/atomic_scf/svd.rs",
+        "jacobi_svd",
+        "a one-sided Jacobi rotation's angle, ζ = (β − α) / (2γ), no difference",
+    ),
+    (
+        "steps/tests/steps_device.rs",
+        "jacobi",
+        "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
+    ),
+    (
+        "steps/tests/hessian_device.rs",
+        "eigenvalues",
+        "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
+    ),
 ];
 
-/// The differences taken each run by decision, by file and function: V_nn's
-/// Hessian, a closed form over three atoms in microseconds (#2506).
-const EXEMPT: [(&str, &str); 1] = [(
-    "basis/src/molecule.rs",
-    "the_repulsion_hessian_is_its_gradients_central_difference",
-)];
+/// Each division of `code` ([`code_only`]) shaped like a difference, by
+/// byte and its text: a parenthesised dividend, then a [`STENCILS`] divisor
+/// whose step is one identifier, closed and not the receiver of a method,
+/// so `(f(h) - f(-h)) / (2.0 * h)` is one and `x / (2.0 * p)` and
+/// `/ (2.0 * p).powi(l)` are not.
+fn stencils(code: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    for stencil in STENCILS {
+        for (at, _) in code.match_indices(stencil) {
+            let rest = &code[at + stencil.len()..];
+            let step = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            let named = rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+            let closed = rest[step..].starts_with(')') && !rest[step + 1..].starts_with('.');
+            let dividend = code[..at].trim_end().ends_with(')');
+            if named && closed && dividend {
+                out.push((at, &code[at..at + stencil.len() + step + 1]));
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
 
-/// Each difference shape in `code` ([`code_only`] of the file `name`)
-/// outside a generator case's body and an exempt function, by line.
+/// Each difference in `code` ([`code_only`] of the file `name`) outside a
+/// generator case's body and an exempt function, by line.
 fn differences_outside(name: &str, code: &str) -> Vec<String> {
     let fns = fn_items(code);
     let mut out = Vec::new();
-    for shape in SHAPES {
-        for (at, _) in code.match_indices(shape) {
-            let within: Vec<&str> = fns
-                .iter()
-                .filter(|f| f.body.is_some_and(|(open, close)| open < at && at < close))
-                .map(|f| f.name)
-                .collect();
-            let allowed = within
-                .iter()
-                .any(|f| *f == "writes_the_difference_references" || EXEMPT.contains(&(name, *f)));
-            if !allowed {
-                out.push(format!(
-                    "{name}:{}: `{shape}` takes a difference outside a generator case",
-                    line_of(code, at)
-                ));
-            }
+    for (at, shape) in stencils(code) {
+        let allowed = fns
+            .iter()
+            .filter(|f| f.body.is_some_and(|(open, close)| open < at && at < close))
+            .any(|f| {
+                f.name == "writes_the_difference_references"
+                    || EXEMPT
+                        .iter()
+                        .any(|&(file, exempt, _)| file == name && exempt == f.name)
+            });
+        if !allowed {
+            out.push(format!(
+                "{name}:{}: `{shape}` takes a difference outside a generator case",
+                line_of(code, at)
+            ));
         }
     }
     out
@@ -200,10 +257,7 @@ fn no_test_takes_a_difference_outside_its_generator() {
     let mut seen = 0;
     for (name, text) in fb_doc_check::workspace_sources() {
         let code = code_only(&text);
-        seen += SHAPES
-            .iter()
-            .map(|s| code.matches(s).count())
-            .sum::<usize>();
+        seen += stencils(&code).len();
         failures.extend(differences_outside(&name, &code));
     }
     assert!(seen > 0, "the scan finds the generators' differences");
@@ -222,4 +276,16 @@ fn a_difference_outside_its_generator_fails() {
     assert_eq!(differences_outside("t.rs", exempt).len(), 1);
     let check = "fn check() { let d = (a - b) / (2.0 * STEP); }\n";
     assert!(differences_outside("t.rs", check)[0].contains("t.rs:1: `/ (2.0 * STEP)`"));
+    // A step named anything: GDM's `t` (#2643), caught outside its exemption.
+    let gdm = "fn the_gradient_is_the_energys_derivative_along_a_rotation() \
+               { let d = |t: f64| (at(t).0 - at(-t).0) / (2.0 * t); }\n";
+    assert!(differences_outside("scf/gpu/src/gdm.rs", gdm).is_empty());
+    assert!(differences_outside("t.rs", gdm)[0].contains("t.rs:1: `/ (2.0 * t)`"));
+    let near_far = "fn check() { let d = (8.0 * a - b)\n    / (12.0 * step_size); }\n";
+    assert!(differences_outside("t.rs", near_far)[0].contains("t.rs:2: `/ (12.0 * step_size)`"));
+    // No difference: a dividend not parenthesised, a power of the divisor,
+    // a divisor that is no one name.
+    let others = "fn f() { let a = x / (2.0 * p); let b = (u * v) / (2.0 * p).powi(l); \
+                  let c = (u - v) / (2.0 * (r - s)); }\n";
+    assert!(differences_outside("t.rs", others).is_empty());
 }
