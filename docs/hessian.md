@@ -504,12 +504,15 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   scratch is as it was.
 - **A default never refuses: admission falls back once, for this key
   only.** Absent, where the store is wanted by the key's default alone
-  and the budget refuses the plan over a cap (`Allocation`),
-  `fb_steps::run` plans it once more with the key off, the fitted passes,
-  and logs at `info` that it did, naming the store's bytes and the host
-  cap. So a run the fitted passes hold is never refused for the store.
-  Set `true`, the refusal stands, its context naming the key; `false` is
-  the fitted passes. No other key and no other refusal is retried.
+  and the budget refuses the plan over the host cap (`Allocation`, the
+  ledger's `over_host`), `fb_steps::run` plans it once more with the key
+  off, the fitted passes, and logs at `info` that it did, naming the
+  store's bytes and the host cap. So a run the fitted passes hold is
+  never refused for the store. Set `true`, that refusal stands, its
+  context naming the key; `false` is the fitted passes. A device cap's
+  refusal is not the store's, which is on the host heap: it reaches the
+  user as it is, naming the device cap. No other key and no other
+  refusal is retried.
 
 ## The Hessian's landing
 

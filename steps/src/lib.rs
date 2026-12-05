@@ -439,8 +439,9 @@ impl Run {
 pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let executor = Executor::new(config.resources.host_task_threads);
     let start = Instant::now();
-    // `[hessian] mo_store_product` absent: a plan the budget refuses with
-    // the MO store is planned once more without it, the fitted passes
+    // `[hessian] mo_store_product` absent: a plan the host cap refuses with
+    // the MO store, which is on the host heap, is planned once more without
+    // it, the fitted passes; a device cap's refusal is not the store's
     // (`docs/hessian.md`, "The CPHF's product from the MO store").
     let fallback = steps::mo_store::by_default(&config).then(|| config.clone());
     let set_true = (config.hessian.as_ref()).is_some_and(|h| h.mo_store_product == Some(true));
@@ -448,7 +449,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let mut setup = start.elapsed();
     let start = Instant::now();
     if let Err(error) = accepted.budget(&executor) {
-        let refused = error.kind == ErrorKind::Allocation;
+        let refused = error.kind == ErrorKind::Allocation && accepted.bus().ledger().over_host();
         let Some(mut config) = fallback.filter(|_| refused) else {
             return Err(if refused && set_true {
                 error.with_context(
