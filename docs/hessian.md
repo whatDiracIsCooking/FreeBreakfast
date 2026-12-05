@@ -1383,10 +1383,12 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 | water (3 atoms) | 24 / 116 / 5 | 0.027 s | 0.064 s | 0.004 s | 0.18 s | 0.22 s | 0.001 s | 3 atoms, 9 | 13 / 15 | 0.9 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 0.098 s | 0.13 s | 1.39 s | 4.04 s | 0.004 s | 12 atoms, 36 | 18 / 20 | 6.3 s |
 | gly5 (38 atoms), at #2187 | 379 / 1861 / 80 | 6.74 s | 1.85 s | 3.05 s | 65.9 s | 855.5 s | 0.026 s | 38 atoms, 114 | 21 / 23 | 932.8 s |
-| gly10 (73 atoms) | 734 / 3606 / 155 | | | | | not run: gly5's CPHF alone is 833 s | | | | |
 | gly5, at #2484's default `[hessian] tolerance` of 1e-6 | 379 / 1861 / 80 | 6.62 s | 1.45 s | 3.42 s | 47.3 s | 545.3 s | 0.16 s | 38 atoms, 117 | 16 / 18 | 603 s |
 | gly5, `[hessian] explicit_orbital_hessian = true` (#2491) | 379 / 1861 / 80 | 6.59 s | 1.49 s | 0.29 s | 46.9 s | 74.4 s, `mo_store` 1.99 s besides | 0.17 s | 38 atoms, 117 | 16 / 1 | 134 s |
 | gly5, `[hessian] mo_store_product`, the default since #2483 | 379 / 1861 / 80 | 6.53 s | 1.43 s | 0.05 s | 47.1 s | 206.6 s, `mo_store` 1.81 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 266 s |
+| gly5 at 3bf97772, the defaults (#2496) | 379 / 1861 / 80 | 6.58 s | 1.34 s | 0.05 s | 47.3 s | 207.4 s, `mo_store` 1.82 s besides | 0.17 s | 38 atoms, 117 | 16 / 0 | 267 s |
+| gly5 at 3bf97772, `[hessian] explicit_orbital_hessian = true` (#2496) | 379 / 1861 / 80 | 6.67 s | 1.38 s | 0.06 s | 47.3 s | 39.5 s, `mo_store` 1.84 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 99 s |
+| gly10 (73 atoms) at 3bf97772, `[resources] device_cap_mib = 7168` (#2496) | 734 / 3606 / 155 | 52.5 s | | 0.22 s | 866.4 s | not finished: the derivative J/K 257.0 s, then the first batch's G(D_S^x) and one sweep 12.5 s; by those, about 7,700 s | | 1 atom, 3 | stopped at 1 | about 8,900 s by the count |
 
 The gly5 row is the binary built from 87ac17de with #2187's change,
 the same card, inputs and `[resources]`, its run capped at 1500 s. Its
@@ -1436,11 +1438,54 @@ in 1.81 s. The process's setup, budget and execute are 266 s, against
 sweeps a stream of the 2.29 GB triangle; the store's products hold no
 `(n_vir n_occ)²` on the host, which at gly10 is about 32 GB.
 
-`hessian_response` is 92 % of the run. G(D_S^x) and the CPHF, 21
-sweeps of 114 densities, take 833 s: 36 s a pass, which is
-`build_jk`'s per-density exchange cost (an SCF iteration's 0.33 s, 114
-times) (#2188). gly10 was not started. Its CPHF alone would run several
-times gly5's, well past the cap.
+The #2496 rows are the release binary at 3bf97772 (the merge of #2483,
+after #2481, #2482, #2484, #2490, #2491, #2495, #2500, #2528, #2586,
+#2626 and #2629), the same card, inputs and `[resources]`, under the card
+lock, one run a row on 2026-12-05; every other key at its default, so
+`[hessian] tolerance` 1e-6 and `mo_store_product` on. At the defaults
+gly5's 267 s are `hessian_response` 207.4 s (78 %), its derivative J/K
+13.4 s and its response phase, G(D_S^x) and the CPHF's 16 sweeps and
+closing product from the MO store, 194.0 s (73 % of the run);
+`df_hessian` 47.3 s (18 %), the SCF 6.6 s and the rest under 3 s, the
+one-electron store's 2.5 s beside the SCF. With the explicit orbital
+Hessian the response phase is 25.8 s: the 2.29 GB triangle's build
+16.5 s, and G(D_S^x), from the MO store since #2483, with the 16 sweeps
+and the closing product 9.3 s, against 42.8 s at #2491, whose G(D_S^x)
+was a fitted pass. Its 99 s are `df_hessian` 47.3 s (48 %),
+`hessian_response` 39.5 s (40 %) and the SCF 6.7 s. The two Hessians
+agree within 2.2e-12 of max |H|, each with the largest true residual
+9.90e-7. So at gly5 `df_hessian` leads once the key is on, and the
+response phase at the default.
+
+gly10 does not run on this card at the defaults: the plan's least, the
+ERI buffer at one atom a batch (5.32 GiB, `[eri] mem_per_gpu` unset) with
+the step scratch, is 6.73 GiB of device memory against the 3080's
+defaulted cap of 4.90 GiB (the free memory less the 4 GiB floor of
+`device_margin`), and the budget refuses it. (The default's fallback to
+the fitted passes fires on that refusal too, and its line names the host
+cap, which the store is far inside; #2722.) A wider batch does not fit
+either: at `device_cap_mib = 8192` an `[eri] mem_per_gpu` of 6 GiB
+charges 8.53 GiB. So the gly10 row is at `[resources] device_cap_mib =
+7168`, one atom a batch, with `[hessian] max_iterations = 1` to stop the
+first batch after one sweep, and its CPHF is extrapolated from that
+batch. The SCF, its 19 iterations at 2.69 s each, is 52.5 s, the
+one-electron store's 10.6 s beside it; the 8.15 GiB MO store and the
+constants 33.6 s more; the derivative J/K of the 73 one-atom batches
+257.0 s (3.5 s a batch); the first batch's G(D_S^x) and one sweep, two
+products of its columns from the store, 12.5 s, about 6 s a product.
+The failed CPHF is reported at the run's end, so `df_hessian` ran after
+it, 866.4 s. At gly5's 16 sweeps and the closing product, 73 batches of
+17 products are about 7,700 s, and the run about 8,900 s, some 2.5
+hours: six times the 1500 s cap the gly5 rows ran under. With
+`explicit_orbital_hessian` the triangle is 32.2 GB on the host, built in
+668 s at aux batches of 175 rows (13:10:35 to 13:21:43 of a second
+probe, which the cap killed inside `df_hessian`); a product streams it,
+about 3.8 s at gly5's 8.5 GB/s, so 73 × 17 products are about 4,700 s
+and the run about 6,600 s, 4.4 times the cap. At one atom a batch a
+product from either store is the stream's and a narrow gemm's, not its
+multiply-adds: by the count all 222 columns' products from the MO store
+are about 6 minutes a sweep, 17 sweeps about 1.7 hours on this card's
+fp64 at any width (#2718 widens the batch for the store's product).
 
 #### The atom batch's width
 
@@ -1785,12 +1830,27 @@ over the walks, it would be formed once (#2702).
 
 ## Open
 
-- **The wall time at molecule scale.** gly5 takes 265 s on the RTX
-  3080 ("What a run measured"), 193 s of it G(D_S^x) and the CPHF from
-  the MO store (#2483), against 933 s at #2187. gly10's row waits: by
-  the count, a product from the store is about 6 minutes a sweep there
-  (222 columns, 3606 aux rows, 579 virtual and 155 occupied orbitals at
-  the card's fp64 rate), so its CPHF alone is well past an hour.
+- **The wall time at molecule scale.** gly5 takes 267 s on the RTX
+  3080 at the defaults, 194 s of it G(D_S^x) and the CPHF from the MO
+  store, and 99 s with `[hessian] explicit_orbital_hessian`, against
+  933 s, the CPHF 833 s, at #2187 ("What a run measured"). gly10 does
+  not run there: its least plan is past the card's defaulted cap, and at
+  a written cap one atom a batch makes it about 2.5 hours, six times the
+  1500 s cap. What leads now, by molecule:
+  - **The CPHF at gly10.** One atom a batch, 73 batches of 17 products
+    each, every product a stream of the MO store or the triangle with a
+    narrow gemm (#2718 sizes the batch for the store's product). At the
+    widest batch the products' multiply-adds are still about 1.7 hours of
+    this card's fp64, so the levers left of #2188's are fewer sweeps (a
+    better preconditioner or starting guess) and fp32 early sweeps, which
+    "One response pass by stage" measured 24.6 times cheaper a fitted
+    pass here.
+  - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
+    and 866 s at gly10: `ssd2eri3` on the 3080 (#2700), the cross terms'
+    occupied pairs in localized orbitals (#2701) and the swapped half
+    formed once (#2702).
+  - **The derivative J/K's launches** at one atom a batch, 257 s at
+    gly10 (#2705).
 - **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
   rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
   dealt only if it bounds a run on several devices.
