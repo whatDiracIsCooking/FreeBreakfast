@@ -112,10 +112,14 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
 /// The derivative on n's centre is the (n, m) slot, and the aux centre's is
 /// -x(k, m, n, P) - x(k, n, m, P), which the caller forms.
 ///
-/// x is 3 x n_ao x n_ao x n_blk in real solid harmonics on all three
-/// indices, element (k, m, n, P) at ((k n_ao + m) n_ao + n) n_blk + P, n_ao
-/// the orbital basis's spherical functions and n_blk the aux block's
-/// columns, each cell's off_p relative to the block. A cell adds into its
+/// x is 3 x n_row x n_ao x n_blk in real solid harmonics on all three
+/// indices, the rows m in [row0, row0 + n_row) alone, element (k, m, n, P)
+/// at ((k n_row + m - row0) n_ao + n) n_blk + P, n_ao the orbital basis's
+/// spherical functions and n_blk the aux block's columns, each cell's off_p
+/// relative to the block. row0 = 0, n_row = n_ao is the whole block. A
+/// cell's (m, n) slots are written only where its m shell starts in the
+/// window, its (n, m) slots only where its n shell does, so the window must
+/// cut no cell's shell. A cell adds into its
 /// (m, n) and (n, m) slots over its aux shell's columns with atomicAdd and
 /// never zeroes them: the caller zeroes every slot it reads first. A
 /// shell's pair with itself adds into its square block once. A cell may be
@@ -134,8 +138,8 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT for a null cls, a null array (one of
 /// cls's thirteen it reads among them), a count not positive (cls->n_rec
-/// among them) or an n_ao and n_blk whose 3 * n_ao * n_ao * n_blk does not
-/// fit the kernels' 32-bit index, and FB_LAUNCH_UNSUPPORTED for a class with
+/// among them), a window not inside [0, n_ao) or an n_row, n_ao and n_blk
+/// whose 3 * n_row * n_ao * n_blk does not fit the kernels' 32-bit index, and FB_LAUNCH_UNSUPPORTED for a class with
 /// no kernel (as for fb_three_center_gradient_class), each enqueueing
 /// nothing; otherwise the launch status. Launch errors only: the kernel's
 /// own faults surface at the next synchronization.
@@ -143,7 +147,8 @@ fb_launch_status fb_three_center_derivative_class(wwr_stream stream,
                                                   const fb_primitive_pair_class_view *cls,
                                                   int32_t lp, int32_t n_aux_rec, const double *aux,
                                                   int32_t n_cell, const int32_t *cells,
-                                                  int32_t n_ao, int32_t n_blk, double *x);
+                                                  int32_t n_ao, int32_t n_blk, int32_t row0,
+                                                  int32_t n_row, double *x);
 
 #ifdef __cplusplus
 }

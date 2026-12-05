@@ -1124,7 +1124,7 @@ fn cross_columns(
                 ring,
                 (d, aux, kept, bra_recs),
                 (&on.bra, &on.aux_dev, &on.aux_rec, &on.aux_sph),
-                (shells, funcs, 0..d.n_ao),
+                (shells, funcs, 0..d.n_ao, false),
                 (pinned, &l.p, l.h_cells),
                 &mut cells_dev,
                 &mut x,

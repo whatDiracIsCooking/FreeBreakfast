@@ -25,6 +25,8 @@ __global__ void ssxeri3<0, 2, 1>(
     int32_t n_ao,
     int32_t n_blk,
     int32_t aux0,
+    int32_t row0,
+    int32_t n_row,
     const double* zeta_ab,
     const double* p_x,
     const double* p_y,
@@ -82,6 +84,10 @@ __global__ void ssxeri3<0, 2, 1>(
         int32_t ob = off_b[cell];
         // the aux shell's first column in the block: off_p - aux0
         int32_t pc = (off_p[cell] - aux0);
+        // the row window: a side's slots are written only where its shell starts in
+        // [row0, row0 + n_row), at row m - row0; the caller's window cuts no shell
+        int32_t in_a = (((row0 - 1) < oa) * (oa < (row0 + n_row)));
+        int32_t in_b = (((row0 - 1) < ob) * (ob < (row0 + n_row)));
         // AtomicAdd: a cell's (m, n) and (n, m) slots over its aux shell's columns
         // accumulate over its records in X itself, which the caller zeroes; a cell
         // launched as sub-cells (sub-ranges of its bra and aux records) adds each sub-
@@ -448,245 +454,249 @@ __global__ void ssxeri3<0, 2, 1>(
                                         int32_t by = (b_u - b_w);
                                         int32_t bz = b_w;
                                         int32_t rb = (((b_u * (b_u + 1)) / 2) + b_w);
-                                        int32_t pA0_bx = ((((ax + 1) * 4) + bx) * 5);
-                                        int32_t pA0_by = (((ay * 4) + by) * 5);
-                                        int32_t pA0_bz = (((az * 4) + bz) * 5);
-                                        double hA0 = 0.0;
-                                        for (int32_t pA0_tx = 0; pA0_tx < (((ax + 1) + bx) + 1); pA0_tx += 1) {
-                                            double pA0_sy = 0.0;
-                                            for (int32_t pA0_ty = 0; pA0_ty < ((ay + by) + 1); pA0_ty += 1) {
-                                                double pA0_sz = 0.0;
-                                                for (int32_t pA0_tz = 0; pA0_tz < ((az + bz) + 1); pA0_tz += 1) {
-                                                    pA0_sz = (pA0_sz + (Ez[(pA0_bz + pA0_tz)] * U[((((((pA0_tx + (pA0_ty + pA0_tz)) * ((pA0_tx + (pA0_ty + pA0_tz)) + 1)) * ((pA0_tx + (pA0_ty + pA0_tz)) + 2)) / 6) + (((pA0_ty + pA0_tz) * ((pA0_ty + pA0_tz) + 1)) / 2)) + pA0_tz)]));
-                                                }
-                                                pA0_sy = (pA0_sy + (Ey[(pA0_by + pA0_ty)] * pA0_sz));
-                                            }
-                                            hA0 = (hA0 + (Ex[(pA0_bx + pA0_tx)] * pA0_sy));
-                                        }
-                                        double lA0 = 0.0;
-                                        if (0 < ax) {
-                                            int32_t qA0_bx = ((((ax - 1) * 4) + bx) * 5);
-                                            int32_t qA0_by = (((ay * 4) + by) * 5);
-                                            int32_t qA0_bz = (((az * 4) + bz) * 5);
-                                            double mA0 = 0.0;
-                                            for (int32_t qA0_tx = 0; qA0_tx < (((ax - 1) + bx) + 1); qA0_tx += 1) {
-                                                double qA0_sy = 0.0;
-                                                for (int32_t qA0_ty = 0; qA0_ty < ((ay + by) + 1); qA0_ty += 1) {
-                                                    double qA0_sz = 0.0;
-                                                    for (int32_t qA0_tz = 0; qA0_tz < ((az + bz) + 1); qA0_tz += 1) {
-                                                        qA0_sz = (qA0_sz + (Ez[(qA0_bz + qA0_tz)] * U[((((((qA0_tx + (qA0_ty + qA0_tz)) * ((qA0_tx + (qA0_ty + qA0_tz)) + 1)) * ((qA0_tx + (qA0_ty + qA0_tz)) + 2)) / 6) + (((qA0_ty + qA0_tz) * ((qA0_ty + qA0_tz) + 1)) / 2)) + qA0_tz)]));
+                                        if (in_a) {
+                                            int32_t pA0_bx = ((((ax + 1) * 4) + bx) * 5);
+                                            int32_t pA0_by = (((ay * 4) + by) * 5);
+                                            int32_t pA0_bz = (((az * 4) + bz) * 5);
+                                            double hA0 = 0.0;
+                                            for (int32_t pA0_tx = 0; pA0_tx < (((ax + 1) + bx) + 1); pA0_tx += 1) {
+                                                double pA0_sy = 0.0;
+                                                for (int32_t pA0_ty = 0; pA0_ty < ((ay + by) + 1); pA0_ty += 1) {
+                                                    double pA0_sz = 0.0;
+                                                    for (int32_t pA0_tz = 0; pA0_tz < ((az + bz) + 1); pA0_tz += 1) {
+                                                        pA0_sz = (pA0_sz + (Ez[(pA0_bz + pA0_tz)] * U[((((((pA0_tx + (pA0_ty + pA0_tz)) * ((pA0_tx + (pA0_ty + pA0_tz)) + 1)) * ((pA0_tx + (pA0_ty + pA0_tz)) + 2)) / 6) + (((pA0_ty + pA0_tz) * ((pA0_ty + pA0_tz) + 1)) / 2)) + pA0_tz)]));
                                                     }
-                                                    qA0_sy = (qA0_sy + (Ey[(qA0_by + qA0_ty)] * qA0_sz));
+                                                    pA0_sy = (pA0_sy + (Ey[(pA0_by + pA0_ty)] * pA0_sz));
                                                 }
-                                                mA0 = (mA0 + (Ex[(qA0_bx + qA0_tx)] * qA0_sy));
+                                                hA0 = (hA0 + (Ex[(pA0_bx + pA0_tx)] * pA0_sy));
                                             }
-                                            lA0 = (ax * mA0);
-                                        }
-                                        double xA0 = (w * ((ea2 * hA0) - lA0));
-                                        double xaA0 = xA0;
-                                        for (int32_t sbA0_k = ssxeri3_021_sc2_off[rb]; sbA0_k < ssxeri3_021_sc2_off[(rb + 1)]; sbA0_k += 1) {
-                                            double xbA0 = (ssxeri3_021_sc2_val[sbA0_k] * xaA0);
-                                            atomicAdd(&X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_021_sc2_idx[sbA0_k])) * n_blk + (pc + rq))], xbA0);
-                                        }
-                                        int32_t pA1_bx = (((ax * 4) + bx) * 5);
-                                        int32_t pA1_by = ((((ay + 1) * 4) + by) * 5);
-                                        int32_t pA1_bz = (((az * 4) + bz) * 5);
-                                        double hA1 = 0.0;
-                                        for (int32_t pA1_tx = 0; pA1_tx < ((ax + bx) + 1); pA1_tx += 1) {
-                                            double pA1_sy = 0.0;
-                                            for (int32_t pA1_ty = 0; pA1_ty < (((ay + 1) + by) + 1); pA1_ty += 1) {
-                                                double pA1_sz = 0.0;
-                                                for (int32_t pA1_tz = 0; pA1_tz < ((az + bz) + 1); pA1_tz += 1) {
-                                                    pA1_sz = (pA1_sz + (Ez[(pA1_bz + pA1_tz)] * U[((((((pA1_tx + (pA1_ty + pA1_tz)) * ((pA1_tx + (pA1_ty + pA1_tz)) + 1)) * ((pA1_tx + (pA1_ty + pA1_tz)) + 2)) / 6) + (((pA1_ty + pA1_tz) * ((pA1_ty + pA1_tz) + 1)) / 2)) + pA1_tz)]));
-                                                }
-                                                pA1_sy = (pA1_sy + (Ey[(pA1_by + pA1_ty)] * pA1_sz));
-                                            }
-                                            hA1 = (hA1 + (Ex[(pA1_bx + pA1_tx)] * pA1_sy));
-                                        }
-                                        double lA1 = 0.0;
-                                        if (0 < ay) {
-                                            int32_t qA1_bx = (((ax * 4) + bx) * 5);
-                                            int32_t qA1_by = ((((ay - 1) * 4) + by) * 5);
-                                            int32_t qA1_bz = (((az * 4) + bz) * 5);
-                                            double mA1 = 0.0;
-                                            for (int32_t qA1_tx = 0; qA1_tx < ((ax + bx) + 1); qA1_tx += 1) {
-                                                double qA1_sy = 0.0;
-                                                for (int32_t qA1_ty = 0; qA1_ty < (((ay - 1) + by) + 1); qA1_ty += 1) {
-                                                    double qA1_sz = 0.0;
-                                                    for (int32_t qA1_tz = 0; qA1_tz < ((az + bz) + 1); qA1_tz += 1) {
-                                                        qA1_sz = (qA1_sz + (Ez[(qA1_bz + qA1_tz)] * U[((((((qA1_tx + (qA1_ty + qA1_tz)) * ((qA1_tx + (qA1_ty + qA1_tz)) + 1)) * ((qA1_tx + (qA1_ty + qA1_tz)) + 2)) / 6) + (((qA1_ty + qA1_tz) * ((qA1_ty + qA1_tz) + 1)) / 2)) + qA1_tz)]));
+                                            double lA0 = 0.0;
+                                            if (0 < ax) {
+                                                int32_t qA0_bx = ((((ax - 1) * 4) + bx) * 5);
+                                                int32_t qA0_by = (((ay * 4) + by) * 5);
+                                                int32_t qA0_bz = (((az * 4) + bz) * 5);
+                                                double mA0 = 0.0;
+                                                for (int32_t qA0_tx = 0; qA0_tx < (((ax - 1) + bx) + 1); qA0_tx += 1) {
+                                                    double qA0_sy = 0.0;
+                                                    for (int32_t qA0_ty = 0; qA0_ty < ((ay + by) + 1); qA0_ty += 1) {
+                                                        double qA0_sz = 0.0;
+                                                        for (int32_t qA0_tz = 0; qA0_tz < ((az + bz) + 1); qA0_tz += 1) {
+                                                            qA0_sz = (qA0_sz + (Ez[(qA0_bz + qA0_tz)] * U[((((((qA0_tx + (qA0_ty + qA0_tz)) * ((qA0_tx + (qA0_ty + qA0_tz)) + 1)) * ((qA0_tx + (qA0_ty + qA0_tz)) + 2)) / 6) + (((qA0_ty + qA0_tz) * ((qA0_ty + qA0_tz) + 1)) / 2)) + qA0_tz)]));
+                                                        }
+                                                        qA0_sy = (qA0_sy + (Ey[(qA0_by + qA0_ty)] * qA0_sz));
                                                     }
-                                                    qA1_sy = (qA1_sy + (Ey[(qA1_by + qA1_ty)] * qA1_sz));
+                                                    mA0 = (mA0 + (Ex[(qA0_bx + qA0_tx)] * qA0_sy));
                                                 }
-                                                mA1 = (mA1 + (Ex[(qA1_bx + qA1_tx)] * qA1_sy));
+                                                lA0 = (ax * mA0);
                                             }
-                                            lA1 = (ay * mA1);
-                                        }
-                                        double xA1 = (w * ((ea2 * hA1) - lA1));
-                                        double xaA1 = xA1;
-                                        for (int32_t sbA1_k = ssxeri3_021_sc2_off[rb]; sbA1_k < ssxeri3_021_sc2_off[(rb + 1)]; sbA1_k += 1) {
-                                            double xbA1 = (ssxeri3_021_sc2_val[sbA1_k] * xaA1);
-                                            atomicAdd(&X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_021_sc2_idx[sbA1_k])) * n_blk + (pc + rq))], xbA1);
-                                        }
-                                        int32_t pA2_bx = (((ax * 4) + bx) * 5);
-                                        int32_t pA2_by = (((ay * 4) + by) * 5);
-                                        int32_t pA2_bz = ((((az + 1) * 4) + bz) * 5);
-                                        double hA2 = 0.0;
-                                        for (int32_t pA2_tx = 0; pA2_tx < ((ax + bx) + 1); pA2_tx += 1) {
-                                            double pA2_sy = 0.0;
-                                            for (int32_t pA2_ty = 0; pA2_ty < ((ay + by) + 1); pA2_ty += 1) {
-                                                double pA2_sz = 0.0;
-                                                for (int32_t pA2_tz = 0; pA2_tz < (((az + 1) + bz) + 1); pA2_tz += 1) {
-                                                    pA2_sz = (pA2_sz + (Ez[(pA2_bz + pA2_tz)] * U[((((((pA2_tx + (pA2_ty + pA2_tz)) * ((pA2_tx + (pA2_ty + pA2_tz)) + 1)) * ((pA2_tx + (pA2_ty + pA2_tz)) + 2)) / 6) + (((pA2_ty + pA2_tz) * ((pA2_ty + pA2_tz) + 1)) / 2)) + pA2_tz)]));
-                                                }
-                                                pA2_sy = (pA2_sy + (Ey[(pA2_by + pA2_ty)] * pA2_sz));
+                                            double xA0 = (w * ((ea2 * hA0) - lA0));
+                                            double xaA0 = xA0;
+                                            for (int32_t sbA0_k = ssxeri3_021_sc2_off[rb]; sbA0_k < ssxeri3_021_sc2_off[(rb + 1)]; sbA0_k += 1) {
+                                                double xbA0 = (ssxeri3_021_sc2_val[sbA0_k] * xaA0);
+                                                atomicAdd(&X[(((0 * n_row + ((oa + ra) - row0)) * n_ao + (ob + ssxeri3_021_sc2_idx[sbA0_k])) * n_blk + (pc + rq))], xbA0);
                                             }
-                                            hA2 = (hA2 + (Ex[(pA2_bx + pA2_tx)] * pA2_sy));
-                                        }
-                                        double lA2 = 0.0;
-                                        if (0 < az) {
-                                            int32_t qA2_bx = (((ax * 4) + bx) * 5);
-                                            int32_t qA2_by = (((ay * 4) + by) * 5);
-                                            int32_t qA2_bz = ((((az - 1) * 4) + bz) * 5);
-                                            double mA2 = 0.0;
-                                            for (int32_t qA2_tx = 0; qA2_tx < ((ax + bx) + 1); qA2_tx += 1) {
-                                                double qA2_sy = 0.0;
-                                                for (int32_t qA2_ty = 0; qA2_ty < ((ay + by) + 1); qA2_ty += 1) {
-                                                    double qA2_sz = 0.0;
-                                                    for (int32_t qA2_tz = 0; qA2_tz < (((az - 1) + bz) + 1); qA2_tz += 1) {
-                                                        qA2_sz = (qA2_sz + (Ez[(qA2_bz + qA2_tz)] * U[((((((qA2_tx + (qA2_ty + qA2_tz)) * ((qA2_tx + (qA2_ty + qA2_tz)) + 1)) * ((qA2_tx + (qA2_ty + qA2_tz)) + 2)) / 6) + (((qA2_ty + qA2_tz) * ((qA2_ty + qA2_tz) + 1)) / 2)) + qA2_tz)]));
+                                            int32_t pA1_bx = (((ax * 4) + bx) * 5);
+                                            int32_t pA1_by = ((((ay + 1) * 4) + by) * 5);
+                                            int32_t pA1_bz = (((az * 4) + bz) * 5);
+                                            double hA1 = 0.0;
+                                            for (int32_t pA1_tx = 0; pA1_tx < ((ax + bx) + 1); pA1_tx += 1) {
+                                                double pA1_sy = 0.0;
+                                                for (int32_t pA1_ty = 0; pA1_ty < (((ay + 1) + by) + 1); pA1_ty += 1) {
+                                                    double pA1_sz = 0.0;
+                                                    for (int32_t pA1_tz = 0; pA1_tz < ((az + bz) + 1); pA1_tz += 1) {
+                                                        pA1_sz = (pA1_sz + (Ez[(pA1_bz + pA1_tz)] * U[((((((pA1_tx + (pA1_ty + pA1_tz)) * ((pA1_tx + (pA1_ty + pA1_tz)) + 1)) * ((pA1_tx + (pA1_ty + pA1_tz)) + 2)) / 6) + (((pA1_ty + pA1_tz) * ((pA1_ty + pA1_tz) + 1)) / 2)) + pA1_tz)]));
                                                     }
-                                                    qA2_sy = (qA2_sy + (Ey[(qA2_by + qA2_ty)] * qA2_sz));
+                                                    pA1_sy = (pA1_sy + (Ey[(pA1_by + pA1_ty)] * pA1_sz));
                                                 }
-                                                mA2 = (mA2 + (Ex[(qA2_bx + qA2_tx)] * qA2_sy));
+                                                hA1 = (hA1 + (Ex[(pA1_bx + pA1_tx)] * pA1_sy));
                                             }
-                                            lA2 = (az * mA2);
-                                        }
-                                        double xA2 = (w * ((ea2 * hA2) - lA2));
-                                        double xaA2 = xA2;
-                                        for (int32_t sbA2_k = ssxeri3_021_sc2_off[rb]; sbA2_k < ssxeri3_021_sc2_off[(rb + 1)]; sbA2_k += 1) {
-                                            double xbA2 = (ssxeri3_021_sc2_val[sbA2_k] * xaA2);
-                                            atomicAdd(&X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + ssxeri3_021_sc2_idx[sbA2_k])) * n_blk + (pc + rq))], xbA2);
-                                        }
-                                        int32_t pB0_bx = (((ax * 4) + (bx + 1)) * 5);
-                                        int32_t pB0_by = (((ay * 4) + by) * 5);
-                                        int32_t pB0_bz = (((az * 4) + bz) * 5);
-                                        double hB0 = 0.0;
-                                        for (int32_t pB0_tx = 0; pB0_tx < ((ax + (bx + 1)) + 1); pB0_tx += 1) {
-                                            double pB0_sy = 0.0;
-                                            for (int32_t pB0_ty = 0; pB0_ty < ((ay + by) + 1); pB0_ty += 1) {
-                                                double pB0_sz = 0.0;
-                                                for (int32_t pB0_tz = 0; pB0_tz < ((az + bz) + 1); pB0_tz += 1) {
-                                                    pB0_sz = (pB0_sz + (Ez[(pB0_bz + pB0_tz)] * U[((((((pB0_tx + (pB0_ty + pB0_tz)) * ((pB0_tx + (pB0_ty + pB0_tz)) + 1)) * ((pB0_tx + (pB0_ty + pB0_tz)) + 2)) / 6) + (((pB0_ty + pB0_tz) * ((pB0_ty + pB0_tz) + 1)) / 2)) + pB0_tz)]));
-                                                }
-                                                pB0_sy = (pB0_sy + (Ey[(pB0_by + pB0_ty)] * pB0_sz));
-                                            }
-                                            hB0 = (hB0 + (Ex[(pB0_bx + pB0_tx)] * pB0_sy));
-                                        }
-                                        double lB0 = 0.0;
-                                        if (0 < bx) {
-                                            int32_t qB0_bx = (((ax * 4) + (bx - 1)) * 5);
-                                            int32_t qB0_by = (((ay * 4) + by) * 5);
-                                            int32_t qB0_bz = (((az * 4) + bz) * 5);
-                                            double mB0 = 0.0;
-                                            for (int32_t qB0_tx = 0; qB0_tx < ((ax + (bx - 1)) + 1); qB0_tx += 1) {
-                                                double qB0_sy = 0.0;
-                                                for (int32_t qB0_ty = 0; qB0_ty < ((ay + by) + 1); qB0_ty += 1) {
-                                                    double qB0_sz = 0.0;
-                                                    for (int32_t qB0_tz = 0; qB0_tz < ((az + bz) + 1); qB0_tz += 1) {
-                                                        qB0_sz = (qB0_sz + (Ez[(qB0_bz + qB0_tz)] * U[((((((qB0_tx + (qB0_ty + qB0_tz)) * ((qB0_tx + (qB0_ty + qB0_tz)) + 1)) * ((qB0_tx + (qB0_ty + qB0_tz)) + 2)) / 6) + (((qB0_ty + qB0_tz) * ((qB0_ty + qB0_tz) + 1)) / 2)) + qB0_tz)]));
+                                            double lA1 = 0.0;
+                                            if (0 < ay) {
+                                                int32_t qA1_bx = (((ax * 4) + bx) * 5);
+                                                int32_t qA1_by = ((((ay - 1) * 4) + by) * 5);
+                                                int32_t qA1_bz = (((az * 4) + bz) * 5);
+                                                double mA1 = 0.0;
+                                                for (int32_t qA1_tx = 0; qA1_tx < ((ax + bx) + 1); qA1_tx += 1) {
+                                                    double qA1_sy = 0.0;
+                                                    for (int32_t qA1_ty = 0; qA1_ty < (((ay - 1) + by) + 1); qA1_ty += 1) {
+                                                        double qA1_sz = 0.0;
+                                                        for (int32_t qA1_tz = 0; qA1_tz < ((az + bz) + 1); qA1_tz += 1) {
+                                                            qA1_sz = (qA1_sz + (Ez[(qA1_bz + qA1_tz)] * U[((((((qA1_tx + (qA1_ty + qA1_tz)) * ((qA1_tx + (qA1_ty + qA1_tz)) + 1)) * ((qA1_tx + (qA1_ty + qA1_tz)) + 2)) / 6) + (((qA1_ty + qA1_tz) * ((qA1_ty + qA1_tz) + 1)) / 2)) + qA1_tz)]));
+                                                        }
+                                                        qA1_sy = (qA1_sy + (Ey[(qA1_by + qA1_ty)] * qA1_sz));
                                                     }
-                                                    qB0_sy = (qB0_sy + (Ey[(qB0_by + qB0_ty)] * qB0_sz));
+                                                    mA1 = (mA1 + (Ex[(qA1_bx + qA1_tx)] * qA1_sy));
                                                 }
-                                                mB0 = (mB0 + (Ex[(qB0_bx + qB0_tx)] * qB0_sy));
+                                                lA1 = (ay * mA1);
                                             }
-                                            lB0 = (bx * mB0);
-                                        }
-                                        double xB0 = (w * ((eb2 * hB0) - lB0));
-                                        double xaB0 = xB0;
-                                        for (int32_t sbB0_k = ssxeri3_021_sc2_off[rb]; sbB0_k < ssxeri3_021_sc2_off[(rb + 1)]; sbB0_k += 1) {
-                                            double xbB0 = (ssxeri3_021_sc2_val[sbB0_k] * xaB0);
-                                            atomicAdd(&X[(((0 * n_ao + (ob + ssxeri3_021_sc2_idx[sbB0_k])) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB0);
-                                        }
-                                        int32_t pB1_bx = (((ax * 4) + bx) * 5);
-                                        int32_t pB1_by = (((ay * 4) + (by + 1)) * 5);
-                                        int32_t pB1_bz = (((az * 4) + bz) * 5);
-                                        double hB1 = 0.0;
-                                        for (int32_t pB1_tx = 0; pB1_tx < ((ax + bx) + 1); pB1_tx += 1) {
-                                            double pB1_sy = 0.0;
-                                            for (int32_t pB1_ty = 0; pB1_ty < ((ay + (by + 1)) + 1); pB1_ty += 1) {
-                                                double pB1_sz = 0.0;
-                                                for (int32_t pB1_tz = 0; pB1_tz < ((az + bz) + 1); pB1_tz += 1) {
-                                                    pB1_sz = (pB1_sz + (Ez[(pB1_bz + pB1_tz)] * U[((((((pB1_tx + (pB1_ty + pB1_tz)) * ((pB1_tx + (pB1_ty + pB1_tz)) + 1)) * ((pB1_tx + (pB1_ty + pB1_tz)) + 2)) / 6) + (((pB1_ty + pB1_tz) * ((pB1_ty + pB1_tz) + 1)) / 2)) + pB1_tz)]));
-                                                }
-                                                pB1_sy = (pB1_sy + (Ey[(pB1_by + pB1_ty)] * pB1_sz));
+                                            double xA1 = (w * ((ea2 * hA1) - lA1));
+                                            double xaA1 = xA1;
+                                            for (int32_t sbA1_k = ssxeri3_021_sc2_off[rb]; sbA1_k < ssxeri3_021_sc2_off[(rb + 1)]; sbA1_k += 1) {
+                                                double xbA1 = (ssxeri3_021_sc2_val[sbA1_k] * xaA1);
+                                                atomicAdd(&X[(((1 * n_row + ((oa + ra) - row0)) * n_ao + (ob + ssxeri3_021_sc2_idx[sbA1_k])) * n_blk + (pc + rq))], xbA1);
                                             }
-                                            hB1 = (hB1 + (Ex[(pB1_bx + pB1_tx)] * pB1_sy));
-                                        }
-                                        double lB1 = 0.0;
-                                        if (0 < by) {
-                                            int32_t qB1_bx = (((ax * 4) + bx) * 5);
-                                            int32_t qB1_by = (((ay * 4) + (by - 1)) * 5);
-                                            int32_t qB1_bz = (((az * 4) + bz) * 5);
-                                            double mB1 = 0.0;
-                                            for (int32_t qB1_tx = 0; qB1_tx < ((ax + bx) + 1); qB1_tx += 1) {
-                                                double qB1_sy = 0.0;
-                                                for (int32_t qB1_ty = 0; qB1_ty < ((ay + (by - 1)) + 1); qB1_ty += 1) {
-                                                    double qB1_sz = 0.0;
-                                                    for (int32_t qB1_tz = 0; qB1_tz < ((az + bz) + 1); qB1_tz += 1) {
-                                                        qB1_sz = (qB1_sz + (Ez[(qB1_bz + qB1_tz)] * U[((((((qB1_tx + (qB1_ty + qB1_tz)) * ((qB1_tx + (qB1_ty + qB1_tz)) + 1)) * ((qB1_tx + (qB1_ty + qB1_tz)) + 2)) / 6) + (((qB1_ty + qB1_tz) * ((qB1_ty + qB1_tz) + 1)) / 2)) + qB1_tz)]));
+                                            int32_t pA2_bx = (((ax * 4) + bx) * 5);
+                                            int32_t pA2_by = (((ay * 4) + by) * 5);
+                                            int32_t pA2_bz = ((((az + 1) * 4) + bz) * 5);
+                                            double hA2 = 0.0;
+                                            for (int32_t pA2_tx = 0; pA2_tx < ((ax + bx) + 1); pA2_tx += 1) {
+                                                double pA2_sy = 0.0;
+                                                for (int32_t pA2_ty = 0; pA2_ty < ((ay + by) + 1); pA2_ty += 1) {
+                                                    double pA2_sz = 0.0;
+                                                    for (int32_t pA2_tz = 0; pA2_tz < (((az + 1) + bz) + 1); pA2_tz += 1) {
+                                                        pA2_sz = (pA2_sz + (Ez[(pA2_bz + pA2_tz)] * U[((((((pA2_tx + (pA2_ty + pA2_tz)) * ((pA2_tx + (pA2_ty + pA2_tz)) + 1)) * ((pA2_tx + (pA2_ty + pA2_tz)) + 2)) / 6) + (((pA2_ty + pA2_tz) * ((pA2_ty + pA2_tz) + 1)) / 2)) + pA2_tz)]));
                                                     }
-                                                    qB1_sy = (qB1_sy + (Ey[(qB1_by + qB1_ty)] * qB1_sz));
+                                                    pA2_sy = (pA2_sy + (Ey[(pA2_by + pA2_ty)] * pA2_sz));
                                                 }
-                                                mB1 = (mB1 + (Ex[(qB1_bx + qB1_tx)] * qB1_sy));
+                                                hA2 = (hA2 + (Ex[(pA2_bx + pA2_tx)] * pA2_sy));
                                             }
-                                            lB1 = (by * mB1);
-                                        }
-                                        double xB1 = (w * ((eb2 * hB1) - lB1));
-                                        double xaB1 = xB1;
-                                        for (int32_t sbB1_k = ssxeri3_021_sc2_off[rb]; sbB1_k < ssxeri3_021_sc2_off[(rb + 1)]; sbB1_k += 1) {
-                                            double xbB1 = (ssxeri3_021_sc2_val[sbB1_k] * xaB1);
-                                            atomicAdd(&X[(((1 * n_ao + (ob + ssxeri3_021_sc2_idx[sbB1_k])) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB1);
-                                        }
-                                        int32_t pB2_bx = (((ax * 4) + bx) * 5);
-                                        int32_t pB2_by = (((ay * 4) + by) * 5);
-                                        int32_t pB2_bz = (((az * 4) + (bz + 1)) * 5);
-                                        double hB2 = 0.0;
-                                        for (int32_t pB2_tx = 0; pB2_tx < ((ax + bx) + 1); pB2_tx += 1) {
-                                            double pB2_sy = 0.0;
-                                            for (int32_t pB2_ty = 0; pB2_ty < ((ay + by) + 1); pB2_ty += 1) {
-                                                double pB2_sz = 0.0;
-                                                for (int32_t pB2_tz = 0; pB2_tz < ((az + (bz + 1)) + 1); pB2_tz += 1) {
-                                                    pB2_sz = (pB2_sz + (Ez[(pB2_bz + pB2_tz)] * U[((((((pB2_tx + (pB2_ty + pB2_tz)) * ((pB2_tx + (pB2_ty + pB2_tz)) + 1)) * ((pB2_tx + (pB2_ty + pB2_tz)) + 2)) / 6) + (((pB2_ty + pB2_tz) * ((pB2_ty + pB2_tz) + 1)) / 2)) + pB2_tz)]));
-                                                }
-                                                pB2_sy = (pB2_sy + (Ey[(pB2_by + pB2_ty)] * pB2_sz));
-                                            }
-                                            hB2 = (hB2 + (Ex[(pB2_bx + pB2_tx)] * pB2_sy));
-                                        }
-                                        double lB2 = 0.0;
-                                        if (0 < bz) {
-                                            int32_t qB2_bx = (((ax * 4) + bx) * 5);
-                                            int32_t qB2_by = (((ay * 4) + by) * 5);
-                                            int32_t qB2_bz = (((az * 4) + (bz - 1)) * 5);
-                                            double mB2 = 0.0;
-                                            for (int32_t qB2_tx = 0; qB2_tx < ((ax + bx) + 1); qB2_tx += 1) {
-                                                double qB2_sy = 0.0;
-                                                for (int32_t qB2_ty = 0; qB2_ty < ((ay + by) + 1); qB2_ty += 1) {
-                                                    double qB2_sz = 0.0;
-                                                    for (int32_t qB2_tz = 0; qB2_tz < ((az + (bz - 1)) + 1); qB2_tz += 1) {
-                                                        qB2_sz = (qB2_sz + (Ez[(qB2_bz + qB2_tz)] * U[((((((qB2_tx + (qB2_ty + qB2_tz)) * ((qB2_tx + (qB2_ty + qB2_tz)) + 1)) * ((qB2_tx + (qB2_ty + qB2_tz)) + 2)) / 6) + (((qB2_ty + qB2_tz) * ((qB2_ty + qB2_tz) + 1)) / 2)) + qB2_tz)]));
+                                            double lA2 = 0.0;
+                                            if (0 < az) {
+                                                int32_t qA2_bx = (((ax * 4) + bx) * 5);
+                                                int32_t qA2_by = (((ay * 4) + by) * 5);
+                                                int32_t qA2_bz = ((((az - 1) * 4) + bz) * 5);
+                                                double mA2 = 0.0;
+                                                for (int32_t qA2_tx = 0; qA2_tx < ((ax + bx) + 1); qA2_tx += 1) {
+                                                    double qA2_sy = 0.0;
+                                                    for (int32_t qA2_ty = 0; qA2_ty < ((ay + by) + 1); qA2_ty += 1) {
+                                                        double qA2_sz = 0.0;
+                                                        for (int32_t qA2_tz = 0; qA2_tz < (((az - 1) + bz) + 1); qA2_tz += 1) {
+                                                            qA2_sz = (qA2_sz + (Ez[(qA2_bz + qA2_tz)] * U[((((((qA2_tx + (qA2_ty + qA2_tz)) * ((qA2_tx + (qA2_ty + qA2_tz)) + 1)) * ((qA2_tx + (qA2_ty + qA2_tz)) + 2)) / 6) + (((qA2_ty + qA2_tz) * ((qA2_ty + qA2_tz) + 1)) / 2)) + qA2_tz)]));
+                                                        }
+                                                        qA2_sy = (qA2_sy + (Ey[(qA2_by + qA2_ty)] * qA2_sz));
                                                     }
-                                                    qB2_sy = (qB2_sy + (Ey[(qB2_by + qB2_ty)] * qB2_sz));
+                                                    mA2 = (mA2 + (Ex[(qA2_bx + qA2_tx)] * qA2_sy));
                                                 }
-                                                mB2 = (mB2 + (Ex[(qB2_bx + qB2_tx)] * qB2_sy));
+                                                lA2 = (az * mA2);
                                             }
-                                            lB2 = (bz * mB2);
+                                            double xA2 = (w * ((ea2 * hA2) - lA2));
+                                            double xaA2 = xA2;
+                                            for (int32_t sbA2_k = ssxeri3_021_sc2_off[rb]; sbA2_k < ssxeri3_021_sc2_off[(rb + 1)]; sbA2_k += 1) {
+                                                double xbA2 = (ssxeri3_021_sc2_val[sbA2_k] * xaA2);
+                                                atomicAdd(&X[(((2 * n_row + ((oa + ra) - row0)) * n_ao + (ob + ssxeri3_021_sc2_idx[sbA2_k])) * n_blk + (pc + rq))], xbA2);
+                                            }
                                         }
-                                        double xB2 = (w * ((eb2 * hB2) - lB2));
-                                        double xaB2 = xB2;
-                                        for (int32_t sbB2_k = ssxeri3_021_sc2_off[rb]; sbB2_k < ssxeri3_021_sc2_off[(rb + 1)]; sbB2_k += 1) {
-                                            double xbB2 = (ssxeri3_021_sc2_val[sbB2_k] * xaB2);
-                                            atomicAdd(&X[(((2 * n_ao + (ob + ssxeri3_021_sc2_idx[sbB2_k])) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB2);
+                                        if (in_b) {
+                                            int32_t pB0_bx = (((ax * 4) + (bx + 1)) * 5);
+                                            int32_t pB0_by = (((ay * 4) + by) * 5);
+                                            int32_t pB0_bz = (((az * 4) + bz) * 5);
+                                            double hB0 = 0.0;
+                                            for (int32_t pB0_tx = 0; pB0_tx < ((ax + (bx + 1)) + 1); pB0_tx += 1) {
+                                                double pB0_sy = 0.0;
+                                                for (int32_t pB0_ty = 0; pB0_ty < ((ay + by) + 1); pB0_ty += 1) {
+                                                    double pB0_sz = 0.0;
+                                                    for (int32_t pB0_tz = 0; pB0_tz < ((az + bz) + 1); pB0_tz += 1) {
+                                                        pB0_sz = (pB0_sz + (Ez[(pB0_bz + pB0_tz)] * U[((((((pB0_tx + (pB0_ty + pB0_tz)) * ((pB0_tx + (pB0_ty + pB0_tz)) + 1)) * ((pB0_tx + (pB0_ty + pB0_tz)) + 2)) / 6) + (((pB0_ty + pB0_tz) * ((pB0_ty + pB0_tz) + 1)) / 2)) + pB0_tz)]));
+                                                    }
+                                                    pB0_sy = (pB0_sy + (Ey[(pB0_by + pB0_ty)] * pB0_sz));
+                                                }
+                                                hB0 = (hB0 + (Ex[(pB0_bx + pB0_tx)] * pB0_sy));
+                                            }
+                                            double lB0 = 0.0;
+                                            if (0 < bx) {
+                                                int32_t qB0_bx = (((ax * 4) + (bx - 1)) * 5);
+                                                int32_t qB0_by = (((ay * 4) + by) * 5);
+                                                int32_t qB0_bz = (((az * 4) + bz) * 5);
+                                                double mB0 = 0.0;
+                                                for (int32_t qB0_tx = 0; qB0_tx < ((ax + (bx - 1)) + 1); qB0_tx += 1) {
+                                                    double qB0_sy = 0.0;
+                                                    for (int32_t qB0_ty = 0; qB0_ty < ((ay + by) + 1); qB0_ty += 1) {
+                                                        double qB0_sz = 0.0;
+                                                        for (int32_t qB0_tz = 0; qB0_tz < ((az + bz) + 1); qB0_tz += 1) {
+                                                            qB0_sz = (qB0_sz + (Ez[(qB0_bz + qB0_tz)] * U[((((((qB0_tx + (qB0_ty + qB0_tz)) * ((qB0_tx + (qB0_ty + qB0_tz)) + 1)) * ((qB0_tx + (qB0_ty + qB0_tz)) + 2)) / 6) + (((qB0_ty + qB0_tz) * ((qB0_ty + qB0_tz) + 1)) / 2)) + qB0_tz)]));
+                                                        }
+                                                        qB0_sy = (qB0_sy + (Ey[(qB0_by + qB0_ty)] * qB0_sz));
+                                                    }
+                                                    mB0 = (mB0 + (Ex[(qB0_bx + qB0_tx)] * qB0_sy));
+                                                }
+                                                lB0 = (bx * mB0);
+                                            }
+                                            double xB0 = (w * ((eb2 * hB0) - lB0));
+                                            double xaB0 = xB0;
+                                            for (int32_t sbB0_k = ssxeri3_021_sc2_off[rb]; sbB0_k < ssxeri3_021_sc2_off[(rb + 1)]; sbB0_k += 1) {
+                                                double xbB0 = (ssxeri3_021_sc2_val[sbB0_k] * xaB0);
+                                                atomicAdd(&X[(((0 * n_row + ((ob + ssxeri3_021_sc2_idx[sbB0_k]) - row0)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB0);
+                                            }
+                                            int32_t pB1_bx = (((ax * 4) + bx) * 5);
+                                            int32_t pB1_by = (((ay * 4) + (by + 1)) * 5);
+                                            int32_t pB1_bz = (((az * 4) + bz) * 5);
+                                            double hB1 = 0.0;
+                                            for (int32_t pB1_tx = 0; pB1_tx < ((ax + bx) + 1); pB1_tx += 1) {
+                                                double pB1_sy = 0.0;
+                                                for (int32_t pB1_ty = 0; pB1_ty < ((ay + (by + 1)) + 1); pB1_ty += 1) {
+                                                    double pB1_sz = 0.0;
+                                                    for (int32_t pB1_tz = 0; pB1_tz < ((az + bz) + 1); pB1_tz += 1) {
+                                                        pB1_sz = (pB1_sz + (Ez[(pB1_bz + pB1_tz)] * U[((((((pB1_tx + (pB1_ty + pB1_tz)) * ((pB1_tx + (pB1_ty + pB1_tz)) + 1)) * ((pB1_tx + (pB1_ty + pB1_tz)) + 2)) / 6) + (((pB1_ty + pB1_tz) * ((pB1_ty + pB1_tz) + 1)) / 2)) + pB1_tz)]));
+                                                    }
+                                                    pB1_sy = (pB1_sy + (Ey[(pB1_by + pB1_ty)] * pB1_sz));
+                                                }
+                                                hB1 = (hB1 + (Ex[(pB1_bx + pB1_tx)] * pB1_sy));
+                                            }
+                                            double lB1 = 0.0;
+                                            if (0 < by) {
+                                                int32_t qB1_bx = (((ax * 4) + bx) * 5);
+                                                int32_t qB1_by = (((ay * 4) + (by - 1)) * 5);
+                                                int32_t qB1_bz = (((az * 4) + bz) * 5);
+                                                double mB1 = 0.0;
+                                                for (int32_t qB1_tx = 0; qB1_tx < ((ax + bx) + 1); qB1_tx += 1) {
+                                                    double qB1_sy = 0.0;
+                                                    for (int32_t qB1_ty = 0; qB1_ty < ((ay + (by - 1)) + 1); qB1_ty += 1) {
+                                                        double qB1_sz = 0.0;
+                                                        for (int32_t qB1_tz = 0; qB1_tz < ((az + bz) + 1); qB1_tz += 1) {
+                                                            qB1_sz = (qB1_sz + (Ez[(qB1_bz + qB1_tz)] * U[((((((qB1_tx + (qB1_ty + qB1_tz)) * ((qB1_tx + (qB1_ty + qB1_tz)) + 1)) * ((qB1_tx + (qB1_ty + qB1_tz)) + 2)) / 6) + (((qB1_ty + qB1_tz) * ((qB1_ty + qB1_tz) + 1)) / 2)) + qB1_tz)]));
+                                                        }
+                                                        qB1_sy = (qB1_sy + (Ey[(qB1_by + qB1_ty)] * qB1_sz));
+                                                    }
+                                                    mB1 = (mB1 + (Ex[(qB1_bx + qB1_tx)] * qB1_sy));
+                                                }
+                                                lB1 = (by * mB1);
+                                            }
+                                            double xB1 = (w * ((eb2 * hB1) - lB1));
+                                            double xaB1 = xB1;
+                                            for (int32_t sbB1_k = ssxeri3_021_sc2_off[rb]; sbB1_k < ssxeri3_021_sc2_off[(rb + 1)]; sbB1_k += 1) {
+                                                double xbB1 = (ssxeri3_021_sc2_val[sbB1_k] * xaB1);
+                                                atomicAdd(&X[(((1 * n_row + ((ob + ssxeri3_021_sc2_idx[sbB1_k]) - row0)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB1);
+                                            }
+                                            int32_t pB2_bx = (((ax * 4) + bx) * 5);
+                                            int32_t pB2_by = (((ay * 4) + by) * 5);
+                                            int32_t pB2_bz = (((az * 4) + (bz + 1)) * 5);
+                                            double hB2 = 0.0;
+                                            for (int32_t pB2_tx = 0; pB2_tx < ((ax + bx) + 1); pB2_tx += 1) {
+                                                double pB2_sy = 0.0;
+                                                for (int32_t pB2_ty = 0; pB2_ty < ((ay + by) + 1); pB2_ty += 1) {
+                                                    double pB2_sz = 0.0;
+                                                    for (int32_t pB2_tz = 0; pB2_tz < ((az + (bz + 1)) + 1); pB2_tz += 1) {
+                                                        pB2_sz = (pB2_sz + (Ez[(pB2_bz + pB2_tz)] * U[((((((pB2_tx + (pB2_ty + pB2_tz)) * ((pB2_tx + (pB2_ty + pB2_tz)) + 1)) * ((pB2_tx + (pB2_ty + pB2_tz)) + 2)) / 6) + (((pB2_ty + pB2_tz) * ((pB2_ty + pB2_tz) + 1)) / 2)) + pB2_tz)]));
+                                                    }
+                                                    pB2_sy = (pB2_sy + (Ey[(pB2_by + pB2_ty)] * pB2_sz));
+                                                }
+                                                hB2 = (hB2 + (Ex[(pB2_bx + pB2_tx)] * pB2_sy));
+                                            }
+                                            double lB2 = 0.0;
+                                            if (0 < bz) {
+                                                int32_t qB2_bx = (((ax * 4) + bx) * 5);
+                                                int32_t qB2_by = (((ay * 4) + by) * 5);
+                                                int32_t qB2_bz = (((az * 4) + (bz - 1)) * 5);
+                                                double mB2 = 0.0;
+                                                for (int32_t qB2_tx = 0; qB2_tx < ((ax + bx) + 1); qB2_tx += 1) {
+                                                    double qB2_sy = 0.0;
+                                                    for (int32_t qB2_ty = 0; qB2_ty < ((ay + by) + 1); qB2_ty += 1) {
+                                                        double qB2_sz = 0.0;
+                                                        for (int32_t qB2_tz = 0; qB2_tz < ((az + (bz - 1)) + 1); qB2_tz += 1) {
+                                                            qB2_sz = (qB2_sz + (Ez[(qB2_bz + qB2_tz)] * U[((((((qB2_tx + (qB2_ty + qB2_tz)) * ((qB2_tx + (qB2_ty + qB2_tz)) + 1)) * ((qB2_tx + (qB2_ty + qB2_tz)) + 2)) / 6) + (((qB2_ty + qB2_tz) * ((qB2_ty + qB2_tz) + 1)) / 2)) + qB2_tz)]));
+                                                        }
+                                                        qB2_sy = (qB2_sy + (Ey[(qB2_by + qB2_ty)] * qB2_sz));
+                                                    }
+                                                    mB2 = (mB2 + (Ex[(qB2_bx + qB2_tx)] * qB2_sy));
+                                                }
+                                                lB2 = (bz * mB2);
+                                            }
+                                            double xB2 = (w * ((eb2 * hB2) - lB2));
+                                            double xaB2 = xB2;
+                                            for (int32_t sbB2_k = ssxeri3_021_sc2_off[rb]; sbB2_k < ssxeri3_021_sc2_off[(rb + 1)]; sbB2_k += 1) {
+                                                double xbB2 = (ssxeri3_021_sc2_val[sbB2_k] * xaB2);
+                                                atomicAdd(&X[(((2 * n_row + ((ob + ssxeri3_021_sc2_idx[sbB2_k]) - row0)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], xbB2);
+                                            }
                                         }
                                     }
                                 }

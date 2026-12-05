@@ -552,7 +552,7 @@ impl Geometry {
                 n_cell,
                 h,
                 &mut d_cells,
-                (self.n_ao, n_blk),
+                (self.n_ao, n_blk, 0..self.n_ao),
                 &mut out.x,
             ),
             Family::Ssd2eri3 => three_center_hessian_class(

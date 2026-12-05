@@ -105,13 +105,13 @@ extern "C" fb_launch_status fb_three_center_gradient_class(
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status
-fb_three_center_derivative_class(const wwr_stream stream, const fb_primitive_pair_class_view *cls,
-                                 const int32_t lp, const int32_t n_aux_rec, const double *aux,
-                                 const int32_t n_cell, const int32_t *cells, const int32_t n_ao,
-                                 const int32_t n_blk, double *x) {
+extern "C" fb_launch_status fb_three_center_derivative_class(
+    const wwr_stream stream, const fb_primitive_pair_class_view *cls, const int32_t lp,
+    const int32_t n_aux_rec, const double *aux, const int32_t n_cell, const int32_t *cells,
+    const int32_t n_ao, const int32_t n_blk, const int32_t row0, const int32_t n_row, double *x) {
   if (cls == nullptr || aux == nullptr || cells == nullptr || x == nullptr || n_aux_rec < 1 ||
-      n_cell < 1 || n_ao < 1 || n_blk < 1 || int64_t{3} * n_ao * n_ao * n_blk > INT32_MAX) {
+      n_cell < 1 || n_ao < 1 || n_blk < 1 || row0 < 0 || n_row < 1 || n_row > n_ao - row0 ||
+      int64_t{3} * n_row * n_ao * n_blk > INT32_MAX) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The bra fields the kernels read, in their parameter order.
@@ -144,8 +144,8 @@ fb_three_center_derivative_class(const wwr_stream stream, const fb_primitive_pai
   const uint32_t blocks =
       free_breakfast::math::idivup(static_cast<uint32_t>(n_cell), free_breakfast::kFourWarps);
   kernel<<<blocks, free_breakfast::kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
-      n_cell, cls->n_rec, n_aux_rec, n_ao, n_blk, 0, bra[0], bra[1], bra[2], bra[3], bra[4], bra[5],
-      bra[6], bra[7], bra[8], bra[9], bra[10], bra[11], bra[12], a(0), a(1), a(2), a(3), a(4), c(0),
-      c(1), c(2), c(3), c(4), c(5), c(6), x);
+      n_cell, cls->n_rec, n_aux_rec, n_ao, n_blk, 0, row0, n_row, bra[0], bra[1], bra[2], bra[3],
+      bra[4], bra[5], bra[6], bra[7], bra[8], bra[9], bra[10], bra[11], bra[12], a(0), a(1), a(2),
+      a(3), a(4), c(0), c(1), c(2), c(3), c(4), c(5), c(6), x);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
