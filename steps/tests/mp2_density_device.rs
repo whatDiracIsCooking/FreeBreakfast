@@ -6,7 +6,8 @@
 //! density against the host's dense formulas.
 //! Each case builds the graph itself, the chain to the SCF, `mp2_pairs`,
 //! `mp2` and the three, under `calculation = "mp2_gradient"`, which sizes
-//! the ERI buffer for them.
+//! the ERI buffer for them: its plan has no `mp2`, whose energy
+//! `mp2_density` gives, so the graph adds it here to be its reference.
 //!
 //! The SCF is loaded from the case's committed run directory
 //! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10:
@@ -28,6 +29,13 @@
 //!   order 0.1, so they cancel to rounding, far under the bar.
 //! - **`Σ Γ B − E_corr`, `o² v² ε |E_corr|`**: Γ's identity with the
 //!   energy at the factor 1, the pair sum's worst-case rounding.
+//! - **`mp2_density`'s energy against `mp2`'s, 1e-11 Eh** on E_os, E_ss
+//!   and every pair energy (`docs/mp2.md`, "The bars", between
+//!   placements): the two walks form the same products `(ia|jb)` by
+//!   gemms of other shapes and reduce each pair's tile in the one kernel,
+//!   so they differ by reassociation alone, under the pair sum's
+//!   worst-case rounding `o² v² ε |E_corr|`. Its total is the SCF's plus
+//!   E_corr.
 //! - **ℓ against the host's dense formula, `n_aux n_ao ε`** times its
 //!   largest element, on water with every electron and with its core
 //!   frozen: the four Y summed on the host from the run's B in the MO
@@ -84,6 +92,10 @@ use fb_steps::{
     OverlapStep, ScfStep, StepTable,
 };
 use serde_json::Value;
+
+/// `mp2_density`'s E_os, E_ss and pair energies against `mp2`'s, Eh
+/// (`docs/mp2.md`, "The bars", between placements; the module doc).
+const ENERGY_BAR: f64 = 1e-11;
 
 /// The bar on the unrelaxed and on the relaxed density against PySCF's.
 const DENSITY_BAR: f64 = 1e-8;
@@ -234,6 +246,26 @@ fn check_density(name: &str, plan: &Plan<MainBus>) {
         }
     );
     assert!((energy - e_corr).abs() <= bar, "{name}: Γ's identity");
+
+    let mp2 = plan.output(Mp2Step);
+    let worst = common::max_abs_difference(out.pair_energies(), mp2.pair_energies());
+    let (os, ss) = (
+        (out.opposite_spin() - mp2.opposite_spin()).abs(),
+        (out.same_spin() - mp2.same_spin()).abs(),
+    );
+    println!(
+        "{name}: the density phase's E_os {:.12}, E_ss {:.12}, {os:.1e} and {ss:.1e} off mp2's; \
+         its pair energies {worst:.1e} off",
+        out.opposite_spin(),
+        out.same_spin()
+    );
+    assert!(
+        os <= ENERGY_BAR && ss <= ENERGY_BAR,
+        "{name}: E_os {os:e}, E_ss {ss:e}"
+    );
+    assert!(worst <= ENERGY_BAR, "{name}: a pair energy, {worst:e}");
+    assert_eq!(out.correlation(), out.opposite_spin() + out.same_spin());
+    assert_eq!(out.energy(), scf.energy() + out.correlation(), "{name}");
 }
 
 /// Water in cc-pVDZ at the skew geometry, every electron correlated.

@@ -300,10 +300,10 @@ After the gradient's chain ([`mp2_gradient.md`](mp2_gradient.md),
 "Steps") and `hessian_response`:
 
 ```text
-scf ─ mp2_pairs ─ mp2 ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─┬─ mp2_gradient ───────────┐
-scf ─ hessian_response ────────────────────────────────────────────────────────────────┤                          │
-                                                                                       ├─ mp2_df_hessian ─────────┤
-                                                                                       └─ mp2_hessian_amplitudes ─┴─ mp2_hessian_response ─ mp2_hessian
+scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─┬─ mp2_gradient ───────────┐
+scf ─ hessian_response ──────────────────────────────────────────────────────────┤                          │
+                                                                                 ├─ mp2_df_hessian ─────────┤
+                                                                                 └─ mp2_hessian_amplitudes ─┴─ mp2_hessian_response ─ mp2_hessian
 ```
 
 | Step | What it does | Its `Output` | Built by |

@@ -260,19 +260,30 @@ are at D_rel and W.
 
 ## Steps
 
-After the SCF, `mp2_pairs` and `mp2` ([`mp2.md`](mp2.md), "Steps"), whose
-energy is reported. `mp2_density` reads `mp2` for the order alone, so the
-two phases' scratch, each cut from `[mp2] mem_per_gpu`, packs at one
-offset rather than side by side ([`memory.md`](memory.md), "Step
-scratch"):
+After the SCF and `mp2_pairs` ([`mp2.md`](mp2.md), "Steps"), and no
+`mp2`: the density phase's rows hold every `(ia|jb)` the pair phase
+forms, so `mp2_density` takes the pair energies from them (#2740). For
+an orbital i of a row and a column block J, once the gemm has written
+i's tiles against J and before they turn into T̃, `fb-mp2`'s
+`pair_energies` kernel at a block of one orbital reduces those of
+J's orbitals `j ≤ i`: `n_vir × (nj n_vir)` at leading dimension `n_vir`,
+the kernel's own layout of a block pair. Each pair `i ≥ j` is written
+once, by the GPU whose block holds i, into its own `n_act × n_act × 2`
+buffer; the host gathers them by pair (`DensityPhase::gather`) and adds
+them in `mp2`'s one order (`fb_mp2::sum`), whatever the GPU count. The
+energy is reported, and written as `mp2.json` and `pair_energies.npy`
+under `[mp2] write`, by `mp2_density`; its load reads those two with
+its own three, and `[mp2] load` is refused when it is budgeted, naming
+the key. The chain runs one phase over `B_ia`, so one phase's scratch
+is in it:
 
 ```text
-scf ─ mp2_pairs ─ mp2 ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─ mp2_gradient
+scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─ mp2_gradient
 ```
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `mp2_density` | The density phase of `fb-mp2` on every GPU, under every GPU's lock, cut from `[mp2] mem_per_gpu`: the blocks I dealt as `PairPhase::run_share` deals block pairs, P_ij and P_ab added on the host in block order | Γ_ia, P_ij, P_ab | #2593, #2597 |
+| `mp2_density` | The density phase of `fb-mp2` on every GPU, under every GPU's lock, cut from `[mp2] mem_per_gpu`: the blocks I dealt as `PairPhase::run_share` deals block pairs, P_ij and P_ab added on the host in block order, the pair energies gathered by pair and summed | Γ_ia, P_ij, P_ab; the pair energies, E_os, E_ss and the total energy, as `mp2`'s | #2593, #2597, #2740 |
 | `mp2_lagrangian` | Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
 | `mp2_response` | `M z = ℓ` on gpu0 under the manager's lock by `pcg.rs` and the CPHF's operator, one column from zero; one `build_jk` over z's block; P_AO and W | z, P_AO, W, the true residual, the sweeps | #2592, #2598 |
 | `mp2_df_gradient` | The two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599 |
@@ -315,7 +326,7 @@ aux batch's rows.
 
 | Step | On the host | On a GPU |
 |---|---|---|
-| `mp2_density` | Γ_ia, `n_aux n_act n_vir`, charged whole and refused by name when it and `B_ia` together pass the host cap; P_ij `n_act²`, P_ab `n_vir²`, and every block's share of the two until they are added in block order, `n_act² + n_vir²` a block, `n_act / w` blocks | Within `[mp2] mem_per_gpu`, the same on every GPU: `B_ia` whole or two blocks of it; Γ_I, `n_aux w n_vir`; the row `V_I`, `w n_act n_vir²`; P_ij and P_ab; the orbital energies. The least is `fb-mp2`'s own function, at w = 1 |
+| `mp2_density` | Γ_ia, `n_aux n_act n_vir`, charged whole and refused by name when it and `B_ia` together pass the host cap; P_ij `n_act²`, P_ab `n_vir²`, and every block's share of the two until they are added in block order, `n_act² + n_vir²` a block, `n_act / w` blocks; the pair energies, `2 n_act²` | Within `[mp2] mem_per_gpu`, the same on every GPU: `B_ia` whole or two blocks of it; Γ_I, `n_aux w n_vir`; the row `V_I`, `w n_act n_vir²`; P_ij and P_ab; the orbital energies. The least is `fb-mp2`'s own function, at w = 1. Beside it the GPU's pair energies, `2 n_act²`, and their pinned end |
 | `mp2_lagrangian` | Γ transposed, `n_aux n_act n_vir`, for Λᵛ's pass, refused by name when the three slabs pass the host cap; Λ° `n_ao n_act` and Λᵛ `n_ao n_vir`; the four Y; P⁰ and `G(P⁰_AO)`, `n_ao²` each; ℓ `n_vir n_occ` | The pass's batches, tenants of the ERI buffer: `r (n_col + n_ao² + n_r n_l + n_ao n_l)`, widest at Λᵛ, `n_l = n_vir`; the `build_jk`'s; on gpu0 the back-transforms of P⁰ and G, `4 n_ao² + n_vir n_occ` |
 | `mp2_response` | z, `n_vir n_occ`; P in the MO basis, P_AO and W, `n_ao²` each | On gpu0: the CPHF's system at one column, its left factor and `G C_occ`, `n_ao n_occ` each, one J/K sum of `n_ao²`, the diagonal and the solver's four vectors, `n_vir n_occ` each; and the assembly's, read once at the end: ℓ and z; P_AO, `G(P⁰_AO)`, X, `C X` and W, `n_ao²` each; `C_occ diag(ε)`, `C_occᵀ G C_occ` and `C_occ` times it |
 | `mp2_df_gradient` | S⁰, then the store, and T: `n_aux n_occ n_mo` each, charged and refused past the host cap with B_ia, Γ_ia and its transposed copy; W_PQ `n_aux²`; d and d_rel, `n_aux` each | The transforms' and pass two's batches in the ERI buffer, a batch of pass two `r (n_col + n_ao² + n_ao n_occ + n_occ n_mo)`, Y `r n_ao n_occ` since the right factor is contracted first; the fit's chunk; what `three_center_scratch` gives at the two Coulomb pairs past `fit_scratch`'s, which no k moves; on gpu0 beside them D̄, `C D̄` and D_rel, `n_ao²` each, and D̄'s and D_rel's pinned ends |
@@ -439,9 +450,12 @@ was made nothing ordered the two steps, so their scratch, 1.98 GiB and
 defaults was refused: 5.32 GiB on the device against the card's default
 cap of 4.91 GiB. gly10's row is therefore at `[mp2] mem_per_gpu =
 1.5 GiB`, with 367 of B's 3606 rows resident; the host held 18.86 GiB,
-far under its cap. With `mp2_density` reading `mp2` ("Steps", #2666) the
-two pack at one offset, 1.99 GiB of device scratch, and gly10 budgets at
-the defaults. gly5 is at the defaults, 1511 of its 1861 rows resident.
+far under its cap. With `mp2_density` reading `mp2` (#2666) the two
+packed at one offset, 1.99 GiB of device scratch, and gly10 budgeted at
+the defaults; the chain now plans no `mp2` ("Steps", #2740), so
+`mp2_density`'s scratch is the one phase's. gly5 is at the defaults, 1511
+of its 1861 rows resident. Both rows predate #2740: `mp2`'s is the pass
+it dropped.
 
 | | gly5 | gly10 |
 |---|---|---|
@@ -501,9 +515,9 @@ What the tables say:
   densities' `o² v³`, in 178.9 s: 0.38 TFLOP/s, the rate the prototype's
   pair phase reached on this card ([`mp2.md`](mp2.md), "Measured"). Only fewer flops move it. The `I ≥ J` walk
   does not: P_ij needs each row's tiles together, so it would form V's
-  tiles again ("The decisions", #2664). The pair energies taken from its
-  rows rather than from a second pass over the same `(ia|jb)` would drop
-  `mp2`'s 8.1 % and its scratch (#2740).
+  tiles again ("The decisions", #2664). The pair energies are now taken
+  from its rows rather than from a second pass over the same `(ia|jb)`,
+  which drops `mp2`'s 8.1 % and its scratch (#2740, "Steps").
 - **The Z-vector's pass cost twice the SCF's.** 23 passes of 5.95 s at
   gly10 against the SCF turn's 2.94 s, 1.26× at gly5; the CPHF's density
   is a left factor against C_occ, not one factor against itself. Where

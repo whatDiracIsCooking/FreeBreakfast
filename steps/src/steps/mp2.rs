@@ -16,7 +16,10 @@
 //! - `mp2` (on by default): `pair_energies.npy`, `n_occ × n_occ × 2` in
 //!   Fortran order, and `mp2.json`, whose `opposite_spin_energy`,
 //!   `same_spin_energy` and `scf_energy` a load reads; the rest is a report's,
-//!   never read back.
+//!   never read back. Under `calculation = "mp2_gradient"` and
+//!   `"mp2_hessian"`, which plan no `mp2`, `mp2_density` writes the two
+//!   from its own pair energies under `[mp2] write` and reads them in its
+//!   load ([`Energy`]).
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -257,12 +260,195 @@ pub struct Mp2Step;
 ///
 /// in hartree, each spin part's pair energies beside their sums.
 pub struct Mp2Output {
+    energy: Energy,
+    phase: PairPhase,
+}
+
+/// The MP2 energy as a phase leaves it, one type for the two steps that
+/// report it: `mp2`'s, and `mp2_density`'s under the calculations that
+/// plan no `mp2` (`docs/mp2_gradient.md`, "Steps"). The pair energies on
+/// the heap, their two sums, the SCF's energy and the frozen count; it
+/// writes `mp2.json` and `pair_energies.npy` under `[mp2] write`, reads
+/// them in a load and prints the energy's report lines.
+pub(crate) struct Energy {
     pairs: HeapSlab<f64>,
     opposite_spin: f64,
     same_spin: f64,
     scf: f64,
     frozen: usize,
-    phase: PairPhase,
+}
+
+impl Energy {
+    /// The pair energies charged on the heap, `n_occ × n_occ × 2` at
+    /// `shared`'s orbitals, the sums zero until [`finish`](Energy::finish)
+    /// or [`load`](Energy::load).
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[mp2]`.
+    pub(crate) fn budget<S: Step<MainBus>>(shared: &Shared, budget: &Budget<'_>) -> Result<Energy> {
+        let (frozen, o, _) = orbitals_of::<S>(shared)?;
+        Ok(Energy {
+            pairs: budget.heap(2 * o * o),
+            opposite_spin: 0.0,
+            same_spin: 0.0,
+            scf: 0.0,
+            frozen,
+        })
+    }
+
+    /// The pair energies a phase left gathered, `i ≥ j`, into the heap's
+    /// buffer, where the caller wrote them: E_os and E_ss summed in the one
+    /// order ([`fb_mp2::sum`]), the elements above the diagonal then
+    /// filled, the pair energies being symmetric, and the SCF's energy
+    /// `scf` beside them.
+    pub(crate) fn finish(&mut self, scf: f64) {
+        let o = self.n_occ();
+        [self.opposite_spin, self.same_spin] = fb_mp2::sum(&self.pairs, o);
+        for spin in [0, o * o] {
+            for j in 0..o {
+                for i in j + 1..o {
+                    self.pairs[spin + j + o * i] = self.pairs[spin + i + o * j];
+                }
+            }
+        }
+        self.scf = scf;
+    }
+
+    /// The heap's buffer of the pair energies, for a phase's gather.
+    pub(crate) fn pairs_mut(&mut self) -> &mut [f64] {
+        &mut self.pairs
+    }
+
+    /// The active occupied orbitals, from the buffer's length.
+    fn n_occ(&self) -> usize {
+        (self.pairs.len() / 2).isqrt()
+    }
+
+    /// `pair_energies.npy` and `mp2.json` read in step `S`'s load.
+    ///
+    /// # Errors
+    /// A file's `Io`; `InvalidConfig` for an `mp2.json` that is not the
+    /// record.
+    pub(crate) fn load<S: Step<MainBus>>(&mut self, shared: &Shared) -> Status {
+        let shape = pairs_shape(&shared.config, &shared.dims);
+        read_file::<S>(shared, PAIRS_FILE, &shape, &mut self.pairs)?;
+        let record = read_record::<S, Record>(shared, RECORD)?;
+        (self.opposite_spin, self.same_spin, self.scf) = (
+            record.opposite_spin_energy,
+            record.same_spin_energy,
+            record.scf_energy,
+        );
+        Ok(())
+    }
+
+    /// `mp2.json`, step `S`'s budget-time check of the record a load
+    /// reads.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for an `mp2.json` that is not the record.
+    pub(crate) fn check_record<S: Step<MainBus>>(shared: &Shared) -> Status {
+        read_record::<S, Record>(shared, RECORD).map(drop)
+    }
+
+    /// The two files and their shapes (the module doc's "Their files").
+    pub(crate) fn files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 2] {
+        [
+            (RECORD, Vec::new()),
+            (PAIRS_FILE, pairs_shape(config, dims)),
+        ]
+    }
+
+    /// `pair_energies.npy` and `mp2.json` into `output` when `[mp2]`
+    /// writes, at the reporting step's end: the energies, the SCS ones,
+    /// the SCF's, and the orbitals and the blocks the phase ran at.
+    /// Nothing with `output` unset.
+    ///
+    /// # Errors
+    /// `Io`, naming the file that cannot be written.
+    pub(crate) fn write(&self, shared: &Shared, block_width: usize, resident: bool) -> Status {
+        let config = &shared.config;
+        let Some(dir) = config
+            .output
+            .as_ref()
+            .filter(|_| config.writes(Mp2Step::NAME))
+        else {
+            return Ok(());
+        };
+        let dims = &shared.dims;
+        let (_, o, v) = orbitals(config, dims).unwrap_or_default();
+        write_file::<Mp2Step>(shared, PAIRS_FILE, &pairs_shape(config, dims), &self.pairs)?;
+        let scf = self.scf;
+        write_json(
+            &dir.join(RECORD),
+            &json!({
+                "energy": self.energy(),
+                "scf_energy": scf,
+                "correlation_energy": self.correlation(),
+                "opposite_spin_energy": self.opposite_spin,
+                "same_spin_energy": self.same_spin,
+                "scs_correlation_energy": self.scs_correlation(),
+                "scs_energy": scf + self.scs_correlation(),
+                "frozen_orbitals": self.frozen,
+                "active_occupied_orbitals": o,
+                "virtual_orbitals": v,
+                "block_width": block_width,
+                "resident": resident,
+            }),
+        )
+    }
+
+    /// The energies' two report lines, each opening with `name`.
+    pub(crate) fn lines(&self, name: &str) -> [String; 2] {
+        [
+            format!(
+                "{name}: E_os = {:.12}, E_ss = {:.12}, E_corr = {:.12} hartree",
+                self.opposite_spin,
+                self.same_spin,
+                self.correlation()
+            ),
+            format!(
+                "{name}: E = {:.12} hartree; SCS E_corr = {:.12}, E = {:.12}",
+                self.energy(),
+                self.scs_correlation(),
+                self.scf + self.scs_correlation()
+            ),
+        ]
+    }
+
+    /// The pair energies, as [`Mp2Output::pair_energies`] says.
+    pub(crate) fn pair_energies(&self) -> &[f64] {
+        &self.pairs
+    }
+
+    /// E_os.
+    pub(crate) fn opposite_spin(&self) -> f64 {
+        self.opposite_spin
+    }
+
+    /// E_ss.
+    pub(crate) fn same_spin(&self) -> f64 {
+        self.same_spin
+    }
+
+    /// E_corr, `E_os + E_ss`.
+    pub(crate) fn correlation(&self) -> f64 {
+        self.opposite_spin + self.same_spin
+    }
+
+    /// Grimme's SCS correlation energy, `6/5 E_os + 1/3 E_ss`.
+    pub(crate) fn scs_correlation(&self) -> f64 {
+        1.2 * self.opposite_spin + self.same_spin / 3.0
+    }
+
+    /// The SCF's energy plus E_corr.
+    pub(crate) fn energy(&self) -> f64 {
+        self.scf + self.correlation()
+    }
+
+    /// The occupied orbitals left out of the correlation.
+    pub(crate) fn frozen(&self) -> usize {
+        self.frozen
+    }
 }
 
 impl Mp2Output {
@@ -273,44 +459,44 @@ impl Mp2Output {
     /// its energy.
     #[must_use]
     pub fn pair_energies(&self) -> &[f64] {
-        &self.pairs
+        self.energy.pair_energies()
     }
 
     /// E_os, the opposite-spin correlation energy.
     #[must_use]
     pub fn opposite_spin(&self) -> f64 {
-        self.opposite_spin
+        self.energy.opposite_spin()
     }
 
     /// E_ss, the same-spin correlation energy.
     #[must_use]
     pub fn same_spin(&self) -> f64 {
-        self.same_spin
+        self.energy.same_spin()
     }
 
     /// E_corr, `E_os + E_ss`.
     #[must_use]
     pub fn correlation(&self) -> f64 {
-        self.opposite_spin + self.same_spin
+        self.energy.correlation()
     }
 
     /// Grimme's spin-component-scaled correlation energy,
     /// `6/5 E_os + 1/3 E_ss`.
     #[must_use]
     pub fn scs_correlation(&self) -> f64 {
-        1.2 * self.opposite_spin + self.same_spin / 3.0
+        self.energy.scs_correlation()
     }
 
     /// The total energy, the SCF's plus E_corr.
     #[must_use]
     pub fn energy(&self) -> f64 {
-        self.scf + self.correlation()
+        self.energy.energy()
     }
 
     /// The occupied orbitals left out of the correlation.
     #[must_use]
     pub fn frozen(&self) -> usize {
-        self.frozen
+        self.energy.frozen()
     }
 
     /// The occupied orbitals a pair block holds, chosen within `[mp2]
@@ -379,45 +565,6 @@ fn tenants(phase: &PairPhase, o: usize, v: usize) -> Tenants {
     }
 }
 
-/// `mp2`'s files into `output` when it writes, at its end:
-/// `pair_energies.npy` and `mp2.json`, the energies, the SCS ones, the
-/// SCF's, and the orbitals and the pair blocks the phase ran at. Nothing
-/// with `output` unset.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_files(out: &Mp2Output, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2Step::NAME))
-    else {
-        return Ok(());
-    };
-    let dims = &shared.dims;
-    let (_, o, v) = orbitals(config, dims).unwrap_or_default();
-    write_file::<Mp2Step>(shared, PAIRS_FILE, &pairs_shape(config, dims), &out.pairs)?;
-    let scf = out.scf;
-    write_json(
-        &dir.join(RECORD),
-        &json!({
-            "energy": out.energy(),
-            "scf_energy": scf,
-            "correlation_energy": out.correlation(),
-            "opposite_spin_energy": out.opposite_spin,
-            "same_spin_energy": out.same_spin,
-            "scs_correlation_energy": out.scs_correlation(),
-            "scs_energy": scf + out.scs_correlation(),
-            "frozen_orbitals": out.frozen,
-            "active_occupied_orbitals": o,
-            "virtual_orbitals": v,
-            "block_width": out.block_width(),
-            "resident": out.resident(),
-        }),
-    )
-}
-
 impl Step<MainBus> for Mp2Step {
     const NAME: &'static str = "mp2";
     /// The ring stream a GPU's share of the pair phase uploads B_ia's
@@ -447,9 +594,9 @@ impl Step<MainBus> for Mp2Step {
     /// the record.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2Output> {
         let options = table::<Self, _>(shared.config.mp2.as_ref())?;
-        let (frozen, o, v) = orbitals_of::<Self>(shared)?;
+        let (_, o, v) = orbitals_of::<Self>(shared)?;
         if shared.config.loads(Self::NAME) {
-            read_record::<Self, Record>(shared, RECORD)?;
+            Energy::check_record::<Self>(shared)?;
         }
         let dims = &shared.dims;
         let limit = options.limit(dims);
@@ -468,11 +615,7 @@ impl Step<MainBus> for Mp2Step {
         }
         budget.locks((0..budget.gpus()).map(LockId::Gpu));
         Ok(Mp2Output {
-            pairs: budget.heap(2 * o * o),
-            opposite_spin: 0.0,
-            same_spin: 0.0,
-            scf: 0.0,
-            frozen,
+            energy: Energy::budget::<Self>(shared, budget)?,
             phase,
         })
     }
@@ -496,18 +639,11 @@ impl Step<MainBus> for Mp2Step {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let dims = &shared.dims;
         let (frozen, o, v) = orbitals_of::<Self>(shared)?;
+        let (width, resident) = (out.block_width(), out.resident());
         if shared.loads(Self::NAME) {
-            let shape = pairs_shape(&shared.config, dims);
-            read_file::<Self>(shared, PAIRS_FILE, &shape, &mut out.pairs)?;
-            let record = read_record::<Self, Record>(shared, RECORD)?;
-            (out.opposite_spin, out.same_spin, out.scf) = (
-                record.opposite_spin_energy,
-                record.same_spin_energy,
-                record.scf_energy,
-            );
-            return write_files(out, shared);
+            out.energy.load::<Self>(shared)?;
+            return out.energy.write(shared, width, resident);
         }
         if streams.gpus().is_empty() {
             return Err(Error::config("the mp2 step runs on a device"));
@@ -558,28 +694,16 @@ impl Step<MainBus> for Mp2Step {
         // Every pair from the GPU that ran its block pair, laid out by
         // pair: the sum's order holds no trace of the deal.
         let shares: Vec<&[f64]> = shares.iter().map(|host| &host[..2 * o * o]).collect();
-        phase.gather(&shares, &mut out.pairs);
-        [out.opposite_spin, out.same_spin] = fb_mp2::sum(&out.pairs, o);
-        // The phase leaves i ≥ j; the pair energies are symmetric.
-        for spin in [0, o * o] {
-            for j in 0..o {
-                for i in j + 1..o {
-                    out.pairs[spin + j + o * i] = out.pairs[spin + i + o * j];
-                }
-            }
-        }
-        out.scf = scf.energy();
-        write_files(out, shared)
+        phase.gather(&shares, out.energy.pairs_mut());
+        out.energy.finish(scf.energy());
+        out.energy.write(shared, width, resident)
     }
 }
 
 /// `mp2.json` and `pair_energies.npy` (the module doc's "Their files").
 impl Files for Mp2Step {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([
-            (RECORD, Vec::new()),
-            (PAIRS_FILE, pairs_shape(config, dims)),
-        ])
+        Vec::from(Energy::files(config, dims))
     }
 }
 
@@ -589,7 +713,7 @@ impl Report for Mp2Step {
 
     fn lines(out: &Mp2Output, shared: &Shared) -> Vec<String> {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();
-        let scf = out.scf;
+        let [energies, total] = out.energy.lines(Mp2Step::NAME);
         Vec::from([
             format!(
                 "mp2: {} frozen, {o} active occupied and {v} virtual orbitals; pair blocks of \
@@ -602,18 +726,8 @@ impl Report for Mp2Step {
                     "streamed"
                 }
             ),
-            format!(
-                "mp2: E_os = {:.12}, E_ss = {:.12}, E_corr = {:.12} hartree",
-                out.opposite_spin(),
-                out.same_spin(),
-                out.correlation()
-            ),
-            format!(
-                "mp2: E = {:.12} hartree; SCS E_corr = {:.12}, E = {:.12}",
-                out.energy(),
-                out.scs_correlation(),
-                scf + out.scs_correlation()
-            ),
+            energies,
+            total,
         ])
     }
 }

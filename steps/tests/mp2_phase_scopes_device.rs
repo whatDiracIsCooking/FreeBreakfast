@@ -1,7 +1,9 @@
 //! Where the MP2 pair and density phases' time goes, by stage (tier 4,
 //! `docs/mp2_gradient.md`, "What a run measured"; `docs/diagnostics.md`,
 //! "Scopes"): water in cc-pVDZ / cc-pVDZ-JKFIT under `sync_stages`, its
-//! SCF loaded from the `h2o_skew_ccpvdz` run directory. The `mp2` and
+//! SCF loaded from the `h2o_skew_ccpvdz` run directory, `mp2` under
+//! `calculation = "mp2"` and `mp2_density` under `"mp2_gradient"`, which
+//! plans no `mp2`. The `mp2` and
 //! `mp2_density` steps open no scope of their own: their rows in
 //! `timing.json` are `fb-mp2`'s stages, on each GPU's thread of the
 //! fan-out, at the top of the step's tree. No time is held to a bar: the
@@ -18,15 +20,18 @@ use std::time::Duration;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Calculation, GradientTable};
 
-/// Each step's stages, in the order they first close on a GPU's thread:
+/// Each step, whether it runs under the gradient rather than the energy,
+/// and its stages, in the order they first close on a GPU's thread:
 /// `PairPhase::run_share`'s and `DensityPhase::run_share`'s.
-const STEPS: [(&str, &[&str]); 2] = [
-    ("mp2", &["rows", "pairs", "energies"]),
+const STEPS: [(bool, &str, &[&str]); 2] = [
+    (false, "mp2", &["rows", "pairs", "energies"]),
     (
+        true,
         "mp2_density",
         &[
             "rows",
             "pairs",
+            "energies",
             "amplitudes",
             "gamma",
             "densities",
@@ -43,12 +48,14 @@ const STEPS: [(&str, &[&str]); 2] = [
 #[ignore = "tier 4: needs a GPU"]
 fn the_mp2_phases_report_their_stages() {
     let _card = common::hold_the_card();
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
-    config.calculation = Some(Calculation::Mp2Gradient);
-    config.gradient = Some(GradientTable::default());
-    config.sync_stages = true;
-    let run = fb_steps::run(config, Backing::Real).expect("the MP2 gradient runs");
-    for (step, stages) in STEPS {
+    for (gradient, step, stages) in STEPS {
+        let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
+        if gradient {
+            config.calculation = Some(Calculation::Mp2Gradient);
+            config.gradient = Some(GradientTable::default());
+        }
+        config.sync_stages = true;
+        let run = fb_steps::run(config, Backing::Real).expect("the calculation runs");
         let time = (run.steps.iter())
             .find(|t| t.name == step)
             .unwrap_or_else(|| panic!("{step} ran"));

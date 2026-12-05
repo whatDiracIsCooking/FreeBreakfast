@@ -1,7 +1,7 @@
 //! The density phase's walk by occupied block on one GPU, a GPU's share of
-//! it on a run over several, the deal of its host ends and the host's add
-//! of the densities: [`DensityPhase`]. Written from the safe wrappers
-//! alone.
+//! it on a run over several, the deal of its host ends, the host's add of
+//! the densities and its gather of the pair energies: [`DensityPhase`].
+//! Written from the safe wrappers alone.
 
 #![forbid(unsafe_code)]
 
@@ -17,7 +17,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 
 use crate::pair_phase::{Staging, upload, wait};
-use crate::{amplitudes, density_factors};
+use crate::{amplitudes, density_factors, pair_energies};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -44,9 +44,22 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// column block J at a time, an orbital i of I at a time:
 ///
 /// 1. a gemm, `B_iᵀ B_J`, into the row's tiles of i against J;
-/// 2. one launch ([`amplitudes`](crate::amplitudes)) turning J's tiles
+/// 2. for J's orbitals `j ≤ i`, one launch
+///    ([`pair_energies`](crate::pair_energies)) at a block of one orbital
+///    reducing i's tiles against them to their pair energies, the tiles
+///    being `n_vir × (nj n_vir)` at leading dimension `n_vir`, the
+///    launch's own layout of a block pair;
+/// 3. one launch ([`amplitudes`](crate::amplitudes)) turning J's tiles
 ///    into T̃ in place;
-/// 3. a gemm, `Γ_i += B_J T̃_i,Jᵀ`.
+/// 4. a gemm, `Γ_i += B_J T̃_i,Jᵀ`.
+///
+/// So the walk gives the energy too, every pair `i ≥ j` from the row of
+/// i's block, the pair phase's
+/// ([`PairPhase`](crate::PairPhase)) pair energies by another order of
+/// the same products: a GPU's stay in an `n_occ × n_occ × 2` buffer of its
+/// own, laid out as the pair phase's, until the host
+/// [`gather`](DensityPhase::gather)s them and [`sum`](crate::sum)s the
+/// result (`docs/mp2_gradient.md`, "Steps").
 ///
 /// Once the row is T̃, a second launch
 /// ([`density_factors`](crate::density_factors)) turns it in place into
@@ -333,11 +346,20 @@ impl DensityPhase {
     /// its results down: `share` is `(k, n)`, GPU `k` of the `n` the phase
     /// is dealt over, its blocks I those `p ≡ k (mod n)`, and `blocks`
     /// their host ends in order, as [`deal`](DensityPhase::deal) cut
-    /// them. For each, the row's gemms and its two launches, then Γ_I into
+    /// them. For each, the row's gemms and its launches, then Γ_I into
     /// the block's first slice and its shares of P_ij and P_ab into the
     /// second, `n_occ × n_occ` then `n_vir × n_vir`, both column-major. A
     /// share with no block does nothing. One GPU's run is the share
     /// `(0, 1)`.
+    ///
+    /// The pair energies of every `i ≥ j` with i in the share's blocks go
+    /// into `pairs` on the device, `n_occ × n_occ × 2`: `e_os(i, j)` at
+    /// `i + n_occ j` and `e_ss(i, j)` at `n_occ² + i + n_occ j`,
+    /// unweighted, as [`PairPhase::run_share`](crate::PairPhase::run_share)
+    /// leaves them. No other element is written, and with no block on any
+    /// share `pairs` is zeroed. Nothing of it comes down: the caller
+    /// downloads each GPU's, [`gather`](DensityPhase::gather)s them and
+    /// [`sum`](crate::sum)s the result.
     ///
     /// Every argument but `b_ia` is this GPU's own. The shares are
     /// independent, so one may be enqueued beside another, each from its
@@ -379,8 +401,9 @@ impl DensityPhase {
     #[debug_requires(
         le!(self.device_len(), scratch.len())
             && le!(self.staging_len(), staging.len())
-            && le!(self.landing_len(), landing.len()),
-        "the scratch, the staging and the landing hold what the phase declared"
+            && le!(self.landing_len(), landing.len())
+            && le!(2 * self.n_occ * self.n_occ, pairs.len()),
+        "the scratch, the staging, the landing and the pair energies hold what the phase declared"
     )]
     #[debug_requires(
         eq!(blocks.len(), (self.blocks() + share.1 - 1 - share.0) / share.1),
@@ -398,10 +421,14 @@ impl DensityPhase {
         eps_occ: &impl DeviceSlice<f64>,
         eps_vir: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
+        pairs: &mut impl DeviceSliceMut<f64>,
         blocks: &mut [(&mut [f64], &mut [f64])],
     ) -> Result<(H, H)> {
         let (q, o, v, w) = (self.n_aux, self.n_occ, self.n_vir, self.width);
         let (k, n_gpus) = share;
+        if w == 0 && o > 0 {
+            gpu.stream().zero(&mut part_mut(pairs, 0, 2 * o * o))?;
+        }
         if w == 0 || blocks.is_empty() {
             return Ok((staging, landing));
         }
@@ -479,6 +506,26 @@ impl DensityPhase {
                         0.0,
                         &mut part_mut(&mut row, slab * il + tile * j0, tile * nj),
                         vi,
+                    )?;
+                }
+                stage.end([gpu.stream()])?;
+                // i's pair energies against J's orbitals j ≤ i, from its
+                // tiles before they turn into T̃: v × (nj v) at leading
+                // dimension v, a block pair of one orbital i.
+                let stage = scope!(trace, "energies");
+                for il in (0..ni).filter(|&il| j0 <= i0 + il) {
+                    let i = i0 + il;
+                    let n_j = nj.min(i + 1 - j0);
+                    pair_energies(
+                        gpu,
+                        oi,
+                        vi,
+                        (i as i32, 1),
+                        (j0 as i32, n_j as i32),
+                        &part(&row, slab * il + tile * j0, tile * n_j),
+                        eps_occ,
+                        eps_vir,
+                        pairs,
                     )?;
                 }
                 stage.end([gpu.stream()])?;
@@ -618,6 +665,54 @@ impl DensityPhase {
             let (oo, vv) = block.split_at(p_ij.len());
             p_ij.iter_mut().zip(oo).for_each(|(sum, x)| *sum += x);
             p_ab.iter_mut().zip(vv).for_each(|(sum, x)| *sum += x);
+        }
+    }
+
+    /// Every pair energy `i ≥ j` into `pairs`, `n_occ × n_occ × 2` on the
+    /// host, each from the buffer of the GPU whose block I holds i:
+    /// `shares[k]` is what GPU `k`'s [`run_share`](DensityPhase::run_share)
+    /// left in its `pairs`, read back, of a phase dealt over
+    /// `shares.len()` GPUs. The elements above the diagonal are not
+    /// written; with no block, `pairs` is zeroed. Laid out by pair, as
+    /// [`PairPhase::gather`](crate::PairPhase::gather)'s, so
+    /// [`sum`](crate::sum) adds it in the same order on any GPU count.
+    ///
+    /// ```
+    /// use fb_mp2::DensityPhase;
+    ///
+    /// // Three occupied orbitals in blocks of one, dealt to two GPUs:
+    /// // blocks 0 and 2 GPU 0's, block 1 GPU 1's.
+    /// let (q, o, v) = (5, 3, 4);
+    /// let phase = DensityPhase::new(q, o, v, DensityPhase::least_bytes(q, o, v)).unwrap();
+    /// let shares = [[0.0; 18], [1.0; 18]];
+    /// let mut pairs = [f64::NAN; 18];
+    /// phase.gather(&shares, &mut pairs);
+    /// // e_os(i, j) at i + 3 j: the row of i is block i's.
+    /// assert_eq!(pairs[0..3], [0.0, 1.0, 0.0]);
+    /// assert_eq!(pairs[4..6], [1.0, 0.0]);
+    /// assert_eq!(pairs[8], 0.0);
+    /// // Above the diagonal nothing is written.
+    /// assert!(pairs[3].is_nan() && pairs[6].is_nan() && pairs[7].is_nan());
+    /// ```
+    #[debug_requires(lt!(0, shares.len()), "a GPU's share at least")]
+    #[debug_requires(
+        eq!(pairs.len(), 2 * self.n_occ * self.n_occ)
+            && shares.iter().all(|s| s.as_ref().len() == pairs.len()),
+        "pairs and every share are n_occ × n_occ × 2"
+    )]
+    pub fn gather<S: AsRef<[f64]>>(&self, shares: &[S], pairs: &mut [f64]) {
+        let o = self.n_occ;
+        if self.width == 0 {
+            pairs.fill(0.0);
+            return;
+        }
+        for spin in [0, o * o] {
+            for j in 0..o {
+                for i in j..o {
+                    let at = spin + i + o * j;
+                    pairs[at] = shares[(i / self.width) % shares.len()].as_ref()[at];
+                }
+            }
         }
     }
 }
