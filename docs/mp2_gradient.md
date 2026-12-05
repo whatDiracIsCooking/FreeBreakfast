@@ -428,15 +428,16 @@ on the device. The lambda passes, the transforms and pass two are tenants
 of the ERI buffer, `eri`'s, which also holds the resident rows of B.
 `steps/tests/mp2_gradient_scopes_device.rs` holds the scopes' rows.
 
-**gly10 at the defaults does not fit the 3080.** Its plan is refused:
-5.32 GiB on the device against the card's default cap of 4.91 GiB, the
-peak `mp2`'s and `mp2_density`'s scratch side by side, 1.98 GiB and
-1.99 GiB, each cut from `[mp2] mem_per_gpu`'s 2 GiB. Nothing orders the
-two steps, so their scratch never shares ([`memory.md`](memory.md),
-"Step scratch"), though both hold gpu0's lock (#2666). gly10's row is
-therefore at `[mp2] mem_per_gpu = 1.5 GiB`, with 367 of B's 3606 rows
-resident; the host held 18.86 GiB, far under its cap. gly5 is at the
-defaults, 1511 of its 1861 rows resident.
+**gly10's row predates the order of `mp2` and `mp2_density`.** When it
+was made nothing ordered the two steps, so their scratch, 1.98 GiB and
+1.99 GiB, each cut from `[mp2] mem_per_gpu`'s 2 GiB, sat side by side
+([`memory.md`](memory.md), "Step scratch"), and the plan at the
+defaults was refused: 5.32 GiB on the device against the card's default
+cap of 4.91 GiB. gly10's row is therefore at `[mp2] mem_per_gpu =
+1.5 GiB`, with 367 of B's 3606 rows resident; the host held 18.86 GiB,
+far under its cap. With `mp2_density` reading `mp2` ("Steps", #2666) the
+two pack at one offset, 1.99 GiB of device scratch, and gly10 budgets at
+the defaults. gly5 is at the defaults, 1511 of its 1861 rows resident.
 
 | | gly5 | gly10 |
 |---|---|---|
@@ -498,7 +499,7 @@ What the tables say:
   does not: P_ij needs each row's tiles together, so it would form V's
   tiles again ("The decisions", #2664). The pair energies taken from its
   rows rather than from a second pass over the same `(ia|jb)` would drop
-  `mp2`'s 8.1 % and its scratch beside the phase's (#2666).
+  `mp2`'s 8.1 % and its scratch (#2740).
 - **The Z-vector's pass costs twice the SCF's.** 23 passes of 5.95 s at
   gly10 against the SCF turn's 2.94 s, 1.26× at gly5; the CPHF's density
   is a factor against C_occ, not one factor against itself. Its cost,
