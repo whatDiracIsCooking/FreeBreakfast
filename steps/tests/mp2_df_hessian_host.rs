@@ -2,13 +2,13 @@
 //! "Steps", "What it holds"): the step planned and budgeted dry beside
 //! the gradient's chain, and its refusals, each an `Error` value.
 //!
-//! - Water with its core frozen, `[mp2_df_hessian]` beside `calculation =
-//!   "mp2_gradient"`: the step in a `Dag` of its own after the chain, and
+//! - Water with its core frozen under `calculation = "mp2_hessian"`: the
+//!   step in a `Dag` of its own after the gradient's chain, and
 //!   the budget charges `mp2_df_gradient`'s store and partner with the
 //!   sides kept for it, `2 n_aux n_occ n_mo + n_aux n_act n_vir` doubles
 //!   each, and the step's eight terms and their sum.
-//! - The budget refuses the step without `[mp2_df_hessian]`, whose
-//!   `mp2_df_gradient` then keeps nothing for it, naming the table.
+//! - The budget refuses the step under `calculation = "mp2_gradient"`,
+//!   whose `mp2_df_gradient` keeps nothing for it, naming the calculation.
 //! - The budget refuses gly10's store and partner with the kept sides past
 //!   a 16 GiB host cap, which holds them without, naming `mp2_df_hessian`
 //!   and the bytes.
@@ -29,11 +29,11 @@ use fb_steps::{
     OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
-/// `xyz`'s `calculation = "mp2_gradient"` in cc-pVDZ / cc-pVDZ-JKFIT with
+/// `xyz`'s `calculation = "mp2_hessian"` in cc-pVDZ / cc-pVDZ-JKFIT with
 /// its 1s cores frozen, `tables` after `[eri]`.
 fn text(xyz: &str, tables: &str) -> String {
     format!(
-        "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
+        "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
     )
 }
@@ -47,7 +47,7 @@ fn config(text: &str) -> Result<Config> {
 
 /// The gradient's chain and `mp2_df_hessian`, a `Dag` of their own over
 /// `config`, budgeted dry.
-// FULL CHAIN: no calculation plans mp2_df_hessian yet, so its host case builds the gradient's chain and the step itself, dry.
+// FULL CHAIN: the step's host case builds the gradient's chain and the step itself, dry, without the rest of the calculation's plan.
 fn dry(config: Config) -> Result<Plan<MainBus>> {
     let executor = Executor::new(config.resources.host_task_threads);
     let mut dag = Dag::new();
@@ -99,13 +99,19 @@ fn waters_explicit_part_is_planned_and_budgeted() {
     assert!(plan.bus().ledger().heap_total() >= 2 * kept + terms);
 }
 
-/// The step without `[mp2_df_hessian]` is refused, naming the table:
-/// `mp2_df_gradient` keeps nothing for it.
+/// The step under `calculation = "mp2_gradient"` is refused, naming
+/// `"mp2_hessian"`: `mp2_df_gradient` keeps nothing for it.
 #[test]
-fn the_step_without_its_table_is_refused() {
-    let error = refused("no table", dry(config(&text("h2o.xyz", "")).unwrap()));
+fn the_step_under_another_calculation_is_refused() {
+    let text = text("h2o.xyz", "").replace("\"mp2_hessian\"", "\"mp2_gradient\"");
+    let error = refused("mp2_gradient", dry(config(&text).unwrap()));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(error.message.contains("[mp2_df_hessian] set"), "{error}");
+    assert!(
+        error
+            .message
+            .contains("runs under calculation = \"mp2_hessian\""),
+        "{error}"
+    );
 }
 
 /// gly10's store and partner with the kept sides past a 16 GiB host cap,

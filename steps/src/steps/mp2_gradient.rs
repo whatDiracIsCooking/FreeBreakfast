@@ -69,7 +69,7 @@ use crate::steps::gradient::{
     FILE, RECORD, TERMS, read_record, read_rows, write_record, write_rows,
 };
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
-use crate::steps::mp2_df_hessian;
+use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, staging, table,
@@ -78,9 +78,13 @@ use crate::steps::{
 use crate::write::write_json;
 
 /// Whether `config` plans the DF-MP2 gradient's calls over the ERI
-/// buffer: `calculation = "mp2_gradient"`.
+/// buffer: `calculation = "mp2_gradient"`, and `"mp2_hessian"`, whose chain
+/// holds the gradient's.
 pub(crate) fn planned(config: &Config) -> bool {
-    config.calculation == Some(Calculation::Mp2Gradient)
+    matches!(
+        config.calculation,
+        Some(Calculation::Mp2Gradient | Calculation::Mp2Hessian)
+    )
 }
 
 /// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
@@ -1220,7 +1224,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
         }
         let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
-        let keeps_g = crate::steps::mp2_hessian_response::response_planned(&shared.config);
+        let keeps_g = crate::steps::mp2_hessian::planned(&shared.config);
         // What `Cphf::new` and the gemms take as 32-bit extents.
         dim::<Self>(n.saturating_mul(n))?;
         let t = response_tenants(n, o);
@@ -1564,8 +1568,7 @@ pub struct Mp2DfGradientStep;
 /// under `[gradient] terms`, Coulomb's (Γᴶ's, Wᴶ) with exchange's (the
 /// store's, Wᴷ, the MP2's Γ in it) apart.
 ///
-/// When the plan has `mp2_df_hessian` (`[mp2_df_hessian]` beside the
-/// calculation) it
+/// When the plan has `mp2_df_hessian` (`calculation = "mp2_hessian"`) it
 /// keeps what that step's cross terms read, each `n_aux × n_occ × n_mo`
 /// fitted in the same call of [`EriManager::fit`] as S: `c = L⁻ᵀ T`, the
 /// fitted pairs, and `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ`, the separable store without
@@ -1783,7 +1786,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// doubles; S⁰ and T that with B_ia, Γ_ia and its transposed copy pass
     /// the host cap, naming their bytes and the cap's, and naming
     /// `mp2_df_hessian` when they hold its kept sides
-    /// (`[mp2_df_hessian]` set: each slab `2 n_aux n_occ n_mo + n_aux
+    /// (`calculation = "mp2_hessian"`: each slab `2 n_aux n_occ n_mo + n_aux
     /// n_act n_vir`).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DfGradientOutput> {
         let (_, a, v) = orbitals_of::<Self>(shared)?;
@@ -1811,7 +1814,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         // Hessian, each with T's (or zero's) slab and Γ's (`Mp2DfGradientOutput`).
         let gamma = q.saturating_mul(a).saturating_mul(v);
         let len = q.checked_mul(o).and_then(|len| len.checked_mul(n));
-        let hessian = mp2_df_hessian::planned(config);
+        let hessian = mp2_hessian::planned(config);
         let slab = len.and_then(|len| {
             if hessian {
                 len.checked_mul(2).and_then(|l| l.checked_add(gamma))

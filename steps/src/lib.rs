@@ -50,24 +50,19 @@
 //! `multipoles` (with `[multipoles]`) reads `scf`, and beside
 //! `calculation = "mp2_gradient"` `scf` and `mp2_response`
 //! ([`Mp2MultipolesStep`], the same step as another type);
-//! `mp2_df_hessian` reads `eri`, `scf`, `mp2_response` and
-//! `mp2_df_gradient`, and no calculation plans it yet: `[mp2_df_hessian]`
-//! beside `"mp2_gradient"` keeps what it reads, for a caller's own `Dag`
-//! (`docs/mp2_hessian.md`, "Steps");
-//! `mp2_hessian_amplitudes` reads `eri`, `metric`, `scf`, `hessian_shell`,
-//! `hessian_response`, `mp2_pairs` and `mp2_density`, and no calculation
-//! plans it yet: `[mp2_hessian_amplitudes]` beside `"mp2_gradient"`, with
-//! `[hessian]` beside `[mp2]`, sizes the ERI buffer for it, for a caller's
-//! own `Dag`;
-//! `mp2_hessian_response` reads `eri`, `scf`, `overlap`, `hessian_shell`,
-//! `hessian_response`, `mp2_density`, `mp2_response` and
-//! `mp2_hessian_amplitudes`, and no calculation plans it yet:
-//! `[mp2_hessian_response]` beside `[mp2_hessian_amplitudes]` sizes the ERI
-//! buffer for it and keeps `mp2_response`'s `G(P_AO)`, for a caller's own
-//! `Dag`;
 //! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
 //! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
 //! "Steps").
+//! The DF-MP2 Hessian's `mp2_df_hessian` reads `eri`, `scf`,
+//! `mp2_response` and `mp2_df_gradient`; `mp2_hessian_amplitudes` reads
+//! `eri`, `metric`, `scf`, `hessian_shell`, `hessian_response`,
+//! `mp2_pairs` and `mp2_density`; `mp2_hessian_response` reads `eri`,
+//! `scf`, `overlap`, `hessian_shell`, `hessian_response`, `mp2_density`,
+//! `mp2_response` and `mp2_hessian_amplitudes`; and `mp2_hessian` reads
+//! `hessian_response`, `mp2_response`, `mp2_gradient` and the three.
+//! `calculation = "mp2_hessian"` plans the gradient's chain,
+//! `hessian_shell`, `mo_store`, `hessian_response` and the four, and not
+//! the DF-RHF Hessian's other steps (`docs/mp2_hessian.md`, "Steps").
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -99,6 +94,7 @@
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | the fit's and pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x` and a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, and pinned their host ends |
 //! | [`Mp2HessianResponseStep`] | every GPU, over the [`EriManager`], the products on gpu0 and the host | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's response part and its eight terms, `3 n_atom × 3 n_atom` each, and seven `n_mo² × 3 n_atom` stacks, on the host | the derivative calls' records and the fit's; on gpu0 M¹, `½ C P`, `S C`, the MO-basis D̄, W, P and `G(P)`, U^x and its four products, and a run's `3 s` slabs and their MO images, and pinned their host ends; the fit's on every other GPU |
+//! | [`Mp2HessianStep`] | gpu0 | gpu0 | the DF-MP2 Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the CPHF's and the Z-vector's records, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -176,6 +172,7 @@ pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
     Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
+pub use steps::mp2_hessian::{Mp2HessianOutput, Mp2HessianStep};
 pub use steps::mp2_hessian_response::{
     Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep, Mp2HessianResponseOutput,
     Mp2HessianResponseStep,
@@ -196,6 +193,9 @@ pub use steps::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 /// moments with `[multipoles]` ([`Mp2MultipolesStep`] beside
 /// `"mp2_gradient"`, [`MultipolesStep`] beside the others), the three gradient steps with `[gradient]`, the four
 /// Hessian steps with `[hessian]`, the two MP2 steps with `[mp2]`, the
+/// DF-MP2 gradient's five steps with `"mp2_gradient"`, and with
+/// `"mp2_hessian"` those, `hessian_shell`, `mo_store`, `hessian_response`
+/// and the DF-MP2 Hessian's four steps in place of the DF-RHF Hessian's, the
 /// tables `"rhf"`, `"localization"`,
 /// `"gradient"`, `"hessian"` and `"mp2"` read filled in as the config was parsed
 /// ([`Calculation`]). A step that reads one
@@ -269,13 +269,17 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             // `"mp2_gradient"` reads `[gradient]` for its `terms` alone: the
             // DF-RHF gradient's steps are not its (`docs/mp2_gradient.md`,
             // "Steps").
-            let mp2_gradient = config.calculation == Some(Calculation::Mp2Gradient);
+            let mp2_hessian = config.calculation == Some(Calculation::Mp2Hessian);
+            let mp2_gradient = mp2_hessian || config.calculation == Some(Calculation::Mp2Gradient);
             let fitted = [
                 (
                     DfGradientStep::NAME,
                     config.gradient.is_some() && !mp2_gradient,
                 ),
-                (DfHessianStep::NAME, config.hessian.is_some()),
+                (
+                    DfHessianStep::NAME,
+                    config.hessian.is_some() && !mp2_hessian,
+                ),
                 (HessianResponseStep::NAME, config.hessian.is_some()),
                 (Mp2DfGradientStep::NAME, mp2_gradient),
             ];
@@ -299,12 +303,17 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, DfGradientStep)?;
                 add(d, shared, GradientStep)?;
             }
+            // `"mp2_hessian"` takes the DF-RHF Hessian's response with its
+            // whole stacks, and none of its other steps
+            // (`docs/mp2_hessian.md`, "Steps").
             if config.hessian.is_some() {
                 add(d, shared, HessianShellStep)?;
-                add(d, shared, OneElectronHessianStep)?;
-                add(d, shared, DfHessianStep)?;
                 add(d, shared, HessianResponseStep)?;
-                add(d, shared, HessianStep)?;
+                if !mp2_hessian {
+                    add(d, shared, OneElectronHessianStep)?;
+                    add(d, shared, DfHessianStep)?;
+                    add(d, shared, HessianStep)?;
+                }
             }
             if config.mp2.is_some() {
                 add(d, shared, Mp2PairsStep)?;
@@ -316,6 +325,12 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, Mp2ResponseStep)?;
                 add(d, shared, Mp2DfGradientStep)?;
                 add(d, shared, Mp2GradientStep)?;
+            }
+            if mp2_hessian {
+                add(d, shared, Mp2DfHessianStep)?;
+                add(d, shared, Mp2HessianAmplitudesStep)?;
+                add(d, shared, Mp2HessianResponseStep)?;
+                add(d, shared, Mp2HessianStep)?;
             }
         }
     }

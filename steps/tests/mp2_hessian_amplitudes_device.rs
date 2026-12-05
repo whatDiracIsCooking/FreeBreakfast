@@ -1,9 +1,7 @@
 //! `mp2_hessian_amplitudes` on a card (tier 4, `docs/mp2_hessian.md`, "The
 //! first-order response", "The Hessian", "The bars"): the DF-MP2 Hessian's
-//! amplitudes' loop after the SCF, `hessian_response` keeping its whole
-//! stacks beside `[mp2]`, `mp2_pairs` and `mp2_density`,
-//! `[mp2_hessian_amplitudes]` beside `calculation = "mp2_gradient"`
-//! standing in for `"mp2_hessian"`.
+//! amplitudes' loop through `calculation = "mp2_hessian"`'s own plan,
+//! `hessian_response` keeping its whole stacks for it.
 //!
 //! The SCF is loaded from `h2o_skew_ccpvdz`, the dense script's skew water
 //! in cc-pVDZ / cc-pVDZ-JKFIT, converged to 1e-12 Eh and a commutator of
@@ -38,15 +36,10 @@
 
 mod common;
 
-use std::sync::Arc;
-
-use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GradientTable, GuessStep,
-    HessianResponseStep, HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep,
-    Mp2HessianAmplitudesStep, Mp2PairsStep, Mp2Table, OrthogonalizerStep, OverlapStep, ScfStep,
-    StepTable,
+    Calculation, Config, HessianResponseStep, MainBus, Mp2DensityStep, Mp2HessianAmplitudesStep,
+    ScfStep,
 };
 use serde_json::Value;
 
@@ -58,47 +51,19 @@ const PART_BAR: f64 = 1e-9;
 /// A placement against the plain run, of each array's largest element.
 const PLACEMENT_BAR: f64 = 1e-10;
 
-/// The skew water's config, its SCF loaded, `frozen` orbitals out of the
-/// correlation, `[hessian]` at the tight CPHF and `[mp2_hessian_amplitudes]`
-/// set beside `calculation = "mp2_gradient"`.
+/// The skew water's config under `calculation = "mp2_hessian"`, its SCF
+/// loaded, `frozen` orbitals out of the correlation, `[hessian]` at the
+/// tight CPHF.
 fn water(frozen: usize) -> Config {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.calculation = Some(Calculation::Mp2Gradient);
-    config.gradient = Some(GradientTable::default());
-    config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
-    config.mp2_hessian_amplitudes = Some(StepTable::default());
+    let config = common::mp2_hessian(
+        common::loaded("h2o_skew_ccpvdz", Calculation::Hessian),
+        frozen,
+    );
     assert_eq!(
         config.hessian.as_ref().unwrap().tolerance,
         common::TIGHT_CPHF
     );
     config
-}
-
-/// The chain to the SCF, the Hessian's response with its whole stacks, the
-/// pairs, the density phase and the step, a `Dag` of their own, budgeted
-/// and run on the card.
-// FULL CHAIN: the graph of a config its caller built, loaded from the skew water's run directory (`water`); no calculation plans mp2_hessian_amplitudes yet.
-fn ran(config: Config) -> Plan<MainBus> {
-    let executor = Executor::new(config.resources.host_task_threads);
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(MoStoreStep)
-        .add(HessianShellStep)
-        .add(HessianResponseStep)
-        .add(Mp2PairsStep)
-        .add(Mp2DensityStep)
-        .add(Mp2HessianAmplitudesStep);
-    let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
-    let plan = dag.build(bus).expect("the graph builds");
-    plan.budget(&executor).expect("the plan budgets");
-    plan.execute(&executor).expect("the steps run");
-    plan
 }
 
 /// The case of `file` whose `key` is `value`.
@@ -201,7 +166,7 @@ fn add_block(
 fn waters_first_order_density_and_amplitudes_part_match_the_references() {
     let _card = common::hold_the_card();
     for (frozen, name) in [(0, "h2o_ccpvdz"), (1, "h2o_ccpvdz_fc")] {
-        let plan = ran(water(frozen));
+        let plan = common::planned_and_run(water(frozen));
         let shared = plan.bus().shared();
         let d = &shared.dims;
         let (n, o, x_all) = (d.n_ao, d.n_beta, 3 * d.n_atom);
@@ -263,44 +228,6 @@ fn waters_first_order_density_and_amplitudes_part_match_the_references() {
     }
 }
 
-/// The least `[eri] mem_per_gpu` that holds every call of the chain of
-/// `config` on `gpus` GPUs, read from a dry setup: the Hessian's response
-/// at a batch of one atom, the pairs' transform, and the step's calls.
-fn least_eri(config: &Config, gpus: usize) -> u64 {
-    let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
-    let shared = bus.shared();
-    let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
-    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
-    let (n, o) = (d.n_ao, d.n_beta);
-    let (a, v) = (o - frozen, n - o);
-    [
-        EriManager::jk_derivative_least(&d.eri, aux, o, 1),
-        EriManager::jk_least(&d.eri, (Some(o), 1), (6, 2)),
-        EriManager::transform_least(&d.eri, (a, v)),
-        EriManager::transform_derivative_least(&d.eri, aux, (a, v)),
-        EriManager::lambda_least(&d.eri, (v, a)),
-        EriManager::lambda_least(&d.eri, (a, v)),
-        EriManager::transform_least(&d.eri, (n, o)),
-        EriManager::coulomb_vector_least(&d.eri),
-        EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus),
-        EriManager::three_center_least(&d.eri, aux, (v, a), 1, gpus),
-    ]
-    .into_iter()
-    .map(|bytes| bytes.0 as u64)
-    .fold(EriStep::least_mem_per_gpu(d, 2), u64::max)
-}
-
-/// The least `[mp2] mem_per_gpu` of the step on `config`: one atom's
-/// first-order `B_ia` and the response phase's least.
-fn least_mp2(config: &Config) -> u64 {
-    let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
-    let shared = bus.shared();
-    let d = &shared.dims;
-    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
-    let (q, a, v) = (d.eri.n_aux, d.n_beta - frozen, d.n_ao - d.n_beta);
-    (24 * q * a * v + fb_mp2::ResponsePhase::least_bytes(q, a, v)) as u64
-}
-
 /// Water with its core frozen at one atom a batch and the narrowest
 /// buffers (the least `[mp2]` and `[eri] mem_per_gpu`), and at the plain
 /// limits on two logical GPUs of one card, each against the plain run
@@ -326,16 +253,20 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part() {
             out.rotated().to_vec(),
         ]
     };
-    let plain = ran(water(1));
+    let plain = common::planned_and_run(water(1));
     assert_eq!(plain.output(Mp2HessianAmplitudesStep).atoms(), 3);
     let want = arrays(&plain);
     let mut narrow = water(1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(least_eri(&narrow, 1));
-    narrow.mp2.as_mut().unwrap().mem_per_gpu = Some(least_mp2(&narrow));
+    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
+    let (q, a, v) = {
+        let d = &plain.bus().shared().dims;
+        (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)
+    };
+    narrow.mp2.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_mp2(q, a, v));
     let mut two = water(1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("one atom a batch", narrow), ("two GPUs", two)] {
-        let plan = ran(config);
+        let plan = common::planned_and_run(config);
         if what == "one atom a batch" {
             assert_eq!(plan.output(Mp2HessianAmplitudesStep).atoms(), 1);
         }

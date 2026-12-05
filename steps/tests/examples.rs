@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 16] = [
+const EXAMPLES: [&str; 17] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -71,6 +71,7 @@ const EXAMPLES: [&str; 16] = [
     "hessian.toml",
     "mp2.toml",
     "mp2_gradient.toml",
+    "mp2_hessian.toml",
     "resources.toml",
     "two_gpus.toml",
     "multipoles.toml",
@@ -572,6 +573,71 @@ fn mp2_gradient_example() {
     assert!(
         !dir.join("mp2_fitted_store.npy").exists(),
         "the store is off"
+    );
+}
+
+/// The DF-MP2 Hessian's example writes the gradient's files and both its
+/// own: `hessian.npy`, water's nine coordinates square, symmetric bitwise,
+/// and `hessian.json`, its three parts by name summing to the file within
+/// half its `asymmetry` (plus 1e-12 of the sum's reassociation), its
+/// `sum_rule` under 1e-8 (`docs/mp2_hessian.md`, "The bars"), the CPHF's
+/// and the Z-vector's residuals and three frequencies ascending.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn mp2_hessian_example() {
+    let dir = ran("example_mp2_hessian", "mp2_hessian.toml");
+    for file in ["gradient.npy", "gradient.json", "mp2.json"] {
+        assert!(dir.join(file).exists(), "{file} is written");
+    }
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [9, 9], "water's coordinates square");
+    let at = |r: usize, c: usize| h.data[r + 9 * c];
+    for r in 0..9 {
+        for c in 0..9 {
+            assert_eq!(at(r, c).to_bits(), at(c, r).to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    println!("hessian.json: {text}");
+    let terms = json["terms"].as_object().expect("terms = true writes them");
+    let names: BTreeSet<&str> = terms.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from(["amplitudes", "explicit", "response"]),
+        "{text}"
+    );
+    let mut summed = [0.0; 81];
+    for term in terms.values() {
+        for (r, row) in term.as_array().unwrap().iter().enumerate() {
+            for (c, v) in row.as_array().unwrap().iter().enumerate() {
+                summed[9 * r + c] += v.as_f64().unwrap();
+            }
+        }
+    }
+    let asymmetry = json["asymmetry"].as_f64().unwrap();
+    let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
+    assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    assert!(json["sum_rule"].as_f64().unwrap() < 1e-8, "{text}");
+    assert!(
+        json["cphf"]["residual"].as_f64().unwrap() <= 1e-10,
+        "{text}"
+    );
+    assert!(
+        json["z_vector"]["residual"].as_f64().unwrap() < 1e-9,
+        "{text}"
+    );
+    let frequencies: Vec<f64> = json["frequencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_f64().unwrap())
+        .collect();
+    assert_eq!(frequencies.len(), 3, "{text}");
+    assert!(frequencies.windows(2).all(|w| w[0] <= w[1]), "{text}");
+    assert!(
+        json.get("intensities").is_none(),
+        "no intensities yet: {text}"
     );
 }
 

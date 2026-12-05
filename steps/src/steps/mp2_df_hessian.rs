@@ -11,9 +11,7 @@
 //! each term `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, in
 //! hartree/bohr².
 //!
-//! No `calculation` plans it yet: `[mp2_df_hessian]` beside `calculation =
-//! "mp2_gradient"` stands in for `calculation = "mp2_hessian"` (#2634)
-//! ([`planned`]), for a caller that adds the step to its own `Dag`; with
+//! `calculation = "mp2_hessian"` plans it ([`mp2_hessian::planned`]); with
 //! it `mp2_df_gradient` keeps what the step reads, and the `eri` step makes
 //! the ERI buffer at its least ([`least`]).
 //!
@@ -38,16 +36,10 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::orbitals;
-use crate::steps::mp2_gradient::{self, Mp2DfGradientStep, Mp2ResponseStep};
+use crate::steps::mp2_gradient::{Mp2DfGradientStep, Mp2ResponseStep};
+use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, table};
-
-/// Whether `config` plans `mp2_df_hessian`: `[mp2_df_hessian]` beside
-/// `calculation = "mp2_gradient"`. A stand-in for `calculation =
-/// "mp2_hessian"`, which plans the chain once its last steps are built.
-pub(crate) fn planned(config: &Config) -> bool {
-    mp2_gradient::planned(config) && config.mp2_df_hessian.is_some()
-}
 
 /// The cross terms' least batch: one column of the store and one of its
 /// partner ([`EriManager::hessian_least`] at two).
@@ -56,13 +48,16 @@ const CROSS_COLUMNS: usize = 2;
 /// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
 /// least, `least` raised to the cross terms' batch of one column a side
 /// ([`EriManager::hessian_least`] at two) when the plan has the step
-/// ([`planned`]) and the derivatives reach its basis; `least` as it is
+/// ([`mp2_hessian::planned`]) and the derivatives reach its basis; `least` as it is
 /// otherwise. The explicit pass's least is pass two's, which
 /// `mp2_gradient::least` folds in already.
 pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let d = &shared.dims;
     match shared.aux.as_ref() {
-        Some(aux) if planned(&shared.config) && EriManager::derivatives_reach(&d.eri).is_ok() => {
+        Some(aux)
+            if mp2_hessian::planned(&shared.config)
+                && EriManager::derivatives_reach(&d.eri).is_ok() =>
+        {
             let cross = EriManager::hessian_least(&d.eri, aux, d.n_beta, CROSS_COLUMNS);
             (least.0.max(cross.0), least.1.max(cross.1))
         }
@@ -202,7 +197,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or no `[eri]`; when the plan does
-    /// not keep `mp2_df_gradient`'s sides (`planned`); for a load of
+    /// not keep `mp2_df_gradient`'s sides (no `calculation = "mp2_hessian"`); for a load of
     /// `mp2_df_gradient` when this step does not load, its kept sides being
     /// in no file. `Unsupported`: a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
@@ -213,11 +208,10 @@ impl Step<MainBus> for Mp2DfHessianStep {
         let dims = &shared.dims;
         orbitals(config, dims)
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
-        if !planned(config) {
+        if !mp2_hessian::planned(config) {
             return Err(Error::config(format!(
-                "the {} step runs beside calculation = \"mp2_gradient\" with [{}] set, which \
-                 keeps mp2_df_gradient's sides for it",
-                Self::NAME,
+                "the {} step runs under calculation = \"mp2_hessian\", which keeps \
+                 mp2_df_gradient's sides for it",
                 Self::NAME
             )));
         }

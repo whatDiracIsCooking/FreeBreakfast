@@ -32,8 +32,11 @@ use std::path::{Path, PathBuf};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
-use fb_core_gpu::flow::{ScopeTime, Step};
-use fb_steps::{Calculation, Config, MainBus, Run, ScfStep, ScfTable, run};
+use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
+use fb_steps::{
+    Calculation, Config, EriManager, EriStep, HessianTable, MainBus, Mp2Table, Run, ScfStep,
+    ScfTable, plan, run,
+};
 
 pub mod dimer;
 pub mod fd;
@@ -589,4 +592,70 @@ pub fn bytes_of(value: &str) -> u64 {
         "GiB" => 1 << 30,
         _ => panic!("a DRM memory unit: {value}"),
     }
+}
+
+/// `config` as `calculation = "mp2_hessian"` (`docs/mp2_hessian.md`):
+/// `frozen` orbitals out of the correlation, `[hessian]` at
+/// [`TIGHT_CPHF`], the calculation's default, and no `[gradient]`, which
+/// it does not read.
+// FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) or a reference's.
+pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
+    config.calculation = Some(Calculation::Mp2Hessian);
+    config.gradient = None;
+    config
+        .hessian
+        .get_or_insert_with(HessianTable::default)
+        .tolerance = TIGHT_CPHF;
+    config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
+    config
+}
+
+/// The calculation's own plan of `config`, budgeted and run on the card.
+// FULL CHAIN: the graph of a config its caller built, loaded from a run directory (`loaded`) or a reference's.
+pub fn planned_and_run(config: Config) -> Plan<MainBus> {
+    let executor = Executor::new(config.resources.host_task_threads);
+    let plan = plan(MainBus::setup(config, Backing::Real).expect("setup")).expect("the plan");
+    plan.budget(&executor).expect("the plan budgets");
+    plan.execute(&executor).expect("the steps run");
+    plan
+}
+
+/// The least `[eri] mem_per_gpu` that holds every call of
+/// `calculation = "mp2_hessian"`'s plan of `config` on `gpus` GPUs, read
+/// from a dry setup: the gradient's chain's, `hessian_response`'s and the
+/// three parts'.
+pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
+    let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
+    let shared = bus.shared();
+    let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
+    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
+    let (n, o) = (d.n_ao, d.n_beta);
+    let (a, v) = (o - frozen, n - o);
+    [
+        EriManager::jk_derivative_least(&d.eri, aux, o, 1),
+        EriManager::jk_derivative_least(&d.eri, aux, 2 * n, 1),
+        EriManager::lambda_derivative_least(&d.eri, aux, (a, v), 1),
+        EriManager::jk_least(&d.eri, (Some(o), 1), (6, 2)),
+        EriManager::transform_least(&d.eri, (a, v)),
+        EriManager::transform_derivative_least(&d.eri, aux, (a, v)),
+        EriManager::lambda_least(&d.eri, (v, a)),
+        EriManager::lambda_least(&d.eri, (a, v)),
+        EriManager::transform_least(&d.eri, (n, o)),
+        EriManager::coulomb_vector_least(&d.eri),
+        EriManager::hessian_least(&d.eri, aux, o, 2),
+        EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus),
+        EriManager::three_center_least(&d.eri, aux, (v, a), 1, gpus),
+    ]
+    .into_iter()
+    .map(|bytes| bytes.0 as u64)
+    .fold(EriStep::least_mem_per_gpu(d, 2), u64::max)
+}
+
+/// The least `[mp2] mem_per_gpu` of `calculation = "mp2_hessian"` on `n_aux`
+/// aux functions, `a` active occupied and `v` virtual orbitals: the larger
+/// of the density phase's least and one atom's first-order `B_ia`, three
+/// slabs, with the response phase's least.
+pub fn mp2_hessian_least_mp2(q: usize, a: usize, v: usize) -> u64 {
+    fb_mp2::DensityPhase::least_bytes(q, a, v)
+        .max(24 * q * a * v + fb_mp2::ResponsePhase::least_bytes(q, a, v)) as u64
 }

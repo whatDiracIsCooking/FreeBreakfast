@@ -1,0 +1,45 @@
+# The analytic nuclear Hessian of water's closed-shell DF-MP2 energy in
+# cc-pVDZ, over the DF-RHF's own fit in cc-pVDZ-JKFIT, the 1s core of oxygen
+# frozen, and its harmonic frequencies. Writes the SCF's, mp2.toml's and
+# mp2_gradient.toml's products, then hessian.npy (3 n_atom x 3 n_atom,
+# hartree/bohr^2, symmetric, the xyz file's atom order) and hessian.json
+# (with the CPHF's and the Z-vector's residuals), beside budget.txt and
+# timing.json.
+calculation = "mp2_hessian"   # the chain to the SCF, the MP2 energy and gradient, then the Hessian; a closed shell only
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the Hessian reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the MP2 Hessian is first order in the orbitals' error: tighten the SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[mp2]                  # optional
+frozen_core = true     # default true: the chemical core by element
+
+[hessian]              # optional; the CPHF's keys and terms alone, the Hessian's files being [mp2_hessian]'s
+terms = true           # default false: hessian.json holds the explicit, amplitudes' and response parts too
+tolerance = 1e-10      # default 1e-10 here (1e-6 under "hessian"): the MP2 Hessian is first order in the CPHF's residual
+max_iterations = 100   # the most CPHF sweeps a batch takes, the default
+
+[mp2_df_hessian]       # load: read the explicit Hessian part's eight terms; write: them, off by default
+load = false
+write = false
+
+[mp2_hessian_amplitudes] # load: read the amplitudes' Hessian part and its first-order stacks; write: them, off by default
+load = false
+write = false
+
+[mp2_hessian_response] # load: read the response Hessian part's eight terms; write: them, off by default
+load = false
+write = false
+
+[mp2_hessian]          # load: read hessian.npy and hessian.json from the input; write: them, on by default
+load = false
+write = true

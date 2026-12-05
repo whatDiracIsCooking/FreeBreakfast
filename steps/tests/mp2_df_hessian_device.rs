@@ -1,7 +1,6 @@
 //! `mp2_df_hessian` on a card (tier 4, `docs/mp2_hessian.md`, "The
-//! Hessian", "The bars"): the DF-MP2 Hessian's explicit part after the
-//! gradient's chain, `[mp2_df_hessian]` beside `calculation =
-//! "mp2_gradient"` standing in for `"mp2_hessian"`, against the dense
+//! Hessian", "The bars"): the DF-MP2 Hessian's explicit part through
+//! `calculation = "mp2_hessian"`'s own plan, against the dense
 //! script's (`data/mp2_hessian_dense.py`, `data/mp2_hessian_terms.json`:
 //! every equation of the page in NumPy over PySCF's integrals and the same
 //! fit).
@@ -35,16 +34,7 @@
 
 mod common;
 
-use std::sync::Arc;
-
-use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
-use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GradientTable, GuessStep,
-    MainBus, MetricStep, Mp2DensityStep, Mp2DfGradientStep, Mp2DfHessianStep, Mp2LagrangianStep,
-    Mp2PairsStep, Mp2ResponseStep, Mp2Step, Mp2Table, OrthogonalizerStep, OverlapStep, ScfStep,
-    StepTable,
-};
+use fb_steps::{Calculation, Config, Mp2DfHessianStep};
 use serde_json::Value;
 
 /// The bar on an element against the dense script's, of its largest.
@@ -70,42 +60,13 @@ fn reference(frozen: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The skew water's config, its SCF loaded, `frozen` orbitals out of the
-/// correlation and `[mp2_df_hessian]` set.
+/// The skew water's config under `calculation = "mp2_hessian"`, its SCF
+/// loaded, `frozen` orbitals out of the correlation.
 fn water(frozen: usize) -> Config {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
-    config.calculation = Some(Calculation::Mp2Gradient);
-    config.gradient = Some(GradientTable::default());
-    config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
-    config.mp2_df_hessian = Some(StepTable::default());
-    config
-}
-
-/// The gradient's chain to `mp2_df_gradient` and `mp2_df_hessian`, a
-/// `Dag` of their own, budgeted and run on the card.
-// FULL CHAIN: the graph of a config its caller built, loaded from the skew water's run directory (`water`); no calculation plans mp2_df_hessian yet.
-fn ran(config: Config) -> Plan<MainBus> {
-    let executor = Executor::new(config.resources.host_task_threads);
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(Mp2PairsStep)
-        .add(Mp2Step)
-        .add(Mp2DensityStep)
-        .add(Mp2LagrangianStep)
-        .add(Mp2ResponseStep)
-        .add(Mp2DfGradientStep)
-        .add(Mp2DfHessianStep);
-    let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
-    let plan = dag.build(bus).expect("the graph builds");
-    plan.budget(&executor).expect("the plan budgets");
-    plan.execute(&executor).expect("the steps run");
-    plan
+    common::mp2_hessian(
+        common::loaded("h2o_skew_ccpvdz", Calculation::Hessian),
+        frozen,
+    )
 }
 
 /// The explicit part, every electron correlated and oxygen's 1s frozen,
@@ -116,7 +77,7 @@ fn ran(config: Config) -> Plan<MainBus> {
 fn waters_explicit_part_matches_the_dense_script() {
     let _card = common::hold_the_card();
     for frozen in [0, 1] {
-        let plan = ran(water(frozen));
+        let plan = common::planned_and_run(water(frozen));
         let out = plan.output(Mp2DfHessianStep);
         let want = reference(frozen);
         assert_eq!(out.total().len(), want.len(), "3 n_atom × 3 n_atom");
@@ -142,38 +103,13 @@ fn waters_explicit_part_matches_the_dense_script() {
     }
 }
 
-/// The least `[eri] mem_per_gpu` that holds every call of the chain of
-/// `config` on `gpus` GPUs, read from a dry setup: the gradient's
-/// (`mp2_gradient_device.rs`'s `least_eri`) and the cross terms' batch of
-/// one column a side.
-fn least_eri(config: &Config, gpus: usize) -> u64 {
-    let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
-    let shared = bus.shared();
-    let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
-    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
-    let (n, o) = (d.n_ao, d.n_beta);
-    let (a, v) = (o - frozen, n - o);
-    [
-        EriManager::transform_least(&d.eri, (a, v)).0,
-        EriManager::lambda_least(&d.eri, (v, a)).0,
-        EriManager::lambda_least(&d.eri, (a, v)).0,
-        EriManager::transform_least(&d.eri, (n, o)).0,
-        EriManager::coulomb_vector_least(&d.eri).0,
-        EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus).0,
-        EriManager::hessian_least(&d.eri, aux, o, 2).0,
-    ]
-    .into_iter()
-    .map(|bytes| bytes as u64)
-    .fold(EriStep::least_mem_per_gpu(d, 2), u64::max)
-}
-
 /// Water with its core frozen at the least `[eri] mem_per_gpu` that holds
 /// every call (every row of B streamed, the cross terms' column batches at
 /// the narrowest that limit gives), and at the
 /// plain limits on two logical GPUs of one card, each against the plain
 /// run within [`PLACEMENT_BAR`] of its largest element.
 ///
-/// Slow (`docs/testing.md`, "Slow cases"): the gradient's chain three
+/// Slow (`docs/testing.md`, "Slow cases"): the calculation's chain three
 /// times; `waters_explicit_part_matches_the_dense_script` is its family's
 /// representative.
 #[test]
@@ -183,15 +119,15 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {
         return;
     }
     let _card = common::hold_the_card();
-    let plain = ran(water(1));
+    let plain = common::planned_and_run(water(1));
     let want = plain.output(Mp2DfHessianStep).total().to_vec();
     let largest = common::max_abs(&want);
     let mut narrow = water(1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(least_eri(&narrow, 1));
+    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let mut two = water(1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
-        let plan = ran(config);
+        let plan = common::planned_and_run(config);
         let got = plan.output(Mp2DfHessianStep).total().to_vec();
         let off = common::max_abs_difference(&got, &want);
         println!(
