@@ -14,6 +14,10 @@ name = "cc-pvdz"
 [eri]                  # required by "hessian"; [eri], [scf] and [gradient] keep their defaults
 aux_basis = "cc-pvdz-jkfit"
 
+[hessian_shell]        # the one-electron second derivatives by shell pair, built beside the SCF; load: read them from the input's files; write: them, off by default
+load = false
+write = false
+
 [one_electron_hessian]   # load: read its terms from the input's files; write: them, off by default
 load = false
 write = false

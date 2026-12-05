@@ -38,7 +38,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor};
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
+    Calculation, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
     OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
@@ -76,6 +76,7 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
         .add(MetricStep)
         .add(EriStep)
         .add(ScfStep)
+        .add(HessianShellStep)
         .add(OneElectronHessianStep);
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag

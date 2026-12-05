@@ -25,6 +25,7 @@ pub mod guess;
 mod harmonic;
 pub mod hessian;
 pub mod hessian_response;
+pub mod hessian_shell;
 pub mod localization;
 pub mod metric;
 #[allow(
@@ -573,7 +574,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 24, "the steps");
+        assert_eq!(steps, 25, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

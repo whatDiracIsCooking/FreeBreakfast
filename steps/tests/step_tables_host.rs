@@ -20,14 +20,14 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
-    HessianResponseStep, HessianStep, LocalizationStep, MainBus, MetricStep, Mp2DensityStep,
-    Mp2DfGradientStep, Mp2GradientStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
-    OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
-    plan,
+    HessianResponseStep, HessianShellStep, HessianStep, LocalizationStep, MainBus, MetricStep,
+    Mp2DensityStep, Mp2DfGradientStep, Mp2GradientStep, Mp2LagrangianStep, Mp2PairsStep,
+    Mp2ResponseStep, Mp2Step, OneElectronGradientStep, OneElectronHessianStep, OrthogonalizerStep,
+    OverlapStep, ScfStep, plan,
 };
 
 /// Every step's name, the name of its table.
-const STEPS: [&str; 22] = [
+const STEPS: [&str; 23] = [
     <OverlapStep as Step<MainBus>>::NAME,
     <CoreHamiltonianStep as Step<MainBus>>::NAME,
     <GuessStep as Step<MainBus>>::NAME,
@@ -50,10 +50,11 @@ const STEPS: [&str; 22] = [
     <Mp2ResponseStep as Step<MainBus>>::NAME,
     <Mp2DfGradientStep as Step<MainBus>>::NAME,
     <Mp2GradientStep as Step<MainBus>>::NAME,
+    <HessianShellStep as Step<MainBus>>::NAME,
 ];
 
 /// The steps whose table holds `load` and `write` alone, new with them.
-const STEP_TABLES: [&str; 15] = [
+const STEP_TABLES: [&str; 16] = [
     "overlap",
     "core_hamiltonian",
     "orthogonalizer",
@@ -69,6 +70,7 @@ const STEP_TABLES: [&str; 15] = [
     "mp2_response",
     "mp2_df_gradient",
     "mp2_gradient",
+    "hessian_shell",
 ];
 
 /// The steps with results, which write by default under any calculation.

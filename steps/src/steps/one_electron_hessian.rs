@@ -5,9 +5,12 @@
 //! (`docs/hessian.md`, "The equations", "Steps"). D is the SCF's host
 //! copy; W = 2 C_occ diag(ε_occ) C_occᵀ is formed on the host into the
 //! step's pinned scratch, as `one_electron_gradient` forms it. The three
-//! second derivatives are `fb-integrals-host`'s, each contracted with its
-//! matrix inside the host integrals' pool. A host step: no GPU, no
-//! library, no lock, so the executor runs it beside the device work.
+//! second derivatives are `hessian_shell`'s store, built beside the SCF;
+//! this step contracts each with its matrix inside the host integrals'
+//! pool, a dot of each shell pair's block with the same block of D or W
+//! ([`HessianLayout`](fb_integrals_host::hessian_store::HessianLayout)), and
+//! computes no integral. A host step: no GPU, no library, no lock, so the
+//! executor runs it beside the device work.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`
@@ -23,6 +26,7 @@ use fb_core_gpu::scope;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::{read_square, write_square};
+use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, staging};
@@ -78,7 +82,7 @@ const FILES: [&str; 4] = [
 impl Step<MainBus> for OneElectronHessianStep {
     const NAME: &'static str = "one_electron_hessian";
     type Output = OneElectronHessianOutput;
-    type Reads = (ScfStep,);
+    type Reads = (ScfStep, HessianShellStep);
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronHessianOutput> {
         &bus.one_electron_hessian
@@ -136,18 +140,14 @@ impl Step<MainBus> for OneElectronHessianStep {
         let mut w = scratch.pinned(GPU0, staging(n * n).1);
         let _terms = scope!(info, "one-electron terms");
         energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
-        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-        let basis = &shared.basis;
-        let integrals = scope!("second-derivative integrals");
+        let store = view.read(HessianShellStep);
+        let layout = store.layout();
+        let integrals = scope!("second-derivative contractions");
         let (kinetic, potential, overlap) = shared.host_pool().install(|| {
             (
-                fb_integrals_host::t_kinetic_hessian::kinetic_hessian(basis, scf.d()),
-                fb_integrals_host::v_potential_en_hessian::potential_en_hessian(
-                    basis,
-                    &charges,
-                    scf.d(),
-                ),
-                fb_integrals_host::s_overlap_hessian::overlap_hessian(basis, &w),
+                layout.contract_invariant(store.kinetic(), scf.d()),
+                layout.contract_potential_en(store.potential(), scf.d()),
+                layout.contract_invariant(store.overlap(), &w),
             )
         });
         drop(integrals);

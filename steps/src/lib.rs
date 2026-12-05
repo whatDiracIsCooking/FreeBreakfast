@@ -35,8 +35,8 @@
 //! reads `overlap` and `scf`, and `stability` (with `[stability]`) reads
 //! `eri` and `scf`. With `[gradient]`, `one_electron_gradient`
 //! reads `scf`, `df_gradient` reads `eri` and `scf`, and `gradient` reads
-//! the two and `scf`. With `[hessian]`, `one_electron_hessian` reads
-//! `scf`, `df_hessian` reads `eri`, `scf` and `df_gradient`,
+//! the two and `scf`. With `[hessian]`, `hessian_shell` reads nothing,
+//! `one_electron_hessian` reads `scf` and `hessian_shell`, `df_hessian` reads `eri`, `scf` and `df_gradient`,
 //! `hessian_response` reads `eri` and `scf`, and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads
 //! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
@@ -64,6 +64,7 @@
 //! | [`DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on every GPU, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
 //! | [`GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | none |
 //! | [`OneElectronHessianStep`] | host | none | `Σ D d²T`, `Σ D d²V`, `−Σ W d²S` and the nuclear repulsion's second derivative on the host, `3 n_atom × 3 n_atom` each | W, `n_ao²`, pinned |
+//! | [`HessianShellStep`] | host | none | the one-electron second derivatives uncontracted, each shell pair's blocks of S's, T's and V's (V's at its kept pairs), and their layout, on the host heap | none |
 //! | [`DfHessianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, D, d, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, and its host end |
 //! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, the CPHF's U and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U, the CPHF's vectors and the closing products; their pinned staging |
 //! | [`HessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its five terms; its asymmetry and sum rule, the CPHF's record, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
@@ -138,6 +139,7 @@ pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, Grad
 pub use steps::guess::{GuessOutput, GuessStep};
 pub use steps::hessian::{DfHessianOutput, DfHessianStep, HessianOutput, HessianStep};
 pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
+pub use steps::hessian_shell::{HessianShellOutput, HessianShellStep};
 pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
@@ -248,6 +250,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, GradientStep)?;
             }
             if config.hessian.is_some() {
+                add(d, shared, HessianShellStep)?;
                 add(d, shared, OneElectronHessianStep)?;
                 add(d, shared, DfHessianStep)?;
                 add(d, shared, HessianResponseStep)?;

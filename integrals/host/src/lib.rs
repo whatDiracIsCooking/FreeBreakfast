@@ -21,6 +21,9 @@
 //!   [`v_potential_en_hessian`]: the second nuclear derivatives of S, T
 //!   and V, each contracted with a caller's spherical matrix into a
 //!   `3 n_atom × 3 n_atom` Hessian.
+//! - [`hessian_store`]: the second derivatives of S, T and V uncontracted,
+//!   by shell pair, laid out by its [`HessianLayout`](hessian_store::HessianLayout),
+//!   V's pairs screened, and their contractions with a matrix.
 //! - [`one_electron_derivative`]: the first derivatives of S, T and V as
 //!   spherical matrices for a run of atoms, the CPHF's right-hand sides'.
 //! - [`r_moment`]: the multipole moment integrals about a fixed origin,
@@ -69,6 +72,7 @@ pub mod df_metric_gradient;
 pub mod df_metric_hessian;
 mod gradients;
 mod hermite;
+pub mod hessian_store;
 pub mod mu_dipole_gradient;
 pub mod one_electron_derivative;
 pub mod pool;
