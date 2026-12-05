@@ -78,6 +78,12 @@
 //!   GPU's only by the kernel's atomic adds into X and the order of the
 //!   sums: `√N ε` relative, far under the bar the page's "The bars" sets
 //!   for the order of the sums.
+//! - **A store and its partner.** The cross terms over a store and a
+//!   partner of their own at every orbital (k = `n_mo`), whose right
+//!   factors are C times two `n_occ × n_mo` matrices V and W with `V Wᵀ =
+//!   1`, so the two-sided products reduce to the DF-RHF ones the
+//!   reference holds; and one column a batch and two logical GPUs against
+//!   one walk on one, within 1e-10 of each term's largest element.
 
 #![allow(
     clippy::disallowed_macros,
@@ -150,6 +156,10 @@ enum Job {
     /// terms too, the ERI buffer sized for that many occupied columns a
     /// batch.
     Hessian { split: bool, cross: Option<usize> },
+    /// The explicit pass, fused, and the cross terms over a store and a
+    /// partner of every orbital ([`partner_factors`]), the ERI buffer
+    /// sized for that many columns a batch.
+    Partner { columns: usize },
 }
 
 /// What every step of a plan reads.
@@ -230,6 +240,10 @@ impl Step<Run> for EriS {
                 cross: Some(columns),
                 ..
             } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, columns),
+            // A store with a partner takes twice a column's blocks.
+            Job::Partner { columns } => {
+                EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, 2 * columns)
+            }
             _ => (0, 0),
         };
         let manager = EriManager::new(
@@ -295,6 +309,11 @@ struct ProbeOutput {
     gradient: Vec<f64>,
     cross: [Vec<f64>; 2],
     jk_width: usize,
+    /// For [`Job::Partner`]: the store's and the partner's right factors,
+    /// `n_ao × n_ao` each, the partner's density, `n_ao²`, and the
+    /// factors' staging.
+    partner: Option<[DeviceBuf<f64>; 3]>,
+    h_partner: Option<PinnedBuf<f64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -324,7 +343,9 @@ impl Step<Run> for Probe {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
         let (device, pinned) = match s.job {
             Job::Gradient => EriManager::gradient_scratch(&s.dims, n_atom),
-            Job::Hessian { .. } => EriManager::hessian_scratch(&s.dims, n_atom, 1),
+            Job::Hessian { .. } | Job::Partner { .. } => {
+                EriManager::hessian_scratch(&s.dims, n_atom, 1)
+            }
         };
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
@@ -345,6 +366,9 @@ impl Step<Run> for Probe {
             gradient: vec![0.0; n3],
             cross: [vec![0.0; n3 * n3], vec![0.0; n3 * n3]],
             jk_width: 0,
+            partner: matches!(s.job, Job::Partner { .. })
+                .then(|| std::array::from_fn(|_| budget.device(0, n * n))),
+            h_partner: matches!(s.job, Job::Partner { .. }).then(|| budget.pinned(0, n * n)),
         })
     }
 
@@ -392,6 +416,58 @@ impl Step<Run> for Probe {
                     }
                 },
             ),
+            Job::Partner { .. } => {
+                let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
+                metric_derivative_into(&s.aux, &mut h_m1);
+                out.h_m1 = Some(gpu.stream().upload(&mut out.m1, h_m1)?.sync()?);
+                let [cv, cw, d2] = out.partner.as_mut().expect("the partner's buffers");
+                // The partner's density 2D = 4 C Cᵀ, and the two right
+                // factors C V and C W.
+                gpu.gemm(
+                    op_n, op_t, ni, ni, o as i32, 4.0, &out.c, ni, &out.c, ni, 0.0, d2, ni,
+                )?;
+                let (v, w) = partner_factors(o, n);
+                let mut home = out.h_partner.take().expect("the factors' staging is home");
+                for (to, f) in [(&mut *cv, &v), (&mut *cw, &w)] {
+                    home.copy_from_slice(&right_of(&s.c, f, n, o));
+                    home = gpu.stream().upload(to, home)?.sync()?;
+                }
+                out.h_partner = Some(home);
+                let d = fitted_coulomb(&s.pairs, q, o);
+                let d2h: Vec<f64> = d.iter().map(|x| 2.0 * x).collect();
+                let (sv, sw) = (
+                    store_of(&s.pairs, &v, q, o, n),
+                    store_of(&s.pairs, &w, q, o, n),
+                );
+                let pair = (&d[..], part(&out.d, 0, n * n));
+                let [cj, ck] = &mut out.cross;
+                eri.manager.hessian(
+                    &s.dims,
+                    (&s.basis, &s.aux),
+                    held,
+                    scratch,
+                    &[pair],
+                    (&s.pairs, c, c, -1.0),
+                    HessianInto {
+                        three_center: &mut out.hessian[0],
+                        exchange: None,
+                        gradient: None,
+                        cross: Some((
+                            part(&out.m1, 0, 3 * q * q),
+                            [
+                                (&sv[..], c, part(&*cv, 0, n * n), pair),
+                                (
+                                    &sw[..],
+                                    c,
+                                    part(&*cw, 0, n * n),
+                                    (&d2h[..], part(&*d2, 0, n * n)),
+                                ),
+                            ],
+                            [&mut cj[..], &mut ck[..]],
+                        )),
+                    },
+                )
+            }
             Job::Hessian { split, cross } => {
                 if cross.is_some() {
                     let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
@@ -403,19 +479,26 @@ impl Step<Run> for Probe {
                 // The DF-RHF store: the pairs against C on both sides, and
                 // its one pair, d = 2 Σ_i c_ii against D.
                 let d = fitted_coulomb(&s.pairs, q, o);
+                let pair = (&d[..], part(&out.d, 0, n * n));
+                let side = (&s.pairs[..], c, c, pair);
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
                     held,
                     scratch,
-                    &[(&d, part(&out.d, 0, n * n))],
+                    &[pair],
                     (&s.pairs, c, c, -1.0),
                     HessianInto {
                         three_center,
                         exchange: split.then_some(h_k.as_mut_slice()),
                         gradient: Some(&mut out.gradient),
-                        cross: cross
-                            .map(|_| (part(&out.m1, 0, 3 * q * q), [&mut cj[..], &mut ck[..]])),
+                        cross: cross.map(|_| {
+                            (
+                                part(&out.m1, 0, 3 * q * q),
+                                [side, side],
+                                [&mut cj[..], &mut ck[..]],
+                            )
+                        }),
                     },
                 )
             }
@@ -428,6 +511,68 @@ impl Step<Run> for Probe {
 fn fitted_coulomb(pairs: &[f64], q: usize, o: usize) -> Vec<f64> {
     (0..q)
         .map(|row| 2.0 * (0..o).map(|i| pairs[q * (i + o * i) + row]).sum::<f64>())
+        .collect()
+}
+
+/// The partner case's two `n_occ × n_mo` matrices V and W (`n_mo =
+/// n_ao`), column-major: V's rows orthonormal and W = V + N, N seeded with
+/// its rows orthogonal to V's, so `V Wᵀ = 1` while W is no multiple of V.
+/// The store `S V` against `C V` and the partner `S W` against `C W`, both
+/// over the left factor C, leave exchange's cross term `−2 Σ_ij r^x_ij
+/// (V Wᵀ) r^y_ij`, the DF-RHF one.
+fn partner_factors(o: usize, n: usize) -> (Vec<f64>, Vec<f64>) {
+    let at = |i: usize, p: usize| i + o * p;
+    let dot = |a: &[f64], i: usize, b: &[f64], j: usize| {
+        (0..n).map(|p| a[at(i, p)] * b[at(j, p)]).sum::<f64>()
+    };
+    let mut v = seeded(o, n, 3);
+    for i in 0..o {
+        for j in 0..i {
+            let s = dot(&v, i, &v, j);
+            for p in 0..n {
+                v[at(i, p)] -= s * v[at(j, p)];
+            }
+        }
+        let norm = dot(&v, i, &v, i).sqrt();
+        for p in 0..n {
+            v[at(i, p)] /= norm;
+        }
+    }
+    let mut w = seeded(o, n, 11);
+    for i in 0..o {
+        for j in 0..o {
+            let s = dot(&w, i, &v, j);
+            for p in 0..n {
+                w[at(i, p)] -= s * v[at(j, p)];
+            }
+        }
+    }
+    for (x, y) in w.iter_mut().zip(&v) {
+        *x += y;
+    }
+    (v, w)
+}
+
+/// The right factor `C F`, `n × n_mo`, of C (`n × o`) and F (`o × n_mo`),
+/// column-major.
+fn right_of(c: &[f64], f: &[f64], n: usize, o: usize) -> Vec<f64> {
+    let k = f.len() / o;
+    (0..n * k)
+        .map(|e| {
+            let (m, p) = (e % n, e / n);
+            (0..o).map(|j| c[m + n * j] * f[j + o * p]).sum()
+        })
+        .collect()
+}
+
+/// The store `S F`, `n_aux × o × n_mo` at `Q + q (i + o p)`, of the fitted
+/// pairs S (`Q + q (i + o j)`) and F (`o × n_mo`).
+fn store_of(pairs: &[f64], f: &[f64], q: usize, o: usize, k: usize) -> Vec<f64> {
+    (0..q * o * k)
+        .map(|e| {
+            let (qi, p) = (e % (q * o), e / (q * o));
+            (0..o).map(|j| pairs[qi + q * o * j] * f[j + o * p]).sum()
+        })
         .collect()
 }
 
@@ -1368,5 +1513,111 @@ fn the_stores_pass_at_the_narrowest_batches_and_on_two_gpus_is_the_plain_ones() 
             found.jk_width, found.n_aux
         );
         assert!(off <= STORE_BAR, "{what}: off the plain run by {off:e}");
+    }
+}
+
+/// The cross terms over a store and a partner of every orbital (`k =
+/// n_mo`, [`partner_factors`]) at PySCF's C on the skew water: the store
+/// `S V` against C and `C V` with the pair `(d, D)`, the partner `S W`
+/// against C and `C W` with `(2 d, 2 D)`, two sides of their own (no slab
+/// or factor shared). Exchange's `−Σ (r_Sᵀ r_T + r_Tᵀ r_S)` is then
+/// `−2 Σ_ij r^xᵀ_ij (V Wᵀ) r^y_ij`, the DF-RHF one, and Coulomb's `½ (t_Sᵀ
+/// t_T + t_Tᵀ t_S)` twice the DF-RHF one: each against the reference's
+/// cross term (`g^xᵀ M⁻¹ g^y` and `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij` over
+/// libcint's derivatives, `data/df_hessian_reference.py`), Coulomb's
+/// doubled, within the bar of the DF-RHF case, 1e-9 hartree/bohr² of
+/// elements of a few tenths (Coulomb's 2e-9, its terms doubled): the two
+/// codes' fits differ by the rounding of their solves, the JKFIT metric's
+/// conditioning (about 1e5 to 1e6) carrying ε to about 1e-10, and `V Wᵀ`
+/// is the unit matrix to a few ε. It reaches every piece the DF-RHF case
+/// does not: a right factor that is not the left one, `k` past `n_occ`,
+/// two slabs, two Coulomb pairs and the two-sided products.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_store_and_its_partner_of_every_orbital_match_pyscf() {
+    let case = case("h2o");
+    let m = &case.molecule;
+    let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
+    let q = aux_of(m).nao_sphe() as usize;
+    let n_ao = case.c.len() / (fit.pairs.len() / q).isqrt();
+    let job = Job::Partner { columns: n_ao };
+    let out = run_on(&[0], m, Some(&case.c), None, job, &fit.pairs);
+    for (k, what, scale, bar) in [
+        (0, "coulomb", 2.0, 2.0 * PYSCF_BAR),
+        (1, "exchange", 1.0, PYSCF_BAR),
+    ] {
+        let want: Vec<f64> = [&case.cross_coulomb, &case.cross_exchange][k]
+            .iter()
+            .map(|x| scale * x)
+            .collect();
+        let (off, largest) = worst(&out.cross[k], &want);
+        println!(
+            "{what}'s cross term over a store and its partner of {n_ao} columns: max |term| \
+             {largest:.3e}, against the reference {off:.2e}"
+        );
+        assert!(largest > 1e-2, "{what}: not empty");
+        assert!(off <= bar, "{what}: {:?} against {want:?}", out.cross[k]);
+    }
+}
+
+/// The cross terms over a store and its partner, as above, with the ERI
+/// buffer sized for one column of both sides (`EriManager::hessian_least`
+/// at two), so each column p is a batch of its own, and over two logical
+/// GPUs of one card at the same limit (the batches dealt to them, the
+/// factors and `M¹` crossing through the host), each against the plain
+/// run, every column in one walk on one GPU, within 1e-10 of each term's
+/// largest element: the same arithmetic but for the order of the sums
+/// (the trsm's and the Gram product's columns, the Gram matrix summed over
+/// the batches and the GPUs).
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a batch for each of the
+/// water's 24 orbitals, twice;
+/// `a_store_and_its_partner_of_every_orbital_match_pyscf` is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run() {
+    if fast_tests() {
+        return;
+    }
+    let case = case("h2o");
+    let m = &case.molecule;
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let aux = aux_of(m);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let o = case.c.len() / dims.n_ao;
+    let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
+    let plain = run_on(
+        &[0],
+        m,
+        Some(&case.c),
+        None,
+        Job::Partner { columns: dims.n_ao },
+        &fit.pairs,
+    );
+    let one = EriManager::hessian_least(&dims, &aux, o, 2).0 as u64;
+    let narrow = EriManager::least_mem_per_gpu(&dims, 1, 2).max(one);
+    let job = Job::Partner { columns: 1 };
+    for (what, devices) in [("one column a batch", &[0][..]), ("two GPUs", &[0, 0][..])] {
+        let got = run_on(devices, m, Some(&case.c), Some(narrow), job, &fit.pairs);
+        for (k, term) in [(0, "coulomb"), (1, "exchange")] {
+            let (off, largest) = worst(&got.cross[k], &plain.cross[k]);
+            println!(
+                "{what}, {term}'s cross term over a store and its partner ({narrow} bytes): \
+                 {off:.2e} of {largest:.3e}, {:.2e}",
+                off / largest
+            );
+            assert!(largest > 1e-2, "{what} {term}: not empty");
+            assert!(
+                off <= BATCH_BAR * largest,
+                "{what} {term}: {:?} against {:?}",
+                got.cross[k],
+                plain.cross[k]
+            );
+        }
     }
 }

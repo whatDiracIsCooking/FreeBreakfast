@@ -280,8 +280,8 @@ impl Step<MainBus> for DfHessianStep {
     /// sync), the fitted Coulomb vector `d = 2 Σ_i c_ii` of the gradient
     /// pass's pairs, then the pass with the cross terms over the DF-RHF
     /// store: the pairs against C on both sides at s = −1, `k = n_occ`,
-    /// and the one pair `(d, D)`, D the SCF's; or, loading, the step's
-    /// files in their place.
+    /// and the one pair `(d, D)`, D the SCF's, the cross terms' store its
+    /// own partner; or, loading, the step's files in their place.
     ///
     /// # Errors
     /// The upload's and the pass's ([`EriManager::hessian`]), its
@@ -327,6 +327,8 @@ impl Step<MainBus> for DfHessianStep {
             *v = 2.0 * (0..o).map(|i| pairs[q * (i + o * i) + row]).sum::<f64>();
         }
         let c = part(scf.c_device(), 0, n * o);
+        let pair = (&h_d[..], part(scf.d_device(), 0, n * n));
+        let side = (pairs, c, c, pair);
         let _terms = scope!(info, "three-center and cross terms");
         let [cross_j, cross_k] = &mut out.cross;
         manager.hessian(
@@ -334,7 +336,7 @@ impl Step<MainBus> for DfHessianStep {
             (&shared.basis, aux),
             held,
             scratch,
-            &[(&h_d, part(scf.d_device(), 0, n * n))],
+            &[pair],
             (pairs, c, c, -1.0),
             HessianInto {
                 three_center: &mut out.three_center[..],
@@ -342,6 +344,7 @@ impl Step<MainBus> for DfHessianStep {
                 gradient: None,
                 cross: Some((
                     part(&m1, 0, 3 * q * q),
+                    [side, side],
                     [&mut cross_j[..], &mut cross_k[..]],
                 )),
             },

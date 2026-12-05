@@ -622,9 +622,21 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
   Its batches are `three_center`'s at the J/K width, so
   `three_center_least` and `three_center_fits` at the same store and
   pairs are its least and the plan's question; nothing in its scratch
-  grows with k. The cross terms read the store as the DF-RHF pairs and
-  its left factor as C, so a call that asks for them passes k = `n_occ`
-  and one pair. The gradient pass's second pass is
+  grows with k. The cross terms take a store and a partner of their own
+  in `HessianInto::cross`, each a fitted slab of the same shape with its
+  two factors and a Coulomb pair (a density and its own fit), and form
+  exchange's `−Σ (r_Sᵀ r_T + r_Tᵀ r_S)` and Coulomb's `½ (t_Sᵀ t_T +
+  t_Tᵀ t_S)`, batched over the store's right columns, one at the least:
+  the separable density's ([`mp2_hessian.md`](mp2_hessian.md), "The
+  Hessian"; the MP2 pair term is not theirs). Their Coulomb vectors are
+  each pair's density against the uncontracted derivative block, on
+  gpu0's first walk. The DF-RHF Hessian's are the store its own partner,
+  the fitted pairs against C on both sides with `(d, D)`, which is built
+  once: a partner that is the store (the same slab and factors) costs no
+  second side. `hessian_least` is the one-sided least at a width; a
+  store with a partner holds a batch of c columns at its least of `2 c`,
+  and its factor copies on several GPUs at any k, so it takes no k. The
+  gradient pass's second pass is
   shared, so that the Γ of a batch feeds either kernel: the
   `ssd2eri3` launch is a match arm beside `ssgeri3`'s in `gradient.rs`'s
   batch launch, since both take the same cells and Γ, and `hessian.rs`
