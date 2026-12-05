@@ -76,6 +76,12 @@
 //!   caller's host slabs beside AO B, with [`EriManager::mo_store_lens`],
 //!   [`EriManager::mo_store_least`] and [`EriManager::mo_store_fits`] the
 //!   plan's questions (`docs/memory.md`, "The MO store").
+//! - [`EriManager::mo_rotation_product`] and
+//!   [`EriManager::mo_occupied_product`]: the DF-RHF Hessian's CPHF
+//!   product `M U` and G(D_S^x)'s occ-occ and vir-occ blocks from the MO
+//!   store's blocks, each GPU a run of the aux rows streamed from the host,
+//!   with [`EriManager::mo_product_least`] the plan's question
+//!   (`docs/hessian.md`, "The CPHF's product from the MO store").
 //!
 //! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -134,6 +140,9 @@ mod lambda;
 mod lambda_derivative;
 mod layout;
 mod manager;
+mod mo_product;
+#[cfg(test)]
+mod mo_product_tests;
 mod mo_store;
 mod orbital_hessian;
 #[cfg(test)]

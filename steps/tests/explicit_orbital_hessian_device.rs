@@ -2,6 +2,9 @@
 //! orbital Hessian"): the CPHF's product from the explicit orbital
 //! Hessian's triangle in place of a pass over the fitted tensor.
 //!
+//! Each case but the files' sets `[hessian] mo_store_product = false`, so
+//! the key is held against the fitted passes it replaces.
+//!
 //! - **The plan, with no device** (tier 3): water's Hessian with the key on
 //!   charges the host heap the triangle, `n_vo (n_vo + 1) / 2` doubles, and
 //!   the MO store it is built from, its three blocks and its chunk, and
@@ -73,7 +76,8 @@ const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 fn dry(xyz: &str, key: bool, host_mib: Option<u64>) -> fb_core::error_handling::Result<u64> {
     let text = format!(
         "calculation = \"hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\nexplicit_orbital_hessian = {key}\n"
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\nexplicit_orbital_hessian = {key}\n\
+         mo_store_product = false\n"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
@@ -138,7 +142,10 @@ fn forced(config: &Config, ring: usize) -> u64 {
 /// a batch and the J/K passes `hessian_response` made.
 fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.hessian.as_mut().unwrap().explicit_orbital_hessian = key;
+    let hessian = config.hessian.as_mut().unwrap();
+    hessian.explicit_orbital_hessian = key;
+    // Against the fitted passes: `[hessian] mo_store_product` off.
+    hessian.mo_store_product = false;
     config.resources.devices = devices.to_vec();
     let mem = at_least.then(|| forced(&config, ring));
     let eri = config.eri.as_mut().unwrap();

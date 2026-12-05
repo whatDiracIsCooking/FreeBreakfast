@@ -23,9 +23,14 @@
 //!   integrals, as the gradient's 1e-8.
 //! - **H_resp's asymmetry within 1e-13 of its largest element**: it is
 //!   `R + Rᵀ`, symmetric by construction.
-//! - **Each sweep's product is one J/K pass**: on a run of one batch, the
-//!   passes the step made are one for G(D_S^x), one a sweep and one for
-//!   the true residuals.
+//! - **The products are the MO store's** (`[hessian] mo_store_product`,
+//!   on by default): the step makes no J/K pass. With the key off, on the
+//!   skew water, each sweep's product is one J/K pass (on a run of one
+//!   batch the passes are one for G(D_S^x), one a sweep and one for the
+//!   true residuals), and H_resp is the store's within 1e-10 of max |H|:
+//!   the two products are the same M and G to the rounding, which moves
+//!   only the solver's path, and it stops within the tolerance, so the two
+//!   differ by the tolerance through B, as forced batches do.
 //! - **One atom a batch, three densities a pass**, `[eri] mem_per_gpu` at
 //!   the least that holds a derivative J/K run of one atom, against the
 //!   plain run within 1e-10 of max |H|: the batches change only the
@@ -120,13 +125,14 @@ struct Found {
 }
 
 /// The chain and `hessian_response` on `case`, at `[eri] mem_per_gpu`
-/// `mem` (unset for `None`): a plan of its own, the chain to the SCF,
+/// `mem` (unset for `None`) and `[hessian] mo_store_product` as given: a plan of its own, the chain to the SCF,
 /// `hessian_shell` and the step, since `calculation = "hessian"` runs the
 /// gradient and the rest of the Hessian beside it.
-fn response(case: &Value, mem: Option<u64>) -> Found {
+fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
         config.eri.as_mut().unwrap().mem_per_gpu = mem;
+        config.hessian.as_mut().unwrap().mo_store_product = mo_store_product;
     });
     let scf = plan.output(ScfStep);
     let out = plan.output(HessianResponseStep);
@@ -179,7 +185,7 @@ fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
 /// passes a one-batch run made; the run.
 fn check(name: &str) -> Found {
     let case = case(name);
-    let found = response(&case, None);
+    let found = response(&case, None, true);
     let (n, o) = (
         case["nao"].as_u64().unwrap() as usize,
         case["nocc"].as_u64().unwrap() as usize,
@@ -228,11 +234,7 @@ fn check(name: &str) -> Found {
         found.atoms, n_atom,
         "{name}: one batch at the default limit"
     );
-    assert_eq!(
-        found.passes,
-        found.sweeps + 2,
-        "{name}: one pass for G, one a sweep, one for the residuals"
-    );
+    assert_eq!(found.passes, 0, "{name}: the products are the MO store's");
     found
 }
 
@@ -254,7 +256,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
         1,
     );
     let least = (run.0 as u64).max(EriStep::least_mem_per_gpu(&shared.dims, 2));
-    let forced = response(&case, Some(least));
+    let forced = response(&case, Some(least), true);
     let largest = plain.h.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
     let off = common::max_abs_difference(&forced.h, &plain.h);
     println!(
@@ -266,6 +268,22 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
     assert!(
         off <= BATCH_BAR * largest,
         "one atom a batch off by {off:e}"
+    );
+    // The fitted passes, `[hessian] mo_store_product = false`.
+    let fitted = response(&case, None, false);
+    let off = common::max_abs_difference(&fitted.h, &plain.h);
+    println!(
+        "h2o on the fitted passes: {} sweeps, {} passes; |H - H_store| {off:.1e}",
+        fitted.sweeps, fitted.passes
+    );
+    assert_eq!(
+        fitted.passes,
+        fitted.sweeps + 2,
+        "one pass for G, one a sweep, one for the residuals"
+    );
+    assert!(
+        off <= BATCH_BAR * largest,
+        "the fitted passes off by {off:e}"
     );
 }
 
