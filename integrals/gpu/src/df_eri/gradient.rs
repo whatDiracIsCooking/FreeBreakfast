@@ -384,10 +384,102 @@ impl<'s> OnGpu<'s> {
     }
 }
 
+/// A manager call's tenants of a step's lease, carved by the call's first
+/// run and reused by every later one, so a step can make the call again
+/// within its `run` (a lease's carves last the run: `docs/memory.md`,
+/// "Step scratch"). One serves one kind of call:
+/// [`EriManager::three_center`], [`EriManager::hessian`],
+/// [`EriManager::fit`] or [`EriManager::transform_derivative`]. Its
+/// tenants lie in the step's region of each kind on every GPU of the run,
+/// starting at the 64-byte boundary past `past`, the `(device, pinned)`
+/// bytes at the region's start that are another tenant's, and end where
+/// the call's `*_scratch` at the same `past` says. A step that makes
+/// several kinds of call lays them one past another, a scratch of this
+/// kind for each.
+///
+/// What the first run carved stays: the records (formed once on the
+/// GPUs' streams, the screen with them) and the accumulators and their
+/// host ends, which every run zeroes or writes before it reads, so a call
+/// made twice gives what it gives once.
+///
+/// ```no_run
+/// # fn run(
+/// #     eri: &fb_integrals::df_eri::EriManager,
+/// #     dims: &fb_integrals::df_eri::EriDims,
+/// #     held: &mut fb_core_gpu::flow::Held<'_>,
+/// #     lease: &fb_core_gpu::budget::Lease<'_>,
+/// #     batches: &mut [(Vec<f64>, Vec<f64>, Vec<f64>)],
+/// # ) -> fb_core::error_handling::Status {
+/// use fb_integrals::df_eri::{EriManager, ResidentScratch};
+///
+/// // The fit's tenants at the start of the region, carved by the first
+/// // batch's fit and reused by every later one.
+/// let mut fit = ResidentScratch::new(lease, (0, 0));
+/// for (store, partner, w) in batches {
+///     eri.fit(dims, held, &mut fit, usize::MAX, store, partner, w)?;
+/// }
+/// # Ok(())
+/// # }
+/// ```
+pub struct ResidentScratch<'s> {
+    lease: &'s Lease<'s>,
+    past: (usize, usize),
+    carved: Carved<'s>,
+}
+
+/// What a [`ResidentScratch`] holds: nothing before its first call, then
+/// that call's tenants on every GPU (on gpu0 alone for the transform).
+pub(super) enum Carved<'s> {
+    Nothing,
+    Store(Vec<StoreOnGpu<'s>>),
+    Hessian(Vec<super::hessian::OnGpu<'s>>),
+    Fit(Vec<FitOnGpu<'s>>),
+    Transform(Box<GpuRecords<'s>>),
+}
+
+/// A GPU's bra and aux records, as [`records`] forms them.
+pub(super) struct GpuRecords<'s> {
+    pub(super) bra: BraRecords<'s>,
+    pub(super) aux_dev: DeviceScratch<'s, f64>,
+    pub(super) aux_rec: Vec<i32>,
+    pub(super) aux_sph: Vec<i32>,
+}
+
+impl<'s> ResidentScratch<'s> {
+    /// A scratch of nothing carved yet, in `lease`'s regions past `past`,
+    /// `(device, pinned)` bytes, `(0, 0)` at their start.
+    #[must_use]
+    pub fn new(lease: &'s Lease<'_>, past: (usize, usize)) -> Self {
+        ResidentScratch {
+            lease,
+            past,
+            carved: Carved::Nothing,
+        }
+    }
+
+    /// The lease, the offset and what is carved, for a call of
+    /// `call`'s kind: `None` before the first.
+    ///
+    /// # Panics
+    /// If another kind of call carved it.
+    pub(super) fn parts(
+        &mut self,
+        call: &str,
+        mine: fn(&Carved<'s>) -> bool,
+    ) -> (&'s Lease<'s>, (usize, usize), &mut Carved<'s>) {
+        assert!(
+            matches!(self.carved, Carved::Nothing) || mine(&self.carved),
+            "a resident scratch serves one kind of manager call, and another carved this one \
+             before {call}: give each kind a scratch of its own"
+        );
+        (self.lease, self.past, &mut self.carved)
+    }
+}
+
 /// One GPU's part of a pass over a caller's store
-/// ([`EriManager::three_center`]): its records, formed again on its
-/// stream, and its tenants of the caller's scratch, each carved once.
-struct StoreOnGpu<'s> {
+/// ([`EriManager::three_center`]): its records, formed once on its stream,
+/// and its tenants of the caller's scratch, carved by the first pass.
+pub(super) struct StoreOnGpu<'s> {
     bra: BraRecords<'s>,
     aux_dev: DeviceScratch<'s, f64>,
     aux_rec: Vec<i32>,
@@ -400,37 +492,52 @@ struct StoreOnGpu<'s> {
 }
 
 impl<'s> StoreOnGpu<'s> {
-    /// GPU `g`'s records and scratch, on its stream, in `scratch`'s
-    /// regions of `g`: its accumulators zeroed, and each of `coulomb`'s
-    /// fitted vectors in the host end they go up from.
-    fn form(
+    /// GPU `g`'s records, on its stream, and its tenants, in `scratch`'s
+    /// regions of `g` past `past`, at `pairs` Coulomb pairs.
+    fn carve(
         d: &EriDims,
         (basis, aux): (&BasisSet, &BasisSet),
         threshold: f64,
         gpu: &GpuResources,
         (scratch, past): (&'s Lease<'_>, (usize, usize)),
-        coulomb: &[CoulombPair<'_>],
+        pairs: usize,
     ) -> Result<Self> {
         let g = gpu.gpu();
-        let sl = store_scratch(d, basis.natoms() as usize, coulomb.len(), past);
+        let sl = store_scratch(d, basis.natoms() as usize, pairs, past);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
             records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
-        let mut h_d = scratch.pinned(g, sl.h_d);
-        for (to, (from, _)) in h_d.chunks_mut(d.n_aux).zip(coulomb) {
-            to.copy_from_slice(from);
-        }
-        let mut on = StoreOnGpu {
+        Ok(StoreOnGpu {
             bra,
             aux_dev,
             aux_rec,
             aux_sph,
             fitted: scratch.device(g, sl.d),
             g: scratch.device(g, sl.g),
-            h_d: Some(h_d),
+            h_d: Some(scratch.pinned(g, sl.h_d)),
             h_g: Some(scratch.pinned(g, sl.h_g)),
-        };
-        gpu.stream().zero(&mut on.g)?;
-        Ok(on)
+        })
+    }
+
+    /// A pass's start on GPU `gpu`: its accumulators zeroed, and each of
+    /// `coulomb`'s fitted vectors, `n_aux` each, in the host end they go
+    /// up from.
+    ///
+    /// # Panics
+    /// If the tenants were carved at another count of Coulomb pairs.
+    fn prepare(&mut self, gpu: &GpuResources, coulomb: &[CoulombPair<'_>], q: usize) -> Status {
+        let h_d = self
+            .h_d
+            .as_mut()
+            .expect("the fitted vectors' host end is home");
+        assert_eq!(
+            h_d.len(),
+            q * coulomb.len(),
+            "the resident scratch was carved by a pass at another count of Coulomb pairs"
+        );
+        for (to, (from, _)) in h_d.chunks_mut(q).zip(coulomb) {
+            to.copy_from_slice(from);
+        }
+        gpu.stream().zero(&mut self.g)
     }
 }
 
@@ -1218,7 +1325,8 @@ impl EriManager {
     /// ends with [`Self::three_center`]'s resident scratch, for a molecule
     /// of `n_atom` atoms and `pairs` Coulomb pairs: what the caller's
     /// `mem_budget` declares on every GPU of the run, and hands
-    /// [`Self::three_center`] the lease of. `past` is the `(device,
+    /// [`Self::three_center`] a [`ResidentScratch`] of at the same `past`,
+    /// which the first pass carves and every later one reuses. `past` is the `(device,
     /// pinned)` bytes at the start of the step's region of each kind that
     /// are another tenant's, `(0, 0)` for a step that calls nothing else:
     /// the pass's scratch starts at the 64-byte boundary past them, and
@@ -1229,8 +1337,9 @@ impl EriManager {
     /// tenants of the ERI buffer ([`Self::three_center_least`]).
     ///
     /// A lease's carves last the step's `run`, so a step that calls
-    /// [`Self::fit`] and then the pass lays the fit's scratch first and
-    /// the pass's past it, and hands the pass the same `past`:
+    /// [`Self::fit`] and the pass lays the fit's scratch first and the
+    /// pass's past it, a [`ResidentScratch`] for each, the pass's at the
+    /// same `past`; either call made again reuses its own:
     ///
     /// ```
     /// use fb_integrals::df_eri::{EriDims, EriManager};
@@ -1242,7 +1351,7 @@ impl EriManager {
     /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
     /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     /// let dims = EriDims::count(&basis, Some(&aux));
-    /// let fit = EriManager::fit_scratch(&dims);
+    /// let fit = EriManager::fit_scratch(&dims, (0, 0));
     /// let alone = EriManager::three_center_scratch(&dims, 1, 2, (0, 0));
     /// // What the step declares: the fit's bytes, then the pass's.
     /// let both = EriManager::three_center_scratch(&dims, 1, 2, fit);
@@ -1371,13 +1480,13 @@ impl EriManager {
     /// launches; the MP2 gradient's is `k = n_mo`, `R = C`, and the pairs
     /// `(d, D_rel)` and `(d_rel − d, D)`.
     ///
-    /// `scratch` is the caller's lease and the `(device, pinned)` bytes at
-    /// the start of its regions that are another tenant's, `(0, 0)` with
-    /// none: the regions on every GPU hold
-    /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count and
-    /// those bytes, and the pass carves past them, so a step that fitted
-    /// its store first ([`Self::fit`], whose scratch starts its regions)
-    /// hands it [`Self::fit_scratch`]'s.
+    /// `scratch` holds the pass's tenants of the step's lease, carved by
+    /// the first pass made with it: the step's regions on every GPU hold
+    /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count and at
+    /// the scratch's `past`, so a step that fits its store too
+    /// ([`Self::fit`]) makes the pass's scratch past
+    /// [`Self::fit_scratch`]'s bytes. A later pass with the same scratch
+    /// reuses them, at the same count of Coulomb pairs.
     /// The locks, `dims` and `bases` are as for [`Self::gradient`]. It
     /// reads the store, the factors and the densities, and keeps nothing
     /// of the caller's.
@@ -1413,7 +1522,8 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock.
+    /// the manager's lock. If another kind of call carved `scratch`, or a
+    /// pass at another count of Coulomb pairs.
     #[allow(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
@@ -1451,7 +1561,7 @@ impl EriManager {
         dims: &EriDims,
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
-        scratch: (&Lease<'_>, (usize, usize)),
+        scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
         store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
         three_center: &mut [f64],
@@ -1469,12 +1579,26 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
 
-        // The records on every GPU, the accumulators zeroed and each
-        // pair's fitted vector in its host end.
+        // The records and tenants on every GPU, carved by the first pass;
+        // then the accumulators zeroed and each pair's fitted vector in
+        // its host end.
         let threshold = self.threshold;
-        let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
-            StoreOnGpu::form(d, bases, threshold, gpu, scratch, coulomb)
-        })?;
+        let (lease, past, carved) =
+            scratch.parts("three_center", |c| matches!(c, Carved::Store(_)));
+        if matches!(carved, Carved::Nothing) {
+            let pairs = coulomb.len();
+            *carved = Carved::Store(fan_out(
+                gpus.iter_mut().collect(),
+                |gpu: &mut &mut GpuResources| {
+                    StoreOnGpu::carve(d, bases, threshold, gpu, (lease, past), pairs)
+                },
+            )?);
+        }
+        let Carved::Store(ons) = carved else {
+            unreachable!("the scratch holds a pass's tenants")
+        };
+        let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
+        fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
         let st0 = &state[GPU0];
         let copies = store_copy_lens(d.n_ao, shape, coulomb.len(), n_gpus);
         let Some(p) = self.cut(
@@ -1519,12 +1643,15 @@ impl EriManager {
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
 
-        // The sums over the GPUs in GPU order, on the host.
-        let mut ons = ons.into_iter();
-        let mut on0 = ons.next().expect("at least one GPU");
-        let mut h_g = on0.h_g.take().expect("the accumulators' host end is home");
-        for mut on in ons {
-            let g = on.h_g.take().expect("the accumulators' host end is home");
+        // The sums over the GPUs in GPU order, on the host, onto gpu0's
+        // host end, which the next pass zeroes on the device first.
+        let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
+        let h_g = on0
+            .h_g
+            .as_mut()
+            .expect("the accumulators' host end is home");
+        for on in ons {
+            let g = on.h_g.as_ref().expect("the accumulators' host end is home");
             h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
         }
         three_center.copy_from_slice(&h_g[..3 * n_atom]);
@@ -1534,17 +1661,19 @@ impl EriManager {
         Ok(())
     }
 
-    /// The bytes of [`Self::fit`]'s resident scratch on each GPU,
-    /// `(device, pinned)`: what the caller's `mem_budget` declares on every
-    /// GPU of the run, at the start of its region of each kind, and hands
-    /// [`Self::fit`] the lease of. It holds the weight's sum, `n_aux²`,
-    /// and its host end; the column chunks are tenants of the ERI buffer.
-    /// A step's lease is carved once, so a step that calls [`Self::fit`]
-    /// calls it once; what it calls after it carves past these bytes
-    /// ([`Self::three_center_scratch`]).
+    /// The bytes of a step's scratch on each GPU, `(device, pinned)`, that
+    /// ends with [`Self::fit`]'s resident scratch: what the caller's
+    /// `mem_budget` declares on every GPU of the run, and hands
+    /// [`Self::fit`] a [`ResidentScratch`] of, at the same `past`, the
+    /// `(device, pinned)` bytes at the start of the region that are
+    /// another tenant's, `(0, 0)` with none. It holds the weight's sum,
+    /// `n_aux²`, and its host end; the column chunks are tenants of the ERI
+    /// buffer. The first fit carves them and every later one reuses them,
+    /// so a step fits as often as it likes; what it calls beside the fit
+    /// carves past these bytes ([`Self::three_center_scratch`]).
     #[must_use]
-    pub fn fit_scratch(dims: &EriDims) -> (usize, usize) {
-        let s = fit_scratch(dims.n_aux);
+    pub fn fit_scratch(dims: &EriDims, past: (usize, usize)) -> (usize, usize) {
+        let s = fit_scratch(dims.n_aux, past);
         (s.device.bytes(), s.pinned.bytes())
     }
 
@@ -1559,7 +1688,9 @@ impl EriManager {
     /// W[A, B] = ½ L⁻ᵀ (A Bᵀ + B Aᵀ) L⁻¹
     /// ```
     ///
-    /// with no other factor: a caller's scale is in A. The DF-RHF
+    /// with no other factor: a caller's scale is in A. `scratch` holds
+    /// the call's tenants of the step's lease ([`Self::fit_scratch`]),
+    /// carved by the first fit made with it. The DF-RHF
     /// gradient's `Wᴷ = c cᵀ` is `W[A, A]` over the occupied pairs, which
     /// [`Self::gradient`] fits itself; the MP2 gradient's is `W[S⁰, T]`.
     ///
@@ -1586,7 +1717,7 @@ impl EriManager {
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
-    /// the manager's lock.
+    /// the manager's lock. If another kind of call carved `scratch`.
     #[allow(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
@@ -1607,7 +1738,7 @@ impl EriManager {
         &self,
         dims: &EriDims,
         held: &mut Held<'_>,
-        scratch: &Lease<'_>,
+        scratch: &mut ResidentScratch<'_>,
         width: usize,
         store: &mut [f64],
         partner: &[f64],
@@ -1631,18 +1762,35 @@ impl EriManager {
             cols.push((here, its));
             (rest, rest_of) = (after, after_of);
         }
+        // Every GPU's tenants, carved by the first fit.
+        let (lease, past, carved) = scratch.parts("fit", |c| matches!(c, Carved::Fit(_)));
+        if matches!(carved, Carved::Nothing) {
+            *carved = Carved::Fit(
+                (0..n_gpus)
+                    .map(|g| FitOnGpu::carve(q, g, (lease, past)))
+                    .collect(),
+            );
+        }
+        let Carved::Fit(ons) = carved else {
+            unreachable!("the scratch holds a fit's tenants")
+        };
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(self.l.iter())
+            .zip(ons.iter_mut())
             .zip(cols)
             .collect();
-        let sums = fan_out(work, |(((gpu, st), l), cols)| {
-            fit_store((q, width), gpu, st, l, scratch, cols)
+        fan_out(work, |((((gpu, st), l), on), cols)| {
+            fit_store((q, width), gpu, st, l, on, cols)
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
         // X summed over the GPUs in GPU order, then W = ½ (X + Xᵀ).
-        let mut sums = sums.into_iter();
-        let mut x = sums.next().expect("at least one GPU");
-        for other in sums {
+        let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
+        let x = on0
+            .h_weight
+            .as_mut()
+            .expect("the weight's host end is home");
+        for on in ons {
+            let other = on.h_weight.as_ref().expect("the weight's host end is home");
             x.iter_mut().zip(other.iter()).for_each(|(s, v)| *s += v);
         }
         for (col, out) in w.chunks_mut(q).enumerate() {
@@ -2000,8 +2148,11 @@ struct FitScratch {
     h_weight: Span<f64>,
 }
 
-fn fit_scratch(q: usize) -> FitScratch {
+fn fit_scratch(q: usize, past: (usize, usize)) -> FitScratch {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    // Another tenant's bytes first: the weight opens at the boundary past
+    // them, and none moves nothing.
+    let _ = (device.span::<u8>(past.0), pinned.span::<u8>(past.1));
     let (weight, h_weight) = (device.span(q * q), pinned.span(q * q));
     FitScratch {
         device,
@@ -2019,23 +2170,37 @@ fn fit_rooms(q: usize, chunk: usize) -> (Layout, Span<f64>, Span<f64>) {
     (layout, store, partner)
 }
 
+/// A GPU's tenants of a fit ([`EriManager::fit`]): the weight's sum and
+/// its host end, carved by the first fit.
+pub(super) struct FitOnGpu<'s> {
+    weight: DeviceScratch<'s, f64>,
+    h_weight: Option<PinnedScratch<'s, f64>>,
+}
+
+impl<'s> FitOnGpu<'s> {
+    /// GPU `g`'s tenants in `scratch`'s regions of `g` past `past`.
+    fn carve(q: usize, g: usize, (scratch, past): (&'s Lease<'_>, (usize, usize))) -> Self {
+        let sl = fit_scratch(q, past);
+        FitOnGpu {
+            weight: scratch.device(g, sl.weight),
+            h_weight: Some(scratch.pinned(g, sl.h_weight)),
+        }
+    }
+}
+
 /// The fit over a caller's store on one GPU ([`EriManager::fit`]): its
 /// columns `store` fitted in place against `partner`'s same columns, a
 /// chunk of at most `width` columns at a time in the ERI buffer, and the
-/// GPU's share of `Σ (L⁻ᵀ a)(L⁻ᵀ b)ᵀ` down into its host end in `scratch`.
-fn fit_store<'s>(
+/// GPU's share of `Σ (L⁻ᵀ a)(L⁻ᵀ b)ᵀ` down into its host end in `on`.
+fn fit_store(
     (q, width): (usize, usize),
     gpu: &mut GpuResources,
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
-    scratch: &'s Lease<'_>,
+    on: &mut FitOnGpu<'_>,
     (store, partner): (&mut [f64], &[f64]),
-) -> Result<PinnedScratch<'s, f64>> {
-    let g = gpu.gpu();
-    let sl = fit_scratch(q);
-    let mut weight = scratch.device(g, sl.weight);
-    let h_weight = scratch.pinned(g, sl.h_weight);
-    gpu.stream().zero(&mut weight)?;
+) -> Status {
+    gpu.stream().zero(&mut on.weight)?;
     // The widest chunk whose two rooms the ERI buffer and its staging
     // hold, within the caller's width and a 32-bit column count.
     let room = st.buf.len().min(st.pinned.len());
@@ -2044,7 +2209,8 @@ fn fit_store<'s>(
     let chunk = widest(1, most, &fits);
     if !fits(chunk) {
         return Err(Error::unsupported(
-            "[eri] mem_per_gpu: no chunk of one column of the store and its partner fits the              ERI buffer; raise it",
+            "[eri] mem_per_gpu: no chunk of one column of the store and its partner fits the \
+             ERI buffer; raise it",
         ));
     }
     let (_, a, b) = fit_rooms(q, chunk);
@@ -2058,16 +2224,17 @@ fn fit_store<'s>(
         (q, chunk),
         (store, (&mut a_dev, &mut h_a)),
         Some((partner, (&mut b_dev, &mut h_b))),
-        (1.0, &mut weight),
+        (1.0, &mut on.weight),
     )?;
     // The sum down on the ring stream behind every chunk.
     let stage = scope!(trace, "weight");
     ring.fork_from(gpu.stream())?;
-    let h_weight = ring_wait!(ring.stream().download(h_weight, &weight)?)?;
+    let home = on.h_weight.take().expect("the weight's host end is home");
+    on.h_weight = Some(ring_wait!(ring.stream().download(home, &on.weight)?)?);
     ring.record_join()?;
     ring.join_into(gpu.stream())?;
     stage.end([ring.stream()])?;
-    Ok(h_weight)
+    Ok(())
 }
 
 /// Pass two on one GPU, over its `run` of the aux batches: the gradient's
@@ -2605,7 +2772,7 @@ mod tests {
         let two = EriManager::three_center_scratch(d, n_atom, 2, (0, 0));
         // Past the fit's scratch, a step's region of both: the fit's
         // bytes to their 64-byte boundary, then the pass's as they are.
-        let fit = EriManager::fit_scratch(d);
+        let fit = EriManager::fit_scratch(d, (0, 0));
         let both = EriManager::three_center_scratch(d, n_atom, 2, fit);
         assert_eq!(fit, (8 * q * q, 8 * q * q));
         assert_eq!(

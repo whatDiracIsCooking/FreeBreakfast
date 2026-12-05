@@ -36,16 +36,20 @@
 //! Both vectors start as NaN, so an element the call did not write fails
 //! the case.
 //!
-//! **One step's scratch.** `fit` over a seeded store and partner of
-//! `5 × n_ao` columns, then `three_center` over the fitted store with two
-//! seeded Coulomb pairs, in one step whose scratch is the fit's and, past
-//! it, the pass's (`EriManager::three_center_scratch` past
-//! `EriManager::fit_scratch`), against the two calls made in a step each:
-//! the three-center term within 1e-11 hartree/bohr, `√N ε` of the kernels'
-//! atomic adds, and the fitted store and the weight within `m ε` times
-//! their largest element. On one GPU and on two logical GPUs of one card.
-//! The calls and their inputs are the same, so nothing moves but the place
-//! of the pass's scratch.
+//! **One step's scratch, each call twice** (#2696). `fit` over a seeded
+//! store and partner of `5 × n_ao` columns, then `three_center` over the
+//! fitted store with two seeded Coulomb pairs, each made twice in one step
+//! whose scratch is the fit's and, past it, the pass's
+//! (`EriManager::three_center_scratch` past `EriManager::fit_scratch`),
+//! each call's `ResidentScratch` carved by its first call and reused by
+//! the second, against the two calls made once in a step each: the fitted
+//! store and the weight bitwise, the same gemms and solves in the same
+//! order on one card, and the three-center term within 1e-11
+//! hartree/bohr, `√N ε` of the kernels' atomic adds, whose order is the
+//! one thing that moves; and each second call against the step's first,
+//! at the same bars. On one GPU and on two logical GPUs of one card. The
+//! calls and their inputs are the same, so nothing moves but the place of
+//! the pass's scratch.
 
 #![allow(
     clippy::disallowed_macros,
@@ -68,7 +72,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, pair_columns};
+use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, ResidentScratch, pair_columns};
 
 /// The occupied columns of C.
 const N_OCC: usize = 5;
@@ -803,6 +807,9 @@ struct StoreOutput {
     store: Vec<f64>,
     w: Vec<f64>,
     three_center: Vec<f64>,
+    /// A step that makes each call twice: the first calls' store, weight
+    /// and term.
+    first: Option<[Vec<f64>; 3]>,
 }
 
 impl StoreOutput {
@@ -813,6 +820,7 @@ impl StoreOutput {
             store: store_and_partner(q, N_OCC * n).0,
             w: vec![f64::NAN; q * q],
             three_center: vec![f64::NAN; 3 * n_atom],
+            first: None,
         }
     }
 }
@@ -833,7 +841,7 @@ fn fit_into(
     manager: &EriManager,
     s: &Shared,
     held: &mut Held<'_>,
-    scratch: &Lease<'_>,
+    scratch: &mut ResidentScratch<'_>,
 ) -> Status {
     let partner = store_and_partner(s.dims.n_aux, N_OCC * s.dims.n_ao).1;
     manager.fit(
@@ -849,15 +857,14 @@ fn fit_into(
 
 /// `EriManager::three_center` over the fitted `store`, `n_aux × n_occ ×
 /// n_ao`, with the seeded right factor, its first `N_OCC` columns the
-/// left one, and two seeded Coulomb pairs, its scratch past `past` bytes
-/// of the lease.
+/// left one, and two seeded Coulomb pairs, in `scratch`.
 fn three_center_into(
     out: &mut StoreOutput,
     store: &[f64],
     manager: &EriManager,
     s: &Shared,
     held: &mut Held<'_>,
-    (scratch, past): (&Lease<'_>, (usize, usize)),
+    scratch: &mut ResidentScratch<'_>,
 ) -> Status {
     let (n, q) = (s.dims.n_ao, s.dims.n_aux);
     out.on
@@ -870,7 +877,7 @@ fn three_center_into(
         &s.dims,
         (&s.basis, &s.aux),
         held,
-        (scratch, past),
+        scratch,
         &[
             (&d1[..], part(first, 0, n * n)),
             (&d2[..], part(second, 0, n * n)),
@@ -899,7 +906,7 @@ impl Step<Run> for FitStep {
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
-        declare(budget, EriManager::fit_scratch(&s.dims));
+        declare(budget, EriManager::fit_scratch(&s.dims, (0, 0)));
         lock_eri_and_every_gpu(budget);
         Ok(StoreOutput::new(s, budget))
     }
@@ -911,7 +918,9 @@ impl Step<Run> for FitStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        fit_into(out, &view.read(EriS).manager, view.shared(), held, scratch)
+        let manager = &view.read(EriS).manager;
+        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        fit_into(out, manager, view.shared(), held, &mut fit)
     }
 }
 
@@ -952,12 +961,14 @@ impl Step<Run> for ThreeCenterStep {
     ) -> Status {
         let fitted = &view.read(FitStep).store;
         let manager = &view.read(EriS).manager;
-        three_center_into(out, fitted, manager, view.shared(), held, (scratch, (0, 0)))
+        let mut pass = ResidentScratch::new(scratch, (0, 0));
+        three_center_into(out, fitted, manager, view.shared(), held, &mut pass)
     }
 }
 
-/// The fit, then pass two over the store it fitted, in one step: the
-/// fit's scratch at the start of its regions and the pass's past it.
+/// The fit, then pass two over the store it fitted, each twice, in one
+/// step: the fit's scratch at the start of its regions and the pass's past
+/// it, each carved by its first call and reused by its second.
 #[derive(Clone, Copy)]
 struct BothStep;
 
@@ -976,7 +987,7 @@ impl Step<Run> for BothStep {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
         let n_atom = s.basis.natoms() as usize;
-        let fit = EriManager::fit_scratch(&s.dims);
+        let fit = EriManager::fit_scratch(&s.dims, (0, 0));
         declare(
             budget,
             EriManager::three_center_scratch(&s.dims, n_atom, 2, fit),
@@ -994,11 +1005,22 @@ impl Step<Run> for BothStep {
     ) -> Status {
         let s = view.shared();
         let manager = &view.read(EriS).manager;
-        fit_into(out, manager, s, held, scratch)?;
+        let past = EriManager::fit_scratch(&s.dims, (0, 0));
+        let (mut fit, mut pass) = (
+            ResidentScratch::new(scratch, (0, 0)),
+            ResidentScratch::new(scratch, past),
+        );
+        let raw = out.store.clone();
+        fit_into(out, manager, s, held, &mut fit)?;
+        let (first_store, first_w) = (out.store.clone(), out.w.clone());
+        out.store.copy_from_slice(&raw);
+        fit_into(out, manager, s, held, &mut fit)?;
         let fitted = std::mem::take(&mut out.store);
-        let past = EriManager::fit_scratch(&s.dims);
-        let done = three_center_into(out, &fitted, manager, s, held, (scratch, past));
+        three_center_into(out, &fitted, manager, s, held, &mut pass)?;
+        let first_term = out.three_center.clone();
+        let done = three_center_into(out, &fitted, manager, s, held, &mut pass);
         out.store = fitted;
+        out.first = Some([first_store, first_w, first_term]);
         done
     }
 }
@@ -1050,10 +1072,29 @@ fn one_step_against_two(what: &str, devices: &[i32]) {
         "{what}: the fitted store is off by {off_store:e}"
     );
     assert!(off_w <= bar_w, "{what}: the weight is off by {off_w:e}");
+    // Each call made again in one step, its tenants reused: the fit
+    // bitwise against its first call and the step of its own, the term
+    // within the atomic adds' bar of its first.
+    let [first_store, first_w, first_term] = both.first.as_ref().expect("the first calls");
+    let again = worst(&both.three_center, first_term);
+    println!("{what}: the pass again against its first {again:.2e} (bar {SAME_BAR:.0e})");
+    assert!(
+        again <= SAME_BAR,
+        "{what}: the pass again is off by {again:e}"
+    );
+    assert!(
+        both.store == *first_store && both.w == *first_w,
+        "{what}: the fit again is not its first, bit for bit"
+    );
+    assert!(
+        both.store == fit.store && both.w == fit.w,
+        "{what}: the fit in one step is not the fit in a step of its own, bit for bit"
+    );
 }
 
 /// One step that declares the fit's scratch and, past it, pass two's, and
-/// calls `fit` then `three_center`, against the two calls in a step each:
+/// calls `fit` then `three_center`, each twice, against the two calls in a
+/// step each:
 /// on one GPU, and on two logical GPUs of one card, whose regions are
 /// each laid out the same.
 #[test]

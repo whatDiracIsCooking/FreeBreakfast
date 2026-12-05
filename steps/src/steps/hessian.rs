@@ -36,7 +36,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, HessianInto, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
@@ -194,7 +194,8 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
 /// carving.
 fn df_hessian_layout(shared: &Shared, gpu: usize) -> (Layout, Layout, Option<[Span<f64>; 3]>) {
     let dims = &shared.dims;
-    let (device_bytes, pinned_bytes) = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1);
+    let (device_bytes, pinned_bytes) =
+        EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1, (0, 0));
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(device_bytes);
     let _: Span<u8> = pinned.span(pinned_bytes);
@@ -338,7 +339,7 @@ impl Step<MainBus> for DfHessianStep {
             &dims.eri,
             (&shared.basis, aux),
             held,
-            scratch,
+            &mut ResidentScratch::new(scratch, (0, 0)),
             &[pair],
             (pairs, c, c, -1.0),
             HessianInto {

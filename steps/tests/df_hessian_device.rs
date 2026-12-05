@@ -111,7 +111,7 @@ use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, HessianInto};
+use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, HessianInto, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
 /// The step of the central difference, bohr.
@@ -344,7 +344,7 @@ impl Step<Run> for Probe {
         let (device, pinned) = match s.job {
             Job::Gradient => EriManager::gradient_scratch(&s.dims, n_atom),
             Job::Hessian { .. } | Job::Partner { .. } => {
-                EriManager::hessian_scratch(&s.dims, n_atom, 1)
+                EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0))
             }
         };
         for gpu in 0..budget.gpus() {
@@ -445,7 +445,7 @@ impl Step<Run> for Probe {
                     &s.dims,
                     (&s.basis, &s.aux),
                     held,
-                    scratch,
+                    &mut ResidentScratch::new(scratch, (0, 0)),
                     &[pair],
                     (&s.pairs, c, c, -1.0),
                     HessianInto {
@@ -485,7 +485,7 @@ impl Step<Run> for Probe {
                     &s.dims,
                     (&s.basis, &s.aux),
                     held,
-                    scratch,
+                    &mut ResidentScratch::new(scratch, (0, 0)),
                     &[pair],
                     (&s.pairs, c, c, -1.0),
                     HessianInto {
@@ -1256,7 +1256,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         let (device, pinned) = if WHICH == THREE_CENTER {
             EriManager::three_center_scratch(&s.dims, n_atom, pairs, (0, 0))
         } else {
-            EriManager::hessian_scratch(&s.dims, n_atom, pairs)
+            EriManager::hessian_scratch(&s.dims, n_atom, pairs, (0, 0))
         };
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
@@ -1333,7 +1333,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
                 &s.dims,
                 (&s.basis, &s.aux),
                 held,
-                (scratch, (0, 0)),
+                &mut ResidentScratch::new(scratch, (0, 0)),
                 pairs,
                 (&store, left, right, -1.0),
                 &mut out.gradient,
@@ -1344,7 +1344,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             &s.dims,
             (&s.basis, &s.aux),
             held,
-            scratch,
+            &mut ResidentScratch::new(scratch, (0, 0)),
             pairs,
             (&store, left, right, -1.0),
             HessianInto {

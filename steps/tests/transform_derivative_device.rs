@@ -28,6 +28,12 @@
 //! - **Every GPU against one.** Over two logical GPUs of one card (tier
 //!   4) and two devices (tier 5), each GPU summing its share of B's rows
 //!   into c, against the same plan on one GPU.
+//! - **A batch of atoms a call, and a call again.** Two calls in one step,
+//!   over two runs of atoms that partition the molecule, against one call
+//!   over every atom; and the call made twice over every atom in one step,
+//!   its records formed once, against itself. The kernels add their
+//!   sub-cells by atomics, so a call agrees with another to the order of
+//!   those adds, within the bar.
 
 #![allow(
     clippy::disallowed_macros,
@@ -51,7 +57,7 @@ use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 /// The reference's case.
@@ -127,6 +133,8 @@ struct Shared {
     /// `[eri] mem_per_gpu`, unset the default, and the atoms a run.
     mem_per_gpu: Option<u64>,
     most: usize,
+    /// The atoms of each call, in order, one resident scratch for all.
+    calls: Vec<Range<usize>>,
 }
 
 struct Run {
@@ -242,6 +250,8 @@ struct ProbeOutput {
     runs: Vec<Range<usize>>,
     /// Every coordinate's block, `3 n_atom` of them.
     bx: Vec<f64>,
+    /// `bx` after each call.
+    after: Vec<Vec<f64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -264,7 +274,7 @@ impl Step<Run> for Probe {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let (nl, nr) = s.blocks;
         let n_atom = s.basis.natoms() as usize;
-        let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
+        let (device, pinned) = EriManager::transform_derivative_scratch(&s.dims, (0, 0));
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);
@@ -281,6 +291,7 @@ impl Step<Run> for Probe {
             h_slab: Some(budget.pinned(0, slab)),
             runs: Vec::new(),
             bx: vec![0.0; 3 * n_atom * q * nl * nr],
+            after: Vec::new(),
         })
     }
 
@@ -308,37 +319,56 @@ impl Step<Run> for Probe {
         metric_derivative_into(&s.aux, &mut h_m1);
         out.h_m1 = Some(gpu.stream().upload(&mut out.m1, h_m1)?.sync()?);
         let eri = view.read(EriS);
-        let (bx, h_slab, runs) = (&mut out.bx, &mut out.h_slab, &mut out.runs);
-        eri.manager.transform_derivative(
-            &s.dims,
-            (&s.basis, &s.aux),
-            held,
-            scratch,
-            (part(&out.left, 0, out.left.len()), nl),
-            (part(&out.right, 0, out.right.len()), nr),
-            part(&out.m1, 0, 3 * q * q),
-            (&mut out.slab, s.most),
-            |gpu, atoms, blocks| {
-                runs.push(atoms.clone());
-                let h = h_slab.take().expect("the slab's staging is home");
-                let h = gpu.stream().download(h, &blocks)?.sync()?;
-                let (at, len) = (3 * atoms.start * blk, 3 * atoms.len() * blk);
-                bx[at..at + len].copy_from_slice(&h[..len]);
-                *h_slab = Some(h);
-                Ok(())
-            },
-        )
+        let mut resident = ResidentScratch::new(scratch, (0, 0));
+        for atoms in &s.calls {
+            let (bx, h_slab, runs) = (&mut out.bx, &mut out.h_slab, &mut out.runs);
+            eri.manager.transform_derivative(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                &mut resident,
+                atoms.clone(),
+                (part(&out.left, 0, out.left.len()), nl),
+                (part(&out.right, 0, out.right.len()), nr),
+                part(&out.m1, 0, 3 * q * q),
+                (&mut out.slab, s.most),
+                |gpu, atoms, blocks| {
+                    runs.push(atoms.clone());
+                    let h = h_slab.take().expect("the slab's staging is home");
+                    let h = gpu.stream().download(h, &blocks)?.sync()?;
+                    let (at, len) = (3 * atoms.start * blk, 3 * atoms.len() * blk);
+                    bx[at..at + len].copy_from_slice(&h[..len]);
+                    *h_slab = Some(h);
+                    Ok(())
+                },
+            )?;
+            out.after.push(out.bx.clone());
+        }
+        Ok(())
     }
 }
 
 /// The plan on a GPU on each device of `devices` at `case`, at `[eri]
-/// mem_per_gpu` and `most` atoms a run: the runs `carry` saw and every
-/// coordinate's block.
+/// mem_per_gpu` and `most` atoms a run, one call over every atom: the runs
+/// `carry` saw and every coordinate's block.
 fn run_on(
     devices: &[i32],
     case: &Case,
     (mem_per_gpu, most): (Option<u64>, usize),
 ) -> (Vec<Range<usize>>, Vec<f64>) {
+    let every = 0..case.molecule.atoms().len();
+    let (runs, mut after) = calls_on(devices, case, (mem_per_gpu, most), &[every]);
+    (runs, after.pop().expect("one call"))
+}
+
+/// The plan as [`run_on`]'s with a call over each of `calls` in one step:
+/// the runs `carry` saw and every coordinate's block after each call.
+fn calls_on(
+    devices: &[i32],
+    case: &Case,
+    (mem_per_gpu, most): (Option<u64>, usize),
+    calls: &[Range<usize>],
+) -> (Vec<Range<usize>>, Vec<Vec<f64>>) {
     let (basis, aux) = bases(case);
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
@@ -365,6 +395,7 @@ fn run_on(
             right: case.right.clone(),
             mem_per_gpu,
             most,
+            calls: calls.to_vec(),
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -376,7 +407,7 @@ fn run_on(
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let probe = plan.output(Probe);
-    (probe.runs.clone(), probe.bx.clone())
+    (probe.runs.clone(), probe.after.clone())
 }
 
 /// The case's orbital and aux sets, primitive-normalized as the steps
@@ -478,4 +509,49 @@ fn two_gpus_of_one_card_give_one_gpus_fitted_derivative_block() {
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_devices_give_one_gpus_fitted_derivative_block() {
     across_gpus_against_one(&[0, 1]);
+}
+
+/// Two calls in one step over two runs of atoms that partition the
+/// molecule, against one call over every atom; and the call twice over
+/// every atom in one step, its records formed by the first, the second
+/// against the first. One GPU, every atom of a call in one run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_call_a_batch_of_atoms_and_a_call_again_give_one_calls_blocks() {
+    let case = case();
+    let n_atom = case.molecule.atoms().len();
+    let (bar, _) = bar(&case);
+    let (_, one) = run_on(&[0], &case, (None, n_atom));
+    let halves = [0..1, 1..n_atom];
+    let (runs, after) = calls_on(&[0], &case, (None, n_atom), &halves);
+    assert_eq!(runs, halves.to_vec(), "each call its own atoms");
+    let blk = one.len() / (3 * n_atom);
+    let first = &after[0][..3 * blk];
+    assert!(
+        after[0][3 * blk..].iter().all(|&v| v == 0.0),
+        "the first call wrote its own atom's blocks alone"
+    );
+    let off = worst(&after[1], &one);
+    println!(
+        "two batches of atoms against one call: {off:.2e}, the first's {:.2e}",
+        worst(first, &one[..3 * blk])
+    );
+    assert!(off <= bar, "two batches: {off:e} over {bar:e}");
+
+    let every = 0..n_atom;
+    let (runs, after) = calls_on(&[0], &case, (None, n_atom), &[every.clone(), every.clone()]);
+    assert_eq!(
+        runs,
+        vec![every.clone(), every],
+        "two calls, every atom each"
+    );
+    let again = worst(&after[1], &after[0]);
+    let off = worst(&after[0], &one);
+    println!(
+        "the call again against itself: {again:.2e}; the first against a step's one: {off:.2e}"
+    );
+    assert!(
+        again <= bar && off <= bar,
+        "a call again: {again:e}, {off:e} over {bar:e}"
+    );
 }

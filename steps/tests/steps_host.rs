@@ -1461,7 +1461,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     assert!((1..=dims.n_atom).contains(&atoms), "{atoms}");
     let w = 3 * atoms;
 
-    let (device, pinned) = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1);
+    let (device, pinned) = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1, (0, 0));
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     dev.span::<u8>(device);
     pin.span::<u8>(pinned);

@@ -616,12 +616,14 @@ two's; `EriManager::three_center_least` is the bytes a plan hands the
 manager for a batch of one aux shell, `EriManager::three_center_fits`
 its refusal, and `EriManager::three_center_scratch` the records, the
 pairs' vectors and the accumulators in the caller's scratch. A lease's
-carves last its step's `run`, so the pass carves past the bytes its
-caller names beside the lease, `(0, 0)` or another call's scratch at the
-start of the step's regions: one step declares
-`three_center_scratch(…, fit_scratch(dims))`, the fit's bytes then the
-pass's, and calls `fit` then `three_center`. The DF-RHF pass's own
-scratch starts its regions, as before.
+carves last its step's `run`, so each call takes a `ResidentScratch`,
+carved by its first call past the bytes the caller names, `(0, 0)` or
+another call's scratch at the start of the step's regions, and reused by
+every later one ([`memory.md`](memory.md), "Step scratch"): one step
+declares `three_center_scratch(…, fit_scratch(dims, (0, 0)))`, the fit's
+bytes then the pass's, and calls `fit` then `three_center`, either as
+often as it likes. The DF-RHF pass's own scratch starts its regions, as
+before.
 `EriManager::coulomb_vector` is pass one's gemv and the solve for d
 alone, at a caller's density on gpu0: `d = L⁻ᵀ B vec D`, `n_aux` left on
 the host, over every element of D with no factor and no weight, so at

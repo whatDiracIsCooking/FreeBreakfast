@@ -109,7 +109,7 @@ use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 
 /// The step of the central difference, bohr.
@@ -1077,7 +1077,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitOutput> {
         let (q, m) = (s.dims.n_aux, fit_columns(s.dims.n_ao));
-        let (device, pinned) = EriManager::fit_scratch(&s.dims);
+        let (device, pinned) = EriManager::fit_scratch(&s.dims, (0, 0));
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -1101,7 +1101,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
         view.read(EriS).manager.fit(
             &s.dims,
             held,
-            scratch,
+            &mut ResidentScratch::new(scratch, (0, 0)),
             if ONE { 1 } else { usize::MAX },
             &mut out.store,
             &partner,
@@ -1393,7 +1393,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             &s.dims,
             (&s.basis, &s.aux),
             held,
-            (scratch, (0, 0)),
+            &mut ResidentScratch::new(scratch, (0, 0)),
             pairs,
             (slab, left, right, -1.0),
             three_center,
