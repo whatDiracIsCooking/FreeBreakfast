@@ -531,6 +531,29 @@ GiB` against `cap used 4.86 GiB`, the rest the scratch packed at 2.93 GiB
 `[mp2] mem_per_gpu = 1700000000` alone, no ERI or cap key: `memory
 budget: accepted`, `total 4.87 GiB`, `cap used 4.87 GiB`.
 
+**gly3's CPHF over the explicit orbital Hessian** (#2744): the same
+config, card and `[resources]`, the CUDA release binary at 587e310b
+(after #2743 and #2665), one run a column on 2026-12-05; before at the
+defaults then, the products the MO store's, and after with `[hessian]
+explicit_orbital_hessian = true`, the path its unset default now takes
+here, the 350 MB triangle and the 262 MB store well inside the host cap.
+Both stop in 24 sweeps at a largest true residual of 1.00e-10, and their
+Hessians agree within 2.3e-11 hartree/bohr² of 0.968, their dipole
+derivatives within 1.5e-13 e.
+
+| gly3 at 587e310b | Before, the MO store's products | After, the triangle's |
+|---|---|---|
+| Execute mode | 310.32 s | 276.74 s |
+| `hessian_response` | 45.45 s | 8.76 s |
+| `orbital Hessian`, the triangle's build, once | | 1.36 s |
+| **`cphf`**, 24 sweeps and the closing product | **42.24 s** | **4.17 s** |
+| its `G of the response density`, the whole stacks' fitted pass | 3.03 s | 3.04 s |
+
+The sweeps themselves go from 39.2 s to 1.1 s, 35×, by the count's 42
+less the triangle's stream ([`hessian.md`](hessian.md), "The explicit
+orbital Hessian"); what is left of `cphf` is G(D^x)'s fitted pass over
+the whole stacks, which no store forms.
+
 What the tables say:
 
 - **The amplitudes' response phase is the run**: 83.5 % of gly3, and 84 %
@@ -553,8 +576,11 @@ What the tables say:
   response phase, 332 s against 993 s, since the scaling held the phase's
   width and gly3's is narrower. gly5's estimate is from its own first
   batch, at its own narrower phase.
-- **The CPHF is second**: 43.4 s at gly3 in 24 sweeps, 358 s at gly5 in
-  25, against the DF-RHF Hessian's 15 and 16 at its 1e-6 (#2744).
+- **The CPHF was second**: 43.4 s at gly3 in 24 sweeps, 358 s at gly5 in
+  25, against the DF-RHF Hessian's 15 and 16 at its 1e-6. Over the
+  explicit orbital Hessian, this chain's default where the host holds
+  it since #2744, gly3's `cphf` is 4.17 s and its build 1.36 s; gly5's
+  2.29 GB triangle was not run under this chain.
 - **Third is the amplitudes' per-coordinate fit** of Γ^(x), 31.4 s at
   gly3, with `pass two` at 29.7 s beside it: each coordinate fits and
   contracts alone (#2745).
