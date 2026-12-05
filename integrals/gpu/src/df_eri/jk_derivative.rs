@@ -495,6 +495,49 @@ pub(super) fn derivative_block(
     Ok(())
 }
 
+/// One run's walk over the aux atoms' blocks, `(atom, shells, funcs)`:
+/// each run atom's block whole, with its atom; and the atoms outside the
+/// run in order, consecutive ones joined into one block (no atom) while it
+/// holds at most `nb` functions and its launches over `kept`, the run's
+/// pairs, split over `work` ([`Sizing::Kept`]), fit `cells` sub-cells a
+/// launch and `h_cells` bytes a block: the room the call sized for the
+/// largest atom's block. A block outside the run is read only on the run's
+/// rows, which are linear in its aux functions, so a joined block is its
+/// atoms' blocks side by side, launched once a class and aux momentum.
+fn walk_blocks(
+    aux: &BasisSet,
+    blocks: &[(Range<usize>, Range<usize>)],
+    run: &Range<usize>,
+    (kept, work): (&[Vec<[i32; 4]>], &[usize]),
+    (nb, cells, h_cells): (usize, usize, usize),
+) -> Vec<(Option<usize>, Range<usize>, Range<usize>)> {
+    let fits = |shells: &Range<usize>, funcs: usize| {
+        let ls = sub_launches(aux, &Sizing::Kept(kept, work), shells);
+        funcs <= nb && ls.iter().all(|l| l.2 <= cells) && cell_bytes(&ls) <= h_cells
+    };
+    let mut out: Vec<(Option<usize>, Range<usize>, Range<usize>)> = Vec::new();
+    for (a, (shells, funcs)) in blocks.iter().enumerate() {
+        if funcs.is_empty() {
+            continue;
+        }
+        if run.contains(&a) {
+            out.push((Some(a), shells.clone(), funcs.clone()));
+            continue;
+        }
+        if let Some((None, s, f)) = out.last_mut() {
+            let joined = s.start..shells.end;
+            if s.end == shells.start && f.end == funcs.start && fits(&joined, f.len() + funcs.len())
+            {
+                *s = joined;
+                f.end = funcs.end;
+                continue;
+            }
+        }
+        out.push((None, shells.clone(), funcs.clone()));
+    }
+    out
+}
+
 /// What sizes a derivative J/K besides its widths: the largest aux atom's
 /// functions, and the largest launch's sub-cells and block's cell bytes at
 /// `sizing`.
@@ -654,10 +697,13 @@ impl EriManager {
     /// its atoms, and zeroes only its atoms' rows of X: summed over the
     /// runs that is each pair's cells twice, once for each shell's atom,
     /// and each block's whole once, about three walks' cells at one atom a
-    /// run against one at a run of every atom. Its launches are not fewer:
-    /// every run launches each aux atom's classes, one thread a cell, and a
-    /// launch of a few cells takes about as long as a full one, so a run
-    /// still costs about a walk's launches. A run atom A's
+    /// run against one at a run of every atom. A launch of a few cells
+    /// takes about as long as a full one (one thread a cell, and a heavy
+    /// class's thread is the launch's time), so a run's cost is its
+    /// launches: the aux atoms outside the run are walked as consecutive
+    /// ones joined, as many as one block's room holds (the largest aux
+    /// atom's functions, and its launches' cells), each joined block
+    /// launched once a class and aux momentum. A run atom A's
     /// `[m on A]` and `[l on A]` K terms contract over A's own rows of X
     /// (`12 n_ao² n_occ n_aux` and about `6 n_ao³ n_aux` flops over every
     /// coordinate). A run also repeats the pass over B's rows for
@@ -1015,15 +1061,14 @@ impl EriManager {
                 }
 
                 // The walk over the aux atoms.
-                for (block_atom, (shells, funcs)) in blocks.iter().enumerate() {
+                let walk = walk_blocks(aux, &blocks, &run, (&run_kept, &bra_recs), sizes);
+                for (own, shells, funcs) in &walk {
                     let nb = funcs.len();
-                    if nb == 0 {
-                        continue;
-                    }
                     let (p0, nbi) = (funcs.start, nb as i32);
                     // [P on A] reads B's whole block, when B's atom is in
-                    // the run; otherwise only the run's rows are read.
-                    let whole = run.contains(&block_atom);
+                    // the run; otherwise only the run's rows are read, of
+                    // consecutive atoms' blocks joined.
+                    let whole = own.is_some();
                     let (bk, br) = if whole {
                         (&kept, 0..n)
                     } else {
@@ -1044,7 +1089,7 @@ impl EriManager {
                     gpu.geam(
                         OP_N, OP_N, nbi, noi, 1.0, &cb, qi, 0.0, &cb, qi, &mut cfb, nbi,
                     )?;
-                    if whole {
+                    if let Some(block_atom) = *own {
                         // Zb_P,ln = Σ_i c_P,in C_li at p + nb (l + n n'), and Zv
                         // the same at l + n (p + nb n').
                         gpu.gemm_strided_batched(
@@ -1449,5 +1494,67 @@ impl EriManager {
         }
         drop(host);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! A run's walk over the aux atoms' blocks (host arithmetic, no
+    //! device).
+
+    use super::*;
+
+    /// Water in cc-pVDZ with cc-pVDZ-JKFIT, O then two H (70 and 23 aux
+    /// functions): a run of O walks O's block whole and the two H joined
+    /// (46 functions, within O's 70); a run of the first H walks O alone,
+    /// the run atom, then the second H, nothing joined across the run
+    /// atom; with room for 40 functions, or for no joined launch's cells
+    /// on the device or in pinned memory, the two H stay apart. Every walk covers each aux function
+    /// once, in order.
+    #[test]
+    fn a_runs_walk_joins_consecutive_atoms_outside_it_within_the_room() {
+        let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
+        let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
+        let place =
+            |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
+        let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+        let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+        let d = EriDims::count(&basis, Some(&aux));
+        // Every pair kept, two records each, as `kept_pairs` lays them.
+        let mut kept: Vec<Vec<[i32; 4]>> = d.classes.iter().map(|_| Vec::new()).collect();
+        for_each_pair(&basis, |la, lb, bra_s, ket_s| {
+            let k = &mut kept[class_of(&d.classes, la, lb)];
+            let at = 2 * k.len() as i32;
+            k.push([
+                at,
+                at + 2,
+                basis.ao_offset_sphe(bra_s) as i32,
+                basis.ao_offset_sphe(ket_s) as i32,
+            ]);
+        });
+        let blocks = atom_blocks(&aux);
+        let orbital: Vec<Range<usize>> = atom_blocks(&basis).into_iter().map(|b| b.1).collect();
+        let walk = |run: Range<usize>, room: (usize, usize, usize)| {
+            let rows = orbital[run.start].start..orbital[run.end - 1].end;
+            let run_kept = kept_on(&kept, &rows);
+            let w = walk_blocks(&aux, &blocks, &run, (&run_kept, &bra_work(&kept)), room);
+            let funcs: Vec<usize> = w.iter().flat_map(|b| b.2.clone()).collect();
+            assert_eq!(
+                funcs,
+                (0..d.n_aux).collect::<Vec<_>>(),
+                "each function once"
+            );
+            w.into_iter()
+                .map(|(a, _, f)| (a, f.len()))
+                .collect::<Vec<_>>()
+        };
+        let sizes = block_sizes(&aux, &Sizing::Kept(&kept, &bra_work(&kept)));
+        assert_eq!(sizes.0, 70, "O's block is the largest");
+        assert_eq!(walk(0..1, sizes), [(Some(0), 70), (None, 46)]);
+        assert_eq!(walk(1..2, sizes), [(None, 70), (Some(1), 23), (None, 23)]);
+        let apart = [(Some(0), 70), (None, 23), (None, 23)];
+        assert_eq!(walk(0..1, (40, sizes.1, sizes.2)), apart);
+        assert_eq!(walk(0..1, (sizes.0, 0, sizes.2)), apart);
+        assert_eq!(walk(0..1, (sizes.0, sizes.1, 0)), apart);
     }
 }

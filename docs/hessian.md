@@ -1385,19 +1385,33 @@ streamed, one run a row on 2026-12-04:
 |---|---|---|---|
 | before #2428 (3a27d126) | 231.9 s | 21.4 s | 10.9 |
 | #2428 | 86.7 s | 18.5 s | 4.7 |
+| 133e41da, after #2535 | 30.6 s | 13.9 s | 2.2 |
+| #2528 | 28.1 s | 13.7 s | 2.1 |
 
-The ratio is not the cells' 2.9. `ssxeri3` runs one thread a cell, and
-an aux block's launch, a few hundred to ten thousand cells, is about one
-wave on the card, so it takes about as long whatever its cells: under
-`nsys` the one-atom run's 1444 blocks' launches took 1 to 9 ms each, as
-the widest's 38 did, and the kernel was about 80 % of the GPU's time. A
-batch therefore still costs about a walk's launches, 1.8 s a batch here.
-The pass over B's rows a batch repeats was 1.4 s over all 38 batches
-streamed, against 0.9 s for the widest's one, so holding every batch's
-G to take the passes together would save under 1 s, and is not done.
-Fewer launches a batch need a launch that takes several aux blocks, or a
-block held over the batch's rows alone, which the kernel's layout does
-not allow (#2528).
+The last two rows are the same walk on 2026-12-05, a harness of the same
+kind, one run each, the screen at its default 1e-12 (unscreened, 32.9 s
+against 14.5 s before #2528). The ratio was never the cells' 2.9.
+`ssxeri3` runs one thread a cell, and an aux block's launch takes about
+as long whatever its cells: under `nsys` at #2428 the one-atom run's 1444
+blocks' launches took 1 to 9 ms each, as the widest's 38 did. #2535,
+after those rows, cut the deep cells into sub-cells, and the ratio fell
+to 2.2. Under `nsys` at 133e41da the difference is still the launches:
+`ssxeri3` 15.8 s over 28,536 launches at one atom a batch against 1.5 s
+over 810 at the widest, the gemms 12.1 s against 12.7 s. An outside-run
+`⟨2,2,2⟩` launch took 3.75 ms against a whole block's 4.66 ms, its cells
+one record product each, so cutting them finer buys nothing (each such
+launch cut at its own pairs' split was tried: 29.8 s, not kept); the
+time is one thread of a heavy class. So a batch walks the aux atoms
+outside it with consecutive ones joined into one block while it fits
+the room of the largest atom's, launched once a class and aux momentum
+(#2528). In cc-pVDZ-JKFIT C, N and O carry 70 functions and H 23, so at
+gly5 only hydrogens join, three at most, about a fifth of a one-atom
+batch's launches: 28.1 s against 13.7 s. The pass over B's rows a batch
+repeats was 1.4 s over all 38 batches streamed, against 0.9 s for the
+widest's one, so holding every batch's G to take the passes together
+would save under 1 s, and is not done. Fewer launches still would need
+a launch over more aux functions than the largest atom's block holds,
+or more than one thread a heavy cell (#2705).
 
 #### The constants phase
 
