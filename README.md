@@ -26,6 +26,7 @@ What a config can ask for today, each with a runnable example under
 | Analytic DF-RHF nuclear gradient | `gradient.toml` |
 | Analytic DF-RHF Hessian and harmonic frequencies | `hessian.toml` |
 | Closed-shell DF-MP2 energy over the SCF's own fit, frozen core by default | `mp2.toml` |
+| Closed-shell DF-MP2 analytic nuclear gradient over the SCF's own fit, frozen core included | `mp2_gradient.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Pipek-Mezey localization of the occupied orbitals | `localization.toml` |
 | Mixed-precision SCF: fp32 J/K passes first, then fp64 | `mixed.toml` |

@@ -8,11 +8,16 @@
 //! the relaxed and the energy-weighted densities are formed from; and
 //! `mp2_response`, the Z-vector's solve through the CPHF's system
 //! (`Cphf`) and one more J/K pass over z's block, its `Output` z, the
-//! relaxed density and the energy-weighted density.
+//! relaxed density and the energy-weighted density; `mp2_df_gradient`,
+//! the store `L⁻ᵀ (T D̄ − 2 Γ)` from two transforms and one fit, its metric
+//! weight, the two fitted Coulomb vectors and pass two once over the total
+//! three-index density; and `mp2_gradient`, a host step, the one-electron
+//! terms at the relaxed and the energy-weighted densities, the metric's
+//! `Σ W d(P|Q)/dR`, the nuclear repulsion's and the sum.
 //!
-//! No `calculation` plans them yet: a caller adds them to its `Dag`, and
-//! sets `[mp2_lagrangian]`, the table that tells `eri` its passes are
-//! planned.
+//! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
+//! `mp2` (`planned`); the `eri` step then makes the ERI buffer at the
+//! least of their calls (`least`).
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), off by default, each
 //! written at the step's end when it writes, under a temporary name then
@@ -32,6 +37,16 @@
 //!   `mp2_relaxed_density.npy`, P_AO, and
 //!   `mp2_energy_weighted_density.npy`, W, `n_ao × n_ao` each; and
 //!   `mp2_response.json`, `residual` and `sweeps`, which a load reads.
+//! - `mp2_df_gradient`: `mp2_three_center_gradient.npy`, `n_atom × 3`;
+//!   `mp2_metric_weight.npy`, W_PQ, `n_aux × n_aux`; `mp2_fitted_store.npy`,
+//!   the fitted store, `n_aux × n_occ × n_mo`; and `mp2_df_gradient.json`,
+//!   `aux_batch_width`, which a load reads. A write or a load beside
+//!   `[gradient] terms` is refused at setup, as `df_gradient`'s is.
+//! - `mp2_gradient` (on by default under the calculation): `gradient.npy`,
+//!   `n_atom × 3` in C order, and `gradient.json`, whose `residual` (the
+//!   SCF's) and `response_residual` (the Z-vector's) a load reads, and whose
+//!   `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load
+//!   beside `[gradient] terms` is refused at setup.
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -39,29 +54,77 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
-use fb_integrals::df_eri::{Density, EriManager, JkSum};
+use fb_integrals::df_eri::{CoulombPair, Density, EriManager, JkSum};
+use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_mp2::DensityPhase;
 use fb_scf::OrbitalHessian;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
 use crate::steps::cphf::Cphf;
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, table,
+    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, staging, table,
     write_file,
 };
 use crate::write::write_json;
 
-/// Whether `config` plans the Lagrangian's passes over the ERI buffer, so
-/// the `eri` step makes it at their least ([`EriManager::lambda_least`]):
-/// `[mp2_lagrangian]` is set. A stand-in for `calculation =
-/// "mp2_gradient"`, which plans the chain once its last steps are built.
+/// Whether `config` plans the DF-MP2 gradient's calls over the ERI
+/// buffer: `calculation = "mp2_gradient"`.
 pub(crate) fn planned(config: &Config) -> bool {
-    config.mp2.is_some() && config.mp2_lagrangian.is_some()
+    config.calculation == Some(Calculation::Mp2Gradient)
+}
+
+/// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
+/// least, `least` raised to the least batch of every call the DF-MP2
+/// gradient makes of the manager when the plan has it ([`planned`]), and
+/// `least` as it is otherwise: the Lagrangian's two passes
+/// ([`EriManager::lambda_least`]); the store's two transforms, the blocks
+/// `n_mo` by `n_occ` ([`EriManager::transform_least`]); the fitted
+/// Coulomb vector ([`EriManager::coulomb_vector_least`]); the fit, a
+/// column of the store and of its partner, `2 n_aux` doubles; and pass two
+/// at k = `n_mo` and two Coulomb pairs on `n_gpus` GPUs
+/// ([`EriManager::three_center_least`]), for a basis the derivatives
+/// reach. The `eri` step hands the result to [`EriManager::new`]
+/// (`docs/mp2_gradient.md`, "What it holds").
+pub(crate) fn least(shared: &Shared, n_gpus: usize, least: (usize, usize)) -> (usize, usize) {
+    let d = &shared.dims;
+    let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
+        return least;
+    };
+    if !planned(&shared.config) {
+        return least;
+    }
+    let (n, o) = (d.n_ao, d.n_beta);
+    let fit = fit_least(d);
+    let [lambda_o, lambda_v] = passes(a, v).map(|blocks| EriManager::lambda_least(&d.eri, blocks));
+    let pass_two = if EriManager::derivatives_reach(&d.eri).is_ok() {
+        EriManager::three_center_least(&d.eri, aux, (o, n), 2, n_gpus)
+    } else {
+        (0, 0)
+    };
+    [
+        lambda_o,
+        lambda_v,
+        EriManager::transform_least(&d.eri, (n, o)),
+        EriManager::coulomb_vector_least(&d.eri),
+        (fit, fit),
+        pass_two,
+    ]
+    .into_iter()
+    .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
+}
+
+/// The bytes of one column of a store and of its partner, `2 n_aux`
+/// doubles: the least the ERI buffer and its staging hold for
+/// [`EriManager::fit`].
+fn fit_least(dims: &Dims) -> usize {
+    2 * dims.eri.n_aux * size_of::<f64>()
 }
 
 /// The Lagrangian's two calls of [`EriManager::lambda`] at `n_act` active
@@ -980,18 +1043,18 @@ struct ResponseRecord {
     sweeps: usize,
 }
 
-/// `mp2_response.json` from `input`, read as [`ResponseRecord`].
+/// Step `S`'s JSON `file` from `input`, read as the record `R`: the fields
+/// its `Output` holds.
 ///
 /// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[mp2_response]` and the file, for one that does not parse as the
-/// record.
-fn read_response_record(shared: &Shared) -> Result<ResponseRecord> {
-    let refused = |why: String| Error::config(format!("[mp2_response] load = true: {why}"));
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
+/// table and the file, for one that does not parse as the record.
+fn read_record<S: Step<MainBus>, R: DeserializeOwned>(shared: &Shared, file: &str) -> Result<R> {
+    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
     let Some(input) = &shared.config.input else {
         return Err(refused("no input is set".to_owned()));
     };
-    let path = input.join(RESPONSE_RECORD);
+    let path = input.join(file);
     let text = std::fs::read_to_string(&path)
         .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
     serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
@@ -1143,7 +1206,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         orbitals_of::<Self>(shared)?;
         aux_basis::<Self>(shared)?;
         if shared.config.loads(Self::NAME) {
-            read_response_record(shared)?;
+            read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
         }
         let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
         // What `Cphf::new` and the gemms take as 32-bit extents.
@@ -1200,7 +1263,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             read_file::<Self>(shared, z.0, &z.1, &mut out.z)?;
             read_file::<Self>(shared, p_ao.0, &p_ao.1, &mut out.p_ao)?;
             read_file::<Self>(shared, w_ao.0, &w_ao.1, &mut out.w_ao)?;
-            let record = read_response_record(shared)?;
+            let record = read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
             (out.residual, out.sweeps) = (record.residual, record.sweeps);
             relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
             return write_response(out, shared);
@@ -1427,6 +1490,715 @@ impl Report for Mp2ResponseStep {
             "mp2_response: the Z-vector in {} sweeps, true residual {:.2e}; max |z| = \
              {largest:.6e}",
             out.sweeps, out.residual
+        )])
+    }
+}
+
+/// Whether the plan splits the gradient's terms: `[gradient] terms`, false
+/// with no `[gradient]` (a caller's own `Dag`).
+fn terms(config: &Config) -> bool {
+    config.gradient.as_ref().is_some_and(|g| g.terms)
+}
+
+/// Setup's refusal of step `S`'s write (`writes`) or load beside
+/// `[gradient] terms`: its files hold the fused terms alone.
+///
+/// # Errors
+/// `InvalidConfig`, naming the step's table.
+fn refuse_beside_terms<S: Step<MainBus>>(config: &Config, writes: bool) -> Status {
+    if terms(config) && (config.loads(S::NAME) || (writes && config.writes(S::NAME))) {
+        return Err(Error::config(format!(
+            "[{}] load or write beside [gradient] terms = true: its files hold the fused \
+             terms alone",
+            S::NAME
+        )));
+    }
+    Ok(())
+}
+
+/// The `mp2_df_gradient` step: all-GPU under the manager's lock, reading
+/// the manager, the SCF, the density phase's Γ and the response's
+/// densities.
+#[derive(Clone, Copy)]
+pub struct Mp2DfGradientStep;
+
+/// The DF-MP2 gradient's two-electron part (`docs/mp2_gradient.md`, "The
+/// store"). With `T_Q,ip = (C_occᵀ B_Q C)_ip` over every occupied orbital
+/// i and every orbital p, `D̄` the unit matrix on the occupied block plus
+/// the relaxed density P in the MO basis, and the fitted Coulomb vectors
+/// `d = L⁻ᵀ B vec D` and `d_rel = L⁻ᵀ B vec D_rel`:
+///
+/// ```text
+/// S⁰ = T D̄ − 2 Γ      S = L⁻ᵀ S⁰      Wᴷ = W[S⁰, T]
+/// Γᴷ = −2 Σ_ip S_P,ip C_mi C_np      Γᴶ = d ⊗ vec D_rel + (d_rel − d) ⊗ vec D
+/// Wᴶ = ½ d dᵀ − ½ (d_rel dᵀ + d d_relᵀ)
+/// ```
+///
+/// Γ's term for i active and p virtual alone, and the three-center term
+/// `Σ (Γᴷ + Γᴶ) d(mn|P)/dR` and `W_PQ = Wᴷ + Wᴶ` on the host, fused or,
+/// under `[gradient] terms`, Coulomb's (Γᴶ's, Wᴶ) with exchange's (the
+/// store's, Wᴷ, the MP2's Γ in it) apart.
+pub struct Mp2DfGradientOutput {
+    three_center: HeapSlab<f64>,
+    w: HeapSlab<f64>,
+    exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
+    /// S⁰, then the fitted store S.
+    store: HeapSlab<f64>,
+    /// T, the store's partner in the fit.
+    partner: HeapSlab<f64>,
+    d: HeapSlab<f64>,
+    /// `d_rel`, then `d_rel − d`.
+    d_rel: HeapSlab<f64>,
+    width: usize,
+}
+
+impl Mp2DfGradientOutput {
+    /// The three-center term over `Γᴶ + Γᴷ`, `n_atom × 3`, or over `Γᴶ`
+    /// alone under `[gradient] terms`.
+    #[must_use]
+    pub fn three_center(&self) -> &[f64] {
+        &self.three_center
+    }
+
+    /// W_PQ, `n_aux × n_aux` column-major: `Wᴶ + Wᴷ`, or `Wᴶ` alone under
+    /// `[gradient] terms`.
+    #[must_use]
+    pub fn w(&self) -> &[f64] {
+        &self.w
+    }
+
+    /// Exchange's three-center term and `Wᴷ`, under `[gradient] terms`.
+    pub(crate) fn exchange(&self) -> Option<(&[f64], &[f64])> {
+        self.exchange.as_ref().map(|(g, w)| (&g[..], &w[..]))
+    }
+
+    /// The fitted store S, `n_aux × n_occ × n_mo` column-major, element
+    /// `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, over every occupied
+    /// orbital i, the frozen ones first.
+    #[must_use]
+    pub fn store(&self) -> &[f64] {
+        &self.store
+    }
+
+    /// The widest aux batch of pass two, in rows: a measurement.
+    #[must_use]
+    pub fn aux_batch_width(&self) -> usize {
+        self.width
+    }
+}
+
+/// `mp2_df_gradient.json`'s name.
+const DF_RECORD: &str = "mp2_df_gradient.json";
+/// The three-center term's file, `n_atom × 3`.
+const THREE_CENTER_FILE: &str = "mp2_three_center_gradient.npy";
+/// W_PQ's file, `n_aux × n_aux`.
+const METRIC_WEIGHT_FILE: &str = "mp2_metric_weight.npy";
+/// The fitted store's file, `n_aux × n_occ × n_mo`.
+const STORE_FILE: &str = "mp2_fitted_store.npy";
+
+/// The field of `mp2_df_gradient.json` a load reads: pass two's widest aux
+/// batch, in rows.
+#[derive(Deserialize)]
+struct DfRecord {
+    aux_batch_width: usize,
+}
+
+/// `mp2_df_gradient`'s array files at `dims`, W_PQ's and the store's, each
+/// its name and its shape; the three-center term's is `n_atom × 3`.
+fn df_files(dims: &Dims) -> [(&'static str, Vec<usize>); 2] {
+    let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
+    [
+        (METRIC_WEIGHT_FILE, Vec::from([q, q])),
+        (STORE_FILE, Vec::from([q, o, n])),
+    ]
+}
+
+/// `mp2_df_gradient`'s files written at its end, when it writes.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_df_gradient(out: &Mp2DfGradientOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(Mp2DfGradientStep::NAME))
+    else {
+        return Ok(());
+    };
+    let [w, store] = df_files(&shared.dims);
+    write_rows::<Mp2DfGradientStep>(shared, THREE_CENTER_FILE, &out.three_center)?;
+    write_files::<Mp2DfGradientStep>(
+        shared,
+        &[(w.0, w.1, &out.w), (store.0, store.1, &out.store)],
+    )?;
+    write_json(
+        &dir.join(DF_RECORD),
+        &json!({ "aux_batch_width": out.width }),
+    )
+}
+
+/// `mp2_df_gradient`'s scratch on gpu0, one layout for `mem_budget`'s
+/// declaration and `run`'s carving: the fit's and pass two's scratch at
+/// the start of each kind ([`EriManager::three_center_scratch`] past
+/// [`EriManager::fit_scratch`]), then D̄ in the MO basis, `C D̄` and D_rel
+/// on the device; pinned, D̄'s and D_rel's host ends.
+struct DfGradientTenants {
+    device: Layout,
+    pinned: Layout,
+    /// The bytes every GPU declares: the fit's and pass two's.
+    manager: (usize, usize),
+    d_bar: Span<f64>,
+    left: Span<f64>,
+    d_rel: Span<f64>,
+    h_d_bar: Span<f64>,
+    h_d_rel: Span<f64>,
+}
+
+/// The layout at `dims`.
+fn df_gradient_tenants(dims: &Dims) -> DfGradientTenants {
+    let n2 = dims.n_ao * dims.n_ao;
+    let manager = EriManager::three_center_scratch(
+        &dims.eri,
+        dims.n_atom,
+        2,
+        EriManager::fit_scratch(&dims.eri),
+    );
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let _: Span<u8> = device.span(manager.0);
+    let _: Span<u8> = pinned.span(manager.1);
+    DfGradientTenants {
+        manager,
+        d_bar: device.span(n2),
+        left: device.span(n2),
+        d_rel: device.span(n2),
+        h_d_bar: pinned.span(n2),
+        h_d_rel: pinned.span(n2),
+        device,
+        pinned,
+    }
+}
+
+impl Step<MainBus> for Mp2DfGradientStep {
+    const NAME: &'static str = "mp2_df_gradient";
+    type Output = Mp2DfGradientOutput;
+    type Reads = (EriStep, ScfStep, Mp2DensityStep, Mp2ResponseStep);
+
+    fn slot(bus: &MainBus) -> &Slot<Mp2DfGradientOutput> {
+        &bus.mp2_df_gradient
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// On the heap S⁰ (then the store) and T, charged whole, the terms,
+    /// W_PQ and the two Coulomb vectors. On every GPU the fit's and pass
+    /// two's scratch, and on gpu0 beside them D̄, `C D̄` and D_rel
+    /// (`DfGradientTenants`). The manager's lock and every GPU's; the
+    /// transforms', the fit's and pass two's batches are tenants of the
+    /// ERI buffer, which the `eri` step makes at their least (`mp2_gradient::least`).
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, for a write or a load
+    /// beside `[gradient] terms`, and for a load whose
+    /// `mp2_df_gradient.json` is not the record. `Unsupported`: a basis
+    /// past the derivative kernels ([`EriManager::derivatives_reach`]); a
+    /// set `[eri] mem_per_gpu` under the least batch of a transform
+    /// ([`EriManager::transform_fits`]), of the Coulomb vector
+    /// ([`EriManager::coulomb_vector_fits`]), of pass two
+    /// ([`EriManager::three_center_fits`]) or of the fit, `2 n_aux`
+    /// doubles; S⁰ and T that with B_ia, Γ_ia and its transposed copy pass
+    /// the host cap, naming their bytes and the cap's.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DfGradientOutput> {
+        let (_, a, v) = orbitals_of::<Self>(shared)?;
+        let config = &shared.config;
+        refuse_beside_terms::<Self>(config, true)?;
+        if config.loads(Self::NAME) {
+            read_record::<Self, DfRecord>(shared, DF_RECORD)?;
+        }
+        let aux = aux_basis::<Self>(shared)?;
+        let eri = table::<EriStep, _>(config.eri.as_ref())?;
+        let dims = &shared.dims;
+        let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
+        EriManager::derivatives_reach(&dims.eri)?;
+        EriManager::transform_fits(&dims.eri, (n, o), eri.mem_per_gpu)?;
+        EriManager::coulomb_vector_fits(&dims.eri, eri.mem_per_gpu)?;
+        EriManager::three_center_fits(&dims.eri, aux, (o, n), 2, budget.gpus(), eri.mem_per_gpu)?;
+        let fit = fit_least(dims);
+        if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < fit as u64) {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {limit}: the fit over the gradient's store takes {fit} \
+                 bytes of the ERI buffer, a column of the store and of its partner; raise it"
+            )));
+        }
+        // S⁰ and T beside B_ia, Γ_ia and Γ's transposed copy.
+        let len = q.checked_mul(o).and_then(|len| len.checked_mul(n));
+        let held = q.saturating_mul(a).saturating_mul(v).saturating_mul(3);
+        let bytes = len
+            .and_then(|len| len.checked_mul(2))
+            .and_then(|len| len.checked_add(held))
+            .and_then(|len| len.checked_mul(size_of::<f64>()));
+        let len = match (len, bytes) {
+            (Some(len), Some(bytes)) if bytes as u64 <= shared.host_cap => len,
+            _ => {
+                return Err(Error::unsupported(format!(
+                    "[mp2]: the gradient's store and its partner, {q} aux functions × {o} \
+                     occupied × {n} orbitals each, take {} bytes of the host heap with B_ia, \
+                     Γ_ia and its transposed copy, past the host cap's {}; there is no \
+                     disk-backed slab",
+                    bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+                    shared.host_cap
+                )));
+            }
+        };
+        let t = df_gradient_tenants(dims);
+        budget.scratch(GPU0, Kind::Device, t.device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        for gpu in 1..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, t.manager.0);
+            budget.scratch(gpu, Kind::Pinned, t.manager.1);
+        }
+        lock_eri_and_every_gpu(budget);
+        let atoms = 3 * dims.n_atom;
+        Ok(Mp2DfGradientOutput {
+            three_center: budget.heap(atoms),
+            w: budget.heap(q * q),
+            exchange: terms(config).then(|| (budget.heap(atoms), budget.heap(q * q))),
+            store: budget.heap(len),
+            partner: budget.heap(len),
+            d: budget.heap(q),
+            d_rel: budget.heap(q),
+            width: 0,
+        })
+    }
+
+    /// On gpu0, D̄ from the response's P and D_rel = D + P_AO up and
+    /// `C D̄`; S⁰'s first term and T, two calls of
+    /// [`EriManager::transform`], each against C_occ on the right; −2 Γ
+    /// into S⁰'s active-virtual block on the host; the fit
+    /// ([`EriManager::fit`]), S⁰ fitted in place and `Wᴷ = W[S⁰, T]`; d and
+    /// d_rel ([`EriManager::coulomb_vector`]) and Wᴶ; then pass two once
+    /// ([`EriManager::three_center`]) over the store against C_occ and C at
+    /// the scale −1 and the pairs `(d, D_rel)` and `(d_rel − d, D)`. Or,
+    /// loading, the step's files in its place.
+    ///
+    /// # Errors
+    /// The manager's, a gemm's or a copy's failure; the wrapper names the
+    /// step. A file's `Io`.
+    fn run(
+        out: &mut Mp2DfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let dims = &shared.dims;
+        let (frozen, a, v) = orbitals_of::<Self>(shared)?;
+        if shared.loads(Self::NAME) {
+            let [w, store] = df_files(dims);
+            read_rows::<Self>(shared, THREE_CENTER_FILE, &mut out.three_center)?;
+            read_file::<Self>(shared, w.0, &w.1, &mut out.w)?;
+            read_file::<Self>(shared, store.0, &store.1, &mut out.store)?;
+            out.width = read_record::<Self, DfRecord>(shared, DF_RECORD)?.aux_batch_width;
+            return write_df_gradient(out, shared);
+        }
+        let aux = aux_basis::<Self>(shared)?;
+        let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
+        let n2 = n * n;
+        let scf = view.read(ScfStep);
+        let density = view.read(Mp2DensityStep);
+        let response = view.read(Mp2ResponseStep);
+        let manager = view.read(EriStep);
+        let manager = manager.fitted()?;
+        let c_device = scf.c_device();
+        let (c, c_occ) = (part(c_device, 0, n2), part(c_device, 0, n * o));
+        let d_device = part(scf.d_device(), 0, n2);
+
+        let t = df_gradient_tenants(dims);
+        // D̄, the unit matrix on the occupied block plus P, and D_rel.
+        let mut h_d_bar = scratch.pinned(GPU0, t.h_d_bar);
+        h_d_bar.copy_from_slice(response.p_mo());
+        for i in 0..o {
+            h_d_bar[i + n * i] += 1.0;
+        }
+        let mut h_d_rel = scratch.pinned(GPU0, t.h_d_rel);
+        for ((x, d), p) in h_d_rel.iter_mut().zip(scf.d()).zip(response.p_ao()) {
+            *x = d + p;
+        }
+        let mut d_bar = scratch.device(GPU0, t.d_bar);
+        let mut left = scratch.device(GPU0, t.left);
+        let mut d_rel = scratch.device(GPU0, t.d_rel);
+        {
+            let gpu = held.gpu(GPU0);
+            let dn = dim::<Self>(n)?;
+            // Nothing rewrites these host ends: the `Pending`s are
+            // dropped, the bytes carved to the step's end.
+            drop(gpu.stream().upload(&mut d_bar, h_d_bar)?);
+            drop(gpu.stream().upload(&mut d_rel, h_d_rel)?);
+            gpu.gemm(
+                OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &d_bar, dn, 0.0, &mut left, dn,
+            )?;
+        }
+        // S⁰'s first term, Σ_q T_iq D̄_qp, and T: the k columns on the left.
+        manager.transform(
+            &dims.eri,
+            &shared.basis,
+            held,
+            (part(&left, 0, n2), n),
+            (c_occ, o),
+            &mut out.store[..],
+        )?;
+        manager.transform(
+            &dims.eri,
+            &shared.basis,
+            held,
+            (c, n),
+            (c_occ, o),
+            &mut out.partner[..],
+        )?;
+        // −2 Γ_Q,ia into the active-virtual block, Γ laid out as B_ia.
+        let gamma = density.gamma();
+        for i in 0..a {
+            for b in 0..v {
+                let column = &mut out.store[q * (frozen + i + o * (o + b))..][..q];
+                let of = &gamma[q * (b + v * i)..][..q];
+                column.iter_mut().zip(of).for_each(|(s, g)| *s -= 2.0 * g);
+            }
+        }
+        // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T].
+        let w_k = match out.exchange.as_mut() {
+            Some((_, w_k)) => &mut w_k[..],
+            None => &mut out.w[..],
+        };
+        manager.fit(
+            &dims.eri,
+            held,
+            scratch,
+            usize::MAX,
+            &mut out.store[..],
+            &out.partner[..],
+            w_k,
+        )?;
+        // d and d_rel, then Wᴶ, then d_rel − d.
+        manager.coulomb_vector(&dims.eri, &shared.basis, held, d_device, &mut out.d[..])?;
+        manager.coulomb_vector(
+            &dims.eri,
+            &shared.basis,
+            held,
+            part(&d_rel, 0, n2),
+            &mut out.d_rel[..],
+        )?;
+        let fused = out.exchange.is_none();
+        let (d, d_r) = (&out.d, &out.d_rel);
+        for (col, w) in out.w.chunks_mut(q).enumerate() {
+            for (row, x) in w.iter_mut().enumerate() {
+                let w_j = 0.5 * d[row] * d[col] - 0.5 * (d_r[row] * d[col] + d[row] * d_r[col]);
+                *x = if fused { *x + w_j } else { w_j };
+            }
+        }
+        for (x, d) in out.d_rel.iter_mut().zip(out.d.iter()) {
+            *x -= d;
+        }
+        let pairs: [CoulombPair<'_>; 2] = [
+            (&out.d[..], part(&d_rel, 0, n2)),
+            (&out.d_rel[..], d_device),
+        ];
+        manager.three_center(
+            &dims.eri,
+            (&shared.basis, aux),
+            held,
+            (scratch, EriManager::fit_scratch(&dims.eri)),
+            &pairs,
+            (&out.store[..], c_occ, c, -1.0),
+            &mut out.three_center[..],
+            out.exchange.as_mut().map(|(g, _)| &mut g[..]),
+        )?;
+        out.width = manager.gradient_width();
+        write_df_gradient(out, shared)
+    }
+}
+
+/// `mp2_df_gradient.json` and the three arrays' files (the module doc's
+/// "Their files").
+impl Files for Mp2DfGradientStep {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let mut files = Vec::from([
+            (DF_RECORD, Vec::new()),
+            (THREE_CENTER_FILE, Vec::from([dims.n_atom, 3])),
+        ]);
+        files.extend(df_files(dims));
+        files
+    }
+}
+
+/// Pass two's widest batch and whether the terms are apart.
+impl Report for Mp2DfGradientStep {
+    const STEP: Self = Mp2DfGradientStep;
+
+    fn lines(out: &Mp2DfGradientOutput, shared: &Shared) -> Vec<String> {
+        Vec::from([format!(
+            "mp2_df_gradient: aux batches of at most {} of {} rows, {}",
+            out.width,
+            shared.dims.eri.n_aux,
+            if out.exchange.is_some() {
+                "Coulomb and exchange apart"
+            } else {
+                "fused"
+            }
+        )])
+    }
+}
+
+/// The `mp2_gradient` step: a host step with no lock.
+#[derive(Clone, Copy)]
+pub struct Mp2GradientStep;
+
+/// The six terms by name, in the order [`Mp2GradientOutput::terms`] holds
+/// them: `gradient.json`'s keys, the DF-RHF gradient's.
+const TERMS: [&str; 6] = [
+    "kinetic",
+    "potential",
+    "overlap",
+    "coulomb",
+    "exchange",
+    "nuclear_repulsion",
+];
+
+/// The DF-MP2 gradient on the host (`docs/mp2_gradient.md`, "The
+/// gradient"), `n_atom × 3` at `3 A + k`, hartree/bohr,
+///
+/// ```text
+/// dE/dR = Σ D_rel dT + Σ D_rel dV − Σ W dS + Σ Γ d(mn|P)/dR + Σ W_PQ d(P|Q)/dR + dV_nn
+/// ```
+///
+/// D_rel the relaxed density and W the energy-weighted one, both whole;
+/// its six terms under `[gradient] terms`; the SCF's final commutator and
+/// the Z-vector's true residual, which `gradient.json` records beside it.
+pub struct Mp2GradientOutput {
+    total: HeapSlab<f64>,
+    terms: Option<HeapSlab<f64>>,
+    residual: f64,
+    response_residual: f64,
+}
+
+impl Mp2GradientOutput {
+    /// `dE/dR`, the sum of the six terms.
+    #[must_use]
+    pub fn total(&self) -> &[f64] {
+        &self.total
+    }
+
+    /// Under `[gradient] terms`, each term by its name: `kinetic`
+    /// (`Σ D_rel dT`), `potential` (`Σ D_rel dV`), `overlap` (`−Σ W dS`),
+    /// `coulomb` (Γᴶ's three-center term and `Σ Wᴶ d(P|Q)`), `exchange`
+    /// (the store's and `Σ Wᴷ d(P|Q)`, the MP2's Γ in it),
+    /// `nuclear_repulsion`; none without, and none for a loaded step.
+    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        let len = self.total.len();
+        self.terms
+            .iter()
+            .flat_map(move |t| TERMS.iter().zip(t.chunks_exact(len.max(1))))
+            .map(|(name, term)| (*name, term))
+    }
+
+    /// The SCF's final commutator.
+    #[must_use]
+    pub fn residual(&self) -> f64 {
+        self.residual
+    }
+
+    /// The Z-vector's true residual, `mp2_response`'s.
+    #[must_use]
+    pub fn response_residual(&self) -> f64 {
+        self.response_residual
+    }
+}
+
+/// `gradient.json`'s name.
+const GRADIENT_RECORD: &str = "gradient.json";
+/// The gradient's file, `n_atom × 3`.
+const GRADIENT_FILE: &str = "gradient.npy";
+
+/// The fields of `gradient.json` a load reads.
+#[derive(Deserialize)]
+struct GradientRecord {
+    residual: f64,
+    response_residual: f64,
+}
+
+/// `mp2_gradient`'s files into `output` when it writes, at its end:
+/// `gradient.npy` and `gradient.json`, the per-axis sum over the atoms, the
+/// largest and RMS components, the two residuals and each term under
+/// `[gradient] terms`.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_gradient(out: &Mp2GradientOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(Mp2GradientStep::NAME))
+    else {
+        return Ok(());
+    };
+    let g = out.total();
+    write_rows::<Mp2GradientStep>(shared, GRADIENT_FILE, g)?;
+    let n_atom = shared.dims.n_atom;
+    let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
+    let sum: Vec<f64> = (0..3)
+        .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
+        .collect();
+    let mut record = json!({
+        "sum_over_atoms": sum,
+        "max_abs": largest,
+        "rms": rms,
+        "residual": out.residual,
+        "response_residual": out.response_residual,
+    });
+    if out.terms.is_some() {
+        record["terms"] = out
+            .terms()
+            .map(|(name, t)| {
+                let rows: Vec<Vec<f64>> = t.as_chunks::<3>().0.iter().map(|r| r.to_vec()).collect();
+                (name.to_owned(), json!(rows))
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    write_json(&dir.join(GRADIENT_RECORD), &record)
+}
+
+impl Step<MainBus> for Mp2GradientStep {
+    const NAME: &'static str = "mp2_gradient";
+    type Output = Mp2GradientOutput;
+    type Reads = (ScfStep, Mp2ResponseStep, Mp2DfGradientStep);
+
+    fn slot(bus: &MainBus) -> &Slot<Mp2GradientOutput> {
+        &bus.mp2_gradient
+    }
+
+    /// The gradient on the heap, and the six terms under `[gradient]
+    /// terms`; D_rel's `n_ao²` in the pinned scratch, the host's one
+    /// scratch kind.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a load beside `[gradient] terms`, and for a
+    /// `gradient.json` that is not the record.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2GradientOutput> {
+        refuse_beside_terms::<Self>(&shared.config, false)?;
+        if shared.config.loads(Self::NAME) {
+            read_record::<Self, GradientRecord>(shared, GRADIENT_RECORD)?;
+        }
+        let n = shared.dims.n_ao;
+        budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
+        let len = 3 * shared.dims.n_atom;
+        Ok(Mp2GradientOutput {
+            total: budget.heap(len),
+            terms: terms(&shared.config).then(|| budget.heap(TERMS.len() * len)),
+            residual: f64::NAN,
+            response_residual: f64::NAN,
+        })
+    }
+
+    /// D_rel = D + P_AO into the pinned scratch; inside the host pool
+    /// `fb-integrals-host`'s kinetic and potential gradients at D_rel, the
+    /// overlap's at W, and `Σ W_PQ d(P|Q)/dR` at each W of the pass; then
+    /// each term and their sum. Or, loading, the step's files in its
+    /// place.
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[eri]`. A file's `Io`.
+    fn run(
+        out: &mut Mp2GradientOutput,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let aux = aux_basis::<Self>(shared)?;
+        if shared.loads(Self::NAME) {
+            read_rows::<Self>(shared, GRADIENT_FILE, &mut out.total)?;
+            let record = read_record::<Self, GradientRecord>(shared, GRADIENT_RECORD)?;
+            (out.residual, out.response_residual) = (record.residual, record.response_residual);
+            return write_gradient(out, shared);
+        }
+        let scf = view.read(ScfStep);
+        let response = view.read(Mp2ResponseStep);
+        let pass = view.read(Mp2DfGradientStep);
+        let n = shared.dims.n_ao;
+        let mut d_rel = scratch.pinned(GPU0, staging(n * n).1);
+        for ((x, d), p) in d_rel.iter_mut().zip(scf.d()).zip(response.p_ao()) {
+            *x = d + p;
+        }
+        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
+        let basis = &shared.basis;
+        let (kinetic, potential, overlap, metric, metric_k) = shared.host_pool().install(|| {
+            (
+                fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, &d_rel),
+                fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
+                    basis, &charges, &d_rel,
+                ),
+                fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, response.w_ao()),
+                metric_gradient(aux, pass.w()),
+                pass.exchange().map(|(_, w)| metric_gradient(aux, w)),
+            )
+        });
+        let nuclear = fb_basis::molecule::nuclear_repulsion_gradient(&shared.molecule);
+        let exchange = |i: usize| {
+            pass.exchange()
+                .zip(metric_k.as_deref())
+                .map_or(0.0, |((g, _), m)| g[i] + m[i])
+        };
+        let term = |t: usize, i: usize| match t {
+            0 => kinetic[i],
+            1 => potential[i],
+            2 => -overlap[i],
+            3 => pass.three_center()[i] + metric[i],
+            4 => exchange(i),
+            _ => nuclear[i],
+        };
+        let len = out.total.len();
+        for i in 0..len {
+            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
+        }
+        if let Some(terms) = out.terms.as_mut() {
+            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
+                for (i, x) in row.iter_mut().enumerate() {
+                    *x = term(t, i);
+                }
+            }
+        }
+        out.residual = scf.residual();
+        out.response_residual = response.residual();
+        write_gradient(out, shared)
+    }
+}
+
+/// `gradient.json` and `gradient.npy` (the module doc's "Their files").
+impl Files for Mp2GradientStep {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        Vec::from([
+            (GRADIENT_RECORD, Vec::new()),
+            (GRADIENT_FILE, Vec::from([dims.n_atom, 3])),
+        ])
+    }
+}
+
+/// The gradient's largest component and its root mean square.
+impl Report for Mp2GradientStep {
+    const STEP: Self = Mp2GradientStep;
+
+    fn lines(out: &Mp2GradientOutput, _: &Shared) -> Vec<String> {
+        let g = out.total();
+        let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
+        Vec::from([format!(
+            "mp2_gradient: max |dE/dR| = {largest:.6e}, rms {rms:.6e} hartree/bohr"
         )])
     }
 }

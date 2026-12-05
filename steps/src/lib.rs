@@ -42,8 +42,12 @@
 //! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
 //! The DF-MP2 gradient's `mp2_density` reads `scf` and `mp2_pairs`, and
 //! `mp2_lagrangian` reads `eri`, `scf` and `mp2_density`, and
-//! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`; no
-//! `calculation` plans them yet (`docs/mp2_gradient.md`, "Steps").
+//! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
+//! `mp2_df_gradient` reads `eri`, `scf`, `mp2_density` and `mp2_response`,
+//! and `mp2_gradient` reads `scf`, `mp2_response` and `mp2_df_gradient`;
+//! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
+//! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
+//! "Steps").
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -68,6 +72,8 @@
 //! | [`Mp2DensityStep`] | every GPU, one ring stream each | every GPU's | Γ_ia, laid out as B_ia, on the host heap, and the unrelaxed density's P_ij and P_ab | on every GPU, within `[mp2] mem_per_gpu`: the density phase's ([`fb_mp2::DensityPhase`]) and the active orbital energies; pinned, its staging and landing and the energies' host end |
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
+//! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
+//! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //!
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
@@ -136,8 +142,8 @@ pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::mp2_gradient::{
-    Mp2DensityOutput, Mp2DensityStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput,
-    Mp2ResponseStep,
+    Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
+    Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
@@ -215,10 +221,18 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             // The steps that need the fitted tensor's derivatives, which
             // the conventional mode has none of (`docs/conventional_eri.md`,
             // "What refuses the mode").
+            // `"mp2_gradient"` reads `[gradient]` for its `terms` alone: the
+            // DF-RHF gradient's steps are not its (`docs/mp2_gradient.md`,
+            // "Steps").
+            let mp2_gradient = config.calculation == Some(Calculation::Mp2Gradient);
             let fitted = [
-                (DfGradientStep::NAME, config.gradient.is_some()),
+                (
+                    DfGradientStep::NAME,
+                    config.gradient.is_some() && !mp2_gradient,
+                ),
                 (DfHessianStep::NAME, config.hessian.is_some()),
                 (HessianResponseStep::NAME, config.hessian.is_some()),
+                (Mp2DfGradientStep::NAME, mp2_gradient),
             ];
             if config.conventional()
                 && let Some((step, _)) = fitted.iter().find(|(_, planned)| *planned)
@@ -228,7 +242,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                      \"conventional\" has none of"
                 )));
             }
-            if config.gradient.is_some() {
+            if config.gradient.is_some() && !mp2_gradient {
                 add(d, shared, OneElectronGradientStep)?;
                 add(d, shared, DfGradientStep)?;
                 add(d, shared, GradientStep)?;
@@ -242,6 +256,13 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             if config.mp2.is_some() {
                 add(d, shared, Mp2PairsStep)?;
                 add(d, shared, Mp2Step)?;
+            }
+            if mp2_gradient {
+                add(d, shared, Mp2DensityStep)?;
+                add(d, shared, Mp2LagrangianStep)?;
+                add(d, shared, Mp2ResponseStep)?;
+                add(d, shared, Mp2DfGradientStep)?;
+                add(d, shared, Mp2GradientStep)?;
             }
         }
     }
