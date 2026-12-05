@@ -112,8 +112,8 @@ const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.n
 /// every GPU of the run (`docs/hessian.md`, "Every GPU").
 ///
 /// The store always holds M¹ where this step runs: `hessian_shell` drops
-/// only its second derivatives past the host cap, and refuses the plan
-/// when its first derivatives and M¹ are past it.
+/// its second derivatives and then S's, T's and V's first past the host
+/// cap, and refuses the plan when M¹ alone is past it.
 ///
 /// [`EriManager`]: crate::EriManager
 /// [`EriManager::hessian`]: crate::EriManager::hessian

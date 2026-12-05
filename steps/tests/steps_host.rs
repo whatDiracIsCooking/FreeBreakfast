@@ -1324,9 +1324,11 @@ fn hessian_shell_plan(xyz: &str, extra: &str) -> fb_core_gpu::flow::Plan<MainBus
 /// those of the layout at the run's threshold, and with `[eri]` `M¹`'s
 /// `metric_first_len` over its aux basis, none without; benzene's under a
 /// cap its first derivatives fit, they alone on the heap (the path past
-/// the host cap), under a 1 MiB cap refused `Unsupported` in its
-/// `mem_budget`, naming the step and its first derivatives, and a step
-/// holding no second derivative refused a `write`.
+/// the host cap), under a 1 MiB cap nothing on the heap, `M¹` alone with
+/// `[eri]` under a cap it fits (`hessian_response` builds S^x, T^x and
+/// V^x), and under a 1 MiB cap `M¹` refused `Unsupported` in its
+/// `mem_budget`, naming the step and `M¹`; and a step holding no second
+/// derivative refused a `write`.
 #[test]
 fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
@@ -1389,13 +1391,40 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     let shell = plan.output(HessianShellStep);
     assert!(shell.overlap().is_empty() && shell.potential().is_empty());
 
-    // Its first derivatives past a 1 MiB cap.
-    let error = hessian_shell_plan("benzene.xyz", "[resources]\nhost_cap_mib = 1\n")
-        .budget(&Executor::new(2))
-        .unwrap_err();
+    // Its first derivatives past a 1 MiB cap: no store, and with [eri] M¹
+    // alone, the response building S^x, T^x and V^x.
+    let plan = hessian_shell_plan("benzene.xyz", "[resources]\nhost_cap_mib = 1\n");
+    plan.budget(&Executor::new(2)).unwrap();
+    assert_eq!(plan.bus().ledger().heap_total(), 0);
+    let shell = plan.output(HessianShellStep);
+    assert!(shell.overlap_first().is_empty() && shell.potential_first().is_empty());
+    let eri = "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+    let m1 = hessian_shell_plan("benzene.xyz", eri)
+        .bus()
+        .shared()
+        .dims
+        .hessian_shell_first[2]
+        * 8;
+    assert!(m1 > 1 << 20, "M¹'s {m1} bytes");
+    let mib = m1.div_ceil(1 << 20);
+    assert!(mib << 20 < first + m1, "{first} and {m1} bytes");
+    let plan = hessian_shell_plan(
+        "benzene.xyz",
+        &format!("{eri}[resources]\nhost_cap_mib = {mib}\n"),
+    );
+    plan.budget(&Executor::new(2)).unwrap();
+    assert_eq!(plan.bus().ledger().heap_total(), m1 as u64);
+
+    // M¹ past a 1 MiB cap.
+    let error = hessian_shell_plan(
+        "benzene.xyz",
+        &format!("{eri}[resources]\nhost_cap_mib = 1\n"),
+    )
+    .budget(&Executor::new(2))
+    .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
     assert!(
-        error.message.contains("hessian_shell") && error.message.contains("first derivatives"),
+        error.message.contains("hessian_shell") && error.message.contains("M¹"),
         "{}",
         error.message
     );
@@ -1415,10 +1444,14 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
 /// `calculation = "hessian"` with `[hessian] one_electron_bytes = 0`,
 /// dry, the path past the host cap the key forces on the water: an atom
 /// a run (`HessianLayout::batches`), `hessian_shell`'s heap short of the
-/// second derivatives' `2 invariant_len + potential_len` doubles, and
-/// `one_electron_hessian`'s pinned scratch W's `n_ao²` and the largest
-/// atom's S or V run beside it, where the whole store's plan has W's
-/// alone.
+/// second derivatives' `2 invariant_len + potential_len` doubles and S's,
+/// T's and V's first derivatives' `2 first_len + potential_first_len`,
+/// `M¹` alone held (its bytes not among the difference),
+/// `one_electron_hessian`'s pinned scratch W's `n_ao²`
+/// and the largest atom's S or V run beside it, where the whole store's
+/// plan has W's alone, and `hessian_response`'s batch line saying it
+/// builds S^x, T^x and V^x a batch at a time, where the whole store's
+/// says nothing of them.
 #[test]
 fn past_the_cap_one_electron_hessian_builds_the_second_derivatives_a_run_at_a_time() {
     use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
@@ -1451,10 +1484,18 @@ fn past_the_cap_one_electron_hessian_builds_the_second_derivatives_a_run_at_a_ti
         .max()
         .unwrap();
     let [st, v] = shared.dims.hessian_shell;
+    let [st1, v1, _] = shared.dims.hessian_shell_first;
     assert_eq!(
         whole.bus().ledger().heap_total() - runs.bus().ledger().heap_total(),
-        ((2 * st + v) * 8) as u64
+        ((2 * st + v + 2 * st1 + v1) * 8) as u64
     );
+    let built = "S^x, T^x and V^x built a batch at a time";
+    assert!(
+        runs.output(HessianResponseStep).batch().contains(built),
+        "{}",
+        runs.output(HessianResponseStep).batch()
+    );
+    assert!(!whole.output(HessianResponseStep).batch().contains(built));
     let n = shared.dims.n_ao;
     for (plan, space) in [(&whole, 0), (&runs, space)] {
         let mut pinned = Layout::new();
