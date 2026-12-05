@@ -53,6 +53,11 @@
 //! `mp2_df_gradient`, and no calculation plans it yet: `[mp2_df_hessian]`
 //! beside `"mp2_gradient"` keeps what it reads, for a caller's own `Dag`
 //! (`docs/mp2_hessian.md`, "Steps");
+//! `mp2_hessian_amplitudes` reads `eri`, `metric`, `scf`, `hessian_shell`,
+//! `hessian_response`, `mp2_pairs` and `mp2_density`, and no calculation
+//! plans it yet: `[mp2_hessian_amplitudes]` beside `"mp2_gradient"`, with
+//! `[hessian]` beside `[mp2]`, sizes the ERI buffer for it, for a caller's
+//! own `Dag`;
 //! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
 //! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
 //! "Steps").
@@ -85,6 +90,7 @@
 //! | [`MoStoreStep`] | every GPU, over the [`EriManager`], where the store is wanted | the [`EriManager`]'s, every GPU's, where it is wanted | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, with `[hessian] explicit_orbital_hessian` or `[mo_store]` writing or loading it; empty elsewhere | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
+//! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | the fit's and pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x` and a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, and pinned their host ends |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -162,6 +168,7 @@ pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
     Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
+pub use steps::mp2_hessian_response::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
 pub use steps::multipoles::{Moments, Mp2MultipolesStep, MultipolesOutput, MultipolesStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};

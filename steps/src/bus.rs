@@ -211,6 +211,12 @@ pub struct Config {
     /// not built yet: `mp2_df_gradient` keeps what the step reads, for a
     /// caller that adds it to its own `Dag` (`docs/mp2_hessian.md`, "Steps").
     pub mp2_df_hessian: Option<StepTable>,
+    /// The `mp2_hessian_amplitudes` step's files ([`StepTable`]). Beside
+    /// `calculation = "mp2_gradient"`, with `[hessian]` beside `[mp2]`, it
+    /// stands in for `"mp2_hessian"`, not built yet: the `eri` step sizes
+    /// its buffer for the step, for a caller that adds it to its own `Dag`
+    /// (`docs/mp2_hessian.md`, "Steps").
+    pub mp2_hessian_amplitudes: Option<StepTable>,
     /// The `mo_store` step's files ([`StepTable`]): its three blocks,
     /// under `calculation = "hessian"`, where the store is built when
     /// `[hessian] explicit_orbital_hessian` is on or this table writes or
@@ -515,6 +521,7 @@ impl Calculation {
                     "mp2_gradient",
                     "gradient",
                     "mp2_df_hessian",
+                    "mp2_hessian_amplitudes",
                     "stability",
                     "multipoles",
                 ],
@@ -531,7 +538,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 27] = [
+const OPTIONAL_TABLES: [OptionalTable; 28] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -885,6 +892,17 @@ const OPTIONAL_TABLES: [OptionalTable; 27] = [
         absent: Absent::Allowed,
         check: |_, _| Ok(()),
     },
+    OptionalTable {
+        name: "mp2_hessian_amplitudes",
+        load: |c| c.mp2_hessian_amplitudes.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2_hessian_amplitudes.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2_hessian_amplitudes.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -949,6 +967,7 @@ struct Spans {
     mo_store: Option<toml::Spanned<toml::Value>>,
     multipoles: Option<toml::Spanned<toml::Value>>,
     mp2_df_hessian: Option<toml::Spanned<toml::Value>>,
+    mp2_hessian_amplitudes: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -2208,7 +2227,8 @@ impl Mp2Table {
 /// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
 /// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]`, `[mp2_pairs]`, `[mp2_density]`,
 /// `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`,
-/// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`): its `load` and `write` alone
+/// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`,
+/// `[mp2_hessian_amplitudes]`): its `load` and `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
 /// step by being present: a table whose step the config does not plan is
 /// refused at its line, `InvalidConfig`.
@@ -2642,6 +2662,8 @@ pub struct MainBus {
     pub(crate) hessian_shell: Slot<crate::steps::hessian_shell::HessianShellOutput>,
     pub(crate) multipoles: Slot<MultipolesOutput>,
     pub(crate) mp2_df_hessian: Slot<crate::steps::mp2_df_hessian::Mp2DfHessianOutput>,
+    pub(crate) mp2_hessian_amplitudes:
+        Slot<crate::steps::mp2_hessian_response::Mp2HessianAmplitudesOutput>,
     /// The CPHF's tests' probe of the system with no `hessian_response`.
     #[cfg(test)]
     pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
@@ -2819,6 +2841,7 @@ impl MainBus {
             hessian_shell: Slot::new(),
             multipoles: Slot::new(),
             mp2_df_hessian: Slot::new(),
+            mp2_hessian_amplitudes: Slot::new(),
             #[cfg(test)]
             cphf_probe: Slot::new(),
             #[cfg(test)]
