@@ -999,23 +999,24 @@ fn a_limit_under_the_three_center_derivatives_least_is_refused_by_eri() {
 /// under the least of every call of its plan (the gradient's chain's,
 /// `hessian_response`'s and the three parts', the DF-MP2 Hessian's cross
 /// terms' `EriManager::hessian_least` at a column a side among them) is
-/// refused by `eri`'s budget, `Unsupported` naming the key and the bytes:
-/// the fold holds every call the calculation makes.
+/// refused, `Unsupported` naming the key and its value, and the least
+/// itself is accepted: the fold holds every call the calculation makes.
+/// Since the derivative J/K at P's least is a block of one column a factor
+/// (#2746), the largest is `hessian_response`'s batch of one atom, whose
+/// own budget refuses the byte under before `eri`'s does.
 #[test]
-fn a_limit_under_the_mp2_hessians_least_is_refused_by_eri() {
+fn a_limit_under_the_mp2_hessians_least_is_refused() {
     let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
                 \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
     let config = fb_steps::Config::parse(text, &common::geometry("")).unwrap();
     let least = common::mp2_hessian_least_eri(&config, 1);
-    let error = dry_run(("mp2_hessian", "h2o.xyz"), (2, least - 1), "")
+    let case = ("mp2_hessian", "h2o.xyz");
+    let error = dry_run(case, (2, least - 1), "")
         .err()
         .expect("a byte under is refused");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
-    let named = format!("[eri] mem_per_gpu = {}: the plan's calls", least - 1);
+    let named = format!("[eri] mem_per_gpu = {}:", least - 1);
     assert!(error.message.contains(&named), "{}", error.message);
-    assert!(
-        error.message.contains(&format!("take {least} bytes")),
-        "{}",
-        error.message
-    );
+    dry_run(case, (2, least), "")
+        .unwrap_or_else(|e| panic!("mp2_hessian over h2o.xyz at {least}: {}", e.message));
 }
