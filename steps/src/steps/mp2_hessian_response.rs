@@ -1264,8 +1264,9 @@ impl Report for Mp2HessianAmplitudesStep {
 /// `mp2_hessian_response`'s two calls when the plan has it
 /// ([`mp2_hessian::planned`]): the store of Γ alone against the derivative
 /// integrals ([`EriManager::lambda_derivative_least`], `n_vir × n_act`, one
-/// pair of zeros) and the derivative J/K at P's two factors of `n_mo` columns each,
-/// a run of one atom ([`EriManager::jk_derivative_least`]).
+/// pair of zeros) and the derivative J/K at P's two factors of `n_mo`
+/// columns each, a run of one atom at one column of each, the least block
+/// its walk takes them in ([`EriManager::jk_derivative_least`]).
 fn response_least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let d = &shared.dims;
     let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
@@ -1276,7 +1277,7 @@ fn response_least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     }
     [
         EriManager::lambda_derivative_least(&d.eri, aux, (a, v), 1),
-        EriManager::jk_derivative_least(&d.eri, aux, 2 * d.n_ao, 1),
+        EriManager::jk_derivative_least(&d.eri, aux, 2, 1),
     ]
     .into_iter()
     .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
@@ -1666,10 +1667,10 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         let (n, x) = (dims.n_ao, 3 * dims.n_atom);
         EriManager::derivatives_reach(&dims.eri)?;
         EriManager::lambda_derivative_fits(&dims.eri, aux, (a, v), 1, eri.mem_per_gpu)?;
-        if !EriManager::jk_derivative_fits(&dims.eri, aux, eri.mem_per_gpu, 2 * n, budget.gpus()) {
+        if !EriManager::jk_derivative_fits(&dims.eri, aux, eri.mem_per_gpu, 2, budget.gpus()) {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the {} step's derivative J/K at P's two factors of {n} \
-                 columns holds no run of one atom; raise it",
+                 columns holds no run of one atom at one column of each; raise it",
                 eri.mem_per_gpu
                     .map_or_else(|| "unset".to_owned(), |m| m.to_string()),
                 Self::NAME

@@ -788,8 +788,17 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
   `L = C`, `R = ½ C P` over every orbital. Since `L Rᵀ` is symmetric,
   K's derivative is one sum, L's derivative integrals against R's fitted
   pairs, and its transpose; L's fitted pairs are formed beside R's for the
-  metric term alone, so two factors hold `2 n_aux n_ao k` of pairs and the
-  least takes the factors' columns in all, `k` or `2 k`. It takes the
+  metric term alone. D and K's sums run over the factors' columns, so a
+  run takes them in blocks, as the cross terms take a store's columns: c
+  holds a block's pairs, `n_aux n_ao b` a factor, K's terms add block by
+  block and J's and G's are formed in the first. The block is the widest
+  the ERI buffer holds at a run of one atom, then the run the widest
+  beside it; a buffer that holds every column takes them in one block,
+  fitted once a call, and each further block repeats the run's walk and
+  its fit over B's rows (#2746). Its least is a run at a block of `cols`
+  of the factors' columns in all: the SCF's `n_occ` whole, which the
+  DF-RHF Hessian sizes its atom batch by, and the MP2 relaxed density's
+  one column of each factor, `2`. It takes the
   atoms of the call and a `ResidentScratch` of the records, the
   transform's, formed by its first call, so a step calls it a batch of
   atoms at a time as `transform_derivative` is called.
