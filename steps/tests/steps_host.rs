@@ -1729,8 +1729,9 @@ fn the_hessians_refusals() {
 /// `hessian_response` under `calculation = "mp2_hessian"`, dry, over the
 /// chain to it alone:
 /// water's heap over the same plan under `calculation = "hessian"` is
-/// exactly the three whole MO stacks, `n_ao² × 3 n_atom` each, and U's
-/// frozen-active block at the oxygen's 1s, `n_act × 3 n_atom`; its pinned
+/// exactly the three whole MO stacks, `n_ao² × 3 n_atom` each, U's
+/// frozen-active block at the oxygen's 1s, `n_act × 3 n_atom`, and the
+/// field's U^F, μ and G(D^F), `n_ao² × 3` each; its pinned
 /// scratch is the plain plan's, byte for byte, and its device scratch the
 /// plain plan's and the CPHF's `k − 1` more sums of `n_ao²`, `k = 3 s + 3`:
 /// the kept plan's G(D^x) is a fitted J/K pass of the batch's densities,
@@ -1780,7 +1781,9 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
     let heap = |plan: &fb_core_gpu::flow::Plan<MainBus>| plan.bus().ledger().heap_total();
     assert_eq!(
         heap(&kept) - heap(&plain),
-        8 * (3 * n * n * x + nf * (o - nf) * x) as u64
+        // The stacks, the frozen-active block, and the field's U^F, μ and
+        // G(D^F), n² × 3 each.
+        8 * (3 * n * n * x + nf * (o - nf) * x + 9 * n * n) as u64
     );
     let atoms = plain.output(HessianResponseStep).atoms();
     assert_eq!(kept.output(HessianResponseStep).atoms(), atoms);
@@ -1794,7 +1797,11 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
         .collect();
     assert_eq!(regions_of(&kept, "hessian_response"), grown);
     let out = plain.output(HessianResponseStep);
-    assert!(out.stacks().iter().all(|s| s.is_empty()) && out.frozen_active().is_empty());
+    assert!(
+        out.stacks().iter().all(|s| s.is_empty())
+            && out.frozen_active().is_empty()
+            && out.field().iter().all(|s| s.is_empty())
+    );
 
     let Err(error) = budgeted(true, true) else {
         panic!("a load under mp2_hessian");

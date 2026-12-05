@@ -19,8 +19,8 @@
 //!   `mp2_first_order_virtual.npy`, P^(x)_ab, `n_vir × n_vir × 3 n_atom`,
 //!   `mp2_first_order_y.npy`, the first-order Y, `n_mo × (n_act + n_vir) ×
 //!   3 n_atom`, and `mp2_rotated_gamma.npy`, the rotated stack, `n_mo ×
-//!   n_vir × 3 n_atom`, each float64 in Fortran order, the stack's bytes as
-//!   they are held.
+//!   n_vir × (3 n_atom + 3)`, the field's three columns last, each float64
+//!   in Fortran order, the stack's bytes as they are held.
 
 use std::ops::Range;
 
@@ -40,7 +40,7 @@ use fb_mp2::ResponsePhase;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
-use crate::steps::hessian_response::HessianResponseStep;
+use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
@@ -132,7 +132,12 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 /// `mp2_hessian_response`, the first-order Y, `Y^(x) = Cᵀ [Λ°^(x) Λᵛ^(x)]`,
 /// the gradient's two back-transforms at Γ^(x), and the rotated stack
 /// `K^x_sa = Σ_Q,i Γ_Q,ia (U^xᵀ B)_Q,is`, which gives the U^x U^y term
-/// against the MP2 Γ as `K^x·U^y + K^y·U^x`.
+/// against the MP2 Γ as `K^x·U^y + K^y·U^x`; after the last batch, the
+/// same of each field component F_c at `hessian_response`'s U^F, one
+/// [`EriManager::lambda`] each: the field is the response part's second
+/// perturbation (`docs/mp2_hessian.md`, "The dipole derivative"), so its
+/// first-order amplitudes and Γ are never formed and its row of this part
+/// is zero.
 ///
 /// **A batch of atoms at a time**, s of them, `3 s` coordinates, the
 /// widest whose first-order `B_ia` on gpu0, `3 s n_aux n_act n_vir`
@@ -231,7 +236,11 @@ impl Mp2HessianAmplitudesOutput {
     }
 
     /// The rotated stack `K^x_sa = Σ_Q,i Γ_Q,ia (U^xᵀ B)_Q,is`, `n_mo n_vir
-    /// × 3 n_atom` column-major, `K^x_sa` at `s + n_mo a` of column x.
+    /// × (3 n_atom + 3)` column-major, `K^x_sa` at `s + n_mo a` of column x:
+    /// the nuclear coordinates', then a field component's at
+    /// `hessian_response`'s U^F ([`HessianResponseOutput::field`]).
+    ///
+    /// [`HessianResponseOutput::field`]: crate::HessianResponseOutput::field
     #[must_use]
     pub fn rotated(&self) -> &[f64] {
         &self.rotated
@@ -414,7 +423,7 @@ fn files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 5] {
         (P_IJ_FILE, Vec::from([a, a, x])),
         (P_AB_FILE, Vec::from([v, v, x])),
         (Y_FILE, Vec::from([n, a + v, x])),
-        (ROTATED_FILE, Vec::from([n, v, x])),
+        (ROTATED_FILE, Vec::from([n, v, x + DIPOLE])),
     ]
 }
 
@@ -642,7 +651,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             p_ij: budget.heap(a * a * x),
             p_ab: budget.heap(v * v * x),
             y: budget.heap(n * (a + v) * x),
-            rotated: budget.heap(n * v * x),
+            rotated: budget.heap(n * v * (x + DIPOLE)),
             b_tilde: budget.heap(3 * s * qav),
             gamma_x: budget.heap(3 * s * qav),
             shares: budget.heap(shares),
@@ -1149,6 +1158,52 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                 drop(stage);
             }
         }
+
+        // The field's rotated stack, K^F at `hessian_response`'s U^F: the one
+        // first-order quantity of a field the response part reads beside its
+        // stacks (`docs/mp2_hessian.md`, "The dipole derivative").
+        let stage = scope!("the field's rotated stack");
+        let u_field = response.field()[0];
+        for component in 0..DIPOLE {
+            let mut staged = h_u.take().expect("U's host end is home");
+            staged.copy_from_slice(&u_field[n * n * component..][..n * n]);
+            {
+                let gpu = held.gpu(GPU0);
+                let up = gpu.stream().upload(&mut u, staged)?;
+                // C U^F over the active columns.
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    dn,
+                    dim(a)?,
+                    dn,
+                    1.0,
+                    c_device,
+                    dn,
+                    &part(&u, n * nf, n * a),
+                    dn,
+                    0.0,
+                    &mut part_mut(&mut factors, 0, n * a),
+                    dn,
+                )?;
+                h_u = Some(turn_read!(up)?);
+            }
+            manager.lambda(
+                &dims.eri,
+                &shared.basis,
+                held,
+                (&out.gamma_t[..], v),
+                (part(&factors, 0, n * a), a),
+                &mut out.lambda[..n * v],
+            )?;
+            carry_back(
+                n,
+                &c[..n * n],
+                &out.lambda[..n * v],
+                &mut out.rotated[n * v * (x_all + component)..][..n * v],
+            );
+        }
+        drop(stage);
         write(out, shared)
     }
 }
@@ -1220,6 +1275,8 @@ const RESPONSE_TERMS: [&str; 8] = [
 
 /// The step's file, the terms `8 × 3 n_atom × 3 n_atom` in C order.
 const RESPONSE_FILE: &str = "mp2_response_hessian.npy";
+/// The field's file, its terms `8 × 3 n_atom × 3` in C order.
+const RESPONSE_FIELD_FILE: &str = "mp2_response_field.npy";
 
 /// The `mp2_hessian_response` step: all-GPU under the manager's lock,
 /// reading the manager, the SCF, the overlap, `hessian_shell`'s
@@ -1267,6 +1324,17 @@ const RESPONSE_FILE: &str = "mp2_response_hessian.npy";
 /// 4. on the host, each element the sum of the terms' traces of two
 ///    `n_mo²` matrices, the factor 2 of `δ^x X·M = 2 (U^x X)·M` and
 ///    `δ^xy X·M = 2 (U^x X)·(M U^y)` (X and M symmetric) taken in.
+///
+/// **The field's column** (`docs/mp2_hessian.md`, "The dipole
+/// derivative"): the same eight terms at x a nuclear coordinate and y a
+/// field component F_c, the second perturbation, whose U^F, `F^[F] = μ_c`
+/// and G(D^F) are `hessian_response`'s
+/// ([`HessianResponseOutput::field`]), K^F `mp2_hessian_amplitudes`', and
+/// `S^[F]`, `Zns^F` and `G^[F](P)` zero: step 3 runs over the field's three
+/// columns after the coordinates', and the terms' `3 n_atom × 3` are
+/// [`Mp2HessianResponseOutput::field`]'s.
+///
+/// [`HessianResponseOutput::field`]: crate::HessianResponseOutput::field
 #[derive(Clone, Copy)]
 pub struct Mp2HessianResponseStep;
 
@@ -1276,10 +1344,16 @@ pub struct Mp2HessianResponseStep;
 pub struct Mp2HessianResponseOutput {
     terms: HeapSlab<f64>,
     total: HeapSlab<f64>,
-    /// U^x, `U^x D̄`, `U^x W`, `U^x P`, `G(P) U^x`, Zns^x and `G^[x](P)`,
-    /// `n_mo² × 3 n_atom` each.
+    /// [`Mp2HessianResponseOutput::field`] by term, `8 × 3 n_atom × 3`, and
+    /// their sum.
+    field_terms: HeapSlab<f64>,
+    field: HeapSlab<f64>,
+    /// U^x, `U^x D̄`, `U^x W`, `U^x P` and `G(P) U^x`, `n_mo² × (3 n_atom +
+    /// 3)` each, the field's three columns last; Zns^x and `G^[x](P)`,
+    /// `n_mo² × 3 n_atom` each, a field's being zero.
     stacks: [HeapSlab<f64>; 7],
-    /// F̃^x's active and virtual blocks, `(n_act² + n_vir²) × 3 n_atom`.
+    /// F̃^x's active and virtual blocks, `(n_act² + n_vir²) × (3 n_atom +
+    /// 3)`.
     fock: HeapSlab<f64>,
     /// `L⁻ᵀ Γ`, `n_aux n_act n_vir`, and the fit's partner of zeros and its
     /// weight, unread.
@@ -1304,6 +1378,69 @@ impl Mp2HessianResponseOutput {
         let len = self.total.len().max(1);
         RESPONSE_TERMS.into_iter().zip(self.terms.chunks_exact(len))
     }
+
+    /// The part at a nuclear coordinate x and a field component F_c,
+    /// `H_response(x, F_c)`, `3 n_atom × 3` at `3 x + c`, in e: the field
+    /// the second perturbation, whose amplitudes' part is zero
+    /// (`docs/mp2_hessian.md`, "The dipole derivative"). The terms' sum as
+    /// [`Self::terms`] name them, at the field's U^F, `F^[F] = μ_c`,
+    /// G(D^F) and K^F and a zero S, Zns and `G^[F](P)`.
+    #[must_use]
+    pub fn field(&self) -> &[f64] {
+        &self.field
+    }
+}
+
+/// One perturbation's matrices the terms read, `n_mo²` each but the
+/// noted: a nuclear coordinate's, or a field component's, whose S^[F],
+/// Zns^F and `G^[F](P)` are zero (`None`).
+struct Column<'a> {
+    u: &'a [f64],
+    ud: &'a [f64],
+    uw: &'a [f64],
+    up: &'a [f64],
+    gu: &'a [f64],
+    f: &'a [f64],
+    gd: &'a [f64],
+    s: Option<&'a [f64]>,
+    zns: Option<&'a [f64]>,
+    gp: Option<&'a [f64]>,
+    /// K, `n_mo n_vir`.
+    k: &'a [f64],
+    /// F̃'s active and virtual blocks, `n_act²` and `n_vir²`.
+    ft: (&'a [f64], &'a [f64]),
+}
+
+/// The first perturbation's own first-order quantities, a nuclear
+/// coordinate's: Y^(x), P^(x)_ij and P^(x)_ab.
+type Own<'a> = (&'a [f64], &'a [f64], &'a [f64]);
+
+/// The eight terms of the response part at `(x, y)` (the step's doc), at
+/// `(n_mo, n_occ, n_frozen)` and the orbital energies: x's matrices and
+/// its own first-order Y, P^(x)_ij and P^(x)_ab, and y's. A `None` of
+/// either is a zero matrix's trace.
+fn element(
+    (n, o, nf): (usize, usize, usize),
+    eps: &[f64],
+    (x, (y_x, pij_x, pab_x)): (&Column<'_>, Own<'_>),
+    y: &Column<'_>,
+) -> [f64; 8] {
+    let opt = |a: &[f64], b: Option<&[f64]>| b.map_or(0.0, |b| dot(a, b));
+    let no = n * o;
+    [
+        4.0 * dot(y_x, &y.u[n * nf..]),
+        dot(pij_x, y.ft.0) + dot(pab_x, y.ft.1),
+        2.0 * dot_rows(n, eps, x.ud, y.u)
+            - 2.0 * opt(x.uw, y.s)
+            - 2.0 * opt(y.uw, x.s)
+            - 2.0 * dot(x.uw, y.u),
+        2.0 * dot(y.ud, x.f) + 2.0 * dot(x.ud, y.f),
+        4.0 * opt(&y.u[..no], x.gp.map(|g| &g[..no]))
+            + 4.0 * opt(&x.u[..no], y.gp.map(|g| &g[..no])),
+        4.0 * opt(x.u, y.zns) + 4.0 * opt(y.u, x.zns),
+        4.0 * dot(x.k, &y.u[no..]) + 4.0 * dot(y.k, &x.u[no..]),
+        2.0 * dot(x.ud, y.gd) + 2.0 * dot(y.up, x.gd) + 4.0 * dot(&x.u[..no], &y.gu[..no]),
+    ]
 }
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
@@ -1466,8 +1603,10 @@ impl Step<MainBus> for Mp2HessianResponseStep {
     }
 
     /// On the heap the terms and their sum, `8 (3 n_atom)²` doubles, the
-    /// seven stacks, `7 n_mo² 3 n_atom`, F̃'s two blocks, `(n_act² +
-    /// n_vir²) 3 n_atom`, `L⁻ᵀ Γ` and the fit's partner, `n_aux n_act n_vir`
+    /// seven stacks, `7 n_mo² 3 n_atom` and the field's three columns of
+    /// the first five, `15 n_mo²`, F̃'s two blocks, `(n_act² + n_vir²)
+    /// (3 n_atom + 3)`, the field's terms and their sum, `9 · 3 n_atom`,
+    /// `L⁻ᵀ Γ` and the fit's partner, `n_aux n_act n_vir`
     /// each, and its weight, `n_aux²`; on gpu0 the
     /// tenants of `ResponseTenants`, the run `s` `hessian_response`'s atom
     /// batch. The manager's lock and every GPU's; the two derivative calls'
@@ -1527,8 +1666,12 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         Ok(Mp2HessianResponseOutput {
             terms: budget.heap(RESPONSE_TERMS.len() * x * x),
             total: budget.heap(x * x),
-            stacks: std::array::from_fn(|_| budget.heap(n * n * x)),
-            fock: budget.heap((a * a + v * v) * x),
+            field_terms: budget.heap(RESPONSE_TERMS.len() * x * DIPOLE),
+            field: budget.heap(x * DIPOLE),
+            stacks: std::array::from_fn(|k| {
+                budget.heap(n * n * (x + if k < 5 { DIPOLE } else { 0 }))
+            }),
+            fock: budget.heap((a * a + v * v) * (x + DIPOLE)),
             c_gamma: budget.heap(dims.eri.n_aux * a * v),
             zeros: budget.heap(dims.eri.n_aux * a * v),
             omega: budget.heap(dims.eri.n_aux * dims.eri.n_aux),
@@ -1568,6 +1711,12 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             })?;
             let shape = [RESPONSE_TERMS.len(), x_all, x_all];
             fb_io::npy::read_npy_c_into(&input.join(RESPONSE_FILE), &shape, &mut out.terms)?;
+            let shape = [RESPONSE_TERMS.len(), x_all, DIPOLE];
+            fb_io::npy::read_npy_c_into(
+                &input.join(RESPONSE_FIELD_FILE),
+                &shape,
+                &mut out.field_terms,
+            )?;
             return sum_and_write_response(out, shared);
         }
         let aux = aux_basis::<Self>(shared)?;
@@ -1774,19 +1923,27 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         // 3. Each coordinate's U^x and its four products on gpu0; F̃^x's
         // blocks on the host.
         let stage = scope!("products");
-        for x in 0..x_all {
+        let [u_field, mu_field, g_field] = response.field();
+        for x in 0..x_all + DIPOLE {
             let mut staged = h_u.take().expect("U's host end is home");
-            orbital_response(
-                (n, o, nf),
-                x,
-                response.u(),
-                s_stack,
-                response.frozen_active(),
-                &mut staged,
-            );
+            let (f_x, g_x) = if x < x_all {
+                orbital_response(
+                    (n, o, nf),
+                    x,
+                    response.u(),
+                    s_stack,
+                    response.frozen_active(),
+                    &mut staged,
+                );
+                (&f_stack[n2 * x..][..n2], &g_stack[n2 * x..][..n2])
+            } else {
+                // A field component: `hessian_response`'s U^F, μ and G(D^F).
+                let at = n2 * (x - x_all);
+                staged.copy_from_slice(&u_field[at..][..n2]);
+                (&mu_field[at..][..n2], &g_field[at..][..n2])
+            };
             u_stack[n2 * x..][..n2].copy_from_slice(&staged);
-            let (f_x, g_x) = (&f_stack[n2 * x..][..n2], &g_stack[n2 * x..][..n2]);
-            let (oo, vv) = out.fock.split_at_mut(x_all * a * a);
+            let (oo, vv) = out.fock.split_at_mut((x_all + DIPOLE) * a * a);
             fock_block(
                 n,
                 (f_x, g_x, &staged),
@@ -1858,63 +2015,50 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         let stage = scope!("terms");
         let (p_ij, p_ab) = (amplitudes.p_ij(), amplitudes.p_ab());
         let (y_stack, k_stack) = (amplitudes.y(), amplitudes.rotated());
-        let (ft_oo, ft_vv) = out.fock.split_at(x_all * a * a);
-        let at = |x: usize| n2 * x..n2 * (x + 1);
+        let (ft_oo, ft_vv) = out.fock.split_at((x_all + DIPOLE) * a * a);
+        // Perturbation x's matrices, a nuclear coordinate's below `x_all`,
+        // then a field component's, whose S, Zns and G^[F](P) are zero.
+        let column = |x: usize| {
+            let m = n2 * x..n2 * (x + 1);
+            let nuclear = (x < x_all).then(|| m.clone());
+            let (f, gd) = match &nuclear {
+                Some(m) => (&f_stack[m.clone()], &g_stack[m.clone()]),
+                None => {
+                    let at = n2 * (x - x_all)..n2 * (x - x_all + 1);
+                    (&mu_field[at.clone()], &g_field[at])
+                }
+            };
+            Column {
+                u: &u_stack[m.clone()],
+                ud: &ud_stack[m.clone()],
+                uw: &uw_stack[m.clone()],
+                up: &up_stack[m.clone()],
+                gu: &gu_stack[m],
+                f,
+                gd,
+                s: nuclear.clone().map(|m| &s_stack[m]),
+                zns: nuclear.clone().map(|m| &zns_stack[m]),
+                gp: nuclear.map(|m| &gp_stack[m]),
+                k: &k_stack[n * v * x..][..n * v],
+                ft: (&ft_oo[a * a * x..][..a * a], &ft_vv[v * v * x..][..v * v]),
+            }
+        };
         let xx = x_all * x_all;
         for x in 0..x_all {
-            let mx = at(x);
-            let (u_x, ud_x, uw_x) = (
-                &u_stack[mx.clone()],
-                &ud_stack[mx.clone()],
-                &uw_stack[mx.clone()],
+            let own = (
+                &y_stack[n * (a + v) * x..][..n * (a + v)],
+                &p_ij[a * a * x..][..a * a],
+                &p_ab[v * v * x..][..v * v],
             );
-            let (s_x, f_x, gd_x) = (
-                &s_stack[mx.clone()],
-                &f_stack[mx.clone()],
-                &g_stack[mx.clone()],
-            );
-            let (zns_x, gp_x) = (&zns_stack[mx.clone()], &gp_stack[mx.clone()]);
-            let y_x = &y_stack[n * (a + v) * x..][..n * (a + v)];
-            let k_x = &k_stack[n * v * x..][..n * v];
-            let (pij_x, pab_x) = (&p_ij[a * a * x..][..a * a], &p_ab[v * v * x..][..v * v]);
-            for y in 0..x_all {
-                let my = at(y);
-                let (u_y, ud_y, uw_y, up_y) = (
-                    &u_stack[my.clone()],
-                    &ud_stack[my.clone()],
-                    &uw_stack[my.clone()],
-                    &up_stack[my.clone()],
-                );
-                let (s_y, f_y, gd_y) = (
-                    &s_stack[my.clone()],
-                    &f_stack[my.clone()],
-                    &g_stack[my.clone()],
-                );
-                let (zns_y, gp_y, gu_y) = (
-                    &zns_stack[my.clone()],
-                    &gp_stack[my.clone()],
-                    &gu_stack[my.clone()],
-                );
-                let k_y = &k_stack[n * v * y..][..n * v];
-                let values = [
-                    4.0 * dot(y_x, &u_y[n * nf..]),
-                    dot(pij_x, &ft_oo[a * a * y..][..a * a])
-                        + dot(pab_x, &ft_vv[v * v * y..][..v * v]),
-                    2.0 * dot_rows(n, eps, ud_x, u_y)
-                        - 2.0 * dot(uw_x, s_y)
-                        - 2.0 * dot(uw_y, s_x)
-                        - 2.0 * dot(uw_x, u_y),
-                    2.0 * dot(ud_y, f_x) + 2.0 * dot(ud_x, f_y),
-                    4.0 * dot(&u_y[..n * o], &gp_x[..n * o])
-                        + 4.0 * dot(&u_x[..n * o], &gp_y[..n * o]),
-                    4.0 * dot(u_x, zns_y) + 4.0 * dot(u_y, zns_x),
-                    4.0 * dot(k_x, &u_y[n * o..]) + 4.0 * dot(k_y, &u_x[n * o..]),
-                    2.0 * dot(ud_x, gd_y)
-                        + 2.0 * dot(up_y, gd_x)
-                        + 4.0 * dot(&u_x[..n * o], &gu_y[..n * o]),
-                ];
+            let cx = column(x);
+            for y in 0..x_all + DIPOLE {
+                let values = element((n, o, nf), eps, (&cx, own), &column(y));
                 for (term, value) in values.into_iter().enumerate() {
-                    out.terms[term * xx + x * x_all + y] = value;
+                    if y < x_all {
+                        out.terms[term * xx + x * x_all + y] = value;
+                    } else {
+                        out.field_terms[term * DIPOLE * x_all + DIPOLE * x + y - x_all] = value;
+                    }
                 }
             }
         }
@@ -1928,10 +2072,15 @@ impl Step<MainBus> for Mp2HessianResponseStep {
 /// # Errors
 /// `Io`, naming the file that cannot be written.
 fn sum_and_write_response(out: &mut Mp2HessianResponseOutput, shared: &Shared) -> Status {
-    let len = out.total.len().max(1);
-    out.total.fill(0.0);
-    for term in out.terms.chunks_exact(len) {
-        out.total.iter_mut().zip(term).for_each(|(s, t)| *s += t);
+    for (sum, terms) in [
+        (&mut out.total, &out.terms),
+        (&mut out.field, &out.field_terms),
+    ] {
+        let len = sum.len().max(1);
+        sum.fill(0.0);
+        for term in terms.chunks_exact(len) {
+            sum.iter_mut().zip(term).for_each(|(s, t)| *s += t);
+        }
     }
     let config = &shared.config;
     match &config.output {
@@ -1941,17 +2090,29 @@ fn sum_and_write_response(out: &mut Mp2HessianResponseOutput, shared: &Shared) -
                 &dir.join(RESPONSE_FILE),
                 &[RESPONSE_TERMS.len(), x, x],
                 &out.terms,
+            )?;
+            fb_io::npy::write_npy_c(
+                &dir.join(RESPONSE_FIELD_FILE),
+                &[RESPONSE_TERMS.len(), x, DIPOLE],
+                &out.field_terms,
             )
         }
         _ => Ok(()),
     }
 }
 
-/// `mp2_response_hessian.npy`, the terms.
+/// `mp2_response_hessian.npy`, the terms, and `mp2_response_field.npy`,
+/// the field's.
 impl Files for Mp2HessianResponseStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
-        Vec::from([(RESPONSE_FILE, Vec::from([RESPONSE_TERMS.len(), x, x]))])
+        Vec::from([
+            (RESPONSE_FILE, Vec::from([RESPONSE_TERMS.len(), x, x])),
+            (
+                RESPONSE_FIELD_FILE,
+                Vec::from([RESPONSE_TERMS.len(), x, DIPOLE]),
+            ),
+        ])
     }
 }
 

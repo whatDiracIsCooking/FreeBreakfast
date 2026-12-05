@@ -11,23 +11,27 @@
 //! symmetrized total, and `hessian.json`, as the DF-RHF Hessian's
 //! (`docs/hessian.md`, "What a run writes"), whose `asymmetry`, `sum_rule`
 //! and `gradient_max_abs` a load reads and whose `cphf`, `z_vector`,
-//! `frequencies` and `terms` are a report's, never read back. It has no
-//! `intensities` and no `dipole_derivative` yet (#2636).
+//! `frequencies`, `intensities`, `dipole_derivative` and `terms` are a
+//! report's, never read back: a load forms the dipole derivative again
+//! from the steps before it, which still run.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_integrals_host::r_moment_gradient::moment_gradient;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
 use crate::steps::harmonic::Harmonic;
-use crate::steps::hessian_response::HessianResponseStep;
+use crate::steps::hessian::ORIGIN;
+use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2_df_hessian::Mp2DfHessianStep;
 use crate::steps::mp2_gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::mp2_hessian_response::{Mp2HessianAmplitudesStep, Mp2HessianResponseStep};
-use crate::steps::{Files, GPU0, Report, read_file, table, write_file};
+use crate::steps::scf::ScfStep;
+use crate::steps::{Files, GPU0, Report, read_file, read_record, table, write_file};
 use crate::write::write_json;
 
 /// Whether `config` plans the DF-MP2 Hessian's steps: `calculation =
@@ -71,12 +75,26 @@ const FILE: &str = "hessian.npy";
 /// `mp2_hessian_response`'s, each `3 n_atom × 3 n_atom` at `x 3 n_atom +
 /// y`, `x = 3 A + k`, in hartree/bohr². The step sums them, takes the
 /// sum's asymmetry `max |H − Hᵀ|` and keeps its symmetrized form, each
-/// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
-/// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does, with
-/// no IR intensities: the dipole derivative is #2636's. The run warns
+/// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, forms the
+/// dipole derivative (`docs/mp2_hessian.md`, "The dipole derivative"), at
+/// `x = 3 A + k`, the mixed derivative at a field component F_c,
+///
+/// ```text
+/// ∂μ_c/∂x = Z_A δ_kc − Σ D_rel ∂μ_c/∂x − H_response(x, F_c)
+/// ```
+///
+/// about the xyz frame's origin, the explicit part the dipole integrals'
+/// derivative at the relaxed density on the host pool, the amplitudes'
+/// part zero with the field the second perturbation, and the response
+/// part `mp2_hessian_response`'s ([`Mp2HessianResponseOutput::field`]);
+/// and runs the harmonic analysis on gpu0 as the DF-RHF `hessian` step
+/// does, with the IR intensities (`docs/hessian.md`, "Intensities"). The
+/// run warns
 /// when the gradient's largest component is above 1e-4 hartree/bohr, since
 /// the frequencies are then not those of a stationary point; they are
 /// written always.
+///
+/// [`Mp2HessianResponseOutput::field`]: crate::Mp2HessianResponseOutput::field
 #[derive(Clone, Copy)]
 pub struct Mp2HessianStep;
 
@@ -87,6 +105,13 @@ pub struct Mp2HessianOutput {
     total: HeapSlab<f64>,
     terms: Option<HeapSlab<f64>>,
     frequencies: HeapSlab<f64>,
+    /// [`Mp2HessianOutput::dipole_derivative`], `3 n_atom × 3`.
+    dipole_derivative: HeapSlab<f64>,
+    /// [`Mp2HessianOutput::intensities`], a value per coordinate.
+    intensities: HeapSlab<f64>,
+    /// The relaxed density `D_rel = D + P_AO`, `n_ao²`, the explicit
+    /// term's.
+    d_rel: HeapSlab<f64>,
     modes: usize,
     projected: f64,
     asymmetry: f64,
@@ -125,6 +150,21 @@ impl Mp2HessianOutput {
         &self.frequencies[..self.modes]
     }
 
+    /// The dipole moment's derivative by the nuclei, `∂μ_c/∂x` in e,
+    /// `3 n_atom × 3` at `3 x + c`, about the xyz frame's origin, the
+    /// electrons' charge −1 and the nuclei's Z.
+    #[must_use]
+    pub fn dipole_derivative(&self) -> &[f64] {
+        &self.dipole_derivative
+    }
+
+    /// The internal modes' IR intensities, km/mol, in
+    /// [`Self::frequencies`]' order.
+    #[must_use]
+    pub fn intensities(&self) -> &[f64] {
+        &self.intensities[..self.modes]
+    }
+
     /// The largest `|H − Hᵀ|` of the parts' sum, which symmetrizing
     /// discards.
     #[must_use]
@@ -153,23 +193,6 @@ struct Record {
     gradient_max_abs: f64,
 }
 
-/// `hessian.json` from `input`, read as [`Record`].
-///
-/// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[mp2_hessian]` and the file, for one that does not parse as the
-/// record.
-fn read_record(shared: &Shared) -> Result<Record> {
-    let refused = |why: String| Error::config(format!("[mp2_hessian] load = true: {why}"));
-    let Some(input) = &shared.config.input else {
-        return Err(refused("no input is set".to_owned()));
-    };
-    let path = input.join(RECORD);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
-}
-
 /// The harmonic analysis's tenants of gpu0's scratch at syevd's `lwork`.
 fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -181,6 +204,7 @@ impl Step<MainBus> for Mp2HessianStep {
     const NAME: &'static str = "mp2_hessian";
     type Output = Mp2HessianOutput;
     type Reads = (
+        ScfStep,
         HessianResponseStep,
         Mp2ResponseStep,
         Mp2GradientStep,
@@ -198,8 +222,9 @@ impl Step<MainBus> for Mp2HessianStep {
     }
 
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
-    /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies and,
-    /// under `[hessian] terms`, the three parts on the heap.
+    /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies, the
+    /// intensities, the dipole derivative, the relaxed density, `n_ao²`,
+    /// and, under `[hessian] terms`, the three parts on the heap.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[hessian]`, and for a load beside
@@ -214,7 +239,7 @@ impl Step<MainBus> for Mp2HessianStep {
                      load reads holds; a load reads the total alone",
                 ));
             }
-            read_record(shared)?;
+            read_record::<Self, Record>(shared, RECORD)?;
         }
         let x = 3 * shared.dims.n_atom;
         let lwork = shared.syevd_lwork(budget, x)?;
@@ -226,6 +251,9 @@ impl Step<MainBus> for Mp2HessianStep {
             total: budget.heap(x * x),
             terms: options.terms.then(|| budget.heap(TERMS.len() * x * x)),
             frequencies: budget.heap(x),
+            dipole_derivative: budget.heap(DIPOLE * x),
+            intensities: budget.heap(x),
+            d_rel: budget.heap(shared.dims.n_ao * shared.dims.n_ao),
             modes: 0,
             projected: 0.0,
             asymmetry: 0.0,
@@ -239,10 +267,10 @@ impl Step<MainBus> for Mp2HessianStep {
         })
     }
 
-    /// The sum and its checks on the host, then the harmonic analysis on
-    /// gpu0; or, loading, the total and its checks from the step's files
-    /// in place of the sum, the records and the harmonic analysis as a
-    /// run's.
+    /// The sum and its checks on the host, the dipole derivative, then
+    /// the harmonic analysis on gpu0; or, loading, the total and its
+    /// checks from the step's files in place of the sum, the records, the
+    /// dipole derivative and the harmonic analysis as a run's.
     ///
     /// # Errors
     /// The analysis's failures, its eigensolve's `Numerical`; the wrapper
@@ -258,7 +286,7 @@ impl Step<MainBus> for Mp2HessianStep {
         let x = 3 * shared.dims.n_atom;
         if shared.loads(Self::NAME) {
             read_file::<Self>(shared, FILE, &[x, x], &mut out.total)?;
-            let record = read_record(shared)?;
+            let record: Record = read_record::<Self, _>(shared, RECORD)?;
             (out.asymmetry, out.sum_rule, out.gradient_max_abs) =
                 (record.asymmetry, record.sum_rule, record.gradient_max_abs);
         } else {
@@ -278,6 +306,9 @@ impl Step<MainBus> for Mp2HessianStep {
         let z = view.read(Mp2ResponseStep);
         (out.z_residual, out.z_sweeps) = (z.residual(), z.sweeps());
 
+        let dipole_scope = scope!("dipole derivative");
+        dipole_derivative(out, view);
+        drop(dipole_scope);
         let lwork = held.gpu(GPU0).syevd_lwork(x)?;
         let (_, _, harmonic) = harmonic_layout(&shared.dims, lwork);
         let harmonic_scope = scope!(info, "harmonic analysis");
@@ -287,7 +318,7 @@ impl Step<MainBus> for Mp2HessianStep {
             shared.molecule.atoms(),
             &out.total,
             &mut out.frequencies,
-            None,
+            Some((&out.dipole_derivative, &mut out.intensities)),
         )?;
         (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
         drop(harmonic_scope);
@@ -331,6 +362,31 @@ fn sum_parts(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep
         .total()
         .iter()
         .fold(0.0_f64, |m, g| m.max(g.abs()));
+}
+
+/// The dipole derivative into `out` (the step's doc): `D_rel = D + P_AO`,
+/// the dipole integrals' derivative at it on the host pool, the nuclei's
+/// charges and `mp2_hessian_response`'s field part.
+fn dipole_derivative(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2HessianStep>) {
+    let shared = view.shared();
+    let (scf, relaxed) = (view.read(ScfStep), view.read(Mp2ResponseStep));
+    let response = view.read(Mp2HessianResponseStep);
+    for ((d, s), p) in out.d_rel.iter_mut().zip(scf.d()).zip(relaxed.p_ao()) {
+        *d = s + p;
+    }
+    let explicit = shared
+        .host_pool()
+        .install(|| moment_gradient(&shared.basis, ORIGIN, 1, &out.d_rel));
+    let atoms = shared.molecule.atoms();
+    for (i, d) in out.dipole_derivative.iter_mut().enumerate() {
+        let (coordinate, c) = (i / DIPOLE, i % DIPOLE);
+        let nucleus = if coordinate % 3 == c {
+            f64::from(fb_basis::molecule::nuclear_charge(&atoms[coordinate / 3]))
+        } else {
+            0.0
+        };
+        *d = nucleus - explicit[i] - response.field()[i];
+    }
 }
 
 /// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
@@ -388,8 +444,9 @@ impl Report for Mp2HessianStep {
 /// `hessian.json`: `asymmetry`, `sum_rule`, `cphf` (`sweeps`, the most a
 /// batch took; `passes`, the J/K passes; `residual`, the largest
 /// column's), `z_vector` (`sweeps`; `residual`, its true residual),
-/// `frequencies` in cm⁻¹, `gradient_max_abs`, and each part under
-/// `[hessian] terms`. Nothing with `output` unset.
+/// `frequencies` in cm⁻¹, `intensities` in km/mol, `dipole_derivative`
+/// (`3 n_atom` rows of three, e), `gradient_max_abs`, and each part
+/// under `[hessian] terms`. Nothing with `output` unset.
 ///
 /// # Errors
 /// `Io`, naming the file that cannot be written.
@@ -417,6 +474,8 @@ fn write_files(out: &Mp2HessianOutput, shared: &Shared) -> Status {
             "residual": out.z_residual,
         },
         "frequencies": out.frequencies(),
+        "intensities": out.intensities(),
+        "dipole_derivative": rows(out.dipole_derivative(), DIPOLE),
         "gradient_max_abs": out.gradient_max_abs,
     });
     if out.terms.is_some() {

@@ -635,9 +635,29 @@ fn mp2_hessian_example() {
         .collect();
     assert_eq!(frequencies.len(), 3, "{text}");
     assert!(frequencies.windows(2).all(|w| w[0] <= w[1]), "{text}");
+    // An intensity a frequency, and the dipole derivative's 3 n_atom rows
+    // of three, the neutral water's summing to zero over the atoms.
+    let intensities = json["intensities"].as_array().expect("intensities");
+    assert_eq!(intensities.len(), 3, "{text}");
     assert!(
-        json.get("intensities").is_none(),
-        "no intensities yet: {text}"
+        intensities
+            .iter()
+            .all(|i| i.as_f64().is_some_and(|i| i >= 0.0)),
+        "{text}"
+    );
+    let rows = json["dipole_derivative"]
+        .as_array()
+        .expect("dipole_derivative");
+    assert_eq!(rows.len(), 9, "{text}");
+    let mut sums = [0.0_f64; 9];
+    for (x, row) in rows.iter().enumerate() {
+        for (c, v) in row.as_array().unwrap().iter().enumerate() {
+            sums[3 * (x % 3) + c] += v.as_f64().unwrap();
+        }
+    }
+    assert!(
+        sums.iter().all(|s| s.abs() < 1e-8),
+        "dipole sums {sums:?}: {text}"
     );
 }
 

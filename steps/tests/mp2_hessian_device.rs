@@ -29,11 +29,29 @@
 //! - **The frequencies within 1e-2 cm⁻¹ of the reference's**, the
 //!   Hessian's 1e-7 through the mass-weighting (`docs/hessian.md`, "The
 //!   bars").
+//! - **The dipole derivative against the Richardson reference, 1e-6 e an
+//!   element**: the reference's own error, the dense dipole's 1e-10 over
+//!   h = 1e-3 bohr with the difference's residual truncation; the CPHF's
+//!   first-order error at 1e-10, 0.12 τ = 1.2e-11 e, under it by five
+//!   orders.
+//! - **On the waters, the dipole derivative against the dense script's
+//!   analytic one (`data/mp2_hessian_terms.json`), 1e-8 e**: the three
+//!   solves' tolerances over the gap, through dipole integrals of a few
+//!   bohr, the bar `docs/hessian.md` holds the DF-RHF dipole derivative
+//!   to; the fixtures' SCF commutator, 1e-10, through `4 ‖μ_vo‖`, under it.
+//! - **The IR intensities within 0.1 km/mol of the reference's**:
+//!   `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)` at the dipole derivative's 1e-6 and the
+//!   modes' turn by the Hessian's 1e-7 (`docs/hessian.md`, "The bars",
+//!   its intensities' row at ten times the Hessian's error).
+//! - **The dipole derivative's sum over the atoms per axis, the charge
+//!   times the identity within 1e-8 e**: translational invariance, the
+//!   solves' tolerances over the atoms.
 //! - **`[hessian] terms` on water: the three parts sum to the
 //!   unsymmetrized total within 1e-12**, the adds' rounding.
 //! - **The narrowest batches and two logical GPUs against the plain run,
-//!   1e-10 of the largest element**: the same arithmetic but for the order
-//!   of the sums. No bitwise check.
+//!   1e-10 of the largest element**, the Hessian's and the dipole
+//!   derivative's: the same arithmetic but for the order of the sums. No
+//!   bitwise check.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -61,6 +79,16 @@ const ASYMMETRY_BAR: f64 = 1e-10;
 const SUM_BAR: f64 = 1e-8;
 /// The bar on a frequency, cm⁻¹.
 const FREQUENCY_BAR: f64 = 1e-2;
+/// The bar on a dipole derivative's element against the Richardson
+/// reference, e.
+const DIPOLE_REFERENCE_BAR: f64 = 1e-6;
+/// The bar on a dipole derivative's element against the dense script's
+/// analytic one, e.
+const DIPOLE_DENSE_BAR: f64 = 1e-8;
+/// The bar on an intensity, km/mol.
+const INTENSITY_BAR: f64 = 0.1;
+/// The bar on the dipole derivative's sum over the atoms, an axis, e.
+const DIPOLE_SUM_BAR: f64 = 1e-8;
 /// The bar on the parts' sum against the total.
 const TERMS_BAR: f64 = 1e-12;
 /// The bar on a placement against the plain run, of the largest element.
@@ -153,6 +181,59 @@ fn check(name: &str, plan: &Plan<MainBus>) {
     let worst = common::max_abs_difference(frequencies, &want);
     println!("{name}: frequencies {worst:.2e} cm⁻¹ off the reference's");
     assert!(worst <= FREQUENCY_BAR, "{name}: frequencies {worst:e} off");
+
+    // The dipole derivative and the intensities.
+    let dmu = h.dipole_derivative();
+    let reference = floats(&case["dipole_derivative"]);
+    assert_eq!(dmu.len(), reference.len(), "{name}: 3 n_atom × 3");
+    let off = common::max_abs_difference(dmu, &reference);
+    let charge = case["charge"].as_f64().unwrap();
+    let sum = (0..3)
+        .flat_map(|k| (0..3).map(move |c| (k, c)))
+        .map(|(k, c)| {
+            let total: f64 = (k..dmu.len() / 3).step_by(3).map(|x| dmu[3 * x + c]).sum();
+            (total - if k == c { charge } else { 0.0 }).abs()
+        })
+        .fold(0.0, f64::max);
+    let (got, want) = (h.intensities(), floats(&case["intensities"]));
+    assert_eq!(got.len(), want.len(), "{name}: an intensity a mode");
+    let worst = common::max_abs_difference(got, &want);
+    println!(
+        "{name}: dipole derivative {off:.2e} e off the Richardson reference (max {:.3e}), its \
+         sum over the atoms {sum:.2e} off the charge; intensities {got:?}, {worst:.2e} km/mol \
+         off the reference's",
+        common::max_abs(&reference)
+    );
+    assert!(
+        off <= DIPOLE_REFERENCE_BAR,
+        "{name}: dipole derivative {off:e} off"
+    );
+    assert!(
+        sum <= DIPOLE_SUM_BAR,
+        "{name}: dipole sum over atoms {sum:e}"
+    );
+    assert!(worst <= INTENSITY_BAR, "{name}: intensities {worst:e} off");
+}
+
+/// The water's dipole derivative at `frozen` frozen orbitals against the
+/// dense script's analytic one within [`DIPOLE_DENSE_BAR`].
+fn check_dense(frozen: usize, plan: &Plan<MainBus>) {
+    let text = std::fs::read_to_string(common::data("mp2_hessian_terms.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    let case = all["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["frozen"] == frozen)
+        .unwrap();
+    let want = floats(&case["dipole_derivative"]);
+    let got = plan.output(Mp2HessianStep).dipole_derivative().to_vec();
+    let off = common::max_abs_difference(&got, &want);
+    println!("frozen {frozen}: dipole derivative {off:.2e} e off the dense script's");
+    assert!(
+        off <= DIPOLE_DENSE_BAR,
+        "dipole derivative {off:e} off the dense"
+    );
 }
 
 /// Water in cc-pVDZ at the skew geometry, every electron correlated.
@@ -160,10 +241,9 @@ fn check(name: &str, plan: &Plan<MainBus>) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_hessian_matches_the_reference() {
     let _card = common::hold_the_card();
-    check(
-        "h2o_ccpvdz",
-        &common::planned_and_run(loaded("h2o_skew_ccpvdz", 0)),
-    );
+    let plan = common::planned_and_run(loaded("h2o_skew_ccpvdz", 0));
+    check("h2o_ccpvdz", &plan);
+    check_dense(0, &plan);
 }
 
 /// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
@@ -171,10 +251,9 @@ fn waters_hessian_matches_the_reference() {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_hessian_with_its_core_frozen_matches_the_reference() {
     let _card = common::hold_the_card();
-    check(
-        "h2o_ccpvdz_fc",
-        &common::planned_and_run(loaded("h2o_skew_ccpvdz", 1)),
-    );
+    let plan = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
+    check("h2o_ccpvdz_fc", &plan);
+    check_dense(1, &plan);
 }
 
 /// The skew ammonium cation in cc-pVDZ, every electron correlated.
@@ -263,6 +342,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
     let _card = common::hold_the_card();
     let plain = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
     let want = plain.output(Mp2HessianStep).total().to_vec();
+    let want_dipole = plain.output(Mp2HessianStep).dipole_derivative().to_vec();
     let mut narrow = loaded("h2o_skew_ccpvdz", 1);
     narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let (q, a, v) = {
@@ -282,5 +362,12 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
         println!("{what}: {off:.2e} off the plain run, of {largest:.3e}");
         assert!(got.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
+        let got = plan.output(Mp2HessianStep).dipole_derivative().to_vec();
+        let (off, largest) = (
+            common::max_abs_difference(&got, &want_dipole),
+            common::max_abs(&want_dipole),
+        );
+        println!("{what}: dipole derivative {off:.2e} off the plain run's, of {largest:.3e}");
+        assert!(off <= PLACEMENT_BAR * largest, "{what}: dipole {off:e}");
     }
 }

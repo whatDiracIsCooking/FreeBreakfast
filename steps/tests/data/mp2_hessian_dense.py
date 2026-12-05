@@ -39,7 +39,11 @@ Usage (from the checkout root; PySCF is in the `tools` dependency group):
 `--time` times one gradient and one analytic Hessian and prints the run's
 estimate. `--tolerance τ` instead reruns the no-frozen case's analytic
 Hessian with every CPHF column given a residual of norm τ, and prints how
-far it moves (the page's "The bars").
+far it moves (the page's "The bars"). `--slots` instead forms the dipole
+derivative's element with the field the second perturbation, as the steps
+do, against the first, and prints how far apart they are (with
+`--tolerance τ`, at that residual a column; the page's "The dipole
+derivative").
 """
 
 from __future__ import annotations
@@ -781,6 +785,47 @@ def tolerance(tau: float) -> None:
     print(f"residual {tau:.0e} a column: Hessian moves {dh:.2e}, dipole {dmu:.2e}")
 
 
+def residual(st: State, rng, tau: float | None):
+    """A CPHF residual of norm `tau` for a column, random; none without."""
+    if tau is None:
+        return None
+    r = rng.standard_normal((st.nmo - st.nocc, st.nocc))
+    return tau * r / np.linalg.norm(r)
+
+
+def slots(tau: float | None) -> None:
+    """The dipole derivative's element with the field the first
+    perturbation, as `analytic` forms it, against the same with the field
+    the second, where the amplitudes' part is zero (`mp2_hessian`'s form,
+    docs/mp2_hessian.md, "The dipole derivative"), at every frozen count
+    and, with `tau`, a CPHF residual of that norm on every column."""
+    for frozen in FROZEN:
+        st = State(converge(ATOMS), frozen)
+        ints = st.ints
+        ints.load_second()
+        n = 3 * ints.natm
+        rng = np.random.default_rng(7)
+        nuclear = [First(st, ints.first(x), residual(st, rng, tau)) for x in range(n)]
+        fields = [First(st, ints.field(c), residual(st, rng, tau)) for c in range(3)]
+        nao, naux = st.c.shape[0], st.K.shape[0]
+        first, second = np.zeros((n, 3)), np.zeros((n, 3))
+        amplitudes = 0.0
+        for x in range(n):
+            dr = ints.dipole_first(x)
+            for c in range(3):
+                args = (dr[c], np.zeros((nao, nao)), None, np.zeros((naux, naux)), 0.0)
+                a = element(st, fields[c], nuclear[x], *args)
+                b = element(st, nuclear[x], fields[c], *args)
+                first[x, c] = a["explicit"] + a["amplitudes"] + a["response"]
+                second[x, c] = b["explicit"] + b["amplitudes"] + b["response"]
+                amplitudes = max(amplitudes, abs(b["amplitudes"]))
+        print(
+            f"frozen {frozen}, residual {tau}: the field's slots "
+            f"{np.abs(first - second).max():.1e} apart of {np.abs(first).max():.2f}; "
+            f"the amplitudes' part with the field second {amplitudes:.1e}"
+        )
+
+
 def time_one() -> None:
     mf = converge(ATOMS)
     start = time.monotonic()
@@ -802,7 +847,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--time", action="store_true")
     parser.add_argument("--tolerance", type=float)
+    parser.add_argument(
+        "--slots",
+        action="store_true",
+        help="the dipole derivative with the field first against second "
+        "(with --tolerance, at that residual a column)",
+    )
     args = parser.parse_args()
+    if args.slots:
+        slots(args.tolerance)
+        return
     if args.time:
         time_one()
         return
