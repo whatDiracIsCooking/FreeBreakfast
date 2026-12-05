@@ -1,10 +1,11 @@
-//! `mp2_density` and `mp2_lagrangian` on a card (tier 4,
-//! `docs/mp2_gradient.md`, "The bars"): the unrelaxed density against
-//! PySCF's, `data/mp2_gradient.json`'s `.npy` files (written by
-//! `data/mp2_gradient_reference.py` over the tree's own basis documents),
-//! and the Z-vector's right-hand side against the host's dense formula.
-//! No `calculation` plans the two steps yet, so each case builds the graph
-//! itself: the chain to the SCF, `mp2_pairs`, `mp2` and the two.
+//! `mp2_density`, `mp2_lagrangian` and `mp2_response` on a card (tier 4,
+//! `docs/mp2_gradient.md`, "The bars"): the unrelaxed and the relaxed
+//! density against PySCF's, `data/mp2_gradient.json`'s `.npy` files
+//! (written by `data/mp2_gradient_reference.py` over the tree's own basis
+//! documents), and the Z-vector's right-hand side and the energy-weighted
+//! density against the host's dense formulas.
+//! No `calculation` plans the three steps yet, so each case builds the
+//! graph itself: the chain to the SCF, `mp2_pairs`, `mp2` and the three.
 //!
 //! The SCF is loaded from the case's committed run directory
 //! (`common::loaded`), converged to 1e-12 Eh and a commutator of 1e-10:
@@ -35,6 +36,24 @@
 //!   order, each element's rounding at most that many `ε`. Y^oo, Y^ov,
 //!   Y^vv and P⁰'s occupied block, which the response reads, are held to
 //!   the same bar.
+//! - **The relaxed density in the AO basis against PySCF's, 1e-8** on its
+//!   largest element, the step's `P_AO`: the unrelaxed one's bar, the
+//!   Z-vector's 1e-10 under it. The references were written with PySCF's
+//!   Krylov floor lowered (`docs/mp2_gradient.md`, "The bars").
+//! - **The Z-vector's true residual `‖M z − ℓ‖`, 1e-9**: ten times
+//!   `[mp2] response_tolerance`'s default, for the recurrence's drift.
+//! - **The relaxed density in the MO basis carried to the AO one against
+//!   the step's `P_AO`, `2 n_ao² ε max|C|² max|P|`**: each element is a
+//!   sum of `n_ao²` products `C P C`, each at most `max|C|² max|P|`, summed
+//!   on the host and on the card in two orders.
+//! - **W against the host's dense formula, `n_aux n_ao ε`** times its
+//!   largest element, on water with every electron and with its core
+//!   frozen: X's three blocks from the Lagrangian's Y, the densities'
+//!   blocks and the step's z, with J and K of the step's `P_AO` summed
+//!   from B's squares, and `2 C_occ ε C_occᵀ + C X Cᵀ`. It is ℓ's bar: W's
+//!   two-electron part is one more sum over the aux index and an AO index.
+//!   The page names no reference for W (PySCF forms none); the gradient's
+//!   overlap term is its end-to-end check.
 //! - **Two logical GPUs against one, the same bars.** The density phase
 //!   at its least `[mp2] mem_per_gpu`, blocks of one orbital dealt over
 //!   two GPUs with B_ia streamed, against the one-GPU run at the default:
@@ -60,13 +79,15 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
-    Mp2DensityStep, Mp2LagrangianStep, Mp2PairsStep, Mp2Step, OrthogonalizerStep, OverlapStep,
-    ScfStep, StepTable,
+    Mp2DensityStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep,
+    OverlapStep, ScfStep, StepTable,
 };
 use serde_json::Value;
 
-/// The bar on the unrelaxed density against PySCF's.
+/// The bar on the unrelaxed and on the relaxed density against PySCF's.
 const DENSITY_BAR: f64 = 1e-8;
+/// The bar on the Z-vector's true residual.
+const RESIDUAL_BAR: f64 = 1e-9;
 /// The bar on `tr P_ij + tr P_ab`.
 const TRACE_BAR: f64 = 1e-10;
 
@@ -94,8 +115,8 @@ fn loaded(fixture: &str, frozen: usize) -> Config {
 }
 
 /// The plan of `config`, a caller's: the chain to the SCF, `mp2_pairs`,
-/// `mp2`, `mp2_density` and `mp2_lagrangian`, budgeted and run on the
-/// card.
+/// `mp2`, `mp2_density`, `mp2_lagrangian` and `mp2_response`, budgeted and
+/// run on the card.
 // FULL CHAIN: the graph of a config its caller built: loaded from a run directory (`loaded`) for every case but the skew ammonium, which has none.
 fn ran(config: Config) -> Plan<MainBus> {
     let executor = Executor::new(config.resources.host_task_threads);
@@ -110,7 +131,8 @@ fn ran(config: Config) -> Plan<MainBus> {
         .add(Mp2PairsStep)
         .add(Mp2Step)
         .add(Mp2DensityStep)
-        .add(Mp2LagrangianStep);
+        .add(Mp2LagrangianStep)
+        .add(Mp2ResponseStep);
     let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
     // Setup takes a fresh `output`; the run's record, which makes the
     // directory, is `run`'s, so a case that writes makes it here.
@@ -243,6 +265,15 @@ fn carbon_monoxides_unrelaxed_density_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn ammoniums_unrelaxed_density_matches_pyscf() {
     let _card = common::hold_the_card();
+    let plan = ran(ammonium());
+    assert!(plan.output(ScfStep).converged(), "ammonium's SCF converges");
+    check_density("nh4_ccpvdz", &plan);
+}
+
+/// The skew ammonium's config, its SCF run at the fixtures' tolerances,
+/// unscreened, every electron correlated.
+// FULL CHAIN: the gradient reference's skew ammonium has no run directory; its SCF runs at the fixtures' tolerances, 1e-12 Eh and a commutator of 1e-10, unscreened.
+fn ammonium() -> Config {
     // The gradient's cases are closed shells and carry no multiplicity.
     let mut reference = case("nh4_ccpvdz");
     reference["multiplicity"] = 1.into();
@@ -258,9 +289,52 @@ fn ammoniums_unrelaxed_density_matches_pyscf() {
     mp2.frozen_core = Some(0);
     config.mp2 = Some(mp2);
     config.mp2_lagrangian = Some(StepTable::default());
-    let plan = ran(config);
-    assert!(plan.output(ScfStep).converged(), "ammonium's SCF converges");
-    check_density("nh4_ccpvdz", &plan);
+    config
+}
+
+/// The run's B read back, its rows as AO squares: row `Q`'s `n × n` at
+/// `Q n²`.
+fn ao_squares(plan: &Plan<MainBus>) -> Vec<f64> {
+    let shared = plan.bus().shared();
+    let (n, q, ..) = counts(plan);
+    let eri = plan.output(EriStep);
+    let (packed, _) = eri.fitted().unwrap().b_whole().expect("B is read back");
+    let n_col = shared.dims.eri.n_col;
+    let mut pair = vec![(0, 0); n_col];
+    fb_integrals::df_eri::pair_columns(&shared.dims.eri, &shared.basis, |col, m, nn, _| {
+        pair[col] = (m as usize, nn as usize);
+    });
+    let mut ao = vec![0.0; q * n * n];
+    for aux in 0..q {
+        let square = &mut ao[aux * n * n..(aux + 1) * n * n];
+        for (&(m, nn), &x) in pair.iter().zip(&packed[aux * n_col..][..n_col]) {
+            square[m + n * nn] = x;
+            square[nn + n * m] = x;
+        }
+    }
+    ao
+}
+
+/// `G(p) = J − ½ K` over the fit, summed from B's squares `ao`
+/// ([`ao_squares`]), for a symmetric `p`, `n × n`.
+fn fock_like(n: usize, ao: &[f64], p: &[f64]) -> Vec<f64> {
+    let mut g = vec![0.0; n * n];
+    let mut half = vec![0.0; n * n];
+    for square in ao.chunks_exact(n * n) {
+        let coulomb: f64 = square.iter().zip(p).map(|(b, p)| b * p).sum();
+        for m in 0..n {
+            for nn in 0..n {
+                half[m + n * nn] = (0..n).map(|l| square[m + n * l] * p[l + n * nn]).sum();
+            }
+        }
+        for m in 0..n {
+            for nn in 0..n {
+                let exchange: f64 = (0..n).map(|l| half[m + n * l] * square[l + n * nn]).sum();
+                g[m + n * nn] += coulomb * square[m + n * nn] - 0.5 * exchange;
+            }
+        }
+    }
+    g
 }
 
 /// What the host's dense formula gives: Y^oo, Y^ov, Y^vv, P⁰'s occupied
@@ -279,7 +353,6 @@ struct Dense {
 /// over B's MO blocks and Γ, the frozen-active block, P⁰_AO, J and K of it
 /// from B's squares, and ℓ.
 fn dense(plan: &Plan<MainBus>) -> Dense {
-    let shared = plan.bus().shared();
     let (n, q, frozen, a, v) = counts(plan);
     let o = frozen + a;
     let scf = plan.output(ScfStep);
@@ -288,22 +361,11 @@ fn dense(plan: &Plan<MainBus>) -> Dense {
     let gamma = |aux: usize, i: usize, b: usize| density.gamma()[aux + q * (b + v * i)];
 
     // B's rows as squares, AO and MO.
-    let eri = plan.output(EriStep);
-    let (packed, _) = eri.fitted().unwrap().b_whole().expect("B is read back");
-    let n_col = shared.dims.eri.n_col;
-    let mut pair = vec![(0, 0); n_col];
-    fb_integrals::df_eri::pair_columns(&shared.dims.eri, &shared.basis, |col, m, nn, _| {
-        pair[col] = (m as usize, nn as usize);
-    });
-    let mut ao = vec![0.0; q * n * n];
+    let ao = ao_squares(plan);
     let mut mo = vec![0.0; q * n * n];
     let mut half = vec![0.0; n * n];
     for aux in 0..q {
-        let square = &mut ao[aux * n * n..(aux + 1) * n * n];
-        for (&(m, nn), &x) in pair.iter().zip(&packed[aux * n_col..][..n_col]) {
-            square[m + n * nn] = x;
-            square[nn + n * m] = x;
-        }
+        let square = &ao[aux * n * n..(aux + 1) * n * n];
         // half = B C, then Cᵀ half.
         for p in 0..n {
             for m in 0..n {
@@ -358,22 +420,7 @@ fn dense(plan: &Plan<MainBus>) -> Dense {
     add_block(n, c, o, v, density.p_ab(), &mut p_ao);
 
     // G = J − ½ K over the fit.
-    let mut g = vec![0.0; n * n];
-    for aux in 0..q {
-        let square = &ao[aux * n * n..(aux + 1) * n * n];
-        let coulomb: f64 = square.iter().zip(&p_ao).map(|(b, p)| b * p).sum();
-        for m in 0..n {
-            for nn in 0..n {
-                half[m + n * nn] = (0..n).map(|l| square[m + n * l] * p_ao[l + n * nn]).sum();
-            }
-        }
-        for m in 0..n {
-            for nn in 0..n {
-                let exchange: f64 = (0..n).map(|l| half[m + n * l] * square[l + n * nn]).sum();
-                g[m + n * nn] += coulomb * square[m + n * nn] - 0.5 * exchange;
-            }
-        }
-    }
+    let g = fock_like(n, &ao, &p_ao);
 
     // ℓ.
     let mut lagrangian = vec![0.0; v * o];
@@ -519,11 +566,12 @@ fn two_logical_gpus_give_one_gpus_density_and_lagrangian() {
     check_lagrangian("water, core frozen, two GPUs", &two);
 }
 
-/// Both steps through their files (`docs/step_files.md`, "The round-trip
+/// The three steps through their files (`docs/step_files.md`, "The round-trip
 /// tests"), by hand, since no `calculation` plans them for
 /// `common::round_trip`: a run writing them, then a plan loading the SCF
-/// and both steps from that directory, every array of both `Output`s
-/// bitwise and each file written again as read.
+/// and the three steps from that directory, every array of the three
+/// `Output`s bitwise, the response's record with them, and each file
+/// written again as read.
 // FULL CHAIN: a round trip runs the chain it writes, the SCF among its files.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -540,6 +588,10 @@ fn the_steps_round_trip_through_their_files() {
         "mp2_y_oo.npy",
         "mp2_y_ov.npy",
         "mp2_y_vv.npy",
+        "mp2_response.json",
+        "mp2_z_vector.npy",
+        "mp2_relaxed_density.npy",
+        "mp2_energy_weighted_density.npy",
     ];
     let table = |load| {
         Some(StepTable {
@@ -552,6 +604,7 @@ fn the_steps_round_trip_through_their_files() {
         let out = common::fresh_output(dir);
         config.output = Some(out.clone());
         (config.mp2_density, config.mp2_lagrangian) = (table(load), table(load));
+        config.mp2_response = table(load);
         (config, out)
     };
     let (first, ran_dir) = config(false, "mp2_density_device_ran");
@@ -586,4 +639,210 @@ fn the_steps_round_trip_through_their_files() {
     assert_eq!(bits(b.y_oo()), bits(a.y_oo()), "Y^oo");
     assert_eq!(bits(b.y_ov()), bits(a.y_ov()), "Y^ov");
     assert_eq!(bits(b.y_vv()), bits(a.y_vv()), "Y^vv");
+    let (a, b) = (wrote.output(Mp2ResponseStep), read.output(Mp2ResponseStep));
+    assert_eq!(bits(b.z()), bits(a.z()), "z");
+    assert_eq!(bits(b.p_mo()), bits(a.p_mo()), "P in the MO basis");
+    assert_eq!(bits(b.p_ao()), bits(a.p_ao()), "P_AO");
+    assert_eq!(bits(b.w_ao()), bits(a.w_ao()), "W");
+    assert_eq!(b.residual().to_bits(), a.residual().to_bits(), "residual");
+    assert_eq!(b.sweeps(), a.sweeps(), "sweeps");
+    assert!(a.sweeps() >= 1, "the run solved");
+}
+
+/// The plan's response against the reference case `name`: the relaxed
+/// density in the AO basis within [`DENSITY_BAR`] of PySCF's, the
+/// Z-vector's true residual within [`RESIDUAL_BAR`] in at least one sweep,
+/// z the occupied-virtual block of the relaxed density in the MO basis,
+/// and that density carried to the AO basis the step's `P_AO` (the
+/// header's bar).
+fn check_relaxed(name: &str, plan: &Plan<MainBus>) {
+    let case = case(name);
+    let (n, _, frozen, a, v) = counts(plan);
+    let o = frozen + a;
+    assert_eq!(
+        frozen as u64,
+        case["frozen"].as_u64().unwrap(),
+        "{name}: frozen"
+    );
+    let scf = plan.output(ScfStep);
+    let c = &scf.c()[..n * n];
+    let out = plan.output(Mp2ResponseStep);
+
+    let mut reference = vec![0.0; n * n];
+    let file = common::data(case["relaxed"].as_str().unwrap());
+    fb_io::npy::read_npy_into(&file, &[n, n], &mut reference).unwrap();
+    let off = common::max_abs_difference(out.p_ao(), &reference);
+    println!(
+        "{name}: the relaxed density, largest {:.3e}, {off:.2e} off PySCF's; max |z| {:.3e}, {} \
+         sweeps, true residual {:.2e}",
+        common::max_abs(&reference),
+        common::max_abs(out.z()),
+        out.sweeps(),
+        out.residual()
+    );
+    assert!(out.p_ao().iter().all(|x| x.is_finite()), "{name}: finite");
+    assert!(off <= DENSITY_BAR, "{name}: the relaxed density, {off:e}");
+    assert!(out.sweeps() >= 1, "{name}: the solve takes a sweep");
+    assert!(
+        out.residual() <= RESIDUAL_BAR,
+        "{name}: the true residual {:e}",
+        out.residual()
+    );
+
+    // The MO basis's copy: z in both blocks, and C P Cᵀ the AO one.
+    let p_mo = out.p_mo();
+    assert_eq!(
+        (out.z().len(), p_mo.len()),
+        (v * o, n * n),
+        "{name}: shapes"
+    );
+    for i in 0..o {
+        for b in 0..v {
+            let z = out.z()[b + v * i];
+            assert_eq!(p_mo[o + b + n * i].to_bits(), z.to_bits(), "{name}: z_ai");
+            assert_eq!(p_mo[i + n * (o + b)].to_bits(), z.to_bits(), "{name}: z_ia");
+        }
+    }
+    let mut carried = vec![0.0; n * n];
+    add_block(n, c, 0, n, p_mo, &mut carried);
+    let bar =
+        2.0 * (n * n) as f64 * f64::EPSILON * common::max_abs(c).powi(2) * common::max_abs(p_mo);
+    let off = common::max_abs_difference(&carried, out.p_ao());
+    println!("{name}: C P Cᵀ from the MO basis, {off:.2e} off P_AO, bar {bar:.2e}");
+    assert!(off <= bar, "{name}: the MO basis's density, {off:e}");
+}
+
+/// The plan's energy-weighted density against the host's dense formula
+/// (`docs/mp2_gradient.md`, "The energy-weighted density"), literally: X's
+/// three blocks from the Lagrangian's Y, the densities' blocks and the
+/// step's z, `G` of the step's `P_AO` summed from B's squares, and
+/// `W = 2 C_occ ε C_occᵀ + C X Cᵀ`, within `n_aux n_ao ε` of its largest
+/// element; and W symmetric.
+fn check_energy_weighted(what: &str, plan: &Plan<MainBus>) {
+    let (n, q, frozen, a, v) = counts(plan);
+    let o = frozen + a;
+    let scf = plan.output(ScfStep);
+    let (c, eps) = (&scf.c()[..n * n], scf.epsilon());
+    let density = plan.output(Mp2DensityStep);
+    let lagrangian = plan.output(Mp2LagrangianStep);
+    let out = plan.output(Mp2ResponseStep);
+    let (y_oo, y_ov, y_vv) = (lagrangian.y_oo(), lagrangian.y_ov(), lagrangian.y_vv());
+    let (p_oo, p_ab, z) = (lagrangian.p_occupied(), density.p_ab(), out.z());
+
+    // [C_occᵀ G(P_AO) C_occ], at the relaxed density.
+    let g = fock_like(n, &ao_squares(plan), out.p_ao());
+    let mut g_oo = vec![0.0; o * o];
+    let mut half = vec![0.0; n];
+    for i in 0..o {
+        for m in 0..n {
+            half[m] = (0..n).map(|nn| g[m + n * nn] * c[nn + n * i]).sum();
+        }
+        for r in 0..o {
+            g_oo[r + o * i] = (0..n).map(|m| c[m + n * r] * half[m]).sum();
+        }
+    }
+    // Y^oo over every occupied column, its frozen ones zero.
+    let y = |row: usize, column: usize| {
+        if column < frozen {
+            0.0
+        } else {
+            y_oo[row + o * (column - frozen)]
+        }
+    };
+    let mut x = vec![0.0; n * n];
+    for i in 0..o {
+        for r in 0..o {
+            x[r + n * i] = y(r, i)
+                + y(i, r)
+                + 0.5 * (eps[r] + eps[i]) * p_oo[r + o * i]
+                + 2.0 * g_oo[r + o * i];
+        }
+        for b in 0..v {
+            let element = 2.0 * y_ov[i + o * b] + eps[i] * z[b + v * i];
+            x[o + b + n * i] = element;
+            x[i + n * (o + b)] = element;
+        }
+    }
+    for b in 0..v {
+        for d in 0..v {
+            x[o + d + n * (o + b)] = y_vv[d + v * b]
+                + y_vv[b + v * d]
+                + 0.5 * (eps[o + d] + eps[o + b]) * p_ab[d + v * b];
+        }
+    }
+    // W = 2 C_occ ε C_occᵀ + C X Cᵀ.
+    let mut hf = vec![0.0; o * o];
+    for i in 0..o {
+        hf[i + o * i] = 2.0 * eps[i];
+    }
+    let mut want = vec![0.0; n * n];
+    add_block(n, c, 0, o, &hf, &mut want);
+    add_block(n, c, 0, n, &x, &mut want);
+
+    let found = out.w_ao();
+    let bar = (q * n) as f64 * f64::EPSILON;
+    let largest = common::max_abs(&want);
+    let off = common::max_abs_difference(found, &want);
+    // The SCF's part alone, for the size of what the MP2 adds.
+    let mut scf_part = vec![0.0; n * n];
+    add_block(n, c, 0, o, &hf, &mut scf_part);
+    let correction = common::max_abs_difference(found, &scf_part);
+    println!(
+        "{what}: W, largest {largest:.3e}, the MP2's part {correction:.3e}, {:.2e} of the \
+         largest off the host's, bar {bar:.2e}",
+        off / largest
+    );
+    assert!(found.iter().all(|x| x.is_finite()), "{what}: W finite");
+    assert!(correction > 1e-4, "{what}: the MP2's part is not empty");
+    assert!(off <= bar * largest, "{what}: W, {off:e} of {largest:e}");
+    let skew = (0..n)
+        .flat_map(|r| (0..r).map(move |s| (r, s)))
+        .fold(0.0_f64, |m, (r, s)| {
+            m.max((found[r + n * s] - found[s + n * r]).abs())
+        });
+    assert!(skew <= bar * largest, "{what}: W's asymmetry {skew:e}");
+}
+
+/// Water, every electron correlated: the relaxed density against PySCF's,
+/// the Z-vector's residual, and W against the host's dense formula.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_relaxed_density_matches_pyscf_and_w_the_dense_formula() {
+    let _card = common::hold_the_card();
+    let plan = ran(loaded("h2o_skew_ccpvdz", 0));
+    check_relaxed("h2o_ccpvdz", &plan);
+    check_energy_weighted("water", &plan);
+}
+
+/// Water with oxygen's 1s frozen: the frozen-active block and z's frozen
+/// column in the relaxed density against PySCF's, and in W against the
+/// host's dense formula.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_relaxed_density_with_its_core_frozen_matches_pyscf_and_w_the_dense_formula() {
+    let _card = common::hold_the_card();
+    let plan = ran(loaded("h2o_skew_ccpvdz", 1));
+    check_relaxed("h2o_ccpvdz_fc", &plan);
+    check_energy_weighted("water, core frozen", &plan);
+}
+
+/// Carbon monoxide in cc-pVTZ, both 1s cores frozen: the relaxed density
+/// against PySCF's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn carbon_monoxides_relaxed_density_matches_pyscf() {
+    let _card = common::hold_the_card();
+    check_relaxed("co_ccpvtz", &ran(loaded("co_ccpvtz", 2)));
+}
+
+/// The skew ammonium cation, every electron correlated: the relaxed
+/// density against PySCF's.
+// FULL CHAIN: the gradient reference's skew ammonium has no run directory; its SCF runs here at the fixtures' tolerances, 1e-12 Eh and a commutator of 1e-10, unscreened.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ammoniums_relaxed_density_matches_pyscf() {
+    let _card = common::hold_the_card();
+    let plan = ran(ammonium());
+    assert!(plan.output(ScfStep).converged(), "ammonium's SCF converges");
+    check_relaxed("nh4_ccpvdz", &plan);
 }

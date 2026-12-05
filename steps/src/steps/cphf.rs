@@ -251,7 +251,7 @@ impl System<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! One right-hand side on water through the system (tier 4), with no
     //! `hessian_response` in the graph: the chain to the SCF (cc-pVDZ /
     //! cc-pVDZ-JKFIT, `[scf]` at its defaults) and a probe step that reads
@@ -266,9 +266,6 @@ mod tests {
     //! here (the oxygen 1s to the highest virtual), its smallest about the
     //! smallest, 0.5 or more, so `κ ≤ 100` with room, and the drift is
     //! `95 × 2.2e-16 × 100`, 2e-12 beside the 1e-10 asked for.
-    //!
-    //! The probe's slot is a static of this module: the bus names every
-    //! step's `Output`, and this probe is no step of a run.
     #![allow(
         clippy::disallowed_methods,
         reason = "a test reads its results back, outside any step's run"
@@ -280,7 +277,6 @@ mod tests {
 
     use super::*;
     use std::path::Path;
-    use std::sync::LazyLock;
 
     use fb_core::error_handling::Error;
     use fb_core_gpu::budget::{Backing, Budget, DeviceBuf, Kind};
@@ -305,7 +301,7 @@ mod tests {
     const MAX_ITERATIONS: usize = 100;
 
     /// The probe's buffers and what the solve left.
-    struct Solved {
+    pub(crate) struct Solved {
         b: DeviceBuf<f64>,
         x: DeviceBuf<f64>,
         residual: f64,
@@ -315,9 +311,6 @@ mod tests {
         /// The smallest and the largest `ε_a − ε_i`.
         gaps: (f64, f64),
     }
-
-    /// The probe's slot (the module's header).
-    static SLOT: LazyLock<Slot<Solved>> = LazyLock::new(Slot::default);
 
     #[derive(Clone, Copy)]
     struct Probe;
@@ -345,8 +338,8 @@ mod tests {
         type Output = Solved;
         type Reads = (EriStep, ScfStep);
 
-        fn slot(_: &MainBus) -> &Slot<Solved> {
-            &SLOT
+        fn slot(bus: &MainBus) -> &Slot<Solved> {
+            &bus.cphf_probe
         }
 
         fn placement(_: &Shared) -> Placement {

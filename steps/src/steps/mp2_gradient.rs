@@ -2,10 +2,13 @@
 //! (`docs/mp2_gradient.md`, "Steps"): `mp2_density`, `fb-mp2`'s density
 //! phase over B_ia, its occupied blocks dealt across every GPU, its
 //! `Output` Γ_ia on the host heap and the unrelaxed density's two blocks;
-//! and `mp2_lagrangian`, Γ against AO B in the manager's two passes, the
+//! `mp2_lagrangian`, Γ against AO B in the manager's two passes, the
 //! four projections, the frozen-active block and one J/K pass over the
 //! unrelaxed density, its `Output` the Z-vector's right-hand side and what
-//! the relaxed and the energy-weighted densities are formed from.
+//! the relaxed and the energy-weighted densities are formed from; and
+//! `mp2_response`, the Z-vector's solve through the CPHF's system
+//! (`Cphf`) and one more J/K pass over z's block, its `Output` z, the
+//! relaxed density and the energy-weighted density.
 //!
 //! No `calculation` plans them yet: a caller adds them to its `Dag`, and
 //! sets `[mp2_lagrangian]`, the table that tells `eri` its passes are
@@ -25,6 +28,10 @@
 //!   `mp2_unrelaxed_density.npy`, P⁰_AO, and `mp2_unrelaxed_response.npy`,
 //!   `G(P⁰_AO)`, `n_ao × n_ao` each; `mp2_y_oo.npy`, `n_occ × n_act`;
 //!   `mp2_y_ov.npy`, `n_occ × n_vir`; and `mp2_y_vv.npy`, `n_vir × n_vir`.
+//! - `mp2_response`: `mp2_z_vector.npy`, z, `n_vir × n_occ`;
+//!   `mp2_relaxed_density.npy`, P_AO, and
+//!   `mp2_energy_weighted_density.npy`, W, `n_ao × n_ao` each; and
+//!   `mp2_response.json`, `residual` and `sweeps`, which a load reads.
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -34,15 +41,20 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{Density, EriManager, JkSum};
 use fb_mp2::DensityPhase;
+use fb_scf::OrbitalHessian;
+use serde::Deserialize;
+use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::steps::cphf::Cphf;
 use crate::steps::eri::EriStep;
-use crate::steps::mp2::{Mp2PairsStep, orbitals};
+use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, table,
     write_file,
 };
+use crate::write::write_json;
 
 /// Whether `config` plans the Lagrangian's passes over the ERI buffer, so
 /// the `eri` step makes it at their least ([`EriManager::lambda_least`]):
@@ -596,13 +608,13 @@ fn project(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
     }
 }
 
-/// A gemm's dimension.
+/// A gemm's dimension in step `S`.
 ///
 /// # Errors
-/// `Unsupported` past an `i32`.
-fn dim(n: usize) -> Result<i32> {
+/// `Unsupported` past an `i32`, naming the step.
+fn dim<S: Step<MainBus>>(n: usize) -> Result<i32> {
     i32::try_from(n)
-        .map_err(|_| Error::unsupported(format!("mp2_lagrangian: {n} is past a gemm's dimension")))
+        .map_err(|_| Error::unsupported(format!("{}: {n} is past a gemm's dimension", S::NAME)))
 }
 
 impl Step<MainBus> for Mp2LagrangianStep {
@@ -756,7 +768,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
             staged[n * (o + b) + o..n * (o + b + 1)]
                 .copy_from_slice(&density.p_ab()[v * b..v * (b + 1)]);
         }
-        let (dn, d_occ, d_vir) = (dim(n)?, dim(o)?, dim(v)?);
+        let (dn, d_occ, d_vir) = (dim::<Self>(n)?, dim::<Self>(o)?, dim::<Self>(v)?);
         let mut p_mo = scratch.device(GPU0, t.p_mo);
         let mut half = scratch.device(GPU0, t.half);
         let mut p_ao = scratch.device(GPU0, t.p_ao);
@@ -863,6 +875,558 @@ impl Report for Mp2LagrangianStep {
             "mp2_lagrangian: Λ° and Λᵛ in aux batches of at most {} and {} rows; max |ℓ| = \
              {largest:.6e}",
             out.widths[0], out.widths[1]
+        )])
+    }
+}
+
+/// The `mp2_response` step: all-GPU under the manager's lock, its work on
+/// gpu0, reading the manager, the SCF, the density phase's `Output` and
+/// the Lagrangian's.
+#[derive(Clone, Copy)]
+pub struct Mp2ResponseStep;
+
+/// The orbital relaxation of the DF-MP2 gradient and the two densities it
+/// contracts (`docs/mp2_gradient.md`, "The Z-vector", "The
+/// energy-weighted density"). z solves the CPHF's system at the
+/// Lagrangian, one column from zero:
+///
+/// ```text
+/// M z = ℓ        (M z)_ai = (ε_a − ε_i) z_ai + [C_virᵀ G(2 (X + Xᵀ)) C_occ]_ai,  X = C_vir z C_occᵀ
+/// P_ai = P_ia = z_ai                P_AO = C P Cᵀ
+/// X_oo′ = Y^oo_oo′ + Y^oo_o′o + ½ (ε_o + ε_o′) P_oo′ + 2 [C_occᵀ G(P_AO) C_occ]_oo′
+/// X_ab  = Y^vv_ab + Y^vv_ba + ½ (ε_a + ε_b) P_ab
+/// X_ai  = X_ia = 2 Y^ov_ia + ε_i z_ai
+/// W = 2 C_occ diag(ε_occ) C_occᵀ + C X Cᵀ
+/// ```
+///
+/// P the relaxed density, the correction to the SCF's D with the factor
+/// 1: P⁰, the Lagrangian's, plus z's block. `G(P_AO)` is at the relaxed
+/// density, the Lagrangian's `G(P⁰_AO)` plus one J/K pass over z's block.
+/// W is the total, the HF gradient's energy-weighted density in its first
+/// term.
+pub struct Mp2ResponseOutput {
+    z: HeapSlab<f64>,
+    p_mo: HeapSlab<f64>,
+    p_ao: HeapSlab<f64>,
+    w_ao: HeapSlab<f64>,
+    residual: f64,
+    sweeps: usize,
+}
+
+impl Mp2ResponseOutput {
+    /// z, `n_vir × n_occ` column-major over every occupied orbital, the
+    /// frozen ones first: `z_ai` at `a + n_vir i`.
+    #[must_use]
+    pub fn z(&self) -> &[f64] {
+        &self.z
+    }
+
+    /// The relaxed density P in the MO basis, `n_mo × n_mo` column-major,
+    /// symmetric, the orbitals in the SCF's order: P⁰'s occupied block
+    /// (the frozen-active block in it), P_ab, and z in the two
+    /// occupied-virtual blocks. `½ D_rel` in the MO basis is this plus 1
+    /// on each occupied diagonal element.
+    #[must_use]
+    pub fn p_mo(&self) -> &[f64] {
+        &self.p_mo
+    }
+
+    /// `P_AO = C P Cᵀ`, the relaxed density's correction to D, `n_ao ×
+    /// n_ao` column-major, symmetric: `D_rel = D + P_AO`.
+    #[must_use]
+    pub fn p_ao(&self) -> &[f64] {
+        &self.p_ao
+    }
+
+    /// W, the energy-weighted density in the AO basis, the SCF's part
+    /// included, `n_ao × n_ao` column-major, symmetric.
+    #[must_use]
+    pub fn w_ao(&self) -> &[f64] {
+        &self.w_ao
+    }
+
+    /// The true residual `‖M z − ℓ‖`, at or under `[mp2]
+    /// response_tolerance` up to the recurrence's drift.
+    #[must_use]
+    pub fn residual(&self) -> f64 {
+        self.residual
+    }
+
+    /// The sweeps the solve took.
+    #[must_use]
+    pub fn sweeps(&self) -> usize {
+        self.sweeps
+    }
+}
+
+/// The sweeps the Z-vector's solve is allowed, `[hessian]
+/// max_iterations`' default: the system is the CPHF's, at one column.
+const MAX_SWEEPS: usize = 100;
+
+/// `mp2_response.json`'s name.
+const RESPONSE_RECORD: &str = "mp2_response.json";
+/// z's file, `n_vir × n_occ`.
+const Z_FILE: &str = "mp2_z_vector.npy";
+/// P_AO's file, `n_ao × n_ao`.
+const RELAXED_FILE: &str = "mp2_relaxed_density.npy";
+/// W's file, `n_ao × n_ao`.
+const W_FILE: &str = "mp2_energy_weighted_density.npy";
+
+/// The fields of `mp2_response.json`, which a load reads: the solve's
+/// record.
+#[derive(Deserialize)]
+struct ResponseRecord {
+    residual: f64,
+    sweeps: usize,
+}
+
+/// `mp2_response.json` from `input`, read as [`ResponseRecord`].
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming
+/// `[mp2_response]` and the file, for one that does not parse as the
+/// record.
+fn read_response_record(shared: &Shared) -> Result<ResponseRecord> {
+    let refused = |why: String| Error::config(format!("[mp2_response] load = true: {why}"));
+    let Some(input) = &shared.config.input else {
+        return Err(refused("no input is set".to_owned()));
+    };
+    let path = input.join(RESPONSE_RECORD);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
+}
+
+/// `mp2_response`'s array files at `dims`, each its name and its shape:
+/// z, P_AO and W.
+fn response_files(dims: &Dims) -> [(&'static str, Vec<usize>); 3] {
+    let (n, o) = (dims.n_ao, dims.n_beta);
+    [
+        (Z_FILE, Vec::from([n - o, o])),
+        (RELAXED_FILE, Vec::from([n, n])),
+        (W_FILE, Vec::from([n, n])),
+    ]
+}
+
+/// `mp2_response`'s files written at its end, when it writes: the three
+/// arrays and the record. Nothing with `output` unset.
+///
+/// # Errors
+/// `Io`, naming the file that cannot be written.
+fn write_response(out: &Mp2ResponseOutput, shared: &Shared) -> Status {
+    let config = &shared.config;
+    let Some(dir) = config
+        .output
+        .as_ref()
+        .filter(|_| config.writes(Mp2ResponseStep::NAME))
+    else {
+        return Ok(());
+    };
+    let [z, p_ao, w_ao] = response_files(&shared.dims);
+    write_files::<Mp2ResponseStep>(
+        shared,
+        &[
+            (z.0, z.1, &out.z),
+            (p_ao.0, p_ao.1, &out.p_ao),
+            (w_ao.0, w_ao.1, &out.w_ao),
+        ],
+    )?;
+    write_json(
+        &dir.join(RESPONSE_RECORD),
+        &json!({ "residual": out.residual, "sweeps": out.sweeps }),
+    )
+}
+
+/// The relaxed density in the MO basis into `into`, `n × n`: P⁰'s
+/// occupied block `p_occupied`, `o × o`, the virtual one `p_ab`, and `z`,
+/// `n_vir × o`, in the two blocks between them.
+fn relaxed_mo(n: usize, o: usize, p_occupied: &[f64], p_ab: &[f64], z: &[f64], into: &mut [f64]) {
+    let v = n - o;
+    into.fill(0.0);
+    for p in 0..o {
+        into[n * p..n * p + o].copy_from_slice(&p_occupied[o * p..o * (p + 1)]);
+        for b in 0..v {
+            let element = z[b + v * p];
+            into[o + b + n * p] = element;
+            into[p + n * (o + b)] = element;
+        }
+    }
+    for b in 0..v {
+        into[n * (o + b) + o..n * (o + b + 1)].copy_from_slice(&p_ab[v * b..v * (b + 1)]);
+    }
+}
+
+/// `mp2_response`'s scratch on gpu0, one layout for `mem_budget`'s
+/// declaration and `run`'s carving: the CPHF's system at one column
+/// ([`Cphf::new`]); then ℓ and z, P_AO, `G(P⁰_AO)`, X's part that holds no
+/// z, `C X`, W, `C_occ diag(ε)`, `C_occᵀ G C_occ` and `C_occ` times it on
+/// the device; pinned, the host ends of the five that go up and the three
+/// that come down.
+struct ResponseTenants {
+    device: Layout,
+    pinned: Layout,
+    cphf: Cphf,
+    l: Span<f64>,
+    z: Span<f64>,
+    p_ao: Span<f64>,
+    g_ao: Span<f64>,
+    x_mo: Span<f64>,
+    half: Span<f64>,
+    w_ao: Span<f64>,
+    c_eps: Span<f64>,
+    g_oo: Span<f64>,
+    c_g: Span<f64>,
+    h_l: Span<f64>,
+    h_p0: Span<f64>,
+    h_g_ao: Span<f64>,
+    h_x_mo: Span<f64>,
+    h_c_eps: Span<f64>,
+    h_z: Span<f64>,
+    h_p_ao: Span<f64>,
+    h_w_ao: Span<f64>,
+}
+
+/// The layout at `n` AOs and `o` occupied orbitals, frozen and active:
+/// [`Cphf::new`]'s contracts are its own.
+fn response_tenants(n: usize, o: usize) -> ResponseTenants {
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let vo = (n - o) * o;
+    ResponseTenants {
+        cphf: Cphf::new(&mut device, &mut pinned, (n, o), 1),
+        l: device.span(vo),
+        z: device.span(vo),
+        p_ao: device.span(n * n),
+        g_ao: device.span(n * n),
+        x_mo: device.span(n * n),
+        half: device.span(n * n),
+        w_ao: device.span(n * n),
+        c_eps: device.span(n * o),
+        g_oo: device.span(o * o),
+        c_g: device.span(n * o),
+        h_l: pinned.span(vo),
+        h_p0: pinned.span(n * n),
+        h_g_ao: pinned.span(n * n),
+        h_x_mo: pinned.span(n * n),
+        h_c_eps: pinned.span(n * o),
+        h_z: pinned.span(vo),
+        h_p_ao: pinned.span(n * n),
+        h_w_ao: pinned.span(n * n),
+        device,
+        pinned,
+    }
+}
+
+impl Step<MainBus> for Mp2ResponseStep {
+    const NAME: &'static str = "mp2_response";
+    type Output = Mp2ResponseOutput;
+    type Reads = (EriStep, ScfStep, Mp2DensityStep, Mp2LagrangianStep);
+
+    fn slot(bus: &MainBus) -> &Slot<Mp2ResponseOutput> {
+        &bus.mp2_response
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// On the heap z, the relaxed density in the MO and the AO basis, and
+    /// W. On gpu0 the CPHF's system at one column and the assembly's
+    /// scratch (`ResponseTenants`). The manager's lock and every GPU's,
+    /// as any reader of the manager: each sweep's J/K pass is over one
+    /// shared-factor density, which the manager's least holds.
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, and for a load whose
+    /// `mp2_response.json` is not the record. `Unsupported` for an
+    /// `n_ao²` past a 32-bit index.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2ResponseOutput> {
+        orbitals_of::<Self>(shared)?;
+        aux_basis::<Self>(shared)?;
+        if shared.config.loads(Self::NAME) {
+            read_response_record(shared)?;
+        }
+        let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
+        // What `Cphf::new` and the gemms take as 32-bit extents.
+        dim::<Self>(n.saturating_mul(n))?;
+        let t = response_tenants(n, o);
+        budget.scratch(GPU0, Kind::Device, t.device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        Ok(Mp2ResponseOutput {
+            z: budget.heap((n - o) * o),
+            p_mo: budget.heap(n * n),
+            p_ao: budget.heap(n * n),
+            w_ao: budget.heap(n * n),
+            residual: f64::NAN,
+            sweeps: 0,
+        })
+    }
+
+    /// `M z = ℓ` from zero through the CPHF's system (`Cphf`), to
+    /// `[mp2] response_tolerance` within 100 sweeps, `[hessian] max_iterations`' default; one more
+    /// J/K pass over z's block, the left factor `C_vir z` against C_occ;
+    /// then on gpu0, with no read between, `P_AO = P⁰_AO + (C_vir z)
+    /// C_occᵀ + C_occ (C_vir z)ᵀ` and W, X's part that holds no z carried
+    /// to the AO basis, `ε_i z_ai` as `(C_vir z) (C_occ diag ε)ᵀ` and its
+    /// transpose, and `2 C_occ [C_occᵀ G(P_AO) C_occ] C_occᵀ` with G the
+    /// Lagrangian's plus z's block's. z, P_AO and W are read once after
+    /// the last enqueue. Or, loading, the step's files in its place.
+    ///
+    /// # Errors
+    /// The solve's (`Cphf`'s system's):
+    /// `MaxIterationsExceeded`, and `Divergence` for an unstable
+    /// reference; the manager's, a gemm's or a copy's failure; the wrapper
+    /// names the step. A file's `Io`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the solve, then the two densities' products, in order"
+    )]
+    fn run(
+        out: &mut Mp2ResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let dims = &shared.dims;
+        let (frozen, _, v) = orbitals_of::<Self>(shared)?;
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let density = view.read(Mp2DensityStep);
+        let lagrangian = view.read(Mp2LagrangianStep);
+        let (p_occupied, p_ab) = (lagrangian.p_occupied(), density.p_ab());
+        if shared.loads(Self::NAME) {
+            let [z, p_ao, w_ao] = response_files(dims);
+            read_file::<Self>(shared, z.0, &z.1, &mut out.z)?;
+            read_file::<Self>(shared, p_ao.0, &p_ao.1, &mut out.p_ao)?;
+            read_file::<Self>(shared, w_ao.0, &w_ao.1, &mut out.w_ao)?;
+            let record = read_response_record(shared)?;
+            (out.residual, out.sweeps) = (record.residual, record.sweeps);
+            relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
+            return write_response(out, shared);
+        }
+        let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+        let scf = view.read(ScfStep);
+        let manager = view.read(EriStep);
+        let manager = manager.fitted()?;
+        let (c, eps) = (scf.c(), scf.epsilon());
+        let c_device = scf.c_device();
+        let (c_o, c_v) = (part(c_device, 0, n * o), part(c_device, n * o, n * v));
+        let (y_oo, y_ov, y_vv) = (lagrangian.y_oo(), lagrangian.y_ov(), lagrangian.y_vv());
+
+        let t = response_tenants(n, o);
+        // ℓ, P⁰_AO and G(P⁰_AO), as the Lagrangian left them.
+        let mut h_l = scratch.pinned(GPU0, t.h_l);
+        h_l.copy_from_slice(lagrangian.lagrangian());
+        let mut h_p0 = scratch.pinned(GPU0, t.h_p0);
+        h_p0.copy_from_slice(lagrangian.p_ao());
+        let mut h_g_ao = scratch.pinned(GPU0, t.h_g_ao);
+        h_g_ao.copy_from_slice(lagrangian.g_ao());
+        // X's part that holds no z, in the MO basis, the SCF's
+        // `2 diag(ε_occ)` on its occupied diagonal: Y^oo's frozen columns
+        // are zero.
+        let mut h_x_mo = scratch.pinned(GPU0, t.h_x_mo);
+        h_x_mo.fill(0.0);
+        let y = |row: usize, column: usize| {
+            if column < frozen {
+                0.0
+            } else {
+                y_oo[row + o * (column - frozen)]
+            }
+        };
+        for p in 0..o {
+            for r in 0..o {
+                h_x_mo[r + n * p] =
+                    y(r, p) + y(p, r) + 0.5 * (eps[r] + eps[p]) * p_occupied[r + o * p];
+            }
+            h_x_mo[p + n * p] += 2.0 * eps[p];
+            for b in 0..v {
+                let element = 2.0 * y_ov[p + o * b];
+                h_x_mo[o + b + n * p] = element;
+                h_x_mo[p + n * (o + b)] = element;
+            }
+        }
+        for b in 0..v {
+            for d in 0..v {
+                h_x_mo[o + d + n * (o + b)] = y_vv[d + v * b]
+                    + y_vv[b + v * d]
+                    + 0.5 * (eps[o + d] + eps[o + b]) * p_ab[d + v * b];
+            }
+        }
+        // C_occ diag(ε_occ), from the SCF's host copy of C.
+        let mut h_c_eps = scratch.pinned(GPU0, t.h_c_eps);
+        for (i, column) in h_c_eps.chunks_exact_mut(n).enumerate() {
+            for (scaled, value) in column.iter_mut().zip(&c[n * i..n * (i + 1)]) {
+                *scaled = eps[i] * value;
+            }
+        }
+
+        let (dn, d_occ, d_vir) = (dim::<Self>(n)?, dim::<Self>(o)?, dim::<Self>(v)?);
+        let mut l = scratch.device(GPU0, t.l);
+        let mut z = scratch.device(GPU0, t.z);
+        let mut p_ao = scratch.device(GPU0, t.p_ao);
+        let mut g_ao = scratch.device(GPU0, t.g_ao);
+        let mut x_mo = scratch.device(GPU0, t.x_mo);
+        let mut half = scratch.device(GPU0, t.half);
+        let mut w_ao = scratch.device(GPU0, t.w_ao);
+        let mut c_eps = scratch.device(GPU0, t.c_eps);
+        let mut g_oo = scratch.device(GPU0, t.g_oo);
+        let mut c_g = scratch.device(GPU0, t.c_g);
+        let mut system = {
+            let gpu = held.gpu(GPU0);
+            let stream = gpu.stream();
+            // Nothing rewrites these host ends: the `Pending`s are
+            // dropped, the bytes carved to the step-end sync.
+            drop(stream.upload(&mut l, h_l)?);
+            drop(stream.upload(&mut p_ao, h_p0)?);
+            drop(stream.upload(&mut g_ao, h_g_ao)?);
+            drop(stream.upload(&mut x_mo, h_x_mo)?);
+            drop(stream.upload(&mut c_eps, h_c_eps)?);
+            t.cphf.carve(scratch, gpu, eps)?
+        };
+        let mut weights = [0.0; 2];
+        OrbitalHessian::weights(&mut weights, 1);
+        let orbitals = (c_o, c_v, &weights[..]);
+        out.sweeps = system.solve(
+            held,
+            Self::NAME,
+            (manager, shared),
+            orbitals,
+            (&l, &mut z),
+            (options.response_tolerance, MAX_SWEEPS),
+            std::slice::from_mut(&mut out.residual),
+        )?;
+        // G of z's block, `(C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ`: the
+        // system's left factor and its first sum.
+        held.gpu(GPU0).gemm(
+            OP_N,
+            OP_N,
+            dn,
+            d_occ,
+            d_vir,
+            1.0,
+            &c_v,
+            dn,
+            &z,
+            d_vir,
+            0.0,
+            &mut system.left,
+            dn,
+        )?;
+        system.two_electron(held, (manager, shared), orbitals, 1)?;
+        let gpu = held.gpu(GPU0);
+        let left = &system.left;
+        // P_AO = P⁰_AO + (C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ.
+        gpu.gemm(
+            OP_N, OP_T, dn, dn, d_occ, 1.0, left, dn, &c_o, dn, 1.0, &mut p_ao, dn,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, dn, dn, d_occ, 1.0, &c_o, dn, left, dn, 1.0, &mut p_ao, dn,
+        )?;
+        // W: (C X) Cᵀ of the part that holds no z, then ε_i z_ai's.
+        gpu.gemm(
+            OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &x_mo, dn, 0.0, &mut half, dn,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, dn, dn, dn, 1.0, &half, dn, c_device, dn, 0.0, &mut w_ao, dn,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, dn, dn, d_occ, 1.0, left, dn, &c_eps, dn, 1.0, &mut w_ao, dn,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, dn, dn, d_occ, 1.0, &c_eps, dn, left, dn, 1.0, &mut w_ao, dn,
+        )?;
+        // 2 C_occ [C_occᵀ G(P_AO) C_occ] C_occᵀ, G the Lagrangian's plus
+        // z's block's.
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            dn,
+            d_occ,
+            dn,
+            1.0,
+            &g_ao,
+            dn,
+            &c_o,
+            dn,
+            0.0,
+            &mut system.half,
+            dn,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            dn,
+            d_occ,
+            dn,
+            1.0,
+            &system.sums[0],
+            dn,
+            &c_o,
+            dn,
+            1.0,
+            &mut system.half,
+            dn,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            d_occ,
+            d_occ,
+            dn,
+            1.0,
+            &c_o,
+            dn,
+            &system.half,
+            dn,
+            0.0,
+            &mut g_oo,
+            d_occ,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, dn, d_occ, d_occ, 1.0, &c_o, dn, &g_oo, d_occ, 0.0, &mut c_g, dn,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, dn, dn, d_occ, 2.0, &c_g, dn, &c_o, dn, 1.0, &mut w_ao, dn,
+        )?;
+        let stream = gpu.stream();
+        let read = stream
+            .download(scratch.pinned(GPU0, t.h_z), &z)?
+            .join(stream.download(scratch.pinned(GPU0, t.h_p_ao), &p_ao)?)?
+            .join(stream.download(scratch.pinned(GPU0, t.h_w_ao), &w_ao)?)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the mp2_response step reads z, the relaxed density and W on the host, its Output, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        let ((h_z, h_p_ao), h_w_ao) = read.sync()?;
+        out.z.copy_from_slice(&h_z);
+        out.p_ao.copy_from_slice(&h_p_ao);
+        out.w_ao.copy_from_slice(&h_w_ao);
+        relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
+        write_response(out, shared)
+    }
+}
+
+/// `mp2_response.json` and the three arrays' files (the module doc's
+/// "Their files").
+impl Files for Mp2ResponseStep {
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let mut files = Vec::from([(RESPONSE_RECORD, Vec::new())]);
+        files.extend(response_files(dims));
+        files
+    }
+}
+
+/// The solve's sweeps, its true residual and z's largest element.
+impl Report for Mp2ResponseStep {
+    const STEP: Self = Mp2ResponseStep;
+
+    fn lines(out: &Mp2ResponseOutput, _: &Shared) -> Vec<String> {
+        let largest = out.z.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        Vec::from([format!(
+            "mp2_response: the Z-vector in {} sweeps, true residual {:.2e}; max |z| = \
+             {largest:.6e}",
+            out.sweeps, out.residual
         )])
     }
 }

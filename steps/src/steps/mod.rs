@@ -18,7 +18,7 @@ macro_rules! solver_flag {
 }
 
 pub mod core_hamiltonian;
-mod cphf;
+pub(crate) mod cphf;
 pub mod eri;
 pub mod gradient;
 pub mod guess;
@@ -133,7 +133,7 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> 
 /// The steps that say something: a step's row here is all
 /// [`Run::report`](crate::Run::report) and `timing.json`
 /// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 12] = [
+static REPORTS: [Reporter; 13] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
@@ -146,6 +146,7 @@ static REPORTS: [Reporter; 12] = [
     Reporter::of::<mp2::Mp2Step>(),
     Reporter::of::<mp2_gradient::Mp2DensityStep>(),
     Reporter::of::<mp2_gradient::Mp2LagrangianStep>(),
+    Reporter::of::<mp2_gradient::Mp2ResponseStep>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
@@ -565,7 +566,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 20, "the steps");
+        assert_eq!(steps, 21, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

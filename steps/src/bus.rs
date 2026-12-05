@@ -36,7 +36,7 @@ use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
-use crate::steps::mp2_gradient::{Mp2DensityOutput, Mp2LagrangianOutput};
+use crate::steps::mp2_gradient::{Mp2DensityOutput, Mp2LagrangianOutput, Mp2ResponseOutput};
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
@@ -191,6 +191,8 @@ pub struct Config {
     /// `calculation = "mp2_gradient"` plans the step, the table set is
     /// also what tells `eri` that the Lagrangian's passes read its buffer.
     pub mp2_lagrangian: Option<StepTable>,
+    /// The `mp2_response` step's files ([`StepTable`]).
+    pub mp2_response: Option<StepTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -322,7 +324,7 @@ impl MoleculeTable {
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
 /// `[df_hessian]` and `[hessian_response]`, and the MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
-/// `[mp2_density]` and `[mp2_lagrangian]` are the DF-MP2 gradient's
+/// `[mp2_density]`, `[mp2_lagrangian]` and `[mp2_response]` are the DF-MP2 gradient's
 /// (`docs/mp2_gradient.md`, "Steps"), which no calculation plans yet:
 /// each is read beside `[mp2]` with no `calculation`, by a caller that
 /// adds the steps to its own `Dag`.
@@ -467,7 +469,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 20] = [
+const OPTIONAL_TABLES: [OptionalTable; 21] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -718,6 +720,17 @@ const OPTIONAL_TABLES: [OptionalTable; 20] = [
         absent: Absent::Allowed,
         check: |_, _| Ok(()),
     },
+    OptionalTable {
+        name: "mp2_response",
+        load: |c| c.mp2_response.as_ref().is_some_and(|t| t.load),
+        write: |c| c.mp2_response.as_ref().and_then(|t| t.write),
+        writes: false,
+        planned_with: Some("mp2"),
+        span: |s| s.mp2_response.as_ref().map(toml::Spanned::span),
+        at: |_| None,
+        absent: Absent::Allowed,
+        check: |_, _| Ok(()),
+    },
 ];
 
 /// An optional table: its name in the config, the step's, its `load`
@@ -775,6 +788,7 @@ struct Spans {
     mp2_pairs: Option<toml::Spanned<toml::Value>>,
     mp2_density: Option<toml::Spanned<toml::Value>>,
     mp2_lagrangian: Option<toml::Spanned<toml::Value>>,
+    mp2_response: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -1707,7 +1721,8 @@ impl HessianTable {
 /// "conventional"`, `Unsupported` naming that key; a frozen count at or
 /// past the occupied orbitals, a basis with no virtual orbital and a
 /// `mem_per_gpu` under the pair phase's least, `InvalidConfig` naming the
-/// key. An unknown key is refused as parsing refuses one, naming it and
+/// key, as is a `response_tolerance` that is not a positive finite number
+/// (`docs/mp2_gradient.md`, "Config"). An unknown key is refused as parsing refuses one, naming it and
 /// its line. `[scf]` keeps its defaults: the MP2 energy is first order in
 /// the orbitals' error, so a run that wants it tight sets the SCF's
 /// tolerances.
@@ -1719,7 +1734,8 @@ impl HessianTable {
 /// let base = "calculation = \"mp2\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert_eq!(config.mp2.unwrap().frozen_core, None);
+/// let mp2 = config.mp2.unwrap();
+/// assert_eq!((mp2.frozen_core, mp2.response_tolerance), (None, 1e-10));
 /// let frozen = |value: &str| {
 ///     let text = format!("{base}[mp2]\nfrozen_core = {value}\n");
 ///     Config::parse(&text, Path::new(".")).map(|c| c.mp2.unwrap().frozen_core)
@@ -1733,7 +1749,7 @@ impl HessianTable {
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:9: unknown field `aux_basis`"), "{}", error.message);
 /// ```
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Mp2Table {
     /// The occupied orbitals left out of the correlation, the lowest in
@@ -1756,6 +1772,11 @@ pub struct Mp2Table {
     ///
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
     pub mem_per_gpu: Option<u64>,
+    /// The DF-MP2 gradient's Z-vector's stopping rule, the `mp2_response`
+    /// step's: an absolute bound on the recurrence's residual norm, as
+    /// `[hessian] tolerance` is the CPHF's. Positive and finite. Default
+    /// 1e-10.
+    pub response_tolerance: f64,
     /// Whether the `mp2` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -1804,6 +1825,19 @@ fn frozen_core<'de, D: serde::Deserializer<'de>>(
     d.deserialize_any(Visitor)
 }
 
+impl Default for Mp2Table {
+    fn default() -> Self {
+        Mp2Table {
+            frozen_core: None,
+            mem_per_gpu: None,
+            response_tolerance: 1e-10,
+            load: false,
+            write: None,
+            at: String::new(),
+        }
+    }
+}
+
 impl Mp2Table {
     /// The occupied orbitals left out of the correlation at `dims`:
     /// `frozen_core`'s count, the chemical core's for `true`.
@@ -1827,7 +1861,8 @@ impl Mp2Table {
     /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line;
     /// the conventional ERI, `Unsupported` naming `[eri] mode`; a frozen
     /// count at or past the occupied orbitals, a basis with no virtual
-    /// orbital and a `mem_per_gpu` under the pair phase's least,
+    /// orbital, a `mem_per_gpu` under the pair phase's least and a
+    /// `response_tolerance` that is not a positive finite number,
     /// `InvalidConfig` naming the key; dimensions past the 32-bit extents
     /// the phase's products take, `Unsupported`.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -1838,6 +1873,12 @@ impl Mp2Table {
             )));
         }
         let at = &self.at;
+        if !(self.response_tolerance > 0.0 && self.response_tolerance.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [mp2] response_tolerance = {}, which is not a positive finite number",
+                self.response_tolerance
+            )));
+        }
         if let Some(eri) = config.eri.as_ref().filter(|_| config.conventional()) {
             return Err(Error::unsupported(format!(
                 "{}: [eri] mode = \"conventional\": [mp2] reads the fitted ERI of the \
@@ -1886,7 +1927,7 @@ impl Mp2Table {
 /// is (`[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
 /// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
 /// `[df_hessian]`, `[hessian_response]`, `[mp2_pairs]`, `[mp2_density]`,
-/// `[mp2_lagrangian]`): its `load` and `write` alone
+/// `[mp2_lagrangian]`, `[mp2_response]`): its `load` and `write` alone
 /// (`docs/step_files.md`, "Config"). None is required, and none plans its
 /// step by being present: a table whose step the config does not plan is
 /// refused at its line, `InvalidConfig`.
@@ -2297,6 +2338,10 @@ pub struct MainBus {
     pub(crate) mp2: Slot<Mp2Output>,
     pub(crate) mp2_density: Slot<Mp2DensityOutput>,
     pub(crate) mp2_lagrangian: Slot<Mp2LagrangianOutput>,
+    pub(crate) mp2_response: Slot<Mp2ResponseOutput>,
+    /// The CPHF's tests' probe of the system with no `hessian_response`.
+    #[cfg(test)]
+    pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -2464,6 +2509,9 @@ impl MainBus {
             mp2: Slot::new(),
             mp2_density: Slot::new(),
             mp2_lagrangian: Slot::new(),
+            mp2_response: Slot::new(),
+            #[cfg(test)]
+            cphf_probe: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))

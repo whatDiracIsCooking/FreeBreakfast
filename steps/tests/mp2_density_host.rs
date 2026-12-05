@@ -1,12 +1,15 @@
-//! `mp2_density` and `mp2_lagrangian` with no device (tier 3,
-//! `docs/mp2_gradient.md`, "What it holds"): the two steps planned and
-//! budgeted dry, and their plan's refusals, each an `Error` value from a
-//! dry budget. No `calculation` plans the steps yet, so each case builds
-//! the graph itself.
+//! `mp2_density`, `mp2_lagrangian` and `mp2_response` with no device
+//! (tier 3, `docs/mp2_gradient.md`, "What it holds", "Config"): the three
+//! steps planned and budgeted dry, and their plan's refusals, each an
+//! `Error` value from a dry budget. No `calculation` plans the steps yet,
+//! so each case builds the graph itself.
 //!
-//! - Water with its core frozen: both steps in the budget's table, the
-//!   density phase resident in one block, Γ_ia, the transposed Γ and the
-//!   blocks' shares charged to the heap.
+//! - Water with its core frozen: the three steps in the budget's table,
+//!   the density phase resident in one block, Γ_ia, the transposed Γ and
+//!   the blocks' shares charged to the heap.
+//! - `[mp2] response_tolerance` parsed, 1e-10 when absent, and one that
+//!   is not a positive finite number refused by setup, `InvalidConfig`
+//!   naming the key.
 //! - A `[mp2] mem_per_gpu` that holds the pair phase and not the density
 //!   phase, `InvalidConfig` from `mp2_density`'s `mem_budget` naming the
 //!   key and the bytes.
@@ -27,7 +30,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Mp2DensityStep,
-    Mp2LagrangianStep, Mp2PairsStep, Mp2Step, OrthogonalizerStep, OverlapStep, ScfStep,
+    Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 
 /// `xyz`'s config in cc-pVDZ / cc-pVDZ-JKFIT with `[scf]`, `[mp2]` and
@@ -44,7 +48,7 @@ fn config(xyz: &str, eri: &str, tables: &str) -> Config {
 }
 
 /// The plan of `config`, the chain to the SCF, `mp2_pairs`, `mp2` and the
-/// two steps, budgeted dry.
+/// three steps, budgeted dry.
 fn dry(config: Config) -> Result<Plan<MainBus>> {
     let executor = Executor::new(config.resources.host_task_threads);
     let mut dag = Dag::new();
@@ -58,7 +62,8 @@ fn dry(config: Config) -> Result<Plan<MainBus>> {
         .add(Mp2PairsStep)
         .add(Mp2Step)
         .add(Mp2DensityStep)
-        .add(Mp2LagrangianStep);
+        .add(Mp2LagrangianStep)
+        .add(Mp2ResponseStep);
     let plan = dag.build(MainBus::setup(config, Backing::Dry)?)?;
     plan.budget(&executor)?;
     Ok(plan)
@@ -73,7 +78,7 @@ fn refused(what: &str, result: Result<Plan<MainBus>>) -> Error {
     error
 }
 
-/// Water's plan at the tables' defaults budgets dry: both steps planned,
+/// Water's plan at the tables' defaults budgets dry: the three steps planned,
 /// oxygen's 1s frozen, the density phase resident in one block, and on
 /// the heap Γ_ia and its transposed copy, 116 × 4 × 19 doubles each,
 /// beside B_ia.
@@ -82,7 +87,9 @@ fn waters_steps_budget_with_the_core_frozen() {
     let plan = dry(config("h2o.xyz", "", "[mp2]\n")).expect("water's plan budgets");
     let table = plan.bus().ledger().table();
     assert!(
-        table.contains("mp2_density") && table.contains("mp2_lagrangian"),
+        table.contains("mp2_density")
+            && table.contains("mp2_lagrangian")
+            && table.contains("mp2_response"),
         "{table}"
     );
     let dims = &plan.bus().shared().dims;
@@ -92,6 +99,8 @@ fn waters_steps_budget_with_the_core_frozen() {
     // A dry budget allocates nothing: the slabs are charged, not made.
     assert!(out.gamma().is_empty());
     assert!(plan.output(Mp2LagrangianStep).lagrangian().is_empty());
+    let response = plan.output(Mp2ResponseStep);
+    assert!(response.z().is_empty() && response.sweeps() == 0);
     let slab = 8 * 116 * 4 * 19;
     assert!(plan.bus().ledger().heap_total() >= 3 * slab);
     // The same plan without the two steps' slabs: B_ia alone.
@@ -117,6 +126,32 @@ fn waters_steps_budget_with_the_core_frozen() {
         with - without >= 2 * slab,
         "Γ_ia and its transposed copy are charged: {with} against {without}"
     );
+}
+
+/// `[mp2] response_tolerance` is the Z-vector's stopping rule: 1e-10 when
+/// absent, the value spelled when set, and a value that is not a positive
+/// finite number refused by setup, `InvalidConfig` naming the key and its
+/// line, whatever the plan.
+#[test]
+fn the_response_tolerance_is_parsed_and_a_non_positive_one_refused() {
+    let default = config("h2o.xyz", "", "[mp2]\n");
+    assert_eq!(default.mp2.unwrap().response_tolerance, 1e-10);
+    let set = config("h2o.xyz", "", "[mp2]\nresponse_tolerance = 1e-8\n");
+    assert_eq!(set.mp2.as_ref().unwrap().response_tolerance, 1e-8);
+    dry(set).expect("a positive tolerance plans");
+    for value in ["0.0", "-1e-10", "nan", "inf"] {
+        let tables = format!("[mp2]\nresponse_tolerance = {value}\n");
+        let error = refused(value, dry(config("h2o.xyz", "", &tables)));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(
+            error.message.contains("[mp2] response_tolerance = ")
+                && error
+                    .message
+                    .contains("which is not a positive finite number")
+                && error.message.starts_with("config:"),
+            "{error}"
+        );
+    }
 }
 
 /// `[mp2] mem_per_gpu` at the pair phase's least, which setup takes, is
