@@ -68,6 +68,7 @@ use crate::steps::cphf::Cphf;
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::mp2::{Mp2PairsStep, Mp2Step, orbitals};
+use crate::steps::mp2_df_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, staging, table,
@@ -1557,14 +1558,25 @@ pub struct Mp2DfGradientStep;
 /// `Σ (Γᴷ + Γᴶ) d(mn|P)/dR` and `W_PQ = Wᴷ + Wᴶ` on the host, fused or,
 /// under `[gradient] terms`, Coulomb's (Γᴶ's, Wᴶ) with exchange's (the
 /// store's, Wᴷ, the MP2's Γ in it) apart.
+///
+/// When the plan has `mp2_df_hessian` (`[mp2_df_hessian]` beside the
+/// calculation) it
+/// keeps what that step's cross terms read, each `n_aux × n_occ × n_mo`
+/// fitted in the same call of [`EriManager::fit`] as S: `c = L⁻ᵀ T`, the
+/// fitted pairs, and `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ`, the separable store without
+/// the MP2 pair term (`docs/mp2_hessian.md`, "The Hessian").
 pub struct Mp2DfGradientOutput {
     three_center: HeapSlab<f64>,
     w: HeapSlab<f64>,
     exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
-    /// S⁰, then the fitted store S.
+    /// S⁰, then the fitted store S; for the Hessian `[S⁰ | T | Γ]`, then
+    /// `[S | c | L⁻ᵀ Γ]`.
     store: HeapSlab<f64>,
-    /// T, the store's partner in the fit.
+    /// T, the store's partner in the fit; for the Hessian `[T | 0 | 0]`,
+    /// then `L⁻ᵀ T D̄` in its first `n_aux n_occ n_mo`.
     partner: HeapSlab<f64>,
+    /// The store's length, `n_aux n_occ n_mo`.
+    len: usize,
     d: HeapSlab<f64>,
     /// `d_rel`, then `d_rel − d`.
     d_rel: HeapSlab<f64>,
@@ -1593,10 +1605,27 @@ impl Mp2DfGradientOutput {
 
     /// The fitted store S, `n_aux × n_occ × n_mo` column-major, element
     /// `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, over every occupied
-    /// orbital i, the frozen ones first.
+    /// orbital i, the frozen ones first; empty under a dry budget.
     #[must_use]
     pub fn store(&self) -> &[f64] {
-        &self.store
+        self.store.get(..self.len).unwrap_or_default()
+    }
+
+    /// What `mp2_df_hessian`'s cross terms read, when the plan has it:
+    /// `[c, L⁻ᵀ T D̄]`, each laid out as [`Self::store`].
+    pub(crate) fn hessian_sides(&self) -> Option<[&[f64]; 2]> {
+        (self.store.len() > self.len).then(|| {
+            [
+                &self.store[self.len..2 * self.len],
+                &self.partner[..self.len],
+            ]
+        })
+    }
+
+    /// The fitted Coulomb vectors of pass two's pairs, `[d, d_rel − d]`,
+    /// `n_aux` each.
+    pub(crate) fn coulomb_vectors(&self) -> [&[f64]; 2] {
+        [&self.d, &self.d_rel]
     }
 
     /// The widest aux batch of pass two, in rows: a measurement.
@@ -1649,12 +1678,31 @@ fn write_df_gradient(out: &Mp2DfGradientOutput, shared: &Shared) -> Status {
     write_rows::<Mp2DfGradientStep>(shared, THREE_CENTER_FILE, &out.three_center)?;
     write_files::<Mp2DfGradientStep>(
         shared,
-        &[(w.0, w.1, &out.w), (store.0, store.1, &out.store)],
+        &[(w.0, w.1, &out.w), (store.0, store.1, out.store())],
     )?;
     write_json(
         &dir.join(DF_RECORD),
         &json!({ "aux_batch_width": out.width }),
     )
+}
+
+/// `scale` times Γ, laid out as B_ia (`n_aux × n_vir × n_act`), added
+/// into the active-virtual block of `store`, `n_aux × n_occ × n_mo`, at
+/// `(n_aux, frozen, n_act, n_vir)`.
+fn av_add(
+    store: &mut [f64],
+    gamma: &[f64],
+    (q, frozen, a, v): (usize, usize, usize, usize),
+    scale: f64,
+) {
+    let o = frozen + a;
+    for i in 0..a {
+        for b in 0..v {
+            let column = &mut store[q * (frozen + i + o * (o + b))..][..q];
+            let of = &gamma[q * (b + v * i)..][..q];
+            column.iter_mut().zip(of).for_each(|(s, g)| *s += scale * g);
+        }
+    }
 }
 
 /// `mp2_df_gradient`'s scratch on gpu0, one layout for `mem_budget`'s
@@ -1728,7 +1776,10 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// ([`EriManager::coulomb_vector_fits`]), of pass two
     /// ([`EriManager::three_center_fits`]) or of the fit, `2 n_aux`
     /// doubles; S⁰ and T that with B_ia, Γ_ia and its transposed copy pass
-    /// the host cap, naming their bytes and the cap's.
+    /// the host cap, naming their bytes and the cap's, and naming
+    /// `mp2_df_hessian` when they hold its kept sides
+    /// (`[mp2_df_hessian]` set: each slab `2 n_aux n_occ n_mo + n_aux
+    /// n_act n_vir`).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DfGradientOutput> {
         let (_, a, v) = orbitals_of::<Self>(shared)?;
         let config = &shared.config;
@@ -1751,18 +1802,32 @@ impl Step<MainBus> for Mp2DfGradientStep {
                  bytes of the ERI buffer, a column of the store and of its partner; raise it"
             )));
         }
-        // S⁰ and T beside B_ia, Γ_ia and Γ's transposed copy.
+        // S⁰ and T beside B_ia, Γ_ia and Γ's transposed copy; for the
+        // Hessian, each with T's (or zero's) slab and Γ's (`Mp2DfGradientOutput`).
+        let gamma = q.saturating_mul(a).saturating_mul(v);
         let len = q.checked_mul(o).and_then(|len| len.checked_mul(n));
-        let held = q.saturating_mul(a).saturating_mul(v).saturating_mul(3);
-        let bytes = len
-            .and_then(|len| len.checked_mul(2))
-            .and_then(|len| len.checked_add(held))
-            .and_then(|len| len.checked_mul(size_of::<f64>()));
-        let len = match (len, bytes) {
-            (Some(len), Some(bytes)) if bytes as u64 <= shared.host_cap => len,
+        let hessian = mp2_df_hessian::planned(config);
+        let slab = len.and_then(|len| {
+            if hessian {
+                len.checked_mul(2).and_then(|l| l.checked_add(gamma))
+            } else {
+                Some(len)
+            }
+        });
+        let bytes = slab
+            .and_then(|slab| slab.checked_mul(2))
+            .and_then(|all| all.checked_add(gamma.saturating_mul(3)))
+            .and_then(|all| all.checked_mul(size_of::<f64>()));
+        let (len, slab) = match (len, slab, bytes) {
+            (Some(len), Some(slab), Some(bytes)) if bytes as u64 <= shared.host_cap => (len, slab),
             _ => {
+                let kept = if hessian {
+                    ", with c and L⁻ᵀ T D̄ kept for mp2_df_hessian,"
+                } else {
+                    ","
+                };
                 return Err(Error::unsupported(format!(
-                    "[mp2]: the gradient's store and its partner, {q} aux functions × {o} \
+                    "[mp2]: the gradient's store and its partner{kept} {q} aux functions × {o} \
                      occupied × {n} orbitals each, take {} bytes of the host heap with B_ia, \
                      Γ_ia and its transposed copy, past the host cap's {}; there is no \
                      disk-backed slab",
@@ -1784,8 +1849,9 @@ impl Step<MainBus> for Mp2DfGradientStep {
             three_center: budget.heap(atoms),
             w: budget.heap(q * q),
             exchange: terms(config).then(|| (budget.heap(atoms), budget.heap(q * q))),
-            store: budget.heap(len),
-            partner: budget.heap(len),
+            store: budget.heap(slab),
+            partner: budget.heap(slab),
+            len,
             d: budget.heap(q),
             d_rel: budget.heap(q),
             width: 0,
@@ -1796,7 +1862,9 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// `C D̄`; S⁰'s first term and T, two calls of
     /// [`EriManager::transform`], each against C_occ on the right; −2 Γ
     /// into S⁰'s active-virtual block on the host; the fit
-    /// ([`EriManager::fit`]), S⁰ fitted in place and `Wᴷ = W[S⁰, T]`; d and
+    /// ([`EriManager::fit`]), S⁰ fitted in place and `Wᴷ = W[S⁰, T]`, and
+    /// for `mp2_df_hessian` T and Γ in the same call against zeros, then
+    /// `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ` into the partner; d and
     /// d_rel ([`EriManager::coulomb_vector`]) and Wᴶ; then pass two once
     /// ([`EriManager::three_center`]) over the store against C_occ and C at
     /// the scale −1 and the pairs `(d, D_rel)` and `(d_rel − d, D)`. Or,
@@ -1819,7 +1887,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             let [w, store] = df_files(dims);
             read_rows::<Self>(shared, THREE_CENTER_FILE, &mut out.three_center)?;
             read_file::<Self>(shared, w.0, &w.1, &mut out.w)?;
-            read_file::<Self>(shared, store.0, &store.1, &mut out.store)?;
+            read_file::<Self>(shared, store.0, &store.1, &mut out.store[..out.len])?;
             out.width = read_record::<Self, DfRecord>(shared, DF_RECORD)?.aux_batch_width;
             return write_df_gradient(out, shared);
         }
@@ -1864,6 +1932,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         stage.end([held.gpu(GPU0).stream()])?;
         // S⁰'s first term, Σ_q T_iq D̄_qp, and T: the k columns on the left.
         // Each call's slab is on the host when it returns.
+        let len = out.len;
         let stage = scope!("transforms");
         manager.transform(
             &dims.eri,
@@ -1871,7 +1940,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             held,
             (part(&left, 0, n2), n),
             (c_occ, o),
-            &mut out.store[..],
+            &mut out.store[..len],
         )?;
         manager.transform(
             &dims.eri,
@@ -1879,19 +1948,22 @@ impl Step<MainBus> for Mp2DfGradientStep {
             held,
             (c, n),
             (c_occ, o),
-            &mut out.partner[..],
+            &mut out.partner[..len],
         )?;
         drop(stage);
-        // −2 Γ_Q,ia into the active-virtual block, Γ laid out as B_ia.
+        // −2 Γ_Q,ia into the active-virtual block, Γ laid out as B_ia; for
+        // the Hessian, T and Γ beside S⁰ against zeros, which add nothing
+        // to the weight.
         let stage = scope!("gamma");
         let gamma = density.gamma();
-        for i in 0..a {
-            for b in 0..v {
-                let column = &mut out.store[q * (frozen + i + o * (o + b))..][..q];
-                let of = &gamma[q * (b + v * i)..][..q];
-                column.iter_mut().zip(of).for_each(|(s, g)| *s -= 2.0 * g);
-            }
+        let hessian = out.store.len() > len;
+        if hessian {
+            let (store, partner) = (&mut out.store[len..], &mut out.partner[..]);
+            store[..len].copy_from_slice(&partner[..len]);
+            store[len..].copy_from_slice(gamma);
+            partner[len..].fill(0.0);
         }
+        av_add(&mut out.store[..len], gamma, (q, frozen, a, v), -2.0);
         drop(stage);
         // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T], the manager's `fit`.
         let w_k = match out.exchange.as_mut() {
@@ -1907,6 +1979,17 @@ impl Step<MainBus> for Mp2DfGradientStep {
             &out.partner[..],
             w_k,
         )?;
+        // L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ into the partner's first slab.
+        if hessian {
+            let (fitted, fitted_gamma) = (&out.store[..len], &out.store[2 * len..]);
+            out.partner[..len].copy_from_slice(fitted);
+            av_add(
+                &mut out.partner[..len],
+                fitted_gamma,
+                (q, frozen, a, v),
+                2.0,
+            );
+        }
         // d and d_rel, then Wᴶ, then d_rel − d.
         let stage = scope!("coulomb");
         manager.coulomb_vector(&dims.eri, &shared.basis, held, d_device, &mut out.d[..])?;
@@ -1940,7 +2023,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             held,
             (scratch, EriManager::fit_scratch(&dims.eri)),
             &pairs,
-            (&out.store[..], c_occ, c, -1.0),
+            (&out.store[..len], c_occ, c, -1.0),
             &mut out.three_center[..],
             out.exchange.as_mut().map(|(g, _)| &mut g[..]),
         )?;

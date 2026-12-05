@@ -45,3 +45,7 @@ write = false
 [mp2_gradient]         # load: read gradient.npy and gradient.json from the input; write: them, on by default
 load = false
 write = true
+
+[mp2_df_hessian]       # load: read the explicit Hessian part's eight terms; write: them, off by default. Beside "mp2_gradient" it keeps mp2_df_gradient's sides for a caller's own Dag (stand-in for "mp2_hessian", #2634)
+load = false
+write = false

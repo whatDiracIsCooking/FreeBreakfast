@@ -1258,6 +1258,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/chain_device.rs`), water's and benzene's TRAH loops against the
   default loop's; `trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`
   is its family's representative.
+- `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part`
+  (`tests/mp2_df_hessian_device.rs`), the DF-MP2 gradient's chain and the
+  Hessian's explicit part three times, at the least `[eri] mem_per_gpu`
+  and on two logical GPUs of one card against the plain run;
+  `waters_explicit_part_matches_the_dense_script` is its family's
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
