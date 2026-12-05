@@ -24,8 +24,8 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep,
     HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Mp2HessianResponseStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
+    OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `calculation =
@@ -60,6 +60,7 @@ fn dry(config: Config, step: bool) -> Result<Plan<MainBus>> {
         .add(HessianShellStep)
         .add(HessianResponseStep)
         .add(Mp2PairsStep)
+        .add(Mp2Step)
         .add(Mp2DensityStep)
         .add(Mp2LagrangianStep)
         .add(Mp2ResponseStep)
