@@ -127,11 +127,13 @@ pub use log::Level;
 /// member but this one names rustflow (`docs/programming_model.md`, "CPU
 /// workers").
 pub use rustflow::Executor;
+/// SPIKE: rustflow's Chrome trace observer, for `FB_SPIKE_TRACE`.
+pub use rustflow::observer::chrome::ChromeObserver;
 pub use scope::{Scope, ScopeTime};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
-pub use wrapper::{GpuStreams, Held, StepStreams};
+pub use wrapper::{GpuStreams, Held, StepStreams, contended_takes};
 
 /// Where a step runs, fixed before budget mode: stealing moves which thread
 /// runs a step, never this.

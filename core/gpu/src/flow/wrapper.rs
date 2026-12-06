@@ -2,6 +2,7 @@
 //! step, and what is done around every `run` ([`acquire`], [`release`]),
 //! with the guards it hands `run` as a [`Held`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
 
@@ -102,12 +103,29 @@ impl Held<'_> {
 
 /// `m`'s guard, and whether another holder had it, so that taking it
 /// waited: the lock acquisition the execute records ([`crate::flow::StepTime`]).
+///
+/// SPIKE: the step's task holds the lock's semaphore, so the take is never
+/// contended; one that is is counted ([`contended_takes`]) and logged, and
+/// then blocks as before.
 fn take<T>(m: &Mutex<T>) -> (MutexGuard<'_, T>, bool) {
     match m.try_lock() {
         Ok(guard) => (guard, false),
         Err(TryLockError::Poisoned(guard)) => (guard.into_inner(), false),
-        Err(TryLockError::WouldBlock) => (locked(m), true),
+        Err(TryLockError::WouldBlock) => {
+            CONTENDED.fetch_add(1, Ordering::Relaxed);
+            log::warn!("spike: a contended lock take: the semaphores have a hole");
+            (locked(m), true)
+        }
     }
+}
+
+/// SPIKE: the takes the semaphores should have made uncontended.
+static CONTENDED: AtomicU64 = AtomicU64::new(0);
+
+/// SPIKE: the contended lock takes in the process so far.
+#[must_use]
+pub fn contended_takes() -> u64 {
+    CONTENDED.load(Ordering::Relaxed)
 }
 
 /// The GPUs a step at `placement` spans, of `n`.

@@ -494,7 +494,8 @@ fn the_run_makes_the_layers_one_executor() {
         makers,
         [(
             "src/lib.rs".to_owned(),
-            "let executor = Executor::new(config.resources.host_task_threads);".to_owned()
+            // SPIKE: host_task_threads + G (subflow-spike).
+            "let executor = Executor::new(config.resources.host_task_threads + gpus);".to_owned()
         )],
         "the executor is made once, in run"
     );
