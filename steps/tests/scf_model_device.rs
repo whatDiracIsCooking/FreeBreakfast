@@ -333,6 +333,7 @@ impl Step<ModelBus> for ModelProbe {
                     sum,
                 )
             },
+            None,
             0.0,
             outcome,
             [&mut hc[..], &mut he[..], &mut hd[..]],

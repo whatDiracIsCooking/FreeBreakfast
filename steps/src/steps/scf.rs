@@ -44,8 +44,8 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_core_gpu::flow::{Held, Passes, Placement, ScopeTime, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::{EriManager, JkCaller};
 use fb_scf::{Follow, MAX_FOLLOWS, Options, Outcome, Start};
 use serde::{Deserialize, Serialize};
 
@@ -553,12 +553,28 @@ impl Step<MainBus> for ScfStep {
             None => Start::Replay,
         };
         let o = &mut out.outcome;
+        // SPIKE (shape B2): the DF manager's J/K module, when it has one
+        // and this step's thread is a worker of its executor, for the
+        // loop's DIIS phase to compose.
+        let lend = |caller: &dyn JkCaller, run: &mut dyn FnMut(&Passes<'_>)| {
+            if let Ok(m) = eri.fitted() {
+                m.jk_lend(caller, &dims.eri, &shared.basis, |p| run(p));
+            }
+        };
+        let graph = eri.fitted().ok().and_then(|m| {
+            Some(fb_scf::JkGraph {
+                module: m.jk_module()?,
+                executor: m.jk_executor()?,
+                lend: &lend,
+            })
+        });
         // The J/K pass is the ERI step's, in either mode.
         let fock = lp.run(
             held,
             scratch,
             start,
             |held, d, sums| eri.build_jk(&dims.eri, &shared.basis, held, d, sums),
+            graph,
             shared.e_nuc,
             o,
             hosts,

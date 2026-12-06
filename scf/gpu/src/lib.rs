@@ -247,6 +247,7 @@ mod gdm;
 mod layout;
 mod open;
 mod orbital_hessian;
+mod phase;
 mod roothaan;
 mod trah;
 mod turn;
@@ -261,6 +262,7 @@ pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};
 pub use orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
+pub use phase::JkGraph;
 pub use roothaan::closed_density;
 
 /// The GPU the loop runs on, but for its J/K passes: the privileged one.

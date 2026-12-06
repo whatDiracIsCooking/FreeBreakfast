@@ -12,17 +12,17 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, JkSum};
 use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
-use crate::diis::drop_the_guess;
 use crate::follow::{FollowSpans, MAX_FOLLOWS};
 use crate::gdm::{
     Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar, shortened,
 };
 use crate::layout::{HostEnds, ScfLayout};
 use crate::open::{Open, Pass, spin_densities};
+use crate::phase::{self, End, Fixed, JkGraph, Phase, jk_densities, jk_weights};
 use crate::roothaan::closed_density;
 use crate::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 use crate::turn::Turn;
-use crate::{Accelerator, Algorithm, GPU0, OP_N, Options};
+use crate::{Accelerator, GPU0, OP_N, Options};
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the C++ floor. The SAD density's
@@ -217,6 +217,14 @@ impl<'a> Loop<'a> {
     /// search or TRAH's trust region finding no lower energy, or TRAH's
     /// Davidson stagnating; `MaxIterationsExceeded` at `[scf]
     /// max_iterations`.
+    ///
+    /// SPIKE (shape B2): with `graph`, the manager's J/K module, the DIIS
+    /// phase's turns are a condition-task graph composing it (the module
+    /// `phase`); the descent, the follow and the publish stay as they are.
+    ///
+    /// # Panics
+    /// SPIKE: if the DIIS phase keeps its read ends or hands off with no
+    /// GDM tenants, which it does not.
     #[allow(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
     pub fn run<'p, F>(
         self,
@@ -224,6 +232,7 @@ impl<'a> Loop<'a> {
         scratch: &'p Lease<'_>,
         start: Start<'_>,
         jk: F,
+        graph: Option<JkGraph<'_>>,
         e_nuc: f64,
         out: &mut Outcome,
         hosts: [&mut [f64]; 3],
@@ -335,135 +344,73 @@ impl<'a> Loop<'a> {
         let mut resumed = None;
         loop {
             let turn = 'converged: {
-                let (turn, after_follow, (mut tenants, mut m)) = if let Some((turn, x)) =
-                    resumed.take()
-                {
-                    (turn, true, x)
-                } else {
-                    loop {
-                        let diis_turn = diis.advance();
-                        // J and K of the carried D, from its factor: the
-                        // manager's, into this step's scratch on gpu0.
-                        jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32))?;
-                        // The rest of the turn, on gpu0.
-                        let turn = Turn {
-                            n,
-                            n_alpha,
-                            n_beta,
+                let (turn, after_follow, (mut tenants, mut m)) =
+                    if let Some((turn, x)) = resumed.take() {
+                        (turn, true, x)
+                    } else {
+                        // The DIIS phase's turns (module `phase`): the loop
+                        // state moved into one struct, and its turns a
+                        // condition-task graph over the manager's J/K module
+                        // when the manager has one (shape B2), today's loop
+                        // otherwise.
+                        let fixed = Fixed {
+                            options: &options,
+                            e_nuc,
+                            ediis,
+                            dims,
+                            after_roothaan,
+                        };
+                        let mut phase = Phase {
+                            diis,
                             pass,
-                            diis: diis_turn,
+                            cols,
+                            fp32,
+                            from_factor,
+                            since,
+                            h: Some((h_scalars, h_singular, h_info)),
+                            iteration,
+                            last_energy,
+                            out: (out.energy, out.residual, out.fp32_iterations),
+                            has_gdm: gdm.is_some(),
+                            turn: None,
+                            passes: 0,
                         };
-                        lp.turn(held.gpu(GPU0), &turn)?;
-                        (cols, pass) = (n_alpha, after_roothaan);
-
-                        // The turn's read and the host's decisions on it,
-                        // to the iteration's end.
-                        let _read = scope!("read");
-                        let h = (h_scalars, h_singular, h_info);
-                        (h_scalars, h_singular, h_info) = read_turn(held, &lp, h, iteration)?;
-                        let energy = h_scalars[0] + e_nuc;
-                        let norm = h_scalars[1].sqrt();
-                        let change = energy - last_energy;
-                        log::info!(
-                            "scf: iteration {iteration:3}  E = {energy:.12}  dE = {change:+.3e}  \
-                         |e| = {norm:.3e}"
-                        );
-                        if ediis {
-                            // The blend's weight on EDIIS, from the norm the
-                            // device read off the Gram: the same ‖e‖.
-                            let w = match norm {
-                                e if e > options.ediis_above => 1.0,
-                                e if e < options.cdiis_below => 0.0,
-                                e => e / options.ediis_above,
-                            };
-                            log::debug!("scf: iteration {iteration:3}  EDIIS weight {w:.3}");
-                        }
-                        // Never on an fp32 pass: the converged loop's are fp64;
-                        // and never on a descent's first turn.
-                        let converged = !fp32
-                            && iteration > since
-                            && change.abs() < options.energy_tolerance
-                            && norm < options.commutator_tolerance;
-                        (out.energy, out.residual, last_energy) = (energy, norm, energy);
-                        iteration += 1;
+                        let end = match graph.as_ref() {
+                            Some(g) => phase::run_graph(g, &mut phase, &fixed, held, &mut lp),
+                            None => loop {
+                                let args = phase.begin();
+                                let ran = jk_pass(&mut jk, held, &mut lp, dims, args)
+                                    .and_then(|()| phase.finish(&fixed, &mut lp, held.gpu(GPU0)));
+                                match ran {
+                                    Ok(None) => {}
+                                    Ok(Some(end)) => break Ok(end),
+                                    Err(e) => break Err(e),
+                                }
+                            },
+                        };
+                        let h;
+                        // DIIS's ring, the pass and its columns are not read
+                        // again: a follow resets them before the next phase.
+                        Phase {
+                            fp32,
+                            h,
+                            iteration,
+                            last_energy,
+                            out: (out.energy, out.residual, out.fp32_iterations),
+                            ..
+                        } = phase;
+                        (h_scalars, h_singular, h_info) =
+                            h.expect("the phase's read ends are put back");
                         out.iterations = iteration;
-                        out.fp32_iterations += usize::from(fp32);
-
-                        if converged {
-                            break 'converged turn;
-                        }
-                        if iteration >= options.max_iterations {
-                            return Err(not_converged(&options, iteration, change, norm));
-                        }
-                        // GDM's hand-off: after the guess's Roothaan step, or
-                        // at the bar or the cap; never back.
-                        let switch = match options.algorithm {
-                            Algorithm::Diis => None,
-                            Algorithm::Gdm => Some("[scf] algorithm = \"gdm\""),
-                            Algorithm::Trah => Some("[scf] algorithm = \"trah\""),
-                            Algorithm::DiisGdm | Algorithm::DiisTrah
-                                if norm < options.switch_below =>
-                            {
-                                Some("the bar, [scf] switch_below")
+                        passes.set(passes.get() + phase.passes);
+                        match end? {
+                            End::Converged(turn) => break 'converged turn,
+                            End::Handoff(turn) => {
+                                let x = gdm.take().expect("a hand-off has GDM's tenants");
+                                (turn, false, x)
                             }
-                            Algorithm::DiisGdm | Algorithm::DiisTrah
-                                if iteration - since >= options.max_diis_iterations =>
-                            {
-                                Some("the cap, [scf] max_diis_iterations")
-                            }
-                            Algorithm::DiisGdm | Algorithm::DiisTrah => None,
-                        };
-                        if let Some(rule) = switch
-                            && let Some(x) = gdm.take()
-                        {
-                            log::info!(
-                                "scf: {} from iteration {iteration}, after {} DIIS turns, by \
-                             {rule}: |e| = {norm:.3e}{}",
-                                if options.algorithm.trah() {
-                                    "TRAH"
-                                } else {
-                                    "GDM"
-                                },
-                                iteration - since,
-                                if fp32 { "; the fp32 passes end" } else { "" }
-                            );
-                            break (turn, false, x);
                         }
-                        let rule = match fp32 {
-                            true if norm < options.fp32_until => Some("the bar, [scf] fp32_until"),
-                            true if out.fp32_iterations >= options.max_fp32_iterations => {
-                                Some("the cap, [scf] max_fp32_iterations")
-                            }
-                            _ => None,
-                        };
-                        // With EDIIS, the guess's pair dropped; a reset below
-                        // supersedes it.
-                        drop_the_guess(&mut diis, ediis, from_factor, iteration);
-                        if let Some(rule) = rule {
-                            // The switch: the subspace's fp32 builds dropped, at
-                            // the residual's scale as a singular restart is.
-                            log::info!(
-                                "scf: fp32 passes end after iteration {} by {rule}: |e| = {norm:.3e} \
-                             against {:.1e}, {} fp32 turns of at most {}; DIIS reset, fp64 \
-                             passes from iteration {iteration}",
-                                iteration - 1,
-                                options.fp32_until,
-                                out.fp32_iterations,
-                                options.max_fp32_iterations
-                            );
-                            fp32 = false;
-                            diis.reset(1.0 / norm);
-                        } else if h_singular[0] != 0 {
-                            // The solve's pivot test is absolute and the Gram is
-                            // squares of the residuals: restart at the
-                            // residual's scale.
-                            log::info!(
-                                "scf: DIIS subspace singular at iteration {iteration}; restarting"
-                            );
-                            diis.reset(1.0 / norm);
-                        }
-                    }
-                };
+                    };
                 fp32 = false;
 
                 // TRAH to convergence (the module `trah`): fp64 passes, at
@@ -1029,24 +976,8 @@ where
     F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
 {
     let n2 = n * n;
-    let open = n_alpha > n_beta;
-    // Each sum's weights on each density's J and K: an open shell's spin
-    // Fock matrices, each density a factor of `D = 2 C Cᵀ` and so twice
-    // its spin's.
-    let weights: &[(&[f64], &[f64])] = match pass {
-        _ if !open => &[(&[1.0], &[-0.5])],
-        Pass::Spinless => &[(&[1.0], &[-0.5])],
-        Pass::Alpha => &[(&[0.5], &[-0.5]), (&[0.5], &[0.0])],
-        Pass::Both => &[(&[0.5, 0.5], &[-0.5, 0.0]), (&[0.5, 0.5], &[0.0, -0.5])],
-    };
-    let densities = if open && pass == Pass::Both { 2 } else { 1 };
-    let c = &*lp.c;
-    // An open shell's two factors, its alpha's and its beta's, or one.
-    let first = if densities == 2 { n_alpha } else { cols };
-    let d = [
-        Density::Occupied(part(c, 0, n * first), first),
-        Density::Occupied(part(c, 0, n * n_beta), n_beta),
-    ];
+    let weights = jk_weights(n_alpha > n_beta, pass);
+    let (d, densities) = jk_densities(&*lp.c, (n, n_alpha, n_beta), (pass, cols));
     let into = [part_mut(&mut lp.j, 0, n2), part_mut(&mut lp.k, 0, n2)];
     let mut sums: Vec<JkSum<'_, '_>> = weights
         .iter()
@@ -1065,8 +996,8 @@ where
 /// # Errors
 /// An enqueue's or the read's failure; `Numerical` for a failed
 /// eigensolve at `iteration`.
-fn read_turn<'p>(
-    held: &mut Held<'_>,
+pub(crate) fn read_turn<'p>(
+    gpu: &mut GpuResources,
     lp: &Tenants<'_>,
     h: (
         PinnedScratch<'p, f64>,
@@ -1080,7 +1011,7 @@ fn read_turn<'p>(
     PinnedScratch<'p, i32>,
 )> {
     let (h_scalars, h_singular, h_info) = h;
-    let on = held.gpu(GPU0).stream();
+    let on = gpu.stream();
     let (read_scalars, read_singular, read_info) = (
         on.download(h_scalars, &lp.scalars)?,
         on.download(h_singular, &lp.diis.singular)?,
@@ -1210,7 +1141,7 @@ where
 
 /// The loop's failure at `[scf] max_iterations`: its last `change` in
 /// the energy and residual `norm`, against the tolerances.
-fn not_converged(options: &Options, iteration: usize, change: f64, norm: f64) -> Error {
+pub(crate) fn not_converged(options: &Options, iteration: usize, change: f64, norm: f64) -> Error {
     Error::max_iterations_exceeded(format!(
         "scf: not converged in {iteration} iterations (|dE| = {:.3e} against \
          {:.1e}, |e| = {norm:.3e} against {:.1e})",

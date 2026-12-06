@@ -1245,6 +1245,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   gives and at forced batches against one GPU's;
   `rohf_device.rs`' `the_water_cation_on_two_gpus_and_replayed_holds_its_energy`
   is its family's representative.
+- `fb-steps`' `two_logical_gpus_take_the_scf_graphs_branches`
+  (`tests/chain_device.rs`), SPIKE: the fp32 switch, the GDM hand-off and
+  the follow on one GPU and on two logical ones;
+  `rohf_device.rs`' `the_water_cation_on_two_gpus_and_replayed_holds_its_energy`
+  is its family's representative.
 - `fb-steps`' `a_bar_under_the_floor_switches_at_the_cap`
   (`tests/chain_device.rs`), benzene's mixed loop switching at the cap,
   against its fp64 loop; `the_mixed_loop_gives_the_fp64_loops_energy` is

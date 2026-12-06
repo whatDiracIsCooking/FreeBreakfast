@@ -292,6 +292,63 @@ fn several_gpus_give_benzenes_energy_on_one() {
     }
 }
 
+/// SPIKE (shape B2): the SCF's DIIS phase as a graph over the manager's
+/// J/K module takes each branch out of it on two logical GPUs as on one:
+/// water's fp32 → fp64 switch (`[eri] fp32_copy`, `fp32_until` 1e-3),
+/// water's GDM hand-off (`"diis+gdm"`) and stretched F2's stability follow,
+/// each converged to the one-GPU run's energy within the run's own
+/// `energy_tolerance` (both converged to it), the branch taken on both.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_logical_gpus_take_the_scf_graphs_branches() {
+    if common::fast_tests() {
+        return;
+    }
+    type Set = fn(&mut Config);
+    let cases: [(&str, &str, Set); 3] = [
+        ("fp32 switch", WATER.0, |c| {
+            c.eri.as_mut().unwrap().fp32_copy = true;
+            c.scf.as_mut().unwrap().fp32_until = 1e-3;
+        }),
+        ("GDM hand-off", WATER.0, |c| {
+            c.scf.as_mut().unwrap().algorithm = Algorithm::DiisGdm;
+        }),
+        ("follow", "f2_stretched.xyz", |c| {
+            c.scf.as_mut().unwrap().follow_instability = true;
+        }),
+    ];
+    for (what, xyz, set) in cases {
+        let mut found = Vec::new();
+        for devices in [vec![0], vec![0, 0]] {
+            let mut config = common::chain(xyz);
+            set(&mut config);
+            config.resources.devices.clone_from(&devices);
+            let tolerance = config.scf.as_ref().unwrap().energy_tolerance;
+            let run = converged(config);
+            let (e, n) = energy(&run);
+            let scf = run.plan.output(ScfStep);
+            let taken = (
+                scf.fp32_iterations(),
+                scf.gdm_iterations(),
+                scf.follows().len(),
+            );
+            println!(
+                "{what}, {xyz}, devices {devices:?}: E {e:.12} in {n} iterations, (fp32, GDM, \
+                 follows) {taken:?}"
+            );
+            found.push((e, taken, tolerance));
+        }
+        let ((e1, t1, tolerance), (e2, t2, _)) = (found[0], found[1]);
+        assert!((e1 - e2).abs() < tolerance, "{what}: {e2} against {e1}");
+        let branch = |t: (usize, usize, usize)| match what {
+            "fp32 switch" => t.0 > 0,
+            "GDM hand-off" => t.1 > 0,
+            _ => t.2 > 0,
+        };
+        assert!(branch(t1) && branch(t2), "{what}: {t1:?}, {t2:?}");
+    }
+}
+
 /// `sync_stages` times the SCF's loop by stage: water on one GPU, on two
 /// logical ones, and its cation's doublet (ROHF) on those, each run's
 /// `loop` scope with the turn's stages as its children, every one closed
