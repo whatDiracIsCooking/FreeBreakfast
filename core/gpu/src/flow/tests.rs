@@ -476,7 +476,12 @@ fn the_wrapper_takes_a_declared_lock_and_its_holders_never_overlap() {
 }
 
 #[test]
-fn the_execute_records_each_acquisition_and_a_waiter_as_having_waited() {
+fn the_execute_records_each_acquisition_and_no_holder_waits_in_the_wrapper() {
+    // SPIKE: was `..._and_a_waiter_as_having_waited`. The lock is a
+    // semaphore on the step's task now, so the executor parks the second
+    // holder before its body and the wrapper's take never waits: no
+    // execute records a waiter, and no take is contended.
+    //
     // b and c declare the manager's lock and are ready together, once a
     // is done; each holds it for its 2 ms sleep, so the second asks while
     // the first holds it. Each execute's record: the lock in each holder's
@@ -491,6 +496,7 @@ fn the_execute_records_each_acquisition_and_a_waiter_as_having_waited() {
     plan.budget(&executor).unwrap();
     let eri = [LockId::Manager(ManagerId::Eri)];
     let mut waiters = 0;
+    let contended = crate::flow::contended_takes();
     for _ in 0..10 {
         let times = plan.execute(&executor).unwrap();
         let holders: Vec<_> = times.iter().filter(|t| !t.locks.is_empty()).collect();
@@ -522,7 +528,12 @@ fn the_execute_records_each_acquisition_and_a_waiter_as_having_waited() {
         }
         assert!(times.iter().all(|t| !t.waited || !t.locks.is_empty()));
     }
-    assert!(waiters > 0, "no execute recorded a waiter");
+    assert_eq!(waiters, 0, "an execute recorded a wrapper wait");
+    assert_eq!(
+        crate::flow::contended_takes(),
+        contended,
+        "a contended take"
+    );
 }
 
 #[test]
