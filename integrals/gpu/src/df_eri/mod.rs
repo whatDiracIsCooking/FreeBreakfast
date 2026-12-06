@@ -164,7 +164,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch};
 pub use hessian::{HessianInto, Localized};
-pub use manager::EriManager;
+pub use manager::{EriManager, JkCaller, JkTasks};
 pub use pass::pair_columns;
 
 /// The privileged GPU.

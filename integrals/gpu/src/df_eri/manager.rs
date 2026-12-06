@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -11,13 +11,17 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources};
-use fb_core_gpu::flow::{Executor, GpuGraph, Held, Stage, StepStreams, end_stage, fan_out};
+use fb_core_gpu::flow::{
+    Executor, GpuGraph, Held, Passes, Stage, StepStreams, Subflow, Task, Taskflow, end_stage,
+    fan_out,
+};
 use fb_core_gpu::scope;
 
 use super::builder::{gpu_build, gpu_load};
 use super::fragments::{Fragment, broadcast, reduce};
 use super::layout::{
-    PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout, widest,
+    JkLayout, PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout,
+    widest,
 };
 use super::pass::gpu_pass;
 use super::slab::{Slab, row_bytes};
@@ -1334,11 +1338,8 @@ impl EriManager {
         if let Some((executor, graph)) =
             (self.jk_graph.as_deref()).filter(|(e, _)| e.this_worker_id().is_some())
         {
-            let done = self.build_jk_graph(executor, graph, dims, basis, held, (d, fp32), sums);
-            if done.is_ok() {
-                self.passes.fetch_add(1, Ordering::Relaxed);
-            }
-            return done;
+            // The reduce's task counts the pass.
+            return self.build_jk_graph(executor, graph, dims, basis, held, (d, fp32), sums);
         }
         let stage = scope!("broadcast");
         if fp32 && self.b.host32.is_none() {
@@ -1456,16 +1457,13 @@ impl EriManager {
         Ok(())
     }
 
-    /// SPIKE: [`Self::build_jk`] as the J/K graph: the broadcast, each
-    /// GPU's contraction and the reduction as its three stages' tasks, run
-    /// by corun on `executor` from the calling worker. The call's borrows
-    /// reach the tasks through the graph's lent body: the GPUs' guards and
-    /// the manager's per-GPU state, moved out of its `Mutex` for the call,
-    /// one cell a GPU, each task taking what it uses and putting it back.
+    /// SPIKE: [`Self::build_jk`] as the J/K graph, shape A: the call's
+    /// GPUs, densities and sums lent to the graph's tasks
+    /// ([`Self::jk_stage`]) as a [`JkCaller`], and the graph run by corun on
+    /// `executor` from the calling worker.
     #[allow(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "spike: build_jk's arguments, and its body as three stages"
+        reason = "spike: build_jk's arguments, and the graph's"
     )]
     fn build_jk_graph(
         &self,
@@ -1477,81 +1475,201 @@ impl EriManager {
         (d, fp32): (&[Density<'_>], bool),
         sums: &mut [JkSum<'_, '_>],
     ) -> Status {
-        if fp32 && self.b.host32.is_none() {
-            return Err(Error::unsupported(
-                "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the plan does not \
-                 keep; set it",
-            ));
-        }
+        let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
+        let direct = Direct {
+            gpus: held.all_gpus().into_iter().map(Mutex::new).collect(),
+            d,
+            fp32,
+            weights,
+            sums: Mutex::new(sums),
+        };
+        let _one = graph.running();
+        self.jk_lent(graph, &direct, dims, basis, |passes| {
+            passes.fill();
+            executor.corun(&graph.module()).ok()?;
+            Some(passes.drain())
+        })
+        .unwrap_or_else(|| {
+            Err(Error::unsupported(
+                "the J/K graph: the calling thread is not a worker of the executor",
+            ))
+        })
+    }
+
+    /// SPIKE (shape B2): the manager's J/K taskflow, `jk.broadcast →
+    /// jk.gpu0..N → jk.reduce`, the one shape A coruns, for a caller to
+    /// compose as a module (`composed_of`) inside [`Self::jk_lend`]; `None`
+    /// on one GPU or with no executor.
+    #[must_use]
+    pub fn jk_module(&self) -> Option<Arc<Taskflow>> {
+        self.jk_graph.as_deref().map(|(_, g)| g.module())
+    }
+
+    /// SPIKE (shape B): the executor the J/K graph runs on, when the
+    /// manager has a graph and this thread is a worker of it: the caller
+    /// that is a graph coruns its own on it.
+    #[must_use]
+    pub fn jk_executor(&self) -> Option<&Arc<Executor>> {
+        (self.jk_graph.as_deref())
+            .filter(|(e, _)| e.this_worker_id().is_some())
+            .map(|(e, _)| e)
+    }
+
+    /// SPIKE (shape B1): the J/K graph's tasks emplaced into the caller's
+    /// subflow `sf`, `jk.broadcast → jk.gpu0..N → jk.reduce`, for the
+    /// caller to wire to; they run the body [`Self::jk_lend`] lends, so the
+    /// caller's run of the subflow is inside it. An `Arc` because a
+    /// subflow's body is `'static`: it holds the manager to reach this, the
+    /// tasks themselves the lent body alone. `None` on one GPU or with no
+    /// executor.
+    pub fn jk_into(self: &Arc<Self>, sf: &mut Subflow<'_>) -> Option<JkTasks> {
+        let (_, graph) = self.jk_graph.as_deref()?;
+        let (first, last) = graph.emplace_into(sf);
+        Some(JkTasks { first, last })
+    }
+
+    /// SPIKE (shape B): lend `caller`'s J/K passes to the graph's tasks,
+    /// the module's ([`Self::jk_module`]) or the emplaced ones
+    /// ([`Self::jk_into`]), for the span of `run`, the manager's per-GPU
+    /// state moved out of its lock for it; each pass inside bracketed by
+    /// [`Passes::fill`] before the graph's tasks run and [`Passes::drain`]
+    /// after, which returns the pass's first failure. `None`, running
+    /// nothing, on one GPU or with no executor.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock.
+    pub fn jk_lend<R>(
+        &self,
+        caller: &dyn JkCaller,
+        dims: &EriDims,
+        basis: &BasisSet,
+        run: impl FnOnce(&Passes<'_>) -> R,
+    ) -> Option<R> {
+        let (_, graph) = self.jk_graph.as_deref()?;
+        let _one = graph.running();
+        Some(self.jk_lent(graph, caller, dims, basis, run))
+    }
+
+    /// The lend of [`Self::jk_lend`] on `graph`.
+    fn jk_lent<R>(
+        &self,
+        graph: &GpuGraph,
+        caller: &dyn JkCaller,
+        dims: &EriDims,
+        basis: &BasisSet,
+        run: impl FnOnce(&Passes<'_>) -> R,
+    ) -> R {
         let mut state = self
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
-        let n2 = dims.n_ao * dims.n_ao;
-        let Some(jk_width) = self.pass_width(dims, d, sums.len(), fp32) else {
-            return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu: a J/K pass of {} densities into {} sums holds no aux batch \
-                 of one row in the ERI buffer; raise it",
-                d.len(),
-                sums.len()
-            )));
-        };
-        let layout = jk_layout(
+        let n_gpus = state.len();
+        let lend = JkLend {
+            caller,
             dims,
-            &PassShape::of(dims.n_ao, d, sums.len()),
-            jk_width,
-            self.depth,
-            fp32,
-        );
-        let gpus = held.all_gpus();
-        let n_gpus = gpus.len();
-        let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
-        let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
-        let cells: Vec<Cell<'_>> = gpus
-            .into_iter()
-            .zip(std::mem::take(&mut *state))
-            .map(|cell| Mutex::new(Some(cell)))
+            basis,
+            states: (std::mem::take(&mut *state).into_iter())
+                .map(|s| Mutex::new(Some(s)))
+                .collect(),
+            plan: RwLock::new(None),
+            shares: (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect(),
+        };
+        let body = |stage: Stage| self.jk_stage(&lend, stage);
+        let out = graph.lend(&body, run);
+        *state = (lend.states.into_iter())
+            .map(|c| {
+                (c.into_inner().unwrap_or_else(PoisonError::into_inner))
+                    .expect("every GPU's state is put back")
+            })
             .collect();
-        let sums = Mutex::new(sums);
-        let lock = |g: usize| cells[g].lock().unwrap_or_else(PoisonError::into_inner);
-        let take = |mut c: MutexGuard<'_, Option<_>>| c.take().expect("a GPU's cell is put back");
-        let take_all = || take_cells(&cells);
-        let put_all = |gs, ss| put_cells(&cells, gs, ss);
-        let layout = &layout;
-        let body = |stage: Stage| -> Status {
-            match stage {
-                Stage::Before => {
-                    let stage = scope!("broadcast");
-                    let (gs, mut ss) = take_all();
-                    let done = (|| {
-                        // As build_jk's: every manager stream forked behind
-                        // its GPU's work, the resident rows filled, and the
-                        // densities across through the host.
-                        for (gpu, st) in gs.iter().zip(ss.iter()) {
-                            for fork in &st.ring {
-                                fork.fork_from(gpu.stream())?;
+        out
+    }
+
+    /// One task of the J/K graph: the broadcast (and the pass's plan), one
+    /// GPU's contraction, or the reduction, as [`Self::build_jk`]'s stages.
+    #[allow(clippy::too_many_lines, reason = "spike: build_jk's three stages")]
+    fn jk_stage(&self, l: &JkLend<'_>, stage: Stage) -> Status {
+        let n_gpus = l.states.len();
+        let n2 = l.dims.n_ao * l.dims.n_ao;
+        let lock = |g: usize| l.states[g].lock().unwrap_or_else(PoisonError::into_inner);
+        let take_all = || -> Vec<GpuState> {
+            (0..n_gpus)
+                .map(|g| lock(g).take().expect("a GPU's state is put back"))
+                .collect()
+        };
+        let put_all = |ss: Vec<GpuState>| {
+            for (g, s) in ss.into_iter().enumerate() {
+                *lock(g) = Some(s);
+            }
+        };
+        match stage {
+            Stage::Before => {
+                let _stage = scope!("broadcast");
+                l.caller.inputs(&mut |d, fp32, weights| {
+                    if fp32 && self.b.host32.is_none() {
+                        return Err(Error::unsupported(
+                            "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the \
+                             plan does not keep; set it",
+                        ));
+                    }
+                    let Some(jk_width) = self.pass_width(l.dims, d, weights.len(), fp32) else {
+                        return Err(Error::unsupported(format!(
+                            "[eri] mem_per_gpu: a J/K pass of {} densities into {} sums holds \
+                             no aux batch of one row in the ERI buffer; raise it",
+                            d.len(),
+                            weights.len()
+                        )));
+                    };
+                    let layout = jk_layout(
+                        l.dims,
+                        &PassShape::of(l.dims.n_ao, d, weights.len()),
+                        jk_width,
+                        self.depth,
+                        fp32,
+                    );
+                    l.caller.gpus(None, &mut |gs| {
+                        let mut ss = take_all();
+                        let done = (|| {
+                            // As build_jk's: every manager stream forked
+                            // behind its GPU's work, the resident rows
+                            // filled, and the densities across through the
+                            // host.
+                            for (gpu, st) in gs.iter().zip(ss.iter()) {
+                                for fork in &st.ring {
+                                    fork.fork_from(gpu.stream())?;
+                                }
                             }
-                        }
-                        self.b.fill(&mut ss)?;
-                        let right = d.iter().find_map(|m| m.right());
-                        let copies = (d.iter().zip(layout.d.iter().zip(&layout.h_d)))
-                            .map(|(m, (&at, &h_at))| (m.matrix(), at, h_at))
-                            .chain(right.map(|r| (r, layout.right, layout.h_right)));
-                        for (m, at, h_at) in copies {
-                            let (device, host) = (
-                                layout.r.span::<f64>(at, m.len()),
-                                layout.p.span::<f64>(h_at, m.len()),
-                            );
-                            broadcast(&mut ss, &m, &device, &host)?;
-                        }
-                        stage.end(gs.iter().map(|g| g.stream()))
-                    })();
-                    put_all(gs, ss);
-                    done
-                }
-                Stage::Gpu(g) => {
-                    let (gpu, mut st) = take(lock(g));
-                    let done = (|| {
+                            self.b.fill(&mut ss)?;
+                            let right = d.iter().find_map(|m| m.right());
+                            let copies = (d.iter().zip(layout.d.iter().zip(&layout.h_d)))
+                                .map(|(m, (&at, &h_at))| (m.matrix(), at, h_at))
+                                .chain(right.map(|r| (r, layout.right, layout.h_right)));
+                            for (m, at, h_at) in copies {
+                                let (device, host) = (
+                                    layout.r.span::<f64>(at, m.len()),
+                                    layout.p.span::<f64>(h_at, m.len()),
+                                );
+                                broadcast(&mut ss, &m, &device, &host)?;
+                            }
+                            end_stage(gs.iter().map(|g| g.stream()))
+                        })();
+                        put_all(ss);
+                        done
+                    })?;
+                    *l.plan.write().unwrap_or_else(PoisonError::into_inner) =
+                        Some((layout, jk_width, fp32));
+                    Ok(())
+                })
+            }
+            Stage::Gpu(g) => {
+                let plan = l.plan.read().unwrap_or_else(PoisonError::into_inner);
+                let (layout, jk_width, fp32) =
+                    plan.as_ref().expect("the broadcast planned the pass");
+                let mut st = lock(g).take().expect("a GPU's state is put back");
+                let done = l.caller.inputs(&mut |d, _, weights| {
+                    l.caller.gpus(Some(g), &mut |gs| {
+                        let gpu = &mut *gs[0];
                         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
                         let host32 = (self.b.host32.as_ref())
                             .map(|h| h.read().unwrap_or_else(PoisonError::into_inner));
@@ -1559,91 +1677,155 @@ impl EriManager {
                         let b = if streams { &host[..] } else { &[] };
                         let b32 = host32.as_ref().map(|h| if streams { &h[..] } else { &[] });
                         let source = (gpu.gpu() == GPU0).then_some(d);
-                        let pass = if fp32 {
+                        let pass = if *fp32 {
                             gpu_pass::<f32>
                         } else {
                             gpu_pass::<f64>
                         };
                         pass(
-                            dims,
-                            basis,
+                            l.dims,
+                            l.basis,
                             (b, b32),
-                            shares[g].clone(),
+                            l.shares[g].clone(),
                             self.b.resident[gpu.gpu()],
-                            jk_width,
-                            &mut *gpu,
+                            *jk_width,
+                            gpu,
                             &mut st,
                             layout,
                             source,
                             d,
-                            &weights,
+                            weights,
                         )?;
                         end_stage([gpu.stream()])
-                    })();
-                    *lock(g) = Some((gpu, st));
-                    done
-                }
-                Stage::After => {
-                    let stage = scope!("reduce");
-                    let (mut gs, mut ss) = take_all();
-                    let done = (|| {
-                        let mut sums = sums.lock().unwrap_or_else(PoisonError::into_inner);
-                        let mut fragments: Vec<_> =
-                            (sums.iter_mut().zip(layout.sums.iter().zip(&layout.h_sums)))
-                                .map(|(s, (&at, &h_at))| {
-                                    Fragment::new(
-                                        layout.r.span(at, n2),
-                                        layout.p.span(h_at, n2),
-                                        &mut s.into,
-                                    )
-                                })
-                                .collect();
-                        reduce(&mut gs, &mut ss, &mut fragments)?;
-                        drop(fragments);
-                        stage.end(gs.iter().map(|g| g.stream()))
-                    })();
-                    put_all(gs, ss);
-                    done
-                }
+                    })
+                });
+                *lock(g) = Some(st);
+                done
             }
-        };
-        let ran = graph.run(executor, &body);
-        *state = cells
-            .into_iter()
-            .map(|c| {
-                let (_, st) = (c.into_inner().unwrap_or_else(PoisonError::into_inner))
-                    .expect("every GPU's cell is put back");
-                st
-            })
-            .collect();
-        ran.unwrap_or_else(|| {
-            Err(Error::unsupported(
-                "the J/K graph: the calling thread is not a worker of the executor",
-            ))
-        })
+            Stage::After => {
+                let _stage = scope!("reduce");
+                let plan = l.plan.read().unwrap_or_else(PoisonError::into_inner);
+                let (layout, _, _) = plan.as_ref().expect("the broadcast planned the pass");
+                l.caller.sums(&mut |sums| {
+                    l.caller.gpus(None, &mut |gs| {
+                        let mut ss = take_all();
+                        let done = (|| {
+                            let mut fragments: Vec<_> =
+                                (sums.iter_mut().zip(layout.sums.iter().zip(&layout.h_sums)))
+                                    .map(|(s, (&at, &h_at))| {
+                                        Fragment::new(
+                                            layout.r.span(at, n2),
+                                            layout.p.span(h_at, n2),
+                                            &mut s.into,
+                                        )
+                                    })
+                                    .collect();
+                            reduce(gs, &mut ss, &mut fragments)?;
+                            drop(fragments);
+                            end_stage(gs.iter().map(|g| g.stream()))
+                        })();
+                        put_all(ss);
+                        done
+                    })
+                })?;
+                self.passes.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+        }
     }
 }
 
-/// SPIKE: one GPU's guard and state, lent to the J/K graph's tasks.
-type Cell<'a> = Mutex<Option<(&'a mut GpuResources, GpuState)>>;
-
-/// SPIKE: every GPU's guard and state out of its cell, in GPU order.
-fn take_cells<'a>(cells: &[Cell<'a>]) -> (Vec<&'a mut GpuResources>, Vec<GpuState>) {
-    cells
-        .iter()
-        .map(|c| {
-            (c.lock().unwrap_or_else(PoisonError::into_inner))
-                .take()
-                .expect("a GPU's cell is put back")
-        })
-        .unzip()
+/// SPIKE (shape B): what a J/K pass's caller lends the manager's graph's
+/// tasks ([`EriManager::jk_lend`]): its GPUs' guards, its densities and
+/// sums, each reached for the span of a closure, so that a caller that is
+/// itself a graph keeps them between its own tasks.
+pub trait JkCaller: Sync {
+    /// Call `f` with GPU `gpu`'s guard alone, or with every GPU's in
+    /// order (`None`).
+    ///
+    /// # Errors
+    /// `f`'s.
+    fn gpus(
+        &self,
+        gpu: Option<usize>,
+        f: &mut dyn FnMut(&mut [&mut GpuResources]) -> Status,
+    ) -> Status;
+    /// Call `f` with the pass's densities, whether it is fp32, and each
+    /// sum's weights on their J and K; several tasks may at once.
+    ///
+    /// # Errors
+    /// `f`'s.
+    #[allow(clippy::type_complexity, reason = "spike: build_jk's inputs, as given")]
+    fn inputs(
+        &self,
+        f: &mut dyn FnMut(&[Density<'_>], bool, &[(&[f64], &[f64])]) -> Status,
+    ) -> Status;
+    /// Call `f` with the pass's sums.
+    ///
+    /// # Errors
+    /// `f`'s.
+    fn sums(&self, f: &mut dyn FnMut(&mut [JkSum<'_, '_>]) -> Status) -> Status;
 }
 
-/// SPIKE: every GPU's guard and state back into its cell.
-fn put_cells<'a>(cells: &[Cell<'a>], gs: Vec<&'a mut GpuResources>, ss: Vec<GpuState>) {
-    for (c, cell) in cells.iter().zip(gs.into_iter().zip(ss)) {
-        *c.lock().unwrap_or_else(PoisonError::into_inner) = Some(cell);
+/// SPIKE (shape B1): the first and last task of the J/K graph emplaced into
+/// a caller's subflow ([`EriManager::jk_into`]).
+#[derive(Clone, Copy, Debug)]
+pub struct JkTasks {
+    /// `jk.broadcast`.
+    pub first: Task,
+    /// `jk.reduce`.
+    pub last: Task,
+}
+
+/// SPIKE: one lend of the J/K graph: the caller, the manager's per-GPU
+/// state out of its lock, one cell a GPU, and the pass in flight's plan,
+/// set by its broadcast.
+struct JkLend<'c> {
+    caller: &'c dyn JkCaller,
+    dims: &'c EriDims,
+    basis: &'c BasisSet,
+    states: Vec<Mutex<Option<GpuState>>>,
+    plan: RwLock<Option<(JkLayout, usize, bool)>>,
+    shares: Vec<Range<usize>>,
+}
+
+/// SPIKE: [`EriManager::build_jk`]'s own arguments as a [`JkCaller`],
+/// shape A's.
+struct Direct<'a, 'd, 's, 'w> {
+    gpus: Vec<Mutex<&'a mut GpuResources>>,
+    d: &'a [Density<'d>],
+    fp32: bool,
+    weights: Vec<(&'w [f64], &'w [f64])>,
+    sums: Mutex<&'a mut [JkSum<'s, 'w>]>,
+}
+
+impl JkCaller for Direct<'_, '_, '_, '_> {
+    fn gpus(
+        &self,
+        gpu: Option<usize>,
+        f: &mut dyn FnMut(&mut [&mut GpuResources]) -> Status,
+    ) -> Status {
+        let at = gpu.map_or(0..self.gpus.len(), |g| g..g + 1);
+        let mut guards: Vec<_> = self.gpus[at].iter().map(locked_gpu).collect();
+        let mut refs: Vec<&mut GpuResources> = guards.iter_mut().map(|g| &mut ***g).collect();
+        f(&mut refs)
     }
+
+    fn inputs(
+        &self,
+        f: &mut dyn FnMut(&[Density<'_>], bool, &[(&[f64], &[f64])]) -> Status,
+    ) -> Status {
+        f(self.d, self.fp32, &self.weights)
+    }
+
+    fn sums(&self, f: &mut dyn FnMut(&mut [JkSum<'_, '_>]) -> Status) -> Status {
+        f(&mut self.sums.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// SPIKE: a GPU's guard out of its cell.
+fn locked_gpu<'m, 'g>(m: &'m Mutex<&'g mut GpuResources>) -> MutexGuard<'m, &'g mut GpuResources> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

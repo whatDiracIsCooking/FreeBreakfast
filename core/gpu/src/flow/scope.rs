@@ -208,6 +208,26 @@ pub(crate) fn on_gpu<T>(context: Option<&Context>, gpu: usize, f: impl FnOnce() 
     with_context(tagged, f)
 }
 
+/// SPIKE: a thread's step context, taken on the step's thread and entered
+/// on a graph's task, so that the task's scopes record into the step's
+/// tree under the scope open where it was taken (shape B's SCF graph,
+/// `.temp/eri_manager_subflow.html`).
+#[derive(Clone)]
+pub struct Carry(Option<Context>);
+
+impl Carry {
+    /// This thread's step context; none off a step.
+    #[must_use]
+    pub fn here() -> Self {
+        Self(current())
+    }
+
+    /// Run `f` with the carried context installed on this thread.
+    pub fn enter<T>(&self, f: impl FnOnce() -> T) -> T {
+        with_context(self.0.clone(), f)
+    }
+}
+
 /// SPIKE: a scope's row held open across threads: what a graph's middle
 /// stage is, opened by one task and closed by another
 /// ([`crate::flow::GpuGraph`]). It pushes no profiler range, since a range

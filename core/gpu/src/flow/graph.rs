@@ -1,13 +1,18 @@
-//! SPIKE: a per-GPU graph, built once for a manager's GPUs and run by
-//! corun on the calling step's worker (`.temp/eri_manager_subflow.html`,
-//! "Shape A"): `<name>.<before> → <name>.gpu0..N → <name>.<after>`, each a
-//! named task, its work a body the call lends ([`Lent`]).
+//! SPIKE: a per-GPU graph, built once for a manager's GPUs
+//! (`.temp/eri_manager_subflow.html`): `<name>.<before> → <name>.gpu0..N →
+//! <name>.<after>`, each a named task, its work a body the call lends
+//! ([`Lent`]). Shape A runs it by corun on the calling step's worker
+//! ([`GpuGraph::run`]); shape B composes it into a caller's graph, as a
+//! module ([`GpuGraph::module`], B2) or as tasks emplaced into the caller's
+//! subflow ([`GpuGraph::emplace_into`], B1), the body lent around the
+//! caller's run ([`GpuGraph::lend`]) and each pass bracketed by
+//! [`Passes::fill`] and [`Passes::drain`].
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fb_core::error_handling::Status;
 use log::Level;
-use rustflow::prelude::{Executor, FlowBuilder, Taskflow};
+use rustflow::prelude::{Executor, FlowBuilder, Task, Taskflow};
 
 use crate::device::Lent;
 use crate::flow::scope::{Context, Row, current, on_gpu, open_row, with_context};
@@ -34,19 +39,80 @@ pub enum Stage {
 /// assert!(graph.run(&Executor::new(2), &|_: Stage| Ok(())).is_none());
 /// ```
 pub struct GpuGraph {
-    flow: Mutex<Taskflow>,
+    flow: Arc<Taskflow>,
+    /// One corun of the graph at a time.
+    running: Mutex<()>,
     lent: Arc<Lent<Stage>>,
+    name: String,
     gpus: usize,
-    middle: &'static str,
+    stages: [&'static str; 3],
 }
 
-/// One run's state, borrowed by the lent body.
+/// One lend's state, borrowed by the lent body.
 struct Call<'a> {
     body: &'a (dyn Fn(Stage) -> Status + Sync),
     base: Option<Context>,
     middle: Mutex<Option<(Option<Context>, Option<Row>)>>,
-    /// Before's, each GPU's, After's.
+    /// Before's, each GPU's, After's, of the pass in flight.
     statuses: Vec<Mutex<Option<Status>>>,
+}
+
+/// The passes of one [`GpuGraph::lend`]: each [`Passes::fill`]ed before the
+/// graph's tasks run and [`Passes::drain`]ed after.
+pub struct Passes<'c> {
+    call: &'c Call<'c>,
+}
+
+impl Passes<'_> {
+    /// Ready a pass: every task's status cleared.
+    pub fn fill(&self) {
+        for s in &self.call.statuses {
+            *s.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+
+    /// The pass's outcome: the first failure in order, Before, each GPU's,
+    /// After.
+    ///
+    /// # Errors
+    /// That failure.
+    pub fn drain(&self) -> Status {
+        for s in &self.call.statuses {
+            if let Some(Err(e)) = s.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Emplace the graph's tasks into `into`, each calling `lent` with its
+/// stage; its first and last.
+fn build(
+    into: &mut impl FlowBuilder,
+    lent: &Arc<Lent<Stage>>,
+    name: &str,
+    gpus: usize,
+    stages: [&'static str; 3],
+) -> (Task, Task) {
+    let mut task = |stage: Stage, label: String| {
+        let lent = Arc::clone(lent);
+        let t = into.emplace(move || {
+            lent.call(stage);
+        });
+        into.task(t).name(label);
+        t
+    };
+    let before = task(Stage::Before, format!("{name}.{}", stages[0]));
+    let per_gpu: Vec<_> = (0..gpus)
+        .map(|g| task(Stage::Gpu(g), format!("{name}.gpu{g}")))
+        .collect();
+    let after = task(Stage::After, format!("{name}.{}", stages[2]));
+    into.task(before).precede(per_gpu.iter().copied());
+    for &t in &per_gpu {
+        into.task(t).precede([after]);
+    }
+    (before, after)
 }
 
 impl GpuGraph {
@@ -57,43 +123,41 @@ impl GpuGraph {
     pub fn new(name: &str, gpus: usize, stages: [&'static str; 3]) -> Self {
         let lent = Arc::new(Lent::new());
         let mut flow = Taskflow::with_name(name);
-        let mut task = |stage: Stage, label: String| {
-            let lent = Arc::clone(&lent);
-            let t = flow.emplace(move || {
-                lent.call(stage);
-            });
-            flow.task(t).name(label);
-            t
-        };
-        let before = task(Stage::Before, format!("{name}.{}", stages[0]));
-        let per_gpu: Vec<_> = (0..gpus)
-            .map(|g| task(Stage::Gpu(g), format!("{name}.gpu{g}")))
-            .collect();
-        let after = task(Stage::After, format!("{name}.{}", stages[2]));
-        flow.task(before).precede(per_gpu.iter().copied());
-        for &t in &per_gpu {
-            flow.task(t).precede([after]);
-        }
+        build(&mut flow, &lent, name, gpus, stages);
         Self {
-            flow: Mutex::new(flow),
+            flow: Arc::new(flow),
+            running: Mutex::new(()),
             lent,
+            name: name.to_owned(),
             gpus,
-            middle: stages[1],
+            stages,
         }
     }
 
-    /// Run the graph by corun on `executor`, from one of its workers, each
-    /// task calling `body` with its [`Stage`] under the caller's step
-    /// context: Before and After as the caller's own scopes, each GPU's
-    /// under the middle row, tagged with its index. A GPU's task runs only
-    /// once Before succeeded, After only once every task before it did.
-    /// The first failure in order, Before, each GPU's, After; `None`, with
-    /// nothing run, off a worker of `executor`.
-    pub fn run(
+    /// B2: the graph as a taskflow a caller composes as a module
+    /// (`composed_of`), its tasks calling the body [`Self::lend`] lends.
+    #[must_use]
+    pub fn module(&self) -> Arc<Taskflow> {
+        Arc::clone(&self.flow)
+    }
+
+    /// B1: the graph's tasks emplaced into `into`, a caller's subflow or
+    /// taskflow, each calling the body [`Self::lend`] lends; its first and
+    /// last task, for the caller's edges.
+    pub fn emplace_into(&self, into: &mut impl FlowBuilder) -> (Task, Task) {
+        build(into, &self.lent, &self.name, self.gpus, self.stages)
+    }
+
+    /// Lend `body` to the graph's tasks for the span of `run`, under the
+    /// caller's step context: Before and After as the caller's own scopes,
+    /// each GPU's under the middle row, tagged with its index. A GPU's task
+    /// runs only once Before succeeded, After only once every task before
+    /// it did. `run` is handed the [`Passes`] that bracket each pass.
+    pub fn lend<R>(
         &self,
-        executor: &Executor,
         body: &(dyn Fn(Stage) -> Status + Sync),
-    ) -> Option<Status> {
+        run: impl FnOnce(&Passes<'_>) -> R,
+    ) -> R {
         let call = Call {
             body,
             base: current(),
@@ -101,18 +165,30 @@ impl GpuGraph {
             statuses: (0..self.gpus + 2).map(|_| Mutex::new(None)).collect(),
         };
         let lent = |stage: Stage| self.task(&call, stage);
-        let flow = self.flow.lock().unwrap_or_else(PoisonError::into_inner);
-        let ran = self.lent.lend(&lent, || executor.corun(&flow));
-        drop(flow);
-        ran.ok()?;
-        let mut first = Ok(());
-        for status in call.statuses {
-            if let Some(Err(e)) = status.into_inner().unwrap_or_else(PoisonError::into_inner) {
-                first = Err(e);
-                break;
-            }
-        }
-        Some(first)
+        self.lent.lend(&lent, || run(&Passes { call: &call }))
+    }
+
+    /// Hold the graph for one run: a module target is never run twice at
+    /// once.
+    pub fn running(&self) -> MutexGuard<'_, ()> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Run the graph by corun on `executor`, from one of its workers, each
+    /// task calling `body` with its [`Stage`] ([`Self::lend`]). The first
+    /// failure in order, Before, each GPU's, After; `None`, with nothing
+    /// run, off a worker of `executor`.
+    pub fn run(
+        &self,
+        executor: &Executor,
+        body: &(dyn Fn(Stage) -> Status + Sync),
+    ) -> Option<Status> {
+        let _one = self.running();
+        self.lend(body, |passes| {
+            passes.fill();
+            executor.corun(&self.flow).ok()?;
+            Some(passes.drain())
+        })
     }
 
     /// One task's work.
@@ -132,7 +208,7 @@ impl GpuGraph {
                     let opened = call
                         .base
                         .as_ref()
-                        .map(|c| open_row(c, Level::Debug, self.middle));
+                        .map(|c| open_row(c, Level::Debug, self.stages[1]));
                     let (nested, row) = opened.map_or((None, None), |(c, r)| (Some(c), Some(r)));
                     *call.middle.lock().unwrap_or_else(PoisonError::into_inner) =
                         Some((nested, row));

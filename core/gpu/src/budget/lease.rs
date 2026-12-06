@@ -335,6 +335,10 @@ pub struct DeviceScratch<'a, T> {
 // SAFETY: device memory is not tied to a host thread, and the tenant is
 // this one's alone.
 unsafe impl<T: Send> Send for DeviceScratch<'_, T> {}
+// SAFETY: as `DeviceTenant`'s: a `&DeviceScratch` hands out its address
+// alone, its host bytes reached through `&mut` only. SPIKE (shape B): the
+// SCF's buffers shared by its graph's tasks.
+unsafe impl<T: Sync> Sync for DeviceScratch<'_, T> {}
 
 impl<T: Plain> DeviceScratch<'_, T> {
     /// The bytes as host memory, under [`Backing::Host`](crate::budget::Backing)

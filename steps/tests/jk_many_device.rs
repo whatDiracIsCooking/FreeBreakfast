@@ -50,7 +50,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
@@ -60,11 +61,12 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, FlowBuilder, Held, Locks, Placement, Slot, Step, StepStreams, Subflow,
+    Taskflow, View,
 };
-use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkCaller, JkSum};
 
 /// The densities of the many-density pass.
 const K: usize = 6;
@@ -85,6 +87,10 @@ enum Job {
     Shared,
     /// [`Job::Shared`] by the fp32 pass, B's fp32 copy kept.
     Shared32,
+    /// SPIKE (shape B1): [`Job::Many`]'s pass as the manager's J/K tasks
+    /// emplaced into a subflow of the probe's graph (`EriManager::jk_into`),
+    /// the pass lent around its run (`EriManager::jk_lend`).
+    Into,
 }
 
 /// What every step of a plan reads.
@@ -97,6 +103,8 @@ struct Shared {
     /// `[eri] mem_per_gpu`, unset the default.
     mem_per_gpu: Option<u64>,
     job: Job,
+    /// SPIKE: the plan's executor, the manager's J/K graph's.
+    executor: Arc<Executor>,
     /// Whether the probe also makes a pass of one density more than the
     /// plan's question allows, which is refused.
     refuse: bool,
@@ -125,7 +133,7 @@ impl Bus for Run {
 
 /// The manager and the metric it is built from, on every GPU.
 struct Eri {
-    manager: EriManager,
+    manager: Arc<EriManager>,
     metric: Vec<DeviceBuf<f64>>,
     staging: Option<PinnedBuf<f64>>,
 }
@@ -165,10 +173,11 @@ impl Step<Run> for EriS {
             (0.0, s.job == Job::Shared32, false),
             (0, 0),
             budget,
-        );
+        )
+        .with_executor(Some(Arc::clone(&s.executor)));
         lock_eri_and_every_gpu(budget);
         Ok(Eri {
-            manager,
+            manager: Arc::new(manager),
             metric: (0..budget.gpus())
                 .map(|g| budget.device(g, q * q))
                 .collect(),
@@ -190,14 +199,16 @@ impl Step<Run> for EriS {
             staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
         }
         out.staging = Some(staging);
-        out.manager.build(
-            &s.dims,
-            (&s.basis, &s.aux),
-            &out.metric,
-            held,
-            streams,
-            scratch,
-        )
+        Arc::get_mut(&mut out.manager)
+            .expect("the manager is unshared while built")
+            .build(
+                &s.dims,
+                (&s.basis, &s.aux),
+                &out.metric,
+                held,
+                streams,
+                scratch,
+            )
     }
 }
 
@@ -367,7 +378,7 @@ impl Step<Run> for Probe {
                 .collect()
         };
         let passes: Vec<Vec<usize>> = match s.job {
-            Job::Many | Job::Shared | Job::Shared32 => vec![(0..K).collect()],
+            Job::Many | Job::Shared | Job::Shared32 | Job::Into => vec![(0..K).collect()],
             Job::Singles => (0..K).map(|i| vec![i]).collect(),
         };
         for of in &passes {
@@ -395,7 +406,11 @@ impl Step<Run> for Probe {
                 })
                 .collect();
             let fp32 = s.job == Job::Shared32;
-            eri.build_jk(&s.dims, &s.basis, held, (&d, fp32), &mut sums)?;
+            if s.job == Job::Into {
+                into_subflow(eri, s, held, &d, &mut sums)?;
+            } else {
+                eri.build_jk(&s.dims, &s.basis, held, (&d, fp32), &mut sums)?;
+            }
         }
         drop(all);
         for b in &out.jk[..2 * K] {
@@ -406,6 +421,92 @@ impl Step<Run> for Probe {
         }
         Ok(())
     }
+}
+
+/// SPIKE (shape B1): the pass of `d` into `sums` as the manager's J/K
+/// tasks emplaced into a subflow, `[probe.subflow: jk.broadcast →
+/// jk.gpu0..N → jk.reduce] → [probe.after]`, the probe's graph corun on its
+/// worker inside the manager's lend of the pass.
+fn into_subflow(
+    eri: &Arc<EriManager>,
+    s: &Shared,
+    held: &mut Held<'_>,
+    d: &[Density<'_>],
+    sums: &mut [JkSum<'_, '_>],
+) -> Status {
+    let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
+    let caller = Caller {
+        gpus: held.all_gpus().into_iter().map(Mutex::new).collect(),
+        d,
+        weights,
+        sums: Mutex::new(sums),
+    };
+    let emplaced = Arc::new(AtomicBool::new(false));
+    let mut flow = Taskflow::with_name("probe");
+    let sub = {
+        let (eri, emplaced) = (Arc::clone(eri), Arc::clone(&emplaced));
+        flow.emplace_subflow(move |sf: &mut Subflow<'_>| {
+            if let Some(tasks) = eri.jk_into(sf) {
+                let after = sf.emplace(|| {});
+                sf.task(after).name("probe.after");
+                sf.task(tasks.last).precede([after]);
+                emplaced.store(true, Ordering::Relaxed);
+            }
+        })
+    };
+    flow.task(sub).name("probe.subflow");
+    let executor = eri
+        .jk_executor()
+        .expect("the probe runs on a worker of the manager's executor");
+    let ran = eri.jk_lend(&caller, &s.dims, &s.basis, |passes| {
+        passes.fill();
+        executor.corun(&flow).expect("on a worker");
+        passes.drain()
+    });
+    assert!(
+        emplaced.load(Ordering::Relaxed),
+        "the J/K tasks were emplaced"
+    );
+    ran.expect("two GPUs and an executor give a J/K graph")
+}
+
+/// SPIKE: the probe's pass as a [`JkCaller`].
+struct Caller<'a, 'd, 's, 'w> {
+    gpus: Vec<Mutex<&'a mut GpuResources>>,
+    d: &'a [Density<'d>],
+    weights: Vec<(&'w [f64], &'w [f64])>,
+    sums: Mutex<&'a mut [JkSum<'s, 'w>]>,
+}
+
+impl JkCaller for Caller<'_, '_, '_, '_> {
+    fn gpus(
+        &self,
+        gpu: Option<usize>,
+        f: &mut dyn FnMut(&mut [&mut GpuResources]) -> Status,
+    ) -> Status {
+        let mut guards: Vec<_> = match gpu {
+            Some(g) => vec![locked(&self.gpus[g])],
+            None => self.gpus.iter().map(locked).collect(),
+        };
+        let mut refs: Vec<&mut GpuResources> = guards.iter_mut().map(|g| &mut ***g).collect();
+        f(&mut refs)
+    }
+
+    fn inputs(
+        &self,
+        f: &mut dyn FnMut(&[Density<'_>], bool, &[(&[f64], &[f64])]) -> Status,
+    ) -> Status {
+        f(self.d, false, &self.weights)
+    }
+
+    fn sums(&self, f: &mut dyn FnMut(&mut [JkSum<'_, '_>]) -> Status) -> Status {
+        f(&mut self.sums.lock().unwrap())
+    }
+}
+
+/// A GPU's guard out of its cell.
+fn locked<'m, 'g>(m: &'m Mutex<&'g mut GpuResources>) -> MutexGuard<'m, &'g mut GpuResources> {
+    m.lock().unwrap()
 }
 
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
@@ -465,6 +566,9 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, job: Job, refuse: bool) -> 
         }
     }
     let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    // SPIKE: one worker more than the GPUs, as the binary's host_task_threads
+    // + G: each GPU's task blocks its worker on a device sync.
+    let executor = Arc::new(Executor::new(devices.len() + 1));
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
         locks: Locks::new(devices),
@@ -475,6 +579,7 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, job: Job, refuse: bool) -> 
             metric,
             mem_per_gpu,
             job,
+            executor: Arc::clone(&executor),
             refuse,
         },
         eri: Slot::new(),
@@ -483,7 +588,6 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, job: Job, refuse: bool) -> 
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
     let plan = dag.build(bus).unwrap();
-    let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let probe = plan.output(Probe);
@@ -610,6 +714,17 @@ fn two_gpus_of_one_card_give_one_gpus_six_densities() {
     let one = run_on(&[0], None, Job::Many, false);
     let two = run_on(&[0, 0], None, Job::Many, false);
     agree("two logical GPUs", &two, &one);
+}
+
+/// SPIKE (shape B1): the pass of six as the manager's J/K tasks emplaced
+/// into a subflow over two logical GPUs of one card, against `build_jk`'s
+/// on one GPU, within 1e-11, as the plain two-GPU pass is.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_jk_tasks_in_a_callers_subflow_give_build_jks_six_densities() {
+    let one = run_on(&[0], None, Job::Many, false);
+    let into = run_on(&[0, 0], None, Job::Into, false);
+    agree("shape B1 on two logical GPUs", &into, &one);
 }
 
 /// Six left factors against a shared right one in one pass against the
