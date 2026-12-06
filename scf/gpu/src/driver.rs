@@ -402,7 +402,11 @@ impl<'a> Loop<'a> {
                         (h_scalars, h_singular, h_info) =
                             h.expect("the phase's read ends are put back");
                         out.iterations = iteration;
-                        passes.set(passes.get() + phase.passes);
+                        // The loop's passes went through `jk`, which counts
+                        // them; the graph's, through the module.
+                        if graph.is_some() {
+                            passes.set(passes.get() + phase.passes);
+                        }
                         match end? {
                             End::Converged(turn) => break 'converged turn,
                             End::Handoff(turn) => {
