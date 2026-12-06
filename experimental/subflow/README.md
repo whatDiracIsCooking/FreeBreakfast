@@ -178,6 +178,61 @@ can have every step a subflow if two things change with it:
 What is still not allowed is a step that takes a GPU's mutex in its body
 without the semaphore and then waits by corun.
 
+## The real-tree spike
+
+Draft PR 2786 (head `b8c55be8`, never to be merged) built the first
+condition into the workspace, along with `fan_out` on the executor.
+
+- **Locks:** `Plan::execute` makes each step a runtime task that acquires
+  a semaphore per lock of `locks_of(step)`, in rank order.
+- **The mutex:** `take` counts any contended take.
+- **`fan_out`:** its >1-GPU body runs under `Runtime::scope`, with the
+  signature unchanged.
+- **Width:** the binary's executor is `host_task_threads + G` wide.
+
+It ran on the RTX 3080 with logical GPUs sharing the card.
+
+- **Correctness:** tier 4 passed, 752 cases with 16 tier-5 skips that need
+  two physical GPUs. The 9 slow logical-GPU cases that fast mode skips
+  passed too.
+- **Contended takes:** 0 in every run.
+- **Wall and CPU time.** The run was a gly5 DF-RHF gradient (cc-pVDZ /
+  cc-pVDZ-JKFIT), three runs each. CPU time came from `getrusage`. All
+  energies and gradients agree with main's 1-GPU run within 1.4e-12, under
+  the tree's 1e-11 bar.
+
+  | GPUs | main wall s | spike wall s | main user+sys s | spike user+sys s | width |
+  |---|---|---|---|---|---|
+  | 1 | 9.9–10.0 | 9.8–9.9 | 13.5–13.8 | 13.6–13.7 | 5 |
+  | 2 logical | 8.4–8.5 | 8.4 | 13.4–13.7 | 14.1–14.3 | 6 |
+  | 4 logical | 8.2–8.5 | 8.3–8.5 | 23.0–23.6 | 24.3–25.0 | 8 |
+
+  User time is equal. System time grows by about 0.4 s a run at 2 GPUs and
+  0.7 s at 4. That is probably the wider executor's idle workers parking
+  and waking; it was not profiled. Logical GPUs time-slice one card, so
+  wall time is a sanity check, not scaling.
+- **The trace is useful.** It has every step as a named segment, and one
+  segment per GPU per fan-out: the ERI's halves, about 24 fan-outs over
+  the SCF, the gradient's. The per-GPU children carry rustflow's automatic
+  names (`<worker>_<seq>`), because `Scope::spawn` takes no name.
+
+Where it fought:
+
+- **Reaching the runtime.** `fan_out` has no way to get the current
+  `Runtime` without `unsafe`. `Runtime::scope` needs `&mut Runtime`, and
+  no other rustflow call spawns children that borrow. The spike keeps a
+  lifetime-erased pointer in a thread-local slot set around the step body.
+  A rustflow accessor for the worker's current runtime, or a changed
+  `fan_out` signature (42 call sites), would remove it.
+- **Fallback.** Off the executor (budget mode, a test's own thread, a
+  fan-out inside a fan-out's child) it falls back to scoped threads.
+- **Panics.** The first panic in time is resumed, not the first in GPU
+  order.
+- **`waited` goes dead.** `StepTime::waited` can no longer be true: the
+  executor parks a waiter before the wrapper sees it.
+- **Not built:** the inner graph as `'static` subflow children, and a
+  stress test of the `deadlock` plan against the real wrapper.
+
 ## Not measured
 
 - **A real device.** The box has one RTX 3080, so the GPU count is
