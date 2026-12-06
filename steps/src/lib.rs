@@ -475,8 +475,8 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     // SPIKE: the executor is `host_task_threads + G` wide, G the run's GPU
     // count (logical ones included): the threads today's fan-out spawns,
     // since a device sync blocks the worker it runs on.
-    let executor =
-        Executor::new(config.resources.host_task_threads + config.resources.devices.len().max(1));
+    let gpus = config.resources.devices.len().max(1);
+    let executor = Executor::new(config.resources.host_task_threads + gpus);
     // SPIKE: `FB_SPIKE_TRACE=<path>` attaches rustflow's Chrome trace
     // observer and dumps it there after the run.
     let trace = std::env::var_os("FB_SPIKE_TRACE").map(|path| {
