@@ -100,6 +100,7 @@
 
 mod dag;
 mod fan_out;
+mod graph;
 mod scope;
 #[cfg(test)]
 mod tests;
@@ -118,6 +119,7 @@ use crate::device::GpuResources;
 
 pub use dag::{Dag, Plan, StepTime};
 pub use fan_out::fan_out;
+pub use graph::{GpuGraph, Stage};
 /// A scope's level, [`ScopeTime::level`]'s type: re-exported so that
 /// [`scope!`](crate::scope)'s expansion names it, and a caller needs no
 /// `log` edge for its scopes.
@@ -129,7 +131,7 @@ pub use log::Level;
 pub use rustflow::Executor;
 /// SPIKE: rustflow's Chrome trace observer, for `FB_SPIKE_TRACE`.
 pub use rustflow::observer::chrome::ChromeObserver;
-pub use scope::{Scope, ScopeTime};
+pub use scope::{Scope, ScopeTime, end_stage};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;

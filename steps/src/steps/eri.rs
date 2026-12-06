@@ -230,7 +230,9 @@ impl Step<MainBus> for EriStep {
             ),
             least,
             budget,
-        );
+        )
+        // SPIKE: the J/K graph's executor, the run's (`Shared::executor`).
+        .with_executor(shared.executor.get().cloned());
         lock_eri_and_every_gpu(budget);
         Ok(Eri::Df(manager))
     }

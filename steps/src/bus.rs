@@ -12,8 +12,8 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use fb_basis::molecule::atom::{Element, core_orbital_count};
 use fb_basis::molecule::{Molecule, nuclear_charge};
@@ -21,7 +21,7 @@ use fb_basis::{BasisSet, BasisStamp, ShellStamp};
 use fb_core::error_handling::{Error, Result};
 use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
-use fb_core_gpu::flow::{Bus, Locks, Slot};
+use fb_core_gpu::flow::{Bus, Executor, Locks, Slot};
 use fb_integrals::df_eri::EriDims;
 use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
@@ -2766,6 +2766,11 @@ pub struct Shared {
     /// Whether an execute mode has finished: a step loads on the first
     /// alone ([`Shared::loads`]).
     pub(crate) executed: AtomicBool,
+    /// SPIKE: the run's executor, set by [`crate::run`] before budget mode,
+    /// for the ERI manager's J/K graph to corun on
+    /// ([`fb_integrals::df_eri::EriManager::with_executor`]); unset in a
+    /// test's own plan, whose manager fans out on scoped threads.
+    pub(crate) executor: OnceLock<Arc<Executor>>,
 }
 
 impl Shared {
@@ -2995,6 +3000,7 @@ impl MainBus {
                 locks,
                 host_pool,
                 executed: AtomicBool::new(false),
+                executor: OnceLock::new(),
             },
             ledger,
             overlap: Slot::new(),

@@ -144,7 +144,7 @@ impl Drop for Installed {
 }
 
 /// Run `f` with `context` as this thread's, then put the previous back.
-fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
     let _restore = Installed(CONTEXT.with(|c| c.replace(context)));
     f()
 }
@@ -206,6 +206,86 @@ pub(crate) fn on_gpu<T>(context: Option<&Context>, gpu: usize, f: impl FnOnce() 
         ..c.clone()
     });
     with_context(tagged, f)
+}
+
+/// SPIKE: a scope's row held open across threads: what a graph's middle
+/// stage is, opened by one task and closed by another
+/// ([`crate::flow::GpuGraph`]). It pushes no profiler range, since a range
+/// is a thread's.
+pub(crate) struct Row {
+    tree: Tree,
+    row: usize,
+    start: Instant,
+    waits: (u64, Duration),
+}
+
+/// SPIKE: open the row `name` at `level` under `context`'s current scope,
+/// and the context that nests under it.
+pub(crate) fn open_row(context: &Context, level: Level, name: &'static str) -> (Context, Row) {
+    let mut rows = locked(&context.tree);
+    let (parent, gpu) = (context.current, context.gpu);
+    let row = rows
+        .iter()
+        .position(|r| r.parent == parent && r.name == name && r.gpu == gpu)
+        .unwrap_or_else(|| {
+            rows.push(ScopeTime {
+                name,
+                level,
+                parent,
+                gpu,
+                count: 0,
+                total: Duration::ZERO,
+                syncs: 0,
+                blocked: Duration::ZERO,
+            });
+            rows.len() - 1
+        });
+    drop(rows);
+    let nested = Context {
+        current: Some(row),
+        ..context.clone()
+    };
+    let open = Row {
+        tree: Arc::clone(&context.tree),
+        row,
+        start: Instant::now(),
+        waits: sync_meter(),
+    };
+    (nested, open)
+}
+
+impl Row {
+    /// Close it, as a scope's drop does.
+    pub(crate) fn close(self) {
+        let elapsed = self.start.elapsed();
+        let (syncs, blocked) = sync_meter();
+        if let Some(row) = locked(&self.tree).get_mut(self.row) {
+            row.count += 1;
+            row.total += elapsed;
+            row.syncs += syncs.saturating_sub(self.waits.0);
+            row.blocked += blocked.saturating_sub(self.waits.1);
+        }
+    }
+}
+
+/// SPIKE: end a stage that a graph's tasks share, on one of them: under
+/// the run's [`Bus::sync_stages`](crate::flow::Bus::sync_stages), each of
+/// `streams` synced, as [`Scope::end`] syncs them; otherwise, and on a
+/// thread with no step context, nothing.
+///
+/// # Errors
+/// A sync's.
+pub fn end_stage<'s>(streams: impl IntoIterator<Item = &'s Stream>) -> Status {
+    if CONTEXT.with(|c| c.borrow().as_ref().is_some_and(|c| c.sync)) {
+        for stream in streams {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "sync_stages, a measurement off by default, syncs the streams a stage ran on where it ends, so its time is the device's (docs/diagnostics.md, \"Scopes\")"
+            )]
+            stream.sync()?;
+        }
+    }
+    Ok(())
 }
 
 /// Where a scope records when it drops, and whether a stage end syncs.

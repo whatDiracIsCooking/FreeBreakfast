@@ -59,6 +59,7 @@ mod fork;
 mod gpu;
 #[cfg(test)]
 mod gpu_tests;
+mod lend;
 mod range;
 mod slice;
 mod stream;
@@ -78,6 +79,7 @@ pub(crate) use ccl::join_clique;
 pub use ccl::reduce;
 pub use fork::ForkStream;
 pub use gpu::{Blas, GpuResources, HANDLE_WORKSPACE_BYTES, extent};
+pub use lend::Lent;
 pub use range::Range;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,

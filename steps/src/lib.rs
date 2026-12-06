@@ -373,7 +373,7 @@ pub struct Run {
     pub steps: Vec<StepTime>,
     /// The steps that loaded their files in the last execute mode.
     loaded: Vec<&'static str>,
-    executor: Executor,
+    executor: Arc<Executor>,
 }
 
 impl Run {
@@ -476,7 +476,15 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     // count (logical ones included): the threads today's fan-out spawns,
     // since a device sync blocks the worker it runs on.
     let gpus = config.resources.devices.len().max(1);
-    let executor = Executor::new(config.resources.host_task_threads + gpus);
+    let executor = Arc::new(Executor::new(config.resources.host_task_threads + gpus));
+    // SPIKE: each plan's bus carries the executor, for the ERI manager's
+    // J/K graph (`Shared::executor`).
+    let planned = |config: Config| -> Result<Plan<MainBus>> {
+        let bus = MainBus::setup(config, backing)?;
+        // A fresh bus's cell is empty.
+        let _ = bus.shared().executor.set(Arc::clone(&executor));
+        plan(bus)
+    };
     // SPIKE: `FB_SPIKE_TRACE=<path>` attaches rustflow's Chrome trace
     // observer and dumps it there after the run.
     let trace = std::env::var_os("FB_SPIKE_TRACE").map(|path| {
@@ -493,7 +501,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     // (`docs/hessian.md`, "The CPHF's product from the MO store").
     let fallback = steps::mo_store::by_default(&config).then(|| config.clone());
     let set_true = (config.hessian.as_ref()).is_some_and(|h| h.mo_store_product == Some(true));
-    let mut accepted = plan(MainBus::setup(config, backing)?)?;
+    let mut accepted = planned(config)?;
     let mut setup = start.elapsed();
     let start = Instant::now();
     // The final node's refusal of a plan over a cap, which admission alone
@@ -521,7 +529,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
                 hessian.explicit_orbital_hessian.get_or_insert(false);
             }
             let again = Instant::now();
-            accepted = plan(MainBus::setup(config, backing)?)?;
+            accepted = planned(config)?;
             setup += again.elapsed();
             accepted.budget(&executor)
         }
@@ -546,7 +554,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
             mp2.unset = grant;
         }
         let again = Instant::now();
-        accepted = plan(MainBus::setup(config, backing)?)?;
+        accepted = planned(config)?;
         setup += again.elapsed();
         budgeted = accepted.budget(&executor);
     }
