@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
-use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
+use rustflow::Semaphore;
+use rustflow::prelude::{Executor, FlowBuilder, RunError, Runtime, Task, Taskflow};
+
+use crate::device::corun::with_runtime;
 
 use crate::budget::{AllocationRecord, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::scope::collect;
@@ -439,14 +442,27 @@ impl<B: Bus> Plan<B> {
             ));
         }
         let state = RunState::new(self.nodes.iter().map(|n| n.name));
-        let (flow, _) = self.flow("execute", |i| {
+        // SPIKE: each step a runtime task, so its fan-out coruns on the
+        // executor ([`crate::flow::fan_out`]), and each lock it declares a
+        // semaphore of one its task acquires in rank order, so the executor
+        // parks a step whose lock is taken and the wrapper's take is never
+        // contended.
+        let gpu_sems: Vec<Arc<Semaphore>> = (0..ledger.gpus())
+            .map(|_| Arc::new(Semaphore::new(1)))
+            .collect();
+        let manager_sems: Vec<Arc<Semaphore>> = (0..crate::flow::MANAGERS)
+            .map(|_| Arc::new(Semaphore::new(1)))
+            .collect();
+        let mut flow = Taskflow::with_name("execute");
+        let mut tasks = Vec::with_capacity(self.nodes.len());
+        for (i, node) in self.nodes.iter().enumerate() {
             let (bus, nodes, preds, state) = (
                 Arc::clone(&self.bus),
                 Arc::clone(&self.nodes),
                 Arc::clone(&self.preds),
                 Arc::clone(&state),
             );
-            Box::new(move || {
+            let task = flow.emplace_runtime(move |rt: &mut Runtime<'_>| {
                 let name = nodes[i].name;
                 if preds[i]
                     .iter()
@@ -457,7 +473,7 @@ impl<B: Bus> Plan<B> {
                     return;
                 }
                 let began = state.start.elapsed();
-                match (nodes[i].run)(&bus) {
+                match with_runtime(rt, || (nodes[i].run)(&bus)) {
                     Ok(ran) => {
                         let ended = state.start.elapsed();
                         let since = |at: Instant| at.saturating_duration_since(state.start);
@@ -477,8 +493,24 @@ impl<B: Bus> Plan<B> {
                     }
                     Err(e) => state.fail(i, e.with_context(format!("step '{name}'"))),
                 }
-            })
-        });
+            });
+            flow.task(task).name(node.name);
+            for lock in ledger.locks_of(node.name) {
+                let sem = match lock {
+                    LockId::Manager(id) => manager_sems.get(crate::flow::manager_index(id)),
+                    LockId::Gpu(g) => gpu_sems.get(g),
+                };
+                if let Some(sem) = sem {
+                    flow.task(task).acquire(sem).release(sem);
+                }
+            }
+            tasks.push(task);
+        }
+        for (i, of_node) in self.preds.iter().enumerate() {
+            for &p in of_node {
+                flow.task(tasks[p]).precede([tasks[i]]);
+            }
+        }
         // The plain heap's peak growth over the execute: the budget
         // table's unbudgeted row.
         ledger.measure_execute(|| wait(executor, &flow))?;

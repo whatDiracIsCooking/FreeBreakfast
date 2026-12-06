@@ -472,7 +472,19 @@ impl Run {
 /// `Io` naming the output directory or a file of the record that cannot
 /// be written, or the first failing step's error.
 pub fn run(config: Config, backing: Backing) -> Result<Run> {
-    let executor = Executor::new(config.resources.host_task_threads);
+    // SPIKE: the executor is `host_task_threads + G` wide, G the run's GPU
+    // count (logical ones included): the threads today's fan-out spawns,
+    // since a device sync blocks the worker it runs on.
+    let executor =
+        Executor::new(config.resources.host_task_threads + config.resources.devices.len().max(1));
+    // SPIKE: `FB_SPIKE_TRACE=<path>` attaches rustflow's Chrome trace
+    // observer and dumps it there after the run.
+    let trace = std::env::var_os("FB_SPIKE_TRACE").map(|path| {
+        (
+            path,
+            executor.make_observer(fb_core_gpu::flow::ChromeObserver::new()),
+        )
+    });
     let start = Instant::now();
     // `[hessian] mo_store_product` absent: a plan the host cap refuses with
     // the MO store, which is on the host heap, is planned once more without
@@ -557,6 +569,17 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         // record a killed run keeps.
         run.open_output()?;
         run.replay()?;
+        log::info!(
+            "spike: {} contended lock take(s), executor width {}",
+            fb_core_gpu::flow::contended_takes(),
+            run.executor.num_workers()
+        );
+    }
+    if let Some((path, observer)) = trace {
+        let dumped = std::fs::File::create(&path).and_then(|mut f| observer.dump(&mut f));
+        if let Err(e) = dumped {
+            log::warn!("spike: the trace to {}: {e}", path.display());
+        }
     }
     Ok(run)
 }

@@ -53,6 +53,7 @@
 //! error (`docs/diagnostics.md`, "`Drop` cannot fail").
 
 mod ccl;
+pub(crate) mod corun;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fault;
 mod fork;
