@@ -1,0 +1,15 @@
+[package]
+name = "fb-subflow-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Probe: fan_out's scoped threads against rustflow tasks, executor width against blocking workers, and what a subflow costs"
+
+[[bin]]
+name = "subflow-probe"
+path = "src/main.rs"
+
+[dependencies]
+# The workspace's pin (Cargo.toml, "rustflow"), so the probe measures the
+# executor the steps run on.
+rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "f184bcabac5ab01dec0def8c3f369d1bbdb3bbaf" }
