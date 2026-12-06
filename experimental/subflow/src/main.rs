@@ -1,8 +1,9 @@
 //! A host-only model of the step DAG on rustflow's executor, built to answer
 //! the refactor's probe (`.temp/refactor_261205.html`, "Sequence"): can
 //! `fan_out`'s scoped std threads become rustflow tasks, how wide must the
-//! executor be when its workers block on a device sync, and what does an
-//! inner graph (a subflow) cost a step.
+//! executor be when its workers block on a device sync, what does an inner
+//! graph (a subflow) cost a step, and can every step be a subflow once the
+//! GPU locks are rustflow semaphores rather than blocking mutexes.
 //!
 //! The model keeps what decides those questions and drops the rest:
 //!
@@ -22,7 +23,21 @@
 //!   count down before the scope's join, so it never runs another job while
 //!   it holds its locks.
 //!
-//! One GPU runs inline in all three, as `fan_out` does today.
+//! - `semaphore`: the `corun` fan-out, but each GPU lock is also a
+//!   `rustflow::Semaphore` of one the step's task acquires before its body
+//!   and releases after, so a step whose GPU is taken is parked by the
+//!   executor rather than blocking a worker on the mutex. The mutex is still
+//!   taken in the body, and a contended take prints `contended`.
+//! - `subflow`: every step is a subflow holding the same semaphores, and an
+//!   all-GPU step's turns are child tasks, one per GPU and a host read after,
+//!   under the implicit join, which preempts the parent rather than blocking
+//!   a worker. No mutex: the semaphore is the lock.
+//!
+//! One GPU runs inline in the first four, as `fan_out` does today. Every
+//! modelled device sync checks that no other step is on its GPU at the same
+//! time, and prints `gpu_overlap` if one is. `--drop-sems` is the planted
+//! case: the two semaphore arms attach no semaphores, so `subflow` must print
+//! `gpu_overlap` and `semaphore` must print `contended`.
 //!
 //! `subflow-probe sweep` runs every case, each configuration in a child
 //! process with a timeout, so a hang is a reported result and not a wedged
@@ -35,9 +50,12 @@
 )]
 
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
+use rustflow::Semaphore;
+use rustflow::observer::chrome::ChromeObserver;
 use rustflow::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,6 +63,8 @@ enum Fan {
     Threads,
     Corun,
     Latch,
+    Semaphore,
+    Subflow,
 }
 
 impl Fan {
@@ -53,7 +73,9 @@ impl Fan {
             "threads" => Fan::Threads,
             "corun" => Fan::Corun,
             "latch" => Fan::Latch,
-            _ => panic!("--fan is threads, corun or latch, not {s}"),
+            "semaphore" => Fan::Semaphore,
+            "subflow" => Fan::Subflow,
+            _ => panic!("--fan is threads, corun, latch, semaphore or subflow, not {s}"),
         }
     }
     fn name(self) -> &'static str {
@@ -61,7 +83,13 @@ impl Fan {
             Fan::Threads => "threads",
             Fan::Corun => "corun",
             Fan::Latch => "latch",
+            Fan::Semaphore => "semaphore",
+            Fan::Subflow => "subflow",
         }
+    }
+    /// Whether the step's task acquires its GPUs' semaphores.
+    fn semaphores(self) -> bool {
+        matches!(self, Fan::Semaphore | Fan::Subflow)
     }
 }
 
@@ -125,7 +153,7 @@ fn fan_out(fan: Fan, rt: &mut Runtime<'_>, gpus: usize, body: &(dyn Fn(usize) + 
                 s.spawn(move || body(g));
             }
         }),
-        Fan::Corun => rt.scope(|s| {
+        Fan::Corun | Fan::Semaphore => rt.scope(|s| {
             for g in 0..gpus {
                 s.spawn(move || body(g));
             }
@@ -143,6 +171,7 @@ fn fan_out(fan: Fan, rt: &mut Runtime<'_>, gpus: usize, body: &(dyn Fn(usize) + 
                 latch.wait();
             });
         }
+        Fan::Subflow => unreachable!("a subflow step fans out as child tasks"),
     }
 }
 
@@ -303,6 +332,15 @@ struct Ctx {
     gpus: usize,
     sync: SyncMode,
     locks: Vec<Mutex<()>>,
+    /// The same locks as the executor's semaphores, for `semaphore` and
+    /// `subflow`.
+    sems: Vec<Arc<Semaphore>>,
+    /// Steps inside a device sync on each GPU: more than one is an overlap.
+    on_gpu: Vec<AtomicUsize>,
+    /// Keep each subflow's graph after its join, for `--dot`.
+    retain: bool,
+    /// The planted case: attach no semaphores.
+    drop_sems: bool,
     /// Which thread holds each lock, to name a re-lock before it blocks.
     holders: Vec<Mutex<Option<std::thread::ThreadId>>>,
     t0: Mutex<Instant>,
@@ -318,11 +356,33 @@ fn build(ctx: &Arc<Ctx>, steps: &[StepSpec]) -> Taskflow {
         .map(|(i, spec)| {
             let ctx = Arc::clone(ctx);
             let spec = spec.clone();
-            flow.emplace_runtime(move |rt: &mut Runtime<'_>| {
-                run_step_at(&ctx, &spec, i, rt);
-            })
+            let name = spec.name;
+            let task = if ctx.fan == Fan::Subflow {
+                flow.emplace_subflow(move |sf: &mut Subflow<'_>| {
+                    build_step_subflow(&ctx, &spec, i, sf)
+                })
+            } else {
+                flow.emplace_runtime(move |rt: &mut Runtime<'_>| {
+                    run_step_at(&ctx, &spec, i, rt);
+                })
+            };
+            flow.task(task).name(name);
+            task
         })
         .collect();
+    if ctx.fan.semaphores() && !ctx.drop_sems {
+        for (spec, &task) in steps.iter().zip(&tasks) {
+            // Rank order, as the wrapper takes the locks.
+            let held: &[Arc<Semaphore>] = match spec.kind {
+                Kind::Host { .. } => &[],
+                Kind::Gpu0 { .. } => &ctx.sems[..1],
+                Kind::AllGpu { .. } => &ctx.sems,
+            };
+            for s in held {
+                flow.task(task).acquire(s).release(s);
+            }
+        }
+    }
     for (i, spec) in steps.iter().enumerate() {
         for &d in &spec.deps {
             flow.task(tasks[d]).precede([tasks[i]]);
@@ -331,12 +391,74 @@ fn build(ctx: &Arc<Ctx>, steps: &[StepSpec]) -> Taskflow {
     flow
 }
 
+fn now_ms(ctx: &Ctx) -> f64 {
+    ctx.t0.lock().unwrap().elapsed().as_secs_f64() * 1e3
+}
+
 fn run_step_at(ctx: &Ctx, spec: &StepSpec, i: usize, rt: &mut Runtime<'_>) {
-    let t0 = *ctx.t0.lock().unwrap();
-    let start = t0.elapsed().as_secs_f64() * 1e3;
+    let start = now_ms(ctx);
     run_body(ctx, spec, rt);
-    let end = t0.elapsed().as_secs_f64() * 1e3;
-    *ctx.spans[i].lock().unwrap() = (start, end);
+    *ctx.spans[i].lock().unwrap() = (start, now_ms(ctx));
+}
+
+/// GPU `g`'s device sync, checking that no other step is on it meanwhile.
+fn gpu_sync(ctx: &Ctx, g: usize, d: Duration, step: &str) {
+    if ctx.on_gpu[g].fetch_add(1, Ordering::AcqRel) > 0 {
+        println!("gpu_overlap step={step} gpu={g}: another step is on this GPU");
+    }
+    device_sync(d, ctx.sync);
+    ctx.on_gpu[g].fetch_sub(1, Ordering::AcqRel);
+}
+
+/// The `subflow` fan-out's step. A host or gpu0 step runs in the body, its
+/// task already holding its semaphore. An all-GPU step builds its turns as
+/// child tasks and returns; the implicit join finishes the step, releasing
+/// its semaphores, once the last child has run.
+fn build_step_subflow(ctx: &Arc<Ctx>, spec: &StepSpec, i: usize, sf: &mut Subflow<'_>) {
+    sf.set_retain(ctx.retain);
+    let start = now_ms(ctx);
+    match &spec.kind {
+        Kind::Host { work } => spin(*work),
+        Kind::Gpu0 { turns, sync } => {
+            for _ in 0..*turns {
+                gpu_sync(ctx, 0, *sync, spec.name);
+            }
+        }
+        Kind::AllGpu { turns, sync, skew } => {
+            let (sync, skew) = (*sync, *skew);
+            let mut prev: Option<Task> = None;
+            for turn in 0..*turns {
+                let last = turn + 1 == *turns;
+                let read = {
+                    let ctx = Arc::clone(ctx);
+                    sf.emplace(move || {
+                        spin(Duration::from_micros(200));
+                        if last {
+                            ctx.spans[i].lock().unwrap().1 = now_ms(&ctx);
+                        }
+                    })
+                };
+                sf.task(read).name(format!("read{turn}"));
+                for g in 0..ctx.gpus {
+                    let ctx = Arc::clone(ctx);
+                    let name = spec.name;
+                    let part = sf.emplace(move || {
+                        gpu_sync(&ctx, g, sync.mul_f64(1.0 + g as f64 * skew), name)
+                    });
+                    sf.task(part)
+                        .name(format!("t{turn}.gpu{g}"))
+                        .precede([read]);
+                    if let Some(p) = prev {
+                        sf.task(p).precede([part]);
+                    }
+                }
+                prev = Some(read);
+            }
+            ctx.spans[i].lock().unwrap().0 = start;
+            return;
+        }
+    }
+    *ctx.spans[i].lock().unwrap() = (start, now_ms(ctx));
 }
 
 fn run_body(ctx: &Ctx, spec: &StepSpec, rt: &mut Runtime<'_>) {
@@ -345,7 +467,7 @@ fn run_body(ctx: &Ctx, spec: &StepSpec, rt: &mut Runtime<'_>) {
         Kind::Gpu0 { turns, sync } => {
             let _gpu0 = take(ctx, 0, spec.name);
             for _ in 0..*turns {
-                device_sync(*sync, ctx.sync);
+                gpu_sync(ctx, 0, *sync, spec.name);
             }
         }
         Kind::AllGpu { turns, sync, skew } => {
@@ -353,10 +475,10 @@ fn run_body(ctx: &Ctx, spec: &StepSpec, rt: &mut Runtime<'_>) {
             let _held: Vec<_> = (0..ctx.locks.len())
                 .map(|g| take(ctx, g, spec.name))
                 .collect();
-            let (sync, skew, mode) = (*sync, *skew, ctx.sync);
+            let (sync, skew) = (*sync, *skew);
             for _ in 0..*turns {
                 fan_out(ctx.fan, rt, ctx.gpus, &|g| {
-                    device_sync(sync.mul_f64(1.0 + g as f64 * skew), mode)
+                    gpu_sync(ctx, g, sync.mul_f64(1.0 + g as f64 * skew), spec.name)
                 });
                 spin(Duration::from_micros(200));
             }
@@ -386,7 +508,20 @@ fn take<'a>(ctx: &'a Ctx, g: usize, step: &str) -> Held<'a> {
             "relock step={step} gpu={g}: this thread already holds it, further down its own stack"
         );
     }
-    let guard = ctx.locks[g].lock().unwrap();
+    let guard = if ctx.fan.semaphores() {
+        // The semaphore already keeps every other step off this GPU, so a
+        // wait here is a hole in the model.
+        match ctx.locks[g].try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => {
+                println!("contended step={step} gpu={g}: the semaphore let two steps in");
+                ctx.locks[g].lock().unwrap()
+            }
+            Err(TryLockError::Poisoned(e)) => panic!("{e}"),
+        }
+    } else {
+        ctx.locks[g].lock().unwrap()
+    };
     *ctx.holders[g].lock().unwrap() = Some(me);
     Held {
         _guard: guard,
@@ -421,18 +556,35 @@ fn run_config(args: &[String]) -> ExitCode {
         "spin" => SyncMode::Spin,
         s => panic!("--sync is sleep or spin, not {s}"),
     };
+    let dot = args
+        .iter()
+        .position(|a| a == "--dot")
+        .map(|i| args[i + 1].clone());
+    let trace = args
+        .iter()
+        .position(|a| a == "--trace")
+        .map(|i| args[i + 1].clone());
     let steps = plan(&plan_name);
     let ctx = Arc::new(Ctx {
         fan,
         gpus,
         sync,
         locks: (0..gpus.max(1)).map(|_| Mutex::new(())).collect(),
+        sems: (0..gpus.max(1))
+            .map(|_| Arc::new(Semaphore::new(1)))
+            .collect(),
+        on_gpu: (0..gpus.max(1)).map(|_| AtomicUsize::new(0)).collect(),
+        retain: dot.is_some(),
+        drop_sems: args.iter().any(|a| a == "--drop-sems"),
         holders: (0..gpus.max(1)).map(|_| Mutex::new(None)).collect(),
         t0: Mutex::new(Instant::now()),
         spans: steps.iter().map(|_| Mutex::new((0.0, 0.0))).collect(),
     });
     let flow = build(&ctx, &steps);
     let executor = Executor::new(width);
+    let observer = trace
+        .as_ref()
+        .map(|_| executor.make_observer(ChromeObserver::new()));
 
     let head = format!(
         "plan={plan_name} fan={} gpus={gpus} width={width} sync={}",
@@ -488,6 +640,14 @@ fn run_config(args: &[String]) -> ExitCode {
         line += &format!(" {}_med={:.1}/max={dmax:.1}", spec.name, median(d));
     }
     println!("{line}");
+    if let Some(path) = dot {
+        std::fs::write(&path, flow.dump()).unwrap();
+    }
+    if let (Some(path), Some(observer)) = (trace, observer) {
+        observer
+            .dump(&mut std::fs::File::create(path).unwrap())
+            .unwrap();
+    }
     ExitCode::SUCCESS
 }
 
@@ -570,11 +730,24 @@ fn sweep(args: &[String]) -> ExitCode {
             .collect(),
         );
     };
-    let fans = [Fan::Threads, Fan::Corun, Fan::Latch];
-    // Deadlock: many trials, since it is a race.
+    let fans = [
+        Fan::Threads,
+        Fan::Corun,
+        Fan::Latch,
+        Fan::Semaphore,
+        Fan::Subflow,
+    ];
+    // Deadlock: many trials, since it is a race. The semaphore arms also get
+    // width 1 and the width the corun deadlock showed at, with the 1000
+    // trials it took to show.
     for fan in fans {
         for width in [2, 3, 4] {
             add("deadlock", fan, 2, width, "sleep", "300");
+        }
+    }
+    for fan in [Fan::Semaphore, Fan::Subflow] {
+        for width in [1, 6] {
+            add("deadlock", fan, 2, width, "sleep", "1000");
         }
     }
     // Inversion.
@@ -618,7 +791,7 @@ fn main() -> ExitCode {
         Some("sweep") => sweep(&args),
         _ => {
             eprintln!(
-                "usage: subflow-probe sweep [--trials N] | run [--plan run|deadlock|inversion] [--fan threads|corun|latch] [--gpus G] [--width W] [--sync sleep|spin] [--trials N] | overhead [--reps N]"
+                "usage: subflow-probe sweep [--trials N] | run [--plan run|deadlock|inversion] [--fan threads|corun|latch|semaphore|subflow] [--gpus G] [--width W] [--sync sleep|spin] [--trials N] [--dot PATH] [--trace PATH] [--drop-sems] | overhead [--reps N]"
             );
             ExitCode::FAILURE
         }
