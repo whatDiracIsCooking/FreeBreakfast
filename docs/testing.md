@@ -1161,6 +1161,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   against PySCF's `df.hessian.rhf`, the whole chain over its sets;
   `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
   representative.
+- `fb-steps`' `zinc_hydride_first_order_slices_match_the_hessians_difference_at_any_run_width`
+  (`tests/cubic_first_order_device.rs`), `EriManager::cubic_first_order`
+  on a skew ZnH2 in def2-SVP / def2-universal-JKFIT against the Hessian's
+  committed difference, every coordinate a run and one run of all (#2799);
+  `water_first_order_slices_match_the_hessians_difference_at_any_run_width`
+  is its family's representative.
 - `fb-integrals`' `the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound`
   (`src/conventional/build_tests.rs`), every product of water's fp32
   slabs on one GPU and two against its rounding bound (#2615);
