@@ -226,6 +226,77 @@ pub fn nuclear_repulsion_hessian(molecule: &Molecule) -> Vec<f64> {
     h
 }
 
+/// `∂³E_nn/∂R_Ak ∂R_Bl ∂R_Cm`, the nuclear repulsion's third derivative,
+/// `(3 n_atom)³` at `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m` in
+/// hartree/bohr³. A pair of atoms `A ≠ B` adds
+/// `X_klm = Z_A Z_B (3 (δ_kl r_m + δ_km r_l + δ_lm r_k) / r⁵ − 15 r_k r_l r_m / r⁷)`,
+/// `r = R_A − R_B`, the third derivative of `Z_A Z_B / r` by `R_A`, to
+/// each of its eight blocks with the sign `(−1)^q`, `q` the indices on
+/// `B`: written where the block mixes the two atoms, summed into
+/// `(A, A, A)` and `(B, B, B)` in the atoms' order. Exactly symmetric
+/// under every permutation of the three indices, and summing to zero over
+/// the atoms on each index, to rounding.
+///
+/// ```
+/// use fb_basis::molecule::{Molecule, nuclear_repulsion_cubic};
+/// use fb_basis::molecule::atom::{Atom, Element};
+/// use fb_core::types::Double3;
+///
+/// let at = |z| Atom { position: Double3 { x: 0.0, y: 0.0, z }, element: Element::H };
+/// let h2 = Molecule::new(vec![at(0.0), at(2.0)], 0, 1);
+/// let c = nuclear_repulsion_cubic(&h2);
+/// // r = R_0 - R_1 = (0, 0, -2). Along the bond, d³(1/|z|)/dz³ = 6 / z⁴
+/// // for z < 0; across it, d³(1/r)/dx² dz = 3 r_z / r⁵.
+/// let at = |a: usize, k: usize, b: usize, l: usize, c: usize, m: usize| {
+///     ((3 * a + k) * 6 + 3 * b + l) * 6 + 3 * c + m
+/// };
+/// assert_eq!(c[at(0, 2, 0, 2, 0, 2)], 0.375);
+/// assert_eq!(c[at(0, 2, 0, 2, 1, 2)], -0.375);
+/// assert_eq!(c[at(0, 0, 0, 0, 0, 2)], -0.1875);
+/// ```
+pub fn nuclear_repulsion_cubic(molecule: &Molecule) -> Vec<f64> {
+    let atoms = molecule.atoms();
+    let n3 = 3 * atoms.len();
+    let mut c = vec![0.0; n3 * n3 * n3];
+    for (a, atom_a) in atoms.iter().enumerate() {
+        for (b, atom_b) in atoms.iter().enumerate().take(a) {
+            let r = separation(atom_a, atom_b);
+            let d2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+            let inverse5 = charge_product(atom_a, atom_b) / (d2 * d2 * d2.sqrt());
+            // Each value from its axes in ascending order, so every
+            // permutation of them is the same bits.
+            let x = |k: usize, l: usize, m: usize| {
+                let mut s = [k, l, m];
+                s.sort_unstable();
+                let [k, l, m] = s;
+                let delta = |i: usize, j: usize, o: usize| if i == j { r[o] } else { 0.0 };
+                let deltas = delta(k, l, m) + delta(k, m, l) + delta(l, m, k);
+                inverse5 * (3.0 * deltas - 15.0 * (r[k] * r[l] * r[m]) / d2)
+            };
+            let pair = [a, b];
+            // Bit q of `sides` puts index q on B.
+            for sides in 0..8_usize {
+                let at = [0, 1, 2].map(|q| 3 * pair[(sides >> q) & 1]);
+                let odd = sides.count_ones() % 2 == 1;
+                for k in 0..3 {
+                    for l in 0..3 {
+                        for m in 0..3 {
+                            let v = if odd { -x(k, l, m) } else { x(k, l, m) };
+                            let o = &mut c[((at[0] + k) * n3 + at[1] + l) * n3 + at[2] + m];
+                            if sides == 0 || sides == 7 {
+                                *o += v;
+                            } else {
+                                *o = v;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    c
+}
+
 /// `R_A − R_B` of two atoms, bohr.
 fn separation(a: &Atom, b: &Atom) -> [f64; 3] {
     [
