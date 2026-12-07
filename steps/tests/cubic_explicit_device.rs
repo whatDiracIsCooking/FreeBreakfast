@@ -5,51 +5,64 @@
 //! a plan of two steps on GPU 0, as the steps run them: one that builds the
 //! manager's B from the host's metric, and a probe.
 //!
-//! **The Γ.** The call's Γ is the DF-RHF one at seeded orbitals C
-//! (`n_ao × n_occ`, entries in ±½): the store the fitted pairs `c = L⁻ᵀ
-//! (C|B|C)`, by `EriManager::transform` and `EriManager::fit`, against
-//! `L = R = C` at s = −1, and the pair `(d, D)`, `d = 2 Σ_i c_ii`, `D = 2 C
-//! Cᵀ`. The pass is linear in Γ, so any Γ of the pass's form checks it the
-//! same; the SCF's is the step's (#2804).
+//! **The Γ.** The call's Γ has the DF-RHF form at seeded numbers: orbitals
+//! C (`n_ao × n_occ`) and pairs c (`n_aux × n_occ × n_occ`, symmetric in
+//! the two occupied indices), each entry in ±½, the store c against `L = R
+//! = C` at s = −1, and the pair `(d, D)`, `d = 2 Σ_i c_ii`, `D = 2 C Cᵀ`.
+//! The pass is linear in Γ, so any Γ of the pass's form checks it the same;
+//! the SCF's is the step's (#2804).
 //!
-//! **The difference.** The tensor's slice z is the derivative along
-//! coordinate z of `EriManager::hessian`'s explicit pass at the **same**
-//! Γ: the same `(c, C, d, D)`, every number of them, at the geometry moved
-//! by δ along z, its basis functions with their atoms. It is committed
-//! (`docs/testing.md`, "Finite-difference references are generated, not
-//! recomputed"): `tests/data/cubic_explicit_device_fd.json`, written by
-//! `writes_the_difference_references` (`common::fd::command`). For each
-//! case it holds the explicit pass at the undisplaced geometry, the guard's
-//! value, then the central difference `(f(h) − f(−h)) / 2h` at h = 1e-4
-//! bohr, and the third difference `(f(2a) − 2 f(a) + 2 f(−a) − f(−2a)) /
-//! 2a³` at a = 2e-2, each `(3 n_atom)²`. The slice is held to the
-//! difference within its error, bounded by its truncation and rounding:
+//! **Why c is not fitted.** Fitted pairs, `c = L⁻ᵀ (C|B|C)` by
+//! `EriManager::transform` and `EriManager::fit`, are formed again by every
+//! run, so a check against a committed reference would carry the fit's
+//! rounding, which a run on the same card does not repeat to the bit and a
+//! run on another card does not repeat at all. The solve through the
+//! metric's factor moves c by about `ε κ(M)` of itself. Carried through Γ,
+//! which is linear in c, to an element, that is a random walk of the N
+//! products below, each moved by `ε κ(M)` of the term scale, so `ε √N κ(M)
+//! t`, t the parts' largest elements: the perturbation is a Γ of its own,
+//! and translational invariance cancels its centres' terms as it cancels
+//! Γ's. κ(M) is 2.4e6 on the water and 2.1e8 on ZnH2, so that term is
+//! 5e-6 and 4e-3, five to seven orders over every other term here, and a
+//! bar holding it would hold nothing. #2802's floor, `2 ε √N κ t` at κ of
+//! about 100, covered it as measured (the water's guard moved 6.8e-12 on
+//! the gfx1200 against a reference taken on the RTX 3080) but not by
+//! derivation (#2842). Seeded pairs are the same doubles in the generator
+//! and in every check, so the term is zero by construction, and no floor
+//! is kept for it. The fit is held by its own tests.
 //!
-//! - **Truncation** `h² max|f‴| / 6`, f‴ from the third difference, an
-//!   estimate whose own error is `O(a²)` of it.
-//! - **Rounding** `ε_f / h`. Γ is the same doubles at every geometry, so
-//!   the fit's rounding is not differenced: an element of f sums the `N =
-//!   n_ao² n_aux` products of Γ with its integrals' second derivatives,
-//!   each formed in Cartesians and carried to the solid harmonics of its
-//!   three shells by columns whose 2-norm `κ_l` grows with l (1 at s and
-//!   p, 1.7 at d, 3.9 at f, 6.9 at g and 31 at i), added atomically in no
-//!   fixed order: a random walk of N terms, each rounded at `ε κ` of the
-//!   largest term t, so `ε_f = ε √N κ t`. κ is the largest `κ_la κ_lb
-//!   κ_lP` over the triples of atoms not all one, the only ones a
-//!   displacement moves (`fb-integrals`' `three_center_cubic.rs`, whose
-//!   first estimate left κ out). t is read as the larger of the largest
-//!   elements of the Coulomb and exchange parts apart, the pass run split,
-//!   so their cancellation in the sum does not hide it.
-//! - **The analytic side** rounds the same, `ε √N κ t_T`, t_T the larger
-//!   of the cubic's two parts' largest elements.
+//! **One evaluation's rounding** at an element is `ε √N κ_e t_e`. The
+//! element sums the `N = n_ao² n_aux` products of Γ with its integrals'
+//! derivatives, each formed in Cartesians and carried to the solid
+//! harmonics of its three shells by columns whose 2-norm `κ_l` grows with l
+//! (1 at s and p, 1.7 at d, 3.9 at f, 6.9 at g and 31 at i), added
+//! atomically in no fixed order: a random walk of N adds, each rounded at
+//! `ε κ_e` of the accumulator's scale `t_e`.
 //!
-//! The bar is twice their sum, each part printed with what it is made of.
-//! The slice's rounding keeps this first reading of t, which the next
-//! paragraph shows to be short where an element's indices share an atom
-//! (#2842).
+//! - **t_e is the largest centres' term reaching the element**, not the
+//!   element itself. The kernels add each centre's component of a cell
+//!   atomically: the bra's, the ket's, and the aux centre's, which is
+//!   minus the other two. So where two or three of an element's indices
+//!   are on one atom, its adds carry the centres' terms, and translational
+//!   invariance cancels them down to the element. #2802's analysis read t
+//!   off the elements and left this out (#2835).
+//!   - In ZnH2's Zn–Zn–Zn block the cubic's centres' terms reach 2.1e5
+//!     against elements of up to 254, and the Hessian's reach 6.5e4
+//!     against 160 (6.4e5 and 1.8e5 at #2835's fitted Γ).
+//!   - t_e is read off one launch per class and aux momentum that sends
+//!     each centre's terms to an atom of its own (`centres`), as
+//!     `fb-integrals`' `three_center_cubic.rs` reads its `t_T`. The launch
+//!     runs at the pass's Γ, formed on the host from the same `(c, C, d,
+//!     D)` (`gamma`). On ZnH2 its tensor summed over the centres matched
+//!     the manager's to 2.5e-8 of 127 (#2835).
+//! - **κ_e is taken over the triples of atoms that hold every atom of the
+//!   element's indices.** Those are the only cells that add into it, and
+//!   a triple all on one atom is among them: a displacement moves no such
+//!   triple, but an evaluation still adds and rounds its cells' terms.
 //!
-//! **Two evaluations' roundings** hold four checks, each two evaluations
-//! of the same products added in another order:
+//! **Two evaluations' roundings**, `2 ε √N κ_e t_e` at each element, hold
+//! four checks, each two evaluations of the same products at the same Γ
+//! added in another order:
 //!
 //! - **The guard**: the undisplaced explicit pass against the reference's.
 //!   A change to the Hessian's kernels or Γ's gemms moves it, and it fails
@@ -61,50 +74,54 @@
 //!   scratch is held too.
 //! - **Symmetry**: the tensor under every permutation of its indices.
 //!
-//! Each element is held to `2 ε √N κ_e t_e`:
+//! #2835 held these to the larger of that bar and #2802's `2 ε √N κ t`,
+//! at the parts' t, as the only cover of the fit's term. With the fit out,
+//! that floor covers no term, and it is gone.
 //!
-//! - **t_e is the largest centres' term reaching the element**, not the
-//!   element itself. The kernels add each centre's component of a cell
-//!   atomically: the bra's, the ket's, and the aux centre's, which is
-//!   minus the other two. So where two or three of an element's indices
-//!   are on one atom, its adds carry the centres' terms, and translational
-//!   invariance cancels them down to the element. #2802's analysis read t
-//!   off the elements and left this out (#2835).
-//!   - In ZnH2's Zn–Zn–Zn block the cubic's centres' terms reach 6.4e5
-//!     against elements of 105, and the Hessian's reach 1.8e5 against 90.
-//!   - That block is the only one where a pass and the same pass run
-//!     again differ by more than 1e-11. There they differ by up to 5.5e-9
-//!     on the gfx1200, over #2802's bar of 5.0e-9, and by 5e-10 on the
-//!     RTX 3080.
-//!   - t_e is read off one launch per class and aux momentum that sends
-//!     each centre's terms to an atom of its own (`centres`), as
-//!     `fb-integrals`' `three_center_cubic.rs` reads its `t_T`. The launch
-//!     runs at the pass's Γ, formed on the host from the same `(c, C, d,
-//!     D)` (`gamma`). On ZnH2 its tensor summed over the centres matches
-//!     the manager's to 2.5e-8 of 127.
-//! - **κ_e is taken over the triples of atoms that hold every atom of the
-//!   element's indices.** Those are the only cells that add into it, and
-//!   a triple all on one atom is among them. #2802's κ, over the triples
-//!   not all one, is the difference's: a displacement moves no such
-//!   triple, but an evaluation still adds and rounds those cells' terms.
-//! - **The bar is never under #2802's** `2 ε √N κ t`, at the parts' t and
-//!   the difference's κ. That bar stands where the centres' terms are no
-//!   larger than the elements. The guard compares two runs, each forming
-//!   Γ again through its own fit; that fit's rounding is in no term here,
-//!   and only this floor covers it (#2842).
+//! **The difference.** The tensor's slice z is the derivative along
+//! coordinate z of `EriManager::hessian`'s explicit pass at the **same**
+//! Γ: the same `(c, C, d, D)`, every number of them, at the geometry moved
+//! by δ along z, its basis functions with their atoms. It is committed
+//! (`docs/testing.md`, "Finite-difference references are generated, not
+//! recomputed"): `tests/data/cubic_explicit_device_fd.json`, written by
+//! `writes_the_difference_references` (`common::fd::command`). For each
+//! case it holds the explicit pass at the undisplaced geometry, the guard's
+//! value, then the central difference `(f(h) − f(−h)) / 2h` at h = 1e-4
+//! bohr, and the third difference `(f(2a) − 2 f(a) + 2 f(−a) − f(−2a)) /
+//! 2a³` at a = 2e-2, each `(3 n_atom)²`. Element `(z, x, y)` of the slice
+//! is held to element `(x, y)` of the difference at twice the sum of:
 //!
-//! Taken at #2802 on the RTX 3080 (debug): the water's slice within 1.9e-7
-//! of the difference against a bar of 6.7e-7, its truncation estimate to
-//! two digits; ZnH2's (κ 119) within 1.5e-6 against 3.9e-5, the rounding
-//! term the pessimistic one. The other checks are each under a tenth of
-//! their bars. One cubic call is 0.25 s on the water and 2.4 s on ZnH2,
-//! about four Hessians' work, so neither case is a slow one.
+//! - **Truncation** `h² max|f‴| / 6`, f‴ from the third difference, an
+//!   estimate whose own error is `O(a²)` of it. Its rounding, `3 ε_f / a³`
+//!   at an element, adds `ε_f h² / 2a³` to the truncation, under 1e-7 of
+//!   the rounding below.
+//! - **The difference's rounding** `ε_f / h`, `ε_f` one evaluation's
+//!   rounding at the Hessian's element `(x, y)`: f(h) and f(−h) are two
+//!   evaluations, and Γ is the same doubles at both.
+//! - **The analytic side's** rounding, one evaluation's at the tensor's
+//!   element `(z, x, y)`.
 //!
-//! Taken at #2835 on the gfx1200 (debug), against these bars: the
-//! centres' terms in 0.2 s (water) and 4.7 s (ZnH2). Every ZnH2 check is
-//! under 1e-2 of its bar. The water's guard moved 0.64 of its bar against
-//! the reference taken on the RTX 3080; that bar is #2802's, and the
-//! cross-run fit rounding it covers is #2842.
+//! Where the Hessian's two indices are both on Zn, its centres' terms make
+//! `ε_f / h` the largest term by far: a bar of up to 9.5e-2 against
+//! elements of up to 144, a check of about a part in a thousand there.
+//! #2802 held every element at the parts' t and missed it. Every other
+//! element is held at its own bar, at most 6.4e-5 on ZnH2 and 1.4e-6 on
+//! the water. The check names how many elements lie over ten times their
+//! bar, every one of the 81 on both molecules, and fails if none does. A larger h would trade that
+//! sub-block's rounding for every other element's truncation, and a
+//! Richardson step needs a fifth derivative the reference does not hold;
+//! neither is taken.
+//!
+//! Taken on the RTX 3080 (debug) at the seeded Γ: the water's slice within
+//! 5.4e-7 of the difference against a bar of 1.3e-6, the truncation the
+//! bar's largest term; ZnH2's within 3.0e-7 against 1.1e-5. The other
+//! checks are each under 0.13 of their bars. One cubic call is 0.16 s on
+//! the water and 1.5 s on ZnH2, about four Hessians' work, and the centres'
+//! terms 0.2 s and 5.2 s, so neither case is a slow one.
+//!
+//! On the gfx1200 (debug), against the reference taken on the RTX 3080: the
+//! same slices; the guard moved 4.6e-3 of its bar on the water and 2.3e-4
+//! on ZnH2, and the other checks are each under 0.1 of their bars.
 
 #![allow(
     clippy::disallowed_macros,
@@ -262,24 +279,6 @@ fn highest(basis: &BasisSet) -> Vec<i32> {
                 .unwrap_or(0)
         })
         .collect()
-}
-
-/// κ, the largest `κ_la κ_lb κ_lP` over the triples of atoms not all one
-/// (module docs).
-fn harmonic_growth(basis: &BasisSet, aux: &BasisSet) -> f64 {
-    let (lo, lx) = (highest(basis), highest(aux));
-    let n = lo.len();
-    let mut growth = 0.0_f64;
-    for a in 0..n {
-        for b in 0..n {
-            for (c, &l) in lx.iter().enumerate() {
-                if !(a == b && b == c) {
-                    growth = growth.max(kappa(lo[a]) * kappa(lo[b]) * kappa(l));
-                }
-            }
-        }
-    }
-    growth
 }
 
 /// `κ_e`, the largest `κ_la κ_lb κ_lP` over the triples of atoms (bra,
@@ -639,9 +638,8 @@ struct Shared {
     n_occ: usize,
     /// The orbitals C, `n_ao × n_occ`.
     orbitals: Vec<f64>,
-    /// The fitted pairs to take Γ from, the undisplaced geometry's; `None`
-    /// fits them here, at this geometry.
-    pairs: Option<Vec<f64>>,
+    /// The pairs c of Γ, seeded, `n_aux × n_occ × n_occ`.
+    pairs: Vec<f64>,
     /// Whether the probe makes the cubic calls beside the Hessian's.
     cubic: bool,
 }
@@ -735,8 +733,6 @@ impl Step<Run> for EriS {
 /// What the probe leaves on the host.
 #[derive(Clone, Default)]
 struct Terms {
-    /// The fitted pairs Γ was taken from.
-    pairs: Vec<f64>,
     /// `EriManager::hessian`'s explicit pass, Coulomb's and exchange's
     /// parts apart, `(3 n_atom)²` each.
     hessian: [Vec<f64>; 2],
@@ -760,14 +756,11 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The probe's scratch: the Hessian's at one pair, the cubic's past it,
-/// the fit's past that.
-fn pasts(s: &Shared) -> [(usize, usize); 3] {
+/// The probe's scratch: the Hessian's at one pair, the cubic's past it.
+fn pasts(s: &Shared) -> [(usize, usize); 2] {
     let n_atom = s.basis.natoms() as usize;
     let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0));
-    let c = EriManager::cubic_scratch(&s.dims, n_atom, 1, h);
-    let f = EriManager::fit_scratch(&s.dims, c);
-    [h, c, f]
+    [h, EriManager::cubic_scratch(&s.dims, n_atom, 1, h)]
 }
 
 /// `data` up into `to` through its staging, of its length, waited on.
@@ -797,7 +790,7 @@ impl Step<Run> for Probe {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, o) = (s.dims.n_ao, s.n_occ);
-        let [_, _, end] = pasts(s);
+        let [_, end] = pasts(s);
         budget.scratch(0, Kind::Device, end.0);
         budget.scratch(0, Kind::Pinned, end.1);
         lock_eri_and_gpu0(budget);
@@ -821,34 +814,14 @@ impl Step<Run> for Probe {
         let (n, q, o) = (dims.n_ao, dims.n_aux, s.n_occ);
         let n3 = 3 * s.basis.natoms() as usize;
         let eri = &view.read(EriS).manager;
-        let [h_end, c_end, _] = pasts(s);
+        let [h_end, _] = pasts(s);
         let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
         let mut c_scratch = ResidentScratch::new(scratch, h_end);
-        let mut f_scratch = ResidentScratch::new(scratch, c_end);
 
         up(held.gpu(0), &mut out.c_dev, &s.orbitals)?;
         up(held.gpu(0), &mut out.d_dev, &density(&s.orbitals, n, o))?;
         let (cp, dp) = (part(&out.c_dev.0, 0, n * o), part(&out.d_dev.0, 0, n * n));
-        // The fitted pairs: given, or (C|B|C) and then L⁻ᵀ on it.
-        let c = match &s.pairs {
-            Some(c) => c.clone(),
-            None => {
-                let mut c = vec![0.0; q * o * o];
-                eri.transform(dims, &s.basis, held, (cp, o), (cp, o), &mut c)?;
-                let partner = c.clone();
-                let mut w = vec![0.0; q * q];
-                eri.fit(
-                    dims,
-                    held,
-                    &mut f_scratch,
-                    usize::MAX,
-                    &mut c,
-                    &partner,
-                    &mut w,
-                )?;
-                c
-            }
-        };
+        let c = &s.pairs;
         let d: Vec<f64> = (0..q)
             .map(|p| 2.0 * (0..o).map(|i| c[p + q * (i + o * i)]).sum::<f64>())
             .collect();
@@ -877,7 +850,6 @@ impl Step<Run> for Probe {
             },
         )?;
         terms.seconds.1 = start.elapsed().as_secs_f64();
-        terms.pairs = c.clone();
         if !s.cubic {
             return Ok(());
         }
@@ -921,18 +893,13 @@ impl Step<Run> for Probe {
     }
 }
 
-/// The plan at `m` with Γ at `orbitals` and, given, `pairs`, the cubic
-/// calls with `cubic`: the probe's terms.
-fn plan(case: &Case, m: &Molecule, orbitals: &[f64], pairs: Option<&[f64]>, cubic: bool) -> Terms {
+/// The plan at `m` with Γ at `orbitals` and `pairs`, the cubic calls with
+/// `cubic`: the probe's terms.
+fn plan(case: &Case, m: &Molecule, (orbitals, pairs): (&[f64], &[f64]), cubic: bool) -> Terms {
     let (basis, aux) = bases(m, case.sets);
     let dims = EriDims::count(&basis, Some(&aux));
     let o = case.n_occ;
-    let least = [
-        EriManager::three_center_least(&dims, &aux, (o, o), 1, 1),
-        EriManager::transform_least(&dims, (o, o)),
-    ]
-    .into_iter()
-    .fold((0, 0), |(a, b), (x, y)| (a.max(x), b.max(y)));
+    let least = EriManager::three_center_least(&dims, &aux, (o, o), 1, 1);
     let bus = Arc::new(Run {
         ledger: Ledger::new(
             Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
@@ -949,7 +916,7 @@ fn plan(case: &Case, m: &Molecule, orbitals: &[f64], pairs: Option<&[f64]>, cubi
             least,
             n_occ: o,
             orbitals: orbitals.to_vec(),
-            pairs: pairs.map(<[f64]>::to_vec),
+            pairs: pairs.to_vec(),
             cubic,
         },
         eri: Slot::new(),
@@ -969,10 +936,6 @@ fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    largest(&a.iter().zip(b).map(|(x, y)| x - y).collect::<Vec<_>>())
-}
-
 fn sum(a: &[f64], b: &[f64]) -> Vec<f64> {
     a.iter().zip(b).map(|(x, y)| x + y).collect()
 }
@@ -990,10 +953,25 @@ fn taken() -> fd::Taken {
     }
 }
 
-/// A case's seeded orbitals C.
-fn orbitals(case: &Case) -> Vec<f64> {
-    let (basis, _) = bases(&case.molecule, case.sets);
-    seeded(SEED, basis.nao_sphe() as usize * case.n_occ)
+/// A case's seeded Γ (module docs): the orbitals C, `n_ao × n_occ`, and
+/// the pairs c, `n_aux × n_occ × n_occ`, symmetric in their two occupied
+/// indices.
+fn seeds(case: &Case) -> (Vec<f64>, Vec<f64>) {
+    let (basis, aux) = bases(&case.molecule, case.sets);
+    let (n, q, o) = (
+        basis.nao_sphe() as usize,
+        aux.nao_sphe() as usize,
+        case.n_occ,
+    );
+    let mut pairs = seeded(SEED + 1, q * o * o);
+    for i in 0..o {
+        for j in 0..i {
+            for p in 0..q {
+                pairs[p + q * (j + o * i)] = pairs[p + q * (i + o * j)];
+            }
+        }
+    }
+    (seeded(SEED, n * o), pairs)
 }
 
 /// The generator: for each case, the explicit pass at the undisplaced
@@ -1008,19 +986,14 @@ fn writes_the_difference_references() {
     let mut cases = BTreeMap::new();
     for (key, case) in [("water", water()), ("zinc_hydride", zinc_hydride())] {
         let m = &case.molecule;
-        let c0 = orbitals(&case);
+        let (orbitals, pairs) = seeds(&case);
+        let gamma = (&orbitals[..], &pairs[..]);
         let start = std::time::Instant::now();
-        let at = plan(&case, m, &c0, None, false);
+        let at = plan(&case, m, gamma, false);
         let f: Vec<Vec<f64>> = [H, -H, A, -A, 2.0 * A, -2.0 * A]
             .iter()
             .map(|&delta| {
-                let t = plan(
-                    &case,
-                    &displaced(m, case.z, delta),
-                    &c0,
-                    Some(&at.pairs),
-                    false,
-                );
+                let t = plan(&case, &displaced(m, case.z, delta), gamma, false);
                 sum(&t.hessian[0], &t.hessian[1])
             })
             .collect();
@@ -1051,48 +1024,41 @@ fn check(case: &Case, key: &str) {
     let (n, q, o) = (dims.n_ao, dims.n_aux, case.n_occ);
     let n3 = 3 * m.atoms().len();
     let start = std::time::Instant::now();
-    let t = plan(case, m, &orbitals(case), None, true);
+    let (orbitals, pairs) = seeds(case);
+    let t = plan(case, m, (&orbitals, &pairs), true);
     println!(
         "the plan: {:.1} s; one cubic call {:.2} s, one Hessian call {:.2} s",
         start.elapsed().as_secs_f64(),
         t.seconds.0,
         t.seconds.1,
     );
-    let growth = harmonic_growth(&basis, &aux);
     let root_n = ((n * n * q) as f64).sqrt();
-    // Each evaluation's rounding, in units of its largest term.
-    let unit = f64::EPSILON * root_n * growth;
-    println!("n_ao {n}, n_aux {q}, n_occ {o}, κ {growth:.1} (the slice's), √N {root_n:.0}");
+    println!("n_ao {n}, n_aux {q}, n_occ {o}, √N {root_n:.0}");
 
     let hessian = sum(&t.hessian[0], &t.hessian[1]);
-    let t_h = largest(&t.hessian[0]).max(largest(&t.hessian[1]));
-    let eps_f = unit * t_h;
     let cubic = sum(&t.cubic[0], &t.cubic[1]);
     let big = largest(&cubic);
     assert!(big > 0.0, "the tensor is not empty");
-    let t_t = largest(&t.cubic[0]).max(largest(&t.cubic[1]));
-    let eps_t = unit * t_t;
 
-    // Each element's two roundings: `2 ε √N κ_e t_e`, t_e the largest
-    // centres' term reaching it at the pass's Γ, never under #2802's `2 ε
-    // √N κ t` (module docs).
+    // One evaluation's rounding at each element, `ε √N κ_e t_e`, t_e the
+    // largest centres' term reaching it at the pass's Γ (module docs).
     let start = std::time::Instant::now();
-    let [reach_h, reach_t] = centres(&basis, &aux, &gamma(&t.pairs, &orbitals(case), (n, q, o)));
+    let [reach_h, reach_t] = centres(&basis, &aux, &gamma(&pairs, &orbitals, (n, q, o)));
     let kl: Vec<f64> = (0..=FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM)
         .map(kappa)
         .collect();
-    let two = 2.0 * f64::EPSILON * root_n;
+    let unit = f64::EPSILON * root_n;
     let atom = |x: usize| x / 3;
-    let bar_h: Vec<f64> = (0..n3 * n3)
+    let round_h: Vec<f64> = (0..n3 * n3)
         .map(|e| {
             let atoms = [atom(e / n3), atom(e % n3)];
-            (two * growth_at(&basis, &aux, &kl, &atoms) * reach_h[e]).max(2.0 * eps_f)
+            unit * growth_at(&basis, &aux, &kl, &atoms) * reach_h[e]
         })
         .collect();
-    let bar_t: Vec<f64> = (0..n3 * n3 * n3)
+    let round_t: Vec<f64> = (0..n3 * n3 * n3)
         .map(|e| {
             let atoms = [atom(e / (n3 * n3)), atom(e / n3 % n3), atom(e % n3)];
-            (two * growth_at(&basis, &aux, &kl, &atoms) * reach_t[e]).max(2.0 * eps_t)
+            unit * growth_at(&basis, &aux, &kl, &atoms) * reach_t[e]
         })
         .collect();
     println!(
@@ -1107,6 +1073,10 @@ fn check(case: &Case, key: &str) {
         println!("{what}: {ratio:.2e} of its bar, {off:.2e} at a bar of {bar:.2e}");
         assert!(ratio <= 1.0, "{what}: {off:e} over its bar {bar:e}");
     };
+
+    // Each check's two evaluations' roundings.
+    let bar_h: Vec<f64> = round_h.iter().map(|r| 2.0 * r).collect();
+    let bar_t: Vec<f64> = round_t.iter().map(|r| 2.0 * r).collect();
 
     // The guard: the explicit pass at the undisplaced geometry.
     let moved = against(&hessian, &reference.value, &bar_h);
@@ -1152,24 +1122,42 @@ fn check(case: &Case, key: &str) {
     }
     said("the asymmetry", asymmetry);
 
-    // Slice z against the difference along z.
+    // Slice z against the difference along z, each element at twice the
+    // sum of the truncation, the difference's rounding at the Hessian's
+    // element and the tensor's at its own.
     let (fd_z, third) = (&reference.difference[0], &reference.difference[1]);
     let truncation = H * H * largest(third) / 6.0;
-    let rounding = eps_f / H;
-    let analytic_rounding = eps_t;
-    let bar = 2.0 * (truncation + rounding + analytic_rounding);
-    let slice = &cubic[case.z * n3 * n3..(case.z + 1) * n3 * n3];
-    let off = worst(slice, fd_z);
+    let first = case.z * n3 * n3;
+    let slice = &cubic[first..first + n3 * n3];
+    let bar_slice: Vec<f64> = (0..n3 * n3)
+        .map(|e| 2.0 * (truncation + round_h[e] / H + round_t[first + e]))
+        .collect();
+    // The elements the check holds: those over ten times their bar.
+    let held = (0..n3 * n3)
+        .filter(|&e| slice[e].abs() > 10.0 * bar_slice[e])
+        .count();
+    let widest = |on_one: bool| {
+        (0..n3 * n3)
+            .filter(|&e| (atom(e / n3) == atom(e % n3)) == on_one)
+            .map(|e| bar_slice[e])
+            .fold(0.0_f64, f64::max)
+    };
     println!(
-        "slice {} max {:.3e}, against the difference {off:.2e}, bar {bar:.2e} (truncation \
-         {truncation:.2e} at max|f'''| {:.3e}, rounding {rounding:.2e} at t {t_h:.3e}, the \
-         tensor's {analytic_rounding:.2e} at t {t_t:.3e})",
+        "slice {} max {:.3e}: truncation {truncation:.2e} at max|f'''| {:.3e}; widest bar \
+         {:.2e} where the Hessian's indices share an atom, {:.2e} elsewhere; {held} of {} \
+         elements over ten times their bar",
         case.z,
         largest(slice),
         largest(third),
+        widest(true),
+        widest(false),
+        n3 * n3,
     );
-    assert!(largest(slice) > 10.0 * bar, "the slice is above its bar");
-    assert!(off <= bar, "{off:e} over {bar:e}");
+    said("the slice", against(slice, fd_z, &bar_slice));
+    assert!(
+        held > 0,
+        "no element of the slice is over ten times its bar"
+    );
 }
 
 /// The water: the slice against the difference of the explicit pass, the
