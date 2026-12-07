@@ -42,11 +42,12 @@ const KERNEL: &str = "fb_three_center_cubic_class";
 /// [`three_center_hessian_class`](crate::three_center_hessian_class)'s, `h`
 /// replaced by `t`, its cells cut toward
 /// [`FB_THREE_CENTER_HESSIAN_CELL_TARGET`](crate::FB_THREE_CENTER_HESSIAN_CELL_TARGET).
-/// Each cell adds every ordering of each of its 165 sums, so `t` is the
-/// full tensor, symmetric under every permutation of its indices. Each of
-/// the three centres is differentiated by its own rule, none inferred from
-/// the others, so `t` summed over the atoms on an index is zero only to the
-/// rounding of the kernel's atomic adds. `t` is only added to: zero it
+/// Each cell reduces the 56 sums over its bra's and ket's slots, forms the
+/// 109 with an aux slot by `d/dC = −(d/dA + d/dB)`, and adds every ordering
+/// of each of the 165, so `t` is the full tensor, symmetric under every
+/// permutation of its indices. The aux centre is inferred from the others,
+/// so `t` summed over the atoms on an index is zero to the rounding of the
+/// kernel's atomic adds. `t` is only added to: zero it
 /// before the first class of a sum.
 ///
 /// # Errors
