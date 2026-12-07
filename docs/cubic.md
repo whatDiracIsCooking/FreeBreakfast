@@ -210,9 +210,12 @@ pass's own, summed on the host in GPU order.
 - E3's metric part `Σ W_PQ d³(P|Q)` (#2794), in `df_cubic`'s host pool.
 - E2's one-electron part: `hessian_shell`'s second-derivative store
   contracted with `C D^z Cᵀ` and `C W^z Cᵀ` for a run of z a walk over
-  the store (#2801), slice z of the accumulator. Where the plan holds no
-  store, its runs are built and contracted a run of atoms at a time, as
-  `one_electron_hessian` does.
+  the store (#2801), slice z of the accumulator, the run's weights
+  within `[hessian] one_electron_bytes` (256 MiB unset); then each term
+  summed over the three splits in place, so the step's E2 terms are the
+  group's, symmetric. Where the plan holds no store, its runs are built
+  and contracted a run of atoms at a time, as `one_electron_hessian`
+  does.
 - E2's metric part `Σ W^z_PQ d²(P|Q)`, a run of weights a walk over the aux
   pairs (#2794).
 
@@ -336,7 +339,9 @@ hessian_shell ─┬─ one_electron_cubic
 
 - **`one_electron_cubic`**, a host step with no lock: E3's and E2's
   one-electron parts and V_nn's third derivative (#2801). Its `Output` is
-  the terms apart, each `(3 n_atom)³` on the host heap.
+  the terms apart, each `(3 n_atom)³` on the host heap, E2's already
+  summed over the splits; it writes no file, and its plan is refused
+  without `[hessian] first_order_fock`.
 - **`df_cubic`**, on every GPU under the manager's lock: E3's
   three-centre and metric parts, E2's, and E1's fit terms (#2804). It
   reads `df_gradient`'s pairs and W and `hessian_response`'s stacks; its
