@@ -365,7 +365,7 @@ fn symmetric_product(n: usize, n_occ: usize, scale: f64, y: &[f64], c: &[f64], m
 /// place over the three ways to split each triple into a pair and a
 /// single: `t[z][x][y] + t[x][y][z] + t[y][x][z]` at every permutation of
 /// `(x, y, z)`.
-fn sum_splits(x3: usize, t: &mut [f64]) {
+pub(crate) fn sum_splits(x3: usize, t: &mut [f64]) {
     let at = |a: usize, b: usize, c: usize| (a * x3 + b) * x3 + c;
     for x in 0..x3 {
         for y in x..x3 {

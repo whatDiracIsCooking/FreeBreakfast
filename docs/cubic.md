@@ -406,8 +406,15 @@ hessian_shell ─┬─ one_electron_cubic
   reads `df_gradient`'s pairs and W and `hessian_response`'s stacks; its
   `Output` is Coulomb's and exchange's parts apart, by group.
 - **`cubic_response`**, on every GPU under the manager's lock: E1's
-  derivative J/K and one-electron terms, and E0 (#2805). Its `Output` is
-  the two groups apart and the J/K passes it took.
+  derivative J/K and one-electron terms, and E0 (#2805). It reads `eri`,
+  `scf`, `metric` (L, for `c = L⁻ᵀ B_oo` and `L⁻¹ M^z c`), `hessian_shell`
+  and `hessian_response`. E0's fit terms take d^x and c^x in B's gauge,
+  `v^z = L c^z = r^z + (L_z | B | C_o) + its transpose`, `r^z = B^[z] −
+  ½ L⁻¹ M^z c` from `transform_derivative` between C_o and C_o a run of
+  atoms at a time, and `d^z = 2 L⁻ᵀ tr(v^z)`: no other step's c^z is
+  read. Its runs are `hessian_response`'s atom batch. Its `Output` is the
+  two groups apart, the run's and the block's widths and the passes over
+  B it took.
 - **`cubic`**, on gpu0 under its lock: the four groups' sum, its largest
   asymmetry under index permutation and its largest sum over the atoms on
   an index, then the symmetrized tensor; the cubic force constants in the
