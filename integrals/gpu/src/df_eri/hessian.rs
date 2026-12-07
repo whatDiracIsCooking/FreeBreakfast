@@ -9,7 +9,7 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::{eq, lt};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, Lease, LockId, ManagerId, PinnedBuf, PinnedScratch, Span,
 };
@@ -1783,6 +1783,594 @@ fn gather(
         )?;
     }
     Ok((runs, ob))
+}
+
+/// The ERI buffer and its staging while a coordinate's store is formed:
+/// the fitted pairs c, `M^z c` and then `L⁻¹ M^z c`, and the two parts
+/// solved together, `L⁻ᵀ X` and `L⁻ᵀ (B^[z] − ½ L⁻¹ M^z c)`, each
+/// `n_aux n_occ²`; pinned, one column of them, `n_aux n_occ`.
+struct StoreLayout {
+    r: Regions,
+    p: Regions,
+    c: usize,
+    t: usize,
+    yw: usize,
+    h_col: usize,
+}
+
+fn store_layout(d: &EriDims, o: usize) -> StoreLayout {
+    let blk = d.n_aux * o * o;
+    let (mut r, mut p) = (Regions::default(), Regions::default());
+    StoreLayout {
+        c: r.add::<f64>(blk),
+        t: r.add::<f64>(blk),
+        yw: r.add::<f64>(2 * blk),
+        h_col: p.add::<f64>(d.n_aux * o),
+        r,
+        p,
+    }
+}
+
+/// The atoms whose coordinates `coordinates` lie on.
+fn atoms_of(coordinates: &Range<usize>) -> Range<usize> {
+    coordinates.start / 3..(coordinates.end - 1) / 3 + 1
+}
+
+impl EriManager {
+    /// The `(device, pinned)` bytes of [`Self::cubic_first_order`] at
+    /// `n_occ` occupied orbitals on `n_gpus` GPUs, at a run of one
+    /// coordinate: the most any of its passes takes, the explicit pass at
+    /// a store of `n_occ × 2 n_occ` and two Coulomb pairs
+    /// ([`Self::three_center_least`]), the cross terms with a partner of
+    /// their own ([`Self::hessian_least`] at two columns), the zeroth-order
+    /// transform and the fitted derivative transform between the occupied
+    /// orbitals, and a coordinate's store formed on gpu0, `4 n_aux n_occ²`
+    /// doubles and one column pinned. What a plan that calls it hands
+    /// [`Self::new`] as its `least`; a wider run takes nothing more of the
+    /// ERI buffer, since its blocks are the caller's
+    /// ([`Self::cubic_first_order_work`]).
+    #[must_use]
+    pub fn cubic_first_order_least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        n_occ: usize,
+        n_gpus: usize,
+    ) -> (usize, usize) {
+        let o = n_occ;
+        let s = store_layout(dims, o);
+        [
+            Self::three_center_least(dims, aux, (o, 2 * o), 2, n_gpus),
+            Self::hessian_least(dims, aux, o, 2),
+            Self::transform_least(dims, (o, o)),
+            Self::transform_derivative_least(dims, aux, (o, o)),
+            (s.r.bytes(), s.p.bytes()),
+        ]
+        .into_iter()
+        .fold((0, 0), |(a, b), (x, y)| (a.max(x), b.max(y)))
+    }
+
+    /// Refuse a plan whose `[eri] mem_per_gpu` is under
+    /// [`Self::cubic_first_order_least`], or whose store passes a BLAS
+    /// call's 32-bit extent: the plan's question at a run of one
+    /// coordinate, which a caller's `mem_budget` asks before any device
+    /// work. With the key unset only the extent is asked: the buffer is
+    /// raised to the least ("Sizing", on [`EriManager`]).
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// let least = EriManager::cubic_first_order_least(&dims, &aux, 4, 1).0 as u64;
+    /// let fits = |limit| EriManager::cubic_first_order_fits(&dims, &aux, 4, 1, limit);
+    /// assert!(fits(Some(least)).is_ok());
+    /// assert!(fits(Some(least - 1)).is_err());
+    /// assert!(fits(None).is_ok());
+    /// ```
+    ///
+    /// # Errors
+    /// `Unsupported`, naming `[eri] mem_per_gpu`, its value and the bytes
+    /// of the least; or naming the extent past 32 bits.
+    pub fn cubic_first_order_fits(
+        dims: &EriDims,
+        aux: &BasisSet,
+        n_occ: usize,
+        n_gpus: usize,
+        mem_per_gpu: Option<u64>,
+    ) -> Status {
+        let least = Self::cubic_first_order_least(dims, aux, n_occ, n_gpus).0;
+        if let Some(limit) = mem_per_gpu
+            && limit < least as u64
+        {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {limit}: the cubic's first-order explicit pass and cross \
+                 terms over {n_occ} occupied orbitals take {least} bytes of the ERI buffer at a \
+                 run of one coordinate; raise it"
+            )));
+        }
+        let wide = (2 * dims.n_aux)
+            .checked_mul(n_occ * n_occ)
+            .is_some_and(|e| e <= i32::MAX as usize);
+        if !wide {
+            return Err(Error::unsupported(format!(
+                "eri: the cubic's first-order store over {n_occ} occupied orbitals has an extent \
+                 past the 32-bit indices of its BLAS calls"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The caller's buffers of [`Self::cubic_first_order`] at runs of at
+    /// most `width` coordinates of `n_atom` atoms and `n_occ` occupied
+    /// orbitals, `(device, host)` doubles: on gpu0, the fitted derivative
+    /// blocks of the atoms such a run lies on (three a atom, `n_aux n_occ²`
+    /// each), three right factors `n_ao × 2 n_occ` and `D^z`, `n_ao²`; on
+    /// the host, seven blocks of `n_aux n_occ²`, the zeroth-order
+    /// transform's and the three stores of two blocks each.
+    #[must_use]
+    pub fn cubic_first_order_work(
+        dims: &EriDims,
+        n_atom: usize,
+        n_occ: usize,
+        width: usize,
+    ) -> (usize, usize) {
+        let (n, blk) = (dims.n_ao, dims.n_aux * n_occ * n_occ);
+        // A run of w coordinates lies on at most ⌊(w + 4) / 3⌋ atoms.
+        let atoms = ((width + 4) / 3).min(n_atom);
+        (3 * atoms * blk + 6 * n * n_occ + n * n, 7 * blk)
+    }
+
+    /// The cubic's first-order explicit pass and cross terms over a run of
+    /// coordinates z (`docs/cubic.md`, "The passes", items 2 and 3): the
+    /// derivative along z, at fixed integrals, of [`Self::hessian`]'s
+    /// explicit term and cross terms at the DF-RHF Hessian's stores, slice z
+    /// of each `(3 n_atom)³` accumulator. With C the occupied orbitals,
+    /// `C^z = C U^z_o` their first order, and the fit's d and c,
+    ///
+    /// ```text
+    /// Γ^z_P  = d^z_P D + d_P D^z − 2 (c_P(C^z, C) + c_P(C, C^z) + c^z_P(C, C))
+    /// D^z    = 2 (C^z Cᵀ + C C^zᵀ),   d^z = 2 Σ_i c^z_ii
+    /// c^z    = c^z_U + c^z_Uᵀ + c^z_R
+    /// c^z_U  = M⁻¹ (C | ·P | C^z)                              the orbitals' part
+    /// c^z_R  = L⁻ᵀ r^z = M⁻¹ (T^z − M^z c)                     the integrals' part
+    /// ```
+    ///
+    /// `docs/cubic.md`'s `c^x_ij = M⁻¹ (R^x_ij + (U^xᵀ T + Tᵀ U^x)_ij)`.
+    /// Slice z of `into.three_center` is `Σ Γ^z d²(mn|P)/dR_x dR_y`, and of
+    /// `into.cross` the derivative of the cross terms' Coulomb `t^xᵀ t^y`
+    /// and exchange `−2 Σ_ij r^xᵀ_ij r^y_ij`, `t^x` and `r^x` at
+    /// `(C(δ), c(δ), d(δ))`: `t'^xᵀ t^y + t^xᵀ t'^y` and `−2 Σ (r'^x · r^y +
+    /// r^x · r'^y)`, `t' = L⁻¹ (g^x(D^z) − M^x d^z)` and `r' = L⁻¹
+    /// (T^x[C^z, C] + T^x[C, C^z] − M^x c^z)`.
+    ///
+    /// `fit` is `((c, d), C, D)`: c the fitted occupied pairs on the host,
+    /// `n_aux × n_occ × n_occ` as [`Self::hessian`]'s store, d `2 Σ_i c_ii`,
+    /// C `n_ao × n_occ` and `D = 2 C Cᵀ` on gpu0. `m1` is `M¹` on gpu0, as
+    /// [`HessianInto::cross`] takes it. `first_order` is the run's `C^z`,
+    /// `n_ao × n_occ` a coordinate in the run's order on gpu0: the caller's
+    /// `C U^z_o`, U^z's occupied columns, `−½ S^z` on the occupied rows
+    /// and the CPHF's solution on the virtual. `scratch` is the Hessian's
+    /// resident scratch, carved at two Coulomb pairs
+    /// ([`Self::hessian_scratch`]), then the fitted derivative transform's
+    /// ([`Self::transform_derivative_scratch`]) past it on gpu0. `work` is
+    /// the caller's `(device, host)` buffers of
+    /// [`Self::cubic_first_order_work`] at the run's width, the device one
+    /// on gpu0: the run's derivative blocks, the factors and `D^z`, and on
+    /// the host each coordinate's stores, which the explicit pass reads
+    /// from there as it reads the Hessian's. It takes no lock: the GPU
+    /// guards and the manager's come in `held`. It writes `into` and the
+    /// work, and keeps nothing of the caller's.
+    ///
+    /// `into` is the caller's accumulators on the host, `(three_center,
+    /// exchange, [coulomb, exchange], d^z)`, of which the call writes its
+    /// run's slices alone: `Σ Γ^z d²(mn|P)/dR_x dR_y`, `(3 n_atom)³`
+    /// hartree/bohr³, slice z at `z (3 n_atom)²` and its element `(x, y)`
+    /// at `x 3 n_atom + y`, over the whole Γ^z or, with the second given,
+    /// over the Coulomb pairs' part there and the stores' in the second, as
+    /// [`HessianInto::exchange`]; the cross terms' derivative, Coulomb's
+    /// and exchange's, each laid out as the first; and `d^z`, `n_aux × 3
+    /// n_atom`, column z at `z n_aux`.
+    ///
+    /// # The call
+    ///
+    /// 1. **The run's derivative blocks**: [`Self::transform_derivative`]
+    ///    between C and C over the atoms the run lies on, one run of them,
+    ///    `B^[z] = r^z + ½ m^z B` in the work.
+    /// 2. **Each coordinate z**, in order:
+    ///    - [`Self::transform`] between `C^z` and C, `X = (C | B | C^z)`;
+    ///    - on gpu0 in the ERI buffer, `M^z c` by two gemms from `M¹`'s rows
+    ///      on z's atom, `L⁻¹` on it, then `L⁻ᵀ` over `[X, B^[z] − ½ L⁻¹ M^z
+    ///      c]` at once: `c^z_U` and `c^z_R`, down to the host, where `c^z`
+    ///      and `d^z` are summed;
+    ///    - `D^z` by two gemms, and the right factors;
+    ///    - one [`Self::hessian`] call: the explicit pass over the store
+    ///      `[2 c | c^z]` between C and `[C^z | C]` at s = −1 and the pairs
+    ///      `(d^z, D)` and `(d, D^z)`, which is Γ^z since `(mn|P)` is
+    ///      symmetric in m and n; and the cross terms of the store `[c | c]`
+    ///      between C and `[C | C]` with `(d, D)` against the partner
+    ///      `[2 c^z_U | c^z_R]` between C and `[2 C^z | 0]` with
+    ///      `(d^z, D^z)`, half the derivative: the partner's r is `r'` (its
+    ///      second block's zero factor leaves `−L⁻¹ M^x c^z_R`), paired with
+    ///      `r` twice. Its cross slices are doubled.
+    ///
+    /// Every pass is the Hessian's or a transform's, dealt across the GPUs
+    /// as theirs are, so no sum depends on the device count, and a
+    /// coordinate's slices do not depend on the run it is in but by the
+    /// order of the derivative kernels' atomic adds. A coordinate costs a
+    /// transform, an explicit pass at twice the Hessian's store, and a cross
+    /// walk at twice its columns on two sides; the run's derivative
+    /// transform is paid once.
+    ///
+    /// # Errors
+    /// What each pass returns: a launch's, a copy's or the library's
+    /// failure, `Unsupported` past the derivative kernels' reach
+    /// ([`Self::derivatives_reach`]), or when the ERI buffer holds no batch
+    /// of one of them; and `Unsupported` when it does not hold a
+    /// coordinate's store: make the manager with
+    /// [`Self::cubic_first_order_least`].
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If another kind of call carved either scratch,
+    /// or the Hessian's at another count of Coulomb pairs.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
+    #[allow(
+        clippy::type_complexity,
+        reason = "a manager call's inputs spelled out, as the Hessian's store"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        fit.1.len().is_multiple_of(dims.n_ao)
+            && lt!(0, fit.1.len())
+            && 2 * fit.1.len() <= dims.n_ao * dims.n_ao,
+        "C is n_ao × n_occ, n_occ at least 1 and 2 n_occ at most n_ao"
+    )]
+    #[debug_requires(
+        fit.0.0.len() * dims.n_ao * dims.n_ao == dims.n_aux * fit.1.len() * fit.1.len()
+            && fit.0.1.len() == dims.n_aux
+            && fit.2.len() == dims.n_ao * dims.n_ao,
+        "c is n_aux × n_occ × n_occ, d n_aux and D n_ao²"
+    )]
+    #[debug_requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
+    #[debug_requires(
+        lt!(run.0.start, run.0.end) && le!(run.0.end, 3 * bases.0.natoms() as usize),
+        "the run is at least one of the molecule's coordinates"
+    )]
+    #[debug_requires(
+        eq!(run.1.len(), fit.1.len() * run.0.len()),
+        "the first order is n_ao × n_occ a coordinate of the run"
+    )]
+    #[debug_requires(
+        le!(
+            3 * atoms_of(&run.0).len() * dims.n_aux * (fit.1.len() / dims.n_ao).pow(2)
+                + 6 * fit.1.len()
+                + dims.n_ao * dims.n_ao,
+            work.0.len()
+        ) && eq!(
+            work.1.len(),
+            7 * dims.n_aux * (fit.1.len() / dims.n_ao).pow(2)
+        ),
+        "the work holds the run's blocks, factors and D^z, and seven store blocks"
+    )]
+    #[debug_requires(
+        [Some(&*into.0), into.1.as_deref(), Some(&*into.2[0]), Some(&*into.2[1])]
+            .iter()
+            .flatten()
+            .all(|t| t.len() == (3 * bases.0.natoms() as usize).pow(3))
+            && into.3.len() == 3 * bases.0.natoms() as usize * dims.n_aux,
+        "each term is (3 n_atom)³ and d^z n_aux × 3 n_atom"
+    )]
+    #[track_caller]
+    pub fn cubic_first_order(
+        &self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: [&mut ResidentScratch<'_>; 2],
+        fit: ((&[f64], &[f64]), Part<'_, f64>, Part<'_, f64>),
+        m1: Part<'_, f64>,
+        run: (Range<usize>, Part<'_, f64>),
+        work: (&mut impl DeviceSliceMut<f64>, &mut [f64]),
+        into: (&mut [f64], Option<&mut [f64]>, [&mut [f64]; 2], &mut [f64]),
+    ) -> Status {
+        let d = dims;
+        let ((c, dv), c_o, density) = fit;
+        let (coordinates, first_order) = run;
+        let (dev, host) = work;
+        let [h_scratch, t_scratch] = scratch;
+        let (n, q) = (d.n_ao, d.n_aux);
+        let o = c_o.len() / n;
+        let (no, blk) = (n * o, q * o * o);
+        let n3 = 3 * bases.0.natoms() as usize;
+        let slice = n3 * n3;
+        let atoms = atoms_of(&coordinates);
+
+        // The work: the run's derivative blocks, then the cross store's,
+        // the explicit store's and the partner's right factors, and D^z.
+        let blocks_len = 3 * atoms.len() * blk;
+        let (mut blocks, mut rest) = split_at_mut(&mut *dev, blocks_len);
+        let (mut r_a, mut rest) = split_at_mut(&mut rest, 2 * no);
+        let (mut r_e, mut rest) = split_at_mut(&mut rest, 2 * no);
+        let (mut r_x, mut d_z) = split_at_mut(&mut rest, 2 * no);
+        let mut d_z = part_mut(&mut d_z, 0, n * n);
+        // The host's: X, then the explicit store [2 c | c^z], the partner
+        // [2 c^z_U | c^z_R] and the cross store [c | c].
+        let (x, rest) = host.split_at_mut(blk);
+        let (s_e, rest) = rest.split_at_mut(2 * blk);
+        let (s_x, s_a) = rest.split_at_mut(2 * blk);
+
+        // 1. The run's derivative blocks.
+        self.transform_derivative(
+            d,
+            bases,
+            held,
+            t_scratch,
+            atoms.clone(),
+            (c_o, o),
+            (c_o, o),
+            m1,
+            (&mut blocks, atoms.len()),
+            |_, _, _| Ok(()),
+        )?;
+        for (to, scale) in (s_a.chunks_mut(blk).map(|to| (to, 1.0))).chain([(&mut s_e[..blk], 2.0)])
+        {
+            to.iter_mut().zip(c).for_each(|(t, v)| *t = scale * v);
+        }
+        {
+            let gpu = held.gpu(GPU0);
+            for half in 0..2 {
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut r_a, half * no, no), &c_o)?;
+            }
+        }
+
+        let aux_blocks = atom_blocks(bases.1);
+        let (three_center, mut exchange, [cross_j, cross_k], fitted) = into;
+        for (zl, z) in coordinates.clone().enumerate() {
+            let stage = fb_core_gpu::scope!("first-order store");
+            let cz = part(&first_order, no * zl, no);
+            // X_Q,ij = (C_i | Q | C^z_j), the store's layout at left C.
+            self.transform(d, bases.0, held, (cz, o), (c_o, o), &mut *x)?;
+            // c^z_U and c^z_R on gpu0, into the partner's two blocks.
+            let bz = part(&blocks, (z - 3 * atoms.start) * blk, blk);
+            self.first_order_store(
+                d,
+                held.gpu(GPU0),
+                (z, &aux_blocks[z / 3].1),
+                (c, &*x, o),
+                (bz, m1),
+                &mut *s_x,
+            )?;
+            let (u, rz) = s_x.split_at_mut(blk);
+            let fz = &mut fitted[q * z..q * (z + 1)];
+            fz.fill(0.0);
+            for b in 0..o {
+                for a in 0..o {
+                    let (ab, ba) = (q * (a + o * b), q * (b + o * a));
+                    for p in 0..q {
+                        s_e[blk + ab + p] = u[ab + p] + u[ba + p] + rz[ab + p];
+                    }
+                }
+            }
+            for i in 0..o {
+                let ii = q * (i + o * i);
+                for p in 0..q {
+                    fz[p] += 2.0 * s_e[blk + ii + p];
+                }
+            }
+            u.iter_mut().for_each(|v| *v *= 2.0);
+            // D^z = 2 (C^z Cᵀ + C C^zᵀ), and the factors [C^z | C] and
+            // [2 C^z | 0].
+            {
+                let gpu = held.gpu(GPU0);
+                let (ni, oi) = (n as i32, o as i32);
+                for (first, second, beta) in [(&cz, &c_o, 0.0), (&c_o, &cz, 1.0)] {
+                    gpu.gemm(
+                        OP_N, OP_T, ni, ni, oi, 2.0, first, ni, second, ni, beta, &mut d_z, ni,
+                    )?;
+                }
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut r_e, 0, no), &cz)?;
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut r_e, no, no), &c_o)?;
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    oi,
+                    2.0,
+                    &cz,
+                    ni,
+                    0.0,
+                    &cz,
+                    ni,
+                    &mut part_mut(&mut r_x, 0, no),
+                    ni,
+                )?;
+                gpu.stream().zero(&mut part_mut(&mut r_x, no, no))?;
+                stage.end([gpu.stream()])?;
+            }
+
+            // The explicit pass at Γ^z and the cross terms' derivative.
+            let at = z * slice;
+            let (dz_host, dz_dev) = (&fitted[q * z..q * (z + 1)], part(&d_z, 0, n * n));
+            let (r_a, r_e, r_x) = (
+                part(&r_a, 0, 2 * no),
+                part(&r_e, 0, 2 * no),
+                part(&r_x, 0, 2 * no),
+            );
+            let side_a = (&*s_a, c_o, r_a, (dv, density));
+            let side_x = (&*s_x, c_o, r_x, (dz_host, dz_dev));
+            let [j, k] = [&mut cross_j[at..at + slice], &mut cross_k[at..at + slice]];
+            self.hessian(
+                d,
+                bases,
+                held,
+                h_scratch,
+                &[(dz_host, density), (dv, dz_dev)],
+                (&*s_e, c_o, r_e, -1.0),
+                HessianInto {
+                    three_center: &mut three_center[at..at + slice],
+                    exchange: exchange.as_mut().map(|h| &mut h[at..at + slice]),
+                    gradient: None,
+                    cross: Some((m1, [side_a, side_x], [&mut *j, &mut *k])),
+                    localized: None,
+                },
+            )?;
+            j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
+        }
+        Ok(())
+    }
+
+    /// A coordinate z's two parts of `c^z` on gpu0, in the ERI buffer
+    /// ([`store_layout`]): c and `X` up a column at a time, `t = M^z c`
+    /// from `M¹[k]`'s rows on z's atom's aux functions `pa` and their
+    /// transpose, `t = L⁻¹ t`, then `w = B^[z] − ½ t` beside `y = X`, and
+    /// `L⁻ᵀ` over both; `[y, w]` down into `out`, `2 n_aux n_occ²`.
+    #[allow(clippy::too_many_lines, reason = "the store, step for step")]
+    fn first_order_store(
+        &self,
+        d: &EriDims,
+        gpu: &mut GpuResources,
+        (z, pa): (usize, &Range<usize>),
+        (c, x, o): (&[f64], &[f64], usize),
+        (bz, m1): (Part<'_, f64>, Part<'_, f64>),
+        out: &mut [f64],
+    ) -> Status {
+        let q = d.n_aux;
+        let blk = c.len();
+        let col = q * o;
+        let l = store_layout(d, o);
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        let st = &mut state[GPU0];
+        if l.r.bytes() > st.buf.len() || l.p.bytes() > st.pinned.len() {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu: the cubic's first-order store takes {} bytes of the ERI \
+                 buffer and {} of its pinned staging, and they hold {} and {}; raise it, and make \
+                 the manager with EriManager::cubic_first_order_least",
+                l.r.bytes(),
+                l.p.bytes(),
+                st.buf.len(),
+                st.pinned.len()
+            )));
+        }
+        let ring: &ForkStream = &st.ring[0];
+        let (buf, pinned) = (&mut st.buf, &mut st.pinned);
+        let mut cd = buf.tenant(&l.r.span::<f64>(l.c, blk));
+        let mut t = buf.tenant(&l.r.span::<f64>(l.t, blk));
+        let mut yw = buf.tenant(&l.r.span::<f64>(l.yw, 2 * blk));
+        // c and X up, a column at a time, behind the GPU's work so far.
+        ring.fork_from(gpu.stream())?;
+        let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_col, col));
+        for (from, to) in [(c, &mut cd), (x, &mut yw)] {
+            for j in 0..o {
+                h_col.copy_from_slice(&from[col * j..col * (j + 1)]);
+                let up = ring
+                    .stream()
+                    .upload(&mut part_mut(&mut *to, col * j, col), h_col)?;
+                h_col = ring_wait!(up)?;
+            }
+        }
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        // t = M^z c: M¹[k]'s rows on the atom against c, and their
+        // transpose against c's rows on the atom.
+        let (qi, oo) = (q as i32, (o * o) as i32);
+        let (qa, k) = (pa.len() as i32, z % 3);
+        let m1k = part(&m1, k * q * q, q * q);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            qi,
+            oo,
+            qa,
+            1.0,
+            &part(&m1k, pa.start, q * q - pa.start),
+            qi,
+            &part(&cd, pa.start, blk - pa.start),
+            qi,
+            0.0,
+            &mut t,
+            qi,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            qa,
+            oo,
+            qi,
+            1.0,
+            &part(&m1k, pa.start, q * q - pa.start),
+            qi,
+            &cd,
+            qi,
+            1.0,
+            &mut part_mut(&mut t, pa.start, blk - pa.start),
+            qi,
+        )?;
+        let (left, lower, non_unit) = (
+            wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
+            wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+            wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+        );
+        let l_fac = &self.l[GPU0];
+        fb_recipes::trsm(
+            gpu, left, lower, OP_N, non_unit, qi, oo, 1.0, l_fac, qi, &mut t, qi,
+        )?;
+        // w = B^[z] − ½ L⁻¹ M^z c, then L⁻ᵀ over [X, w].
+        gpu.geam(
+            OP_N,
+            OP_N,
+            qi,
+            oo,
+            1.0,
+            &bz,
+            qi,
+            -0.5,
+            &t,
+            qi,
+            &mut part_mut(&mut yw, blk, blk),
+            qi,
+        )?;
+        fb_recipes::trsm(
+            gpu,
+            left,
+            lower,
+            OP_T,
+            non_unit,
+            qi,
+            2 * oo,
+            1.0,
+            l_fac,
+            qi,
+            &mut yw,
+            qi,
+        )?;
+        // Both down, a column at a time.
+        ring.fork_from(gpu.stream())?;
+        for j in 0..2 * o {
+            let down = ring.stream().download(h_col, &part(&yw, col * j, col))?;
+            h_col = ring_wait!(down)?;
+            out[col * j..col * (j + 1)].copy_from_slice(&h_col);
+        }
+        ring.record_join()?;
+        ring.join_into(gpu.stream())
+    }
 }
 
 #[cfg(test)]

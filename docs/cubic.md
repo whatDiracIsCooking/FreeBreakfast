@@ -264,12 +264,21 @@ sum depends on the device count:
   `EriManager::hessian`'s explicit pass takes, a store with its factors and
   scale and Coulomb pairs; `CubicInto::hessian` runs `ssd2eri3` at the same
   Γ beside it. `EriManager::derivatives_reach` gains the cubic's arm.
-- The first-order explicit pass and cross terms (#2799): the stores of a
-  run of coordinates, formed from the kept U^x and the fit by "The
-  first-order quantities", one `ssd2eri3` pass a coordinate into slice z,
-  and the cross walk with the first-order partner into the same slices.
-  `EriManager::cubic_first_order_least` and `_fits` answer the plan's
-  question at a run of one coordinate.
+- `EriManager::cubic_first_order` (#2799), the first-order explicit pass
+  and cross terms over a run of coordinates: the derivative along z, at
+  fixed integrals, of `EriManager::hessian`'s terms at the stores of
+  `C + δ C^z`, `C^z = C U^z_o` the caller's from the kept U^x. The run's
+  `B^[z]` by one `transform_derivative` between C and C; for each z,
+  `(C | B | C^z)` by `transform`, `c^z = c^z_U + c^z_Uᵀ + c^z_R` (the
+  orbitals' part `M⁻¹ (C|·P|C^z)` and the integrals' `M⁻¹ (T^z − M^z c)`)
+  and `d^z = 2 Σ_i c^z_ii` on gpu0, then one `hessian` call: the explicit
+  pass over `[2 c | c^z]` between C and `[C^z | C]` at the pairs
+  `(d^z, D)`, `(d, D^z)`, which is Γ^z, and the cross terms of `[c | c]`
+  against the partner `[2 c^z_U | c^z_R]` between C and `[2 C^z | 0]`
+  with `(d^z, D^z)`, doubled, into slice z. Every pass is the Hessian's or
+  a transform's. `EriManager::cubic_first_order_least` and `_fits` answer
+  the plan's question at a run of one coordinate, and
+  `cubic_first_order_work` sizes the caller's buffers for a run's width.
 - `EriManager::jk_derivative_first_order` (#2800): `V^z_y = Σ_P T^z_P
   L_y (d_P I − c_P)` at several first-order left factors `L_y = C U^y_o`
   against the right factor C_o, the fit (d and C_o's pairs c) held fixed
@@ -288,7 +297,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 |---|---|---|
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
-| c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a run of coordinates at a time in the ERI buffer and freed after the run ([`memory.md`](memory.md), "Batched only") |
+| c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only") |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; a device accumulator for E3's kernel on every GPU |
 
 The runs' widths come from `[eri] mem_per_gpu`, as the Hessian's batches'
