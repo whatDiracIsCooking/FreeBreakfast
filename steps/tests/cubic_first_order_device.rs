@@ -56,6 +56,17 @@
 //! element: the same passes, a coordinate's derivative blocks formed in
 //! another run of atoms, which differ by the order of the kernels' atomic
 //! adds alone.
+//!
+//! **The shared launches** (#2840). Without the cross terms the call's
+//! explicit passes share `ssd2eri3`'s several-density launches, up to
+//! `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` coordinates a launch (the
+//! water's nine in a launch of six and one of three): the three-center
+//! term, Coulomb's and exchange's apart, of one run of every coordinate
+//! against every coordinate a run of its own (one density a launch), and
+//! their sum against the cross terms' call's whole term, each at the same
+//! 1e-10 of its largest element. The kernel forms each density's sum in
+//! another order than the one-density kernel (FelizJueves's
+//! `kernel_d2eri3`, SEVERAL DENSITIES), so the two differ by rounding.
 
 #![allow(
     clippy::disallowed_macros,
@@ -275,6 +286,10 @@ struct Shared {
     /// each configuration, and the Hessian at the displaced stores.
     reference: bool,
     first_order: Vec<f64>,
+    /// The runs of each configuration: the first two with the cross terms
+    /// and the three-center term whole, the rest without the cross terms
+    /// and with Coulomb's and exchange's three-center terms apart, in the
+    /// first two of the configuration's terms.
     configurations: Vec<Vec<Range<usize>>>,
     stores: Stores,
 }
@@ -497,7 +512,8 @@ impl Step<Run> for Probe {
             .collect();
 
         // The call, a configuration of runs at a time.
-        for runs in &s.configurations {
+        for (ci, runs) in s.configurations.iter().enumerate() {
+            let cross_asked = ci < 2;
             let mut terms = [
                 vec![0.0; n3 * n3 * n3],
                 vec![0.0; n3 * n3 * n3],
@@ -519,12 +535,21 @@ impl Step<Run> for Probe {
                     part(m1, 0, 3 * q * q),
                     (run.clone(), part(fo, n * o * run.start, n * o * run.len())),
                     (&mut out.work, &mut out.host[..]),
-                    (
-                        Some((&mut t[..], None)),
-                        Some([&mut j[..], &mut k[..]]),
-                        &mut fitted[..],
-                        &mut out.fitted_pairs[..q * o * o * run.len()],
-                    ),
+                    if cross_asked {
+                        (
+                            Some((&mut t[..], None)),
+                            Some([&mut j[..], &mut k[..]]),
+                            &mut fitted[..],
+                            &mut out.fitted_pairs[..q * o * o * run.len()],
+                        )
+                    } else {
+                        (
+                            Some((&mut t[..], Some(&mut j[..]))),
+                            None,
+                            &mut fitted[..],
+                            &mut out.fitted_pairs[..q * o * o * run.len()],
+                        )
+                    },
                 )?;
             }
             out.calls.push(terms);
@@ -730,10 +755,43 @@ fn check(case: &Case, key: &str) {
         case,
         m,
         &c0,
-        Some((&first_order, vec![singles, vec![0..n3]], Vec::new())),
+        Some((
+            &first_order,
+            vec![singles.clone(), vec![0..n3], vec![0..n3], singles],
+            Vec::new(),
+        )),
     );
     println!("the plan: {:.1} s", start.elapsed().as_secs_f64());
     println!("n_ao {n}, n_aux {q}, n_occ {o}, κ(L) {kappa:.3e}");
+
+    // The shared launches: Coulomb's and exchange's terms of one run of
+    // every coordinate against a coordinate a run, and their sum against
+    // the cross terms' call's whole term.
+    for (t, name) in ["Coulomb's three-center", "exchange's three-center"]
+        .iter()
+        .enumerate()
+    {
+        let (shared, alone) = (&calls[2][t], &calls[3][t]);
+        let big = largest(alone);
+        let off = worst(shared, alone);
+        println!("{name}: shared launches against one a coordinate: {off:.2e} of max {big:.3e}");
+        assert!(big > 0.0, "{name}: the slices are not empty");
+        assert!(
+            off <= 1e-10 * big,
+            "{name}: sharing launches moved it by {off:e}"
+        );
+    }
+    let sum: Vec<f64> = (calls[2][0].iter().zip(&calls[2][1]))
+        .map(|(j, k)| j + k)
+        .collect();
+    let (big, off) = (largest(&calls[1][0]), worst(&sum, &calls[1][0]));
+    println!(
+        "three-center: shared launches' parts summed against the whole: {off:.2e} of max {big:.3e}"
+    );
+    assert!(
+        off <= 1e-10 * big,
+        "three-center: the parts' sum moved by {off:e}"
+    );
 
     let slice = n3 * n3;
     // Each evaluation's rounding, in units of its largest element.

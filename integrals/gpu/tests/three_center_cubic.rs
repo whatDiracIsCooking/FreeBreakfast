@@ -533,7 +533,7 @@ impl Geometry {
                         n_cell,
                         h_cells,
                         &mut d_cells,
-                        dims,
+                        (dims.0, dims.1, dims.2, 1),
                         d_gamma,
                         &mut out,
                     )

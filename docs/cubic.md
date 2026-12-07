@@ -228,7 +228,11 @@ pass's own, summed on the host in GPU order.
    `Γ^z` is a sum of factored terms the Hessian's explicit pass already
    takes: the store c with factors `(C U^z_o, C_o)` and `(C_o, C U^z_o)`,
    the store c^z with `(C_o, C_o)`, and the Coulomb pairs `(d^z, D)` and
-   `(d, D^z)`. One `ssd2eri3` pass a coordinate fills slice z. The store
+   `(d, D^z)`. Without the cross terms, up to six coordinates' Γ^z share
+   an explicit pass, the densities of one launch of `ssd2eri3`'s
+   several-density form, which forms the second-derivative integrals once
+   for all of them and fills each slice z (#2840); with them, one
+   `ssd2eri3` pass a coordinate fills slice z. The store
    c^z needs R^z_ij, taken from `transform_derivative`'s `B^[z]` between
    C_o and C_o a run of atoms at a time (the cross terms' walk consumes its
    own r inside it), and `Uᵀ T + Tᵀ U` at zeroth order, a transform of B
@@ -301,7 +305,13 @@ sum depends on the device count:
   with `(d^z, D^z)`, doubled, into slice z: the derivative of the
   Hessian's cross terms at fixed integrals, which is not E1's fit terms
   (item 3). The run's `c^z` and `d^z` come back to the caller, whose
-  metric weight W^z and E1's fit terms read them. Every pass is the
+  metric weight W^z and E1's fit terms read them. Without the cross terms
+  (`df_cubic`'s call) no `hessian` call is made a coordinate: each
+  coordinate's store, right factor and `D^z` fill a slot of the caller's
+  work, and once `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` (six) slots are
+  full or the run ends one explicit pass takes their Γ^z as the densities
+  of `ssd2eri3_d6`, each with its own store, right factor and pairs,
+  Coulomb's and exchange's terms apart as asked (#2840). Every pass is the
   Hessian's or a transform's. `EriManager::cubic_first_order_least` and `_fits` answer
   the plan's question at a run of one coordinate, and
   `cubic_first_order_work` sizes the caller's buffers for a run's width.
@@ -666,14 +676,27 @@ about 32 times its Hessian's 4.6 s.
 91f19312 (after #2826) and with its walk: `df_cubic` 105.9 s → 38.4 s,
 E1's fit terms 68.7 s → 1.32 s, the process's execute 115.5 s → 47.9 s;
 `cubic.npy` moved by 1.6e-11 of its largest element, the order of the
-kernels' adds. The other rows did not move.
+kernels' adds. Its other rows did not move, but for the "E2's cross
+terms" row, which #2826 had already removed by no longer asking for the
+cross terms ("Open").
+
+#2840 timed benzene again, the same keys and card, the release binary at
+4542650b plus its change, against the same tree with one coordinate a
+launch (its slots cut to one, so each coordinate's explicit pass ran alone
+as before), one run each under the card's lock: E2's explicit passes
+33.37 s ×36 → **10.46 s ×6**, their launches 33.27 s → 10.36 s, the "E2
+and E1's fit terms" scope 34.06 s → 11.12 s, `df_cubic` 38.5 s → 15.6 s
+and the process's execute 48.0 s → 25.1 s. The 36 coordinates take six
+launch groups of six densities; `cubic.npy` moved by 4.1e-11 of its
+largest element, 1.35, the order of the kernels' adds. Its other rows
+did not move.
 
 ## Open
 
-- **The cost.** Benzene's `df_cubic` is 38.4 s since #2826 and #2839
-  (#2839's timing in "What a run measured"), led by E2's 36
-  explicit passes, 34 s, where `ssd2eri3` over several Γ a launch, as
-  `ssgeri3` takes several densities (#2780), is #2840. E1's fit terms,
+- **The cost.** Benzene's `df_cubic` is 15.6 s since #2826, #2839 and
+  #2840 (their timings in "What a run measured"), led by E2's explicit
+  passes, 10.5 s since `ssd2eri3` takes six coordinates' Γ a launch
+  (#2840; 33.4 s a coordinate a launch). E1's fit terms,
   70 s of the table's 134 s, are 1.3 s: `EriManager::three_center_walk`
   forms the derivative integrals once a call for every first order
   (#2839). E1's derivative J/K takes 4.2 s and `cubic_response`'s E0 fit
@@ -690,6 +713,9 @@ kernels' adds. The other rows did not move.
   - #2839's timing, the paragraph after the table, took the "E1's fit
     terms" row from 68.7 s to 1.32 s, `df_cubic` from 105.9 s (after
     #2826) to 38.4 s and the process's execute from 115.5 s to 47.9 s.
+  - #2840's timing, the second paragraph after the table, took the "E2"
+    row from 33.4 s to 10.5 s, `df_cubic` from 38.5 s to 15.6 s and the
+    process's execute from 48.0 s to 25.1 s.
   - #2832 sizes `cubic_response`'s run and block within `[eri]
     mem_per_gpu`; at #2838's change the step took 5.48 s before it and
     5.28 s after, against the table's 5.30 s.
