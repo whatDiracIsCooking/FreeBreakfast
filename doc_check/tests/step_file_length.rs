@@ -35,7 +35,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/df_cubic.rs", 966),
     ("steps/src/steps/eri.rs", 444),
     ("steps/src/steps/gradient.rs", 602),
-    ("steps/src/steps/harmonic.rs", 433),
     ("steps/src/steps/hessian.rs", 1253),
     ("steps/src/steps/hessian_response.rs", 2410),
     ("steps/src/steps/localization.rs", 635),

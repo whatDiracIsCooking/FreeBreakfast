@@ -39,13 +39,13 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
+use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
-use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
 use crate::steps::{Files, GPU0, OP_N, OP_T, Report, read_file, read_record, table, write_file};
@@ -366,7 +366,7 @@ fn normal_modes(
     let vibrations = harmonic.analyse(
         gpu,
         scratch,
-        shared.molecule.atoms(),
+        (&shared.molecule.masses(), &shared.molecule.positions()),
         hessian.total(),
         &mut out.frequencies,
         None,

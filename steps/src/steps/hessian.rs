@@ -47,6 +47,7 @@ use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
+use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -54,7 +55,6 @@ use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
-use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian_response::{HessianResponseStep, batch_least};
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::localization::{Block, BlockLayout, block_layout, localize_block};
@@ -1075,7 +1075,7 @@ impl Step<MainBus> for HessianStep {
         let vibrations = harmonic.analyse(
             held.gpu(GPU0),
             scratch,
-            shared.molecule.atoms(),
+            (&shared.molecule.masses(), &shared.molecule.positions()),
             &out.total,
             &mut out.frequencies,
             Some((&out.derivatives[0], &mut out.intensities)),

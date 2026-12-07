@@ -380,6 +380,7 @@ dependencies = [
  "fb-core-gpu",
  "fb-kernel-abi",
  "log",
+ "serde_json",
  "wwr-sys",
 ]
 
