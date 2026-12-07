@@ -343,6 +343,7 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | A batch's AO stacks: J^(x), K^(x); S^x, h^x | `4 × 3 s n_ao²` | J^(x) and K^(x) in the ERI buffer, the derivative J/K's; S^x and h^x in device scratch on gpu0, with three stacks of pinned staging |
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
 | Under `calculation = "mp2_hessian"`, the DF-MP2 Hessian's chain: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
+| Under `[hessian] first_order_fock`: S^x and `F^[x] = F^(x) + G(D^x)` whole, `Cᵀ X C` | `2 × n_mo² 3 n_atom` | Host heap, whole, `HessianResponseOutput::first_order`; carried as the DF-MP2 chain's stacks are, no device or pinned byte added |
 | B and U | `2 × n_vir n_occ 3 n_atom` | Host heap, whole; U an `Output` |
 | The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
 | A response pass's left factors and sums, `k = 3 s + 3` | `k (n_ao n_occ + n_ao²)`; one sum, not k, with the products from the MO store and no whole stacks | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
@@ -364,6 +365,21 @@ from them on the host. Any other plan, `calculation = "hessian"`'s among
 them, holds and computes what it did. Under `"mp2_hessian"` the stacks
 are among the step's files, and its load reads them
 ([`step_files.md`](step_files.md), "Files").
+
+The cubic force constants' 2n + 1 form reads, for every coordinate, the
+first-order Fock matrix `F^[x] = F^(x) + G(D^x)` and S^x in every MO
+block, occ-occ, vir-occ and vir-vir. `[hessian] first_order_fock`, which
+the calculation that reads them sets, has `hessian_response` keep the
+two by the same carries: S^x and F^(x) against C from the derivative
+J/K's AO stacks, and G(D^x) from the same `build_jk` a batch after its
+CPHF, added to F^(x) on the host, `HessianResponseOutput::first_order`.
+No canonical condition is imposed, so F^[x]'s occupied and virtual
+diagonal blocks hold the first-order orbital energies' block as it is.
+On the vir-occ block it meets the CPHF, `F^[x]_ai − ε_i S^x_ai + (ε_a −
+ε_i) U^x_ai = −r^x_ai` at the solve's residual `r^x = B^x − M U^x`, and
+over the atoms of each axis F^[x] and S^x sum to zero. Off, the default,
+the plan and the files are what they were; beside `"mp2_hessian"`, whose
+stacks hold F^(x) and G(D^x) apart, it is refused.
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
 no new limit is added: the atom batch is the widest whose derivative J/K
@@ -606,6 +622,7 @@ refuses it. An optional `[hessian]` table:
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `"mp2_hessian"` on where the triangle and the store fit the host cap |
 | `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `"mp2_hessian"` |
+| `first_order_fock` | `false` | Keep S^x and the first-order Fock matrix `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, among `hessian_response`'s `Output` and files ("What it holds"): one more fitted J/K pass a batch. A calculation whose later step reads them sets it; set by hand, a Hessian's run exports them. Refused beside `"mp2_hessian"`, whose chain keeps F^(x) and G(D^x) apart |
 | `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.

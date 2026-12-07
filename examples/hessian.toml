@@ -43,5 +43,6 @@ one_electron_bytes = 268435456  # absent, the one-electron second derivatives ar
 explicit_orbital_hessian = false  # absent by default: off here, and under "mp2_hessian" on where it and the MO store fit the host cap; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
 cross_pair_threshold = 1e-6  # absent by default: df_hessian's cross terms over every occupied pair; set, over Pipek-Mezey orbitals sorted along the molecule, a batch's rows past the last pair whose fitted norm ||L^-1 (ij|P)|| reaches it dropped
 mo_store_product = true  # absent by default: on, and a plan the budget refuses with the MO store is planned once more without it, logged; true: the CPHF's products and G(D_S^x) from the store's blocks, refused past the cap; false: a J/K pass over the fitted tensor
+first_order_fock = false  # default false: true keeps S^x and the first-order Fock matrix F^[x] = F^(x) + G(D^x) whole in the MO basis, every block, in hessian_response and its files, one more J/K pass a batch; refused under "mp2_hessian"
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true

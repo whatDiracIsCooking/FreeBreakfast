@@ -2086,6 +2086,16 @@ pub struct HessianTable {
     /// pairs' sum grows with its length and the pair norms do not bound
     /// it (`docs/hessian.md`, "The bars").
     pub cross_pair_threshold: Option<f64>,
+    /// Whether `hessian_response` keeps the first-order Fock matrix
+    /// `F^[x] = F^(x) + G(D^x)` and S^x whole in the MO basis, every block,
+    /// `D^x` the total first-order density, among its `Output` and files
+    /// (`docs/hessian.md`, "What it holds"): one more fitted J/K pass a
+    /// batch, and two `n_mo² × 3 n_atom` stacks on the host heap. A
+    /// calculation whose later step reads them sets it; set by hand, a
+    /// Hessian's run exports them. Refused beside `calculation =
+    /// "mp2_hessian"`, whose chain keeps F^(x) and G(D^x) apart. Default
+    /// false.
+    pub first_order_fock: bool,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -2108,6 +2118,7 @@ impl Default for HessianTable {
             moment_derivatives: 1,
             one_electron_bytes: None,
             cross_pair_threshold: None,
+            first_order_fock: false,
             load: false,
             write: None,
             at: String::new(),
