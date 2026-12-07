@@ -55,6 +55,15 @@ robust fit in four groups by integral derivative order, the CPHF's
 residual at first order, the passes, steps and files, the bars, the model
 that checked the equations, and the issue that builds each piece.
 
+[`step.tmp.md`](step.tmp.md) is the step's contract and how-to, written
+before the refactor's second milestone and built against by it: what a
+step is, its design questions, the config tables as the request, the
+trait item by item with what exists today and what that milestone
+builds, the step's side against its method crate's, and the steps of
+writing one. It is renamed `docs/step.md` and rewritten to what was built
+when the refactor closes, and "A step's design" below, with the step's
+other homes, cites it from then.
+
 Two more documents are reference, not design: [`crates.md`](crates.md),
 every crate and module with what it ports and what it exports, and
 [`build.md`](build.md), how the workspace is built, linked and tested by
