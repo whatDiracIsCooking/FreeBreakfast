@@ -40,13 +40,22 @@ dev = [
     # devtools/format.sh runs it; .clang-format configures it.
     "clang-format==20.1.8",
 ]
+# numpy alone: the pytest cases that check a formula or a written tensor in
+# numpy (test_cubic_formula.py, test_cubic_normal_modes.py) and the tools/
+# modules that import nothing heavier. CI's `test` job syncs it (`uv sync
+# --frozen --group numeric`), so those cases run on every PR; the PySCF and
+# block2 ones stay in `tools`, whose home is the nightly (docs/testing.md
+# "Gates"). `tools` includes it, so numpy is written down once.
+numeric = [
+    "numpy>=2.0",
+]
 # The PySCF tools: tools/atomic_cd's checks, *_from_pyscf.py and the emit/*_reference.py
 # / golden generators (tools/README.md). Not part of
 # `dev` -- nothing on the push gate or in the image needs it, and PySCF is a
 # heavy wheel. Opt in with `uv sync --group tools` (or `uv run --group tools`).
 # tools/basis/ is stdlib-only and needs none of this.
 tools = [
-    "numpy>=2.0",
+    { include-group = "numeric" },
     "pyscf>=2.6",
     # The geometry optimizer PySCF's pyscf.geomopt.geometric_solver drives:
     # experimental/cope_rearrangement's constrained relaxed scans.

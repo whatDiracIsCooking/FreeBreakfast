@@ -11,9 +11,9 @@ is [`hessian.md`](../../docs/hessian.md)'s formula ("The equations") on the
 same model. This file is the reference implementation the cubic's steps read:
 each function below is one group, named as the page names it.
 
-numpy is in the `tools` dependency group, not `dev`, so CI's `test` job skips
-the file; run it with the tools group synced (`uv run --group tools pytest
-tests/pytest/test_cubic_formula.py -rs`).
+numpy is in the `numeric` dependency group (and `tools`, which includes it),
+not `dev`; CI's `test` job syncs it, so the file runs on every PR. By hand:
+`uv run --group numeric pytest tests/pytest/test_cubic_formula.py -rs`.
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ import itertools
 
 import pytest
 
-# before ANY third-party import: numpy is in the `tools` group, not `dev`
-np = pytest.importorskip("numpy", reason="needs the `tools` dependency group")
+# before ANY third-party import: numpy is in the `numeric` group, not `dev`
+np = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
 
 N_AO, N_AUX, N_OCC, N_X = 7, 11, 3, 3
 SEED = 2791

@@ -458,7 +458,8 @@ nothing; CI does.
 | whitespace, end of file, YAML, TOML, merge markers, large files | ✓ | | |
 | tiers 1 to 3 (`cargo test` and `cargo doc -D warnings` over the link-free crates) | | | ✓ `link-free` |
 | tier 4 (clippy, rustdoc and every test of the affected crates that link, on a card) | | ✓ | |
-| fast pytest | | | ✓ `test (3.11)`, `test (3.13)` |
+| fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test (3.11)`, `test (3.13)` |
+| the pytest cases that need the `tools` group (PySCF, block2) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
 | slow pytest, the slow cargo cases, coverage | | | the nightly (`ci.yml`'s `slow`, and `test.py nightly` on this box) |
 
 | Gate | When | Runs | Budget |
@@ -466,6 +467,16 @@ nothing; CI does.
 | `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (clippy and rustdoc, then their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart; past it, a warning |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459) | none; it has the night |
+
+**A pytest case's dependency group decides its home** (#2812). `dev` is
+every job's; a case that needs numpy alone imports it through
+`pytest.importorskip` naming the `numeric` group, which CI's `test` and
+`slow` jobs sync (`uv sync --frozen --group numeric`), so it runs on every
+PR. A case that needs PySCF or block2 names the `tools` group, which
+includes `numeric`: its wheels are too heavy for a per-PR job, so CI skips
+it, by its reason under `-rs`, and its home is the nightly, which runs the
+whole suite in the box's virtualenv, synced `--group tools`. A skip there
+is in the nightly's log by its reason.
 
 **`test.py pr` is no gate.** It is push's tier 4 run by hand over
 `origin/main...HEAD` and the uncommitted tree, for a check before the
