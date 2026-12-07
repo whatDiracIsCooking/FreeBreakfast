@@ -40,13 +40,20 @@
 //!   coordinate x, empty with no orbital frozen; and the field's U^F, μ
 //!   and G(D^F), `field_orbital_response.npy`, `dipole_whole_mo.npy` and
 //!   `field_two_electron_whole_mo.npy`, each `3 × n_mo × n_mo`, element
-//!   `[c][q][p]` the `(p, q)` of component c. Every other calculation's
-//!   set is the eight above.
+//!   `[c][q][p]` the `(p, q)` of component c;
+//! - under `[hessian] first_order_fock` ([`keeps_first_order`]), S^x and
+//!   the first-order Fock matrix `F^[x] = F^(x) + G(D^x)` whole in the MO
+//!   basis, `overlap_derivative_whole_mo.npy` and
+//!   `first_order_fock_whole_mo.npy`, each `3 n_atom × n_mo × n_mo`,
+//!   element `[x][q][p]` the `(p, q)` of coordinate x.
+//!
+//! Every other calculation's set is the eight above.
 //!
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
 //! loads: `[hessian] terms` leaves the response part whole, and
-//! `tolerance` and `max_iterations` only bound the solve.
+//! `tolerance` and `max_iterations` only bound the solve;
+//! `first_order_fock` adds its two files beside the rest.
 
 use std::ops::Range;
 
@@ -172,6 +179,17 @@ use crate::write::write_json;
 /// the AO stacks' space and a pass's sums. Any other calculation charges
 /// and computes none of it.
 ///
+/// **The first-order Fock matrix, under `[hessian] first_order_fock`**
+/// (`docs/hessian.md`, "What it holds"): S^x and `F^[x] = F^(x) +
+/// G(D^x)` whole in the MO basis, every block, by the same carries as the
+/// whole stacks': S^x and F^(x) against C in phase 1, and G(D^x) from one
+/// `build_jk` a batch over `2 C_v U − C_o S^x_oo` after its CPHF, added
+/// to F^(x) on the host. No canonical condition is imposed, so the
+/// occupied and virtual diagonal blocks hold what `F^[x]` holds there. On
+/// the vir-occ block it meets the CPHF: `F^[x]_ai − ε_i S^x_ai + (ε_a −
+/// ε_i) U^x_ai = −r^x_ai`, `r^x = B^x − M U^x`. The field's columns are
+/// not its.
+///
 /// **The field's three columns, with the stacks** (`docs/mp2_hessian.md`,
 /// "The dipole derivative"): a field component F_c perturbs `h` by
 /// `h^[F] = μ_c`, with no overlap, three-center or metric derivative, so
@@ -247,6 +265,9 @@ pub struct HessianResponseOutput {
     /// [`HessianResponseOutput::field`]: U^F, `Cᵀ μ C` and G(D^F),
     /// `n_ao² × 3` each, when the plan keeps the stacks; empty otherwise.
     field: [HeapSlab<f64>; 3],
+    /// [`HessianResponseOutput::first_order`]: S^x and `F^[x]`, `n_ao²` a
+    /// coordinate, under `[hessian] first_order_fock`; empty otherwise.
+    first_order: [HeapSlab<f64>; 2],
     sweeps: usize,
     fp32_sweeps: usize,
     passes: usize,
@@ -369,6 +390,20 @@ impl HessianResponseOutput {
         self.field.each_ref().map(|s| &s[..])
     }
 
+    /// `[S^x, F^[x]]` whole in the MO basis: the overlap derivative and
+    /// the first-order Fock matrix `F^[x] = F^(x) + G(D^x)` at the total
+    /// first-order density `D^x = D_U^x − D_S^x`, every block, its
+    /// diagonal blocks as they come (no canonical condition), each `n_mo
+    /// n_mo × 3 n_atom` column-major, `X^x_pq = C_pᵀ X C_q` at `p + n_mo
+    /// q` of column x. On the vir-occ block `F^[x]_ai − ε_i S^x_ai + (ε_a
+    /// − ε_i) U^x_ai` is the CPHF's residual `−r^x_ai`, `r^x = B^x − M
+    /// U^x`. Kept under `[hessian] first_order_fock` (`docs/hessian.md`,
+    /// "What it holds"); empty otherwise.
+    #[must_use]
+    pub fn first_order(&self) -> [&[f64]; 2] {
+        self.first_order.each_ref().map(|s| &s[..])
+    }
+
     /// The most sweeps a batch's CPHF took.
     #[must_use]
     pub fn sweeps(&self) -> usize {
@@ -386,8 +421,8 @@ impl HessianResponseOutput {
     /// The J/K passes the step made: on the fitted passes (`[hessian]
     /// mo_store_product` off), one a batch for G(D_S^x), and one a sweep
     /// and one for the true residuals for each batch's CPHF; keeping the
-    /// stacks, one more a batch for G(D^x). The MO store's products are
-    /// no J/K pass.
+    /// stacks or the first-order Fock matrix, one more a batch for
+    /// G(D^x). The MO store's products are no J/K pass.
     #[must_use]
     pub fn passes(&self) -> usize {
         self.passes
@@ -502,6 +537,14 @@ pub(crate) fn keeps_stacks(config: &Config) -> bool {
     crate::steps::mp2_hessian::planned(config)
 }
 
+/// Whether the plan keeps S^x and the first-order Fock matrix whole
+/// ([`HessianResponseOutput::first_order`]): `[hessian]
+/// first_order_fock`, which a calculation whose later step reads them
+/// sets. Off for `"hessian"` and `"mp2_hessian"`.
+pub(crate) fn keeps_first_order(config: &Config) -> bool {
+    config.hessian.as_ref().is_some_and(|h| h.first_order_fock)
+}
+
 /// The frozen orbitals of U's frozen-active block under `config`: `[mp2]
 /// frozen_core`'s count when the plan keeps the stacks, else none.
 fn frozen(config: &Config, dims: &Dims) -> usize {
@@ -531,13 +574,14 @@ fn highest(config: &Config) -> usize {
 
 /// Whether a batch of the run makes fitted J/K passes over its response
 /// densities: `[hessian] mo_store_product` off, whose G(D_S^x) and CPHF
-/// products are such passes, or the whole stacks kept
-/// ([`keeps_stacks`]), whose G(D^x) is one. Otherwise both are the MO
+/// products are such passes, or the whole stacks or the first-order Fock
+/// matrix kept ([`keeps_stacks`], [`keeps_first_order`]), whose G(D^x)
+/// is one. Otherwise both are the MO
 /// store's (`docs/hessian.md`, "The CPHF's product from the MO store"),
 /// the derivative J/K run is the batch's one call over the fitted tensor,
 /// and nothing of the batch is sized for a pass's `n_ao²` J and K.
 fn fitted_passes(config: &Config) -> bool {
-    !mo_store::product(config) || keeps_stacks(config)
+    !mo_store::product(config) || keeps_stacks(config) || keeps_first_order(config)
 }
 
 /// The `(device, pinned)` bytes of a `hessian_response` batch of `s`
@@ -755,11 +799,15 @@ impl Step<MainBus> for HessianResponseStep {
     /// keeping the stacks ([`HessianResponseOutput::stacks`]), the three whole MO stacks,
     /// `n_ao² × 3 n_atom` each, and U's frozen-active block, `n_frozen
     /// n_act × 3 n_atom`, and the field's U^F, μ and G(D^F)
-    /// ([`HessianResponseOutput::field`]), `n_ao² × 3` each, on the heap alone.
+    /// ([`HessianResponseOutput::field`]), `n_ao² × 3` each, on the heap
+    /// alone; under `[hessian] first_order_fock`, S^x and `F^[x]`
+    /// ([`HessianResponseOutput::first_order`]), `n_ao² × 3 n_atom` each,
+    /// on the heap alone.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and, loading,
-    /// for a `hessian_response.json` that is not the record. `Unsupported`
+    /// `InvalidConfig` with no `[hessian]` or no `[eri]`, `[hessian]
+    /// first_order_fock` beside `calculation = "mp2_hessian"`, and,
+    /// loading, for a `hessian_response.json` that is not the record. `Unsupported`
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
     /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
@@ -771,6 +819,13 @@ impl Step<MainBus> for HessianResponseStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
         table::<Self, _>(shared.config.hessian.as_ref())?;
         let keep = keeps_stacks(&shared.config);
+        let first = keeps_first_order(&shared.config);
+        if keep && first {
+            return Err(Error::config(
+                "[hessian] first_order_fock beside calculation = \"mp2_hessian\": its chain keeps \
+                 S^x, F^(x) and G(D^x) whole and apart, whose sum is F^[x]",
+            ));
+        }
         if shared.config.loads(Self::NAME) {
             read_record(shared)?;
         }
@@ -832,6 +887,7 @@ impl Step<MainBus> for HessianResponseStep {
             whole: std::array::from_fn(|_| budget.heap(whole)),
             frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
             field: std::array::from_fn(|_| budget.heap(if keep { n * n * DIPOLE } else { 0 })),
+            first_order: std::array::from_fn(|_| budget.heap(if first { n * n * x } else { 0 })),
             sweeps: 0,
             fp32_sweeps: 0,
             passes: 0,
@@ -953,6 +1009,11 @@ impl Step<MainBus> for HessianResponseStep {
         let (s_po, f_po) = (&mut out.s_po, &mut out.f_po);
         let keep = !out.whole[0].is_empty();
         let [s_whole, f_whole, g_whole] = &mut out.whole;
+        // The first-order Fock matrix takes the same carries as the whole
+        // stacks: S^x and F^(x) here, G(D^x) added after each CPHF.
+        let first = !out.first_order[0].is_empty();
+        let carry = keep || first;
+        let [s_first, f_first] = &mut out.first_order;
         let pool = shared.host_pool();
         manager.jk_derivative(
             &dims.eri,
@@ -1071,9 +1132,10 @@ impl Step<MainBus> for HessianResponseStep {
                 let at = 3 * atoms.start * no;
                 s_po[at..at + nob].copy_from_slice(&h_v[..nob]);
                 f_po[at..at + nob].copy_from_slice(&mo_f[..nob]);
-                // Keeping the stacks: S^x and F^(x) carried again, against
-                // C, in place through a sum's space, and brought down.
-                let (h_s, h_t) = if keep {
+                // Keeping the stacks or `F^[x]`: S^x and F^(x) carried again,
+                // against C, in place through a sum's space, and brought
+                // down.
+                let (h_s, h_t) = if carry {
                     let _whole = scope!("whole stacks");
                     for (c, tmp) in cphf.sums.iter_mut().enumerate().take(len) {
                         let at = c * n2;
@@ -1115,8 +1177,13 @@ impl Step<MainBus> for HessianResponseStep {
                     let down_f = side.stream().download(h_t, &part(&hx, 0, stack))?;
                     let (h_s, h_t) = turn_read!(down_s.join(down_f)?)?;
                     let at = 3 * atoms.start * n2;
-                    s_whole[at..at + stack].copy_from_slice(&h_s[..stack]);
-                    f_whole[at..at + stack].copy_from_slice(&h_t[..stack]);
+                    for (whole, from) in [(&mut *s_whole, &h_s), (&mut *f_whole, &h_t)]
+                        .into_iter()
+                        .chain([(&mut *s_first, &h_s), (&mut *f_first, &h_t)])
+                        .filter(|(whole, _)| !whole.is_empty())
+                    {
+                        whole[at..at + stack].copy_from_slice(&from[..stack]);
+                    }
                     (h_s, h_t)
                 } else {
                     (h_s, h_t)
@@ -1523,10 +1590,11 @@ impl Step<MainBus> for HessianResponseStep {
                     field_rotations(&mut out.field[0], &z[..dipole], (n, o));
                 }
             }
-            // Keeping the stacks: G(D^x) at the total first-order density,
-            // one pass over the left factors 2 C_v U − C_o S^x_oo, carried
-            // to Cᵀ G C through the spent AO stacks and brought down.
-            let h_a = if keep {
+            // Keeping the stacks or `F^[x]`: G(D^x) at the total first-order
+            // density, one pass over the left factors 2 C_v U − C_o S^x_oo,
+            // carried to Cᵀ G C through the spent AO stacks and brought
+            // down; `F^[x]` adds it to F^(x).
+            let h_a = if carry {
                 let _whole = scope!("G of the response density");
                 let gpu = held.gpu(GPU0);
                 gpu.gemm_strided_batched(
@@ -1567,6 +1635,9 @@ impl Step<MainBus> for HessianResponseStep {
                     no as i64,
                     li,
                 )?;
+                // The field's densities, the dipole's alone, join the pass
+                // when the plan keeps the stacks.
+                let k = if keep { k.min(len + DIPOLE) } else { len };
                 if k > len {
                     // The field's three densities join the pass: their left
                     // factors −2 C_v Z^c, U^F_vo being −Z^c.
@@ -1590,8 +1661,6 @@ impl Step<MainBus> for HessianResponseStep {
                         DIPOLE as i32,
                     )?;
                 }
-                // The field's densities are the dipole's alone.
-                let k = k.min(len + DIPOLE);
                 cphf.two_electron(held, (manager, shared), orbitals, k)?;
                 let gpu = held.gpu(GPU0);
                 for (c, sum) in cphf.sums.iter().take(len).enumerate() {
@@ -1630,7 +1699,15 @@ impl Step<MainBus> for HessianResponseStep {
                 side.fork_from(gpu.stream())?;
                 let down = side.stream().download(h_a, &part(&sx, 0, stack))?;
                 let h_a = turn_read!(down)?;
-                g_whole[x0 * n2..x0 * n2 + stack].copy_from_slice(&h_a[..stack]);
+                let at = x0 * n2..x0 * n2 + stack;
+                if keep {
+                    g_whole[at.clone()].copy_from_slice(&h_a[..stack]);
+                }
+                if first {
+                    for (f, g) in f_first[at].iter_mut().zip(&h_a[..stack]) {
+                        *f += *g;
+                    }
+                }
                 if k > len {
                     // The field's G(D^F), carried as the batch's were.
                     for c in 0..DIPOLE {
@@ -1820,7 +1897,8 @@ const RECORD: &str = "hessian_response.json";
 /// The step's arrays' files and shapes under `config`, in [`arrays`]'
 /// order (the module doc's "Its files"): the seven of every plan, then,
 /// when it keeps the stacks ([`keeps_stacks`]), the seven more the DF-MP2
-/// Hessian's chain reads.
+/// Hessian's chain reads, or, keeping the first-order Fock matrix
+/// ([`keeps_first_order`]), S^x and `F^[x]` whole.
 fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
     let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
     let v = n.saturating_sub(o);
@@ -1851,12 +1929,19 @@ fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> 
             ("field_two_electron_whole_mo.npy", Vec::from([DIPOLE, n, n])),
         ]);
     }
+    if keeps_first_order(config) {
+        files.extend([
+            ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
+            ("first_order_fock_whole_mo.npy", Vec::from([x, n, n])),
+        ]);
+    }
     files
 }
 
 /// The `Output`'s arrays, in [`array_files`]' order under a plan that
 /// keeps the stacks or not (`keep`): the coordinates' residuals alone,
-/// the moments' being the record's.
+/// the moments' being the record's; and S^x and `F^[x]` where they are
+/// held, which only the plan that keeps them does.
 fn arrays(out: &mut HessianResponseOutput, keep: bool) -> Vec<&mut [f64]> {
     let x = out.coordinates();
     let mut arrays: Vec<&mut [f64]> = Vec::from([
@@ -1873,6 +1958,12 @@ fn arrays(out: &mut HessianResponseOutput, keep: bool) -> Vec<&mut [f64]> {
         arrays.push(&mut out.frozen_active[..]);
         arrays.extend(out.field.iter_mut().map(|s| &mut s[..]));
     }
+    arrays.extend(
+        out.first_order
+            .iter_mut()
+            .filter(|s| !s.is_empty())
+            .map(|s| &mut s[..]),
+    );
     arrays
 }
 
@@ -2013,8 +2104,9 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
     write_json(&dir.join(RECORD), &record)
 }
 
-/// `hessian_response.json` and the arrays' files, seven, or fourteen
-/// where the plan keeps the stacks (the module doc's "Its files").
+/// `hessian_response.json` and the arrays' files, seven, fourteen where
+/// the plan keeps the stacks, or nine where it keeps the first-order Fock
+/// matrix (the module doc's "Its files").
 impl Files for HessianResponseStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         std::iter::once((RECORD, Vec::new()))
@@ -2500,6 +2592,59 @@ mod tests {
             (heap, held),
             (with, [Some(true), None]),
             "at the least, the triangle"
+        );
+    }
+
+    /// `[hessian] first_order_fock` (`docs/hessian.md`, "What it holds"):
+    /// on under `"hessian"`, its two whole stacks' files after the seven
+    /// and two more heap stacks of `n_ao² × 3 n_atom` on the plan; off, the
+    /// seven alone; beside `"mp2_hessian"`, refused naming the key.
+    #[test]
+    fn the_first_order_fock_key_adds_its_two_stacks() {
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let planned = |calculation: &str, on: bool| {
+            let text = format!(
+                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
+            );
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+            let mut config = Config::parse(&text, &dir).unwrap();
+            config.output = None;
+            config.hessian.as_mut().unwrap().first_order_fock = on;
+            crate::run(config, Backing::Dry)
+        };
+        let off = planned("hessian", false).unwrap();
+        let on = planned("hessian", true).unwrap();
+        let shared = on.plan.bus().shared();
+        let (n, x) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
+        let names = |run: &crate::Run| {
+            let shared = run.plan.bus().shared();
+            HessianResponseStep::files(&shared.config, &shared.dims)
+        };
+        let (before, after) = (names(&off), names(&on));
+        assert_eq!(before.len(), 8, "the record and the seven arrays");
+        assert_eq!(after[..8], before[..]);
+        assert_eq!(
+            after[8..],
+            [
+                ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
+                ("first_order_fock_whole_mo.npy", Vec::from([x, n, n])),
+            ]
+        );
+        let heap = |run: &crate::Run| run.plan.bus().ledger().heap_total();
+        assert_eq!(
+            heap(&on) - heap(&off),
+            (2 * n * n * x * size_of::<f64>()) as u64,
+            "the two stacks on the heap"
+        );
+        let refused = planned("mp2_hessian", true).err().expect("refused");
+        assert_eq!(refused.kind, ErrorKind::InvalidConfig);
+        assert!(
+            refused.message.contains("[hessian] first_order_fock"),
+            "{}",
+            refused.message
         );
     }
 

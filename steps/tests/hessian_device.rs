@@ -108,6 +108,11 @@
 //! water dimer's Hessian at the default `[eri] schwarz_threshold` against
 //! the unscreened one, and the unscreened run's U summed over the atoms,
 //! each at a bar derived in the case from the runs' own quantities.
+//!
+//! **The first-order Fock matrix** (`docs/hessian.md`, "What it holds"):
+//! under `[hessian] first_order_fock` the skew water's kept F^[x] and S^x,
+//! the vir-occ block against the CPHF's residual and every block's
+//! translational sum, at the bars the case derives.
 
 #![allow(
     clippy::disallowed_macros,
@@ -1258,4 +1263,130 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_deriv
     }
     println!("{report}");
     assert!(over.is_empty(), "{over:?}: {report}");
+}
+
+/// The bar on each element of `Σ_A F^[3A+k]` and `Σ_A S^(3A+k)`,
+/// hartree/bohr and 1/bohr.
+const TRANSLATION_BAR: f64 = 1e-9;
+
+/// The bar on each element of the vir-occ block's CPHF condition past the
+/// column's true residual: the rounding of the carries.
+const CARRY_BAR: f64 = 1e-10;
+
+/// **The first-order Fock matrix kept** (#2797, `docs/hessian.md`, "What
+/// it holds"): the skew water, its SCF loaded and the CPHF at
+/// [`common::TIGHT_CPHF`], under `[hessian] first_order_fock`, one run.
+///
+/// - **The vir-occ block meets the CPHF.** `F^[x]_ai − ε_i S^x_ai +
+///   (ε_a − ε_i) U^x_ai` is `M U^x − B^x`, the solve's residual `−r^x_ai`,
+///   whose every element the column's true residual norm bounds; past it,
+///   [`CARRY_BAR`] for the rounding: G(D^x) comes from a fitted J/K pass
+///   and the solve's `M U` from the MO store's blocks, the same fitted
+///   tensor, each element a sum of about `√(n_aux n_ao²)` terms of the
+///   size of the elements, some 1e-13 here.
+/// - **The translational sum, every block.** `Σ_A S^(3A+k)` is zero term
+///   by term, the integrals' derivatives summed over their centres, and
+///   `Σ_A F^[3A+k]` the skeleton's likewise plus `G(Σ_A D^(3A+k))`, the
+///   first-order density's sum, which solves M against the residuals' sum:
+///   three columns of at most 1e-10 over λ_min(M), about 0.5 hartree, then
+///   through G's contraction of a few, under [`TRANSLATION_BAR`].
+/// - **Both symmetric**, within `n_ao ε` of their largest element, the
+///   carries' rounding: `Cᵀ X C` of a symmetric X.
+/// - **The files**: `first_order_fock_whole_mo.npy` and
+///   `overlap_derivative_whole_mo.npy` read back to the `Output`'s
+///   stacks exactly.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() {
+    let dir = common::fresh_output("hessian_device_first_order");
+    let mut config = common::loaded(fixture(&case("h2o")), Calculation::Hessian);
+    config.hessian.as_mut().unwrap().first_order_fock = true;
+    config.output = Some(dir.clone());
+    config.hessian_response = Some(fb_steps::StepTable {
+        load: false,
+        write: Some(true),
+    });
+    let run = run(config, Backing::Real).expect("the Hessian calculation runs");
+    let shared = run.plan.bus().shared();
+    let dims = &shared.dims;
+    let (n, o, x, n_atom) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom, dims.n_atom);
+    let (v, n2) = (n - o, n * n);
+    let eps = run.plan.output(ScfStep).epsilon().to_vec();
+    let response = run.plan.output(HessianResponseStep);
+    let [s, f] = response.first_order();
+    assert_eq!((s.len(), f.len()), (n2 * x, n2 * x));
+    let (u, residuals) = (response.u(), response.residuals());
+
+    // The vir-occ block against the CPHF's residual.
+    let mut condition = (0.0_f64, 0, 0.0);
+    for c in 0..x {
+        let worst = (0..o)
+            .flat_map(|i| (0..v).map(move |a| (i, a)))
+            .map(|(i, a)| {
+                let at = c * n2 + (o + a) + n * i;
+                (f[at] - eps[i] * s[at] + (eps[o + a] - eps[i]) * u[a + v * i + v * o * c]).abs()
+            })
+            .fold(0.0, f64::max);
+        if worst - residuals[c] > condition.0 - condition.2 || c == 0 {
+            condition = (worst, c, residuals[c]);
+        }
+    }
+
+    // The translational sum of each axis, every element.
+    let mut sums = [0.0_f64; 2];
+    for (sum, stack) in sums.iter_mut().zip([f, s]) {
+        for k in 0..3 {
+            for e in 0..n2 {
+                let total: f64 = (0..n_atom).map(|a| stack[(3 * a + k) * n2 + e]).sum();
+                *sum = sum.max(total.abs());
+            }
+        }
+    }
+
+    // Symmetry.
+    let asymmetry = |stack: &[f64]| {
+        (0..x)
+            .flat_map(|c| (0..n).flat_map(move |p| (0..n).map(move |q| (c, p, q))))
+            .map(|(c, p, q)| (stack[c * n2 + p + n * q] - stack[c * n2 + q + n * p]).abs())
+            .fold(0.0, f64::max)
+    };
+    let symmetry_bar = |stack: &[f64]| n as f64 * f64::EPSILON * max_abs(stack);
+
+    let report = format!(
+        "skew water, F^[x] and S^x kept: the vir-occ condition's largest element {:.1e} at \
+         coordinate {} against its residual {:.1e} + {CARRY_BAR:e}; max |Σ_A F^[x]| {:.1e}, \
+         max |Σ_A S^x| {:.1e} (bar {TRANSLATION_BAR:e}); asymmetry F^[x] {:.1e} (bar {:.1e}), \
+         S^x {:.1e} (bar {:.1e}); max |F^[x]| {:.2}",
+        condition.0,
+        condition.1,
+        condition.2,
+        sums[0],
+        sums[1],
+        asymmetry(f),
+        symmetry_bar(f),
+        asymmetry(s),
+        symmetry_bar(s),
+        max_abs(f),
+    );
+    println!("{report}");
+    assert!(
+        !condition.0.is_nan() && condition.0 <= condition.2 + CARRY_BAR,
+        "{report}"
+    );
+    assert!(
+        sums.iter().all(|m| !m.is_nan() && *m <= TRANSLATION_BAR),
+        "{report}"
+    );
+    assert!(asymmetry(f) <= symmetry_bar(f), "{report}");
+    assert!(asymmetry(s) <= symmetry_bar(s), "{report}");
+
+    for (file, stack) in [
+        ("overlap_derivative_whole_mo.npy", s),
+        ("first_order_fock_whole_mo.npy", f),
+    ] {
+        let mut read = vec![f64::NAN; n2 * x];
+        fb_io::npy::read_npy_c_into(&dir.join(file), &[x, n, n], &mut read).unwrap();
+        assert_eq!(read, stack, "{file} holds the Output's stack");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
