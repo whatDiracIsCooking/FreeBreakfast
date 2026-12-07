@@ -319,7 +319,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 |---|---|---|
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
-| `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, `s` `hessian_response`'s atom batch, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor |
+| `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `B^[z]` and `v^z`, `n_aux n_occ² 3 s` each, the largest at scale; a block of `b` left factors' transform, `n_aux n_ao b n_occ`; the whole stacks, `H^x·` and the fit's constants) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized; unset, the Hessian's limit raised to a run of one atom, so the step never refuses a molecule for it and logs a run of one at `warn` |
 | c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); `df_cubic` holds every c^x and its `M¹_k c^x` whole on the host for E1's fit terms by pairs (item 3), until a pair of runs at a time is built |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
@@ -474,9 +474,9 @@ hessian_shell ─┬─ one_electron_cubic
   `v^z = L c^z = r^z + (L_z | B | C_o) + its transpose`, `r^z = B^[z] −
   ½ L⁻¹ M^z c` from `transform_derivative` between C_o and C_o a run of
   atoms at a time, and `d^z = 2 L⁻ᵀ tr(v^z)`: no other step's c^z is
-  read. Its runs are `hessian_response`'s atom batch. Its `Output` is the
-  two groups apart, the run's and the block's widths and the passes over
-  B it took.
+  read. Its runs are its own, sized within `[eri] mem_per_gpu` ("What it
+  holds"). Its `Output` is the two groups apart, the run's and the
+  block's widths and the passes over B it took.
 - **`cubic`**, on gpu0 under its lock: the four groups' sum, its largest
   asymmetry under index permutation and its largest sum over the atoms on
   an index, then the symmetrized tensor; the cubic force constants in the

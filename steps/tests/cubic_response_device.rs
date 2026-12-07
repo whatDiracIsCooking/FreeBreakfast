@@ -19,16 +19,20 @@
 //!   contractions of first-order stacks of order ten, so a few 1e-9 of
 //!   an element of order one. A dropped or mis-signed term is an O(1e-2)
 //!   part of an element.
-//! - **The widths**: the run at the least `[eri] mem_per_gpu` the plan
-//!   takes, its runs and blocks the narrowest, against the run with the
-//!   key unset, every atom a run: each group within 1e-10 of its largest
-//!   element, the same sums in another order (`n ε` of terms of order
-//!   ten). The least's run of one atom splits the MO stacks S^x and κ^x
-//!   into three runs on the device, the widest's holds them in one.
+//! - **The widths**: the run at the least `[eri] mem_per_gpu` at which
+//!   the plan is accepted and `hessian_response` takes every atom a batch,
+//!   the step's own runs and blocks there narrower (`docs/cubic.md`, "What
+//!   it holds"), against the run with the key unset, every atom a run:
+//!   each group within 1e-10 of its largest element, the same sums in
+//!   another order (`n ε` of terms of order ten). The narrow run of one
+//!   atom splits the MO stacks S^x and κ^x into three runs on the device,
+//!   the widest's holds them in one.
 //!
 //! Beside them, the step's placement (`docs/cubic.md`, "Steps"): the
 //! manager's lock and every GPU's. NaN-filled, under the allocation record
-//! (`tests/common`).
+//! (`tests/common`). And, with no device (dry), gly5's run in cc-pVDZ /
+//! cc-pVDZ-JKFIT sized within a set key, its own device scratch past the
+//! run's calls' least within it, and the run's width with the key unset.
 
 #![allow(
     clippy::disallowed_macros,
@@ -37,12 +41,13 @@
 
 mod common;
 
-use fb_core_gpu::budget::{Backing, LockId, ManagerId};
+use fb_core_gpu::budget::{Backing, Kind, LockId, ManagerId};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, CubicResponseStep, EriStep, GuessStep, HessianResponseStep,
-    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    Calculation, Config, CoreHamiltonianStep, CubicResponseStep, EriStep, GuessStep,
+    HessianResponseStep, HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep,
+    OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -53,13 +58,19 @@ const REFERENCE_BAR: f64 = 1e-8;
 /// The narrowest widths against the widest, of each group's largest.
 const WIDTHS_BAR: f64 = 1e-10;
 
-/// The chain to the SCF, loaded, then `hessian_shell`,
-/// `hessian_response` under `[hessian] first_order_fock` and the step, at
-/// `[eri] mem_per_gpu` `mem`, executed.
-fn executed(mem: Option<u64>) -> Plan<MainBus> {
+/// The skew water's config: its SCF loaded, `[hessian] first_order_fock`,
+/// `[eri] mem_per_gpu` `mem`.
+fn water(mem: Option<u64>) -> Config {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
     config.hessian.as_mut().expect("[hessian]").first_order_fock = true;
     config.eri.as_mut().expect("[eri]").mem_per_gpu = mem;
+    config
+}
+
+/// The chain to the SCF, then `hessian_shell`, `hessian_response` and the
+/// step, over `config` and `backing`, budgeted: the plan, or the refusal.
+// FULL CHAIN: the step reads the Hessian's response, which reads the SCF.
+fn budgeted(config: Config, backing: Backing) -> fb_core::error_handling::Result<Plan<MainBus>> {
     let mut dag = Dag::new();
     dag.add(OverlapStep)
         .add(CoreHamiltonianStep)
@@ -73,10 +84,16 @@ fn executed(mem: Option<u64>) -> Plan<MainBus> {
         .add(HessianResponseStep)
         .add(CubicResponseStep);
     let executor = Executor::new(config.resources.host_task_threads);
-    let plan = dag
-        .build(MainBus::setup(config, Backing::Real).unwrap())
-        .unwrap();
-    plan.budget(&executor).unwrap();
+    let plan = dag.build(MainBus::setup(config, backing)?)?;
+    plan.budget(&executor)?;
+    Ok(plan)
+}
+
+/// The skew water's chain and the step at `[eri] mem_per_gpu` `mem`,
+/// executed.
+fn executed(mem: Option<u64>) -> Plan<MainBus> {
+    let plan = budgeted(water(mem), Backing::Real).unwrap();
+    let executor = Executor::new(plan.bus().shared().config.resources.host_task_threads);
     let times = plan.execute(&executor).expect("the chain and the step run");
     assert!(plan.output(ScfStep).converged());
     let step = times
@@ -95,7 +112,7 @@ fn executed(mem: Option<u64>) -> Plan<MainBus> {
 /// one atom: the ERI's build, `hessian_response`'s derivative J/K run and
 /// pass of its six response densities (three coordinates, the dipole's
 /// three), and the step's derivative transform and transforms.
-fn least_mem_per_gpu(plan: &Plan<MainBus>) -> u64 {
+fn least_calls(plan: &Plan<MainBus>) -> u64 {
     let shared = plan.bus().shared();
     let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
     let (n, o) = (dims.n_ao, dims.n_beta);
@@ -144,29 +161,115 @@ fn the_skew_waters_response_groups_match_the_reference_and_their_widths() {
         "E0 is {off:e} off the reference, of {largest:e}"
     );
 
-    let narrow = executed(Some(least_mem_per_gpu(&wide)));
+    let n_atom = wide.bus().shared().dims.n_atom;
+    let mem = narrow_mem_per_gpu(least_calls(&wide), n_atom);
+    let narrow = executed(Some(mem));
     let tight = narrow.output(CubicResponseStep);
+    let batch = narrow.output(HessianResponseStep).atoms();
     println!(
-        "at the least: {} atoms a run, {} left factors a block",
+        "at {mem} bytes: {} atoms a run, {} left factors a block; hessian_response's batch {batch}",
         tight.atoms(),
         tight.block()
     );
-    let n_atom = wide.bus().shared().dims.n_atom;
+    assert!(
+        tight.atoms() < batch,
+        "the step's run is its own, narrower than the Hessian's batch"
+    );
     assert!(
         tight.atoms() < out.atoms() && tight.block() < out.block(),
-        "the least widths are narrower"
+        "the narrow widths are narrower"
     );
     assert!(
         out.atoms() == n_atom && tight.atoms() < n_atom,
-        "the widest holds the stacks whole, the least splits them"
+        "the widest holds the stacks whole, the narrow splits them"
     );
     for (name, a, b) in [("E1", tight.e1(), out.e1()), ("E0", tight.e0(), out.e0())] {
         let (largest, off) = (max_abs(b), max_abs_difference(a, b));
-        println!("{name} at the least widths: {off:.2e} of {largest:.3e}");
+        println!("{name} at the narrow widths: {off:.2e} of {largest:.3e}");
         assert!(largest > 1e-2, "{name} is not empty");
         assert!(
             off <= WIDTHS_BAR * largest,
             "{name}: {off:e} of {largest:e}"
         );
+    }
+}
+
+/// The least `[eri] mem_per_gpu`, from `least` up, at which the skew
+/// water's plan is accepted (dry) and `hessian_response` takes all
+/// `n_atom` atoms a batch: the larger of the least the step's run of one
+/// atom fits at and the least the Hessian's whole batch does, each found
+/// by bisection over dry plans, both monotone in the key.
+fn narrow_mem_per_gpu(least: u64, n_atom: usize) -> u64 {
+    let lowest = |accepts: &dyn Fn(u64) -> bool| {
+        let (mut lo, mut hi) = (least, least);
+        while !accepts(hi) {
+            (lo, hi) = (hi, 2 * hi);
+        }
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            if accepts(mid) { hi = mid } else { lo = mid }
+        }
+        hi
+    };
+    let step = lowest(&|mem| budgeted(water(Some(mem)), Backing::Dry).is_ok());
+    let whole = lowest(&|mem| {
+        budgeted(water(Some(mem)), Backing::Dry)
+            .is_ok_and(|plan| plan.output(HessianResponseStep).atoms() == n_atom)
+    });
+    step.max(whole)
+}
+
+/// gly5's run in cc-pVDZ / cc-pVDZ-JKFIT, budgeted with no device: at a
+/// set key of 4 GiB its own device scratch beside the run's calls' least
+/// is within the key, a run narrower than every atom; with the key unset
+/// it is planned at the run its line names (`docs/cubic.md`, "What it
+/// holds").
+#[test]
+fn gly5s_run_is_sized_within_the_key() {
+    let config = |mem: Option<u64>| {
+        let text = "[molecule]\nxyz = \"gly5.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
+                    aux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\nfirst_order_fock = true\n";
+        let mut config = Config::parse(text, &common::geometry("")).unwrap();
+        config.output = None;
+        config.eri.as_mut().unwrap().mem_per_gpu = mem;
+        config
+    };
+    for mem in [Some(4u64 << 30), None] {
+        let plan = budgeted(config(mem), Backing::Dry).unwrap();
+        let shared = plan.bus().shared();
+        let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
+        let out = plan.output(CubicResponseStep);
+        let scratch = plan
+            .bus()
+            .ledger()
+            .regions()
+            .into_iter()
+            .filter(|r| r.step == "cubic_response" && r.gpu == 0 && r.kind == Kind::Device)
+            .map(|r| r.bytes)
+            .sum::<u64>();
+        println!(
+            "gly5, [eri] mem_per_gpu {mem:?}: {} of {} atoms a run, {} left factors a block, \
+             {scratch} bytes of device scratch; hessian_response's batch {}",
+            out.atoms(),
+            dims.n_atom,
+            out.block(),
+            plan.output(HessianResponseStep).atoms()
+        );
+        assert!(out.atoms() >= 1 && out.atoms() < dims.n_atom);
+        if let Some(mem) = mem {
+            let (n, o) = (dims.n_ao, dims.n_beta);
+            let records = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+            let records = EriManager::transform_derivative_scratch(&dims.eri, records).0 as u64;
+            let least = [
+                EriManager::jk_derivative_least(&dims.eri, aux, o, 1).0,
+                EriManager::transform_derivative_least(&dims.eri, aux, (o, o)).0,
+                EriManager::transform_least(&dims.eri, (out.block() * o, n)).0,
+            ]
+            .into_iter()
+            .max()
+            .unwrap() as u64;
+            let own = scratch - records;
+            assert!(least + own <= mem, "{least} + {own} past {mem}");
+        }
     }
 }
