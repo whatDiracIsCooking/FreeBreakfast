@@ -427,8 +427,8 @@ fn the_default_screen_keeps_the_cubic() {
     let screened = at_defaults(None, true, true);
     assert_eq!(none.dropped, 0, "threshold 0 drops nothing");
     assert!(screened.dropped >= 1, "the default screen drops a pair");
-    let (s_e, s_f) = column_sensitivities(&none, &screened);
-    let (lambda_min, _) = orbital_hessian_bounds(&none);
+    let (s_e, s_f) = column_sensitivities(none, screened);
+    let (lambda_min, _) = orbital_hessian_bounds(none);
     let (mu, r, beta) = (REDUCED_EXPONENT, largest_distance(), screened.dropped_bound);
     let (u, c) = (none.u.max(screened.u), none.c_norms);
     let k = 12.0 * B_SECOND / lambda_min;
