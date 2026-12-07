@@ -33,6 +33,7 @@ use serde::Deserialize;
 
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
+use crate::steps::df_cubic::DfCubicOutput;
 use crate::steps::gradient::{DfGradientOutput, GradientOutput};
 use crate::steps::guess::GuessOutput;
 use crate::steps::hessian::{DfHessianOutput, HessianOutput};
@@ -2844,6 +2845,7 @@ pub struct MainBus {
     pub(crate) one_electron_hessian: Slot<OneElectronHessianOutput>,
     pub(crate) one_electron_cubic: Slot<OneElectronCubicOutput>,
     pub(crate) cubic_response: Slot<CubicResponseOutput>,
+    pub(crate) df_cubic: Slot<DfCubicOutput>,
     pub(crate) df_hessian: Slot<DfHessianOutput>,
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
@@ -3030,6 +3032,7 @@ impl MainBus {
             one_electron_hessian: Slot::new(),
             one_electron_cubic: Slot::new(),
             cubic_response: Slot::new(),
+            df_cubic: Slot::new(),
             df_hessian: Slot::new(),
             hessian_response: Slot::new(),
             stability: Slot::new(),

@@ -20,6 +20,7 @@ macro_rules! solver_flag {
 pub mod core_hamiltonian;
 pub(crate) mod cphf;
 pub mod cubic_response;
+pub mod df_cubic;
 pub mod eri;
 pub mod gradient;
 pub mod guess;
@@ -604,7 +605,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 33, "the steps");
+        assert_eq!(steps, 34, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric
