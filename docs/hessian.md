@@ -901,7 +901,8 @@ families at six jobs on CUDA: `ssd2eri3`'s 135 in 1,461 s, the slowest
 The spherical families' CSR tables are in global memory (`__device__
 const`), not `__constant__` (FelizJueves#766): `ssgeri3`, `ssxeri3` and
 `ssd2eri3` hold about 94 KB of tables together, past the one 64 KiB
-constant bank the kernel library's single CUDA device link shares. The
+constant bank the kernel library's single CUDA device link shared then
+(each unit is its own module since #2863). The
 global form of one `ssgeri3` class took 1.027× as long on the RTX 3080
 (FelizJueves#767).
 

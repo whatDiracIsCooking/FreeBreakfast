@@ -238,17 +238,27 @@ function(fb_add_kernel_library module)
   endif()
 
   if(FREE_BREAKFAST_GPU_BACKEND STREQUAL "CUDA")
-    # Separable compilation with the device link resolved inside the .so, so
-    # nothing relocatable crosses the ABI and a launcher may launch
-    # specializations another unit defines (docs/gpu_layer.md, "Build"). The
-    # shared cudart, not CMake's static default: a static copy here would keep
-    # its own last error, which wwr_get_last_error() could never read.
+    # Each unit whole, its own module, with no device link: the runtime loads
+    # a module whole at its first launch, and one device link made the
+    # integrals library one 434 MB image loaded in every process's first
+    # integral (#2863). A launcher launches a specialization another unit
+    # defines through that unit's host stub, made public by
+    # -static-global-template-stub=false, and --no-undefined fails the link
+    # when no unit defines it (docs/gpu_layer.md, "Build"). The shared
+    # cudart, not CMake's static default: a static copy here would keep its
+    # own last error, which wwr_get_last_error() could never read.
+    target_compile_options(
+      ${name}
+      PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-static-global-template-stub=false>
+    )
+    if(NOT FREE_BREAKFAST_ASAN)
+      target_link_options(${name} PRIVATE LINKER:--no-undefined)
+    endif()
     set_target_properties(
       ${name}
       PROPERTIES CUDA_STANDARD 20
                  CUDA_STANDARD_REQUIRED ON
-                 CUDA_SEPARABLE_COMPILATION ON
-                 CUDA_RESOLVE_DEVICE_SYMBOLS ON
+                 CUDA_SEPARABLE_COMPILATION OFF
                  CUDA_RUNTIME_LIBRARY Shared
                  CUDA_COMPILER_LAUNCHER "${FB_KERNEL_OBJECT_CACHE}"
     )

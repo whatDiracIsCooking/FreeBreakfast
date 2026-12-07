@@ -1218,10 +1218,19 @@ phase's general pass, any two weights, divided by Δ or by one:
 `fb_mp2_combine_tiles`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
-library's bindings declare that this list does not name. Under CUDA each uses
-separable compilation with the device link resolved inside the `.so`
-(`CUDA_RESOLVE_DEVICE_SYMBOLS`), so nothing relocatable crosses the ABI, and
-links the shared vendor runtime, not CMake's static default, so that the
+library's bindings declare that this list does not name. Under CUDA each
+compiles every `.cu` whole, its own module, with no device link, as a HIP
+build does: a launcher launches a specialization another unit defines through
+the host stub that unit exports (`-static-global-template-stub=false`),
+that unit registers its own code, and the library's link refuses an
+undefined symbol (`--no-undefined`), so a specialization no unit defines
+fails the build as a device link would have. The runtime loads a module whole at its
+first launch in a process, so one device link made the integrals library one
+434 MB sm_86 image that cost 0.9 s, and its first function 0.4 s more, in
+every process's first integral (#2863); a unit's module is 0.17 MB at the
+median and 1.4 MB at most, and loads in milliseconds. The library on disk is
+larger, 360 MB against 128 MB, since the units' small images go uncompressed. Each links the shared vendor runtime, not CMake's static
+default, so that the
 launches inside it and the C ABI's `wwr_get_last_error()` read the same
 last error. Under HIP the `.cu` compiles as C++ with `hip::device` private
 to the library. A library links no other, and includes none of another's

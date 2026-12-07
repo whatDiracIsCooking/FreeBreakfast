@@ -4,7 +4,7 @@
 # the gather over density fitting's packed shell-pair map, the unpack of a
 # host-built packed lower triangle and the conventional ERI's row batches, with
 # no C++ launcher behind them -- with the
-# FelizJueves units they launch, one shared object with its own device link,
+# FelizJueves units they launch, one shared object, each unit its own module,
 # which fb-integrals-sys (../sys) links (docs/gpu_layer.md, "Build"). Built from
 # these forked sources, device_headers and FelizJueves's include/ alone: nothing
 # of the C++ tree is compiled or included.

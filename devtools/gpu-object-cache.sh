@@ -59,7 +59,7 @@ CACHE_ROOT=${BUILD_OBJECT_CACHE_DIR:-${PRIMARY_ROOT:-$REPO_ROOT}/.build-object-c
 # ---------------------------------------------------------------------------
 # Parse the real compiler invocation: <compiler> <args...>, e.g.
 #   nvcc -forward-unknown-to-host-compiler $DEFINES $INCLUDES $FLAGS \
-#        -MD -MT $out -MF $DEP_FILE -x cu -rdc=true -c $in -o $out
+#        -MD -MT $out -MF $DEP_FILE -x cu -c $in -o $out
 #   clang++ $DEFINES $INCLUDES $FLAGS -MD -MT $out -MF $DEP_FILE -o $out -c $in
 # (the second is HIP, $FLAGS carrying `-x hip --offload-arch=...`).
 # -I is glued (-I/path), -isystem is a separate following argument -- CMake's
