@@ -28,24 +28,24 @@
 # reason. Going exempt, or from exempt to a floor, is no lowering.
 
 [total]
-floor = 96.7
-reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov: 4,462 more lines, 4,248 of them covered; measured at 3ad1714d with the patch on the RTX 3080, against 25415/26191 (97.0 %) with upstream's at the same commit: 29663/30653 (96.8 %, rounded down 96.7)"
+floor = 96.1
+reason = "#2693: the derivative, cubic and MP2 Hessian code since the floor was read took the count from 30,653 to 48,089 lines, about a third of whose new missed lines are a device call's `?` error arm, which no test can make fail; measured at 89f3af41 with #2693's tests on an RTX A6000 (the RTX 3080's night of c01ce73d read the same lines within a few): 46247/48089 (96.2 %, rounded down 96.1)"
 
 [crates]
-fb-basis = { floor = 97.2 }
+fb-basis = { floor = 97.3 }
 fb-core = { floor = 97.8 }
-fb-core-gpu = { floor = 95.5, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 2660/2774 with upstream's at the same commit: 3337/3494" }
+fb-core-gpu = { floor = 95.4, reason = "#2693: one line under, after the packer's lock-holder overlap (#2837); most of its missed lines are the clique's paths of two GPUs, which a one-card run cannot reach; measured at 89f3af41 on an RTX A6000: 3195/3346" }
 fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
 fb-doc-check = { floor = 97.6, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 991/1014 with upstream's at the same commit: 996/1020" }
-fb-integrals = { floor = 96.8, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 5533/5662 with upstream's at the same commit: 7027/7258" }
-fb-integrals-host = { floor = 99.4 }
-fb-integrals-sys = { floor = 98.5 }
+fb-integrals = { floor = 95.3, reason = "#2693: the derivative and cubic passes took the count from 7,258 to 13,051 lines; of the 612 missed, 208 are a device call's `?` error arm, which no test can make fail, and most of the rest paths of two or more GPUs; measured at 89f3af41 on an RTX A6000: 12439/13051" }
+fb-integrals-host = { floor = 99.5 }
+fb-integrals-sys = { floor = 98.6 }
 fb-io = { floor = 97.6 }
 fb-kernel-abi = { floor = 98.7 }
 fb-localization-sys = { floor = 98.4 }
-fb-mp2 = { floor = 97.5 }
-fb-recipes = { floor = 95.0 }
-fb-scf = { floor = 95.2 }
+fb-mp2 = { floor = 97.0, reason = "#2693: 21 of its 31 missed lines are a device call's `?` error arm, which no test can make fail; measured at 89f3af41 on an RTX A6000: 1013/1044" }
+fb-recipes = { floor = 95.7 }
+fb-scf = { floor = 95.1, reason = "#2693: 63 of its 143 missed lines are a device call's `?` error arm, which no test can make fail; measured at 89f3af41 on an RTX A6000: 2786/2929" }
 fb-stamps = { floor = 97.5 }
-fb-steps = { floor = 96.1, reason = "the patched contracts (#2539) counts the bodies of functions with a contract, which upstream's expansion hid from llvm-cov; measured at 3ad1714d with the patch on the RTX 3080, against 5772/5988 with upstream's at the same commit: 6274/6523" }
+fb-steps = { floor = 95.5, reason = "#2693: the cubic and MP2 Hessian steps took the count from 6,523 to 15,298 lines, about a third of whose missed lines are a device call's `?` error arm, which no test can make fail; #2693's host refusal tests hold it over the least; measured at 89f3af41 with them on an RTX A6000: 14617/15298" }
 fb-tools-stamps = { floor = 96.7 }
