@@ -165,7 +165,9 @@ pub(crate) fn make_streams<B: Bus>(
 /// lock is taken, and in the ledger's NaN mode fill the lease, its host
 /// regions and, on the step's first stream on each GPU, its device ones,
 /// that stream joined into the GPU's when the step holds it and the step's
-/// other streams forked from it: no host wait.
+/// other streams forked from it: no host wait. A fill that fails is
+/// synchronized and the locks released ([`release`]) before the error
+/// returns.
 ///
 /// # Errors
 /// A workspace bind, a fill or its fork or join failing; `InvalidConfig`
@@ -219,22 +221,13 @@ pub(crate) fn acquire<'a, B: Bus>(
         held.taken.push(lock);
     }
     held.held_at = Instant::now();
-    if ledger.nan_fill() {
-        lease.fill_host();
-        for gpu in &streams.gpus {
-            if let Some((first, rest)) = gpu.streams.split_first() {
-                lease.fill_device(gpu.gpu, first.stream())?;
-                // The step's other streams, and the GPU's, find the fill
-                // done: a join and forks, no host wait.
-                if let Some(guard) = &held.gpus[gpu.gpu] {
-                    first.record_join()?;
-                    first.join_into(guard.stream())?;
-                }
-                for side in rest {
-                    side.fork_from(first.stream())?;
-                }
-            }
-        }
+    if ledger.nan_fill()
+        && let Err(e) = fill(lease, streams, &held)
+    {
+        // A fill already enqueued is finished before the locks go: the
+        // next holder of a manager's lock may share these bytes.
+        let _ = release(streams, held);
+        return Err(e);
     }
     // A host step, the one kind that takes no lock: the delay control's
     // copies ahead of its uploads, when a test set it.
@@ -243,6 +236,28 @@ pub(crate) fn acquire<'a, B: Bus>(
         controls::delay(streams)?;
     }
     Ok(held)
+}
+
+/// The NaN fill of `lease`: its host regions, and on the step's first
+/// stream on each GPU its device ones, that stream joined into the GPU's
+/// when the step holds it and the step's other streams forked from it.
+fn fill(lease: &mut Lease<'_>, streams: &StepStreams, held: &Held<'_>) -> Status {
+    lease.fill_host();
+    for gpu in &streams.gpus {
+        if let Some((first, rest)) = gpu.streams.split_first() {
+            lease.fill_device(gpu.gpu, first.stream())?;
+            // The step's other streams, and the GPU's, find the fill
+            // done: a join and forks, no host wait.
+            if let Some(guard) = &held.gpus[gpu.gpu] {
+                first.record_join()?;
+                first.join_into(guard.stream())?;
+            }
+            for side in rest {
+                side.fork_from(first.stream())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// After every `run`, failed or not: join every stream the step has on a

@@ -616,7 +616,9 @@ impl Ledger {
 
     /// The budget DAG's final node, over the steps `names` and, for each,
     /// the steps it reads (`preds[i]`, indices into `names`). Packs each
-    /// gpu and kind's scratch rows by the closure, adds each packed peak
+    /// gpu and kind's scratch rows by the closure and the manager locks
+    /// the steps declared, the holders of one lock sharing as an ordered
+    /// pair would ([`fb_core::pack::share_lock`]), adds each packed peak
     /// and the handle workspace to its counter and makes the same check,
     /// grants each gpu's claimed remainder ([`Budget::remainder`]) from
     /// what its device cap then leaves, in whole units and never past the
@@ -643,7 +645,23 @@ impl Ledger {
     #[debug_ensures(self.over() || self.within(), "an accepted plan is within every cap")]
     #[track_caller]
     pub fn finish(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Status {
-        let reach = pack::closure(preds);
+        let mut reach = pack::closure(preds);
+        // A manager's holders never run at once: the wrapper releases a
+        // step's locks only after its step-end sync, so they may share.
+        let declared = locked(&self.locks).clone();
+        let mut managers: Vec<LockId> = declared
+            .iter()
+            .map(|&(_, l)| l)
+            .filter(|l| matches!(l, LockId::Manager(_)))
+            .collect();
+        managers.sort_unstable();
+        managers.dedup();
+        for lock in managers {
+            let holders: Vec<usize> = (0..names.len())
+                .filter(|&i| declared.contains(&(names[i], lock)))
+                .collect();
+            pack::share_lock(&mut reach, &holders);
+        }
         let rows = locked(&self.scratch).clone();
         let mut slabs = Vec::new();
         for gpu in 0..self.gpus() {

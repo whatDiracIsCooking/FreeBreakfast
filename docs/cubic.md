@@ -694,12 +694,13 @@ largest element, 1.35, the order of the kernels' adds.
   0.87 s. E1's exchange is O(N⁶) and E2's passes O(N⁵), so the order may
   turn at a larger molecule: gly5's run, once its plan fits, names what
   leads at molecule scale (#2853).
-- **gly5's plan does not fit the RTX 3080.** The whole cubic plan for
-  gly5 is refused on the card's device cap. The packer places
-  `df_cubic`'s scratch beside `cubic_response`'s although both hold the
-  manager's lock and never run at once (#2837); whether the packer may
-  overlap the scratch of steps that hold one manager lock is the user's
-  decision. `df_cubic`'s own pinned share there is 1.47 GiB since #2826.
+- **gly5's plan.** The packer overlaps the scratch of steps that hold
+  the manager's lock (#2837), `df_cubic`'s and `cubic_response`'s among
+  them, and the whole cubic plan for gly5 now fits the RTX 3080's device
+  cap (`--budget-only`, defaults): gpu0's packed scratch 1.61 GiB, from
+  3.41, its device total 4.67 GiB with 893.69 MiB of the ERI's remainder
+  granted, where it was refused at 5.59. `df_cubic`'s own pinned share
+  there is 1.64 GiB.
 - **`cubic_response`'s run at molecule scale.** Its fit terms make each
   block's `(L_x|B|C)` again a run, `2 n_aux n_ao² n_occ 3 n_atom`
   multiply-adds a run whatever the block, so the run, not the block, sets

@@ -4,13 +4,14 @@
 //!
 //! The C++ tree has no counterpart, since its steps allocate as they go.
 //!
-//! Two regions may share bytes only if the DAG orders their steps, one
-//! reaching the other. That is the packer's constraint and not its
-//! objective: any placement that keeps unordered regions apart is safe, so
+//! Two regions may share bytes only if their steps never run at once: the
+//! DAG orders them, one reaching the other, or they hold one lock
+//! ([`share_lock`]). That is the packer's constraint and not its
+//! objective: any placement that keeps the other regions apart is safe, so
 //! a poorer packing costs bytes and never a collision.
 //!
 //! ```
-//! use fb_core::pack::{closure, pack, Region};
+//! use fb_core::pack::{closure, pack, share_lock, Region};
 //!
 //! // a -> b, and c beside both.
 //! let reach = closure(&[vec![], vec![0], vec![]]);
@@ -24,6 +25,12 @@
 //! assert_eq!(packed.offsets, [0, 0, 8]);
 //! assert_eq!((packed.peak, packed.sum, packed.bound), (10, 14, 10));
 //! assert_eq!(packed.bound_set, [0, 2]);
+//!
+//! // b and c hold one lock: c may share b's bytes, and still clears a's.
+//! let mut reach = closure(&[vec![], vec![0], vec![]]);
+//! share_lock(&mut reach, &[1, 2]);
+//! assert_eq!(pack(&reach, &regions).offsets, [0, 0, 8]);
+//! assert_eq!(pack(&reach, &regions[1..]).offsets, [0, 0]);
 //! ```
 
 #![forbid(unsafe_code)]
@@ -33,7 +40,9 @@ use contracts::debug_requires;
 #[cfg(test)]
 mod tests;
 
-/// The steps a step reaches, as a bitset over step indices.
+/// The steps a step never runs at once with, as a bitset over step
+/// indices: those it reaches ([`closure`]), and those it holds a lock with
+/// ([`share_lock`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reach(Vec<u64>);
 
@@ -103,7 +112,29 @@ pub fn closure(preds: &[Vec<usize>]) -> Vec<Reach> {
     reach
 }
 
-/// Whether the DAG orders `a` and `b`: one reaches the other.
+/// Mark the steps `holders`, which declare one lock, as never running at
+/// once with each other. The step wrapper takes a step's locks before its
+/// `run` and releases them only after its step-end sync, so one holder's
+/// device work is finished before the next holder's begins, whichever
+/// goes first (`docs/memory.md`, "Step scratch"). Each pair of holders is
+/// then [`ordered`]; nothing else is, since the lock orders its holders
+/// and not the steps they reach, so the closure is not taken again.
+#[debug_requires(
+    holders.iter().all(|&s| s < reach.len()),
+    "every holder is a step of the closure"
+)]
+pub fn share_lock(reach: &mut [Reach], holders: &[usize]) {
+    for &a in holders {
+        for &b in holders {
+            if a != b {
+                reach[a].set(b);
+            }
+        }
+    }
+}
+
+/// Whether `a` and `b` never run at once: one reaches the other, or they
+/// hold one lock ([`share_lock`]).
 #[must_use]
 pub fn ordered(reach: &[Reach], a: usize, b: usize) -> bool {
     reach[a].has(b) || reach[b].has(a)
@@ -139,7 +170,7 @@ pub struct Packed {
 
 /// Pack `regions` into one slab: first fit, largest first and then by step
 /// name, each region at the lowest offset clear of every region already
-/// placed whose step the DAG does not order against its own.
+/// placed whose step is not [`ordered`] against its own.
 #[debug_requires(
     regions.iter().all(|r| r.step < reach.len()),
     "every region's step is in the closure"
@@ -150,7 +181,7 @@ pub struct Packed {
 )]
 #[debug_ensures(
     apart(reach, regions, &ret),
-    "two regions share a byte only if the DAG orders their steps, and each ends by the peak"
+    "two regions share a byte only if their steps are ordered, and each ends by the peak"
 )]
 #[debug_ensures(
     ret.bound <= ret.peak && ret.peak <= ret.sum,
@@ -197,8 +228,8 @@ pub fn pack(reach: &[Reach], regions: &[Region]) -> Packed {
 }
 
 /// Whether `packed` places one offset per region, each region ending by
-/// the peak, and no two regions whose steps the DAG leaves unordered share
-/// a byte: [`pack`]'s promise, read off what it built in its own order.
+/// the peak, and no two regions whose steps are not [`ordered`] share a
+/// byte: [`pack`]'s promise, read off what it built in its own order.
 fn apart(reach: &[Reach], regions: &[Region], packed: &Packed) -> bool {
     let span = |i: usize| (packed.offsets[i], packed.offsets[i] + regions[i].bytes);
     packed.offsets.len() == regions.len()
@@ -212,8 +243,8 @@ fn apart(reach: &[Reach], regions: &[Region], packed: &Packed) -> bool {
         })
 }
 
-/// Whether `(bound, set)` is a sorted set of regions no two of which the
-/// DAG orders, weighing `bound`: [`lower_bound`]'s promise.
+/// Whether `(bound, set)` is a sorted set of regions no two of which are
+/// [`ordered`], weighing `bound`: [`lower_bound`]'s promise.
 fn antichain(reach: &[Reach], regions: &[Region], (bound, set): &(u64, Vec<usize>)) -> bool {
     set.is_sorted()
         && set.iter().map(|&r| regions[r].bytes).sum::<u64>() == *bound
@@ -234,7 +265,7 @@ fn largest_first(regions: &[Region]) -> Vec<usize> {
 }
 
 /// The heaviest antichain of `regions`: the largest total of regions no
-/// two of which the DAG orders, and the regions that make it, sorted. A
+/// two of which are [`ordered`], and the regions that make it, sorted. A
 /// branch and bound; at a few dozen regions it is instant.
 #[debug_requires(
     regions.iter().all(|r| r.step < reach.len()),

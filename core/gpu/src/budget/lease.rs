@@ -289,10 +289,11 @@ impl Lease<'_> {
     pub fn device<T: Plain>(&self, gpu: usize, span: Span<T>) -> DeviceScratch<'_, T> {
         let host = self.region(gpu, Kind::Device).is_some_and(|r| r.host);
         // The closure invariant: this region overlaps another step's only
-        // if the DAG orders the two steps (`fb_core::pack::pack`), and a
-        // finished node is finished device work (the wrapper's step-end
-        // sync), so while this lease lives no other step touches these
-        // bytes. Within the step, `carve` keeps the tenants apart.
+        // if the DAG orders the two steps or both hold one manager's lock
+        // (`fb_core::pack::pack`), and a finished node is finished device
+        // work, its locks released only after the wrapper's step-end sync,
+        // so while this lease lives no other step touches these bytes.
+        // Within the step, `carve` keeps the tenants apart.
         DeviceScratch {
             ptr: self.carve(gpu, Kind::Device, &span),
             len: span.len,
@@ -349,8 +350,8 @@ impl<T: Plain> DeviceScratch<'_, T> {
 }
 
 // SAFETY: `len` elements of the step's region, live while the lease is,
-// apart from every other tenant (`Lease::carve`) and every unordered step's
-// region (the closure).
+// apart from every other tenant (`Lease::carve`) and the region of every
+// step that may run at once with this one (the closure and the locks).
 unsafe impl<T> DeviceSlice<T> for DeviceScratch<'_, T> {
     fn as_ptr(&self) -> *const T {
         self.ptr

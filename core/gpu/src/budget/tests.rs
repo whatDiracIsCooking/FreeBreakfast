@@ -198,6 +198,44 @@ fn the_fake_graph_packs_to_its_lower_bound() {
 }
 
 #[test]
+fn the_holders_of_a_managers_lock_share_scratch_and_no_one_else_does() {
+    // The fake graph, b and c declaring the manager's lock as well as
+    // gpu0's, as a step that calls the ERI manager does. Unordered by the
+    // DAG, they now share from offset 0. e holds gpu0's lock and not the
+    // manager's: it stays clear of everyone, b and c among them.
+    let shared = ledger(ROOMY, ROOMY);
+    let outputs: Vec<_> = (0..N).map(|i| budget_step(&shared, i, 0)).collect();
+    for i in [1, 2] {
+        shared
+            .budget(NAMES[i])
+            .locks([LockId::Manager(ManagerId::Eri)]);
+    }
+    let preds: Vec<Vec<usize>> = PREDS.iter().map(|p| p.to_vec()).collect();
+    shared.finish(&NAMES, &preds).unwrap();
+    drop(outputs);
+    let at = |step: &str| {
+        let r = shared
+            .regions()
+            .into_iter()
+            .find(|r| r.step == step)
+            .unwrap();
+        (r.offset, r.bytes)
+    };
+    assert_eq!(at("b"), (0, 3 * MIB));
+    assert_eq!(at("c"), (0, 2 * MIB), "c shares b's bytes under the lock");
+    assert_eq!(at("e"), (6 * MIB, MIB), "e holds gpu0's lock alone");
+    assert_eq!(
+        shared.locks_of("b"),
+        [LockId::Manager(ManagerId::Eri), LockId::Gpu(0)]
+    );
+    // Without the manager's lock, c is placed clear of b.
+    let apart = ledger(ROOMY, ROOMY);
+    run(&apart, &[0, 1, 2, 3, 4], &[0, 1, 2, 3, 4]).unwrap();
+    let c = apart.regions().into_iter().find(|r| r.step == "c").unwrap();
+    assert_eq!(c.offset, 3 * MIB);
+}
+
+#[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted, 242 whole plans of 1 MiB host buffers"

@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
-use fb_core::pack::{Region, closure, lower_bound, pack};
+use fb_core::pack::{Region, closure, lower_bound, ordered, pack, share_lock};
 use proptest::prelude::*;
 
 #[path = "common/property.rs"]
@@ -117,6 +117,47 @@ fn random_packings_overlap_only_ordered_steps() {
             }
             let packed = pack(&reach, &regions);
             prop_assert_eq!(pack(&reach, &regions), packed);
+            Ok(())
+        },
+    );
+}
+
+/// Over random DAGs whose steps each hold one of three locks or none: the
+/// relation the packer keeps apart is exactly reachability, found by a
+/// plain search, or a lock held by both steps; `pack`'s and `lower_bound`'s
+/// postconditions check each packing against it on the way.
+#[test]
+fn steps_holding_one_lock_are_ordered_and_no_others_are() {
+    let drawn = dag(3).prop_flat_map(|(preds, regions)| {
+        let n = preds.len();
+        let locks = proptest::collection::vec(proptest::option::of(0usize..3), n);
+        (Just(preds), Just(regions), locks)
+    });
+    check(
+        "steps_holding_one_lock_are_ordered_and_no_others_are",
+        drawn,
+        |(preds, regions, locks)| {
+            let mut reach = closure(&preds);
+            for lock in 0..3 {
+                let holders: Vec<usize> = (0..locks.len())
+                    .filter(|&s| locks[s] == Some(lock))
+                    .collect();
+                share_lock(&mut reach, &holders);
+            }
+            let found: Vec<Vec<bool>> = (0..preds.len()).map(|a| reached(&preds, a)).collect();
+            for a in 0..preds.len() {
+                for b in 0..preds.len() {
+                    let one_lock = a != b && locks[a].is_some() && locks[a] == locks[b];
+                    prop_assert_eq!(
+                        ordered(&reach, a, b),
+                        found[a][b] || found[b][a] || one_lock,
+                        "{} and {}",
+                        a,
+                        b
+                    );
+                }
+            }
+            let _ = pack(&reach, &regions);
             Ok(())
         },
     );

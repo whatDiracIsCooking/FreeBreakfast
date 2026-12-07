@@ -90,7 +90,9 @@ cannot skip:
 3. In the ledger's NaN mode, fill the lease: its host regions, and its
    device regions on the step's first stream on each GPU, that stream
    joined into the GPU's stream when the step holds its lock and the
-   step's other streams forked from it, with no host wait.
+   step's other streams forked from it, with no host wait. A fill that
+   fails is synchronized as in step 5 and the locks released before its
+   error returns, so the lock's next holder finds nothing in flight.
 4. Call `run` with the held guards.
 5. Join every stream the step has on a GPU into that GPU's stream when
    the step holds it, else into the step's first stream there, and
