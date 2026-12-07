@@ -44,20 +44,54 @@
 //!   of the cubic's two parts' largest elements.
 //!
 //! The bar is twice their sum, each part printed with what it is made of.
-//! The guard holds the undisplaced explicit pass to `2 ε_f`, two runs'
-//! roundings: a change to the Hessian's kernels or Γ's gemms moves it, and
-//! it fails naming the command that writes the reference again.
+//! The slice's rounding keeps this first reading of t, which the next
+//! paragraph shows to be short where an element's indices share an atom
+//! (#2842).
 //!
-//! **The other checks**, each in the same run and each two evaluations of
-//! the same products added in another order, so each is held to two
-//! roundings, `2 ε √N κ t` at its own t: the tensor symmetric under every
-//! permutation of its indices (each cell adds one value at every ordering,
-//! so only the order of the atomic adds differs) and the fused pass against
-//! the split pass's two parts summed, at the tensor's t; and the Hessian
-//! beside it (`CubicInto::hessian`) against `EriManager::hessian`'s at the
-//! same Γ, at the Hessian's, the guard's bar. The fused pass is made with
-//! the split pass's scratch, so a call made twice with one scratch is held
-//! too.
+//! **Two evaluations' roundings** hold four checks, each two evaluations
+//! of the same products added in another order:
+//!
+//! - **The guard**: the undisplaced explicit pass against the reference's.
+//!   A change to the Hessian's kernels or Γ's gemms moves it, and it fails
+//!   naming the command that writes the reference again.
+//! - **The Hessian beside the cubic** (`CubicInto::hessian`) against
+//!   `EriManager::hessian`'s at the same Γ.
+//! - **The fused pass** against the split pass's two parts summed. It is
+//!   made with the split pass's scratch, so a call made twice with one
+//!   scratch is held too.
+//! - **Symmetry**: the tensor under every permutation of its indices.
+//!
+//! Each element is held to `2 ε √N κ_e t_e`:
+//!
+//! - **t_e is the largest centres' term reaching the element**, not the
+//!   element itself. The kernels add each centre's component of a cell
+//!   atomically: the bra's, the ket's, and the aux centre's, which is
+//!   minus the other two. So where two or three of an element's indices
+//!   are on one atom, its adds carry the centres' terms, and translational
+//!   invariance cancels them down to the element. #2802's analysis read t
+//!   off the elements and left this out (#2835).
+//!   - In ZnH2's Zn–Zn–Zn block the cubic's centres' terms reach 6.4e5
+//!     against elements of 105, and the Hessian's reach 1.8e5 against 90.
+//!   - That block is the only one where a pass and the same pass run
+//!     again differ by more than 1e-11. There they differ by up to 5.5e-9
+//!     on the gfx1200, over #2802's bar of 5.0e-9, and by 5e-10 on the
+//!     RTX 3080.
+//!   - t_e is read off one launch per class and aux momentum that sends
+//!     each centre's terms to an atom of its own (`centres`), as
+//!     `fb-integrals`' `three_center_cubic.rs` reads its `t_T`. The launch
+//!     runs at the pass's Γ, formed on the host from the same `(c, C, d,
+//!     D)` (`gamma`). On ZnH2 its tensor summed over the centres matches
+//!     the manager's to 2.5e-8 of 127.
+//! - **κ_e is taken over the triples of atoms that hold every atom of the
+//!   element's indices.** Those are the only cells that add into it, and
+//!   a triple all on one atom is among them. #2802's κ, over the triples
+//!   not all one, is the difference's: a displacement moves no such
+//!   triple, but an evaluation still adds and rounds those cells' terms.
+//! - **The bar is never under #2802's** `2 ε √N κ t`, at the parts' t and
+//!   the difference's κ. That bar stands where the centres' terms are no
+//!   larger than the elements. The guard compares two runs, each forming
+//!   Γ again through its own fit; that fit's rounding is in no term here,
+//!   and only this floor covers it (#2842).
 //!
 //! Taken at #2802 on the RTX 3080 (debug): the water's slice within 1.9e-7
 //! of the difference against a bar of 6.7e-7, its truncation estimate to
@@ -65,6 +99,12 @@
 //! term the pessimistic one. The other checks are each under a tenth of
 //! their bars. One cubic call is 0.25 s on the water and 2.4 s on ZnH2,
 //! about four Hessians' work, so neither case is a slow one.
+//!
+//! Taken at #2835 on the gfx1200 (debug), against these bars: the
+//! centres' terms in 0.2 s (water) and 4.7 s (ZnH2). Every ZnH2 check is
+//! under 1e-2 of its bar. The water's guard moved 0.64 of its bar against
+//! the reference taken on the RTX 3080; that bar is #2802's, and the
+//! cross-run fit rounding it covers is #2842.
 
 #![allow(
     clippy::disallowed_macros,
@@ -86,11 +126,19 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{CubicInto, EriDims, EriManager, HessianInto, ResidentScratch};
+use fb_integrals::df_eri::{
+    CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, for_each_pair,
+};
+use fb_integrals_sys::{
+    FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM,
+    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at,
+    bra_at, centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len,
+    tables_len, three_center_cubic_class, three_center_hessian_class,
+};
 
 /// The difference's step and the third difference's, bohr.
 const H: f64 = 1e-4;
@@ -232,6 +280,329 @@ fn harmonic_growth(basis: &BasisSet, aux: &BasisSet) -> f64 {
         }
     }
     growth
+}
+
+/// `κ_e`, the largest `κ_la κ_lb κ_lP` over the triples of atoms (bra,
+/// ket, aux) that hold every one of `atoms`, an element's indices' atoms:
+/// the only cells that add into it, a triple all on one atom among them
+/// (module docs). `kl` is `κ_l` by l.
+fn growth_at(basis: &BasisSet, aux: &BasisSet, kl: &[f64], atoms: &[usize]) -> f64 {
+    let (lo, lx) = (highest(basis), highest(aux));
+    let n = lo.len();
+    let mut growth = 0.0_f64;
+    for a in 0..n {
+        for b in 0..n {
+            for c in 0..n {
+                if atoms.iter().all(|&x| x == a || x == b || x == c) {
+                    let k = kl[lo[a] as usize] * kl[lo[b] as usize] * kl[lx[c] as usize];
+                    growth = growth.max(k);
+                }
+            }
+        }
+    }
+    growth
+}
+
+/// Γ as the pass forms it from `(c, C, d, D)` (module docs), element
+/// `(m, n, P)` at `(m n_ao + n) n_aux + P`, the kernels' layout: `d_P D_mn
+/// + 2 s Σ_ij c_Pij C_mi C_nj` at s = −1.
+fn gamma(c: &[f64], orbitals: &[f64], (n, q, o): (usize, usize, usize)) -> Vec<f64> {
+    let d: Vec<f64> = (0..q)
+        .map(|p| 2.0 * (0..o).map(|i| c[p + q * (i + o * i)]).sum::<f64>())
+        .collect();
+    let dens = density(orbitals, n, o);
+    // Y_P,i,n = Σ_j c_Pij C_nj.
+    let mut y = vec![0.0; q * o * n];
+    for k in 0..n {
+        for j in 0..o {
+            let cj = orbitals[k + n * j];
+            for i in 0..o {
+                for p in 0..q {
+                    y[p + q * (i + o * k)] += c[p + q * (i + o * j)] * cj;
+                }
+            }
+        }
+    }
+    let mut g = vec![0.0; n * n * q];
+    for m in 0..n {
+        for k in 0..n {
+            for p in 0..q {
+                let x: f64 = (0..o)
+                    .map(|i| orbitals[m + n * i] * y[p + q * (i + o * k)])
+                    .sum();
+                g[(m * n + k) * q + p] = d[p] * dens[m + n * k] - 2.0 * x;
+            }
+        }
+    }
+    g
+}
+
+/// Each shell's atom.
+fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
+    let mut atom_of = vec![0; basis.nshells() as usize];
+    for a in 0..basis.natoms() {
+        let first = basis.atom_shell_offset(a) as usize;
+        let count = basis.atom_shell_count(a) as usize;
+        atom_of[first..first + count].fill(a as i32);
+    }
+    atom_of
+}
+
+/// The largest centres' term reaching each element of the Hessian's
+/// explicit pass and of the cubic's at `gamma` (module docs). Each kernel
+/// is launched as `fb-integrals`' `three_center_cubic.rs` launches it to
+/// read its `t_T`: every class against the aux shells of each momentum, a
+/// cell a shell pair against an aux shell, its ket's atom moved on by
+/// `n_atom` and its aux shell's by `2 n_atom`, so each centre's terms land
+/// apart in a `(9 n_atom)ⁿ` result. The cells are left whole, since a
+/// centres' term is a sum over the cells whatever their cut. Then, for each
+/// element of the `(3 n_atom)ⁿ` sum, the largest of the `3ⁿ` centres' terms
+/// it is the sum of.
+fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Vec<f64>; 2] {
+    check_library().expect("the library is the bindings'");
+    let ledger = Ledger::new(
+        Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
+        Backing::Real,
+        vec![0],
+        false,
+    );
+    let budget = ledger.budget("centres");
+    let stream = Stream::new(0);
+    let up = |data: &[f64]| {
+        let mut h = budget.pinned::<f64>(0, data.len());
+        h.copy_from_slice(data);
+        let mut d = budget.device::<f64>(0, data.len());
+        drop(stream.upload(&mut d, h).unwrap().sync().unwrap());
+        d
+    };
+
+    // The orbital shells' records, a class at a time, and each class's
+    // pairs: record range, spherical offsets, atoms.
+    let shells = basis.shells();
+    let n_shell = shells.len();
+    let n_prim: usize = shells.iter().map(|s| s.nprimitives() as usize).sum();
+    let mut h_shells = vec![0.0; shells_len(n_shell, n_prim)];
+    let mut prim = 0;
+    for (s, shell) in shells.iter().enumerate() {
+        for p in shell.primitives() {
+            h_shells[prim] = p.exponent;
+            h_shells[n_prim + prim] = p.coefficient;
+            prim += 1;
+        }
+        let c = shell.center();
+        for (axis, x) in [c.x, c.y, c.z].into_iter().enumerate() {
+            h_shells[centre_at(n_shell, n_prim, axis) + s] = x;
+        }
+    }
+    let d_shells = up(&h_shells);
+    let mut ls: Vec<(i32, i32)> = Vec::new();
+    let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
+    for_each_pair(basis, |la, lb, bra, ket| {
+        match ls.iter().position(|&c| c == (la, lb)) {
+            Some(c) => by_class[c].push((bra, ket)),
+            None => {
+                ls.push((la, lb));
+                by_class.push(vec![(bra, ket)]);
+            }
+        }
+    });
+    let mut rank = vec![0; n_shell];
+    let mut rank_of_l = [0i32; 16];
+    for (s, shell) in shells.iter().enumerate() {
+        let l = shell.angular_momentum() as usize;
+        rank[s] = rank_of_l[l];
+        rank_of_l[l] += 1;
+    }
+    let atom_of = shell_atoms(basis);
+    let mut classes = Vec::new();
+    for ((la, lb), class_pairs) in ls.into_iter().zip(by_class) {
+        let n_pairs = class_pairs.len();
+        let mut t = vec![0; tables_len(n_shell, n_pairs)];
+        let mut p = 0;
+        for (s, shell) in shells.iter().enumerate() {
+            p += shell.nprimitives() as i32;
+            t[s + 1] = p;
+            t[ao_offset_at(n_shell) + s] = basis.ao_offset_cart(s as u32) as i32;
+            t[rank_at(n_shell) + s] = rank[s];
+        }
+        let mut pairs = Vec::new();
+        let mut rec = 0;
+        for (k, &(bra, ket)) in class_pairs.iter().enumerate() {
+            let n =
+                (shells[bra as usize].nprimitives() * shells[ket as usize].nprimitives()) as i32;
+            t[rec_begin_at(n_shell) + k + 1] = rec + n;
+            t[bra_at(n_shell, n_pairs) + k] = bra as i32;
+            t[ket_at(n_shell, n_pairs) + k] = ket as i32;
+            pairs.push([
+                rec,
+                rec + n,
+                basis.ao_offset_sphe(bra) as i32,
+                basis.ao_offset_sphe(ket) as i32,
+                atom_of[bra as usize],
+                atom_of[ket as usize],
+            ]);
+            rec += n;
+        }
+        let n_rec = rec as usize;
+        let mut h_t = budget.pinned::<i32>(0, t.len());
+        h_t.copy_from_slice(&t);
+        let mut t_dev = budget.device::<i32>(0, t.len());
+        let mut f64s = budget.device::<f64>(0, RECORD_F64_FIELDS * n_rec);
+        let mut i32s = budget.device::<i32>(0, RECORD_I32_FIELDS * n_rec);
+        drop(
+            mmd_records(
+                &stream,
+                (n_shell, n_prim),
+                &d_shells,
+                (n_pairs, n_rec),
+                h_t,
+                &mut t_dev,
+                &mut f64s,
+                &mut i32s,
+            )
+            .expect("the records")
+            .sync()
+            .unwrap(),
+        );
+        classes.push(((la, lb), n_rec, f64s, pairs));
+    }
+
+    // The aux shells' records: centre, exponent and weight; and each
+    // shell's record range, first spherical function, atom and momentum.
+    let fields = FB_THREE_CENTER_AUX_FIELDS as usize;
+    let n_aux_rec: usize = aux.shells().iter().map(|s| s.nprimitives() as usize).sum();
+    let mut h_aux = vec![0.0; fields * n_aux_rec];
+    let aux_atom = shell_atoms(aux);
+    let mut aux_shells = Vec::new();
+    let mut r = 0;
+    for (s, shell) in aux.shells().iter().enumerate() {
+        let c = shell.center();
+        let first = r as i32;
+        for p in shell.primitives() {
+            let weight = p.coefficient * (std::f64::consts::PI / p.exponent).powf(1.5);
+            for (f, v) in [c.x, c.y, c.z, p.exponent, weight].into_iter().enumerate() {
+                h_aux[f * n_aux_rec + r] = v;
+            }
+            r += 1;
+        }
+        let off = aux.ao_offset_sphe(s as u32) as i32;
+        aux_shells.push((first, r as i32, off, aux_atom[s], shell.angular_momentum()));
+    }
+    let d_aux = up(&h_aux);
+    let d_gamma = up(gamma);
+
+    // Both kernels, each centre's terms apart.
+    let n_atom = basis.natoms() as usize;
+    let (n_ao, n_aux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
+    let step = n_atom as i32;
+    let side = 9 * n_atom;
+    let mut out = [
+        budget.device::<f64>(0, side * side),
+        budget.device::<f64>(0, side * side * side),
+    ];
+    for o in &mut out {
+        stream.zero(o).unwrap();
+    }
+    let cell_fields = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
+    for ((la, lb), n_rec, records, pairs) in &classes {
+        for lp in 0..=FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM {
+            let of_l: Vec<_> = aux_shells.iter().filter(|s| s.4 == lp).collect();
+            let n_cell = pairs.len() * of_l.len();
+            if n_cell == 0 {
+                continue;
+            }
+            let mut cells = vec![0; cell_fields * n_cell];
+            for (k, (pair, shell)) in pairs
+                .iter()
+                .flat_map(|p| of_l.iter().map(move |s| (p, s)))
+                .enumerate()
+            {
+                let fields = [
+                    pair[0],
+                    pair[1],
+                    shell.0,
+                    shell.1,
+                    pair[2],
+                    pair[3],
+                    shell.2,
+                    pair[4],
+                    pair[5] + step,
+                    shell.3 + 2 * step,
+                ];
+                for (f, v) in fields.into_iter().enumerate() {
+                    cells[f * n_cell + k] = v;
+                }
+            }
+            let l = (*la, *lb, lp);
+            let dims = (n_ao, n_aux, 3 * n_atom);
+            let [h, t] = &mut out;
+            for order in [2, 3] {
+                let mut h_cells = budget.pinned::<i32>(0, cells.len());
+                h_cells.copy_from_slice(&cells);
+                let mut d_cells = budget.device::<i32>(0, cells.len());
+                let pending = if order == 2 {
+                    three_center_hessian_class(
+                        &stream,
+                        l,
+                        *n_rec,
+                        records,
+                        n_aux_rec,
+                        &d_aux,
+                        n_cell,
+                        h_cells,
+                        &mut d_cells,
+                        dims,
+                        &d_gamma,
+                        h,
+                    )
+                } else {
+                    three_center_cubic_class(
+                        &stream,
+                        l,
+                        *n_rec,
+                        records,
+                        n_aux_rec,
+                        &d_aux,
+                        n_cell,
+                        h_cells,
+                        &mut d_cells,
+                        dims,
+                        &d_gamma,
+                        t,
+                    )
+                };
+                drop(pending.expect("the launch").sync().unwrap());
+            }
+        }
+    }
+    let n = 3 * n_atom;
+    let [h, t] = out;
+    [(h, 2), (t, 3)].map(|(o, order)| {
+        let host = budget.pinned::<f64>(0, o.len());
+        let split = stream.download(host, &o).unwrap().sync().unwrap().to_vec();
+        (0..n.pow(order))
+            .map(|i| {
+                (0..3usize.pow(order))
+                    .map(|r| {
+                        let at = (0..order).fold(0, |acc, d| {
+                            let role = (r / 3usize.pow(order - 1 - d)) % 3;
+                            let idx = (i / n.pow(order - 1 - d)) % n;
+                            acc * 3 * n + role * n + idx
+                        });
+                        split[at].abs()
+                    })
+                    .fold(0.0_f64, f64::max)
+            })
+            .collect()
+    })
+}
+
+/// The worst of `a` against `b` in units of each element's bar in `bars`:
+/// that ratio, and the element's difference and bar.
+fn against(a: &[f64], b: &[f64], bars: &[f64]) -> (f64, f64, f64) {
+    (a.iter().zip(b).zip(bars))
+        .map(|((x, y), &bar)| ((x - y).abs() / bar, (x - y).abs(), bar))
+        .fold((0.0, 0.0, 0.0), |w, v| if v.0 > w.0 { v } else { w })
 }
 
 /// `len` seeded numbers in ±½.
@@ -687,43 +1058,83 @@ fn check(case: &Case, key: &str) {
         t.seconds.0,
         t.seconds.1,
     );
-    let kappa = harmonic_growth(&basis, &aux);
+    let growth = harmonic_growth(&basis, &aux);
     let root_n = ((n * n * q) as f64).sqrt();
     // Each evaluation's rounding, in units of its largest term.
-    let unit = f64::EPSILON * root_n * kappa;
-    println!("n_ao {n}, n_aux {q}, n_occ {o}, κ {kappa:.1}, √N {root_n:.0}");
+    let unit = f64::EPSILON * root_n * growth;
+    println!("n_ao {n}, n_aux {q}, n_occ {o}, κ {growth:.1} (the slice's), √N {root_n:.0}");
 
-    // The guard: the explicit pass at the undisplaced geometry.
     let hessian = sum(&t.hessian[0], &t.hessian[1]);
     let t_h = largest(&t.hessian[0]).max(largest(&t.hessian[1]));
     let eps_f = unit * t_h;
-    let moved_by = fd::guard(TEST, &reference, &hessian, 2.0 * eps_f);
-    println!("the guard moved by {moved_by:.2e}, bar {:.2e}", 2.0 * eps_f);
-
-    // The Hessian beside the cubic, and the fused pass against the split,
-    // each two roundings.
     let cubic = sum(&t.cubic[0], &t.cubic[1]);
     let big = largest(&cubic);
     assert!(big > 0.0, "the tensor is not empty");
     let t_t = largest(&t.cubic[0]).max(largest(&t.cubic[1]));
     let eps_t = unit * t_t;
-    let off = worst(&t.beside, &hessian);
-    println!("the Hessian beside: {off:.2e}, bar {:.2e}", 2.0 * eps_f);
-    assert!(off <= 2.0 * eps_f, "the Hessian beside: {off:e}");
-    let off = worst(&t.fused, &cubic);
-    println!(
-        "fused against split: {off:.2e} of max {big:.3e}, bar {:.2e}",
-        2.0 * eps_t
-    );
-    assert!(off <= 2.0 * eps_t, "fused against split: {off:e}");
 
-    // Symmetric under every permutation of its indices.
-    let at = |x: usize, y: usize, z: usize| cubic[(x * n3 + y) * n3 + z];
-    let mut asymmetry = 0.0_f64;
+    // Each element's two roundings: `2 ε √N κ_e t_e`, t_e the largest
+    // centres' term reaching it at the pass's Γ, never under #2802's `2 ε
+    // √N κ t` (module docs).
+    let start = std::time::Instant::now();
+    let [reach_h, reach_t] = centres(&basis, &aux, &gamma(&t.pairs, &orbitals(case), (n, q, o)));
+    let kl: Vec<f64> = (0..=FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM)
+        .map(kappa)
+        .collect();
+    let two = 2.0 * f64::EPSILON * root_n;
+    let atom = |x: usize| x / 3;
+    let bar_h: Vec<f64> = (0..n3 * n3)
+        .map(|e| {
+            let atoms = [atom(e / n3), atom(e % n3)];
+            (two * growth_at(&basis, &aux, &kl, &atoms) * reach_h[e]).max(2.0 * eps_f)
+        })
+        .collect();
+    let bar_t: Vec<f64> = (0..n3 * n3 * n3)
+        .map(|e| {
+            let atoms = [atom(e / (n3 * n3)), atom(e / n3 % n3), atom(e % n3)];
+            (two * growth_at(&basis, &aux, &kl, &atoms) * reach_t[e]).max(2.0 * eps_t)
+        })
+        .collect();
+    println!(
+        "the centres' terms: {:.1} s; largest {:.3e} (Hessian), {:.3e} (cubic), against max \
+         |H| {:.3e}, max |T| {big:.3e}",
+        start.elapsed().as_secs_f64(),
+        largest(&reach_h),
+        largest(&reach_t),
+        largest(&hessian),
+    );
+    let said = |what: &str, (ratio, off, bar): (f64, f64, f64)| {
+        println!("{what}: {ratio:.2e} of its bar, {off:.2e} at a bar of {bar:.2e}");
+        assert!(ratio <= 1.0, "{what}: {off:e} over its bar {bar:e}");
+    };
+
+    // The guard: the explicit pass at the undisplaced geometry.
+    let moved = against(&hessian, &reference.value, &bar_h);
+    println!(
+        "the guard moved by {:.2e} of its bar, {:.2e} at a bar of {:.2e}",
+        moved.0, moved.1, moved.2
+    );
+    assert!(
+        moved.0 <= 1.0,
+        "the differenced quantity moved by {:e} (bar {:e}) since the reference was taken: write \
+         it again with `{}`",
+        moved.1,
+        moved.2,
+        fd::command(TEST)
+    );
+
+    // The Hessian beside the cubic, and the fused pass against the split.
+    said("the Hessian beside", against(&t.beside, &hessian, &bar_h));
+    said("fused against split", against(&t.fused, &cubic, &bar_t));
+
+    // Symmetric under every permutation of its indices: an element and
+    // its permutations have the same atoms and centres' terms, so one bar.
+    let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
+    let mut asymmetry = (0.0_f64, 0.0, 0.0);
     for x in 0..n3 {
         for y in 0..n3 {
             for z in 0..n3 {
-                let v = at(x, y, z);
+                let e = at(x, y, z);
                 for w in [
                     at(y, x, z),
                     at(x, z, y),
@@ -731,13 +1142,15 @@ fn check(case: &Case, key: &str) {
                     at(y, z, x),
                     at(z, x, y),
                 ] {
-                    asymmetry = asymmetry.max((v - w).abs());
+                    let off = (cubic[e] - cubic[w]).abs();
+                    if off / bar_t[e] > asymmetry.0 {
+                        asymmetry = (off / bar_t[e], off, bar_t[e]);
+                    }
                 }
             }
         }
     }
-    println!("the asymmetry: {asymmetry:.2e}, bar {:.2e}", 2.0 * eps_t);
-    assert!(asymmetry <= 2.0 * eps_t, "asymmetric by {asymmetry:e}");
+    said("the asymmetry", asymmetry);
 
     // Slice z against the difference along z.
     let (fd_z, third) = (&reference.difference[0], &reference.difference[1]);
