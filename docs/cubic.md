@@ -270,8 +270,9 @@ pass's own, summed on the host in GPU order.
 
 The cost leads with items 2 and 4: `3 n_atom` explicit passes at
 `ssd2eri3`, and E1's exchange, about `(3 n_atom)² n_aux n_ao² n_occ`
-multiply-adds, which is O(N⁶) where the Hessian's is O(N⁵). Neither is
-tuned here ("Open").
+multiply-adds, which is O(N⁶) where the Hessian's is O(N⁵). Item 3, which
+led them before, forms its derivative integrals once a call (#2839); items
+2 and 4 are not tuned here ("Open").
 
 ### The manager's calls
 
@@ -737,6 +738,3 @@ did not move.
   about 1.9e14 multiply-adds, since the unset limit is raised to a run of
   one atom and no further. Column runs of C would not help: at the same
   bytes they make the same transforms' products and calls.
-- **The widths are not reported.** `df_cubic` and `cubic_response` hold
-  their runs' and blocks' widths in their `Output`s but print no line of
-  them, so the table reads them off the rules.

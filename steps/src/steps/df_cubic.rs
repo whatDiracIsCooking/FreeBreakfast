@@ -73,7 +73,10 @@
 //! a run of one coordinate ([`DfCubicStep::mem_per_gpu`]; "The runs'
 //! widths come from `[eri] mem_per_gpu`"). A width changes only which
 //! coordinates share a derivative transform or a pass, and a coordinate's
-//! slices then only by the order of the kernels' atomic adds.
+//! slices then only by the order of the kernels' atomic adds. The run
+//! logs one line of it before its first group, the width and the bytes it
+//! was sized within, at `info`, or at `warn` for a run of one coordinate
+//! short of every one, as `hessian_response` logs its batch.
 //!
 //! It writes no file: the `cubic` step writes the groups.
 
@@ -418,6 +421,26 @@ impl Step<MainBus> for DfCubicStep {
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (no, oo, blk, qq, xx) = (n * o, o * o, q * o * o, q * q, x * x);
         let w = out.width;
+        let key = match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
+            Some(_) => "[eri] mem_per_gpu",
+            None => "[eri] mem_per_gpu unset: the Hessian's limit, raised to a run of one",
+        };
+        let wider = if w < x {
+            "; a larger [eri] mem_per_gpu widens them"
+        } else {
+            ""
+        };
+        let line = format!(
+            "step '{}': runs of {w} of the {x} coordinates, the widest within {} B ({key}){wider}",
+            Self::NAME,
+            eri_limit(shared)
+        );
+        if w == 1 && w < x {
+            log::warn!("{line}");
+        } else {
+            log::info!("{line}");
+        }
+        fb_core::log::flush();
         let scf = view.read(ScfStep);
         let pass = view.read(DfGradientStep);
         let manager = view.read(EriStep);
