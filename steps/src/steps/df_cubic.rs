@@ -40,11 +40,13 @@
 //! ```
 //!
 //! and slice c is `A[c][x][y] + A[c][y][x]`, over every pair of runs
-//! `(a, b)`, `a ≤ b`, both ways round: c of one run, y of the other. For
-//! each c the three-centre parts are two [`EriManager::three_center`]
-//! passes over the other run's y as its several densities, between `C^c`
-//! and C_o: the stores `d^y ⊗ δ_ij` at s = 2 and `c^y` at s = −2, beside a
-//! zero Coulomb pair. The halved metric parts are row-dots over each
+//! `(a, b)`, `a ≤ b`, both ways round: c of one run, y of the other. The
+//! three-centre parts are two [`EriManager::three_center_walk`] calls a
+//! pair and way round, every c of one run against every y of the other at
+//! once, between `C^c` and C_o: the stores `d^y ⊗ δ_ij` (the gradient
+//! pass's s = 2) and `c^y` (s = −2), each transposed on gpu0, so the
+//! derivative integrals are formed once a call rather than once a c. The
+//! halved metric parts are row-dots over each
 //! atom's aux rows, `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` and Coulomb's
 //! of `d^y` alike: exchange's by gemms on gpu0 over the two runs' `c^y`
 //! transposed, a pair of occupied orbitals fastest, Coulomb's on the host.
@@ -152,21 +154,21 @@ fn second(x: usize, w: usize) -> usize {
 
 /// The step's scratch at runs of `w` coordinates: on every GPU the
 /// Hessian's resident scratch at two Coulomb pairs, the fitted derivative
-/// transform's past it, the cubic pass's at one pair past that and the
-/// three-centre pass's past that; then on gpu0 its own. One layout for
-/// `mem_budget`'s declaration and `run`'s carving.
+/// transform's past it (whose records the three-centre walk reads too)
+/// and the cubic pass's at one pair past that; then on gpu0 its own. One
+/// layout for `mem_budget`'s declaration and `run`'s carving.
 struct Tenants {
     device: Layout,
     pinned: Layout,
-    /// Where the transform's, the cubic pass's and the three-centre
-    /// pass's records start.
-    past: [(usize, usize); 3],
+    /// Where the transform's and the cubic pass's records start.
+    past: [(usize, usize); 2],
     /// gpu0's, the pair's runs a and b: M¹, `3 n_aux²`; the call's device
     /// work; a run's `U^z_o`, `n_ao n_occ w`; a's and b's `C^z`, as many
     /// each as its run; c, `n_aux n_occ²`; a's and b's `c^z` transposed,
     /// `n_occ² × n_aux` a coordinate; a run's `c^z`, then `(M¹_k c^z)ᵀ`,
-    /// `w n_aux n_occ²`; X, `w n_aux²`; and the row-dots both ways round,
-    /// `2 w² 3 n_atom`.
+    /// then a run's Coulomb stores transposed, `w n_aux n_occ²`; X, `w
+    /// n_aux²`; the row-dots both ways round, `2 w² 3 n_atom`; and the
+    /// three-centre walk's terms, `w² 3 n_atom`.
     m1: Span<f64>,
     work: Span<f64>,
     uo: Span<f64>,
@@ -176,16 +178,16 @@ struct Tenants {
     zt: Span<f64>,
     x: Span<f64>,
     dots: Span<f64>,
-    /// Pinned: the call's host work; d and a zero vector, `n_aux` each;
-    /// every coordinate's `d^z`, `n_aux 3 n_atom`, and `M¹_k d^z`, three
-    /// times that; a's and b's `c^z`; a run's Coulomb stores `d^z ⊗ δ_ij`,
-    /// as its `c^z`; a pass's three-centre terms, `3 n_atom w`; the run's
-    /// W^z, Coulomb's then exchange's, `2 w n_aux²`; their metric terms,
-    /// `w (3 n_atom)²`; the row-dots; and the staging, as long as the
-    /// longest host end.
+    tc: Span<f64>,
+    /// Pinned: the call's host work; d, `n_aux`; every coordinate's
+    /// `d^z`, `n_aux 3 n_atom`, and `M¹_k d^z`, three times that; a's and
+    /// b's `c^z`; a run's Coulomb stores `d^z ⊗ δ_ij` transposed, as its
+    /// `c^z`; the walk's three-centre terms, `w² 3 n_atom`; the run's W^z,
+    /// Coulomb's then exchange's, `2 w n_aux²`; their metric terms, `w (3
+    /// n_atom)²`; the row-dots; and the staging, as long as the longest
+    /// host end.
     h_work: Span<f64>,
     h_d: Span<f64>,
-    h_zero: Span<f64>,
     h_m1: Span<f64>,
     h_dz: Span<f64>,
     h_mdz: Span<f64>,
@@ -205,8 +207,7 @@ impl Tenants {
         let (blk, wb) = (q * o * o, second(x, w));
         let h = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 2, (0, 0));
         let t = EriManager::transform_derivative_scratch(&dims.eri, h);
-        let cubic = EriManager::cubic_scratch(&dims.eri, dims.n_atom, 1, t);
-        let end = EriManager::three_center_scratch(&dims.eri, dims.n_atom, 1, cubic);
+        let end = EriManager::cubic_scratch(&dims.eri, dims.n_atom, 1, t);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(end.0);
         let _: Span<u8> = pinned.span(end.1);
@@ -215,7 +216,7 @@ impl Tenants {
         let (work, host) = EriManager::cubic_first_order_work(&dims.eri, dims.n_atom, o, w);
         let lens = [3 * q * q, n * o * w, blk, w * q * q];
         Tenants {
-            past: [h, t, cubic],
+            past: [h, t],
             m1: device.span(own * 3 * q * q),
             work: device.span(own * work),
             uo: device.span(own * n * o * w),
@@ -225,15 +226,15 @@ impl Tenants {
             zt: device.span(own * w * blk),
             x: device.span(own * w * q * q),
             dots: device.span(own * 2 * w * w * x),
+            tc: device.span(own * w * w * x),
             h_work: pinned.span(own * host),
             h_d: pinned.span(own * q),
-            h_zero: pinned.span(own * q),
             h_m1: pinned.span(own * 3 * q * q),
             h_dz: pinned.span(own * q * x),
             h_mdz: pinned.span(own * 3 * q * x),
             h_c: [pinned.span(own * w * blk), pinned.span(own * wb * blk)],
             h_sj: pinned.span(own * w * blk),
-            h_tc: pinned.span(own * x * w),
+            h_tc: pinned.span(own * w * w * x),
             h_w: pinned.span(own * 2 * w * q * q),
             h_metric: pinned.span(own * w * x * x),
             h_dots: pinned.span(own * 2 * w * w * x),
@@ -246,8 +247,8 @@ impl Tenants {
 
 /// gpu0's device bytes of the caller's buffers at runs of `w`
 /// coordinates ([`Tenants`]'s gpu0 spans): the call's work, a run's
-/// `U^z_o`, the pair's `C^z` and `c^z` transposed, a run's `c^z`, X and
-/// the row-dots, and c and M¹.
+/// `U^z_o`, the pair's `C^z` and `c^z` transposed, a run's `c^z`, X, the
+/// row-dots and the walk's terms, and c and M¹.
 fn run_bytes(dims: &Dims, w: usize) -> u64 {
     let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
     let (blk, wb) = (q * o * o, second(x, w));
@@ -256,7 +257,7 @@ fn run_bytes(dims: &Dims, w: usize) -> u64 {
         + n * o * (2 * w + wb)
         + blk * (1 + 2 * w + wb)
         + w * q * q
-        + 2 * w * w * x
+        + 3 * w * w * x
         + 3 * q * q;
     (doubles * size_of::<f64>()) as u64
 }
@@ -287,9 +288,10 @@ fn width(shared: &Shared, n_gpus: usize) -> usize {
 
 impl DfCubicStep {
     /// The `[eri] mem_per_gpu` its runs of `width` coordinates take on
-    /// `n_gpus` GPUs, bytes: the first-order call's least
-    /// ([`EriManager::cubic_first_order_least`]) beside gpu0's buffers of
-    /// a pair of such runs. The step's width is the widest whose bytes the
+    /// `n_gpus` GPUs, bytes: the larger of the first-order call's least
+    /// ([`EriManager::cubic_first_order_least`]) and the three-centre
+    /// walk's ([`EriManager::three_center_walk_least`]) beside gpu0's
+    /// buffers of a pair of such runs. The step's width is the widest whose bytes the
     /// key holds, and unset the key's default holds a width of one.
     ///
     /// ```
@@ -307,8 +309,9 @@ impl DfCubicStep {
     /// ```
     #[must_use]
     pub fn mem_per_gpu(d: &Dims, aux: &BasisSet, n_gpus: usize, width: usize) -> u64 {
-        let least = EriManager::cubic_first_order_least(&d.eri, aux, d.n_beta, n_gpus).0;
-        (least as u64).saturating_add(run_bytes(d, width))
+        let first = EriManager::cubic_first_order_least(&d.eri, aux, d.n_beta, n_gpus).0;
+        let walk = EriManager::three_center_walk_least(&d.eri, aux, d.n_beta).0;
+        (first.max(walk) as u64).saturating_add(run_bytes(d, width))
     }
 }
 
@@ -438,9 +441,9 @@ impl Step<MainBus> for DfCubicStep {
         let mut zt = scratch.device(GPU0, t.zt);
         let mut xd = scratch.device(GPU0, t.x);
         let mut dots = scratch.device(GPU0, t.dots);
+        let mut tc = scratch.device(GPU0, t.tc);
         let mut h_work = scratch.pinned(GPU0, t.h_work);
         let mut h_d = scratch.pinned(GPU0, t.h_d);
-        let mut h_zero = scratch.pinned(GPU0, t.h_zero);
         let mut h_m1 = scratch.pinned(GPU0, t.h_m1);
         let mut h_dz = scratch.pinned(GPU0, t.h_dz);
         let mut h_mdz = scratch.pinned(GPU0, t.h_mdz);
@@ -511,7 +514,6 @@ impl Step<MainBus> for DfCubicStep {
         let orders = (s_first, response.u());
         let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
         let mut t_scratch = ResidentScratch::new(scratch, t.past[0]);
-        let mut records = ResidentScratch::new(scratch, t.past[2]);
         let aux_rows: Vec<Range<usize>> = (0..dims.n_atom as u32)
             .map(|atom| {
                 let first = aux.atom_shell_offset(atom);
@@ -529,7 +531,6 @@ impl Step<MainBus> for DfCubicStep {
         for term in &mut out.e1 {
             term.fill(0.0);
         }
-        h_zero.fill(0.0);
         let runs: Vec<Range<usize>> = (0..x).step_by(w).map(|z| z..(z + w).min(x)).collect();
         for (ia, ra) in runs.iter().enumerate() {
             let runs_scope = scope!(info, "E2 and E1's fit terms");
@@ -677,16 +678,17 @@ impl Step<MainBus> for DfCubicStep {
                             .download(h_dots, &part(&dots, 0, sides * len))?
                     )?;
                 }
-                // The three-centre passes, c of one run against y of the
-                // other, both ways round unless the runs are one; Coulomb's
-                // stores d^y ⊗ δ_ij at s = 2, then exchange's c^y at s = −2,
-                // each between C^c and C_o; and each element's metric part.
+                // The three-centre terms, c of one run against y of the
+                // other, both ways round unless the runs are one, by the
+                // walk: Coulomb's stores d^y ⊗ δ_ij at s = 2, transposed
+                // into zt, then exchange's c^y at s = −2, each between C^c
+                // and C_o; and each element's metric part.
                 for flip in [false, true].into_iter().take(sides) {
                     let (cs, ys) = if flip { (rb, ra) } else { (ra, rb) };
-                    let (cz_c, h_cy) = match (flip, same) {
-                        (true, _) => (&cz_b, &h_ca),
-                        (false, true) => (&cz_a, &h_ca),
-                        (false, false) => (&cz_a, &h_cb),
+                    let (cz_c, yt_y) = match (flip, same) {
+                        (true, _) => (&cz_b, &yt_a),
+                        (false, true) => (&cz_a, &yt_a),
+                        (false, false) => (&cz_a, &yt_b),
                     };
                     // T[y][c] at `yc`, (y, c), and T[c][y] at `cy`, (c, y).
                     let (yc, cy) = match (flip, same) {
@@ -694,28 +696,38 @@ impl Step<MainBus> for DfCubicStep {
                         (false, false) => (0, len),
                         (true, false) => (len, 0),
                     };
-                    let ky = ys.len();
+                    let (kc, ky) = (cs.len(), ys.len());
                     h_sj[..ky * blk].fill(0.0);
                     for (yl, y) in ys.clone().enumerate() {
-                        for i in 0..o {
-                            let at = blk * yl + q * (i + o * i);
-                            h_sj[at..at + q].copy_from_slice(&h_dz[q * y..q * (y + 1)]);
+                        for (p, &dy) in h_dz[q * y..q * (y + 1)].iter().enumerate() {
+                            for i in 0..o {
+                                h_sj[blk * yl + oo * p + i + o * i] = dy;
+                            }
                         }
                     }
-                    for (cl, c) in cs.clone().enumerate() {
-                        for (kind, scale) in [(0, 2.0), (1, -2.0)] {
-                            let slab = if kind == 0 { &h_sj[..] } else { &h_cy[..] };
-                            manager.three_center(
-                                &dims.eri,
-                                bases,
-                                held,
-                                &mut records,
-                                &[(&h_zero[..], density)],
-                                (&slab[..ky * blk], part(cz_c, no * cl, no), c_o, scale),
-                                &mut h_tc[..x * ky],
-                                None,
-                            )?;
-                            let e1 = &mut out.e1[kind];
+                    h_sj = turn_read!(
+                        held.gpu(GPU0)
+                            .stream()
+                            .upload(&mut part_mut(&mut zt, 0, ky * blk), h_sj)?
+                    )?;
+                    for (kind, scale) in [(0, 2.0), (1, -2.0)] {
+                        let stores = if kind == 0 { &zt } else { yt_y };
+                        manager.three_center_walk(
+                            &dims.eri,
+                            bases,
+                            held,
+                            &mut t_scratch,
+                            (part(cz_c, 0, no * kc), c_o),
+                            part(stores, 0, ky * blk),
+                            &mut part_mut(&mut tc, 0, kc * ky * x),
+                        )?;
+                        h_tc = turn_read!(
+                            held.gpu(GPU0)
+                                .stream()
+                                .download(h_tc, &part(&tc, 0, kc * ky * x))?
+                        )?;
+                        let e1 = &mut out.e1[kind];
+                        for (cl, c) in cs.clone().enumerate() {
                             for (yl, y) in ys.clone().enumerate() {
                                 for xi in 0..x {
                                     let metric = if kind == 0 {
@@ -733,7 +745,9 @@ impl Step<MainBus> for DfCubicStep {
                                         h_dots[yc + at + yl + w * cl]
                                             + h_dots[cy + at + cl + w * yl]
                                     };
-                                    let a = h_tc[x * yl + xi] + metric;
+                                    // The walk's term is the pass's at
+                                    // s = ½: its Γ is 2 s times the walk's.
+                                    let a = 2.0 * scale * h_tc[cl + kc * (yl + ky * xi)] + metric;
                                     e1[(c * x + xi) * x + y] += a;
                                     e1[(c * x + y) * x + xi] += a;
                                 }

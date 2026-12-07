@@ -192,17 +192,19 @@ impl Step<MainBus> for EriStep {
         // With [cubic], `df_cubic`'s calls at their least: the cubic
         // pass's store of the occupied pairs at one Coulomb pair
         // (`EriManager::three_center_least`, the batch `EriManager::cubic`
-        // walks) and the first-order call's
-        // (`EriManager::cubic_first_order_least`), past the cubic kernels'
-        // reach neither, which `df_cubic` refuses.
+        // walks), the first-order call's
+        // (`EriManager::cubic_first_order_least`) and E1's three-centre
+        // walk's (`EriManager::three_center_walk_least`), past the cubic
+        // kernels' reach none, which `df_cubic` refuses.
         let least = match (&shared.config.cubic, &shared.aux) {
             (Some(_), Some(aux)) if EriManager::cubic_reach(&d.eri).is_ok() => {
                 let (o, gpus) = (d.n_beta, budget.gpus());
                 let pass = EriManager::three_center_least(&d.eri, aux, (o, o), 1, gpus);
                 let first = EriManager::cubic_first_order_least(&d.eri, aux, o, gpus);
+                let walk = EriManager::three_center_walk_least(&d.eri, aux, o);
                 (
-                    least.0.max(pass.0).max(first.0),
-                    least.1.max(pass.1).max(first.1),
+                    least.0.max(pass.0).max(first.0).max(walk.0),
+                    least.1.max(pass.1).max(first.1).max(walk.1),
                 )
             }
             _ => least,
