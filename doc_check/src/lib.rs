@@ -68,6 +68,12 @@
 //!   every committed run directory has its guard.
 //! - `tests/write_address.rs`: no source but the one that defines it
 //!   takes a device end's write address but through `write_address`.
+//! - `tests/step_file_length.rs`: a file under `steps/src/steps/` is at
+//!   most 400 lines, its test module not counted, or within its listed
+//!   ceiling, a list that only shrinks.
+//! - `tests/copied_helpers.rs`: no free function of the non-test code has
+//!   the name and signature of one in another file, but today's listed
+//!   copies, a list that only shrinks.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
