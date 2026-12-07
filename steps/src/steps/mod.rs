@@ -35,6 +35,7 @@ pub mod mp2_gradient;
 pub mod mp2_hessian;
 pub mod mp2_hessian_response;
 pub mod multipoles;
+pub mod one_electron_cubic;
 pub mod one_electron_gradient;
 pub mod one_electron_hessian;
 pub mod orthogonalizer;
@@ -602,7 +603,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 31, "the steps");
+        assert_eq!(steps, 32, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

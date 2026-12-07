@@ -44,6 +44,7 @@ use crate::steps::mp2_gradient::{
     Mp2ResponseOutput,
 };
 use crate::steps::multipoles::MultipolesOutput;
+use crate::steps::one_electron_cubic::OneElectronCubicOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
@@ -2074,7 +2075,9 @@ pub struct HessianTable {
     /// `hessian_shell` holds `M¹` alone of them and `hessian_response`
     /// builds each batch's S^x, T^x and V^x. Absent, the whole store is
     /// held when it fits the host cap, and otherwise the runs are of
-    /// 256 MiB.
+    /// 256 MiB. `one_electron_cubic` holds the first-order weights D^z
+    /// and W^z of as many coordinates at a time as fit the same bytes,
+    /// 256 MiB absent, one coordinate at the least.
     pub one_electron_bytes: Option<u64>,
     /// τ, the fitted pair norm `‖L⁻¹ (ij|P)‖` under which `df_hessian`'s
     /// cross terms drop an occupied pair: set, positive, the cross terms
@@ -2838,6 +2841,7 @@ pub struct MainBus {
     pub(crate) df_gradient: Slot<DfGradientOutput>,
     pub(crate) gradient: Slot<GradientOutput>,
     pub(crate) one_electron_hessian: Slot<OneElectronHessianOutput>,
+    pub(crate) one_electron_cubic: Slot<OneElectronCubicOutput>,
     pub(crate) df_hessian: Slot<DfHessianOutput>,
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
@@ -3022,6 +3026,7 @@ impl MainBus {
             df_gradient: Slot::new(),
             gradient: Slot::new(),
             one_electron_hessian: Slot::new(),
+            one_electron_cubic: Slot::new(),
             df_hessian: Slot::new(),
             hessian_response: Slot::new(),
             stability: Slot::new(),

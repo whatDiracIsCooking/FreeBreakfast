@@ -177,7 +177,7 @@ fn bytes(lengths: &[usize]) -> Option<u64> {
 /// The most a run of the second derivatives holds with `[hessian]
 /// one_electron_bytes` absent, bytes: 256 MiB, under gly5's whole store
 /// (335 MB) and about a tenth of gly10's.
-const RUN_BYTES: u64 = 256 << 20;
+pub(crate) const RUN_BYTES: u64 = 256 << 20;
 
 /// The runs of atoms `one_electron_hessian` builds and contracts the
 /// second derivatives in, `layout`'s at the run's limit
