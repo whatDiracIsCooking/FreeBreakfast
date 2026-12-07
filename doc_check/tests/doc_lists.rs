@@ -588,6 +588,53 @@ fn a_row_missing_an_export_fails() {
     assert!(failures[0].contains("no such module"), "{failures:?}");
 }
 
+/// `items`' reading of a crate's text, on a crate written here, whose
+/// `pub use`s the tree's own do not all take: a nested group, a rename, a
+/// `self` leaf, a `super` and a `crate` prefix, a glob, and a `pub static
+/// mut`, all through inline modules. [`items::exports`] gives each name a
+/// module brings in under the name it is brought in by, and nothing
+/// `pub(crate)` or a child module; [`items::resolves`] follows the same
+/// paths to the items.
+#[test]
+fn exports_follow_groups_renames_self_super_and_globs() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("items_synthetic");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("lib.rs");
+    std::fs::write(
+        &lib,
+        "pub mod inner {\n\
+         \x20   pub fn a() {}\n\
+         \x20   pub(crate) fn private() {}\n\
+         \x20   pub static mut COUNTER: u32 = 0;\n\
+         \x20   pub mod nested {\n\
+         \x20       pub fn b() {}\n\
+         \x20       pub fn c() {}\n\
+         \x20   }\n\
+         }\n\
+         pub mod outer {\n\
+         \x20   pub use super::inner::{self as me, a, nested::{b, c as renamed}};\n\
+         \x20   pub use crate::inner::*;\n\
+         }\n",
+    )
+    .unwrap();
+    let crates: Crates = [("synthetic".to_owned(), lib)].into_iter().collect();
+    let exported = items::exports(&["synthetic", "outer"], &crates).unwrap();
+    let want: BTreeSet<String> = ["COUNTER", "a", "b", "me", "renamed"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(exported, want);
+    for path in [
+        &["synthetic", "outer", "renamed"][..],
+        &["synthetic", "outer", "me", "nested", "b"],
+        &["synthetic", "outer", "a"],
+    ] {
+        assert!(items::resolves(path, &crates), "{path:?}");
+    }
+    assert!(!items::resolves(&["synthetic", "outer", "c"], &crates));
+    assert!(items::exports(&["synthetic", "absent"], &crates).is_none());
+}
+
 /// Whether the word `pattern`, each `*` in it any run of identifier
 /// characters, is the whole of `name`.
 fn matches_family(pattern: &str, name: &str) -> bool {

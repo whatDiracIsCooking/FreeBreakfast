@@ -28,7 +28,8 @@
 //! check it cannot run or load, of a load no file can serve, of
 //! `[hessian]` values out of range or beside `"mp2_hessian"`, and of
 //! helium in STO-3G, which has no virtual orbital, under MP2 and the MO
-//! store.
+//! store; each loading MP2 step naming the file an empty `input` lacks,
+//! and a loaded `mp2_response` under `"mp2_hessian"`.
 
 mod common;
 
@@ -2153,4 +2154,81 @@ fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
             );
         }
     }
+}
+
+/// Each MP2 step that loads, its `load = true` beside an empty `input`,
+/// refused at setup, `InvalidConfig` naming its table and the first of its
+/// files the directory lacks (`docs/step_files.md`, "Loading"): the four
+/// of the MP2 gradient's chain under `"mp2_gradient"`, and the three of
+/// the MP2 Hessian's under `"mp2_hessian"`.
+#[test]
+fn an_mp2_steps_load_from_an_empty_input_names_its_missing_file() {
+    let input = input_dir("mp2_load_empty", &[]);
+    for (calculation, table, file) in [
+        ("mp2_gradient", "mp2_density", "mp2_gamma.npy"),
+        ("mp2_gradient", "mp2_lagrangian", "mp2_lagrangian.npy"),
+        ("mp2_gradient", "mp2_response", "mp2_response.json"),
+        ("mp2_gradient", "mp2_gradient", "gradient.json"),
+        ("mp2_hessian", "mp2_df_hessian", "mp2_explicit_hessian.npy"),
+        (
+            "mp2_hessian",
+            "mp2_hessian_amplitudes",
+            "mp2_amplitudes_hessian.npy",
+        ),
+        (
+            "mp2_hessian",
+            "mp2_hessian_response",
+            "mp2_response_hessian.npy",
+        ),
+    ] {
+        let config = water_config(
+            &format!("h2o_{table}_load_empty.toml"),
+            calculation,
+            Some(&input),
+            &format!("[{table}]\nload = true\n"),
+        );
+        refused_naming(
+            table,
+            config,
+            ErrorKind::InvalidConfig,
+            &[
+                &format!("[{table}] load = true: '"),
+                &format!("{file}' is missing"),
+            ],
+        );
+    }
+}
+
+/// `[mp2_response] load = true` under `"mp2_hessian"`, its files all
+/// there: the plan refuses it, `InvalidConfig` naming the key and the
+/// `mp2_hessian_response` step, which reads G(P_AO), a term a loaded
+/// `mp2_response` does not keep.
+#[test]
+fn a_loaded_mp2_response_under_the_mp2_hessian_is_refused_when_planned() {
+    // Water in cc-pVDZ: 24 AOs, 5 occupied.
+    let input = input_dir(
+        "mp2_response_load_hessian",
+        &[
+            (
+                "mp2_response.json",
+                &[],
+                "{\"residual\": 1e-10, \"sweeps\": 3}",
+            ),
+            ("mp2_z_vector.npy", &[19, 5], ""),
+            ("mp2_relaxed_density.npy", &[24, 24], ""),
+            ("mp2_energy_weighted_density.npy", &[24, 24], ""),
+        ],
+    );
+    let config = water_config(
+        "h2o_mp2_response_load_hessian.toml",
+        "mp2_hessian",
+        Some(&input),
+        "[mp2_response]\nload = true\n",
+    );
+    refused_naming(
+        "a loaded mp2_response",
+        config,
+        ErrorKind::InvalidConfig,
+        &["[mp2_response] load = true: the mp2_hessian_response step reads G(P_AO)"],
+    );
 }
