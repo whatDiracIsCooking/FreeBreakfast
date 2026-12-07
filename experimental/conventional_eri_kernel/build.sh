@@ -9,9 +9,9 @@ root=$(cd "$here/../.." && pwd)
 arch=${ARCH:-sm_86}
 out=$here/build
 mkdir -p "$out"
-flags=(-std=c++17 -O3 -arch="$arch" -DFJ_WAVEFRONT=32
+flags=(-std=c++20 -O3 -arch="$arch" -DFJ_WAVEFRONT=32
        -I"$root/deps/FelizJueves/include" -I"$root/integrals/kernels/shared"
-       -I"$here/kernels")
+       -I"$root/device_headers" -I"$root/deps/WarpWraps/src" -I"$here/kernels")
 objs=()
 for src in "$here"/kernels/seri_*.cu "$here"/bench.cu; do
   obj=$out/$(basename "${src%.cu}").o

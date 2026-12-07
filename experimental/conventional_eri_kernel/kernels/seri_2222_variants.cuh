@@ -358,9 +358,3 @@ __device__ __forceinline__ void seri_2222_body(SERI_PARAMS) {
 }
 
 } // namespace
-
-#define SERI_ARGS                                                                                  \
-  n_task, n_brec, n_krec, n_bpair, n_kpair, n_ao, row0, n_row, n_col, zeta_ab, p_x, p_y, p_z,      \
-      pa_x, pa_y, pa_z, pb_x, pb_y, pb_z, s_ab, zeta_cd, q_x, q_y, q_z, qc_x, qc_y, qc_z, qd_x,    \
-      qd_y, qd_z, s_cd, brec0, brec1, off_a, off_b, krec0, krec1, off_c, off_d, task_bra,          \
-      task_ket, pidx, eri
