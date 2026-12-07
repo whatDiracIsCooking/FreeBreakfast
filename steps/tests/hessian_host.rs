@@ -62,7 +62,10 @@ fn gly10s_hessian_holds_an_atom_batch_with_the_key_unset() {
         .unwrap_or_else(|| panic!("no bytes named: {line}"));
     assert!(within > DEFAULT_MEM_PER_GPU, "{line}");
     for named in [
-        format!("219 coordinates in batches of {atoms} of the 73 atoms"),
+        format!(
+            "219 coordinates in batches of {atoms} of the 73 atoms, {} batches,",
+            73_usize.div_ceil(atoms)
+        ),
         String::from("[eri] mem_per_gpu unset: the larger of 2 GiB and the plan's least"),
         String::from("; a larger [eri] mem_per_gpu widens the batch, and "),
     ] {

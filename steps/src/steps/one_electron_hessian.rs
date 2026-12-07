@@ -42,7 +42,7 @@ use crate::steps::hessian::{read_square, write_square};
 use crate::steps::hessian_shell::{HessianShellStep, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0};
+use crate::steps::{Files, GPU0, log_widths};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -190,11 +190,16 @@ impl Step<MainBus> for OneElectronHessianStep {
         let every = 0..shared.dims.n_atom;
         let pool = shared.host_pool();
         if let Some(runs) = &runs {
-            log::info!(
-                "step '{}': the second derivatives {} runs of atoms at a time, each in {} bytes",
-                Self::NAME,
-                runs.len(),
-                space.len() * size_of::<f64>()
+            let widest = runs.iter().map(ExactSizeIterator::len).max().unwrap_or(0);
+            log_widths::<Self>(
+                format_args!(
+                    "the second derivatives in {} runs of at most {widest} of the {} atoms, each \
+                     in {} bytes",
+                    runs.len(),
+                    shared.dims.n_atom,
+                    space.len() * size_of::<f64>()
+                ),
+                widest == 1 && 1 < shared.dims.n_atom,
             );
             let (basis, charges) = (&shared.basis, point_charges(&shared.molecule));
             let _built = scope!("second-derivative builds and contractions");

@@ -44,7 +44,8 @@ use crate::steps::mo_store::MoStoreStep;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table, write_file,
+    Files, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table,
+    write_file,
 };
 use crate::write::write_json;
 
@@ -315,6 +316,11 @@ impl Step<MainBus> for DfGradientStep {
             },
         )?;
         out.width = manager.gradient_width();
+        let (w, q) = (out.width, dims.eri.n_aux);
+        log_widths::<Self>(
+            format_args!("one pass, its aux batches of at most {w} of the {q} rows"),
+            w == 1 && w < q,
+        );
         write_df_files(out, shared)
     }
 }

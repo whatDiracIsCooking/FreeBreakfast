@@ -5,6 +5,7 @@
 //! and 2).
 
 use std::ops::Range;
+use std::sync::atomic::Ordering;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -630,7 +631,7 @@ impl EriManager {
         } = into;
         if let Some((m1, sides, terms)) = cross {
             let stage = fb_core_gpu::scope!("cross terms");
-            let kept = cross_terms(
+            let (kept, columns) = cross_terms(
                 d,
                 bases,
                 (&mut gpus, &mut state, &self.l),
@@ -639,6 +640,7 @@ impl EriManager {
                 localized.as_ref().map(|loc| (loc.rotation, loc.threshold)),
                 terms,
             )?;
+            self.hessian_columns.store(columns, Ordering::Relaxed);
             if let Some(loc) = localized {
                 *loc.kept = kept;
             }
@@ -906,7 +908,7 @@ fn cross_batches(
 /// host, every GPU over its run of the batches ([`cross_columns`]), then
 /// the Gram matrix and both t summed onto gpu0, Coulomb's Gram matrix
 /// there, and both down. Localized, `(U, τ)` ([`Localized`]); it returns
-/// the pairs exchange was built over.
+/// the pairs exchange was built over and the store columns a batch.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the cross terms, step for step")]
 #[allow(
@@ -924,7 +926,7 @@ fn cross_terms(
     ),
     localized: Option<(&[f64], f64)>,
     [coulomb, exchange]: [&mut [f64]; 2],
-) -> Result<usize> {
+) -> Result<(usize, usize)> {
     let (n, q, n_atom) = (d.n_ao, d.n_aux, basis.natoms() as usize);
     let (n3, n_gpus) = (3 * n_atom, gpus.len());
     let [a, b] = sides;
@@ -1055,7 +1057,7 @@ fn cross_terms(
     }
     *h_gram = Some(home);
     stage.end([gpu0.stream()])?;
-    Ok(pairs)
+    Ok((pairs, columns))
 }
 
 /// What every GPU's share of the cross terms reads of their cut: the
