@@ -379,6 +379,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-orbital-opt"
+version = "0.1.0"
+dependencies = [
+ "fb-core",
+ "fb-core-gpu",
+ "fb-recipes",
+ "log",
+ "serde",
+]
+
+[[package]]
 name = "fb-recipes"
 version = "0.1.0"
 dependencies = [
@@ -402,6 +413,7 @@ dependencies = [
  "fb-integrals",
  "fb-integrals-host",
  "fb-io",
+ "fb-orbital-opt",
  "fb-recipes",
  "log",
  "serde",
@@ -433,6 +445,7 @@ dependencies = [
  "fb-io",
  "fb-localization-sys",
  "fb-mp2",
+ "fb-orbital-opt",
  "fb-recipes",
  "fb-scf",
  "fb-stamps",

@@ -14,16 +14,17 @@ use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
 use crate::diis::drop_the_guess;
 use crate::follow::{FollowSpans, MAX_FOLLOWS, davidson_start};
-use crate::gdm::{
-    Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar, shortened,
-};
 use crate::layout::{HostEnds, ScfLayout};
 use crate::open::{Open, Pass, spin_densities};
 use crate::orbital_hessian::{HessianSpans, OrbitalHessian};
 use crate::roothaan::closed_density;
 use crate::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 use crate::turn::Turn;
-use crate::{Accelerator, Algorithm, GPU0, OP_N, Options};
+use crate::{Accelerator, GPU0, OP_N, Options};
+use fb_orbital_opt::gdm::{
+    Algorithm, Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar,
+    shortened,
+};
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the C++ floor. The SAD density's

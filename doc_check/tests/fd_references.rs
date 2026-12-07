@@ -162,7 +162,7 @@ const EXEMPT: [(&str, &str, &str); 7] = [
         "V_nn's Hessian, a closed form over three atoms in microseconds (#2506)",
     ),
     (
-        "scf/gpu/src/gdm.rs",
+        "orbital_opt/gpu/src/gdm.rs",
         "the_gradient_is_the_energys_derivative_along_a_rotation",
         "a 12-orbital model energy at four rotations, milliseconds; no step's \
          quantity is differenced (#2643)",
@@ -279,7 +279,7 @@ fn a_difference_outside_its_generator_fails() {
     // A step named anything: GDM's `t` (#2643), caught outside its exemption.
     let gdm = "fn the_gradient_is_the_energys_derivative_along_a_rotation() \
                { let d = |t: f64| (at(t).0 - at(-t).0) / (2.0 * t); }\n";
-    assert!(differences_outside("scf/gpu/src/gdm.rs", gdm).is_empty());
+    assert!(differences_outside("orbital_opt/gpu/src/gdm.rs", gdm).is_empty());
     assert!(differences_outside("t.rs", gdm)[0].contains("t.rs:1: `/ (2.0 * t)`"));
     let near_far = "fn check() { let d = (8.0 * a - b)\n    / (12.0 * step_size); }\n";
     assert!(differences_outside("t.rs", near_far)[0].contains("t.rs:2: `/ (12.0 * step_size)`"));

@@ -73,7 +73,7 @@ const COPIES: &[(&str, &[&str])] = &[
     (
         "dot",
         &[
-            "scf/gpu/src/gdm.rs",
+            "orbital_opt/gpu/src/gdm.rs",
             "steps/src/steps/mp2_hessian_response.rs",
         ],
     ),

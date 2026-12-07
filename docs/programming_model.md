@@ -308,7 +308,7 @@ stays in its module's crate.
   back; `"gdm"` switches after the guess's Roothaan step. The variables
   are the occupied-virtual rotation κ about the reference orbitals,
   `C = C_ref exp(K)`, formed exactly on gpu0 from one `n_occ` syevd of
-  κᵀκ, a series in its eigenvalues and gemms (`fb-scf`'s `gdm::rotate`,
+  κᵀκ, a series in its eigenvalues and gemms (`fb-orbital-opt`'s `gdm::rotate`,
   which the instability's follow and TRAH reuse with the line search and
   the hand-off's two keys). A GDM turn is one J/K pass at C, F, its
   energy and residual as a DIIS turn's, then F's occupied and virtual

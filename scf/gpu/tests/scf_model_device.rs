@@ -32,7 +32,8 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{Density, JkSum};
-use fb_scf::{Accelerator, Algorithm, Follow, Loop, Outcome, ScfLayout, Start, layout};
+use fb_orbital_opt::gdm::Algorithm;
+use fb_scf::{Accelerator, Follow, Loop, Outcome, ScfLayout, Start, layout};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched (`docs/memory.md`, "The budget").

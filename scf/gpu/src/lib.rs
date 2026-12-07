@@ -164,7 +164,7 @@
 //! default (`"diis"`, the loop above, unchanged). `"diis+gdm"` runs the
 //! DIIS turns until the residual `‖e‖` is under `[scf] switch_below` or
 //! for `[scf] max_diis_iterations` turns, whichever comes first, and then
-//! geometric direct minimisation (the module `gdm`) to convergence, never
+//! geometric direct minimisation ([`fb_orbital_opt::gdm`]) to convergence, never
 //! back; `"gdm"` switches after the first turn, the guess's Roothaan step.
 //! A GDM turn rotates the reference orbitals, `C = C_ref exp(K)` in the
 //! occupied-virtual rotation κ, and runs one J/K pass at C: F, its energy
@@ -252,7 +252,6 @@ mod diis;
 mod driver;
 mod follow;
 mod gaps;
-mod gdm;
 mod layout;
 mod open;
 mod orbital_hessian;
@@ -261,17 +260,18 @@ mod trah;
 mod turn;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
+use fb_orbital_opt::gdm::Algorithm;
 use serde::Deserialize;
 
 pub use cphf::{Cphf, Product, System};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
+pub use fb_orbital_opt::DENOMINATOR_FLOOR;
 pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};
 pub use gaps::gaps;
-pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};
-pub use orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
+pub use orbital_hessian::OrbitalHessian;
 pub use roothaan::closed_density;
 
 /// The GPU the loop runs on, but for its J/K passes: the privileged one.

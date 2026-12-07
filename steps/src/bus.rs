@@ -27,7 +27,8 @@ use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_scf::{Accelerator, Algorithm, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
+use fb_orbital_opt::gdm::Algorithm;
+use fb_scf::{Accelerator, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
@@ -1406,7 +1407,8 @@ fn default_schwarz_threshold() -> f64 {
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_scf::{Accelerator, Algorithm};
+/// use fb_orbital_opt::gdm::Algorithm;
+/// use fb_scf::Accelerator;
 /// use fb_steps::Config;
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";

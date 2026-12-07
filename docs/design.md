@@ -228,7 +228,10 @@ its link line reaches the binary or a feature switched on in another crate,
 is listed with its reason in the check. And `core/` is self-contained: no
 member under it has an edge of any kind to a member outside it, so what
 every crate stands on never waits on a crate above it; `wwr-sys` and the
-crates.io crates, no members, are not the rule's subject.
+crates.io crates, no members, are not the rule's subject. And
+`fb-orbital-opt` never depends on `fb-integrals`, by an edge of any kind
+or a chain of them: its boundary with `fb-scf` is its link footprint,
+the integral kernel library `fb-scf` reaches and it does not.
 
 **Recorded.** `Step::Reads`; the crates and their edges in `Cargo.toml`.
 
@@ -236,8 +239,9 @@ crates.io crates, no members, are not the rule's subject.
 step added twice and a cycle. The workspace graph is read by a tier-3 test
 that fails when a crate's reverse dependents pass a bar, and when a crate
 declares a dependency its sources do not name, and holds each member's
-reason for its boundary against the graph and the sources, and when a
-member under `core/` depends on a member outside it.
+reason for its boundary against the graph and the sources, when a
+member under `core/` depends on a member outside it, and when
+`fb-orbital-opt` reaches `fb-integrals`.
 
 ## What already exists
 
