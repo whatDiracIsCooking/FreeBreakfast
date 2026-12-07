@@ -55,17 +55,23 @@
 //! `H^x· = (L_x | B | C) U_o` and its contraction with the run's ṽ, two
 //! gemms an occupied column. No `n_mo²` object is held for every pair.
 //!
-//! **The widths.** The run is `hessian_response`'s atom batch, the widest
-//! the ERI buffer `[eri] mem_per_gpu` gives holds; the block of left
-//! factors the widest of at most three a run atom, `n_ao / n_occ` (the
-//! transform's left block is at most `n_ao` columns) and what the ERI
-//! buffer holds. The derivative J/K takes its own blocks within the run.
-//! A width changes only the order of the sums.
+//! **The widths** are the step's own (`docs/cubic.md`, "What it holds"):
+//! the run the widest, at most every atom, and at it the block of left
+//! factors the widest, at most three a run atom and `n_ao / n_occ` (the
+//! transform's left block is at most `n_ao` columns), whose buffers on
+//! gpu0, the run's `B^[z]` and `v^z` (`n_aux n_occ²` a coordinate each)
+//! the largest at scale, fit beside the least of the calls a run makes
+//! within `[eri] mem_per_gpu`, as `df_cubic`'s run is planned; unset, the
+//! Hessian's limit (the larger of 2 GiB and the least a Hessian runs at)
+//! raised to a run of one atom, which is logged at `warn`. The derivative
+//! J/K takes its own blocks within the run. A width changes only the
+//! order of the sums.
 //!
 //! It writes no file: the `cubic` step writes the groups.
 
 use std::ops::Range;
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
@@ -83,7 +89,8 @@ use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
-use crate::steps::hessian_response::{HessianResponseStep, atom_batch, keeps_first_order};
+use crate::steps::hessian::eri_limit;
+use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
 use crate::steps::one_electron_cubic::sum_splits;
@@ -123,7 +130,9 @@ impl CubicResponseOutput {
         &self.e0
     }
 
-    /// The atoms a run: `hessian_response`'s batch.
+    /// The atoms a run: the widest whose buffers fit beside the run's
+    /// calls' least within `[eri] mem_per_gpu` (the module doc's "The
+    /// widths").
     #[must_use]
     pub fn atoms(&self) -> usize {
         self.atoms
@@ -143,17 +152,71 @@ impl CubicResponseOutput {
     }
 }
 
-/// The left factors a block of the fit terms' transforms at runs of `s`
-/// atoms: the most, at most `3 s` and `n_ao / n_occ`, whose transform
-/// against C the ERI buffer holds; 0 when one does not.
-fn block(shared: &Shared, s: usize) -> usize {
+/// The run's widths: the most atoms a run, `s`, from one to `n_atom`, and
+/// at it the most left factors a block, `b`, at most `3 s` and `n_ao /
+/// n_occ` (the transform's left block is at most `n_ao` columns), whose
+/// [`run_bytes`] are within [`run_limit`], every BLAS extent a 32-bit
+/// index; `(0, 0)` when a run of one atom at a block of one does not fit,
+/// which `mem_budget` refuses.
+fn widths(shared: &Shared) -> (usize, usize) {
+    let Some(aux) = shared.aux.as_ref() else {
+        return (0, 0);
+    };
     let dims = &shared.dims;
     let (n, o) = (dims.n_ao, dims.n_beta);
-    let limit = shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu);
-    (1..=(3 * s).min(n / o.max(1)))
-        .filter(|&b| EriManager::transform_fits(&dims.eri, (b * o, n), limit).is_ok())
-        .max()
-        .unwrap_or(0)
+    let limit = run_limit(shared, aux);
+    let fits =
+        |s: usize, b: usize| extents_fit(dims, s, b) && run_bytes(shared, aux, s, b) <= limit;
+    (1..=dims.n_atom)
+        .map(|s| {
+            let b = (1..=(3 * s).min(n / o.max(1)))
+                .take_while(|&b| fits(s, b))
+                .last()
+                .unwrap_or(0);
+            (s, b)
+        })
+        .take_while(|&(_, b)| b > 0)
+        .last()
+        .unwrap_or((0, 0))
+}
+
+/// The bytes a run of `s` atoms at blocks of `b` left factors is sized
+/// within: `[eri] mem_per_gpu`, or unset the Hessian's limit
+/// ([`eri_limit`], the larger of 2 GiB and the least a Hessian runs at)
+/// raised to a run of one atom at a block of one, so an unset key runs a
+/// large molecule at the narrowest run rather than refusing it, as it does
+/// the Hessian's atom batch.
+fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
+    match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
+        Some(limit) => limit,
+        None => eri_limit(shared).max(run_bytes(shared, aux, 1, 1)),
+    }
+}
+
+/// A run's bytes at `s` atoms and blocks of `b` left factors: the step's
+/// own buffers on gpu0 ([`Tenants::own`]) beside the least of the calls a
+/// run makes of the ERI buffer ([`calls_least`]), as `df_cubic`'s run is
+/// sized beside its call's.
+fn run_bytes(shared: &Shared, aux: &BasisSet, s: usize, b: usize) -> u64 {
+    let least = calls_least(&shared.dims, aux, b);
+    (least + Tenants::new(shared, s, b).own()) as u64
+}
+
+/// The device bytes of the ERI buffer the calls of a run at blocks of `b`
+/// left factors take at their least: the derivative J/K's at one atom and
+/// R's `n_occ` columns whole, the derivative transform's between C_o and
+/// C_o, and the widest orbital-block transform's, a block of left factors
+/// against C.
+fn calls_least(dims: &Dims, aux: &BasisSet, b: usize) -> usize {
+    let (n, o) = (dims.n_ao, dims.n_beta);
+    [
+        EriManager::jk_derivative_least(&dims.eri, aux, o, 1).0,
+        EriManager::transform_derivative_least(&dims.eri, aux, (o, o)).0,
+        EriManager::transform_least(&dims.eri, (b * o, n)).0,
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0)
 }
 
 /// The step's scratch on gpu0: the derivative J/K's records at the start
@@ -165,6 +228,8 @@ struct Tenants {
     pinned: Layout,
     /// Where the derivative transform's records start.
     past: (usize, usize),
+    /// Where the step's own device tenants start, past every record.
+    start: usize,
     /// The left factors `L_x`, `n_ao n_occ` each, and `U^x_o`, likewise.
     lall: Span<f64>,
     uo: Span<f64>,
@@ -215,6 +280,7 @@ impl Tenants {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(past.0);
         let _: Span<u8> = pinned.span(past.1);
+        let start = device.bytes();
         let tile = fb_recipes::CHOLESKY_TILE * fb_recipes::CHOLESKY_TILE;
         let lens = [
             n * o * x,
@@ -227,6 +293,7 @@ impl Tenants {
         ];
         Tenants {
             past: records,
+            start,
             lall: device.span(n * o * x),
             uo: device.span(n * o * x),
             l: device.span(q * q),
@@ -255,6 +322,12 @@ impl Tenants {
             device,
             pinned,
         }
+    }
+
+    /// The device bytes of the step's own tenants, past the derivative J/K's
+    /// and the derivative transform's records.
+    fn own(&self) -> usize {
+        self.device.bytes() - self.start
     }
 }
 
@@ -295,19 +368,20 @@ impl Step<MainBus> for CubicResponseStep {
     }
 
     /// The two groups on the heap, `(3 n_atom)³` doubles each; its scratch
-    /// on gpu0 (the derivative J/K's and the derivative
-    /// transform's records, the left factors, the fit's constants, a run's
-    /// `v^z`, a block's transform, the occupied-column stacks, a run's
-    /// S^x and κ^x and their accumulator) and the pinned staging; the manager's lock and every
-    /// GPU's.
+    /// on gpu0 (the derivative J/K's and the derivative transform's
+    /// records, the left factors, the fit's constants, a run's `B^[z]` and
+    /// `v^z`, a block's transform, the occupied-column stacks, a run's S^x
+    /// and κ^x and their accumulator) at the run's widths (the module
+    /// doc's "The widths") and the pinned staging; the manager's lock and
+    /// every GPU's.
     ///
     /// # Errors
     /// `Unsupported` for an open shell, for a basis past the derivative
     /// kernels' reach ([`EriManager::derivatives_reach`]), and, naming
-    /// `[eri] mem_per_gpu`, when the ERI buffer it gives holds no run of
-    /// one atom or no block of one left factor, or an extent passes a
-    /// 32-bit index. `InvalidConfig` without `[eri]` or `[hessian]
-    /// first_order_fock`, whose stacks the groups read.
+    /// `[eri] mem_per_gpu` and its value, when it holds no run of one atom
+    /// at a block of one left factor beside the run's calls' least, or an
+    /// extent passes a 32-bit index. `InvalidConfig` without `[eri]` or
+    /// `[hessian] first_order_fock`, whose stacks the groups read.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicResponseOutput> {
         let dims = &shared.dims;
         if dims.n_alpha != dims.n_beta {
@@ -329,20 +403,16 @@ impl Step<MainBus> for CubicResponseStep {
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         EriManager::derivatives_reach(&dims.eri)?;
         let o = dims.n_beta;
-        let s = atom_batch(shared, budget.gpus());
-        let b = block(shared, s);
+        let (s, b) = widths(shared);
         let fits = s > 0
-            && b > 0
-            && extents_fit(dims, s, b)
             && EriManager::jk_derivative_fits(&dims.eri, aux, eri.mem_per_gpu, o, budget.gpus())
             && EriManager::transform_derivative_fits(&dims.eri, aux, (o, o), eri.mem_per_gpu)
-                .is_ok()
-            && EriManager::transform_fits(&dims.eri, (o, o), eri.mem_per_gpu).is_ok();
+                .is_ok();
         if !fits {
             return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu = {:?}: the ERI buffer it gives holds no {} run of one atom \
-                 and block of one left factor, or an extent passes a 32-bit index; raise it",
-                eri.mem_per_gpu,
+                "[eri] mem_per_gpu = {}: it holds no {} run of one atom and block of one left \
+                 factor beside its calls' least, or an extent passes a 32-bit index; raise it",
+                run_limit(shared, aux),
                 Self::NAME
             )));
         }
@@ -382,6 +452,19 @@ impl Step<MainBus> for CubicResponseStep {
         let (v, oo, no) = (n - o, o * o, n * o);
         let (s, b) = (out.atoms, out.block);
         let w = 3 * s;
+        if s < dims.n_atom {
+            let line = format!(
+                "step '{}': runs of {s} of {} atoms, blocks of {b} left factors; a larger [eri] \
+                 mem_per_gpu widens them",
+                Self::NAME,
+                dims.n_atom
+            );
+            if s == 1 {
+                log::warn!("{line}");
+            } else {
+                log::info!("{line}");
+            }
+        }
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
