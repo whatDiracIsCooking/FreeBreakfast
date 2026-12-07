@@ -27,3 +27,5 @@ __global__ void seri_2222_v4(SERI_PARAMS);
 __global__ void seri_2222_v5(SERI_PARAMS);
 __global__ void seri_2222_v6r5(SERI_PARAMS);
 __global__ void seri_2222_v6r25(SERI_PARAMS);
+__global__ void seri_4444_v0(SERI_PARAMS);
+__global__ void seri_4444_v3u(SERI_PARAMS);

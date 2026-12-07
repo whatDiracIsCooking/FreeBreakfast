@@ -3,6 +3,8 @@
 // output against v0's on the same input. See README.md.
 //
 //   ./bench 2222 [atoms] [reps]    d shells only, every unordered pair of pairs
+//   ./bench 4444 [atoms] [reps]    g shells only, likewise (the committed
+//                                  kernel and its folds unrolled)
 //   ./bench 0011 [atoms] [reps]    (ss|pp): two s shells and one p a centre
 //
 // The molecule: `atoms` centres placed at random (fixed seed) in a cube at a
@@ -160,11 +162,12 @@ int main(int argc, char **argv) {
   int32_t n_ao = 0, row0 = 0, n_row = 0, n_col = 0;
   std::vector<Variant> variants;
 
-  if (cls == "2222") {
+  if (cls == "2222" || cls == "4444") {
+    const int32_t l = cls == "2222" ? 2 : 4;
     const double al[3] = {2.5, 0.8, 0.27}, cc[3] = {0.25, 0.55, 0.40};
     std::vector<Shell> d;
     for (auto &A : at)
-      d.push_back(make_shell(A, 2, al, cc, jitter(rng), n_ao));
+      d.push_back(make_shell(A, l, al, cc, jitter(rng), n_ao));
     for (size_t a = 0; a < d.size(); ++a)
       for (size_t b = 0; b <= a; ++b)
         add_pair(bra, d[a], d[b]);
@@ -182,16 +185,23 @@ int main(int argc, char **argv) {
       }
     n_row = n_ao * (n_ao + 1) / 2;
     n_col = n_row;
-    variants = {
-        {"v0 committed", seri_2222_v0, 25, false},
-        {"v1 scatter once", seri_2222_v1, 25, false},
-        {"v2 +Er hoist", seri_2222_v2, 25, false},
-        {"v3 +unrolled folds", seri_2222_v3, 25, false},
-        {"v4 +exp folded", seri_2222_v4, 25, true},
-        {"v5 +dead-row exit", seri_2222_v5, 25, true},
-        {"v6 +5 rows/thread", seri_2222_v6r5, 5, true},
-        {"v6 +25 rows/thread", seri_2222_v6r25, 1, true},
-    };
+    if (l == 4) {
+      variants = {
+          {"v0 committed", seri_4444_v0, 81, false},
+          {"v3u unrolled folds", seri_4444_v3u, 81, false},
+      };
+    } else {
+      variants = {
+          {"v0 committed", seri_2222_v0, 25, false},
+          {"v1 scatter once", seri_2222_v1, 25, false},
+          {"v2 +Er hoist", seri_2222_v2, 25, false},
+          {"v3 +unrolled folds", seri_2222_v3, 25, false},
+          {"v4 +exp folded", seri_2222_v4, 25, true},
+          {"v5 +dead-row exit", seri_2222_v5, 25, true},
+          {"v6 +5 rows/thread", seri_2222_v6r5, 5, true},
+          {"v6 +25 rows/thread", seri_2222_v6r25, 1, true},
+      };
+    }
   } else if (cls == "0011") {
     const double s1[3] = {13.0, 2.0, 0.45}, c1[3] = {0.03, 0.2, 0.5};
     const double s2[3] = {0.9, 0.3, 0.1}, c2[3] = {0.2, 0.5, 0.4};
@@ -236,10 +246,10 @@ int main(int argc, char **argv) {
         {"v4 exp folded", seri_0011_v4, 1, true},
     };
   } else {
-    std::fprintf(stderr, "class: 2222 or 0011\n");
+    std::fprintf(stderr, "class: 2222, 4444 or 0011\n");
     return 2;
   }
-  const bool same = (cls == "2222");
+  const bool same = (cls != "0011");
   int32_t n_task = static_cast<int32_t>(task_bra.size());
   upload(bra);
   if (!same)

@@ -26,9 +26,11 @@ for obj in "${objs[@]}"; do
   cat "$obj.log" >> "$out/ptxas.txt"
 done
 nvcc "${flags[@]}" "${objs[@]}" -o "$here/bench"
-# one line a kernel: name, registers, stack frame
-awk '/Compiling entry/ { if (match($0, /seri_[0-9]+_v[0-9]+(r[0-9]+)?/)) k = substr($0, RSTART, RLENGTH) }
-     /stack frame/ { st = $1 }
+# one line a kernel: name, registers, stack frame, spill loads. The name is
+# read off its mangling, _Z<length><name>.
+awk '/Compiling entry/ { if (match($0, /_Z[0-9]+seri/)) {
+         n = substr($0, RSTART + 2, RLENGTH - 6) + 0; k = substr($0, RSTART + RLENGTH - 4, n) } }
+     /stack frame/ { st = $1; sl = $(NF - 3) }
      /Used [0-9]+ registers/ && k != "" {
        match($0, /Used [0-9]+ registers/); r = substr($0, RSTART + 5, RLENGTH - 15)
-       printf "%-16s %4s regs %6s B stack\n", k, r, st; k = "" }' "$out/ptxas.txt"
+       printf "%-16s %4s regs %6s B stack %6s B spill loads\n", k, r, st, sl; k = "" }' "$out/ptxas.txt"
