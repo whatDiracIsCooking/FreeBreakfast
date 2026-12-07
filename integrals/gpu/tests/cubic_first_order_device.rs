@@ -74,13 +74,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-mod common;
+#[path = "common/fd.rs"]
+mod fd;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
-
-use common::fd;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
@@ -89,7 +88,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::device::{GpuResources, fast_tests, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -854,7 +853,7 @@ fn water_first_order_slices_match_the_hessians_difference_at_any_run_width() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zinc_hydride_first_order_slices_match_the_hessians_difference_at_any_run_width() {
-    if common::fast_tests() {
+    if fast_tests() {
         return;
     }
     check(&zinc_hydride(), "zinc_hydride");

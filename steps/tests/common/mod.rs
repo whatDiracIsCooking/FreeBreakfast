@@ -10,7 +10,8 @@
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
 //! it, this process's VRAM on an AMD card, and the stretched water dimer
 //! the screen's cases share ([`dimer`]); the finite-difference references
-//! ([`fd`]); the kernels' centres' terms at a seeded Γ ([`centres`]); and
+//! ([`fd`]); the kernels' centres' terms at a seeded Γ ([`centres`], `fb-integrals`'
+//! file); and
 //! the allocation record,
 //! installed in every test binary of the steps, so the wrapper fails a step
 //! whose `run` makes one allocation past its threshold on the plain heap (`docs/memory.md`, "The budget").
@@ -46,6 +47,7 @@ use fb_steps::{
     ScfTable, plan, run,
 };
 
+#[path = "../../../integrals/gpu/tests/common/centres.rs"]
 pub mod centres;
 pub mod dimer;
 pub mod fd;

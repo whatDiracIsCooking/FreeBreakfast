@@ -106,8 +106,8 @@ const REASONS: &[(&str, Reason)] = &[
     (
         "fb-integrals-host",
         Reason::Dependents(
-            "the host integrals and their rayon pool, which only the binary reads, over \
-             the basis crate that many read",
+            "the host integrals and their rayon pool, which the binary reads and the GPU \
+             integrals' tests check against, over the basis crate that many read",
         ),
     ),
     ("fb-integrals", Reason::Links),

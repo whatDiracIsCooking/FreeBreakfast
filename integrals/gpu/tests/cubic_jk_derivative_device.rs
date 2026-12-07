@@ -345,7 +345,7 @@ struct Water {
 }
 
 fn water() -> Water {
-    let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/h2o.xyz");
+    let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
     let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
