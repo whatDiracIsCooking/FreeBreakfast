@@ -32,7 +32,11 @@
 //!
 //! `S̃^x_pi = ε_i S^x_pi` and `κ̃^x_pi = −ε_i κ^x_pi`, so `⟨Ã^a, B^b C^c_o⟩ =
 //! Σ_i ε_i (A^a B^b C^c)_ii`: two gemms a middle index b, each term
-//! weighted into one `(3 n_atom)³` accumulator on gpu0. Its fit terms,
+//! weighted into one `(3 n_atom)³` accumulator on gpu0. The middle stacks
+//! S^x and κ^x, `n_ao²` a coordinate, are on gpu0 a run of coordinates at
+//! a time; the outer and right ones, `n_ao n_occ` a coordinate, whole, as
+//! the left factors are, since each middle index meets every outer and
+//! right one. Its fit terms,
 //! `Σ_(yz|x) [Σ_P d^x_P ⟨T_P, D_2^yz⟩ − 2 Σ_P ⟨T_P, U^y c̃^x_P U^zᵀ + U^z
 //! c̃^x_P U^yᵀ⟩]`, are, in B's gauge (`B = L⁻¹ T`, `M = L Lᵀ`, `c = L⁻ᵀ
 //! B_oo`),
@@ -189,9 +193,9 @@ struct Tenants {
     hx: Span<f64>,
     hl: Span<f64>,
     e1h: Span<f64>,
-    /// E0's MO products: S^x and κ^x, `n_ao² 3 n_atom` each; F̄, S_o, κ_o,
-    /// S̃ and κ̃, `n_ao n_occ 3 n_atom` each; a middle factor's product,
-    /// likewise; the accumulator, `(3 n_atom)³`.
+    /// E0's MO products: a run's S^x and κ^x, `3 s n_ao²` each; F̄, S_o,
+    /// κ_o, S̃ and κ̃, `n_ao n_occ 3 n_atom` each; a middle factor's
+    /// product, likewise; the accumulator, `(3 n_atom)³`.
     s_x: Span<f64>,
     k_x: Span<f64>,
     occ: [Span<f64>; 5],
@@ -214,7 +218,6 @@ impl Tenants {
         let tile = fb_recipes::CHOLESKY_TILE * fb_recipes::CHOLESKY_TILE;
         let lens = [
             n * o * x,
-            n * n * x,
             3 * q * q,
             q * oo * w,
             q * n * b * o,
@@ -243,8 +246,8 @@ impl Tenants {
             hx: device.span(w * n * n),
             hl: device.span(n * o * x),
             e1h: device.span(x * x),
-            s_x: device.span(n * n * x),
-            k_x: device.span(n * n * x),
+            s_x: device.span(w * n * n),
+            k_x: device.span(w * n * n),
             occ: std::array::from_fn(|_| device.span(n * o * x)),
             product: device.span(n * o * x),
             t3: device.span(x * x * x),
@@ -264,7 +267,7 @@ fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
         q.checked_mul(o * o).and_then(|v| v.checked_mul(w)),
         q.checked_mul(n).and_then(|v| v.checked_mul(b * o)),
         n.checked_mul(o).and_then(|v| v.checked_mul(x)),
-        n.checked_mul(n).and_then(|v| v.checked_mul(x)),
+        n.checked_mul(n).and_then(|v| v.checked_mul(w)),
         x.checked_mul(x).and_then(|v| v.checked_mul(x)),
         q.checked_mul(o).and_then(|v| v.checked_mul(x)),
     ]
@@ -294,8 +297,8 @@ impl Step<MainBus> for CubicResponseStep {
     /// The two groups on the heap, `(3 n_atom)³` doubles each; its scratch
     /// on gpu0 (the derivative J/K's and the derivative
     /// transform's records, the left factors, the fit's constants, a run's
-    /// `v^z`, a block's transform and the MO stacks with their
-    /// accumulator) and the pinned staging; the manager's lock and every
+    /// `v^z`, a block's transform, the occupied-column stacks, a run's
+    /// S^x and κ^x and their accumulator) and the pinned staging; the manager's lock and every
     /// GPU's.
     ///
     /// # Errors
@@ -440,7 +443,7 @@ impl Step<MainBus> for CubicResponseStep {
             }
         };
 
-        // The left factors and the MO stacks.
+        // The left factors and the occupied-column stacks.
         let stacks = scope!(info, "first-order stacks");
         {
             let gpu = held.gpu(GPU0);
@@ -471,16 +474,6 @@ impl Step<MainBus> for CubicResponseStep {
                 &mut lall,
                 ni,
             )?;
-            h[..n * n * x].copy_from_slice(s_first);
-            let mut h = turn_read!(gpu.stream().upload(&mut s_x, h)?)?;
-            for z in 0..x {
-                for r in 0..n {
-                    for p in 0..n {
-                        h[n * n * z + p + n * r] = kappa_at(z, p, r);
-                    }
-                }
-            }
-            let mut h = turn_read!(gpu.stream().upload(&mut k_x, h)?)?;
             fill(&mut h, &|z, p, i| {
                 f_first[n * n * z + p + n * i] + eps[p] * u_at(z, p, i)
             });
@@ -497,29 +490,46 @@ impl Step<MainBus> for CubicResponseStep {
         }
         drop(stacks);
 
-        // E0's MO products into the accumulator.
+        // E0's MO products into the accumulator, a run of middle
+        // coordinates at a time: the run's S^x and κ^x, then its products.
         let products = scope!(info, "E0's MO products");
         {
             let gpu = held.gpu(GPU0);
             gpu.stream().zero(&mut t3)?;
             let dims3 = (n, o, x);
-            for (alpha, outer, middle, right) in [
-                (1.5, &f_bar, &s_x, &s_o),
-                (2.0, &f_bar, &s_x, &k_o),
-                (2.0, &f_bar, &k_x, &k_o),
-                (-1.25, &s_t, &s_x, &s_o),
-                (-2.0 / 3.0, &k_t, &k_x, &k_o),
-                (-1.5, &s_t, &s_x, &k_o),
-                (-1.0, &s_t, &k_x, &k_o),
-            ] {
-                triple(
-                    gpu,
-                    dims3,
-                    alpha,
-                    (outer, middle, right),
-                    &mut product,
-                    &mut t3,
-                )?;
+            for zs in (0..x).step_by(w).map(|z| z..(z + w).min(x)) {
+                let len = n * n * zs.len();
+                let mut h = stage.take().expect("the staging is home");
+                h[..len].copy_from_slice(&s_first[n * n * zs.start..][..len]);
+                let mut h = turn_read!(gpu.stream().upload(&mut part_mut(&mut s_x, 0, len), h)?)?;
+                for (zl, z) in zs.clone().enumerate() {
+                    for r in 0..n {
+                        for p in 0..n {
+                            h[n * n * zl + p + n * r] = kappa_at(z, p, r);
+                        }
+                    }
+                }
+                let h = turn_read!(gpu.stream().upload(&mut part_mut(&mut k_x, 0, len), h)?)?;
+                stage = Some(h);
+                for (alpha, outer, middle, right) in [
+                    (1.5, &f_bar, &s_x, &s_o),
+                    (2.0, &f_bar, &s_x, &k_o),
+                    (2.0, &f_bar, &k_x, &k_o),
+                    (-1.25, &s_t, &s_x, &s_o),
+                    (-2.0 / 3.0, &k_t, &k_x, &k_o),
+                    (-1.5, &s_t, &s_x, &k_o),
+                    (-1.0, &s_t, &k_x, &k_o),
+                ] {
+                    triple(
+                        gpu,
+                        dims3,
+                        alpha,
+                        (outer, middle, right),
+                        zs.clone(),
+                        &mut product,
+                        &mut t3,
+                    )?;
+                }
             }
         }
         drop(products);
@@ -902,10 +912,11 @@ impl Step<MainBus> for CubicResponseStep {
     }
 }
 
-/// `t3 += alpha T`, `T(a, b, c) = ⟨X^a, Y^b R^c⟩` at `a + n_x c + n_x² b`:
-/// X and R `n × o` a coordinate, Y `n × n`, `n_x` coordinates each. For
-/// each middle index b, `Y^b R` into `product` and `Xᵀ` against it, two
-/// gemms.
+/// `t3 += alpha T`, `T(a, b, c) = ⟨X^a, Y^b R^c⟩` at `a + n_x c + n_x² b`,
+/// for every a and c and the middle indices b of `run`: X and R `n × o` a
+/// coordinate, `n_x` coordinates each, Y `n × n` a coordinate, the run's
+/// from its start. For each b, `Y^b R` into `product` and `Xᵀ` against
+/// it, two gemms.
 fn triple(
     gpu: &GpuResources,
     (n, o, nx): (usize, usize, usize),
@@ -915,12 +926,13 @@ fn triple(
         &impl DeviceSlice<f64>,
         &impl DeviceSlice<f64>,
     ),
+    run: Range<usize>,
     product: &mut impl DeviceSliceMut<f64>,
     t3: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // In range: the step's `mem_budget` held every extent to an i32.
     let (ni, oxi, noi, xi) = (n as i32, (o * nx) as i32, (n * o) as i32, nx as i32);
-    for b in 0..nx {
+    for (bl, b) in run.enumerate() {
         gpu.gemm(
             OP_N,
             OP_N,
@@ -928,7 +940,7 @@ fn triple(
             oxi,
             ni,
             1.0,
-            &part(middle, n * n * b, n * n),
+            &part(middle, n * n * bl, n * n),
             ni,
             right,
             ni,
