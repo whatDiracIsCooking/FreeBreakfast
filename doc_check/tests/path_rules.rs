@@ -7,6 +7,8 @@
 //! does not cover or has no `-sys` crate wrapping it, or a kernel library
 //! links or includes another ([`cross_links`]), which the rule's mapping
 //! of a module's kernels to its own `-sys` crate alone would then miss.
+//! It reads the same `CMakeLists.txt` files for a CUDA device link
+//! ([`device_links`]), which `docs/gpu_layer.md`, "Build", rules out.
 //!
 //! Tier 3: it reads text and runs `cargo metadata`, and links nothing.
 
@@ -180,6 +182,43 @@ fn cross_links(module: &str, cmake: &str) -> Vec<String> {
     failures
 }
 
+/// A CUDA device link in `file`'s CMake, outside comments: separable
+/// compilation on, its device link resolved, or relocatable device code.
+/// Each `.cu` of a kernel library is its own module, which the runtime
+/// loads alone at its first launch; one device link makes the library one
+/// module, loaded whole at every process's first launch (#2863). And the
+/// library's link must refuse an undefined symbol, which is where a
+/// launcher's specialization that no unit defines shows with no device link:
+/// `requires_no_undefined` says whether `file` is the one that makes the
+/// targets, the root's `fb_add_kernel_library`.
+fn device_links(file: &str, cmake: &str, requires_no_undefined: bool) -> Vec<String> {
+    const LINKING: [&str; 3] = [
+        "CUDA_SEPARABLE_COMPILATION ON",
+        "CUDA_RESOLVE_DEVICE_SYMBOLS",
+        "-rdc",
+    ];
+    let mut failures = Vec::new();
+    let mut no_undefined = false;
+    for line in cmake.lines() {
+        let code = line.split('#').next().unwrap_or("");
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        no_undefined |= code.contains("--no-undefined");
+        if let Some(word) = LINKING.iter().find(|w| code.contains(*w)) {
+            failures.push(format!(
+                "{file}: `{code}` ({word}) gives a kernel library a CUDA device link, \
+                 which loads it whole at a process's first launch (docs/gpu_layer.md, \"Build\")"
+            ));
+        }
+    }
+    if requires_no_undefined && !no_undefined {
+        failures.push(format!(
+            "{file}: a kernel library's link passes no --no-undefined, so a launcher's \
+             specialization that no unit defines links (docs/gpu_layer.md, \"Build\")"
+        ));
+    }
+    failures
+}
+
 #[test]
 #[cfg_attr(
     miri,
@@ -204,7 +243,10 @@ fn the_path_rules_match_the_layout() {
         let cmake =
             std::fs::read_to_string(root.join(dir).join("CMakeLists.txt")).unwrap_or_default();
         failures.extend(cross_links(module, &cmake));
+        failures.extend(device_links(&format!("{dir}CMakeLists.txt"), &cmake, false));
     }
+    let top = std::fs::read_to_string(root.join("CMakeLists.txt")).expect("CMakeLists.txt");
+    failures.extend(device_links("CMakeLists.txt", &top, true));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -256,6 +298,38 @@ def other():
     assert!(failures[0].contains("fft/kernels/ has no -sys crate at fft/sys/"));
     assert!(failures[1].contains("devtools/gone.py does not exist"));
     assert!(failures[2].contains("DOC_PATHS -> doc_chek/: doc_chek/ is no member"));
+}
+
+/// Catches a kernel library's CUDA device link, in any of its spellings,
+/// and a link that accepts an undefined symbol, while comments and the
+/// whole-program form pass.
+#[test]
+fn a_kernel_library_with_a_device_link_fails() {
+    let cmake = "\
+# one device link, as CUDA_SEPARABLE_COMPILATION ON had
+set_target_properties(fb_integrals_kernels PROPERTIES CUDA_SEPARABLE_COMPILATION   ON)
+set_target_properties(fb_integrals_kernels PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+target_compile_options(fb_integrals_kernels PRIVATE -fgpu-rdc)
+";
+    let failures = device_links("CMakeLists.txt", cmake, true);
+    assert_eq!(failures.len(), 4, "{failures:#?}");
+    assert!(failures[0].contains("CUDA_SEPARABLE_COMPILATION ON"));
+    assert!(failures[1].contains("CUDA_RESOLVE_DEVICE_SYMBOLS"));
+    assert!(failures[2].contains("-fgpu-rdc"));
+    assert!(failures[3].contains("--no-undefined"));
+    let whole = "\
+set_target_properties(fb_integrals_kernels PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)
+target_link_options(fb_integrals_kernels PRIVATE LINKER:--no-undefined)
+";
+    assert!(device_links("CMakeLists.txt", whole, true).is_empty());
+    assert!(
+        device_links(
+            "integrals/kernels/CMakeLists.txt",
+            "add_library(x)\n",
+            false
+        )
+        .is_empty()
+    );
 }
 
 /// Catches a kernel library that reaches another's, which the kernels rule

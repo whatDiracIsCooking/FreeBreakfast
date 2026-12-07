@@ -1,5 +1,5 @@
 # libfb_recipes_kernels.so: the recipes launch wrappers the workspace has forked
-# from cpp-final:src/recipes, one shared object with its own device link, which
+# from cpp-final:src/recipes, one shared object, each unit its own module, which
 # fb-recipes (../gpu) links (docs/gpu_layer.md, "Build"). Built from these
 # forked sources and device_headers alone: nothing of the C++ tree is compiled
 # or included. What every kernel library shares (its ABI entries, includes,

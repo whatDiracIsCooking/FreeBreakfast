@@ -386,7 +386,7 @@ it computes, its dimensions, and the footprint formula that becomes
   ([`gpu_layer.md`](gpu_layer.md), "What the port changes", "From bridge to
   C ABI", "Build"). The fork and the Rust can be one PR or two; the cargo
   half of the gates builds the library and runs its tier 4, which is where
-  a broken device link shows.
+  a broken kernel library shows.
 - **Its reference is not the C++ tree.** Nothing runs the tag, so a port
   is held to the same references as new work, computing the same
   approximation at a bar fixed by analysis ([`testing.md`](testing.md),

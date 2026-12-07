@@ -55,7 +55,7 @@ C++ tree is compiled or included): `libfb_core_kernels.so`, the runtime's
 own, from `core/kernels/`, at `<build>/core/kernels`, with no device code,
 `libfb_recipes_kernels.so`, from
 `recipes/kernels/` and the trimmed device headers in `device_headers/`, at
-`<build>/recipes/kernels`, with its own device link and the shared vendor
+`<build>/recipes/kernels`, each unit its own module and the shared vendor
 runtime, `libfb_integrals_kernels.so`, from `integrals/kernels/`, at
 `<build>/integrals/kernels`, and
 `libfb_localization_kernels.so`, from `localization/kernels/`, at
