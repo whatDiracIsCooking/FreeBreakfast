@@ -1,0 +1,215 @@
+% cubic.tex -- the DF-RHF cubic force constants: the derivation behind
+% docs/cubic.md. Its sections are cited from that page by label without the
+% prefix ("section groups"). tests/pytest/test_cubic_formula.py evaluates
+% every equation here literally on a model.
+%
+% Build: pdflatex cubic.tex, twice (cross-references).
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\eps}{\varepsilon}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+\newcommand{\acomm}[2]{\{#1,#2\}}
+\newcommand{\Lag}{\mathcal L}
+\newcommand{\splits}{\sum_{(xy|z)}}
+
+\title{The DF-RHF cubic force constants\\
+\large design notes: the 2n+1 form over a robust fit}
+\author{free-breakfast design notes}
+\date{7 December 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+The third nuclear derivative of the closed-shell density-fitted RHF
+energy from the first-order orbital response of the Hessian's CPHF alone.
+The fit is written as a stationary (robust) functional, so that the energy
+is linear in every integral but the overlap; Wigner's 2n+1 rule then
+gives the cubic as the third derivative of that functional along a path
+first order in the orbital rotation and the fit coefficients. The product
+rule splits it into four groups by the order of the integral derivative
+each term contracts, and one identity collects every term in which the
+orbitals take two or three derivatives at once into the first-order Fock
+matrix.
+\end{abstract}
+
+%======================================================================
+\section{Notation}\label{sec:notation}
+
+All matrices are in the MO basis of the converged canonical orbitals $C$
+at the reference geometry, $n$ columns, the occupied first; an integral
+derivative is $h^{xy}=C^\top(\partial^2h/\partial x\partial y)C$, the same
+for $S$ and for each aux column $T_P$ of $(mn|P)$, and $M=(P|Q)$ is the
+metric. $P$ projects on the occupied columns, $\ip AB=\sum_{pq}A_{pq}B_{pq}$,
+$\acomm AB=AB+BA$, $F=\mathrm{diag}(\eps)$, indices $i,j$ occupied, $a,b$
+virtual, $p,q$ any. $\splits f(x,y;z)$ is $f(y,z;x)+f(x,z;y)+f(x,y;z)$,
+the three splits of $(x,y,z)$ into a pair and a single, and
+$\sum_{\mathrm{perm}}$ is over the six orderings.
+
+%======================================================================
+\section{The energy as a stationary functional}\label{sec:lagrangian}
+
+For orbitals $X$ (columns of $CX$), fit coefficients $d$ and occupied pair
+coefficients $c_{ij}$ ($\tilde c_P$ their $n^2$ embedding), let
+\begin{multline}\label{eq:lag}
+\Lag(\lambda;X,d,c)=2\ip h{XPX^\top}+\sum_Pd_P\ip{T_P}{2XPX^\top}
+ -\tfrac12d^\top Md\\
+ -2\sum_P\ip{T_P}{X\tilde c_PX^\top}+\sum_{ij}c_{ij}^\top Mc_{ij}+V_{nn},
+\end{multline}
+every integral at the geometry $\lambda$. Stationary in $d$ and $c$ it is
+$d=M^{-1}u$, $c_{ij}=M^{-1}T_{ij}$ (with $T_{ij}=X_i^\top T X_j$), and
+$\Lag$ is the DF-RHF energy $\tr(Dh)+\tfrac12u^\top M^{-1}u-\sum_{ij}
+T_{ij}^\top M^{-1}T_{ij}+V_{nn}$, $D=2XPX^\top$. $\Lag$ is linear in $h$,
+$T$ and $M$ separately.
+
+The orbitals along a displacement $\delta$ are
+\begin{equation}\label{eq:path}
+X(\delta)=\Sigma(\delta)^{-1/2}\exp(-\kappa(\delta)),\qquad
+\Sigma=C^\top S(\delta)C,
+\end{equation}
+$\kappa$ antisymmetric with vir-occ blocks only. Its first order is
+$X^x=-\tfrac12S^x-\kappa^x=U^x$, the Hessian's $U$: the occ-occ block
+$-\tfrac12S^x_{ij}$, the vir-occ block the CPHF's, $U^x_{ia}=-S^x_{ia}-U^x_{ai}$.
+
+%======================================================================
+\section{The 2n+1 rule}\label{sec:rule}
+
+Let $\theta=(\kappa,d,c)$ and $E(\lambda)=\Lag(\lambda;\theta^*(\lambda))$
+with $\partial_\theta\Lag=0$ along $\theta^*$: the SCF makes $\Lag$
+stationary in the vir-occ $\kappa$ at the optimal fit, and the fit makes it
+stationary in $d$ and $c$. Write $\theta^*(\lambda_0+\delta)=\theta_1(\delta)
++\eta(\delta)$, $\theta_1$ the linear part, $\eta=O(\delta^2)$. Then
+\begin{equation}
+\Lag(\lambda_0+\delta;\theta_1)=E-\partial_\theta\Lag\cdot\eta
++\tfrac12\eta^\top\Lag_{\theta\theta}\eta+\dots=E+O(\delta^4),
+\end{equation}
+since the gradient vanishes on the exact path and $\eta^2=O(\delta^4)$.
+So the third derivative of $\Lag$ along the first-order path is $E^{xyz}$
+exactly:
+\begin{equation}\label{eq:rule}
+E^{xyz}=\partial_x\partial_y\partial_z\,
+\Lag\bigl(I(\delta);X(\delta),d+\textstyle\sum_xd^x\delta_x,
+c+\sum_xc^x\delta_x\bigr),\qquad\kappa=\textstyle\sum_x\kappa^x\delta_x,
+\end{equation}
+with $d^x$, $c^x$ the exact first derivatives of the fit along the exact
+orbitals:
+\begin{align}
+d^x&=M^{-1}\bigl(u^x+u(D^x)-M^xd\bigr),\qquad D^x=2(U^xP+PU^{x\top}),\\
+c^x_{ij}&=M^{-1}\Bigl(T^x_{ij}+\sum_p(U^x_{pi}T_{pj}+U^x_{pj}T_{ip})
+ -M^xc_{ij}\Bigr).
+\end{align}
+
+%======================================================================
+\section{The groups}\label{sec:groups}
+
+$\Lag$'s factors are an integral ($h$, $T$, $M$ or $V_{nn}$, linear),
+two orbital factors $X$, and the fit's $d$ or $c$. The product rule
+distributes $x,y,z$ over them. The fit coefficients are linear in
+$\delta$, so each takes at most one index; an orbital factor may take
+two ($X^{xy}$) or three ($X^{xyz}$). Group the terms by how many indices
+the integral takes, $k=3,2,1,0$.
+
+\paragraph{Two or three indices on one orbital factor.} Let
+$G_X=\partial\Lag/\partial X$ along the path. At the stationary fit it is
+the energy's gradient, $G_X=4F(\delta)X(\delta)P$, $F(\delta)$ the Fock
+matrix in the fixed MO basis; and its first derivative needs only
+first-order quantities, which the path has exact. So every term with
+$X^{xy}$ in one factor and $z$ anywhere else sums to
+\begin{equation}\label{eq:gx}
+\ip{\partial_zG_X}{X^{xy}}=4\ip{(F^{[z]}+FU^z)P}{X^{xy}},\qquad
+F^{[z]}=F^{(z)}+G(D^z),
+\end{equation}
+and the term with all three on one factor is $\ip{G_X}{X^{xyz}}=4\sum_i
+\eps_iX^{xyz}_{ii}$. Expanding \eqref{eq:path},
+$\Sigma^{-1/2}=1-\tfrac12A+\tfrac38A^2-\tfrac5{16}A^3$ with $A=\Sigma-1$, and
+$\exp(-\kappa)$ to third order,
+\begin{align}
+X^{xy}&=-\tfrac12S^{xy}+Q^{xy},\quad
+Q^{xy}=\tfrac38\acomm{S^x}{S^y}+\tfrac12(S^x\kappa^y+S^y\kappa^x)
+ +\tfrac12\acomm{\kappa^x}{\kappa^y},\\
+X^{xyz}&=-\tfrac12S^{xyz}+\splits\bigl[\tfrac38\acomm{S^{xy}}{S^z}
+ +\tfrac12S^{xy}\kappa^z\bigr]+\tilde X^{xyz},\\
+\tilde X^{xyz}&=-\tfrac5{16}\sum_{\mathrm{perm}}S^xS^yS^z
+ -\tfrac16\sum_{\mathrm{perm}}\kappa^x\kappa^y\kappa^z
+ -\tfrac38\splits\acomm{S^x}{S^y}\kappa^z
+ -\tfrac14\splits S^z\acomm{\kappa^x}{\kappa^y}.
+\end{align}
+
+\paragraph{The weights.}\label{sec:weights} The $S^{xyz}$ part of
+$4\sum_i\eps_iX^{xyz}_{ii}$ is $-2\sum_i\eps_iS^{xyz}_{ii}=-\ip
+W{S^{xyz}}$, $W=2P\eps P$: it joins $E_3$. The $S^{xy}$ parts of
+\eqref{eq:gx} and of $X^{xyz}$ together are, with
+$\kappa^z=-U^z-\tfrac12S^z$,
+\begin{equation}
+-2\sum_{p,i}S^{xy}_{pi}\bigl(F^{[z]}_{pi}+\eps_pU^z_{pi}\bigr)
++\sum_{p,i}S^{xy}_{pi}\eps_i(3S^z_{pi}+2\kappa^z_{pi})
+=-\ip{W^z}{S^{xy}},
+\end{equation}
+$W^z=\bar B^zP+P\bar B^{z\top}$, $\bar B^z_{pi}=F^{[z]}_{pi}+(\eps_p+\eps_i)
+U^z_{pi}-\eps_iS^z_{pi}$: it joins $E_2$. At a converged $U$ its vir-occ
+block is $2\eps_iU^z_{ai}$.
+
+\paragraph{The rest.} The terms in which the integral takes $k$ indices
+and the parameters the rest, one each, are the integral's $k$-th
+derivative contracted with the $(3-k)$-th derivative of its weight along
+the path, the orbital factors at first order:
+\begin{align}
+E_3&=\ip D{h^{xyz}}-\ip W{S^{xyz}}+\textstyle\sum_P\ip{\Gamma_P}{T_P^{xyz}}
+ +\ip{W_{PQ}}{M^{xyz}}+V_{nn}^{xyz},\\
+E_2&=\splits\bigl[\ip{D^z}{h^{xy}}-\ip{W^z}{S^{xy}}
+ +\textstyle\sum_P\ip{\Gamma^z_P}{T^{xy}_P}+\ip{W^z_{PQ}}{M^{xy}}\bigr],\\
+E_1&=\splits\bigl[\ip{D_2^{xy}}{h^z}+\textstyle\sum_P\ip{\Gamma_{2,P}^{xy}}
+ {T^z_P}+\ip{W^{xy}_{2,PQ}}{M^z}\bigr],
+\end{align}
+with $\Gamma_P=d_PD-2\tilde c_P$, $W_{PQ}=-\tfrac12dd^\top+\sum_{ij}
+c_{ij}c_{ij}^\top$ (the gradient's),
+\begin{align}
+\Gamma^z_P&=d^z_PD+d_PD^z-2(U^z\tilde c_P+\tilde c_PU^{z\top}+\tilde c^z_P),\\
+W^z_{PQ}&=-\tfrac12(d^zd^\top+dd^{z\top})+\textstyle\sum_{ij}
+ (c^z_{ij}c_{ij}^\top+c_{ij}c^{z\top}_{ij}),\\
+D_2^{xy}&=2(U^xPU^{y\top}+U^yPU^{x\top}),\\
+\Gamma^{xy}_{2,P}&=d_PD_2^{xy}+d^x_PD^y+d^y_PD^x
+ -2\bigl(U^x\tilde c_PU^{y\top}+U^y\tilde c_PU^{x\top}
+ +U^x\tilde c^y_P+\tilde c^y_PU^{x\top}+U^y\tilde c^x_P+\tilde c^x_PU^{y\top}\bigr),\\
+W^{xy}_{2,PQ}&=-\tfrac12(d^xd^{y\top}+d^yd^{x\top})
+ +\textstyle\sum_{ij}(c^x_{ij}c^{y\top}_{ij}+c^y_{ij}c^{x\top}_{ij}),
+\end{align}
+and the terms at zeroth-order integrals, three parameter factors each
+taking one index, with \eqref{eq:gx}'s $Q$ part and $\tilde X$:
+\begin{multline}
+E_0=\sum_{(yz|x)}\Bigl[\textstyle\sum_Pd^x_P\ip{T_P}{D_2^{yz}}
+ -2\sum_P\ip{T_P}{U^y\tilde c^x_PU^{z\top}+U^z\tilde c^x_PU^{y\top}}\Bigr]\\
+ +\splits4\ip{(F^{[z]}+\eps U^z)P}{Q^{xy}}+4\sum_i\eps_i\tilde X^{xyz}_{ii}.
+\end{multline}
+$-\tfrac12d^\top Md$ and $c^\top Mc$ have two parameter factors and no
+term in $E_0$. $E^{xyz}=E_3+E_2+E_1+E_0$, each symmetric in $x,y,z$ by
+construction.
+
+%======================================================================
+\section{The CPHF's residual}\label{sec:residual}
+
+Let the path's $\kappa^x$ be off by $e^x$, $Me^x=-r^x$. Along the path,
+$\theta=\theta^*+\eta$ with $\eta=e\,\delta-\theta_2\delta^2+O(\delta^3)$,
+$\theta_2$ the exact second-order response. The third-order part of
+$\tfrac12\eta^\top\Lag_{\theta\theta}\eta$ is, at first order in $e$,
+$-e\cdot\Lag_{\theta\theta}\theta_2$, which in the Hessian's normalisation
+($\partial^2E/\partial x\partial\kappa=-4B^x$, orbital Hessian $4M$) is
+\begin{equation}
+\delta E^{xyz}=4\sum_{(yz|x)}r^x\cdot U^{yz}_{\mathrm{vo}}+O(r^2),\qquad
+|\delta E^{xyz}|\le12\,\tau\max\|U^{yz}_{\mathrm{vo}}\|
+\approx12\,\tau\max\|B^{yz}\|/\lambda_{\min}(M).
+\end{equation}
+The even orders of Wigner's rule are stationary in the response they
+read, the odd ones are not, so no form of the $2n+1$ cubic is second
+order in $r$ short of solving further: $M^{-1}r^x$ is the CPHF continued.
+
+\end{document}
