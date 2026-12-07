@@ -9,8 +9,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-# The negative control of the event before the fit, for a dependent's
-# tests alone (docs/testing.md, "The steps' tests").
+# The negative control of the event before the fit, and B read back whole
+# (`b_whole`, `filled`), for tests alone: a dependent's and the crate's own
+# device cases (docs/testing.md, "The steps' tests").
 test-support = []
 
 [dependencies]
@@ -35,9 +36,16 @@ fb-integrals-sys.workspace = true
 log.workspace = true
 
 [dev-dependencies]
-# Water's dimensions, for the layouts' tests and the doctest.
+# The host metric's gradient and derivatives, against which the manager's
+# derivative passes are checked (tests/jk_derivative_device.rs and others).
+fb-integrals-host.workspace = true
+# Water's dimensions, for the layouts' tests and the doctest; the
+# references' .npy arrays.
 fb-io.workspace = true
 # The kernel tests' committed finite-difference references (tests/common/fd.rs).
 serde_json.workspace = true
 # The gates' fast switch, `device::fast_tests`, read by the slow cases.
 fb-core-gpu = { workspace = true, features = ["test-support"] }
+# The crate's own test hooks for its device cases (B read back whole by
+# `b_whole`), which only a test build turns on.
+fb-integrals = { workspace = true, features = ["test-support"] }

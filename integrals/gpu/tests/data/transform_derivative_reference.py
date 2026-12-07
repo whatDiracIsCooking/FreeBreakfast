@@ -1,4 +1,4 @@
-"""PySCF's fitted derivative of B's orbital block, for fb-steps'
+"""PySCF's fitted derivative of B's orbital block, for fb-integrals'
 `transform_derivative_device` test: at fixed seeded factors L (n_ao x
 n_left) and R (n_ao x n_right), every nuclear coordinate x = 3 A + k's
 
@@ -39,7 +39,7 @@ pinned to one thread, so a rerun writes the same bytes.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=1 uv run --frozen --group tools python \\
-        steps/tests/data/transform_derivative_reference.py
+        integrals/gpu/tests/data/transform_derivative_reference.py
 """
 
 from __future__ import annotations
@@ -76,9 +76,10 @@ SAME_TOLERANCE = 1e-11
 
 
 def molecule_reference():
-    """`molecule.py`, beside this script, as a module."""
+    """`steps/tests/data/molecule.py`, as a module."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference",
+        HERE.parents[3] / "steps" / "tests" / "data" / "molecule.py",
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

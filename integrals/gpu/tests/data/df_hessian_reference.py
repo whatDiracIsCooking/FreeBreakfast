@@ -1,4 +1,4 @@
-"""PySCF's DF-RHF explicit two-electron Hessian terms, for fb-steps'
+"""PySCF's DF-RHF explicit two-electron Hessian terms, for fb-integrals'
 `df_hessian_device` test: `pyscf.df.hessian.rhf._partial_hess_ejk`'s
 Coulomb `ej` and exchange `-ek` (auxbasis response 2) at PySCF's converged
 DF-RHF orbitals, and their cross terms on their own, per pair of nuclear
@@ -38,7 +38,7 @@ to one thread, so a rerun writes the same bytes.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=1 uv run --group tools python \\
-        steps/tests/data/df_hessian_reference.py
+        integrals/gpu/tests/data/df_hessian_reference.py
 """
 
 from __future__ import annotations
@@ -90,9 +90,10 @@ AUX_BASIS = "cc-pvdz-jkfit"
 
 
 def molecule_reference():
-    """`molecule.py`, beside this script, as a module."""
+    """`steps/tests/data/molecule.py`, as a module."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference",
+        HERE.parents[3] / "steps" / "tests" / "data" / "molecule.py",
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

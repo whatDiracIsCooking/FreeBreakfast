@@ -131,13 +131,15 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-mod common;
+#[path = "common/centres.rs"]
+mod centres;
+#[path = "common/fd.rs"]
+mod fd;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use common::centres::{centres, density, gamma, seeded_factors};
-use common::{fast_tests, fd};
+use centres::{centres, density, gamma, seeded_factors};
 
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
@@ -146,7 +148,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::device::{GpuResources, fast_tests, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };

@@ -1,5 +1,5 @@
 """PySCF's store against the derivative three-index integrals with one orbital
-index open, for fb-steps' `lambda_derivative_device` test: for every nuclear
+index open, for fb-integrals' `lambda_derivative_device` test: for every nuclear
 coordinate x = 3 A + k,
 
     Z^x_mm' = sum_P,n d(mn|P)/dx G_P,m'n
@@ -48,7 +48,7 @@ pinned to one thread, so a rerun writes the same bytes.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=1 uv run --frozen --group tools python \\
-        steps/tests/data/lambda_derivative_reference.py
+        integrals/gpu/tests/data/lambda_derivative_reference.py
 """
 
 from __future__ import annotations
@@ -85,9 +85,10 @@ SAME_TOLERANCE = 1e-11
 
 
 def molecule_reference():
-    """`molecule.py`, beside this script, as a module."""
+    """`steps/tests/data/molecule.py`, as a module."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference",
+        HERE.parents[3] / "steps" / "tests" / "data" / "molecule.py",
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

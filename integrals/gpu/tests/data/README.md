@@ -1,0 +1,13 @@
+# The reference data
+
+Generated reference data `fb-integrals`' tests read, never hand-edited.
+Each file is written by the `*_reference.py` beside it, whose docstring is
+its provenance, or by its test file's generator case. A row here names a
+file's generator and that command, run from the checkout root. The
+`*_reference.py` scripts load `steps/tests/data/molecule.py`, the molecule
+as the tree reads it, by path.
+
+| Data | Read by | Written by |
+|---|---|---|
+| `transform_derivative.json`, `transform_derivative_h2o_{left,right,bx}.npy` | `tests/transform_derivative_device.rs` | `transform_derivative_reference.py`: `OMP_NUM_THREADS=1 uv run --frozen --group tools python integrals/gpu/tests/data/transform_derivative_reference.py` |
+| `df_hessian_device_fd.json` | `tests/df_hessian_device.rs`: the explicit Hessian pass against the directional differences, after the guard on the differenced quantity | Its generator case, on the RTX 3080 (`docs/testing.md`, "Finite-difference references are generated, not recomputed"): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals --test df_hessian_device -- --ignored --exact writes_the_difference_references --test-threads=1`; the file's `provenance` names the card, the revision and the command it was written with, `-p fb-steps` from before the file moved here (#2874) |

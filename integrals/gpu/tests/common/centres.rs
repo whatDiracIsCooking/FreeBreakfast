@@ -3,8 +3,13 @@
 //! an atom of its own, so a test reads off the largest term an element's
 //! atomic adds carry before translational invariance cancels them, and the
 //! seeded Γ of the DF-RHF form it is launched at. `cubic_explicit_device`
-//! bounds each element's rounding with it; `cubic_device` reads the
-//! centres' terms' ratio to the tensor off it.
+//! bounds each element's rounding with it; `fb-steps`' `cubic_device` reads
+//! the centres' terms' ratio to the tensor off it.
+
+#![allow(
+    dead_code,
+    reason = "each crate's test binary reads its own part of the centres' terms"
+)]
 
 use fb_basis::BasisSet;
 use fb_core_gpu::budget::{Backing, Caps, Ledger};

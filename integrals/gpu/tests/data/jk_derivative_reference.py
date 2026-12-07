@@ -1,4 +1,4 @@
-"""PySCF's DF J^(x) and K^(x), for fb-steps' `jk_derivative_device` test:
+"""PySCF's DF J^(x) and K^(x), for fb-integrals' `jk_derivative_device` test:
 the two-electron half of the DF-RHF skeleton Fock derivatives at fixed
 D = 2 C_occ C_occ^T, per nuclear coordinate x = 3 A + k, the integrals and
 the Coulomb metric both differentiated (PySCF's auxbasis response at its
@@ -48,7 +48,7 @@ same bytes.
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=1 uv run --group tools python \\
-        steps/tests/data/jk_derivative_reference.py
+        integrals/gpu/tests/data/jk_derivative_reference.py
 """
 
 from __future__ import annotations
@@ -100,9 +100,10 @@ AUX_BASIS = "cc-pvdz-jkfit"
 
 
 def molecule_reference():
-    """`molecule.py`, beside this script, as a module."""
+    """`steps/tests/data/molecule.py`, as a module."""
     spec = importlib.util.spec_from_file_location(
-        "molecule_reference", HERE / "molecule.py"
+        "molecule_reference",
+        HERE.parents[3] / "steps" / "tests" / "data" / "molecule.py",
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
