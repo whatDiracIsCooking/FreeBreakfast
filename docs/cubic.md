@@ -262,8 +262,16 @@ sum depends on the device count:
 
 - `EriManager::cubic` (#2802): the explicit pass at `ssd3eri3`, taking what
   `EriManager::hessian`'s explicit pass takes, a store with its factors and
-  scale and Coulomb pairs; `CubicInto::hessian` runs `ssd2eri3` at the same
-  Γ beside it. `EriManager::derivatives_reach` gains the cubic's arm.
+  scale and Coulomb pairs, its `(3 n_atom)³` term left in `CubicInto`,
+  fused or Coulomb's and exchange's apart (`CubicInto::exchange`);
+  `CubicInto::hessian` runs `ssd2eri3` at the same Γ beside it. Its
+  batches are the explicit pass's, so `three_center_least` and
+  `three_center_fits` at the same store and pairs are its least and the
+  plan's question; its records, fitted vectors and accumulators are in a
+  `ResidentScratch` of `EriManager::cubic_scratch`'s bytes. The cubic arm
+  of `EriManager::derivatives_reach` is `EriManager::cubic_reach`,
+  `Unsupported` for an orbital shell past f or an aux shell past l = 6,
+  which the call asks first.
 - `EriManager::cubic_first_order` (#2799), the first-order explicit pass
   and cross terms over a run of coordinates: the derivative along z, at
   fixed integrals, of `EriManager::hessian`'s terms at the stores of
@@ -298,7 +306,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
 | c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only") |
-| The four groups' accumulators | `(3 n_atom)³` each | Host heap; a device accumulator for E3's kernel on every GPU |
+| The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
 The runs' widths come from `[eri] mem_per_gpu`, as the Hessian's batches'
 do, the widest run that fits; a buffer that holds no run of one

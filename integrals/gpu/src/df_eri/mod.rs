@@ -36,6 +36,11 @@
 //!   store and Coulomb pairs, as [`EriManager::three_center`]'s, and its
 //!   cross terms over the fit, its terms left
 //!   in a [`HessianInto`] (`docs/hessian.md`, "The manager's calls").
+//! - [`EriManager::cubic`]: E3's three-centre part, the same second pass
+//!   at the third-derivative kernel over the same store and pairs, its
+//!   terms left in a [`CubicInto`], with [`EriManager::cubic_scratch`]
+//!   and [`EriManager::cubic_reach`], the cubic kernels' reach
+//!   (`docs/cubic.md`, "The manager's calls").
 //! - [`EriManager::transform`]: B's rows carried into a left and a right
 //!   block of orbital columns, `(C_leftᵀ B_Q C_right)_pq`, left in the
 //!   caller's host slab, with [`EriManager::transform_least`] and
@@ -131,6 +136,7 @@ macro_rules! ring_wait {
 
 mod builder;
 mod coulomb_vector;
+mod cubic;
 mod dims;
 mod fragments;
 mod gradient;
@@ -158,6 +164,7 @@ pub(crate) use layout::Regions;
 pub(crate) use manager::GpuState;
 pub(crate) use rotation::rotate;
 
+pub use cubic::CubicInto;
 pub use dims::{ClassDim, EriDims, for_each_pair};
 // The conventional ERI's pass crosses its vectors and sums its fragments as
 // a J/K pass does (`crate::conventional`).
