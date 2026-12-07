@@ -270,9 +270,15 @@ sum depends on the device count:
   and the cross walk with the first-order partner into the same slices.
   `EriManager::cubic_first_order_least` and `_fits` answer the plan's
   question at a run of one coordinate.
-- `EriManager::jk_derivative` over several first-order left factors
-  (#2800): the uncontracted blocks X, `X C_o` and the fit formed once a
-  walk, each left factor adding its own contractions.
+- `EriManager::jk_derivative_first_order` (#2800): `V^z_y = Σ_P T^z_P
+  L_y (d_P I − c_P)` at several first-order left factors `L_y = C U^y_o`
+  against the right factor C_o, the fit (d and C_o's pairs c) held fixed
+  and formed once a call, ssxeri3's blocks X once a walk and each left
+  factor adding its own contractions; `4 ⟨L_x, V^z_y⟩` is item 4's
+  `⟨D_2^xy, J_d^(z)⟩` and `(C U^x_o | T^z | C U^y_o) · c` together. Its
+  least and its plan's question are `jk_derivative_least` and
+  `jk_derivative_fits` at C_o's columns, its run of one atom at one left
+  factor the derivative J/K's at one block.
 
 ### What it holds
 
