@@ -21,8 +21,6 @@
 //! a Hessian product's, a spectrum spread over many decades, or to every
 //! pass's, a concave surface.
 
-mod common;
-
 use std::sync::Arc;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
@@ -35,6 +33,11 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{Density, JkSum};
 use fb_scf::{Accelerator, Algorithm, Follow, Loop, Outcome, ScfLayout, Start, layout};
+
+/// The allocation record: every `run` the wrapper calls in this binary is
+/// watched (`docs/memory.md`, "The budget").
+#[global_allocator]
+static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
 
 /// The model's AOs and occupied orbitals.
 const N: usize = 9;
@@ -496,7 +499,7 @@ fn run(model: Model) -> std::result::Result<Outcome, Error> {
 
 /// [`run`], and the products of TRAH's first Davidson.
 fn solved(mut model: Model) -> (std::result::Result<Outcome, Error>, Option<usize>) {
-    let _card = common::hold_the_card();
+    let _card = fb_core_gpu::device::hold_the_card();
     let gpu = GpuResources::new(0, 0);
     let query = gpu.lock().unwrap();
     model.lwork = (1..=N)

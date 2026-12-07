@@ -28,3 +28,13 @@ fb-integrals.workspace = true
 log.workspace = true
 # `[scf] accelerator`, read by the step's table.
 serde.workspace = true
+
+[dev-dependencies]
+# EDIIS's model energy over real J/K passes (`ediis_device.rs`): the
+# water's geometry and bases, its basis sets by name, and the fit's
+# metric on the host.
+fb-basis.workspace = true
+fb-io.workspace = true
+fb-integrals-host.workspace = true
+# The card held by one case at a time (`scf_model_device.rs`).
+fb-core-gpu = { workspace = true, features = ["test-support"] }
