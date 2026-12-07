@@ -121,6 +121,11 @@ out across GPUs, or has streams of its own, joins them before `run`
 returns. It relies on nothing its scratch held on entry, which the NaN
 fill tests, and on nothing a replay did not carry in an `Output`.
 
+**A step's file stays short**: a file under `steps/src/steps/` is at most
+400 lines, its test module not counted, and the computation a longer one
+would hold moves to its method's crate; a file over the cap is listed with
+its length as its ceiling, which only shrinks.
+
 ## What it computes
 
 **Answers.** The `Output`s it reads, its own `Output`, and nothing else it
@@ -262,8 +267,11 @@ A new kernel is a FelizJueves emit or a `.cu` in the workspace, never Rust
 binding crate's header, the forked files under `<module>/kernels/` and
 `device_headers/`.
 
-**Checks.** Nothing beyond the dependencies' own. A duplicate is caught in
-review, which is why the issue names what it reuses.
+**Checks.** Nothing beyond the dependencies' own. A helper is written
+once: a free function with the name and signature of one in another file
+is a copy, today's copies are listed, and the list only shrinks. Any other
+duplicate, a renamed copy among them, is caught in review, which is why the
+issue names what it reuses.
 
 ## What it says about itself
 
