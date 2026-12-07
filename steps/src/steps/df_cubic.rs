@@ -102,7 +102,7 @@ use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::one_electron_cubic::sum_splits;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Files, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -430,17 +430,13 @@ impl Step<MainBus> for DfCubicStep {
         } else {
             ""
         };
-        let line = format!(
-            "step '{}': runs of {w} of the {x} coordinates, the widest within {} B ({key}){wider}",
-            Self::NAME,
-            eri_limit(shared)
+        log_widths::<Self>(
+            format_args!(
+                "runs of {w} of the {x} coordinates, the widest within {} B ({key}){wider}",
+                eri_limit(shared)
+            ),
+            w == 1 && w < x,
         );
-        if w == 1 && w < x {
-            log::warn!("{line}");
-        } else {
-            log::info!("{line}");
-        }
-        fb_core::log::flush();
         let scf = view.read(ScfStep);
         let pass = view.read(DfGradientStep);
         let manager = view.read(EriStep);

@@ -36,7 +36,8 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table, write_file,
+    Files, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table,
+    write_file,
 };
 use crate::write::write_json;
 
@@ -219,6 +220,11 @@ impl Step<MainBus> for Mp2PairsStep {
             (part(scf.c_device(), n * dims.n_beta, n * v), v),
             &mut out.b[..],
         )?;
+        let (w, q) = (out.width, dims.eri.n_aux);
+        log_widths::<Self>(
+            format_args!("one transform, its aux batches of at most {w} of the {q} rows"),
+            w == 1 && w < q,
+        );
         write_pairs_files(out, shared)
     }
 }
@@ -653,6 +659,27 @@ impl Step<MainBus> for Mp2Step {
         let b_ia = pairs.b();
         let eps_host = &scf.epsilon()[frozen..frozen + o + v];
         let phase = out.phase;
+        let options = table::<Self, _>(shared.config.mp2.as_ref())?;
+        let (w, blocks) = (phase.width(), o.div_ceil(phase.width()));
+        log_widths::<Self>(
+            format_args!(
+                "pair blocks of {w} of the {o} active occupied, {blocks} blocks and {} block \
+                 pairs, B_ia {}, within {} B ([mp2] mem_per_gpu{})",
+                blocks * (blocks + 1) / 2,
+                if phase.resident() {
+                    "resident"
+                } else {
+                    "streamed"
+                },
+                options.limit(&shared.dims),
+                if options.mem_per_gpu.is_some() {
+                    ""
+                } else {
+                    " unset: the larger of its default and the least"
+                }
+            ),
+            w == 1 && w < o,
+        );
         // A GPU's resources and its ring stream, in GPU order.
         let work: Vec<_> = held.all_gpus().into_iter().zip(streams.gpus()).collect();
         let n = work.len();

@@ -62,8 +62,8 @@ use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::{ScfOutput, ScfStep};
 use crate::steps::{
-    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record,
-    table, write_file,
+    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
+    read_record, table, write_file,
 };
 use crate::write::write_json;
 
@@ -603,6 +603,14 @@ impl Step<MainBus> for DfHessianStep {
                 }),
             },
         )?;
+        let columns = manager.hessian_columns();
+        log_widths::<Self>(
+            format_args!(
+                "the cross terms in {} batches of at most {columns} of the {o} occupied columns",
+                o.div_ceil(columns.max(1))
+            ),
+            columns == 1 && 1 < o,
+        );
         if localized.is_some() {
             log::info!(
                 "df_hessian: the cross terms kept {} of {} occupied pairs",

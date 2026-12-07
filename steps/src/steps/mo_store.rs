@@ -28,7 +28,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, read_file, table, write_file,
+    Files, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table, write_file,
 };
 
 /// The blocks' files, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`.
@@ -369,6 +369,14 @@ fn build(
         &mut out.chunk,
         (&mut out.oo, &mut out.vo, &mut out.vv),
     )?;
+    let (w, q) = (out.width, shared.dims.eri.n_aux);
+    log_widths::<MoStoreStep>(
+        format_args!(
+            "{} bytes in three blocks, each transform's aux batches at least {w} of the {q} rows",
+            8 * (out.oo.len() + out.vo.len() + out.vv.len())
+        ),
+        w == 1 && w < q,
+    );
     Ok(())
 }
 

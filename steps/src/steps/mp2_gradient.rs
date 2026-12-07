@@ -73,8 +73,8 @@ use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record,
-    staging, table, write_file,
+    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
+    read_record, staging, table, write_file,
 };
 use crate::write::write_json;
 
@@ -472,6 +472,27 @@ impl Step<MainBus> for Mp2DensityStep {
         let b_ia = pairs.b();
         let eps_host = &scf.epsilon()[frozen..frozen + o + v];
         let phase = out.phase;
+        let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+        let w = phase.width();
+        log_widths::<Self>(
+            format_args!(
+                "blocks of {w} of the {o} active occupied, {} blocks, B_ia {}, within {} B \
+                 ([mp2] mem_per_gpu{})",
+                phase.blocks(),
+                if phase.resident() {
+                    "resident"
+                } else {
+                    "streamed"
+                },
+                options.grant(DensityPhase::least_bytes(shared.dims.eri.n_aux, o, v)),
+                if options.mem_per_gpu.is_some() {
+                    ""
+                } else {
+                    " unset: the larger of its default and the least"
+                }
+            ),
+            w == 1 && w < o,
+        );
         let gpus = held.all_gpus();
         let n = gpus.len();
         // A GPU's resources, its ring stream and the host ends of its
@@ -898,6 +919,13 @@ impl Step<MainBus> for Mp2LagrangianStep {
             &mut out.lambda_v[..],
         )?;
         drop(stage);
+        let [w_o, w_v] = out.widths;
+        log_widths::<Self>(
+            format_args!(
+                "two passes, Λ°'s aux batches of at most {w_o} and Λᵛ's of {w_v} of the {q} rows"
+            ),
+            w_o.min(w_v) == 1 && 1 < q,
+        );
 
         // The four projections, from the SCF's host copy of C.
         let stage = scope!("projections");
@@ -2047,7 +2075,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         // Each call's slab is on the host when it returns.
         let len = out.len;
         let stage = scope!("transforms");
-        manager.transform(
+        let transform = manager.transform(
             &dims.eri,
             &shared.basis,
             held,
@@ -2055,7 +2083,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             (c_occ, o),
             &mut out.store[..len],
         )?;
-        manager.transform(
+        let partner = manager.transform(
             &dims.eri,
             &shared.basis,
             held,
@@ -2141,6 +2169,14 @@ impl Step<MainBus> for Mp2DfGradientStep {
             out.exchange.as_mut().map(|(g, _)| &mut g[..]),
         )?;
         out.width = manager.gradient_width();
+        let w = out.width;
+        log_widths::<Self>(
+            format_args!(
+                "two transforms, their aux batches of at most {transform} and {partner}, and \
+                 pass two's of at most {w} of the {q} rows"
+            ),
+            transform.min(partner).min(w) == 1 && 1 < q,
+        );
         write_df_gradient(out, shared)
     }
 }

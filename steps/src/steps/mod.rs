@@ -93,6 +93,20 @@ pub(crate) fn aux_basis<S: Step<MainBus>>(shared: &Shared) -> Result<&BasisSet> 
         .ok_or_else(|| Error::config(format!("the {} step runs with [eri]'s aux basis", S::NAME)))
 }
 
+/// Step `S`'s line of its batch widths and passes, `line` after `step
+/// '<name>': `, logged once a run, before its first batch or after the
+/// call that measured them, and flushed at once, so a run stopped part way
+/// keeps it: at `warn` when `narrow`, a width of one short of every item,
+/// else at `info` (`docs/diagnostics.md`, "What a step says").
+pub(crate) fn log_widths<S: Step<MainBus>>(line: std::fmt::Arguments<'_>, narrow: bool) {
+    if narrow {
+        log::warn!("step '{}': {line}", S::NAME);
+    } else {
+        log::info!("step '{}': {line}", S::NAME);
+    }
+    fb_core::log::flush();
+}
+
 /// What a step says about itself after execute mode, beside its `Output`:
 /// each a function of the `Output` and [`Shared`], and of its scope rows
 /// ([`StepTime::scopes`](fb_core_gpu::flow::StepTime::scopes)), reached

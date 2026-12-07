@@ -112,7 +112,9 @@ use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
 use crate::steps::one_electron_cubic::sum_splits;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{
+    Files, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table,
+};
 
 const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
 const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
@@ -485,19 +487,15 @@ impl Step<MainBus> for CubicResponseStep {
         } else {
             ""
         };
-        let line = format!(
-            "step '{}': runs of {s} of the {} atoms, blocks of {b} left factors and B^[z] {a} \
-             atoms a slab, the widest within {} B ({key}){wider}",
-            Self::NAME,
-            dims.n_atom,
-            run_limit(shared, aux)
+        log_widths::<Self>(
+            format_args!(
+                "runs of {s} of the {} atoms, blocks of {b} left factors and B^[z] {a} atoms a \
+                 slab, the widest within {} B ({key}){wider}",
+                dims.n_atom,
+                run_limit(shared, aux)
+            ),
+            s == 1 && s < dims.n_atom,
         );
-        if s == 1 && s < dims.n_atom {
-            log::warn!("{line}");
-        } else {
-            log::info!("{line}");
-        }
-        fb_core::log::flush();
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;

@@ -419,7 +419,7 @@ walk, and walks the aux atoms outside it in a few blocks, each launched
 once a class and aux momentum over its rows (#2705, "The atom batch's
 width").
 `hessian_response` logs at `info`, once a run before its first batch,
-the atoms a batch it chose, the bytes it was sized within and, short of
+the atoms a batch it chose, the batches, the bytes it was sized within and, short of
 every atom, that a larger `[eri] mem_per_gpu` widens the batch and the
 value that holds every atom in one (`HessianResponseOutput::batch`).
 

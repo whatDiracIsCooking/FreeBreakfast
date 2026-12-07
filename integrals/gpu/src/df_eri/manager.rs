@@ -442,6 +442,9 @@ pub struct EriManager {
     /// The aux batch width the last gradient pass's second pass ran at, 0
     /// before one.
     pub(super) gradient_width: AtomicUsize,
+    /// The store columns a batch the last Hessian pass's cross terms ran
+    /// at, 0 before one.
+    pub(super) hessian_columns: AtomicUsize,
 }
 
 impl EriManager {
@@ -637,6 +640,7 @@ impl EriManager {
             passes: AtomicUsize::new(0),
             dropped: (0, 0.0),
             gradient_width: AtomicUsize::new(0),
+            hessian_columns: AtomicUsize::new(0),
         }
     }
 
@@ -1067,6 +1071,14 @@ impl EriManager {
     #[must_use]
     pub fn gradient_width(&self) -> usize {
         self.gradient_width.load(Ordering::Relaxed)
+    }
+
+    /// The store columns a batch the last [`Self::hessian`] pass's cross
+    /// terms ran at, each batch the next run of that many of the `k`: a
+    /// measurement, 0 before the first.
+    #[must_use]
+    pub fn hessian_columns(&self) -> usize {
+        self.hessian_columns.load(Ordering::Relaxed)
     }
 
     /// Each GPU's resident rows of B, the first of its share of the rows:

@@ -438,7 +438,7 @@ impl HessianResponseOutput {
     }
 
     /// The line the run logs at `info` before its first batch, made with
-    /// the plan: the atoms a batch of the molecule's, the bytes the batch
+    /// the plan: the atoms a batch of the molecule's, the batches, the bytes the batch
     /// was sized within, the key's value or, unset, the larger of the
     /// 2 GiB default and the plan's least, and, short of every atom, that
     /// a larger `[eri] mem_per_gpu` widens the batch and the value that
@@ -2155,9 +2155,10 @@ fn batch_line(shared: &Shared, atoms: usize) -> String {
          one_electron_bytes, where hessian_shell holds M¹ alone of the first derivatives"
     };
     format!(
-        "{} coordinates in batches of {atoms} of the {n_atom} atoms, the widest the ERI buffer \
-         holds within {} B ({key}){wider}{built}",
+        "{} coordinates in batches of {atoms} of the {n_atom} atoms, {} batches, the widest the \
+         ERI buffer holds within {} B ({key}){wider}{built}",
         3 * n_atom,
+        n_atom.div_ceil(atoms.max(1)),
         eri_limit(shared)
     )
 }
