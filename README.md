@@ -38,10 +38,11 @@ What a config can ask for today, each with a runnable example under
 
 What it does not do:
 
-- The gradient, the Hessian, the MP2 energy and the stability check are
-  closed-shell only.
-- Basis sets are spherical only. The density-fitted energy takes orbital
-  shells through g; its gradient and Hessian stop at f.
+- The gradient, the Hessian, the cubic force constants, the MP2 energy and
+  the stability check are closed-shell only.
+- Basis sets are spherical only. The density-fitted energy, its gradient,
+  its Hessian and its cubic force constants take orbital shells through g
+  and aux shells through l = 8.
 - The CUDA backend needs an Ampere (sm_80) or newer card.
 - CI runs lint and the tests that need no GPU. Device tests run on a card
   when a branch is pushed, so nothing on the server has run them

@@ -158,11 +158,11 @@ and the full Cartesian tensor is assembled from the blocks it leaves:
 - **The metric's** take only P's centre's, 10 a pair, Q's by the
   invariance (#2794).
 - **V_nn's** is closed-form (#2792).
-- **The three-centre kernel** `ssd3eri3`: the 165 third derivatives over
-  three centres, or 56 over two with the third centre's by sums in the
-  caller. Which is taken is the probe's measurement (#2795, "The
-  kernels"); the Hessian's rule of computing every centre stands until
-  it says otherwise.
+- **The three-centre kernel** `ssd3eri3` takes the two-centre form at
+  every class (#2803, "The kernels"): the 56 third derivatives over the
+  bra's two centres, the aux centre's 109 formed in the scatter by
+  `d/dC = −(d/dA + d/dB)`, which the probe measured at 0.52× the
+  165-component form's time at `⟨3,3,4⟩` (#2795).
 
 Where a centre is inferred, the sum over the atoms on each index is zero
 by construction and checks nothing; the checks left are the permutation
@@ -281,8 +281,8 @@ sum depends on the device count:
   plan's question; its records, fitted vectors and accumulators are in a
   `ResidentScratch` of `EriManager::cubic_scratch`'s bytes. The cubic arm
   of `EriManager::derivatives_reach` is `EriManager::cubic_reach`,
-  `Unsupported` for an orbital shell past f or an aux shell past l = 6,
-  which the call asks first.
+  `Unsupported` for an orbital shell past g or an aux shell past l = 8
+  (#2803), which the call asks first.
 - `EriManager::cubic_first_order` (#2799), the first-order explicit pass
   and cross terms over a run of coordinates: the derivative along z, at
   fixed integrals, of `EriManager::hessian`'s terms at the stores of
@@ -370,19 +370,25 @@ every `⟨4,4,*⟩`, take FelizJueves's spanning windows by its default
 `kernel_d2eri3`'s #1346 form one order up. Read off the built
 `libfb_integrals_kernels.so` (`cuobjdump --dump-resource-usage`, sm_86),
 the compile times the watchdog's, each class alone and cold under nvcc
-(#2803, `devtools/kernel-compile-watchdog.sh`):
+(#2803, `devtools/kernel-compile-watchdog.sh`). gfx1200's scratch is each
+kernel's `.private_segment_fixed_size` in the code objects of the HIP
+library built at FelizJueves e30e921 from these sources (#2808,
+`llvm-readelf --notes` over its `.hip_fatbin`'s gfx1200 bundles), its
+static shared memory the same as sm_86's at every class:
 
-| Class | Form | sm_86 stack | × 104,448 | Static shared | Compile CUDA |
-|---|---|---|---|---|---|
-| `⟨0,0,0⟩` | per-item | 3,360 B | 0.35 GB | 0 | 1.5 s |
-| `⟨2,2,4⟩` | per-item | 16,336 B | 1.71 GB | 0 | 2.4 s |
-| `⟨3,3,4⟩` | per-item | 27,376 B | 2.86 GB | 0 | 2.9 s |
-| `⟨3,3,6⟩` | per-item | 31,488 B | 3.29 GB | 0 | 3.4 s |
-| `⟨3,3,8⟩` | per-item | 34,848 B | 3.64 GB | 0 | 4.4 s |
-| `⟨3,4,7⟩` | per-item | 39,008 B | 4.07 GB | 0 | 5.1 s |
-| `⟨3,4,8⟩` | spanning | 15,824 B | 1.65 GB | 41,440 B | 9.2 s |
-| `⟨4,4,7⟩` | spanning | 16,432 B | 1.72 GB | 45,856 B | 9.2 s |
-| `⟨4,4,8⟩` | spanning | 18,560 B | 1.94 GB | 36,928 B | 11.7 s |
+| Class | Form | sm_86 stack | × 104,448 | gfx1200 scratch | Static shared | Compile CUDA |
+|---|---|---|---|---|---|---|
+| `⟨0,0,0⟩` | per-item | 3,360 B | 0.35 GB | 1,584 B | 0 | 1.5 s |
+| `⟨2,2,4⟩` | per-item | 16,336 B | 1.71 GB | 13,248 B | 0 | 2.4 s |
+| `⟨3,3,4⟩` | per-item | 27,376 B | 2.86 GB | 20,672 B | 0 | 2.9 s |
+| `⟨3,3,6⟩` | per-item | 31,488 B | 3.29 GB | 23,424 B | 0 | 3.4 s |
+| `⟨3,3,8⟩` | per-item | 34,848 B | 3.64 GB | 27,456 B | 0 | 4.4 s |
+| `⟨3,4,7⟩` | per-item | 39,008 B | 4.07 GB | 30,624 B | 0 | 5.1 s |
+| `⟨3,4,8⟩` | spanning | 15,824 B | 1.65 GB | 10,208 B | 41,440 B | 9.2 s |
+| `⟨4,4,7⟩` | spanning | 16,432 B | 1.72 GB | 10,736 B | 45,856 B | 9.2 s |
+| `⟨4,4,8⟩` | spanning | 18,560 B | 1.94 GB | 11,856 B | 36,928 B | 11.7 s |
+
+gfx1200's largest is `⟨3,4,7⟩`'s 30,624 B too, of the 135 classes.
 
 The probe (#2795) measured the 165-component form at the pin a753615:
 each class compiled alone, cold, the stack read off the device-linked
@@ -416,7 +422,7 @@ The verdicts:
 - **The two-centre form** is taken at every class (#2803): the probe's
   0.52× on a hand-patched `⟨3,3,4⟩`, an estimated 46–51% saved over the
   classes that dominate, held by the same difference of the Hessian the
-  165-component form met at #2798. Not timed here; #2808 times the step.
+  165-component form met at #2798. #2808 times the step ("What a run measured").
 
 ## The cubic's landing
 
@@ -580,16 +586,105 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 
 ### What a run measured
 
-Nothing yet: #2808 records the wall time by step and group on water and a
-molecule of 10 to 15 atoms beside the same run's Hessian.
+`calculation = "cubic"` in cc-pVDZ / cc-pVDZ-JKFIT, the CUDA release
+binary at 70c465b1, one run a molecule on 2026-12-07 under the card's
+lock, with `[eri]`, `[scf]` and `[hessian]` at their defaults (so the CPHF
+at 1e-10 and `[eri] mem_per_gpu` unset, 2 GiB), `[cubic] terms = true`,
+the run's `sync_stages` on, and `[resources]` at `host_task_threads = 4`
+and `host_compute_threads = 4`. The card is one RTX 3080 (sm_86, 10 GB),
+`devices = [0]`. Water is `examples/water.xyz` and benzene is
+`tests/data/benzene.xyz`. Benzene's Hessian was timed alone first,
+`calculation = "hessian"` at the same keys and the CPHF at 1e-10: 4.6 s,
+so the cubic's 12 atoms at about `n_atom` Hessians were well within the
+15 minutes the issue allowed, and its `--budget-only` plan, 947 MiB of
+device memory, well within the card.
+
+Times are each step's `run` from `timing.json`, and the groups are the
+steps' top-level scopes, each closed by a sync of the stage's streams.
+The Hessian's steps are the same run's:
+
+| Molecule | nao / naux / nocc | SCF | `hessian_response` | `df_hessian` | `one_electron_cubic` | `df_cubic` | `cubic_response` | `cubic` | Process wall |
+|---|---|---|---|---|---|---|---|---|---|
+| water (3 atoms) | 24 / 116 / 5 | 0.029 s | 0.17 s | 0.046 s | 0.010 s | 1.92 s | 0.16 s | 0.001 s | 3.2 s |
+| benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 2.56 s | 0.84 s | 0.30 s | 134.2 s | 5.30 s | 0.014 s | 144.7 s |
+
+Benzene's `df_cubic` and `cubic_response` by group:
+
+| Group | Scope | Time | What it ran |
+|---|---|---|---|
+| E3's fit part | `df_cubic`, "E3's fit part" | 3.16 s | `EriManager::cubic` at `ssd3eri3` at the gradient's Γ, Coulomb's and exchange's apart, against the Hessian's explicit pass's 0.51 s |
+| E2 | `df_cubic`, "E2 and E1's fit terms": the explicit passes | 34.3 s | 36 `ssd2eri3` passes, one a coordinate |
+| E2's cross terms | the same scope: the cross terms | 25.5 s | 36 walks at `2 n_occ` columns, 17.3 s of it the 864 X formations |
+| E1's fit terms | `df_cubic`, "E1's fit terms" | 70.4 s | 72 `EriManager::three_center` calls of 36 stores each, 864 launch groups at `ssgeri3`, 62.3 s of launches |
+| E1's derivative J/K | `cubic_response`, "E1's derivative J/K" | 4.22 s | `EriManager::jk_derivative_first_order` |
+| E0's fit terms | `cubic_response`, "E0's fit terms" | 1.07 s | the run's `(L_x\|B\|C)` transforms |
+| E0's MO products, the f contraction | `cubic_response`, "E0's MO products" | 0.004 s | BLAS on gpu0 |
+| E3's and E2's one-electron parts | `one_electron_cubic` | 0.26 s and 0.05 s | the host, on rayon |
+
+Water's `df_cubic` splits the same way, 0.31 s, 0.67 s and 0.94 s.
+
+The J/K passes, the runs and the bytes:
+
+| | water | benzene |
+|---|---|---|
+| SCF J/K passes | 11 | 11 |
+| CPHF sweeps; its J/K passes | 13; 0, the MO store's products | 18; 0, the MO store's products |
+| `hessian_response`'s atom batch, `cubic_response`'s run | 3 atoms | 12 atoms |
+| `cubic_response`'s block of left factors, by the step's rule | 4, `n_ao / n_occ` | 5, `n_ao / n_occ` |
+| `df_cubic`'s run | 9 coordinates, every one | 36 coordinates, every one |
+| Planned: device, pinned, heap | 137 MiB, 6.75 MiB, 1.06 MiB | 947 MiB, 761 MiB, 73.5 MiB |
+| Device memory above the idle card, its peak | 1.77 GiB | 2.57 GiB |
+| Host resident set, its peak | 1.02 GiB | 1.78 GiB |
+
+The device peak is `nvidia-smi`'s reading every 0.2 s, less the card's
+532 MiB before the run, so it holds the CUDA context and libraries beside
+the plan. The host peak is the process's maximum resident set. Neither
+step prints its widths, so `cubic_response`'s block is read off its rule
+(at most three a run atom, `n_ao / n_occ`, and what the ERI buffer
+holds), and `df_cubic`'s run off its 318 MiB of planned device scratch,
+which holds every coordinate's run within the 2 GiB limit.
+`df_hessian` holds the manager's lock after `df_cubic` in this order, so
+benzene's Hessian is finished only at 143.7 s, though its own run takes
+0.84 s. The sum is clean: benzene's asymmetry is 1.3e-14 and its sum rule
+5.5e-10, against a largest element of 1.35. Benzene's cubic takes
+about 32 times its Hessian's 4.6 s.
 
 ## Open
 
-- **The cost.** E1's exchange is O(N⁶), E2's three-centre part is
-  `3 n_atom` explicit passes, and E1's fit terms are `2 · 3 n_atom`
-  gradient passes of `3 n_atom` densities each, `(3 n_atom)²` densities
-  at `ssgeri3`; all are stated, not tuned. `ssd2eri3` over
-  several Γ a launch, as `ssgeri3` takes several densities (#2780), is the
-  first lever once a run is timed (#2808).
-- **The screen's bar** is an estimate whose number #2807 computes
-  ("The bars").
+- **The cost.** Benzene's measured cubic ("What a run measured") is led
+  by E1's fit terms, 70 s of `df_cubic`'s 134 s. That is not the
+  expected leader: it was `3 n_atom` `ssd2eri3` passes and the derivative
+  J/K at first-order densities. The fit terms are `2 · 3 n_atom` gradient
+  passes, each forming the same derivative integrals again for 36 stores.
+  Forming them once for every first order is #2839. Next are E2's 36
+  explicit passes, 34 s, where `ssd2eri3` over several Γ a launch, as
+  `ssgeri3` takes several densities (#2780), is #2840. Then E2's cross
+  terms, 26 s, whose walk runs at `2 n_occ` columns on two sides, about
+  4× the Hessian's; a partner built inside the walk is #2841. E1's
+  derivative J/K takes 4.2 s and `cubic_response`'s E0 fit terms 1.1 s:
+  the latter repeat each block's `(L_x|B|C)` transform once a run of
+  atoms, and the f contraction (`n_occ` gemms a left factor) takes 4 ms.
+  E1's exchange is O(N⁶), so the order may turn at a larger molecule.
+  The two-centre `ssd3eri3` form is taken (#2803), and E3's whole
+  explicit pass takes 3.2 s.
+- **What would move the table.** #2826 holds `df_cubic`'s c^y a pair of
+  runs at a time and runs its row-dots on gpu0. It would move the "E1's
+  fit terms" row and the planned pinned and heap bytes, and it is
+  blocked on #2835. #2832, merged after the measurement, sizes
+  `cubic_response`'s run and block within `[eri] mem_per_gpu` rather than
+  taking `hessian_response`'s batch, which may move its rows, its widths
+  and the device bytes. The table was measured before either.
+- **gly5's plan does not fit the RTX 3080.** The whole cubic plan for
+  gly5 is refused on the card's device cap. The packer places
+  `df_cubic`'s scratch beside `cubic_response`'s although both hold the
+  manager's lock and never run at once (#2837). `df_cubic`'s own pinned
+  share there is 51.75 GiB, which falls to 1.47 GiB with #2826.
+- **`cubic_response`'s block at molecule scale.** At gly5 its fit terms
+  run at a block of one left factor: about 1,500 transforms of B at
+  `[eri] mem_per_gpu = 4 GiB`, and about 4,300 with the key unset (#2832).
+  Forming `(L_x|B|C)` against column runs of C, and holding `B^[z]` and
+  `v^z` one coordinate at a time, would widen the run and the block
+  (#2838).
+- **The widths are not reported.** `df_cubic` and `cubic_response` hold
+  their runs' and blocks' widths in their `Output`s but print no line of
+  them, so the table reads them off the rules.
