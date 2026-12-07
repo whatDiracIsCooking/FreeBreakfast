@@ -49,6 +49,11 @@ the bars, and the issue that builds each piece.
 with no derivative Z-vector, the first-order response and the Hessian's
 three parts, the steps and what each holds, the bars, the dense script
 that checked the equations, and the issue that builds each piece.
+[`cubic.md`](cubic.md), the DF-RHF cubic force constants under
+`calculation = "cubic"`, is written the same way: the 2n + 1 form over a
+robust fit in four groups by integral derivative order, the CPHF's
+residual at first order, the passes, steps and files, the bars, the model
+that checked the equations, and the issue that builds each piece.
 
 Two more documents are reference, not design: [`crates.md`](crates.md),
 every crate and module with what it ports and what it exports, and
