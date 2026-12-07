@@ -223,7 +223,7 @@ fn narrow_mem_per_gpu(least: u64, n_atom: usize) -> u64 {
 /// set key of 4 GiB its own device scratch beside the run's calls' least
 /// is within the key, a run narrower than every atom; with the key unset
 /// it is planned at the run its line names (`docs/cubic.md`, "What it
-/// holds").
+/// holds"). Each line names the transforms of B the widths make.
 #[test]
 fn gly5s_run_is_sized_within_the_key() {
     let config = |mem: Option<u64>| {
@@ -247,12 +247,22 @@ fn gly5s_run_is_sized_within_the_key() {
             .filter(|r| r.step == "cubic_response" && r.gpu == 0 && r.kind == Kind::Device)
             .map(|r| r.bytes)
             .sum::<u64>();
+        // The step's transforms of B: c's, then a run's `(L_z | B | C_o)` a
+        // block of its coordinates and `(L_x | B | C)` a block of every x.
+        let (s, b, x) = (out.atoms(), out.block(), 3 * dims.n_atom);
+        let transforms = 1
+            + (0..dims.n_atom)
+                .step_by(s)
+                .map(|a| (3 * (a + s).min(dims.n_atom) - 3 * a).div_ceil(b) + x.div_ceil(b))
+                .sum::<usize>();
         println!(
-            "gly5, [eri] mem_per_gpu {mem:?}: {} of {} atoms a run, {} left factors a block, \
-             {scratch} bytes of device scratch; hessian_response's batch {}",
-            out.atoms(),
+            "gly5 (n_ao {}, n_aux {}, n_occ {}), [eri] mem_per_gpu {mem:?}: {s} of {} atoms a \
+             run, {b} left factors a block, {transforms} transforms of B, {scratch} bytes of \
+             device scratch; hessian_response's batch {}",
+            dims.n_ao,
+            dims.eri.n_aux,
+            dims.n_beta,
             dims.n_atom,
-            out.block(),
             plan.output(HessianResponseStep).atoms()
         );
         assert!(out.atoms() >= 1 && out.atoms() < dims.n_atom);
