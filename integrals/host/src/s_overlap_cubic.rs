@@ -71,6 +71,40 @@ use crate::shells::obara_saika;
 )]
 #[must_use]
 pub fn overlap_cubic(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
+    let mut c = vec![0.0; (3 * basis.natoms() as usize).pow(3)];
+    overlap_cubic_into(basis, m, &mut c);
+    c
+}
+
+/// [`overlap_cubic`] written into `out`, every value of it, the
+/// `(3 n_atom)³` tensor in the same order: bitwise the same tensor, which
+/// [`overlap_cubic`] makes by calling this.
+///
+/// ```
+/// use fb_integrals_host::s_overlap_cubic::{overlap_cubic, overlap_cubic_into};
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 1.4\n", 0, 1).unwrap();
+/// let basis = fb_io::basis::resolve_basis("sto-3g")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let m = [0.5, -0.25, 0.75, 1.0];
+/// let mut out = vec![f64::NAN; 216];
+/// overlap_cubic_into(&basis, &m, &mut out);
+/// let c = overlap_cubic(&basis, &m);
+/// assert!(c.iter().zip(&out).all(|(a, b)| a.to_bits() == b.to_bits()));
+/// ```
+#[debug_requires(lt!(0, basis.natoms()), "the basis is placed on a molecule")]
+#[debug_requires(
+    eq!(Some(m.len()), (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)),
+    "m is nao_sphe × nao_sphe"
+)]
+#[debug_requires(
+    eq!(Some(out.len()), (3 * basis.natoms() as usize).checked_pow(3)),
+    "out is (3 n_atom)³"
+)]
+pub fn overlap_cubic_into(basis: &BasisSet, m: &[f64], out: &mut [f64]) {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
@@ -78,6 +112,7 @@ pub fn overlap_cubic(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
     invariant_cubic(
         &shells,
         &atoms,
+        out,
         || vec![0.0; ncart * ncart],
         |block, x, a, b| {
             let (va, vb) = (&views[a.l], &views[b.l]);
@@ -172,7 +207,8 @@ pub(crate) fn bra_cubed(f: [[f64; 4]; 3]) -> [f64; 10] {
 
 /// `Σ` over the shell pairs of `shells` on two atoms of a translationally
 /// invariant integral's third derivative, the `(3 n_atom)³` tensor at
-/// `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m`. `pair` adds a
+/// `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m`, written into `c`,
+/// every value of it. `pair` adds a
 /// pair's ten bra derivatives, [`CUBED`]'s order, both orders of the pair
 /// included, into the slice it is handed; the integral depends on `A - B`
 /// alone, so that `X_AB` fills each of the pair's eight blocks with the
@@ -184,11 +220,12 @@ pub(crate) fn bra_cubed(f: [[f64; 4]; 3]) -> [f64; 10] {
 pub(crate) fn invariant_cubic<S: Send>(
     shells: &[GradientShell],
     atoms: &[Range<usize>],
+    c: &mut [f64],
     init: impl Fn() -> S + Sync + Send,
     pair: impl Fn(&mut S, &mut [f64], &GradientShell, &GradientShell) + Sync + Send,
-) -> Vec<f64> {
+) {
     let n3 = 3 * atoms.len();
-    let mut c = vec![0.0; n3 * n3 * n3];
+    c.fill(0.0);
     per_atom(
         shells,
         atoms,
@@ -221,5 +258,4 @@ pub(crate) fn invariant_cubic<S: Send>(
             }
         },
     );
-    c
 }

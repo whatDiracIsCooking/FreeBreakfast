@@ -8,10 +8,11 @@
 //!
 //! **E3** is the host functions' own output at the SCF's D and the
 //! gradient's `W = 2 C_occ diag(ε_occ) C_occᵀ`, formed into the step's
-//! pinned scratch as `one_electron_hessian` forms it: d³T and d³V
-//! contracted with D ([`kinetic_cubic`], [`potential_en_cubic`]), d³S with
-//! W ([`overlap_cubic`]), its sign applied, and d³V_nn
-//! ([`nuclear_repulsion_cubic`]).
+//! pinned scratch as `one_electron_hessian` forms it, each written straight
+//! into its output slab: d³T and d³V contracted with D
+//! ([`kinetic_cubic_into`], [`potential_en_cubic_into`]), d³S with W
+//! ([`overlap_cubic_into`]), its sign applied, and d³V_nn
+//! ([`nuclear_repulsion_cubic_into`]).
 //!
 //! **E2** is `hessian_shell`'s second-derivative store contracted at the
 //! first-order weights, in the AO basis `C D^z Cᵀ = 2 (Y C_oᵀ + C_o Yᵀ)`,
@@ -49,12 +50,12 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
-use fb_integrals_host::s_overlap_cubic::overlap_cubic;
-use fb_integrals_host::t_kinetic_cubic::kinetic_cubic;
+use fb_integrals_host::s_overlap_cubic::overlap_cubic_into;
+use fb_integrals_host::t_kinetic_cubic::kinetic_cubic_into;
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_integrals_host::v_potential_en_cubic::potential_en_cubic;
+use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 
-use fb_basis::molecule::nuclear_repulsion_cubic;
+use fb_basis::molecule::nuclear_repulsion_cubic_into;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
@@ -225,10 +226,10 @@ impl Step<MainBus> for OneElectronCubicStep {
             let _third = scope!(info, "third derivatives");
             let [kinetic, potential, overlap, nuclear] = &mut out.third;
             pool.install(|| {
-                kinetic.copy_from_slice(&kinetic_cubic(basis, scf.d()));
-                potential.copy_from_slice(&potential_en_cubic(basis, &charges, scf.d()));
-                overlap.copy_from_slice(&overlap_cubic(basis, &w));
-                nuclear.copy_from_slice(&nuclear_repulsion_cubic(&shared.molecule));
+                kinetic_cubic_into(basis, scf.d(), kinetic);
+                potential_en_cubic_into(basis, &charges, scf.d(), potential);
+                overlap_cubic_into(basis, &w, overlap);
+                nuclear_repulsion_cubic_into(&shared.molecule, nuclear);
             });
             for o in overlap.iter_mut() {
                 *o = -*o;

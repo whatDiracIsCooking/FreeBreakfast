@@ -264,6 +264,56 @@ fn expand(
 )]
 #[must_use]
 pub fn potential_en_cubic(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) -> Vec<f64> {
+    let mut c = vec![0.0; (3 * basis.natoms() as usize).pow(3)];
+    potential_en_cubic_into(basis, charges, m, &mut c);
+    c
+}
+
+/// [`potential_en_cubic`] written into `out`, every value of it, the
+/// `(3 n_atom)³` tensor in the same order: bitwise the same tensor, which
+/// [`potential_en_cubic`] makes by calling this.
+///
+/// ```
+/// use fb_integrals_host::v_potential_en::point_charges;
+/// use fb_integrals_host::v_potential_en_cubic::{potential_en_cubic, potential_en_cubic_into};
+///
+/// let water = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1)
+///     .unwrap();
+/// let basis = fb_io::basis::resolve_basis("sto-3g")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&water)
+///     .unwrap();
+/// let n = basis.nao_sphe() as usize;
+/// let m: Vec<f64> = (0..n * n).map(|i| (i % 7) as f64 - 3.0).collect();
+/// let mut out = vec![f64::NAN; 729];
+/// potential_en_cubic_into(&basis, &point_charges(&water), &m, &mut out);
+/// let c = potential_en_cubic(&basis, &point_charges(&water), &m);
+/// assert!(c.iter().zip(&out).all(|(a, b)| a.to_bits() == b.to_bits()));
+/// ```
+#[debug_requires(lt!(0, basis.natoms()), "the basis is placed on a molecule")]
+#[debug_requires(
+    le!(2 * l_max(basis) + 3, MAX_ORDER),
+    "no shell is past the Boys tables' l, three orders up"
+)]
+#[debug_requires(
+    eq!(charges.len(), basis.natoms() as usize),
+    "one charge per atom of the basis"
+)]
+#[debug_requires(
+    eq!(Some(m.len()), (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)),
+    "m is nao_sphe × nao_sphe"
+)]
+#[debug_requires(
+    eq!(Some(out.len()), (3 * basis.natoms() as usize).checked_pow(3)),
+    "out is (3 n_atom)³"
+)]
+pub fn potential_en_cubic_into(
+    basis: &BasisSet,
+    charges: &[PointCharge],
+    m: &[f64],
+    out: &mut [f64],
+) {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
@@ -272,7 +322,8 @@ pub fn potential_en_cubic(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) 
     let charge_sum = charge_sum(charges);
     let natom = atoms.len();
     let n3 = 3 * natom;
-    let mut c = vec![0.0; n3 * n3 * n3];
+    let c = out;
+    c.fill(0.0);
     per_atom(
         &shells,
         &atoms,
@@ -385,7 +436,7 @@ pub fn potential_en_cubic(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) 
                     if values.iter().all(|&v| v == 0.0) {
                         continue;
                     }
-                    add_triple(&all, values, [ca, cb, cn], n3, &mut c);
+                    add_triple(&all, values, [ca, cb, cn], n3, c);
                 }
             }
         },
@@ -401,7 +452,6 @@ pub fn potential_en_cubic(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) 
             }
         }
     }
-    c
 }
 
 /// The [`TERMS`] third derivatives of one shell pair's atoms against one
