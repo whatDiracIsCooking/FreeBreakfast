@@ -1966,9 +1966,9 @@ impl EriManager {
     /// guards and the manager's come in `held`. It writes `into` and the
     /// work, and keeps nothing of the caller's.
     ///
-    /// `into` is the caller's accumulators on the host, `(three_center,
-    /// exchange, [coulomb, exchange], d^z)`, of which the call writes its
-    /// run's slices alone: `Σ Γ^z d²(mn|P)/dR_x dR_y`, `(3 n_atom)³`
+    /// `into` is the caller's accumulators on the host, `((three_center,
+    /// exchange), [coulomb, exchange], d^z, c^z)`, of which the call writes
+    /// its run's slices alone: `Σ Γ^z d²(mn|P)/dR_x dR_y`, `(3 n_atom)³`
     /// hartree/bohr³, slice z at `z (3 n_atom)²` and its element `(x, y)`
     /// at `x 3 n_atom + y`, over the whole Γ^z or, with the second given,
     /// over the Coulomb pairs' part there and the stores' in the second, as
@@ -1977,7 +1977,11 @@ impl EriManager {
     /// n_atom`, column z at `z n_aux`; and the run's fitted first-order
     /// pairs `c^z`, `n_aux × n_occ²` a coordinate in the run's order, pair
     /// `(i, j)` at column `i + n_occ j` as c's, which the caller's metric
-    /// weight `Σ_ij (c^z_ij c_ijᵀ + c_ij c^zᵀ_ij)` reads.
+    /// weight `Σ_ij (c^z_ij c_ijᵀ + c_ij c^zᵀ_ij)` reads. The first two
+    /// are each the caller's to ask: without the cross terms their walk is
+    /// not made, and without the explicit pass too the call is the run's
+    /// fit alone, `d^z` and `c^z`, its derivative blocks, transforms and
+    /// stores.
     ///
     /// # The call
     ///
@@ -1990,12 +1994,13 @@ impl EriManager {
     ///      on z's atom, `L⁻¹` on it, then `L⁻ᵀ` over `[X, B^[z] − ½ L⁻¹ M^z
     ///      c]` at once: `c^z_U` and `c^z_R`, down to the host, where `c^z`
     ///      and `d^z` are summed;
-    ///    - `D^z` by two gemms, and the right factors;
-    ///    - one [`Self::hessian`] call: the explicit pass over the store
-    ///      `[2 c | c^z]` between C and `[C^z | C]` at s = −1 and the pairs
-    ///      `(d^z, D)` and `(d, D^z)`, which is Γ^z since `(mn|P)` is
-    ///      symmetric in m and n; and the cross terms of the store `[c | c]`
-    ///      between C and `[C | C]` with `(d, D)` against the partner
+    ///    - with the explicit pass asked, `D^z` by two gemms, the right
+    ///      factors, and one [`Self::hessian`] call: the explicit pass over
+    ///      the store `[2 c | c^z]` between C and `[C^z | C]` at s = −1 and
+    ///      the pairs `(d^z, D)` and `(d, D^z)`, which is Γ^z since `(mn|P)`
+    ///      is symmetric in m and n; and, asked, the cross terms of the
+    ///      store `[c | c]` between C and `[C | C]` with `(d, D)` against the
+    ///      partner
     ///      `[2 c^z_U | c^z_R]` between C and `[2 C^z | 0]` with
     ///      `(d^z, D^z)`, half the derivative: the partner's r is `r'` (its
     ///      second block's zero factor leaves `−L⁻¹ M^x c^z_R`), paired with
@@ -2006,8 +2011,8 @@ impl EriManager {
     /// coordinate's slices do not depend on the run it is in but by the
     /// order of the derivative kernels' atomic adds. A coordinate costs a
     /// transform, an explicit pass at twice the Hessian's store, and a cross
-    /// walk at twice its columns on two sides; the run's derivative
-    /// transform is paid once.
+    /// walk at twice its columns on two sides, each pass as asked; the
+    /// run's derivative transform is paid once.
     ///
     /// # Errors
     /// What each pass returns: a launch's, a copy's or the library's
@@ -2068,15 +2073,20 @@ impl EriManager {
         "the work holds the run's blocks, factors and D^z, and seven store blocks"
     )]
     #[debug_requires(
-        [Some(&*into.0), into.1.as_deref(), Some(&*into.2[0]), Some(&*into.2[1])]
-            .iter()
-            .flatten()
-            .all(|t| t.len() == (3 * bases.0.natoms() as usize).pow(3))
-            && into.3.len() == 3 * bases.0.natoms() as usize * dims.n_aux,
-        "each term is (3 n_atom)³ and d^z n_aux × 3 n_atom"
+        into.0.as_ref().is_none_or(|(t, e)| {
+            t.len() == (3 * bases.0.natoms() as usize).pow(3)
+                && e.as_ref().is_none_or(|e| e.len() == t.len())
+        }) && into.1.as_ref().is_none_or(|[j, k]| {
+            j.len() == (3 * bases.0.natoms() as usize).pow(3) && k.len() == j.len()
+        }) && into.2.len() == 3 * bases.0.natoms() as usize * dims.n_aux,
+        "each term asked is (3 n_atom)³ and d^z n_aux × 3 n_atom"
     )]
     #[debug_requires(
-        into.4.len() * dims.n_ao * dims.n_ao
+        into.0.is_some() || into.1.is_none(),
+        "the cross terms are asked with the explicit pass"
+    )]
+    #[debug_requires(
+        into.3.len() * dims.n_ao * dims.n_ao
             == dims.n_aux * fit.1.len() * fit.1.len() * run.0.len(),
         "c^z is n_aux × n_occ² a coordinate of the run"
     )]
@@ -2092,9 +2102,8 @@ impl EriManager {
         run: (Range<usize>, Part<'_, f64>),
         work: (&mut impl DeviceSliceMut<f64>, &mut [f64]),
         into: (
-            &mut [f64],
-            Option<&mut [f64]>,
-            [&mut [f64]; 2],
+            Option<(&mut [f64], Option<&mut [f64]>)>,
+            Option<[&mut [f64]; 2]>,
             &mut [f64],
             &mut [f64],
         ),
@@ -2138,11 +2147,15 @@ impl EriManager {
             (&mut blocks, atoms.len()),
             |_, _, _| Ok(()),
         )?;
-        for (to, scale) in (s_a.chunks_mut(blk).map(|to| (to, 1.0))).chain([(&mut s_e[..blk], 2.0)])
-        {
-            to.iter_mut().zip(c).for_each(|(t, v)| *t = scale * v);
+        let (explicit, mut cross, fitted, stores) = into;
+        let (mut three_center, mut exchange) = explicit.map_or((None, None), |(t, e)| (Some(t), e));
+        // The explicit store's 2 c for the explicit pass, and the cross
+        // store [c | c] and its factors [C | C] for the cross terms.
+        if three_center.is_some() {
+            s_e[..blk].iter_mut().zip(c).for_each(|(t, v)| *t = 2.0 * v);
         }
-        {
+        if cross.is_some() {
+            s_a.chunks_mut(blk).for_each(|to| to.copy_from_slice(c));
             let gpu = held.gpu(GPU0);
             for half in 0..2 {
                 gpu.stream()
@@ -2151,7 +2164,6 @@ impl EriManager {
         }
 
         let aux_blocks = atom_blocks(bases.1);
-        let (three_center, mut exchange, [cross_j, cross_k], fitted, stores) = into;
         for (zl, z) in coordinates.clone().enumerate() {
             let stage = fb_core_gpu::scope!("first-order store");
             let cz = part(&first_order, no * zl, no);
@@ -2185,9 +2197,14 @@ impl EriManager {
                 }
             }
             stores[blk * zl..blk * (zl + 1)].copy_from_slice(&s_e[blk..2 * blk]);
-            u.iter_mut().for_each(|v| *v *= 2.0);
-            // D^z = 2 (C^z Cᵀ + C C^zᵀ), and the factors [C^z | C] and
-            // [2 C^z | 0].
+            let Some(three_center) = three_center.as_deref_mut() else {
+                // Neither the explicit pass nor the cross terms: the run's
+                // fit alone.
+                stage.end([held.gpu(GPU0).stream()])?;
+                continue;
+            };
+            // D^z = 2 (C^z Cᵀ + C C^zᵀ), and the factors [C^z | C] and, for
+            // the cross terms, [2 C^z | 0], beside the partner's 2 c^z_U.
             {
                 let gpu = held.gpu(GPU0);
                 let (ni, oi) = (n as i32, o as i32);
@@ -2200,25 +2217,29 @@ impl EriManager {
                     .copy_device(&mut part_mut(&mut r_e, 0, no), &cz)?;
                 gpu.stream()
                     .copy_device(&mut part_mut(&mut r_e, no, no), &c_o)?;
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    oi,
-                    2.0,
-                    &cz,
-                    ni,
-                    0.0,
-                    &cz,
-                    ni,
-                    &mut part_mut(&mut r_x, 0, no),
-                    ni,
-                )?;
-                gpu.stream().zero(&mut part_mut(&mut r_x, no, no))?;
+                if cross.is_some() {
+                    u.iter_mut().for_each(|v| *v *= 2.0);
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        oi,
+                        2.0,
+                        &cz,
+                        ni,
+                        0.0,
+                        &cz,
+                        ni,
+                        &mut part_mut(&mut r_x, 0, no),
+                        ni,
+                    )?;
+                    gpu.stream().zero(&mut part_mut(&mut r_x, no, no))?;
+                }
                 stage.end([gpu.stream()])?;
             }
 
-            // The explicit pass at Γ^z and the cross terms' derivative.
+            // The explicit pass at Γ^z and, asked, the cross terms'
+            // derivative.
             let at = z * slice;
             let (dz_host, dz_dev) = (&fitted[q * z..q * (z + 1)], part(&d_z, 0, n * n));
             let (r_a, r_e, r_x) = (
@@ -2228,7 +2249,9 @@ impl EriManager {
             );
             let side_a = (&*s_a, c_o, r_a, (dv, density));
             let side_x = (&*s_x, c_o, r_x, (dz_host, dz_dev));
-            let [j, k] = [&mut cross_j[at..at + slice], &mut cross_k[at..at + slice]];
+            let mut cross = cross
+                .as_mut()
+                .map(|[j, k]| [&mut j[at..at + slice], &mut k[at..at + slice]]);
             self.hessian(
                 d,
                 bases,
@@ -2240,11 +2263,15 @@ impl EriManager {
                     three_center: &mut three_center[at..at + slice],
                     exchange: exchange.as_mut().map(|h| &mut h[at..at + slice]),
                     gradient: None,
-                    cross: Some((m1, [side_a, side_x], [&mut *j, &mut *k])),
+                    cross: cross
+                        .as_mut()
+                        .map(|[j, k]| (m1, [side_a, side_x], [&mut **j, &mut **k])),
                     localized: None,
                 },
             )?;
-            j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
+            if let Some([j, k]) = cross {
+                j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
+            }
         }
         Ok(())
     }
