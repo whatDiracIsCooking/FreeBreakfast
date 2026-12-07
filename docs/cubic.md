@@ -238,10 +238,13 @@ pass's own, summed on the host in GPU order.
    `A_J[c][x][y] = Σ_P d^y_P (T^x_P, D^c) − ½ d^yᵀ M^x d^c` and
    `A_K[c][x][y] = −2 Σ_ij c^y_ij · (T^x[C U^c_o, C_o]_ij − ½ M^x c^c_ij)`,
    slice c `A[c][x][y] + A[c][y][x]`, then summed over the splits. The
-   three-centre part is `EriManager::three_center`, the gradient's second
-   pass, for each c over the stores `d^y ⊗ δ_ij` (s = 2) and `c^y`
-   (s = −2) of a run of y as its several densities, between `C U^c_o` and
-   C_o, over every pair of runs; the halved metric part is `M¹_k d^y` and
+   three-centre part is the gradient's second pass at the stores
+   `d^y ⊗ δ_ij` (s = 2) and `c^y` (s = −2) between `C U^c_o` and C_o,
+   taken by `EriManager::three_center_walk` for every c of a run against
+   every y of another at once (#2839): each aux atom's `ssxeri3` block
+   once a call, contracted by gemms with R and each left factor on one
+   side and the stores on the other, over every pair of runs; the halved
+   metric part is `M¹_k d^y` and
    `M¹_k c^y` summed over each atom's aux rows, exchange's by gemms on
    gpu0. The Hessian's cross terms differentiated at fixed
    integrals are not these: their paired side carries only the integrals'
@@ -623,7 +626,7 @@ Benzene's `df_cubic` and `cubic_response` by group:
 | E3's fit part | `df_cubic`, "E3's fit part" | 3.16 s | `EriManager::cubic` at `ssd3eri3` at the gradient's Γ, Coulomb's and exchange's apart, against the Hessian's explicit pass's 0.51 s |
 | E2 | `df_cubic`, "E2 and E1's fit terms": the explicit passes | 34.3 s | 36 `ssd2eri3` passes, one a coordinate |
 | E2's cross terms | the same scope: the cross terms | 25.5 s | 36 walks at `2 n_occ` columns, 17.3 s of it the 864 X formations |
-| E1's fit terms | `df_cubic`, "E1's fit terms" | 70.4 s | 72 `EriManager::three_center` calls of 36 stores each, 864 launch groups at `ssgeri3`, 62.3 s of launches |
+| E1's fit terms | `df_cubic`, "E1's fit terms" | 1.32 s (#2839; 70.4 s before) | two `EriManager::three_center_walk` calls, Coulomb's stores and exchange's, each one walk of the twelve aux atoms' `ssxeri3` blocks with every c against every y; before, 72 `EriManager::three_center` calls of 36 stores each, 864 launch groups at `ssgeri3`, 62.3 s of launches |
 | E1's derivative J/K | `cubic_response`, "E1's derivative J/K" | 4.22 s | `EriManager::jk_derivative_first_order` |
 | E0's fit terms | `cubic_response`, "E0's fit terms" | 1.07 s | the run's `(L_x\|B\|C)` transforms |
 | E0's MO products, the f contraction | `cubic_response`, "E0's MO products" | 0.004 s | BLAS on gpu0 |
@@ -659,14 +662,19 @@ fit terms 0.99 s against 1.21 s, at the same widths. The sum is clean: benzene's
 5.5e-10, against a largest element of 1.35. Benzene's cubic takes
 about 32 times its Hessian's 4.6 s.
 
+#2839 timed benzene again, the same keys and card, the release binary at
+91f19312 (after #2826) and with its walk: `df_cubic` 105.9 s → 38.4 s,
+E1's fit terms 68.7 s → 1.32 s, the process's execute 115.5 s → 47.9 s;
+`cubic.npy` moved by 1.6e-11 of its largest element, the order of the
+kernels' adds. The other rows did not move.
+
 ## Open
 
-- **The cost.** Benzene's measured cubic ("What a run measured") is led
-  by E1's fit terms, 70 s of `df_cubic`'s 134 s. That is not the
-  expected leader: it was `3 n_atom` `ssd2eri3` passes and the derivative
-  J/K at first-order densities. The fit terms are `2 · 3 n_atom` gradient
+- **The cost.** Benzene's measured cubic ("What a run measured") was led
+  by E1's fit terms, 70 s of `df_cubic`'s 134 s: `2 · 3 n_atom` gradient
   passes, each forming the same derivative integrals again for 36 stores.
-  Forming them once for every first order is #2839. Next are E2's 36
+  `EriManager::three_center_walk` forms them once a call for every first
+  order (#2839), 1.3 s. It leaves E2's 36
   explicit passes, 34 s, where `ssd2eri3` over several Γ a launch, as
   `ssgeri3` takes several densities (#2780), is #2840. Then E2's cross
   terms, 26 s, whose walk runs at `2 n_occ` columns on two sides, about
