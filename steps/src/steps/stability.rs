@@ -18,7 +18,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_recipes::davidson::Davidson;
-use fb_scf::{DENOMINATOR_FLOOR, OrbitalHessian, davidson_block, davidson_start};
+use fb_scf::{OrbitalHessian, davidson_block, davidson_start};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -389,13 +389,7 @@ impl Step<MainBus> for StabilityStep {
         // block ([`davidson_start`]).
         let start = {
             let (gaps, inverse) = h_constants.split_at_mut(vo);
-            for i in 0..o {
-                for a in 0..v {
-                    let d = eps[o + a] - eps[i];
-                    gaps[a + v * i] = d;
-                    inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
-                }
-            }
+            fb_scf::gaps(&eps[..n], o, (&mut *gaps, &mut *inverse));
             davidson_start(gaps, inverse, k)
         };
         drop(

@@ -36,16 +36,16 @@ const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/eri.rs", 444),
     ("steps/src/steps/gradient.rs", 602),
     ("steps/src/steps/hessian.rs", 1253),
-    ("steps/src/steps/hessian_response.rs", 2410),
+    ("steps/src/steps/hessian_response.rs", 2395),
     ("steps/src/steps/localization.rs", 635),
     ("steps/src/steps/mp2.rs", 760),
     ("steps/src/steps/mp2_df_hessian.rs", 460),
-    ("steps/src/steps/mp2_gradient.rs", 2427),
+    ("steps/src/steps/mp2_gradient.rs", 2418),
     ("steps/src/steps/mp2_hessian.rs", 522),
     ("steps/src/steps/mp2_hessian_response.rs", 2470),
     ("steps/src/steps/multipoles.rs", 541),
     ("steps/src/steps/scf.rs", 703),
-    ("steps/src/steps/stability.rs", 646),
+    ("steps/src/steps/stability.rs", 640),
 ];
 
 /// The lines of `text` outside its test modules.

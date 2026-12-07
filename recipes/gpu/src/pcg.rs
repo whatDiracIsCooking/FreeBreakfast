@@ -21,18 +21,22 @@
 //! column gives the true residuals `‖A x − b‖`, which the recurrence's
 //! `r` drifts from in rounding.
 //!
-//! **fp32 sweeps, then fp64 from a restart.** Given a bound `ρ`, the
-//! sweeps' products are asked of the operator in fp32 while some
-//! column's `‖r‖` is above `ρ ‖b‖`, for at most half the sweeps allowed.
+//! **fp32 sweeps, then fp64 from a restart.** When the caller allows
+//! them, the sweeps' products are asked of the operator in fp32 while
+//! some column's `‖r‖` is above `ρ ‖b‖` ([`FP32_UNTIL`]), for at most
+//! half the sweeps allowed.
 //! An fp32 product is not A's: its error, a few `ε_f32` of it, enters
 //! the recurrence's `r` as drift, so `r` no longer tracks `b − A x`
 //! below about that error. At the first sweep past the fp32 phase the
 //! recurrence restarts from the x it has, every column, with one fp64
 //! product: `r = b − A x`, `p = s = M r`. Every later product is fp64,
 //! the true residuals' too, so what the solve stops on and returns is the
-//! fp64 recurrence's, whose drift is from the restart alone. Without a
-//! bound every product is fp64 and the solve is the one above. A bound
-//! early or late costs sweeps, never the stopping rule.
+//! fp64 recurrence's, whose drift is from the restart alone. Without
+//! them every product is fp64 and the solve is the one above. A bound
+//! early or late costs sweeps, never the stopping rule. The policy is
+//! the solve's alone ([`Solver::solve`], the one entry): its callers say
+//! whether their operator's fp32 product may be asked, and read back how
+//! many were.
 //!
 //! **Two turns a sweep.** The host decides twice a sweep, on `p·Ap` (the
 //! step) and on `‖r‖` and `r·s` (the stop and the next direction); each
@@ -63,6 +67,8 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
+use crate::LinearOperator;
+
 /// The GPU the solver runs on: the privileged one.
 const GPU0: usize = 0;
 
@@ -72,6 +78,13 @@ const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// `dgmm`'s diagonal on the left: `diag(x) A`.
 const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+
+/// The bound ρ of the module's "fp32 sweeps", where a solve allows them:
+/// fp32 products while some column's `‖r‖` is above `ρ ‖b‖` and the
+/// tolerance. Under the CPHF's tolerance over a right-hand side's norm,
+/// so its fp32 phase ends on the tolerance, the cheapest switch
+/// (`docs/hessian.md`, "fp32 early sweeps").
+const FP32_UNTIL: f64 = 1e-7;
 
 /// A lockstep solve's tenants of the caller's scratch, for blocks of at
 /// most `k` columns of order `n`: the one layout `mem_budget` declares and
@@ -154,17 +167,15 @@ impl Solver<'_> {
     /// one after another, `k` at most the layout's, the preconditioner
     /// `diag(diagonal)`, until every column's `‖r‖` is at or below
     /// `tolerance`; the true residuals `‖A x − b‖` into `residuals`, one a
-    /// column, and the sweeps run.
+    /// column, and the sweeps run with, of those, the sweeps whose product
+    /// was asked in fp32.
     ///
-    /// `op(held, columns, input, output, fp32)` is `output = A input`,
-    /// both `n × columns.len()` on gpu0 side by side, `columns` the
-    /// original index of each, ascending: once a sweep, over the active
-    /// columns, and once at the end over every column with `x` as its
-    /// input. `fp32` asks for the operator's fp32 product, only while
-    /// `fp32_until`, the bound `ρ` of the module's "fp32 sweeps", holds
-    /// the solve in its fp32 phase; the restart's product and every later
-    /// one are fp64. Everything is on gpu0's stream; the operator orders
-    /// whatever else it runs before its output's last write there.
+    /// `op` is A ([`LinearOperator::apply`]): once a sweep, over the
+    /// active columns, and once at the end over every column with `x` as
+    /// its input. With `fp32` its fp32 product is asked in the module's
+    /// "fp32 sweeps", until [`FP32_UNTIL`] or half `max_iterations` ends
+    /// them; the restart's product and every later one are fp64. Without
+    /// it every product is fp64 and the fp32 sweeps are none.
     ///
     /// # Errors
     /// `MaxIterationsExceeded`, naming `step`, when a column is still above
@@ -188,8 +199,40 @@ impl Solver<'_> {
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
     )]
-    #[allow(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
     pub fn solve(
+        &mut self,
+        held: &mut Held<'_>,
+        step: &str,
+        (b, diagonal): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        x: &mut impl DeviceSliceMut<f64>,
+        (tolerance, max_iterations, fp32): (f64, usize, bool),
+        residuals: &mut [f64],
+        op: &mut impl LinearOperator,
+    ) -> Result<(usize, usize)> {
+        let mut fp32_sweeps = 0;
+        let sweeps = self.recurrence(
+            held,
+            step,
+            (b, diagonal),
+            x,
+            (tolerance, max_iterations, fp32.then_some(FP32_UNTIL)),
+            residuals,
+            |held, columns, input, output, fp32| {
+                fp32_sweeps += usize::from(fp32);
+                op.apply(held, columns, input, output, fp32)
+            },
+        )?;
+        Ok((sweeps, fp32_sweeps))
+    }
+
+    /// [`Solver::solve`]'s recurrence, the fp32 phase's bound `ρ` given
+    /// (`fp32_until`), `op` the operator; its contracts are the entry's.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its stop, its result and its operator"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
+    fn recurrence(
         &mut self,
         held: &mut Held<'_>,
         step: &str,
@@ -582,9 +625,9 @@ mod tests {
         diagonal: Vec<f64>,
         k: usize,
         max_iterations: usize,
-        /// The fp32 phase's bound ρ, and the operator its products are
-        /// by, A perturbed (`perturbed`), `N × N`: empty with no bound.
-        fp32: (Option<f64>, Vec<f64>),
+        /// The operator the fp32 products are by, A perturbed, `N × N`:
+        /// empty when the solve allows none.
+        fp32: Vec<f64>,
     }
 
     struct Run {
@@ -615,8 +658,8 @@ mod tests {
         diagonal: DeviceBuf<f64>,
         x: DeviceBuf<f64>,
         staging: Option<PinnedBuf<f64>>,
-        /// The sweeps, or the solve's error.
-        result: Option<Result<usize>>,
+        /// The sweeps and the fp32 sweeps, or the solve's error.
+        result: Option<Result<(usize, usize)>>,
         /// X on the host, as the solve left it.
         x_host: Vec<f64>,
         residuals: Vec<f64>,
@@ -656,7 +699,7 @@ mod tests {
             budget.locks([LockId::Gpu(GPU0)]);
             Ok(Solved {
                 a: budget.device(GPU0, N * N),
-                a_fp32: budget.device(GPU0, if case.fp32.0.is_some() { N * N } else { 1 }),
+                a_fp32: budget.device(GPU0, if case.fp32.is_empty() { 1 } else { N * N }),
                 b: budget.device(GPU0, N * case.k),
                 diagonal: budget.device(GPU0, N),
                 x: budget.device(GPU0, N * case.k),
@@ -681,7 +724,7 @@ mod tests {
             let mut staging = out.staging.take().expect("the staging is home");
             for (dst, src) in [
                 (&mut out.a, &case.a),
-                (&mut out.a_fp32, &case.fp32.1),
+                (&mut out.a_fp32, &case.fp32),
                 (&mut out.b, &case.b),
                 (&mut out.diagonal, &case.diagonal),
             ] {
@@ -700,9 +743,13 @@ mod tests {
                 Probe::NAME,
                 (&out.b, &out.diagonal),
                 &mut out.x,
-                (TOL, case.max_iterations, case.fp32.0),
+                (TOL, case.max_iterations, !case.fp32.is_empty()),
                 &mut out.residuals,
-                |held, columns, input, output, fp32| {
+                &mut |held: &mut Held<'_>,
+                      columns: &[usize],
+                      input: &Part<'_, f64>,
+                      output: &mut PartMut<'_, f64>,
+                      fp32: bool| {
                     trace.push(columns.to_vec());
                     asked.push(fp32);
                     let m = columns.len() as i32;
@@ -719,10 +766,11 @@ mod tests {
         }
     }
 
-    /// What a solve left: its sweeps or error, X, the true residuals, the
-    /// columns of each product and whether each was asked in fp32.
+    /// What a solve left: its sweeps and fp32 sweeps or error, X, the true
+    /// residuals, the columns of each product and whether each was asked
+    /// in fp32.
     type Left = (
-        Result<usize>,
+        Result<(usize, usize)>,
         Vec<f64>,
         Vec<f64>,
         Vec<Vec<usize>>,
@@ -810,7 +858,7 @@ mod tests {
             diagonal,
             k: K,
             max_iterations,
-            fp32: (None, Vec::new()),
+            fp32: Vec::new(),
         }
     }
 
@@ -866,8 +914,12 @@ mod tests {
             .collect();
         let b_norms: Vec<f64> = (0..K).map(|j| norm2(&case.b[j * N..(j + 1) * N])).collect();
         let (result, x, residuals, trace, fp32) = solve(case);
-        assert!(!fp32.contains(&true), "no fp32 product without a bound");
-        let sweeps = result.unwrap();
+        assert!(
+            !fp32.contains(&true),
+            "no fp32 product when none is allowed"
+        );
+        let (sweeps, fp32_sweeps) = result.unwrap();
+        assert_eq!(fp32_sweeps, 0, "none is reported");
         let eps = f64::EPSILON;
         for j in 0..K {
             let col = &x[j * N..(j + 1) * N];
@@ -924,9 +976,10 @@ mod tests {
         );
     }
 
-    /// The SPD case's eight columns with an fp32 phase at ρ = 1e-3, its
-    /// products by A perturbed, `H diag(λ (1 + 1e-4 sin i)) H`, an fp32
-    /// product's stand-in whose error is about 1e-4 of A's: the fp32
+    /// The SPD case's eight columns with fp32 sweeps allowed, the bound ρ
+    /// the solve's ([`FP32_UNTIL`]), their products by A perturbed,
+    /// `H diag(λ (1 + 1e-4 sin i)) H`, an fp32 product's stand-in whose
+    /// error is about 1e-4 of A's: the fp32
     /// recurrence's `r` tracks A perturbed's residual, which is about
     /// 1e-4 ‖b‖ off A's. The solve asks fp32 products first and fp64
     /// ones after, the first of these over every column (the restart from
@@ -942,11 +995,15 @@ mod tests {
         let lambda: Vec<f64> = (0..N)
             .map(|i| KAPPA.powf(i as f64 / (N - 1) as f64) * (1.0 + 1e-4 * (i as f64).sin()))
             .collect();
-        case.fp32 = (Some(1e-3), operator(&reflector(), &lambda));
+        case.fp32 = operator(&reflector(), &lambda);
         let b_norms: Vec<f64> = (0..K).map(|j| norm2(&case.b[j * N..(j + 1) * N])).collect();
         let (result, _, residuals, trace, fp32) = solve(case);
-        let sweeps = result.unwrap();
+        let (sweeps, fp32_sweeps) = result.unwrap();
         let first = fp32.iter().position(|f| !f).expect("an fp64 product");
+        assert_eq!(
+            fp32_sweeps, first,
+            "the fp32 sweeps reported are those asked"
+        );
         println!(
             "{sweeps} sweeps, {first} fp32 products, then {} fp64 ones",
             fp32.len() - first
@@ -989,7 +1046,7 @@ mod tests {
             diagonal: vec![1.0; N],
             k: 2,
             max_iterations: 100,
-            fp32: (None, Vec::new()),
+            fp32: Vec::new(),
         };
         let (result, _, _, trace, _) = solve(case);
         let error = result.unwrap_err();
