@@ -31,11 +31,16 @@
 //! the largest centres' term `t` it adds (read off one launch that sends
 //! each centre's terms to an atom of its own, as `three_center_hessian.rs`
 //! does), so `ε_H = ε √N κ t_H` on a Hessian element and
-//! `ε_T = ε √N κ t_T` on a tensor element. `κ` is the largest
-//! `κ_la κ_lb κ_lP` over the triples of atoms not all one, the only ones a
-//! displacement moves, each atom at its highest orbital and aux momentum:
-//! the water's O f, H d and O i, 206; the ZnH2's Zn g, H d and Zn l = 8,
-//! printed. The two-centre form adds no source: its 109 aux-slot
+//! `ε_T = ε √N κ t_T` on a tensor element. `t` is a centres' term, not an
+//! element: the kernels add each centre's component of a cell atomically,
+//! and where an element's indices share an atom translational invariance
+//! cancels those components down to it only after they are added (#2835).
+//! `κ` is the largest `κ_la κ_lb κ_lP` over every triple of atoms, each
+//! atom at its highest orbital and aux momentum, a triple all on one atom
+//! among them: a displacement moves no such triple, but its cells are
+//! launched and their components added and rounded all the same (#2835;
+//! before it, `κ` left them out). The water's is O f, O f and O i, 462;
+//! the ZnH2's Zn g, Zn g and Zn l = 8, printed. The two-centre form adds no source: its 109 aux-slot
 //! components are sums of the 56 it contracts, a few roundings of the
 //! terms `t` already bounds.
 //!
@@ -48,8 +53,8 @@
 //! at most about `2 √μ` = 16.5, so `H⁽⁵⁾ ≤ (2 √μ)⁵ t_H`, 1.2e6 `t_H`, and
 //! the truncation at h = 5e-4 is under 2.6e-9 `t_H`. The rounding part
 //! falls as `1 / h` and the truncation rises as `h⁴`: at h = 5e-4 the
-//! water's rounding part is 1.5e-7 `t_H` (`κ` 206, `√N` 1,091) and the
-//! truncation under a fiftieth of it, while at 1e-3 it would be over half.
+//! water's rounding part is 3.4e-7 `t_H` (`κ` 462, `√N` 1,091) and the
+//! truncation under a hundredth of it, while at 1e-3 it would be a quarter.
 //! The contraction with `v` (unit, so `Σ |v_x| ≤ √(3 n_atom)`) adds at
 //! most `√(3 n_atom) ε_T` on the analytic side. The bar is twice their
 //! sum, every part computed from the launches' own `t` and printed.
@@ -87,7 +92,10 @@
 //! ZnH2 (`κ` 1,666, `√N` 2,503, `t_T` 1.6e5 against max |T| 20) within
 //! 2.4e-7 of a bar of 1.8e-2, its asymmetry 0.04 and its sums 0.20
 //! `ε √n_cell t_T`, the tensor 251 s against the Hessian's 74 s, and
-//! the reference's four Hessians a direction about 300 s. The water is the
+//! the reference's four Hessians a direction about 300 s. At #2850, `κ`
+//! over every triple, on the RTX 3080 (debug): the water within 4.1e-8 of
+//! a bar of 6.2e-5 (`κ` 462); the ZnH2 within 2.4e-7 of 7.2e-2 (`κ`
+//! 6,629, Zn g, Zn g and Zn l = 8). The water is the
 //! family's representative; the ZnH2 is a slow case (`docs/testing.md`,
 //! "Slow cases").
 
@@ -629,8 +637,8 @@ fn highest(basis: &BasisSet) -> Vec<i32> {
         .collect()
 }
 
-/// `κ`, the largest `κ_la κ_lb κ_lP` over the triples of atoms not all one
-/// (module docs).
+/// `κ`, the largest `κ_la κ_lb κ_lP` over every triple of atoms (module
+/// docs).
 fn harmonic_growth(m: &Molecule) -> f64 {
     let (orbital, aux) = bases(m, NAMES);
     let (lo, lx) = (highest(&orbital), highest(&aux));
@@ -638,10 +646,8 @@ fn harmonic_growth(m: &Molecule) -> f64 {
     let mut growth = 0.0_f64;
     for a in 0..n {
         for b in 0..n {
-            for (c, &l) in lx.iter().enumerate() {
-                if !(a == b && b == c) {
-                    growth = growth.max(kappa(lo[a]) * kappa(lo[b]) * kappa(l));
-                }
+            for &l in &lx {
+                growth = growth.max(kappa(lo[a]) * kappa(lo[b]) * kappa(l));
             }
         }
     }
