@@ -39,3 +39,5 @@ log.workspace = true
 fb-io.workspace = true
 # The kernel tests' committed finite-difference references (tests/common/fd.rs).
 serde_json.workspace = true
+# The gates' fast switch, `device::fast_tests`, read by the slow cases.
+fb-core-gpu = { workspace = true, features = ["test-support"] }

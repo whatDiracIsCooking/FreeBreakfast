@@ -49,9 +49,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 
-use super::build_tests::fast_tests;
 use super::{ConventionalManager, Slab, pidx};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
+use fb_core_gpu::device::fast_tests;
 
 /// The ring's depth.
 const DEPTH: usize = 2;

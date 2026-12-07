@@ -15,7 +15,9 @@ workspace = true
 # the fault seam (`device::fault`, a named GPU call made to fail, which this
 # crate's own tests have through cfg(test)) and the budget's live bytes
 # (`budget::live_bytes`, read by the leak cases, counted under cfg(test)
-# too). No build but a test build has any of them: `tests/fault_seam.rs`.
+# too), the gates' fast switch and the card held by one case at a time
+# (`device::fast_tests`, `device::hold_the_card`). No build but a test
+# build has any of them: `tests/fault_seam.rs`.
 test-support = []
 # The profiler ranges of `scope!` (device::Range): wwr's tx layer, NVTX under
 # CUDA and rocTX under HIP (docs/diagnostics.md, "Scopes"). Off, a range is

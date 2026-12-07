@@ -23,3 +23,5 @@ wwr-sys.workspace = true
 # The placed basis the conventional ERI's test forms its records from.
 fb-basis.workspace = true
 fb-io.workspace = true
+# The gates' fast switch, `device::fast_tests`, read by the slow cases.
+fb-core-gpu = { workspace = true, features = ["test-support"] }

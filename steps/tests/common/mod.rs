@@ -33,6 +33,13 @@ use std::path::{Path, PathBuf};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
+/// The gates' fast switch and the card held by one case at a time,
+/// `fb-core-gpu`'s (feature `test-support`).
+#[allow(
+    unused_imports,
+    reason = "each test binary uses its own part of what the tests share"
+)]
+pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
     Calculation, Config, EriManager, EriStep, HessianTable, MainBus, Mp2Table, Run, ScfStep,
@@ -461,30 +468,6 @@ pub fn max_abs(a: &[f64]) -> f64 {
 /// length), 0 for none; a NaN is passed over, as by [`f64::max`].
 pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-pub fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
-
-/// The card, held by one case of this binary at a time: a device case
-/// takes it first and keeps the guard to its end, so its plan has dropped
-/// and given its memory back before a sibling's starts. Tier 4 runs a
-/// binary on one test thread (`docs/testing.md`, "Running on a card: the
-/// process model"), where this never waits; on libtest's default parallel
-/// threads it is what keeps a case that reads this process's VRAM twice
-/// (`eri_device.rs`' dry budget, on an AMD card) from seeing a sibling's
-/// handles and buffers in between: 32 MiB of them on a GH200 (#2341). No
-/// other process takes it, so no case reads the card's free memory twice.
-/// A
-/// case that panicked holding it leaves nothing on the card to guard, so
-/// the next one takes it anyway.
-pub fn hold_the_card() -> std::sync::MutexGuard<'static, ()> {
-    static CARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    CARD.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `buf`, on `device`, brought back on a stream of the test's own into a

@@ -14,11 +14,12 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::device::syevd_lwork;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
-use crate::steps::{Files, GPU0, OP_N, OP_T, RIGHT, read_file, syevd_lwork, write_file};
+use crate::steps::{Files, GPU0, OP_N, OP_T, RIGHT, read_file, write_file};
 
 /// The eigenvalues of S at or below which a direction is dropped: the
 /// C++ tree's `kOrthogonalizeEigenvalueFloor`.

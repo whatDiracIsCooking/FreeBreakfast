@@ -103,6 +103,7 @@ mod fan_out;
 mod scope;
 #[cfg(test)]
 mod tests;
+mod upload;
 mod wrapper;
 
 use std::marker::PhantomData;
@@ -128,6 +129,7 @@ pub use log::Level;
 /// workers").
 pub use rustflow::Executor;
 pub use scope::{Scope, ScopeTime};
+pub use upload::{unpack_lower_in_place, upload, upload_triangle};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;

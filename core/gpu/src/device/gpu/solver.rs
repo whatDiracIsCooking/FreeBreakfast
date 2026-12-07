@@ -25,6 +25,23 @@ fn check_work(routine: &str, n: usize, len: usize, need: usize) {
     );
 }
 
+/// syevd's work buffer for a step's eigensolves at `orders`, in doubles:
+/// the largest of `query` at each, asked in turn, so one work buffer
+/// serves them all. `mem_budget` asks the query through the budget and
+/// `run` through gpu0's handle ([`GpuResources::syevd_lwork`]), at the
+/// same orders: the cards of a run are alike.
+///
+/// # Errors
+/// A query's failure.
+pub fn syevd_lwork(
+    orders: impl IntoIterator<Item = usize>,
+    mut query: impl FnMut(usize) -> Result<usize>,
+) -> Result<usize> {
+    orders
+        .into_iter()
+        .try_fold(0, |lwork, n| Ok(lwork.max(query(n)?)))
+}
+
 impl GpuResources {
     /// [`Self::syevd`]'s work at order `n`, in doubles: the solver's size
     /// query on this GPU's handle, what a step declares as scratch for each

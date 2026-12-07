@@ -66,7 +66,7 @@ mod tests;
 
 pub use buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 pub(crate) use host::host_available;
-pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span, staging, triangle_len};
 pub(crate) use ledger::locked;
 pub use ledger::{Budget, Ledger, RegionInfo};
 #[cfg(any(test, feature = "test-support"))]

@@ -101,6 +101,23 @@ impl Layout {
     }
 }
 
+/// A host step's staging, one layout for `mem_budget`'s declaration and
+/// `run`'s carving: `len` doubles, the host end of its upload
+/// ([`flow::upload`](crate::flow::upload)), or a packed triangle's device
+/// end ([`flow::upload_triangle`](crate::flow::upload_triangle)).
+#[must_use]
+pub fn staging(len: usize) -> (Layout, Span<f64>) {
+    let mut l = Layout::new();
+    let span = l.span(len);
+    (l, span)
+}
+
+/// The length of the packed lower triangle of order `n`, `n (n + 1) / 2`.
+#[must_use]
+pub fn triangle_len(n: usize) -> usize {
+    n * (n + 1) / 2
+}
+
 /// One region of a lease: a step's bytes of one slab.
 pub(crate) struct LeaseRegion {
     pub(crate) gpu: usize,

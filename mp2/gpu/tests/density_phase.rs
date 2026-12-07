@@ -14,6 +14,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
 use fb_core_gpu::flow::fan_out;
 use fb_mp2::{DensityPhase, PairPhase, sum};
@@ -25,12 +26,6 @@ use fb_mp2::{DensityPhase, PairPhase, sum};
 /// streamed blocks of two orbitals beside their Γ and row and not `B_ia`
 /// whole beside one orbital's.
 const DIMS: (usize, usize, usize) = (480, 7, 130);
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
 
 /// `o² v² ε`, the bar's factor (`docs/mp2_gradient.md`, "The bars"): the
 /// pair sum's worst-case rounding, every one of a sum's at most

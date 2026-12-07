@@ -65,6 +65,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
@@ -89,12 +90,6 @@ const DIRECTIONS: [u64; 2] = [0x2385_0001, 0x2385_0002];
 
 const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 const CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
 
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.
 fn water() -> Molecule {

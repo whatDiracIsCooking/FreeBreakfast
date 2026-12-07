@@ -17,13 +17,13 @@
 //! integrals and writes the bytes it read.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, staging};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, staging};
+use crate::steps::{Files, GPU0};
 
 /// The step.
 #[derive(Clone, Copy)]

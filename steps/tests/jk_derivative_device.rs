@@ -80,6 +80,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
@@ -786,12 +787,6 @@ fn across_gpus_against_one(devices: &[i32], placed: impl Fn(&str) -> bool) {
 /// [`derivative_jk_in_column_blocks_matches_the_columns_whole`] holds them
 /// on one GPU.
 const DEALT: [&str; 2] = ["narrowest", "two factors, narrowest"];
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
 
 /// Two logical GPUs of one card against one GPU, at the placements whose
 /// runs are dealt to them ([`DEALT`]).

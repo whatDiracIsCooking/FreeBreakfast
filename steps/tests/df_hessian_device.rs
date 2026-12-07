@@ -111,6 +111,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
@@ -614,12 +615,6 @@ fn store_of(pairs: &[f64], f: &[f64], q: usize, o: usize, k: usize) -> Vec<f64> 
             (0..o).map(|j| pairs[qi + q * o * j] * f[j + o * p]).sum()
         })
         .collect()
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 /// A water with no symmetry, bohr: `fb-integrals-host`'s gradients' own.

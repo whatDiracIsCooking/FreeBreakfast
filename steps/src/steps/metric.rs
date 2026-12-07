@@ -23,13 +23,14 @@
 //! ([`read_triangle`](super::read_triangle)).
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, staging, triangle_len};
+use fb_core_gpu::flow::{
+    Held, Placement, Slot, Step, StepStreams, View, unpack_lower_in_place, upload_triangle,
+};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::{
-    Files, GPU0, aux_basis, declare_triangles, host_copy, read_triangle, staging, triangle_len,
-    unpack_lower_in_place, upload_triangle, write_file,
+    Files, GPU0, aux_basis, declare_triangles, host_copy, read_triangle, write_file,
 };
 
 /// The step.
@@ -118,7 +119,14 @@ impl Step<MainBus> for MetricStep {
                 }
             }
         }
-        upload_triangle(streams, scratch, q, &mut out.gpus, staged)?;
+        upload_triangle(
+            streams,
+            scratch,
+            q,
+            &mut out.gpus,
+            staged,
+            |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
+        )?;
         match out.host.as_deref() {
             Some(m) => write_file::<Self>(shared, FILE, &[q, q], m),
             None => Ok(()),
