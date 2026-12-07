@@ -220,30 +220,43 @@ fn b_npys_shape_is_the_same_at_two_thresholds() {
 /// The conventional mode's round trip through `common::round_trip`, which
 /// holds its refusals (no `input`, each file missing and one element
 /// longer): water's closed shell writes and loads `g.npy` alone, its
-/// cation's open shell `g.npy` and `x.npy`. Each file is
-/// `[n_pp (n_pp + 1) / 2]` and the slab's host rows, which hold every row
-/// with the key on, the resident ones too; the loaded slabs' host rows are
-/// the run's bitwise; and the SCF energy from the loaded slabs is the
-/// run's at the chain's bar.
+/// cation's open shell `g.npy` and `x.npy`, and water with `[eri]
+/// fp32_copy` `g.npy` alone, its fp32 copy cast from the loaded slab.
+/// Each file is `[n_pp (n_pp + 1) / 2]` and the slab's host rows, which
+/// hold every row with the key on, the resident ones too; the loaded
+/// slabs' host rows are the run's bitwise; and the SCF energy from the
+/// loaded slabs is the run's at the chain's bar, with the fp32 copy after
+/// as many fp32 turns as the run's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_conventional_slabs_round_trip() {
-    for (what, spin, files) in [
-        ("water", "", &["g.npy"][..]),
+    for (what, spin, fp32, files) in [
+        ("water", "", "", &["g.npy"][..]),
         (
             "the water cation",
             "charge = 1\nmultiplicity = 2\n",
+            "",
             &["g.npy", "x.npy"][..],
+        ),
+        (
+            "water with the fp32 copy",
+            "",
+            "fp32_copy = true\n",
+            &["g.npy"][..],
         ),
     ] {
         let text = format!(
             "[molecule]\nxyz = \"h2o.xyz\"\n{spin}[basis]\nname = \"cc-pvdz\"\n[scf]\n\
-             [resources]\nnan_fill = true\n[eri]\nmode = \"conventional\"\n"
+             [resources]\nnan_fill = true\n[eri]\nmode = \"conventional\"\n{fp32}"
         );
         let (ran, loaded) = common::round_trip::<EriStep>(
             &text,
             Backing::Real,
-            &format!("eri_files_device_conventional_{}", files.len()),
+            &format!(
+                "eri_files_device_conventional_{}{}",
+                files.len(),
+                if fp32.is_empty() { "" } else { "_fp32" }
+            ),
             files,
         );
         let (Eri::Conventional(a), Eri::Conventional(c)) =
@@ -281,6 +294,12 @@ fn the_conventional_slabs_round_trip() {
         assert_eq!(a.holds(Slab::X), files.len() == 2, "{what}: X");
         let (want, got) = (ran.plan.output(ScfStep), loaded.plan.output(ScfStep));
         assert!(want.converged() && got.converged());
+        assert_eq!(
+            got.fp32_iterations(),
+            want.fp32_iterations(),
+            "{what}: the fp32 turns"
+        );
+        assert_eq!(want.fp32_iterations() > 0, !fp32.is_empty(), "{what}");
         let error = (got.energy() - want.energy()).abs();
         println!(
             "{what}: E = {:.12}, from the loaded slabs {:.12} ({error:.1e}, bar {ENERGY_BAR:e})",

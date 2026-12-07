@@ -1,7 +1,8 @@
 //! The SCF's limits on the card, water in cc-pVDZ over cc-pVDZ-JKFIT: each
 //! minimiser's `[scf] max_iterations` ends the run in
-//! `MaxIterationsExceeded`, `"diis+gdm"` hands over at `[scf]
-//! max_diis_iterations` when the bar is out of reach, and a loaded guess
+//! `MaxIterationsExceeded`, `"diis+gdm"` and `"diis+trah"` hand over at
+//! `[scf] max_diis_iterations` when the bar is out of reach, each named in
+//! the run's report, and a loaded guess
 //! with no positive eigenvalue is refused before the first turn
 //! (`fb_scf::Loop::run`'s `# Errors`).
 
@@ -61,6 +62,38 @@ fn diis_then_gdm_hands_over_at_the_cap() {
     assert!(
         (e - WATER_ENERGY).abs() < ENERGY_BAR,
         "{e} against {WATER_ENERGY}"
+    );
+    let line = format!("scf: the last {gdm} iterations by GDM, its largest rise");
+    assert!(
+        run.report().iter().any(|l| l.starts_with(&line)),
+        "no {line:?} in {:?}",
+        run.report()
+    );
+}
+
+/// `"diis+trah"` the same way: two DIIS turns, then TRAH's
+/// macro-iterations to the recorded water energy within [`ENERGY_BAR`],
+/// and the report's line naming their count.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn diis_then_trah_hands_over_at_the_cap() {
+    let run = converged(common::chain_with(
+        WATER,
+        "[scf]\nalgorithm = \"diis+trah\"\nswitch_below = 1e-12\nmax_diis_iterations = 2\n",
+    ));
+    let (e, n) = energy(&run);
+    let macros = run.plan.output(ScfStep).macro_iterations();
+    println!("{WATER}, diis+trah at the cap: E = {e:.12} in {n} iterations, {macros} TRAH");
+    assert!(macros > 0, "TRAH's macro-iterations");
+    assert!(
+        (e - WATER_ENERGY).abs() < ENERGY_BAR,
+        "{e} against {WATER_ENERGY}"
+    );
+    let line = format!("scf: TRAH in {macros} macro-iterations, its largest rise");
+    assert!(
+        run.report().iter().any(|l| l.starts_with(&line)),
+        "no {line:?} in {:?}",
+        run.report()
     );
 }
 
