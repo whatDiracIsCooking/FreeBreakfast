@@ -80,10 +80,16 @@
 //!
 //! Taken at #2798 on the RTX 3080, the 165-component form on the water:
 //! `T v` within 4.4e-8 of the difference against a bar of 2.8e-5, the
-//! asymmetry 2.2e-13 and the sums 1.4e-12 of max |T| (75.5), the tensor
-//! 6.3 s against the Hessian's 1.6 s in release. The water is the family's
-//! representative; the ZnH2 is a slow case (`docs/testing.md`, "Slow
-//! cases"), its Hessian and tensor each printed with its time.
+//! tensor 6.3 s against the Hessian's 1.6 s in release. Taken at #2803,
+//! the two-centre form: the water within 4.1e-8 of a bar of 2.8e-5, its
+//! asymmetry 0.26 and its sums 0.78 `ε √n_cell t_T` (2.4e-13 and 7.1e-13
+//! of max |T|, 75.5), the tensor 3.5 s against the Hessian's 1.4 s; the
+//! ZnH2 (`κ` 1,666, `√N` 2,503, `t_T` 1.6e5 against max |T| 20) within
+//! 2.4e-7 of a bar of 1.8e-2, its asymmetry 0.04 and its sums 0.20
+//! `ε √n_cell t_T`, the tensor 251 s against the Hessian's 74 s, and
+//! the reference's four Hessians a direction about 300 s. The water is the
+//! family's representative; the ZnH2 is a slow case (`docs/testing.md`,
+//! "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
