@@ -43,7 +43,6 @@ pub mod one_electron_gradient;
 pub mod one_electron_hessian;
 pub mod orthogonalizer;
 pub mod overlap;
-mod pcg;
 pub mod scf;
 pub mod stability;
 
