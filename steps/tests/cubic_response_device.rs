@@ -23,7 +23,8 @@
 //!   takes, its runs and blocks the narrowest, against the run with the
 //!   key unset, every atom a run: each group within 1e-10 of its largest
 //!   element, the same sums in another order (`n ε` of terms of order
-//!   ten).
+//!   ten). The least's run of one atom splits the MO stacks S^x and κ^x
+//!   into three runs on the device, the widest's holds them in one.
 //!
 //! Beside them, the step's placement (`docs/cubic.md`, "Steps"): the
 //! manager's lock and every GPU's. NaN-filled, under the allocation record
@@ -150,9 +151,14 @@ fn the_skew_waters_response_groups_match_the_reference_and_their_widths() {
         tight.atoms(),
         tight.block()
     );
+    let n_atom = wide.bus().shared().dims.n_atom;
     assert!(
         tight.atoms() < out.atoms() && tight.block() < out.block(),
         "the least widths are narrower"
+    );
+    assert!(
+        out.atoms() == n_atom && tight.atoms() < n_atom,
+        "the widest holds the stacks whole, the least splits them"
     );
     for (name, a, b) in [("E1", tight.e1(), out.e1()), ("E0", tight.e0(), out.e0())] {
         let (largest, off) = (max_abs(b), max_abs_difference(a, b));
