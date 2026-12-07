@@ -1806,10 +1806,25 @@ hold it:
 
 Each crate whose tests take differences keeps the helper in its own
 `tests/common/fd.rs`: `fb-integrals`' kernel tests
-(`three_center_gradient.rs`, `three_center_hessian.rs`, #2385),
-`fb-integrals-host`'s integral gradients and one-electron and metric
-Hessians, and `fb-steps`' DF gradient pass, explicit Hessian pass and
-whole Hessian (#2506). Two differences are still taken each run, by
+(`three_center_gradient.rs`, `three_center_hessian.rs`, #2385, and
+`three_center_cubic.rs`, #2798), `fb-integrals-host`'s integral gradients,
+one-electron and metric Hessians and their third derivatives
+(`one_electron_cubic.rs`, `df_metric_cubic.rs`), and `fb-steps`' DF
+gradient pass, explicit Hessian pass and whole Hessian (#2506) and the
+cubic's explicit, first-order and fit passes (`cubic_explicit_device.rs`,
+`cubic_first_order_device.rs`, `df_cubic_device.rs`).
+
+Where the difference is of a whole calculation, the binary's run at each
+displaced geometry rather than one call or step a test can make, its
+generator is a `tools/emit/*_reference.py` script driving the
+`free-breakfast` binary, as `tools/emit/rhf_cubic_reference.py` differences
+the DF-RHF Hessian for the cubic (#2796): its references sit in the reading
+crate's `tests/data/` with their provenance and a bound in their json, the
+test that reads them compares against them as point 3 says, and a guard
+test hashes the script's inputs against the reference's
+(`steps/tests/cubic_reference_guard.rs`). Where it is of a function, a
+manager call or a step a test runs in-process, the generator is the Rust
+case above. Two differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, and the GDM model gradient in `fb-scf`,

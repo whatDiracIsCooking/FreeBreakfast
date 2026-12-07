@@ -54,7 +54,9 @@ use crate::write::write_json;
 /// The CPHF's tolerance under `[cubic]` when `[hessian] tolerance` is not
 /// set (`docs/cubic.md`, "The CPHF's residual"): the 2n + 1 cubic moves at
 /// first order in the residual, by at most `12 τ ‖B^yz‖ / λ_min(M)`, about
-/// `600 τ` on a molecule, so 6e-8 at 1e-10 against the bars of 1e-7.
+/// `600 τ` on a molecule: 6e-8 of an element at 1e-10, where the
+/// Hessian's 1e-6 leaves 6e-4. The device tests set their own tighter
+/// tolerance and carry this term at it (`docs/cubic.md`, "The bars").
 pub(crate) const CPHF_TOLERANCE: f64 = 1e-10;
 
 /// The step.
