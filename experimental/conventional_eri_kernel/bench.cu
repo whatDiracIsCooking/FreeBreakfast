@@ -4,7 +4,8 @@
 //
 //   ./bench 2222 [atoms] [reps]    d shells only, every unordered pair of pairs
 //   ./bench 4444 [atoms] [reps]    g shells only, likewise (the committed
-//                                  kernel and its folds unrolled)
+//                                  kernel, its folds unrolled, and the
+//                                  warp-shared tower)
 //   ./bench 0011 [atoms] [reps]    (ss|pp): two s shells and one p a centre
 //
 // The molecule: `atoms` centres placed at random (fixed seed) in a cube at a
@@ -24,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "primitives.h"
 #include "seri_params.h"
 
 #define CK(x)                                                                                      \
@@ -142,7 +144,8 @@ struct Variant {
   const char *name;
   seri_kernel fn;
   int32_t threads_a_task;
-  bool folded; // candidate 4: s carries E^{00}_0
+  bool folded;   // candidate 4: s carries E^{00}_0
+  int32_t block; // threads a block: 128, as the tree launches, or a warp
 };
 
 } // namespace
@@ -187,19 +190,22 @@ int main(int argc, char **argv) {
     n_col = n_row;
     if (l == 4) {
       variants = {
-          {"v0 committed", seri_4444_v0, 81, false},
-          {"v3u unrolled folds", seri_4444_v3u, 81, false},
+          {"v0 committed", seri_4444_v0, 81, false, 128},
+          {"v3u unrolled folds", seri_4444_v3u, 81, false, 128},
+          {"t0 tower", seri_4444_t0, 32, false, 32},
+          {"t1 +scatter once", seri_4444_t1, 32, false, 32},
+          {"t2 +Er hoist", seri_4444_t2, 32, false, 32},
       };
     } else {
       variants = {
-          {"v0 committed", seri_2222_v0, 25, false},
-          {"v1 scatter once", seri_2222_v1, 25, false},
-          {"v2 +Er hoist", seri_2222_v2, 25, false},
-          {"v3 +unrolled folds", seri_2222_v3, 25, false},
-          {"v4 +exp folded", seri_2222_v4, 25, true},
-          {"v5 +dead-row exit", seri_2222_v5, 25, true},
-          {"v6 +5 rows/thread", seri_2222_v6r5, 5, true},
-          {"v6 +25 rows/thread", seri_2222_v6r25, 1, true},
+          {"v0 committed", seri_2222_v0, 25, false, 128},
+          {"v1 scatter once", seri_2222_v1, 25, false, 128},
+          {"v2 +Er hoist", seri_2222_v2, 25, false, 128},
+          {"v3 +unrolled folds", seri_2222_v3, 25, false, 128},
+          {"v4 +exp folded", seri_2222_v4, 25, true, 128},
+          {"v5 +dead-row exit", seri_2222_v5, 25, true, 128},
+          {"v6 +5 rows/thread", seri_2222_v6r5, 5, true, 128},
+          {"v6 +25 rows/thread", seri_2222_v6r25, 1, true, 128},
       };
     }
   } else if (cls == "0011") {
@@ -242,8 +248,8 @@ int main(int argc, char **argv) {
     n_row = k - n_ss;
     n_col = n_ss;
     variants = {
-        {"v0 committed", seri_0011_v0, 1, false},
-        {"v4 exp folded", seri_0011_v4, 1, true},
+        {"v0 committed", seri_0011_v0, 1, false, 128},
+        {"v4 exp folded", seri_0011_v4, 1, true, 128},
     };
   } else {
     std::fprintf(stderr, "class: 2222, 4444 or 0011\n");
@@ -281,15 +287,16 @@ int main(int argc, char **argv) {
   for (size_t vi = 0; vi < variants.size(); ++vi) {
     const Variant &v = variants[vi];
     int64_t threads = static_cast<int64_t>(n_task) * v.threads_a_task;
-    uint32_t blocks = static_cast<uint32_t>((threads + 127) / 128);
+    uint32_t block = static_cast<uint32_t>(v.block);
+    uint32_t blocks = static_cast<uint32_t>(free_breakfast::math::idivup<int64_t>(threads, block));
     int32_t sb = v.folded ? 11 : 10;
     auto launch = [&] {
-      v.fn<<<blocks, 128>>>(n_task, bra.n_rec(), K.n_rec(), bra.n_pair(), K.n_pair(), n_ao, row0,
-                            n_row, n_col, bra.d[0], bra.d[1], bra.d[2], bra.d[3], bra.d[4],
-                            bra.d[5], bra.d[6], bra.d[7], bra.d[8], bra.d[9], bra.d[sb], K.d[0],
-                            K.d[1], K.d[2], K.d[3], K.d[4], K.d[5], K.d[6], K.d[7], K.d[8], K.d[9],
-                            K.d[sb], bra.d_rec0, bra.d_rec1, bra.d_off_a, bra.d_off_b, K.d_rec0,
-                            K.d_rec1, K.d_off_a, K.d_off_b, d_tb, d_tk, d_pidx, d_eri);
+      v.fn<<<blocks, block>>>(n_task, bra.n_rec(), K.n_rec(), bra.n_pair(), K.n_pair(), n_ao, row0,
+                              n_row, n_col, bra.d[0], bra.d[1], bra.d[2], bra.d[3], bra.d[4],
+                              bra.d[5], bra.d[6], bra.d[7], bra.d[8], bra.d[9], bra.d[sb], K.d[0],
+                              K.d[1], K.d[2], K.d[3], K.d[4], K.d[5], K.d[6], K.d[7], K.d[8],
+                              K.d[9], K.d[sb], bra.d_rec0, bra.d_rec1, bra.d_off_a, bra.d_off_b,
+                              K.d_rec0, K.d_rec1, K.d_off_a, K.d_off_b, d_tb, d_tk, d_pidx, d_eri);
       CK(cudaGetLastError());
     };
     std::vector<float> ms;

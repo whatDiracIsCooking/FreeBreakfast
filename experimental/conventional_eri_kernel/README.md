@@ -18,12 +18,21 @@ far too much per-thread state (`R[969]` alone is 7.75 KB a thread) for
 registers to hold, so unrolling has nothing to remove ("(gg|gg): the
 triage", below).
 
+**Nor does a plain warp-shared tower.** Forming `R` and the E tables once
+per warp in shared memory makes `seri<4,4,4,4>` 0.71–0.77× as fast. It
+removes the DRAM traffic (16% busy, from 72%), but 18.6 KB of shared memory
+a warp leaves 5 warps an SM, and each lane's own `Er`, `G` and `Vk` arrays
+are still on its stack, so the warps wait on local-memory latency that too
+few of them can hide ("(gg|gg): the warp-shared tower", below).
+
 ## What is here
 
 | File | What |
 |------|------|
 | `kernels/seri_{0011,2222,4444}_v0.cu` | The committed kernels at c01ce73d, renamed (`seri<…>` → `seri_…_v0`) and run through the tree's clang-format, otherwise unchanged |
 | `kernels/seri_4444_v3u.cu` | `seri_4444_v0.cu` with `#pragma unroll` on every loop of its G and Vk folds (candidate 3 alone), and its tables renamed |
+| `kernels/e_axis_44.inc`, `kernels/r_16.inc` | The same two generated blocks cut out of the committed `seri_4444.cu` (E tables; Boys and `R[969]`) |
+| `kernels/seri_4444_tower.cuh`, `kernels/seri_4444_t{0,1,2}.cu` | `seri<4,4,4,4>` as a warp-shared tower around those blocks, one warp a task, in three variants |
 | `kernels/e_axis_22.inc`, `kernels/r_8.inc` | Two generated blocks cut verbatim out of the committed `seri_2222.cu`: the per-axis E tables (the bra's and the ket's) and Boys plus `R[165]` |
 | `kernels/e_axis_22_noexp.inc` | The E tables with `E^{00}_0 = 1.0` (candidate 4) |
 | `kernels/seri_2222_variants.cuh` | `seri<2,2,2,2>` written around those blocks, with candidates 1–6 switched on cumulatively by `V` (and `NR`, the bra rows per thread). Up to V = 2 its loops are the committed loops |
@@ -38,9 +47,10 @@ experimental/conventional_eri_kernel/run.sh 24 40 5   # atoms (22|22), atoms (00
 experimental/conventional_eri_kernel/bench 4444 12 3  # (gg|gg); hold the card yourself
 ```
 
-The build needs only nvcc and the tree's submodules (`deps/FelizJueves/include`
-for `runtime.h`, `integrals/kernels/shared` for `eval_boys.h`), with no CMake
-build.
+The build needs only nvcc and the tree's sources (`deps/FelizJueves/include`
+for `runtime.h`, `integrals/kernels/shared` for `eval_boys.h`, and
+`device_headers` with `deps/WarpWraps/src` for the harness's `math::idivup`),
+with no CMake build. It compiles as C++20, which `primitives.h` needs.
 
 ## The input
 
@@ -164,6 +174,73 @@ does the opposite at g: about 3 KB more stack a row, on 30 KB already.
 Where between d and g candidate 3 stops paying was not measured; f is
 the class to time.
 
+### (gg|gg): the warp-shared tower
+
+Built from that reading (`kernels/seri_4444_tower.cuh`). A block is one
+warp and one task, with `n_task` blocks. Lane 0 forms the bra record's
+per-axis E tables into shared memory once per bra record, and the ket
+record's tables, Boys and `R[969]` once per record quartet, using the
+committed kernel's own generated text (`e_axis_44.inc`, `r_16.inc`). Then
+`__syncwarp`, and every lane runs the committed row code for the rows it
+owns: rows ℓ, ℓ + 32 and ℓ + 64 of the task's 81, the upper half of a
+diagonal bra pair dropped. The lanes read `R` and the tables from shared
+memory, all at the same index, so the reads broadcast. Shared memory is
+18.6 KB a warp, static.
+
+- **t0** is the tower alone. Each row scatters every record quartet, as
+  committed, so its arithmetic is the committed kernel's (deviation 0).
+- **t1** adds scatter once (candidate 1), with `Vk` accumulated per owned
+  row.
+- **t2** adds the `Er` hoist (candidate 2), with `Er` formed once per bra
+  record per owned row.
+
+| Variant | Stack frame | Spill loads | 8 centres (ms) | 12 centres (ms) | Speedup at 12 | Deviation |
+|---|---:|---:|---:|---:|---:|---:|
+| v0 committed | 30,232 B | 11,228 B | 4,072 | 16,966 | 1.00 | 0 |
+| v3u unrolled folds | 30,200 B | 24,488 B | 3,903 | 17,602 | 0.96 | 0 |
+| t0 tower | 11,416 B | 12,156 B | 5,350 | 24,049 | 0.71 | 0 |
+| t1 + scatter once | 15,072 B | 11,472 B | 5,317 | 23,897 | 0.71 | 4.6e-16 |
+| t2 + `Er` hoist | 17,712 B | 11,472 B | 4,989 | 22,034 | 0.77 | 4.6e-16 |
+
+The card was held and each time is the median of three runs after the
+warm-up. At 4 centres (55 tasks, 55 warps) the tower is 0.67–0.72× the
+committed kernel's time.
+
+**Profiled** (Nsight Compute, application replay, 6 centres; the committed
+kernel again timed out under instrumentation, so the unrolled form, which
+behaves the same at scale, stands in):
+
+| | v3u unrolled | t2 tower |
+|---|---:|---:|
+| DRAM throughput | 72% | **16%** |
+| Cycles per issued instruction (a warp) | 103 | **18** |
+| Of which, long-scoreboard stall | — | 13.9 |
+| Blocks an SM: register / shared-memory limit | 2 / 8 (of 4 warps) | 8 / **5** (of 1 warp) |
+| Occupancy, theoretical / achieved | 16.7% / 16.2% | 10.4% / 6.5% |
+| L1 / L2 hit rate | 15% / 36% | 7.5% / 20% |
+
+**What this says.** The tower does what it was built for: the per-thread
+copy of `R` is gone, DRAM falls from 72% to 16% busy, and a warp issues
+six times as often. It still loses, for two reasons:
+
+- **Too few warps.** 18.6 KB of shared memory a warp holds an SM to 5
+  of them, against the committed kernel's 8 (theoretical occupancy 10.4%
+  against 16.7%). Achieved occupancy is lower still at 6 centres, where
+  231 tasks are 3.4 warps an SM.
+- **The per-lane arrays remain.** Each lane still keeps `Er[165]`,
+  `G[165]` and `Vk` on its stack (11–18 KB). The G fold reads `Er` from
+  that stack once per multiply-add, and the L1 hit rate is 7.5%. So
+  three-quarters of a warp's cycles (13.9 of 18) wait on those loads,
+  latency that five warps cannot hide. Lane 0 forming the tower while 31
+  lanes wait adds to it.
+
+At g the next lever is the fold itself, not more sharing. `G = H Er`,
+with `H[q][p] = R[p + q]`, is a 165 × 165 matrix–vector product. Tiled
+with a block of `Er` held in registers, it would cut its reads and writes of `Er` and `G` on the
+stack more than tenfold at a tile of 16. A tower then also needs
+less shared memory, or more tasks a block, to get back to 8 warps an SM.
+Neither was built.
+
 ### The tolerance
 
 The variants change only the order of the sums and, in candidate 4, where
@@ -223,9 +300,12 @@ The carried ones are FelizJueves#794.
    of N bra rows" parameter (the committed kernel's launch comment); this
    sets N above 1, chosen per class by a stack budget that has to suit many
    cards, not by the 3080's optimum. At g the per-thread form adds traffic
-   to a class already bound by it; the sharing that pays there is the
-   warp-shared tower ("(gg|gg): the triage"), which was not built here.
+   to a class already bound by it. The warp-shared tower, the sharing
+   `ssd2eri3` uses at g, was built here and loses (0.71–0.77×, "(gg|gg): the
+   warp-shared tower"). At g, sharing pays only once the per-lane fold
+   arrays leave the stack.
 
-Not timed: the f classes, every candidate but 3 at g, the warp-shared tower,
-the HIP build, or a full SCF's conventional pass. These are three classes on
-one card, enough to rank the candidates. They are not a ladder.
+Not timed: the f classes, candidates 1, 2 and 4 at g outside the tower, a
+tiled G fold, the HIP build, or a full SCF's conventional pass. These are
+three classes on one card, enough to rank the candidates. They are not a
+ladder.
