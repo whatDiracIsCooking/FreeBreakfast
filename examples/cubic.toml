@@ -1,0 +1,27 @@
+# The analytic cubic force constants of water's closed-shell DF-RHF in
+# cc-pVDZ over cc-pVDZ-JKFIT: the third nuclear derivative of the energy,
+# Cartesian and in the Hessian's normal modes. Writes the SCF's, the
+# gradient's and the Hessian's products, as hessian.toml does, then
+# cubic.npy ((3 n_atom)^3, hartree/bohr^3, exactly symmetric, the xyz
+# file's atom order) and cubic.json (its asymmetry, its sum rule's residual
+# and the normal-mode constants with their units), beside budget.txt and
+# timing.json.
+calculation = "cubic"  # the chain to the SCF, the gradient, the Hessian, then the cubic; a closed shell only
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required by "cubic"; [scf], [gradient] and the rest of [hessian] keep their defaults
+aux_basis = "cc-pvdz-jkfit"
+
+[hessian]              # optional
+tolerance = 1e-10      # default 1e-10 here (1e-6 under "hessian"): the cubic is first order in the CPHF's residual
+first_order_fock = true  # set by "cubic", whose steps read hessian_response's first-order stacks; false is refused
+
+[cubic]                # optional
+terms = true           # default false: cubic.json holds each group's norm and cubic_e3.npy .. cubic_e0.npy hold the groups
+load = false           # load: read cubic.npy and cubic.json from the input; write: them, on by default
+write = true

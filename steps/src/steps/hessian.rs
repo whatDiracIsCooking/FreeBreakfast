@@ -1060,6 +1060,7 @@ impl Step<MainBus> for HessianStep {
             &out.total,
             &mut out.frequencies,
             Some((&out.derivatives[0], &mut out.intensities)),
+            None,
         )?;
         (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
         drop(harmonic_scope);

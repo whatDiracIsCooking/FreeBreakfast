@@ -340,6 +340,7 @@ impl Step<MainBus> for Mp2HessianStep {
             &out.total,
             &mut out.frequencies,
             Some((&out.dipole_derivative, &mut out.intensities)),
+            None,
         )?;
         (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
         drop(harmonic_scope);

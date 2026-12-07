@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 17] = [
+const EXAMPLES: [&str; 18] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -69,6 +69,7 @@ const EXAMPLES: [&str; 17] = [
     "stability.toml",
     "gradient.toml",
     "hessian.toml",
+    "cubic.toml",
     "mp2.toml",
     "mp2_gradient.toml",
     "mp2_hessian.toml",
@@ -574,6 +575,91 @@ fn mp2_gradient_example() {
         !dir.join("mp2_fitted_store.npy").exists(),
         "the store is off"
     );
+}
+
+/// The cubic's example (`docs/cubic.md`, "The bars"): the Hessian's
+/// files beside its own; `cubic.npy`, water's nine coordinates cubed,
+/// symmetric bitwise under every permutation; its `asymmetry` and
+/// `sum_rule` each under 1e-7 of its largest element, the asymmetry the
+/// rounding of the groups' sums and the sum rule the CPHF's first-order
+/// term over the atoms, `n_atom · 12 τ ‖B^yz‖ / λ_min` at τ = 1e-10, and the
+/// sum rule the file's own, recomputed; `terms` holding the four groups,
+/// each group's file summing to the tensor within half its asymmetry and
+/// 1e-12 of its largest element (the reassociation); and the normal modes'
+/// three frequencies, the Hessian's, with `phi` three cubed.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn cubic_example() {
+    let dir = ran("example_cubic", "cubic.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    for file in ["gradient.npy", "hessian.npy", "hessian.json"] {
+        assert!(dir.join(file).exists(), "{file} is written");
+    }
+    let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
+    assert_eq!(e.shape, [9, 9, 9], "water's coordinates cubed");
+    // Symmetric, so its Fortran order reads as its C order.
+    let at = |a: usize, b: usize, c: usize| e.data[(a * 9 + b) * 9 + c];
+    for a in 0..9 {
+        for b in 0..9 {
+            for c in 0..9 {
+                let v = at(a, b, c).to_bits();
+                for w in [
+                    at(a, c, b),
+                    at(b, a, c),
+                    at(b, c, a),
+                    at(c, a, b),
+                    at(c, b, a),
+                ] {
+                    assert_eq!(v, w.to_bits(), "({a}, {b}, {c})");
+                }
+            }
+        }
+    }
+    let largest = max_abs(&e.data);
+    let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("cubic.json parses");
+    println!("cubic.json: {text}");
+    let (asymmetry, sum_rule) = (
+        json["asymmetry"].as_f64().unwrap(),
+        json["sum_rule"].as_f64().unwrap(),
+    );
+    println!(
+        "max |E| = {largest:e}, asymmetry {asymmetry:e}, sum rule {sum_rule:e}, bar {:e}",
+        1e-7 * largest
+    );
+    assert!(asymmetry <= 1e-7 * largest, "asymmetry {asymmetry:e}");
+    assert!(sum_rule <= 1e-7 * largest, "sum rule {sum_rule:e}");
+    let recomputed = (0..3)
+        .flat_map(|k| (0..81).map(move |yz| (k, yz)))
+        .map(|(k, yz)| {
+            (0..3)
+                .map(|a| e.data[(3 * a + k) * 81 + yz])
+                .sum::<f64>()
+                .abs()
+        })
+        .fold(0.0, f64::max);
+    assert_eq!(sum_rule, recomputed);
+    let terms = json["terms"].as_object().expect("terms = true writes them");
+    let names: BTreeSet<&str> = terms.keys().map(String::as_str).collect();
+    assert_eq!(names, BTreeSet::from(["e0", "e1", "e2", "e3"]), "{text}");
+    let mut summed = [0.0; 729];
+    for name in &names {
+        let group = fb_io::npy::read_npy(&dir.join(format!("cubic_{name}.npy"))).unwrap();
+        assert_eq!(group.shape, [9, 9, 9], "{name}");
+        for (s, g) in summed.iter_mut().zip(&group.data) {
+            *s += g;
+        }
+    }
+    let worst = max_abs_difference(&summed, &e.data);
+    assert!(
+        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        "max |Σ groups − cubic.npy| = {worst:e}"
+    );
+    let modes = &json["normal_modes"];
+    assert_eq!(modes["frequencies"].as_array().unwrap().len(), 3, "{text}");
+    assert_eq!(modes["phi"].as_array().unwrap().len(), 3, "{text}");
+    assert_eq!(modes["phi_cm"].as_array().unwrap().len(), 3, "{text}");
+    assert_eq!(modes["modes"].as_array().unwrap().len(), 9, "{text}");
 }
 
 /// The DF-MP2 Hessian's example writes the gradient's files and both its

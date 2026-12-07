@@ -189,6 +189,24 @@ impl Step<MainBus> for EriStep {
             }
             _ => (0, 0),
         };
+        // With [cubic], `df_cubic`'s calls at their least: the cubic
+        // pass's store of the occupied pairs at one Coulomb pair
+        // (`EriManager::three_center_least`, the batch `EriManager::cubic`
+        // walks) and the first-order call's
+        // (`EriManager::cubic_first_order_least`), past the cubic kernels'
+        // reach neither, which `df_cubic` refuses.
+        let least = match (&shared.config.cubic, &shared.aux) {
+            (Some(_), Some(aux)) if EriManager::cubic_reach(&d.eri).is_ok() => {
+                let (o, gpus) = (d.n_beta, budget.gpus());
+                let pass = EriManager::three_center_least(&d.eri, aux, (o, o), 1, gpus);
+                let first = EriManager::cubic_first_order_least(&d.eri, aux, o, gpus);
+                (
+                    least.0.max(pass.0).max(first.0),
+                    least.1.max(pass.1).max(first.1),
+                )
+            }
+            _ => least,
+        };
         // With [mp2], `mp2_pairs`' transform at aux batches of one row
         // too (`EriManager::transform_least`), whichever is larger.
         let least = match orbitals(&shared.config, d) {

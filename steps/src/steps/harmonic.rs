@@ -148,8 +148,14 @@ impl Harmonic {
     /// derivative `∂μ_c/∂x` in e (e bohr per bohr), `3 n_atom × 3` at
     /// `3 x + c`, and the slice the modes' IR intensities go to: each
     /// internal mode's intensity in km/mol into its head, in the
-    /// frequencies' order. Everything on the device is on gpu0's stream;
-    /// the call reads its results once, after its last enqueue.
+    /// frequencies' order. With `modes`, a span of the caller's pinned
+    /// scratch of `(3 n_atom)²` doubles that the eigenvectors V come down
+    /// into, and the slice the modes go to: the internal modes' Cartesian
+    /// displacements `L = M^(−1/2) V` in 1/√Da into its head, `3 n_atom`
+    /// doubles a mode, column after column in the frequencies' order (the
+    /// cubic force constants' transform, `docs/cubic.md`, "What a run
+    /// writes"). Everything on the device is on gpu0's stream; the call
+    /// enqueues every read before it waits on the first.
     ///
     /// # Errors
     /// `Numerical` when the solver's flag is not 0; or an enqueue's or the
@@ -171,6 +177,14 @@ impl Harmonic {
         atoms.iter().all(|a| ISOTOPE_MASSES[a.element as usize] > 0.0),
         "every atom is an element, not a ghost"
     )]
+    #[debug_requires(
+        modes.as_ref().is_none_or(|(_, l)| l.len() >= self.n * self.n),
+        "the modes hold 3 n_atom values a coordinate"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the analysis's inputs and its three optional outputs"
+    )]
     pub(crate) fn analyse(
         self,
         gpu: &mut GpuResources,
@@ -179,6 +193,7 @@ impl Harmonic {
         hessian: &[f64],
         frequencies: &mut [f64],
         infrared: Option<(&[f64], &mut [f64])>,
+        modes: Option<(Span<f64>, &mut [f64])>,
     ) -> Result<Vibrations> {
         let Harmonic {
             n,
@@ -288,6 +303,13 @@ impl Harmonic {
             .join(stream.download(scratch.pinned(GPU0, h_w), w_kn)?)?
             .join(stream.download(scratch.pinned(GPU0, h_info), &d_info)?)?
             .join(stream.download(scratch.pinned(GPU0, h_dq), d_dq)?)?;
+        let (vectors, mut modes) = match modes {
+            Some((span, l)) => (
+                Some(stream.download(scratch.pinned(GPU0, span), &d_h)?),
+                Some(l),
+            ),
+            None => (None, None),
+        };
         let (((lambda, w), flag), dq) = solver_flag!(read)?;
         if flag[0] != 0 {
             return Err(Error::numerical(format!(
@@ -308,21 +330,32 @@ impl Harmonic {
         let projected = rigid[..k]
             .iter()
             .fold(0.0_f64, |l, &j| l.max(lambda[j].abs()));
-        let mut modes = 0;
+        // V, enqueued before the first wait, so this one finds it landed.
+        let vectors = match vectors {
+            Some(pending) => Some(solver_flag!(pending)?),
+            None => None,
+        };
+        let mut internal = 0;
         for (j, &value) in lambda.iter().enumerate() {
             if rigid[..k].contains(&j) {
                 continue;
             }
+            if let (Some(v), Some(l)) = (vectors.as_deref(), modes.as_deref_mut()) {
+                for x in 0..n {
+                    l[x + n * internal] = v[x + n * j] / sqrt_mass(x);
+                }
+            }
+            let modes = internal;
             let omega = (value.abs() / ELECTRON_MASSES_PER_DALTON).sqrt() * WAVENUMBERS_PER_HARTREE;
             frequencies[modes] = if value < 0.0 { -omega } else { omega };
             if let Some(intensities) = infrared.as_deref_mut() {
                 let squared: f64 = (0..3).map(|c| dq[j + n * c].powi(2)).sum();
                 intensities[modes] = KM_PER_MOL_PER_E2_DALTON * squared;
             }
-            modes += 1;
+            internal += 1;
         }
         Ok(Vibrations {
-            modes,
+            modes: internal,
             projected: if largest > 0.0 {
                 projected / largest
             } else {
@@ -576,6 +609,7 @@ mod tests {
                 &case.atoms,
                 &case.hessian,
                 &mut out.frequencies,
+                None,
                 None,
             )?);
             Ok(())
