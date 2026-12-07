@@ -33,7 +33,8 @@ use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
     FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, FB_THREE_CENTER_HESSIAN_CELL_TARGET, gather_tables,
-    packed_gather, three_center_gradient_class, three_center_hessian_class,
+    packed_gather, three_center_cubic_class, three_center_gradient_class,
+    three_center_hessian_class,
 };
 
 use super::builder::upload_aux;
@@ -216,7 +217,8 @@ fn most_sub_cells(aux: &BasisSet, bra: &[Vec<(usize, usize)>], shells: &Range<us
                     .filter(|sh| sh.angular_momentum() == lp)
                     .map(|sh| sh.nprimitives() as usize),
             );
-            [Kernel::Gradient, Kernel::Hessian].map(|k| sub_cells(&bra[c], &a, k.target()))
+            [Kernel::Gradient, Kernel::Hessian, Kernel::Cubic]
+                .map(|k| sub_cells(&bra[c], &a, k.target()))
         })
         .max()
         .unwrap_or(0)
@@ -439,6 +441,7 @@ pub(super) enum Carved<'s> {
     Nothing,
     Store(Vec<StoreOnGpu<'s>>),
     Hessian(Vec<super::hessian::OnGpu<'s>>),
+    Cubic(Vec<super::cubic::OnGpu<'s>>),
     Fit(Vec<FitOnGpu<'s>>),
     Transform(Box<GpuRecords<'s>>),
 }
@@ -2564,23 +2567,26 @@ fn store_pass(
 }
 
 /// The kernel a three-center pass launches over its cells: the gradient's
-/// `ssgeri3`, `Σ Γ d(mn|P)/dR` into `n_atom × 3`, or the Hessian's
-/// `ssd2eri3`, `Σ Γ d²(mn|P)/dR_x dR_y` into `3 n_atom × 3 n_atom`. Both
-/// read the same cells and the same Γ.
+/// `ssgeri3`, `Σ Γ d(mn|P)/dR` into `n_atom × 3`, the Hessian's
+/// `ssd2eri3`, `Σ Γ d²(mn|P)/dR_x dR_y` into `3 n_atom × 3 n_atom`, or the
+/// cubic's `ssd3eri3`, `Σ Γ d³(mn|P)/dR_x dR_y dR_z` into `(3 n_atom)³`.
+/// All three read the same cells and the same Γ.
 #[derive(Clone, Copy)]
 pub(super) enum Kernel {
     Gradient,
     Hessian,
+    Cubic,
 }
 
 impl Kernel {
     /// The sub-cells one launch is cut toward, the launcher header's
     /// (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
-    /// `FB_THREE_CENTER_HESSIAN_CELL_TARGET`).
+    /// `FB_THREE_CENTER_HESSIAN_CELL_TARGET`): the cubic's cells are the
+    /// Hessian's, one warp a cell, cut toward its target.
     fn target(self) -> usize {
         match self {
             Kernel::Gradient => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
-            Kernel::Hessian => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
+            Kernel::Hessian | Kernel::Cubic => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
         }
     }
 
@@ -2589,6 +2595,7 @@ impl Kernel {
         match self {
             Kernel::Gradient => 3 * n_atom,
             Kernel::Hessian => 9 * n_atom * n_atom,
+            Kernel::Cubic => 27 * n_atom * n_atom * n_atom,
         }
     }
 }
@@ -2924,6 +2931,10 @@ fn launch_batch<'s>(
                     acc,
                 )?,
                 Kernel::Hessian => three_center_hessian_class(
+                    stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma,
+                    acc,
+                )?,
+                Kernel::Cubic => three_center_cubic_class(
                     stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma,
                     acc,
                 )?,
