@@ -12,15 +12,18 @@
 # The emitted units (mmd/kernels/record_bound/,
 # eri/density_fitting/three_center/spherical/kernels/,
 # eri/density_fitting/gradient/kernels/, eri/density_fitting/hessian/kernels/,
-# eri/conventional/kernels/ and shared/'s Boys routine) are
-# tools/emit/exchange_kernels.py's, tools/emit/packed_three_center_kernels.py's,
-# tools/emit/df_gradient_kernels.py's, tools/emit/df_hessian_kernels.py's,
+# eri/density_fitting/cubic/kernels/, eri/conventional/kernels/ and shared/'s
+# Boys routine) are tools/emit/exchange_kernels.py's,
+# tools/emit/packed_three_center_kernels.py's,
+# tools/emit/df_gradient_kernels.py's,
+# tools/emit/df_hessian_kernels.py's, tools/emit/df_cubic_kernels.py's,
 # tools/emit/conventional_kernels.py's and tools/emit/one_electron_kernels.py's,
 # copied here byte for byte (docs/build.md, "Build and test"). The gradient's
 # ssgeri3 units are launched by eri/density_fitting/gradient/gradient_launch.cu,
 # the second derivative's ssd2eri3 units by
-# eri/density_fitting/hessian/hessian_launch.cu, the conventional ERI's seri
-# units by eri/conventional/conventional_launch.cu.
+# eri/density_fitting/hessian/hessian_launch.cu, the third derivative's
+# ssd3eri3 units by eri/density_fitting/cubic/cubic_launch.cu, the conventional
+# ERI's seri units by eri/conventional/conventional_launch.cu.
 #
 # The density-fitting patterns are relative, to fit 80 columns: GLOB reads
 # them from this directory and returns absolute paths, as for the rest.
@@ -35,6 +38,7 @@ file(GLOB _fb_integrals_units CONFIGURE_DEPENDS
      eri/density_fitting/three_center/spherical/kernels/*.cu
      eri/density_fitting/gradient/kernels/*.cu
      eri/density_fitting/hessian/kernels/*.cu
+     eri/density_fitting/cubic/kernels/*.cu
      eri/conventional/kernels/*.cu
 )
 fb_add_kernel_library(
@@ -44,6 +48,7 @@ fb_add_kernel_library(
   eri/density_fitting/packed/packed_launch.cu
   triangle/unpack_lower_launch.cu
   eri/density_fitting/hessian/hessian_launch.cu
+  eri/density_fitting/cubic/cubic_launch.cu
   eri/conventional/conventional_launch.cu ${_fb_integrals_units}
 )
 
