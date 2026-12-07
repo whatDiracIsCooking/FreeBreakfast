@@ -77,6 +77,45 @@ use crate::shells::l_max;
 )]
 #[must_use]
 pub fn metric_cubic(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
+    let mut c = vec![0.0; (3 * aux.natoms() as usize).pow(3)];
+    metric_cubic_into(aux, w, &mut c);
+    c
+}
+
+/// [`metric_cubic`] written into `out`, every value of it, the
+/// `(3 n_atom)³` tensor in the same order: bitwise the same tensor, which
+/// [`metric_cubic`] makes by calling this.
+///
+/// ```
+/// use fb_integrals_host::df_metric_cubic::{metric_cubic, metric_cubic_into};
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let n = aux.nao_sphe() as usize;
+/// let w: Vec<f64> = (0..n * n).map(|i| (i % 7) as f64 - 3.0).collect();
+/// let mut out = vec![f64::NAN; 216];
+/// metric_cubic_into(&aux, &w, &mut out);
+/// let c = metric_cubic(&aux, &w);
+/// assert!(c.iter().zip(&out).all(|(a, b)| a.to_bits() == b.to_bits()));
+/// ```
+#[debug_requires(lt!(0, aux.natoms()), "the aux basis is placed on a molecule")]
+#[debug_requires(
+    le!(2 * l_max(aux) + 3, MAX_ORDER),
+    "no shell is past the Boys tables' l, three orders up"
+)]
+#[debug_requires(
+    eq!(Some(w.len()), (aux.nao_sphe() as usize).checked_mul(aux.nao_sphe() as usize)),
+    "w is naux_sphe × naux_sphe"
+)]
+#[debug_requires(
+    eq!(Some(out.len()), (3 * aux.natoms() as usize).checked_pow(3)),
+    "out is (3 n_atom)³"
+)]
+pub fn metric_cubic_into(aux: &BasisSet, w: &[f64], out: &mut [f64]) {
     let n = aux.nao_sphe() as usize;
     let views = SolidHarmonics::through(aux);
     let (shells, atoms) = gradient_shells(aux);
@@ -85,6 +124,7 @@ pub fn metric_cubic(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
     invariant_cubic(
         &shells,
         &atoms,
+        out,
         || {
             let block = vec![0.0; ncart * ncart];
             let sum = vec![0.0; side * side * side];
@@ -128,5 +168,5 @@ pub fn metric_cubic(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
                 *to = sign.mul_add(fk, *to);
             }
         },
-    )
+    );
 }

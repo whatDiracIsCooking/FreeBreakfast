@@ -37,6 +37,9 @@
 
 pub mod atom;
 
+use contracts::debug_requires;
+use fb_core::eq;
+
 use crate::molecule::atom::Atom;
 use fb_core::error_handling::{Error, check_or_abort};
 use fb_core::types::Double3;
@@ -255,9 +258,36 @@ pub fn nuclear_repulsion_hessian(molecule: &Molecule) -> Vec<f64> {
 /// assert_eq!(c[at(0, 0, 0, 0, 0, 2)], -0.1875);
 /// ```
 pub fn nuclear_repulsion_cubic(molecule: &Molecule) -> Vec<f64> {
+    let mut c = vec![0.0; (3 * molecule.natoms() as usize).pow(3)];
+    nuclear_repulsion_cubic_into(molecule, &mut c);
+    c
+}
+
+/// [`nuclear_repulsion_cubic`] written into `out`, every value of it, the
+/// `(3 n_atom)³` tensor in the same order: bitwise the same tensor, which
+/// [`nuclear_repulsion_cubic`] makes by calling this.
+///
+/// ```
+/// use fb_basis::molecule::{Molecule, nuclear_repulsion_cubic, nuclear_repulsion_cubic_into};
+/// use fb_basis::molecule::atom::{Atom, Element};
+/// use fb_core::types::Double3;
+///
+/// let at = |x, z, element| Atom { position: Double3 { x, y: 0.0, z }, element };
+/// let m = Molecule::new(vec![at(0.0, 0.0, Element::O), at(1.4, 1.1, Element::H)], 0, 2);
+/// let mut out = vec![f64::NAN; 216];
+/// nuclear_repulsion_cubic_into(&m, &mut out);
+/// let c = nuclear_repulsion_cubic(&m);
+/// assert!(c.iter().zip(&out).all(|(a, b)| a.to_bits() == b.to_bits()));
+/// ```
+#[debug_requires(
+    eq!(Some(out.len()), (3 * molecule.natoms() as usize).checked_pow(3)),
+    "out is (3 n_atom)³"
+)]
+pub fn nuclear_repulsion_cubic_into(molecule: &Molecule, out: &mut [f64]) {
     let atoms = molecule.atoms();
     let n3 = 3 * atoms.len();
-    let mut c = vec![0.0; n3 * n3 * n3];
+    let c = out;
+    c.fill(0.0);
     for (a, atom_a) in atoms.iter().enumerate() {
         for (b, atom_b) in atoms.iter().enumerate().take(a) {
             let r = separation(atom_a, atom_b);
@@ -294,7 +324,6 @@ pub fn nuclear_repulsion_cubic(molecule: &Molecule) -> Vec<f64> {
             }
         }
     }
-    c
 }
 
 /// `R_A − R_B` of two atoms, bohr.
