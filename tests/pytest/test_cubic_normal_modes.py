@@ -10,9 +10,9 @@ three stages' accumulation and the json's shortest round-trip doubles, which
 are exact. `phi_cm` is held to `phi` through the reduced coordinates' factor
 `W^(5/2) / (r^(3/2) √|ω_i ω_j ω_k|)` at the same bar.
 
-numpy is in the `tools` dependency group, not `dev`, so CI's `test` job skips
-the file; run it with the tools group synced (`uv run --group tools pytest
-tests/pytest/test_cubic_normal_modes.py -rs`).
+numpy is in the `numeric` dependency group (and `tools`, which includes it),
+not `dev`; CI's `test` job syncs it, so the file runs on every PR. By hand:
+`uv run --group numeric pytest tests/pytest/test_cubic_normal_modes.py -rs`.
 
 A run's directory other than the committed one is checked by pointing
 `FB_CUBIC_RUN` at it.
@@ -26,8 +26,8 @@ from pathlib import Path
 
 import pytest
 
-# before ANY third-party import: numpy is in the `tools` group, not `dev`
-np = pytest.importorskip("numpy", reason="needs the `tools` dependency group")
+# before ANY third-party import: numpy is in the `numeric` group, not `dev`
+np = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
 
 COMMITTED = Path(__file__).parent / "data" / "cubic_water"
 RUN = Path(os.environ.get("FB_CUBIC_RUN", COMMITTED))

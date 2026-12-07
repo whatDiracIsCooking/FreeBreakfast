@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -888,6 +889,28 @@ def test_ci_runs_tiers_1_to_3() -> None:
     assert "`lint`, `link-free`, `test (3.11)` and `test (3.13)` are REQUIRED" in (
         " ".join(text.split())
     )
+
+
+def test_ci_syncs_the_numeric_group_and_each_skip_names_its_group() -> None:
+    """A pytest case's group decides its home (#2812): CI's pytest jobs sync
+    `numeric` (numpy alone), so a numpy case runs on every PR; `tools`
+    includes it, and a case needing PySCF or block2 names `tools`, the
+    nightly's."""
+    text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    sync = "run: uv sync --frozen --group numeric\n"
+    assert sync in _ci_job("test")
+    assert sync in text.split("\n  slow:\n", 1)[1]
+    groups = tomllib.loads((_ROOT / "pyproject.toml").read_text())["dependency-groups"]
+    assert groups["numeric"] == ["numpy>=2.0"]
+    assert {"include-group": "numeric"} in groups["tools"]
+    skip = re.compile(r'importorskip\(\s*"(\w+)",\s*reason="needs the `(\w+)`')
+    seen = set()
+    for path in sorted((_ROOT / "tests" / "pytest").glob("test_*.py")):
+        for module, group in skip.findall(path.read_text()):
+            want = "numeric" if module == "numpy" else "tools"
+            assert group == want, f"{path.name}: {module} names `{group}`"
+            seen.add(module)
+    assert "numpy" in seen
 
 
 # --- the cargo half's tier 4 -------------------------------------------------

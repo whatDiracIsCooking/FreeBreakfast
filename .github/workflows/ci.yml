@@ -159,7 +159,12 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python }}
-      - run: uv sync --frozen
+      # The `numeric` group (numpy alone) too, so the cases that check a
+      # formula or a written tensor in numpy run here instead of skipping
+      # (#2812). Not `tools`: PySCF and block2 are heavy wheels, and the
+      # cases that need them have the nightly for their home
+      # (docs/testing.md "Gates").
+      - run: uv sync --frozen --group numeric
       # -rs prints skip reasons: a suite that degrades-to-skip when a tool is
       # missing looks green while testing nothing, and the log is the only
       # place that shows it.
@@ -182,6 +187,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - run: uv sync --frozen
+      - run: uv sync --frozen --group numeric
       - name: slow tier
         run: uv run pytest -m slow -n auto -rs
