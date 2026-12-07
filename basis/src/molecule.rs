@@ -13,6 +13,7 @@
 //! | `nuclear_charge` | [`nuclear_charge`] |
 //! | `Molecule(res, atoms, charge = 0, multiplicity = 1)` | [`Molecule::new`]`(atoms, charge, multiplicity)`, aborting on the same inputs |
 //! | `atoms`, `natoms`, `charge`, `multiplicity`, `total_nuclear_charge`, `electron_count` | the [`Molecule`] methods of those names |
+//! | the masses and positions `cpp-final:src/geometry/frequencies.cpp` gathers | [`Molecule::masses`], the most abundant isotope's, and [`Molecule::positions`], each a `Vec` in the atoms' order |
 //! | `nuclear_repulsion_energy` | [`nuclear_repulsion_energy`] |
 //! | the nuclear repulsion gradient and Hessian | [`nuclear_repulsion_gradient`] and [`nuclear_repulsion_hessian`] |
 //! | the nuclei on the device (`Molecule`'s `upload`, `view`, `device_stream`), `nuclei_view.h`'s `NucleiView` | nothing: the nuclei stay on the host, below |
@@ -41,6 +42,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 
 use crate::molecule::atom::Atom;
+use fb_core::constants::ISOTOPE_MASSES;
 use fb_core::error_handling::{Error, check_or_abort};
 use fb_core::types::Double3;
 
@@ -95,6 +97,21 @@ impl Molecule {
     /// The atoms, in the order supplied.
     pub fn atoms(&self) -> &[Atom] {
         &self.atoms
+    }
+
+    /// The atoms' masses in daltons, in their order: each element's most
+    /// abundant isotope's, [`ISOTOPE_MASSES`], a ghost's 0. The harmonic
+    /// analysis's (`fb_recipes::harmonic`).
+    pub fn masses(&self) -> Vec<f64> {
+        self.atoms
+            .iter()
+            .map(|a| ISOTOPE_MASSES[a.element as usize])
+            .collect()
+    }
+
+    /// The atoms' positions in bohr, in their order.
+    pub fn positions(&self) -> Vec<Double3> {
+        self.atoms.iter().map(|a| a.position).collect()
     }
 
     /// The number of nuclei.

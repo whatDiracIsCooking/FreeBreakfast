@@ -21,11 +21,11 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::r_moment_gradient::moment_gradient;
+use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
-use crate::steps::harmonic::Harmonic;
 use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2_df_hessian::Mp2DfHessianStep;
@@ -336,7 +336,7 @@ impl Step<MainBus> for Mp2HessianStep {
         let vibrations = harmonic.analyse(
             held.gpu(GPU0),
             scratch,
-            shared.molecule.atoms(),
+            (&shared.molecule.masses(), &shared.molecule.positions()),
             &out.total,
             &mut out.frequencies,
             Some((&out.dipole_derivative, &mut out.intensities)),

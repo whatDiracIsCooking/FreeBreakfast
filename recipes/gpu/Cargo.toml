@@ -50,3 +50,6 @@ wwr-sys.workspace = true
 # The fault seam, so a test fails a BLAS call inside the DIIS ring's step
 # (docs/gpu_layer.md, "The runtime").
 fb-core-gpu = { workspace = true, features = ["test-support"] }
+# The harmonic analysis's cases read PySCF's frequencies from their json
+# (`harmonic`'s tests).
+serde_json.workspace = true

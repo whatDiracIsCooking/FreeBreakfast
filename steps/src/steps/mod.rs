@@ -25,7 +25,6 @@ pub mod df_cubic;
 pub mod eri;
 pub mod gradient;
 pub mod guess;
-mod harmonic;
 pub mod hessian;
 pub mod hessian_response;
 pub mod hessian_shell;

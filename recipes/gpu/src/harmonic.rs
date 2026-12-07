@@ -1,9 +1,12 @@
 //! The harmonic analysis of a Cartesian Hessian on gpu0: its frequencies,
 //! translations and rotations projected out (`docs/hessian.md`,
-//! "Frequencies"; `docs/hessian/hessian.tex`, Part I). The `hessian` step
-//! calls it last. A port of `cpp-final:src/geometry/frequencies.cpp`,
-//! whose two eigensolves are one here, and at the most abundant isotope's
-//! masses ([`ISOTOPE_MASSES`]) where the C++ tree took the averaged ones.
+//! "Frequencies"; `docs/hessian/hessian.tex`, Part I). `fb-steps`'
+//! `hessian`, `mp2_hessian` and `cubic` steps call it, each handing the
+//! atoms' masses and positions as a pair of slices. A port of
+//! `cpp-final:src/geometry/frequencies.cpp`, whose two eigensolves are one
+//! here; its callers take the most abundant isotope's masses
+//! ([`fb_core::constants::ISOTOPE_MASSES`]) where the C++ tree took the
+//! averaged ones.
 //!
 //! With `M` the atoms' masses in daltons, each three times, and the
 //! Hessian H in hartree/bohr²:
@@ -13,7 +16,7 @@
 //!    basis in the same coordinates: the three translations `√m_a e_k`,
 //!    then the three rotations `√m_a (e_k × r_a)` about the centre of mass,
 //!    by modified Gram-Schmidt. A rotation whose remainder after the
-//!    earlier vectors has a squared norm at or below [`LINEAR`] of the
+//!    earlier vectors has a squared norm at or below `LINEAR`, 1e-8, of the
 //!    second moment `Σ m_a |r_a|²` is dropped, so a linear molecule keeps
 //!    five, and one atom three.
 //! 2. **On gpu0**, `P H_m P` with `P = 1 − Q Qᵀ`, as
@@ -46,17 +49,24 @@
 //! its flag, the mass-weighted dipole derivative and `∂μ/∂Q`; pinned, H_m's,
 //! Q's and the dipole derivative's host ends and the read's.
 
+#![forbid(unsafe_code)]
+
 use contracts::{debug_requires, requires};
-use fb_basis::molecule::atom::Atom;
 use fb_core::constants::{
-    ELECTRON_MASSES_PER_DALTON, ISOTOPE_MASSES, KM_PER_MOL_PER_E2_DALTON, WAVENUMBERS_PER_HARTREE,
+    ELECTRON_MASSES_PER_DALTON, KM_PER_MOL_PER_E2_DALTON, WAVENUMBERS_PER_HARTREE,
 };
 use fb_core::error_handling::{Error, Result};
+use fb_core::types::Double3;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::device::{GpuResources, part, part_mut, wwr_blas_operation};
 
-use crate::steps::{GPU0, OP_N, OP_T};
+/// The GPU the analysis runs on: the privileged one.
+const GPU0: usize = 0;
+/// BLAS's untransposed operand.
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+/// BLAS's transposed operand.
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The rigid motions at most: three translations and three rotations.
 const RIGID: usize = 6;
@@ -64,22 +74,22 @@ const RIGID: usize = 6;
 /// The share of the second moment `Σ m_a |r_a|²` at or below which a
 /// rotation's remainder, after the translations and the earlier rotations,
 /// is dropped as the rotation about a linear molecule's axis.
-pub(crate) const LINEAR: f64 = 1e-8;
+const LINEAR: f64 = 1e-8;
 
 /// What the analysis found.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Vibrations {
+pub struct Vibrations {
     /// The internal modes, `3 n_atom − 6`, `3 n_atom − 5` for a linear
     /// molecule: their wavenumbers lead the caller's slice, ascending.
-    pub(crate) modes: usize,
+    pub modes: usize,
     /// The largest `|λ|` of the projected modes over the largest `|λ|`
     /// of all: rounding, the projection's check.
-    pub(crate) projected: f64,
+    pub projected: f64,
 }
 
 /// An analysis's tenants of the caller's scratch, for `n_atom` atoms: the
 /// one layout `mem_budget` declares and `run` carves.
-pub(crate) struct Harmonic {
+pub struct Harmonic {
     n: usize,
     hessian: Span<f64>,
     q: Span<f64>,
@@ -103,7 +113,7 @@ pub(crate) struct Harmonic {
 impl Harmonic {
     /// The analysis's tenants, after what `device` and `pinned` already
     /// hold, at `n = 3 n_atom` and syevd's work `lwork` at order n
-    /// (`syevd_lwork`): `n² + 25 n + 36 + lwork` doubles and a flag of
+    /// ([`GpuResources::syevd_lwork`]): `n² + 25 n + 36 + lwork` doubles and a flag of
     /// gpu0's device scratch, and `n² + 19 n` doubles and a flag of its
     /// pinned.
     #[requires(
@@ -111,12 +121,7 @@ impl Harmonic {
         "the 3 n_atom order's square fits a 32-bit index"
     )]
     #[debug_requires(le!(1, n_atom), "an atom")]
-    pub(crate) fn new(
-        device: &mut Layout,
-        pinned: &mut Layout,
-        n_atom: usize,
-        lwork: usize,
-    ) -> Harmonic {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, n_atom: usize, lwork: usize) -> Harmonic {
         let n = 3 * n_atom;
         Harmonic {
             n,
@@ -142,7 +147,9 @@ impl Harmonic {
 
     /// The harmonic analysis of `hessian`, `3 n_atom × 3 n_atom` in
     /// hartree/bohr², symmetric, row `3 a + k` the derivative by atom a's
-    /// coordinate k, at `atoms`' positions and elements: the internal
+    /// coordinate k, at the atoms' masses in daltons and positions in
+    /// bohr, in the same order (`Molecule::masses` and `positions` of
+    /// `fb-basis`): the internal
     /// modes' wavenumbers in cm⁻¹ into the head of `frequencies`,
     /// ascending, an imaginary one negative. With `infrared`, a dipole
     /// derivative `∂μ_c/∂x` in e (e bohr per bohr), `3 n_atom × 3` at
@@ -161,11 +168,12 @@ impl Harmonic {
     /// `Numerical` when the solver's flag is not 0; or an enqueue's or the
     /// read's failure.
     #[debug_requires(
-        eq!(3 * atoms.len(), self.n)
+        eq!(masses.len(), positions.len())
+            && eq!(3 * masses.len(), self.n)
             && eq!(hessian.len(), self.n * self.n)
             && le!(self.n, frequencies.len()),
-        "the atoms are the layout's, the Hessian 3 n_atom square, and frequencies holds a value \
-         per coordinate"
+        "a mass per position, the atoms the layout's, the Hessian 3 n_atom square, and \
+         frequencies holds a value per coordinate"
     )]
     #[debug_requires(
         infrared
@@ -174,8 +182,8 @@ impl Harmonic {
         "the dipole derivative is 3 n_atom × 3 and the intensities hold a value per coordinate"
     )]
     #[debug_requires(
-        atoms.iter().all(|a| ISOTOPE_MASSES[a.element as usize] > 0.0),
-        "every atom is an element, not a ghost"
+        masses.iter().all(|&m| m > 0.0),
+        "every atom has a mass, none a ghost"
     )]
     #[debug_requires(
         modes.as_ref().is_none_or(|(_, l)| l.len() >= self.n * self.n),
@@ -185,11 +193,11 @@ impl Harmonic {
         clippy::too_many_arguments,
         reason = "the analysis's inputs and its three optional outputs"
     )]
-    pub(crate) fn analyse(
+    pub fn analyse(
         self,
         gpu: &mut GpuResources,
         scratch: &Lease<'_>,
-        atoms: &[Atom],
+        (masses, positions): (&[f64], &[Double3]),
         hessian: &[f64],
         frequencies: &mut [f64],
         infrared: Option<(&[f64], &mut [f64])>,
@@ -215,7 +223,7 @@ impl Harmonic {
             h_dmu,
             h_dq,
         } = self;
-        let sqrt_mass = |i: usize| ISOTOPE_MASSES[atoms[i / 3].element as usize].sqrt();
+        let sqrt_mass = |i: usize| masses[i / 3].sqrt();
 
         // 1. H_m and Q on the host, in the pinned staging.
         let mut h = scratch.pinned(GPU0, h_hessian);
@@ -225,7 +233,7 @@ impl Harmonic {
             }
         }
         let mut hq = scratch.pinned(GPU0, h_q);
-        let k = rigid_basis(atoms, &mut hq);
+        let k = rigid_basis(masses, positions, &mut hq);
 
         // 2. P H_m P, its eigensolve and W = Qᵀ V on gpu0.
         let mut d_h = scratch.device(GPU0, d_hessian);
@@ -310,7 +318,11 @@ impl Harmonic {
             ),
             None => (None, None),
         };
-        let (((lambda, w), flag), dq) = solver_flag!(read)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        let (((lambda, w), flag), dq) = read.sync()?;
         if flag[0] != 0 {
             return Err(Error::numerical(format!(
                 "the harmonic analysis's syevd at order {n}: info = {}",
@@ -332,7 +344,11 @@ impl Harmonic {
             .fold(0.0_f64, |l, &j| l.max(lambda[j].abs()));
         // V, enqueued before the first wait, so this one finds it landed.
         let vectors = match vectors {
-            Some(pending) => Some(solver_flag!(pending)?),
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the eigenvectors, enqueued before the flag's read (docs/gpu_layer.md, \"The runtime\")"
+            )]
+            Some(pending) => Some(pending.sync()?),
             None => None,
         };
         let mut internal = 0;
@@ -366,35 +382,28 @@ impl Harmonic {
 }
 
 /// The rigid motions' orthonormal basis in mass-weighted coordinates into
-/// the head of `q`, column after column of `3 atoms.len()`: the three
-/// translations, then each rotation about the centre of mass whose
-/// remainder is above [`LINEAR`] of the second moment; their count.
-fn rigid_basis(atoms: &[Atom], q: &mut [f64]) -> usize {
-    let n = 3 * atoms.len();
-    let mass = |a: &Atom| ISOTOPE_MASSES[a.element as usize];
-    let total: f64 = atoms.iter().map(mass).sum();
-    let centre = atoms.iter().fold([0.0; 3], |c, a| {
-        let (m, p) = (mass(a), a.position);
+/// the head of `q`, column after column of `3 masses.len()`, at the atoms'
+/// `masses` and `positions`: the three translations, then each rotation
+/// about the centre of mass whose remainder is above [`LINEAR`] of the
+/// second moment; their count.
+fn rigid_basis(masses: &[f64], positions: &[Double3], q: &mut [f64]) -> usize {
+    let n = 3 * masses.len();
+    let atoms = || masses.iter().copied().zip(positions.iter().copied());
+    let total: f64 = masses.iter().sum();
+    let centre = atoms().fold([0.0; 3], |c, (m, p)| {
         [c[0] + m * p.x, c[1] + m * p.y, c[2] + m * p.z]
     });
     let centre = centre.map(|c| c / total);
-    let r = |a: &Atom| {
-        [
-            a.position.x - centre[0],
-            a.position.y - centre[1],
-            a.position.z - centre[2],
-        ]
-    };
-    let moment: f64 = atoms
-        .iter()
-        .map(|a| mass(a) * r(a).iter().map(|e| e * e).sum::<f64>())
+    let r = |p: Double3| [p.x - centre[0], p.y - centre[1], p.z - centre[2]];
+    let moment: f64 = atoms()
+        .map(|(m, p)| m * r(p).iter().map(|e| e * e).sum::<f64>())
         .sum();
 
     let mut k = 0;
     for motion in 0..RIGID {
         // The candidate into column k: √m_a e_c, or √m_a (e_c × r_a).
-        for (i, a) in atoms.iter().enumerate() {
-            let (s, p) = (mass(a).sqrt(), r(a));
+        for (i, (m, p)) in atoms().enumerate() {
+            let (s, p) = (m.sqrt(), r(p));
             let v = match motion {
                 0..3 => {
                     let mut e = [0.0; 3];
@@ -434,8 +443,9 @@ fn rigid_basis(atoms: &[Atom], q: &mut [f64]) -> usize {
 #[cfg(test)]
 mod tests {
     //! The analysis of PySCF's DF-RHF Hessians (`steps/tests/data/
-    //! frequencies_reference.py`, its `frequencies.json`) on gpu0 (tier 4),
-    //! by a probe step on a bus of its own; the rigid basis on the host.
+    //! frequencies_reference.py`, its `frequencies.json`, read from
+    //! `fb-steps`' tree, whose Hessian tests share it) on gpu0 (tier 4), by
+    //! a probe step on a bus of its own; the rigid basis on the host.
     //!
     //! **The bar, by analysis, one run.** The Hessian in is PySCF's, so a
     //! frequency's distance from PySCF's is the two eigensolves' rounding,
@@ -446,21 +456,11 @@ mod tests {
     //! end-to-end Hessian. The projected modes' eigenvalues are the
     //! projection's rounding, `ε` of the largest times the order, held under
     //! 1e-10 of it.
-    #![allow(
-        clippy::disallowed_methods,
-        reason = "a test reads its reference and its results, outside any step's run"
-    )]
-    #![allow(
-        clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's run"
-    )]
-
     use super::*;
     use std::sync::Arc;
 
-    use fb_basis::molecule::atom::Element;
+    use fb_core::constants::ISOTOPE_MASSES;
     use fb_core::error_handling::Status;
-    use fb_core::types::Double3;
     use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Ledger, LockId};
     use fb_core_gpu::flow::{
         Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
@@ -474,7 +474,10 @@ mod tests {
 
     /// One case of the reference.
     struct Case {
-        atoms: Vec<Atom>,
+        /// The atoms' masses, daltons, the most abundant isotope's.
+        masses: Vec<f64>,
+        /// The atoms' positions, bohr.
+        positions: Vec<Double3>,
         /// The Hessian, `3 n_atom` square, hartree/bohr².
         hessian: Vec<f64>,
         /// PySCF's frequencies, cm⁻¹, ascending.
@@ -483,7 +486,10 @@ mod tests {
 
     /// Case `name` of `frequencies.json`.
     fn case(name: &str) -> Case {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/frequencies.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../steps/tests/data/frequencies.json"
+        );
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let case = doc["cases"]
             .as_array()
@@ -498,25 +504,25 @@ mod tests {
                 .map(|e| e.as_f64().unwrap())
                 .collect()
         };
-        let atoms = case["atoms"]
-            .as_array()
-            .unwrap()
+        let atoms = case["atoms"].as_array().unwrap();
+        let masses = atoms
+            .iter()
+            .map(|a| ISOTOPE_MASSES[usize::try_from(a["z"].as_u64().unwrap()).unwrap()])
+            .collect();
+        let positions = atoms
             .iter()
             .map(|a| {
                 let p = floats(&a["bohr"]);
-                let z = u8::try_from(a["z"].as_u64().unwrap()).unwrap();
-                Atom {
-                    position: Double3 {
-                        x: p[0],
-                        y: p[1],
-                        z: p[2],
-                    },
-                    element: Element::from_z(z).unwrap(),
+                Double3 {
+                    x: p[0],
+                    y: p[1],
+                    z: p[2],
                 }
             })
             .collect();
         Case {
-            atoms,
+            masses,
+            positions,
             hessian: floats(&case["hessian"]),
             frequencies: floats(&case["frequencies"]),
         }
@@ -578,7 +584,7 @@ mod tests {
         }
 
         fn mem_budget(probed: &Probed, budget: &Budget<'_>) -> Result<Analysed> {
-            let n_atom = probed.case.atoms.len();
+            let n_atom = probed.case.masses.len();
             let lwork = probed
                 .locks
                 .query(budget, GPU0, |gpu0| gpu0.syevd_lwork(3 * n_atom))?;
@@ -601,12 +607,12 @@ mod tests {
         ) -> Status {
             let case = &view.shared().case;
             let gpu = held.gpu(GPU0);
-            let n_atom = case.atoms.len();
+            let n_atom = case.masses.len();
             let (_, _, harmonic) = layouts(n_atom, gpu.syevd_lwork(3 * n_atom)?);
             out.vibrations = Some(harmonic.analyse(
                 gpu,
                 scratch,
-                &case.atoms,
+                (&case.masses, &case.positions),
                 &case.hessian,
                 &mut out.frequencies,
                 None,
@@ -694,20 +700,16 @@ mod tests {
     /// orthonormal within 1e-14.
     #[test]
     fn the_rigid_basis_is_orthonormal_and_drops_a_linear_axis() {
-        let atom = Case {
-            atoms: vec![case("h2o").atoms[0]],
-            hessian: Vec::new(),
-            frequencies: Vec::new(),
-        };
-        for (atoms, count) in [
-            (case("h2o").atoms, 6),
-            (case("co2").atoms, 5),
-            (atom.atoms, 3),
+        let (h2o, co2) = (case("h2o"), case("co2"));
+        for (masses, positions, count) in [
+            (&h2o.masses[..], &h2o.positions[..], 6),
+            (&co2.masses[..], &co2.positions[..], 5),
+            (&h2o.masses[..1], &h2o.positions[..1], 3),
         ] {
-            let n = 3 * atoms.len();
+            let n = 3 * masses.len();
             let mut q = vec![f64::NAN; RIGID * n];
-            let k = rigid_basis(&atoms, &mut q);
-            assert_eq!(k, count, "{} atoms", atoms.len());
+            let k = rigid_basis(masses, positions, &mut q);
+            assert_eq!(k, count, "{} atoms", masses.len());
             for a in 0..k {
                 for b in 0..k {
                     let dot: f64 = (0..n).map(|i| q[a * n + i] * q[b * n + i]).sum();
