@@ -544,7 +544,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | The model's tensor under every permutation of its indices | 1e-10 of its largest element | each group a sum over the three splits; rounding of O(1) sums | #2791 |
 | Each host third derivative against a central difference of its contracted second derivative | twice the difference's own error | the step and the rounding of the differenced quantity | #2792, #2793, #2794 |
 | `ssd3eri3`'s tensor against a central difference of `ssd2eri3`'s at a fixed Γ | twice the difference's own error | the same | #2798, #2803 |
-| The device tensor against #2796's Richardson references, water's full tensor and the larger case's three directions, each run at the reference's tolerances over 30 (3.3e-12 for the SCF's commutator and the CPHF's residual), its Hessian first held to the reference's centre within twice the json's `epsilon` | twice the sum of the reference's json `bound` and the analytic run's, an element's, times `√(3 n_atom)` along a unit direction | the references' own error, from the Hessians' at a CPHF of 1e-10 over h; the analytic run's solves first order through the 2n + 1 form, `600 (τ + √2 g)` at its residual τ and commutator g, about 5e-9; the fit's rounding `ε κ(M)` times E1's fit products' scale, read from `df_cubic.json`'s water (#2804) and carried to the run's own κ(M), 2.5e-8 on the water; the kernels' `ε √N κ max\|E\|`, κ the solid harmonics' growth at the highest orbital l twice and aux l once, under 1e-9: 6.2e-8 on the water and 2.8e-7 along the formaldehyde's directions; 2.6e-9 and 5.4e-10 measured on the RTX 3080 | #2796, #2807 |
+| The device tensor against #2796's Richardson references, water's full tensor and the larger case's three directions, each run at the reference's tolerances over 30 (3.3e-12 for the SCF's commutator and the CPHF's residual), its Hessian first held to the reference's centre within twice the json's `epsilon` | twice the sum of the reference's json `bound` and the analytic run's, an element's, times `√(3 n_atom)` along a unit direction | the references' own error, from the Hessians' at a CPHF of 1e-10 over h; the analytic run's solves first order through the 2n + 1 form, `600 (τ + √2 g)` at its residual τ and commutator g, about 5e-9; the fit's rounding `ε κ(M)` times E1's fit products' scale, read from `df_cubic.json`'s water (#2804) and carried to the run's own κ(M), 2.5e-8 on the water; the kernels' `ε √N κ ρ Σ_g max\|E_g\|`, κ the solid harmonics' growth at the highest orbital l twice and aux l once, `Σ_g max\|E_g\|` the device groups' largest elements and ρ their centres' terms over their elements, read off a probe at a seeded Γ (#2835), 1.6e-10 on the water and 1.3e-8 on the formaldehyde: 6.2e-8 on the water and 3.7e-7 along the formaldehyde's directions; 2.6e-9 and 5.4e-10 measured on the RTX 3080 | #2796, #2807, #2850 |
 | The example's asymmetry and sum rule | 1e-7 of the largest element each | the asymmetry the rounding of the groups' sums; the sum rule the CPHF's first-order term summed over the atoms, `n_atom · 12 τ ‖B^yz‖ / λ_min` at τ = 1e-10 | #2806 |
 | The normal-mode constants against the Cartesian tensor transformed in numpy from the written files | 1e-12 relative | one gemm's rounding | #2806 |
 | The tensor at the default screen against the unscreened one, the stretched water dimer | the Hessian's screen bar ([`hessian.md`](hessian.md), "The bars") one derivative on: the dropped columns' measured bound through their third derivative and the response groups, each CPHF's residual through U at first order; an estimate, not a proven bound, each response term through the form's `12 ‖B^yz‖ / λ_min` at the page's `‖B^yz‖` and the dimer's `λ_min` (0.277): 4.7e-6, mostly U moved by the screen's right-hand sides; 6.3e-13 measured on the RTX 3080 | first order in what moves | #2807 |
@@ -670,29 +670,32 @@ kernels' adds. The other rows did not move.
 
 ## Open
 
-- **The cost.** Benzene's measured cubic ("What a run measured") was led
-  by E1's fit terms, 70 s of `df_cubic`'s 134 s: `2 · 3 n_atom` gradient
-  passes, each forming the same derivative integrals again for 36 stores.
-  `EriManager::three_center_walk` forms them once a call for every first
-  order (#2839), 1.3 s. It leaves E2's 36
+- **The cost.** Benzene's `df_cubic` is 38.4 s since #2826 and #2839
+  (#2839's timing in "What a run measured"), led by E2's 36
   explicit passes, 34 s, where `ssd2eri3` over several Γ a launch, as
-  `ssgeri3` takes several densities (#2780), is #2840. Then E2's cross
-  terms, 26 s, whose walk runs at `2 n_occ` columns on two sides, about
-  4× the Hessian's; a partner built inside the walk is #2841. E1's
-  derivative J/K takes 4.2 s and `cubic_response`'s E0 fit terms 1.1 s:
-  the latter repeat each block's `(L_x|B|C)` transform once a run of
-  atoms, and the f contraction (`n_occ` gemms a left factor) takes 4 ms.
-  E1's exchange is O(N⁶), so the order may turn at a larger molecule.
-  The two-centre `ssd3eri3` form is taken (#2803), and E3's whole
-  explicit pass takes 3.2 s.
-- **What would move the table.** #2826 holds `df_cubic`'s c^y a pair of
-  runs at a time, forming each later run's fits again, `m (m − 1) / 2`
-  runs over m runs and none at one run, and runs its row-dots on gpu0.
-  It would move the "E1's fit terms" row and the planned pinned and heap
-  bytes; it came after the measurement. #2832, merged after the measurement, sizes
-  `cubic_response`'s run and block within `[eri] mem_per_gpu` rather than
-  taking `hessian_response`'s batch, which may move its rows, its widths
-  and the device bytes. The table was measured before either.
+  `ssgeri3` takes several densities (#2780), is #2840. E1's fit terms,
+  70 s of the table's 134 s, are 1.3 s: `EriManager::three_center_walk`
+  forms the derivative integrals once a call for every first order
+  (#2839). E1's derivative J/K takes 4.2 s and `cubic_response`'s E0 fit
+  terms 1.1 s: the latter repeat each block's `(L_x|B|C)` transform once
+  a run of atoms, and the f contraction (`n_occ` gemms a left factor)
+  takes 4 ms. E1's exchange is O(N⁶), so the order may turn at a larger
+  molecule. The two-centre `ssd3eri3` form is taken (#2803), and E3's
+  whole explicit pass takes 3.2 s.
+- **What moved the table.** The table is 70c465b1's. Since then:
+  - #2826 holds `df_cubic`'s c^y a pair of runs at a time and no longer
+    asks `EriManager::cubic_first_order` for its cross terms, so the "E2's
+    cross terms" row, 25.5 s, is no longer spent (#2841, closed). Its
+    `--budget-only` pinned scratch on benzene fell from 618 to 416 MiB.
+  - #2839's timing, the paragraph after the table, took the "E1's fit
+    terms" row from 68.7 s to 1.32 s, `df_cubic` from 105.9 s (after
+    #2826) to 38.4 s and the process's execute from 115.5 s to 47.9 s.
+  - #2832 sizes `cubic_response`'s run and block within `[eri]
+    mem_per_gpu`; at #2838's change the step took 5.48 s before it and
+    5.28 s after, against the table's 5.30 s.
+
+  The table's `df_cubic` cell, its "E2's cross terms" row and its planned
+  bytes are not timed again here.
 - **gly5's plan does not fit the RTX 3080.** The whole cubic plan for
   gly5 is refused on the card's device cap. The packer places
   `df_cubic`'s scratch beside `cubic_response`'s although both hold the

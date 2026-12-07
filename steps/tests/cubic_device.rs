@@ -53,15 +53,41 @@
 //! - **The kernels' rounding**, `ε √N κ t` (`cubic_explicit_device.rs`):
 //!   N = `n_ao² n_aux` terms an element sums, κ the product of the solid
 //!   harmonics' column norms at the highest orbital l twice and the
-//!   highest aux l (1.7, 3.9 and 6.9 at d, f and g), t the largest term,
-//!   taken at the tensor's largest element, the order of each group's on
-//!   the page's model (E3's 1.86 of `max|E|` 1.9): about 1e-11 on the
-//!   water and 5e-10 on the formaldehyde.
+//!   highest aux l (1.7, 3.9 and 6.9 at d, f and g), the largest over
+//!   every triple of atoms, one all on one atom among them, and t the
+//!   largest term an element's atomic adds carry. That is a centres' term,
+//!   not an element (#2835): the kernels add each centre's component of a
+//!   cell atomically, the bra's, the ket's and the aux centre's, which is
+//!   minus the other two, and where an element's indices share an atom translational
+//!   invariance cancels them down to the element only after they are
+//!   added. So t is estimated as `ρ Σ_g max|E_g|`:
+//!   - `Σ_g max|E_g|`, the device groups' largest elements summed, each
+//!     group's adds a walk of its own: `df_cubic`'s E3, E2 and E1 fit
+//!     parts, Coulomb's and exchange's, and `cubic_response`'s E1 and E0.
+//!     They cancel in the sum, so they are 11 and 22 times `max|E|` (20.9
+//!     on the water, 35.7 on the formaldehyde), where #2807's analysis took
+//!     t at `max|E|` itself.
+//!   - ρ, the largest centres' term over the largest element, the larger
+//!     of the Hessian's and the cubic's order (E1's walk is a first
+//!     derivative, one order below both), read off `common::centres` at a
+//!     seeded Γ of the DF-RHF form on the case's own sets and geometry: 11
+//!     on the water and 12 on the formaldehyde. A seeded Γ stands in for
+//!     the run's, since the cancellation is the integrals', set by tight
+//!     primitives on one atom; it is an estimate, and neither molecule
+//!     has a heavy atom (ZnH2's is 840 at `cubic_explicit_device`'s Γ).
+//!
+//!   About 1.6e-10 an element on the water and 1.3e-8 on the
+//!   formaldehyde, 0.6% and 25% of the analytic side's bound; #2807's
+//!   estimate was about 1e-11 and 5e-10.
 //!
 //! Along a unit direction the analytic side's element bound grows by
 //! `√(3 n_atom)` (`|Σ_x e_x v_x| ≤ ‖e‖₂`); the reference's is already a
 //! direction's. A dropped or mis-signed term moves an element by O(1e-2)
 //! (the model's E0 alone is 0.16).
+//!
+//! Taken on the RTX 3080 (debug): the water within 2.6e-9 of its reference
+//! against a bar of 6.2e-8, the formaldehyde within 5.4e-10 along a
+//! direction against 3.7e-7.
 //!
 //! **At the default screen** (`docs/cubic.md`, "The bars"): the stretched
 //! water dimer's cubic at the default `[eri] schwarz_threshold` against the
@@ -86,11 +112,12 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Calculation, Config, CubicStep, CubicTable, GradientTable, HessianResponseStep, HessianStep,
-    HessianTable, ScfStep, run,
+    Calculation, Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, GradientTable,
+    HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
 };
 use serde_json::Value;
 
+use common::centres::{centres, gamma, seeded_factors};
 use common::dimer::{
     REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, largest_distance,
     orbital_hessian_bounds, stretched_dimer,
@@ -106,6 +133,8 @@ const PER_UNIT: f64 = 600.0;
 /// `‖B^yz‖`, hartree/bohr²: the page's "a few", 600 τ's `‖B^yz‖` at its
 /// `λ_min` of 0.1 hartree.
 const B_SECOND: f64 = 5.0;
+/// The seed of the probe's Γ, `cubic_explicit_device`'s.
+const SEED: u64 = 0x2802;
 
 /// The committed reference.
 fn reference() -> Value {
@@ -265,10 +294,29 @@ fn check(name: &str) {
     let (n_ao, n_aux) = (shared.basis.nao_sphe() as f64, aux.nao_sphe() as f64);
     let kappa = kappa_m(&metric(aux), aux.nao_sphe() as usize);
     let fit = f64::EPSILON * kappa * scale;
-    let cubic = run.plan.output(CubicStep);
-    let e = cubic.total();
+    let e = run.plan.output(CubicStep).total().to_vec();
     let harmonics = kappa_l(highest(&shared.basis)).powi(2) * kappa_l(highest(aux));
-    let kernels = f64::EPSILON * (n_ao * n_ao * n_aux).sqrt() * harmonics * max_abs(e);
+    // The device groups' largest elements, each group's adds its own walk.
+    let (df, response) = (
+        run.plan.output(DfCubicStep),
+        run.plan.output(CubicResponseStep),
+    );
+    let groups: f64 = (df.e3().into_iter().chain(df.e2()).chain(df.e1()))
+        .chain([response.e1(), response.e0()])
+        .map(max_abs)
+        .sum();
+    let (basis, aux, n_occ) = (shared.basis.clone(), aux.clone(), shared.dims.n_alpha);
+    drop((scf, df, response));
+    drop(run);
+    // ρ, the largest centres' term over the largest element, each order's
+    // probe at a seeded Γ of the DF-RHF form on the case's own sets.
+    let sizes = (basis.nao_sphe() as usize, aux.nao_sphe() as usize, n_occ);
+    let (orbitals, pairs) = seeded_factors(SEED, sizes);
+    let rho = centres(&basis, &aux, &gamma(&pairs, &orbitals, sizes))
+        .iter()
+        .map(|c| max_abs(&c.largest) / max_abs(&c.sum))
+        .fold(0.0_f64, f64::max);
+    let kernels = f64::EPSILON * (n_ao * n_ao * n_aux).sqrt() * harmonics * rho * groups;
     let element = solves + fit + kernels;
 
     let bound = case["bound"].as_f64().unwrap();
@@ -281,7 +329,7 @@ fn check(name: &str) {
             // The reference's first axis fastest, the run's last: the
             // run's tensor is exactly symmetric, so either reads it.
             (
-                max_abs_difference(e, &want),
+                max_abs_difference(&e, &want),
                 2.0 * (bound + element),
                 max_abs(&want),
             )
@@ -313,8 +361,9 @@ fn check(name: &str) {
     let report = format!(
         "{name}: max |ΔE| {miss:.2e} of max |E| {largest:.4}, bar {bar:.2e}: the reference's \
          bound {bound:.2e}; the run's solves {solves:.2e} (τ {tau:.1e}, g {g:.1e}), fit \
-         {fit:.2e} (κ(M) {kappa:.2e}), kernels {kernels:.1e}; the guard's Hessian moved \
-         {moved:.1e} of 2 ε {:.1e}",
+         {fit:.2e} (κ(M) {kappa:.2e}), kernels {kernels:.1e} (ρ {rho:.1}, the groups' \
+         largest elements summed {groups:.3}); the guard's Hessian moved {moved:.1e} of 2 ε \
+         {:.1e}",
         2.0 * epsilon
     );
     println!("{report}");
