@@ -1,10 +1,10 @@
-//! The third derivatives of S, T and V_nn: S's and T's on a skew water (no
-//! symmetry to hide a sign) in cc-pVTZ, p, d and f on O and p and d on
-//! each H, each contracted with a random symmetric M.
+//! The third derivatives of S, T, V and V_nn: S's, T's and V's on a skew
+//! water (no symmetry to hide a sign) in cc-pVTZ, p, d and f on O and p
+//! and d on each H, each contracted with a random symmetric M.
 //!
 //! **Against a central difference**, at h = 1e-4 bohr, of the second
 //! derivative at that M (`overlap_hessian`, `kinetic_hessian`,
-//! `nuclear_repulsion_hessian`), along two seeded random unit directions
+//! `potential_en_hessian`, `nuclear_repulsion_hessian`), along two seeded random unit directions
 //! v of all the atoms at once: the tensor contracted with v on its first
 //! index, `Σ_x C[x, y, z] v_x`, against the difference of the Hessian
 //! along v, the five-point one,
@@ -17,7 +17,20 @@
 //! polynomial's own; the H's largest cc-pVTZ exponent, 33.87, bounds `μ`
 //! of every pair on two atoms, so `H⁽⁵⁾` is below `12⁵ ≈ 2.5e5` times the
 //! largest the Hessian's terms reach, and the truncation under `1e-12` of
-//! it, a hundredth of the rounding bar below. V_nn's fifth derivative of
+//! it, a hundredth of the rounding bar below. V's terms are the same
+//! Gaussian factor of `A - B` times the Coulomb table `R_tuv` at `p` over
+//! `P - C`: a derivative moving `P` against `C` multiplies a term by about
+//! `sqrt(2p)` times how far `P` moves, `b / p` of a ket's step and `a / p`
+//! of a bra's, so at most `sqrt(2 min(a, b))` when the two centers differ,
+//! H's 33.87 again; when they share an atom and the nucleus is that atom
+//! too, the term does not move at all, and when it is another atom, at
+//! 1.8 bohr or more, the table is `1 / |P - C|`'s derivatives, `n! / r^(n+1)`-sized.
+//! So `H⁽⁵⁾` is again below `12⁵` times the largest the Hessian's terms
+//! reach, and the truncation under a hundredth of the bar. Measured: the
+//! whole residual falls as `1 / h` from `h = 2.5e-5` to `4e-4` (3.5e-8,
+//! 4.1e-9, 6e-10), rounding's signature, and at `8e-4` it is 8e-10, which
+//! bounds the truncation there and so, at `h⁴`, under 2e-13 at `h = 1e-4`.
+//! V_nn's fifth derivative of
 //! its Hessian is `7! Z_A Z_B / r⁸`-sized, under `1e4` at the shortest
 //! O-H here (1.8 bohr), and its truncation under `1e-13`.
 //!
@@ -26,7 +39,10 @@
 //! S or T Hessian entry is a sum over the `n²` entries of M, each meeting
 //! its pair's derivative, so `ε <= sqrt(n²) u G = n u G`, `u` the unit
 //! roundoff and `G` the Hessian's largest entry: the analysis of
-//! `one_electron_hessian.rs` one order up. A V_nn Hessian entry is a sum
+//! `one_electron_hessian.rs` one order up. V's Hessian is the sum of the
+//! basis centers' terms and the nuclei's, which cancel, so its `G` is the
+//! largest entry of its terms apart, which `v_terms_scale` bounds by the
+//! Hessian of each single nucleus's attraction, summed in magnitude. A V_nn Hessian entry is a sum
 //! over the other atoms of blocks each at most `2 Z_A Z_B / r³`, each
 //! rounded about eight times, so `ε = (8 + n_atom) u S`, `S` the largest
 //! such sum over an atom's partners, as `fb-basis`' Hessian test.
@@ -61,6 +77,9 @@ use fb_integrals_host::s_overlap_cubic::overlap_cubic;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_cubic::kinetic_cubic;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
+use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
+use fb_integrals_host::v_potential_en_cubic::potential_en_cubic;
+use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;
@@ -82,11 +101,12 @@ const TAKEN: fd::Taken = fd::Taken {
     directions: DIRECTIONS,
 };
 
-/// The three third derivatives, each with its key into the reference.
+/// The four third derivatives, each with its key into the reference.
 #[derive(Clone, Copy)]
 enum Integral {
     S,
     T,
+    V,
     Vnn,
 }
 
@@ -96,6 +116,7 @@ impl Integral {
         match self {
             Self::S => format!("{SET} d³S"),
             Self::T => format!("{SET} d³T"),
+            Self::V => format!("{SET} d³V"),
             Self::Vnn => "d³V_nn".to_owned(),
         }
     }
@@ -105,6 +126,7 @@ impl Integral {
         match self {
             Self::S => overlap_hessian(&orbital(m), w),
             Self::T => kinetic_hessian(&orbital(m), w),
+            Self::V => potential_en_hessian(&orbital(m), &point_charges(m), w),
             Self::Vnn => nuclear_repulsion_hessian(m),
         }
     }
@@ -114,6 +136,7 @@ impl Integral {
         match self {
             Self::S => overlap_cubic(&orbital(m), w),
             Self::T => kinetic_cubic(&orbital(m), w),
+            Self::V => potential_en_cubic(&orbital(m), &point_charges(m), w),
             Self::Vnn => nuclear_repulsion_cubic(m),
         }
     }
@@ -139,6 +162,10 @@ impl Integral {
                     .fold(0.0_f64, f64::max);
                 (8.0 + atoms.len() as f64) * u * s
             }
+            Self::V => {
+                let scale = v_terms_scale(&orbital(m), &point_charges(m), w);
+                w.len().isqrt() as f64 * u * scale
+            }
             _ => w.len().isqrt() as f64 * u * max_abs(&self.hessian(m, w)),
         }
     }
@@ -151,6 +178,25 @@ fn orbital(m: &Molecule) -> BasisSet {
         .primitive_normalized()
         .place(m)
         .expect("the basis covers the molecule")
+}
+
+/// A bound on V's Hessian's terms apart: each nucleus's attraction alone,
+/// its Hessian's entries in magnitude, summed over the nuclei.
+fn v_terms_scale(basis: &BasisSet, charges: &[PointCharge], w: &[f64]) -> f64 {
+    let n3 = 3 * charges.len();
+    let mut sum = vec![0.0; n3 * n3];
+    for c in 0..charges.len() {
+        let mut one = charges.to_vec();
+        for (i, q) in one.iter_mut().enumerate() {
+            if i != c {
+                q.charge = 0.0;
+            }
+        }
+        for (s, h) in sum.iter_mut().zip(potential_en_hessian(basis, &one, w)) {
+            *s += h.abs();
+        }
+    }
+    max_abs(&sum)
 }
 
 /// The largest magnitude of `v`.
@@ -256,6 +302,15 @@ fn the_kinetic_cubic_is_the_hessians_central_difference() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted: V's third derivative against its Hessian's central difference"
+)]
+fn the_attraction_cubic_is_the_hessians_central_difference() {
+    check(Integral::V);
+}
+
+#[test]
 fn the_repulsion_cubic_is_the_hessians_central_difference() {
     check(Integral::Vnn);
 }
@@ -266,7 +321,7 @@ fn the_repulsion_cubic_is_the_hessians_central_difference() {
     ignore = "miri: over 60 s interpreted: the third derivatives' symmetry and translational sums"
 )]
 fn each_cubic_is_symmetric_and_translationally_invariant() {
-    for integral in [Integral::S, Integral::T, Integral::Vnn] {
+    for integral in [Integral::S, Integral::T, Integral::V, Integral::Vnn] {
         invariances(integral);
     }
 }
@@ -292,7 +347,7 @@ fn writes_the_difference_references() {
     let m = skew_water();
     let w = weight();
     let mut cases = BTreeMap::new();
-    for integral in [Integral::S, Integral::T, Integral::Vnn] {
+    for integral in [Integral::S, Integral::T, Integral::V, Integral::Vnn] {
         let h = |by: f64, v: &[f64]| integral.hessian(&displaced(&m, by, v), &w);
         let difference = DIRECTIONS
             .iter()
@@ -316,7 +371,7 @@ fn writes_the_difference_references() {
     fd::write(TEST, &TAKEN, &cases);
 }
 
-/// Each third derivative of S and T carries the same bits on one thread as
+/// Each third derivative of S, T and V carries the same bits on one thread as
 /// on eight: each task folds its own atom's pairs, and the tasks'
 /// accumulators are folded in the atoms' order.
 #[test]
@@ -331,6 +386,7 @@ fn the_thread_count_does_not_change_a_bit() {
     assert!(same_bits_on_one_and_eight_threads(|| {
         let mut c = overlap_cubic(&basis, &w);
         c.extend(kinetic_cubic(&basis, &w));
+        c.extend(potential_en_cubic(&basis, &point_charges(&m), &w));
         c
     }));
 }
