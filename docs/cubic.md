@@ -327,33 +327,67 @@ do, the widest run that fits; a buffer that holds no run of one
 coordinate is refused when the step is budgeted, `Unsupported` naming the
 key and its value.
 
+The kernels' own per-thread stack is not budgeted: the device margin
+holds the binary's largest ([`memory.md`](memory.md), "Caps and
+margins"), as it holds the Hessian's. `ssd3eri3`'s largest is
+`⟨3,4,7⟩`'s 39,008 B, 4.07 GB over the RTX 3080's 104,448 resident
+threads, under the 41,120 B a thread of the 4 GiB floor; its spanning
+classes hold up to 45,856 B of static shared memory a block, `⟨4,4,7⟩`'s,
+within CUDA's 48 KiB ("The kernels").
+
 ### The kernels
 
 | Kernel | What it does | Status |
 |---|---|---|
-| `ssd3eri3<la, lb, lP>`, `la <= lb <= 3`, `lP <= 6`, 70 classes | `Σ Γ d³(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)³` accumulator | Built (#2798): FelizJueves's `ssd3eri3_` (`hessian/kernel_dneri3.py`), emitted by `tools/emit/df_cubic_kernels.py` into `integrals/kernels/eri/density_fitting/cubic/kernels/`, launched by `fb_three_center_cubic_class`, its safe call `fb_integrals_sys::three_center_cubic_class`; to `(gg\|8)`, the derivative kernels' reach, by #2803 |
+| `ssd3eri3<la, lb, lP>`, `la <= lb <= 4`, `lP <= 8`, 135 classes | `Σ Γ d³(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)³` accumulator | Built (#2798, to `(gg\|8)`, the derivative kernels' reach, by #2803): FelizJueves's `ssd3eri3_` (`hessian/kernel_dneri3.py`) in its two-centre form, emitted by `tools/emit/df_cubic_kernels.py` into `integrals/kernels/eri/density_fitting/cubic/kernels/`, launched by `fb_three_center_cubic_class`, its safe call `fb_integrals_sys::three_center_cubic_class` |
 
-Each cell's 165 components, the sorted slot triples over its three
-centres, are reduced across the warp and added at every ordering of their
-slots, so the accumulator holds the full tensor, symmetric under every
-permutation of its indices. Every centre is differentiated by its own
-rule, none inferred from the others, so the sum over the atoms on an index
-is a check (`integrals/gpu/tests/three_center_cubic.rs`). Its parameter
-block is `ssd2eri3`'s with `H` replaced by `T`, its cells the Hessian's,
-and a launch's cells are cut toward the Hessian's target
-(`FB_THREE_CENTER_HESSIAN_CELL_TARGET`), the same one warp a cell. Its
-limits are `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` (f) and
-`FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM` (i), FelizJueves's
+Each cell reduces across the warp the 56 components without an aux slot,
+the sorted slot triples over its bra's and its ket's centres, and forms
+the other 109 in the scatter by `d/dC = −(d/dA + d/dB)` ("Translational
+invariance"); each of the 165 is added at every ordering of its slots, so
+the accumulator holds the full tensor, symmetric under every permutation
+of its indices. The aux centre is inferred, so the sum over the atoms on
+an index is zero by construction; the check is the difference of the
+Hessian (`integrals/gpu/tests/three_center_cubic.rs`, a skew water's f
+classes and a skew ZnH2's every class through `(gg|8)`, cc-pVTZ /
+cc-pVTZ-acCD-6-6). Its parameter block is `ssd2eri3`'s with `H` replaced
+by `T`, its cells the Hessian's, and a launch's cells are cut toward the
+Hessian's target (`FB_THREE_CENTER_HESSIAN_CELL_TARGET`), the same one warp
+a cell. Its limits are `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` (g) and
+`FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM` (l = 8), FelizJueves's
 `DN_ERI3_L_MAX` and `DN_ERI3_AUX_L_MAX`, which the emitter asserts and
-`cubic_launch.cu` holds its table to.
+`cubic_launch.cu` holds its table to, the gradient's and the Hessian's
+reach (`EriManager::cubic_reach`).
 
-**The form.** FelizJueves offers one form at d3, the low-stack one:
-`Q[165]`, `R[n_t(L+3)]`, `U[n_t(la+lb+3)]` and `F[30·(la+lb+4)]` held per
-lane, no shared memory. The probe (#2795) measured it at the pin a753615:
+**The form.** At FelizJueves e30e921 (FelizJueves#789) every class takes
+the two-centre form (`tools/emit/lowstack.py`'s `TWO_CENTRE`), the
+165-component form's arithmetic cut to the bra's slots with the same
+name, parameters and scatter. The classes whose per-item stack passes the
+41,120 B bar ([`hessian.md`](hessian.md), "The kernels"), `⟨3,4,8⟩` and
+every `⟨4,4,*⟩`, take FelizJueves's spanning windows by its default
+(`dneri3_span`): the bra tables and the towers in shared memory a window,
+`kernel_d2eri3`'s #1346 form one order up. Read off the built
+`libfb_integrals_kernels.so` (`cuobjdump --dump-resource-usage`, sm_86),
+the compile times the watchdog's, each class alone and cold under nvcc
+(#2803, `devtools/kernel-compile-watchdog.sh`):
+
+| Class | Form | sm_86 stack | × 104,448 | Static shared | Compile CUDA |
+|---|---|---|---|---|---|
+| `⟨0,0,0⟩` | per-item | 3,360 B | 0.35 GB | 0 | 1.5 s |
+| `⟨2,2,4⟩` | per-item | 16,336 B | 1.71 GB | 0 | 2.4 s |
+| `⟨3,3,4⟩` | per-item | 27,376 B | 2.86 GB | 0 | 2.9 s |
+| `⟨3,3,6⟩` | per-item | 31,488 B | 3.29 GB | 0 | 3.4 s |
+| `⟨3,3,8⟩` | per-item | 34,848 B | 3.64 GB | 0 | 4.4 s |
+| `⟨3,4,7⟩` | per-item | 39,008 B | 4.07 GB | 0 | 5.1 s |
+| `⟨3,4,8⟩` | spanning | 15,824 B | 1.65 GB | 41,440 B | 9.2 s |
+| `⟨4,4,7⟩` | spanning | 16,432 B | 1.72 GB | 45,856 B | 9.2 s |
+| `⟨4,4,8⟩` | spanning | 18,560 B | 1.94 GB | 36,928 B | 11.7 s |
+
+The probe (#2795) measured the 165-component form at the pin a753615:
 each class compiled alone, cold, the stack read off the device-linked
-object (`cuobjdump --dump-resource-usage`, calibrated on `ssd2eri3⟨3,3,6⟩`'s
-5,104 B), gfx1200's scratch off the code object, and two launches timed on
-the RTX 3080 against `ssd2eri3` over the same cells.
+object (calibrated on `ssd2eri3⟨3,3,6⟩`'s 5,104 B), gfx1200's scratch off
+the code object, and two launches timed on the RTX 3080 against
+`ssd2eri3` over the same cells.
 
 | Class | sm_86 stack | × 104,448 | sm_86 spills (st / ld) | gfx1200 scratch | Compile CUDA / HIP |
 |---|---|---|---|---|---|
@@ -371,20 +405,17 @@ the RTX 3080 against `ssd2eri3` over the same cells.
 
 The verdicts:
 
-- **Stack**: every class is under the 41,120 B bar
-  ([`hessian.md`](hessian.md), "The kernels"); the largest,
-  `⟨3,3,6⟩`'s 30,880 B, is 75% of it and just under the binary's largest,
-  `sxeri⟨4,4,4,4⟩`'s 30,976 B. `tools/emit/lowstack.py` names no
-  `ssd3eri3` class.
-- **Compile time**: every class is under the 300 s bar, at most 3.1 s
-  under nvcc and 6.9 s under clang `-x hip`.
-- **The two-centre form** is taken once FelizJueves offers it
-  (FelizJueves#789): the 56 bra-only components per cell, the third
-  centre's 109 formed in the warp by `d/dC = −(d/dA + d/dB)` before the
-  scatter, so neither the accumulator nor the safe call changes, and the
-  sum rule holds by construction. It saves an estimated 46–51% over the
-  classes that dominate, measured at 0.52× on `⟨3,3,4⟩`. Until then the
-  165-component form is the one built.
+- **Stack**: every class is under the 41,120 B bar; the largest,
+  `⟨3,4,7⟩`'s 39,008 B, 95% of it, is the binary's largest, and the
+  spanning windows hold the classes past it under half of it.
+  `tools/emit/lowstack.py` forces no stack lever on `ssd3eri3`.
+- **Compile time**: every class is under the 300 s bar, at most 11.7 s
+  (`⟨4,4,8⟩`) under nvcc; FelizJueves#789 compiled every class at most
+  22.4 s under clang `-x hip`.
+- **The two-centre form** is taken at every class (#2803): the probe's
+  0.52× on a hand-patched `⟨3,3,4⟩`, an estimated 46–51% saved over the
+  classes that dominate, held by the same difference of the Hessian the
+  165-component form met at #2798. Not timed here; #2808 times the step.
 
 ## The cubic's landing
 

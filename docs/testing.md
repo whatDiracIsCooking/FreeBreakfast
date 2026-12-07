@@ -1146,6 +1146,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   the contracted gradient;
   `assembled_blocks_match_the_contracted_gradient_in_cc_pvdz` is its
   family's representative.
+- `fb-integrals`' `matches_the_difference_of_the_hessian_at_g_and_l_8`
+  (`tests/three_center_cubic.rs`), the same ZnH2's three-center third
+  derivative, the whole ladder through `(gg|8)`, against its committed
+  difference of the Hessian;
+  `matches_the_difference_of_the_hessian_is_symmetric_and_sums_to_zero`,
+  the water's, is its family's representative.
 - `fb-steps`' `the_skew_water_in_cc_pvtz_matches_pyscf`
   (`tests/hessian_device.rs`), `calculation = "hessian"` on the skew water
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole

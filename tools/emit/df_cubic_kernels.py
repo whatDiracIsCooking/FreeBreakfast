@@ -8,28 +8,34 @@ so a build never runs Python. Run this after bumping that submodule:
     tools/emit/df_cubic_kernels.py
 
 It writes the fully spherical `ssd3eri3<la, lb, lP>`, FelizJueves's
-`build_dneri3_kernel((3, la, lb, lP), spherical=True)`: per cell (an AO
-shell pair crossed with an aux shell) `SUM_mnP Gam_mnP d3(mn|P)/dR dR dR`,
-Gamma read in real solid harmonics on all three indices, its 165 components
-(the sorted slot multisets over the three centres) reduced across the warp
-and scattered, every ordering of each, into the `(3 n_atom)^3` accumulator,
-so the tensor it leaves is the full symmetric one. The bra centres are
-differentiated by the Cartesian rule and the aux centre by the Hermite shift,
-none inferred from the others, so the sum over the atoms on an index is a
-check (docs/cubic.md, "The kernels"). It is tools/emit/df_hessian_kernels.py's
-`ssd2eri3` one order up, launched with the same `block_dim`, one cell a warp,
-and its parameter block is `ssd2eri3`'s with the Hessian's `H` replaced by
-`T`.
+`build_dneri3_kernel((3, la, lb, lP), spherical=True, two_centre=True)`:
+per cell (an AO shell pair crossed with an aux shell)
+`SUM_mnP Gam_mnP d3(mn|P)/dR dR dR`, Gamma read in real solid harmonics on
+all three indices, its 165 components (the sorted slot multisets over the
+three centres) scattered, every ordering of each, into the `(3 n_atom)^3`
+accumulator, so the tensor it leaves is the full symmetric one. It is
+tools/emit/df_hessian_kernels.py's `ssd2eri3` one order up, launched with
+the same `block_dim`, one cell a warp, and its parameter block is
+`ssd2eri3`'s with the Hessian's `H` replaced by `T`.
 
-Its classes are every `la <= lb <= MAX_L` (f) against every `lP <= AUX_MAX_L`
-(i), 70, FelizJueves's `dn_eri3_classes`, called here so the two cannot
-disagree; the limits are FelizJueves's `DN_ERI3_L_MAX` and
-`DN_ERI3_AUX_L_MAX`, asserted here, and cubic/cubic_launch.cu checks the
-emitted table against `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` and
+Its classes are every `la <= lb <= MAX_L` (g) against every
+`lP <= AUX_MAX_L` (l = 8), 135, FelizJueves's `dn_eri3_classes`, called
+here so the two cannot disagree; the limits are FelizJueves's
+`DN_ERI3_L_MAX` and `DN_ERI3_AUX_L_MAX`, asserted here, and
+cubic/cubic_launch.cu checks the emitted table against
+`FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` and
 `FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM` (cubic/cubic.h) at compile time.
-FelizJueves offers one form at d3, the low-stack one; every class is under
-the stack and compile bars in it (#2795; docs/cubic.md, "The kernels"), so
-tools/emit/lowstack.py names none of them.
+
+Every class is emitted in FelizJueves's two-centre form (FelizJueves#789;
+tools/emit/lowstack.py's TWO_CENTRE): only the 56 components without an
+aux slot are reduced across the warp, and the scatter forms each of the
+165 as the sum of its terms by `d/dC = -(d/dA + d/dB)`, so the aux centre
+is inferred from the bra's and the sum over the atoms on an index is zero
+by construction (#2795's probe measured the form at 0.52x the
+165-component one at `<3,3,4>`; docs/cubic.md, "The kernels"). Which
+classes take the spanning windows is FelizJueves's default, `dneri3_span`:
+`<3,4,8>` and every `<4,4,*>`, whose per-item stack passes the 41,120 B
+bar, so lowstack.py forces no stack lever.
 
 Every [n, 3] record vector is split into three flat arrays
 (`ir.passes.split_axes`), named as tools/emit/df_gradient_kernels.py names
@@ -69,11 +75,12 @@ from felizjueves.emit.gpu import Specialization  # noqa: E402
 from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel  # noqa: E402
 from felizjueves.ir.passes import split_axes  # noqa: E402
 from felizjueves.performance.device import by_name  # noqa: E402
+from lowstack import forced  # noqa: E402
 
-# The orbital limit, f: FB_THREE_CENTER_CUBIC_MAX_MOMENTUM.
-MAX_L = 3
-# The aux limit, i: FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM.
-AUX_MAX_L = 6
+# The orbital limit, g: FB_THREE_CENTER_CUBIC_MAX_MOMENTUM.
+MAX_L = 4
+# The aux limit, l = 8: FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM.
+AUX_MAX_L = 8
 # The derivative order.
 ORDER = 3
 
@@ -82,7 +89,8 @@ OUT = DF / "cubic/kernels"
 
 def ssd3eri3(cls: tuple[int, int, int]):
     return split_axes(
-        build_dneri3_kernel((ORDER, *cls), spherical=True), {**BRA_AXES, **AUX_AXES}
+        build_dneri3_kernel((ORDER, *cls), spherical=True, **forced("dneri3", cls)),
+        {**BRA_AXES, **AUX_AXES},
     )
 
 

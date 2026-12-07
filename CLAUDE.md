@@ -443,14 +443,18 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
   (`tools/emit/df_gradient_kernels.py`'s `MAX_L` and `AUX_MAX_L`,
   `FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM` and
   `FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`) and refuse a basis past
-  them (`EriManager::derivatives_reach`). The aux ladder runs higher because
-  a JKFIT or RI set carries shells two l above the orbital set it fits. The
-  JKFIT cc sets stop at g; `def2-universal-JKFIT` and the `*-acCD-6-6` sets
-  reach h and i by name. A generated acCD set is capped at the energy
-  kernels' l = 8 (`fb_stamps::accd::MAX_L`, read from
+  them (`EriManager::derivatives_reach`), and so does its cubic
+  (`tools/emit/df_cubic_kernels.py`'s `MAX_L` and `AUX_MAX_L`,
+  `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` and
+  `FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM`, `EriManager::cubic_reach`).
+  The aux ladder runs higher because a JKFIT or RI set carries shells two
+  l above the orbital set it fits. The JKFIT cc sets stop at g;
+  `def2-universal-JKFIT` and the `*-acCD-6-6` sets reach h and i by name.
+  A generated acCD set is capped at the energy kernels' l = 8 (`fb_stamps::accd::MAX_L`, read from
   `FB_THREE_CENTER_AUX_MAX_MOMENTUM`), which a g orbital set reaches
   exactly: the triple-zeta sets' Sc–Zn carry l = 7 and 8, which the
-  derivatives take, as they take those elements' g orbital shells.
+  derivatives, the cubic's among them, take, as they take those elements'
+  g orbital shells.
 
 ## Agent-specific
 

@@ -160,16 +160,15 @@ impl<'s> OnGpu<'s> {
 impl EriManager {
     /// The derivative kernels' reach at third order, the cubic's arm of
     /// [`Self::derivatives_reach`]: refuse bases past the `ssd3eri3`
-    /// table, before any launch, an orbital shell past f or an aux shell
-    /// past l = 6 (`FB_THREE_CENTER_CUBIC_MAX_MOMENTUM`,
-    /// `FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM`), inside
+    /// table, before any launch, an orbital shell past g or an aux shell
+    /// past l = 8 (`FB_THREE_CENTER_CUBIC_MAX_MOMENTUM`,
+    /// `FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM`), the same reach as
     /// [`Self::derivatives_reach`]'s, so every basis it passes has a
     /// gradient and a Hessian too. [`Self::cubic`] asks it
     /// first, and a cubic plan's setup asks it too, so a plan refuses what
     /// the pass would after the Hessian.
     ///
     /// ```
-    /// use fb_core::error_handling::ErrorKind;
     /// use fb_integrals::df_eri::{EriDims, EriManager};
     ///
     /// let dims = |xyz: &str, (orbital, aux): (&str, &str)| {
@@ -184,16 +183,14 @@ impl EriManager {
     /// // O's shells: through f in cc-pVTZ, its acCD set's through l = 6.
     /// let water = dims("1\n\nO 0 0 0\n", ("cc-pvtz", "cc-pvtz-accd-6-6"));
     /// assert!(EriManager::cubic_reach(&water).is_ok());
-    /// // Zn's g orbital shells have a Hessian kernel and no cubic one.
+    /// // Zn's: through g, its acCD set's through l = 8, the top of both.
     /// let zinc = dims("1\n\nZn 0 0 0\n", ("cc-pvtz", "cc-pvtz-accd-6-6"));
-    /// assert!(EriManager::derivatives_reach(&zinc).is_ok());
-    /// let refused = EriManager::cubic_reach(&zinc).unwrap_err();
-    /// assert_eq!(refused.kind, ErrorKind::Unsupported);
+    /// assert!(EriManager::cubic_reach(&zinc).is_ok());
     /// ```
     ///
     /// # Errors
-    /// `Unsupported`, naming the momentum, for an orbital shell past f or
-    /// an aux shell past l = 6.
+    /// `Unsupported`, naming the momentum, for an orbital shell past g or
+    /// an aux shell past l = 8.
     pub fn cubic_reach(dims: &EriDims) -> Status {
         let lb = dims.classes.iter().map(|c| c.lb).max().unwrap_or(0);
         if lb > FB_THREE_CENTER_CUBIC_MAX_MOMENTUM {
@@ -289,7 +286,7 @@ impl EriManager {
     /// A launch's, a copy's or the library's failure. `Unsupported` when no
     /// batch of one aux shell fits the ERI buffer: raise `[eri]
     /// mem_per_gpu`. `Unsupported`, before anything is launched, for an
-    /// orbital shell past f or an aux shell past l = 6
+    /// orbital shell past g or an aux shell past l = 8
     /// ([`Self::cubic_reach`]).
     ///
     /// # Panics
@@ -556,6 +553,7 @@ mod tests {
     use fb_core::error_handling::ErrorKind;
 
     use super::*;
+    use crate::df_eri::ClassDim;
 
     /// Zn's dimensions in `orbital` with `aux`.
     fn zinc(orbital: &str, aux: &str) -> EriDims {
@@ -568,26 +566,37 @@ mod tests {
     }
 
     /// The cubic arm of the derivative kernels' reach (`docs/rules.md`,
-    /// "The cubic force constants", E3's three-centre row): Zn's f orbital
-    /// shells in def2-SVP against its l = 8 acCD aux shells, and its g
-    /// orbital shells in cc-pVTZ, each within the Hessian's reach and
-    /// refused `Unsupported` naming the momentum past the cubic's; the f
-    /// shells against def2-universal-JKFIT's are taken.
+    /// "The cubic force constants", E3's three-centre row), within the
+    /// Hessian's and since #2803 equal to it: Zn's g orbital shells in
+    /// cc-pVTZ against its l = 8 acCD aux shells, the top of both ladders,
+    /// are taken, and the same dimensions with one class an orbital
+    /// momentum past g, or one aux shell past l = 8, refused `Unsupported`
+    /// naming the cubic's limit, as the Hessian's reach refuses them.
     #[test]
     fn a_basis_past_the_cubic_kernels_is_refused_within_the_hessians_reach() {
-        let taken = zinc("def2-svp", "def2-universal-jkfit");
-        assert!(EriManager::cubic_reach(&taken).is_ok());
+        let top = zinc("cc-pvtz", "cc-pvtz-accd-6-6");
+        assert!(EriManager::derivatives_reach(&top).is_ok());
+        assert!(EriManager::cubic_reach(&top).is_ok());
+        let mut orbital = top.clone();
+        let l = FB_THREE_CENTER_CUBIC_MAX_MOMENTUM + 1;
+        orbital.classes.push(ClassDim {
+            la: l,
+            lb: l,
+            n_pair: 1,
+            n_rec: 1,
+        });
+        // Zn's acCD set reaches l = 8, the top: one shell more, past it.
+        let mut aux = top.clone();
+        assert_eq!(
+            aux.aux_shells_of_l.len(),
+            FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM as usize + 1
+        );
+        aux.aux_shells_of_l.push(1);
         for (dims, past) in [
-            (
-                zinc("def2-svp", "cc-pvtz-accd-6-6"),
-                "aux shells up to l = 6",
-            ),
-            (
-                zinc("cc-pvtz", "cc-pvtz-accd-6-6"),
-                "orbital shells up to l = 3",
-            ),
+            (orbital, "orbital shells up to l = 4"),
+            (aux, "aux shells up to l = 8"),
         ] {
-            assert!(EriManager::derivatives_reach(&dims).is_ok());
+            assert!(EriManager::derivatives_reach(&dims).is_err());
             let refused = EriManager::cubic_reach(&dims).unwrap_err();
             assert_eq!(refused.kind, ErrorKind::Unsupported);
             assert!(refused.message.contains(past), "{}", refused.message);

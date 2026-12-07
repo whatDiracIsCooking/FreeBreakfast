@@ -111,6 +111,18 @@ instead, at more stack, by decision, for the speed: `<2,4,4>` 3,800 ->
 `<3,4,5>` 5,456 -> 10,768 B, `<4,4,4>` 6,048 -> 12,528 B (sm_86), under
 the family's largest, the per-item `<2,3,2>`'s 16,816 B.
 
+TWO_CENTRE (#2803): `dneri3`'s two-centre form (FelizJueves#789,
+`two_centre=True`), a speed lever as FUSED is: only the 56 components
+without an aux slot are contracted, the other 109 formed in the scatter by
+`d/dC = -(d/dA + d/dB)`, with the same name, parameters, scatter and
+accumulator. FreeBreakfast#2795's probe measured it at 0.52x the
+165-component form at `<3,3,4>` on the RTX 3080, so every `ssd3eri3`
+class takes it. Which classes take the spanning windows is FelizJueves's
+default, `dneri3_span`: `<3,4,8>` and every `<4,4,*>`, whose per-item
+stack passes the 41,120 B bar. Every class is over the target in every
+form, up to `<3,4,7>`'s 39,008 B (sm_86, two-centre, per-item), the
+binary's largest; docs/cubic.md, "The kernels", has the table.
+
 The classes over the target that no form brings under it (the per-item
 `d2eri3`s above, the low-stack `geri3` / `xeri3` / `gk` /
 `d2v` at f, `kb<2,2,2,*>`, `d2metric<6,6>`, `eri3<3,3,6>`) keep their form;
@@ -204,6 +216,15 @@ SPAN: dict[str, frozenset[tuple[int, ...]]] = {
 }
 
 
+# family -> the classes emitted with two_centre=True: every ssd3eri3
+# class (module docstring, TWO_CENTRE), its ladder FelizJueves's d3 one.
+TWO_CENTRE: dict[str, frozenset[tuple[int, ...]]] = {
+    "dneri3": frozenset(
+        {(la, lb, lP) for la in range(5) for lb in range(la, 5) for lP in range(9)}
+    ),
+}
+
+
 # family -> the classes built with the `fused` lever in their Spec.
 FUSED: dict[str, frozenset[tuple[int, ...]]] = {
     "e_hermite": frozenset(
@@ -230,4 +251,6 @@ def forced(family: str, cls: tuple[int, ...]) -> dict[str, bool]:
         out["shared"] = True
     if tuple(cls) in SPAN.get(family, ()):
         out["span"] = True
+    if tuple(cls) in TWO_CENTRE.get(family, ()):
+        out["two_centre"] = True
     return out

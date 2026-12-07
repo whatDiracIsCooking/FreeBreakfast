@@ -19,27 +19,26 @@ extern "C" {
 #endif
 
 /// The largest momentum of an orbital shell mu or nu the third-derivative
-/// kernels have a kernel for, f: the la and lb extents of the ssd3eri3 table
+/// kernels have a kernel for, g: the la and lb extents of the ssd3eri3 table
 /// tools/emit/df_cubic_kernels.py writes, FelizJueves's DN_ERI3_L_MAX, which
-/// cubic_launch.cu static_asserts against it. Below the gradient's and the
-/// Hessian's g (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h)
-/// until FelizJueves's d3 ladder reaches it.
-#define FB_THREE_CENTER_CUBIC_MAX_MOMENTUM ((int32_t)3)
+/// cubic_launch.cu static_asserts against it. The gradient's and the
+/// Hessian's (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).
+#define FB_THREE_CENTER_CUBIC_MAX_MOMENTUM ((int32_t)4)
 /// The largest momentum of an auxiliary shell P the third-derivative kernels
-/// have a kernel for, i: the lP extent of the same table, FelizJueves's
+/// have a kernel for, l = 8: the lP extent of the same table, FelizJueves's
 /// DN_ERI3_AUX_L_MAX.
-#define FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM ((int32_t)6)
+#define FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM ((int32_t)8)
 
 /// Adds class (cls->la, cls->lb, lp)'s share of
 /// sum_mnP gamma_mnP d3(mn|P)/dR_x dR_y dR_z into t, (3 n_atom)^3 at
 /// (x 3 n_atom + y) 3 n_atom + z with x = 3 A + k, on stream: the generated
-/// ssd3eri3<la, lb, lp>, one warp per cell, each warp reducing its 165 sums
-/// (one per sorted triple of the bra's, the ket's and the aux shell's atom
-/// and axis) and adding each, at every ordering of its triple, atomically,
-/// so t is the full tensor, symmetric under any permutation of its indices.
-/// Each of the three centres is differentiated by its own rule and none is
-/// inferred from the others, so t summed over the atoms on an index is zero
-/// only to the rounding of the adds.
+/// ssd3eri3<la, lb, lp>, one warp per cell, each warp reducing the 56 sums
+/// of the sorted triples over the bra's and the ket's atom and axis, forming
+/// the other 109 (those with an aux slot) by d/dC = -(d/dA + d/dB), and
+/// adding each of the 165, at every ordering of its triple, atomically, so t
+/// is the full tensor, symmetric under any permutation of its indices. The
+/// aux centre is inferred from the bra's, so t summed over the atoms on an
+/// index is zero to the rounding of the adds.
 ///
 /// Its arguments are fb_three_center_hessian_class's, h replaced by t, its
 /// cells FB_THREE_CENTER_GRADIENT_CELL_FIELDS segments of n_cell int32s,
