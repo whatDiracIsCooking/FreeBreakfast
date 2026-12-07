@@ -21,6 +21,9 @@
 //!   [`v_potential_en_hessian`]: the second nuclear derivatives of S, T
 //!   and V, each contracted with a caller's spherical matrix into a
 //!   `3 n_atom × 3 n_atom` Hessian.
+//! - [`s_overlap_cubic`], [`t_kinetic_cubic`]: the third nuclear
+//!   derivatives of S and T, each contracted with a caller's spherical
+//!   matrix into a `(3 n_atom)³` tensor.
 //! - [`hessian_store`]: the second derivatives of S, T and V uncontracted,
 //!   by shell pair, laid out by its [`HessianLayout`](hessian_store::HessianLayout),
 //!   V's pairs screened, and their contractions with a matrix.
@@ -82,10 +85,12 @@ pub mod r_moment;
 pub mod r_moment_gradient;
 pub mod r_moment_hessian;
 pub mod s_overlap;
+pub mod s_overlap_cubic;
 pub mod s_overlap_gradient;
 pub mod s_overlap_hessian;
 mod shells;
 pub mod t_kinetic;
+pub mod t_kinetic_cubic;
 pub mod t_kinetic_gradient;
 pub mod t_kinetic_hessian;
 pub mod v_potential_en;
