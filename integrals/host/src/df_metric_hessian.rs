@@ -1,6 +1,8 @@
 //! The density-fitting Coulomb metric's derivatives as the Hessian reads
 //! them, computed on the host: its second derivative contracted with a
-//! matrix, `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` ([`metric_hessian`]), and its
+//! matrix, `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` ([`metric_hessian`]), or with
+//! each of a run of matrices in one walk over the pairs
+//! ([`metric_second_into`]), and its
 //! first derivative uncontracted, `M¹[k][P][Q] = ∂(P|Q)/∂A_k` with `A` the
 //! center of `P` ([`metric_derivative_into`]), from which the Hessian's
 //! cross terms form every `M^x c` and `M^x d`.
@@ -90,17 +92,71 @@ use crate::shells::{harmonic_sum, l_max};
 )]
 #[must_use]
 pub fn metric_hessian(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
+    let n3 = 3 * aux.natoms() as usize;
+    let mut h = vec![0.0; n3 * n3];
+    metric_second_into(aux, w, &mut h);
+    h
+}
+
+/// [`metric_hessian`] for a run of weights at once, written into `out`,
+/// every value of it: `w` is the run's `W^z` one after another, each
+/// `naux_sphe × naux_sphe` column-major, and `out` their Hessians in the
+/// same order, each `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`.
+/// One walk over the shell pairs serves the whole run: a pair sums its
+/// primitives' Hermite integrals once and meets each `W^z` in turn. Each
+/// Hessian is bitwise [`metric_hessian`] at its own weight, which calls
+/// this with a run of one.
+///
+/// ```
+/// use fb_integrals_host::df_metric_hessian::{metric_hessian, metric_second_into};
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let n = aux.nao_sphe() as usize;
+/// let w: Vec<f64> = (0..2 * n * n).map(|i| (i % 7) as f64 - 3.0).collect();
+/// let mut out = vec![0.0; 2 * 36];
+/// metric_second_into(&aux, &w, &mut out);
+/// for z in 0..2 {
+///     let one = metric_hessian(&aux, &w[z * n * n..(z + 1) * n * n]);
+///     assert!(one.iter().zip(&out[36 * z..]).all(|(a, b)| a.to_bits() == b.to_bits()));
+/// }
+/// ```
+#[debug_requires(lt!(0, aux.natoms()), "the aux basis is placed on a molecule")]
+#[debug_requires(
+    le!(2 * l_max(aux) + 2, MAX_ORDER),
+    "no shell is past the Boys tables' l, two orders up"
+)]
+#[debug_requires(
+    eq!(
+        Some(0),
+        (aux.nao_sphe() as usize)
+            .checked_mul(aux.nao_sphe() as usize)
+            .and_then(|nn| w.len().checked_rem(nn))
+    ),
+    "w is a run of naux_sphe × naux_sphe matrices"
+)]
+#[debug_requires(
+    eq!(Some(out.len()), second_len(aux, w.len())),
+    "out is a (3 n_atom)² Hessian a weight"
+)]
+pub fn metric_second_into(aux: &BasisSet, w: &[f64], out: &mut [f64]) {
     let n = aux.nao_sphe() as usize;
+    let runs = w.len() / (n * n);
     let views = SolidHarmonics::through(aux);
     let (shells, atoms) = gradient_shells(aux);
     let l = views.len() - 1;
     let side = 2 * l + 3;
     let natom = atoms.len();
     // X_AB of every pair of atoms B < A, six values (xx, xy, xz, yy, yz,
-    // zz) at 6 (A n_atom + B): one task's row each.
-    let mut blocks = vec![0.0; 6 * natom * natom];
+    // zz), for each weight z at 6 ((A runs + z) n_atom + B): one task's
+    // rows each.
+    let mut blocks = vec![0.0; 6 * natom * natom * runs];
     blocks
-        .par_chunks_mut((6 * natom).max(1))
+        .par_chunks_mut((6 * natom * runs).max(1))
         .enumerate()
         .for_each_init(
             || {
@@ -116,52 +172,66 @@ pub fn metric_hessian(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
                     for sb in 0..atoms[ca].start {
                         let (a, b) = (&shells[sa], &shells[sb]);
                         let (va, vb) = (&views[a.l], &views[b.l]);
-                        cartesian_block(w, n, (a, va), (b, vb), block);
                         let ncb = vb.ncart();
                         let d = a.l + b.l + 3;
                         primitive_sum(a, b, 2, table, sum);
                         // Two orders up: xx, xy, xz, yy, yz, zz.
                         let up = [2 * d * d, d * d + d, d * d + 1, 2 * d, d + 1, 2];
-                        let mut f = [0.0; 6];
-                        for (ma, pa) in va.powers().iter().enumerate() {
-                            for (mb, pb) in vb.powers().iter().enumerate() {
-                                let mv = block[ma * ncb + mb];
-                                if mv == 0.0 {
-                                    continue;
-                                }
-                                let at = ((pa[0] + pb[0]) * d + pa[1] + pb[1]) * d + pa[2] + pb[2];
-                                for (o, step) in f.iter_mut().zip(up) {
-                                    *o = mv.mul_add(sum[at + step], *o);
-                                }
-                            }
-                        }
                         // The ket's Hermite sign, and both orders of the
                         // pair: its two atoms differ.
                         let sign: f64 = if b.l.is_multiple_of(2) { 2.0 } else { -2.0 };
-                        for (to, fk) in x[6 * b.atom..6 * b.atom + 6].iter_mut().zip(f) {
-                            *to = sign.mul_add(fk, *to);
+                        for (wz, xz) in w.chunks_exact(n * n).zip(x.chunks_exact_mut(6 * natom)) {
+                            cartesian_block(wz, n, (a, va), (b, vb), block);
+                            let mut f = [0.0; 6];
+                            for (ma, pa) in va.powers().iter().enumerate() {
+                                for (mb, pb) in vb.powers().iter().enumerate() {
+                                    let mv = block[ma * ncb + mb];
+                                    if mv == 0.0 {
+                                        continue;
+                                    }
+                                    let at =
+                                        ((pa[0] + pb[0]) * d + pa[1] + pb[1]) * d + pa[2] + pb[2];
+                                    for (o, step) in f.iter_mut().zip(up) {
+                                        *o = mv.mul_add(sum[at + step], *o);
+                                    }
+                                }
+                            }
+                            for (to, fk) in xz[6 * b.atom..6 * b.atom + 6].iter_mut().zip(f) {
+                                *to = sign.mul_add(fk, *to);
+                            }
                         }
                     }
                 }
             },
         );
     let n3 = 3 * natom;
-    let mut h = vec![0.0; n3 * n3];
-    for a in 0..natom {
-        for b in 0..a {
-            let x = &blocks[6 * (a * natom + b)..6 * (a * natom + b) + 6];
-            let full = [[x[0], x[1], x[2]], [x[1], x[3], x[4]], [x[2], x[4], x[5]]];
-            for (k, row) in full.iter().enumerate() {
-                for (l, &v) in row.iter().enumerate() {
-                    h[(3 * a + k) * n3 + 3 * a + l] += v;
-                    h[(3 * b + k) * n3 + 3 * b + l] += v;
-                    h[(3 * a + k) * n3 + 3 * b + l] = -v;
-                    h[(3 * b + k) * n3 + 3 * a + l] = -v;
+    out.fill(0.0);
+    for (z, h) in out.chunks_exact_mut(n3 * n3).enumerate() {
+        for a in 0..natom {
+            for b in 0..a {
+                let at = 6 * ((a * runs + z) * natom + b);
+                let x = &blocks[at..at + 6];
+                let full = [[x[0], x[1], x[2]], [x[1], x[3], x[4]], [x[2], x[4], x[5]]];
+                for (k, row) in full.iter().enumerate() {
+                    for (l, &v) in row.iter().enumerate() {
+                        h[(3 * a + k) * n3 + 3 * a + l] += v;
+                        h[(3 * b + k) * n3 + 3 * b + l] += v;
+                        h[(3 * a + k) * n3 + 3 * b + l] = -v;
+                        h[(3 * b + k) * n3 + 3 * a + l] = -v;
+                    }
                 }
             }
         }
     }
-    h
+}
+
+/// The length of [`metric_second_into`]'s `out` for a `w` of `w_len`:
+/// a `(3 n_atom)²` Hessian a weight, `None` on an overflow or an empty
+/// aux basis.
+fn second_len(aux: &BasisSet, w_len: usize) -> Option<usize> {
+    let nn = (aux.nao_sphe() as usize).checked_mul(aux.nao_sphe() as usize)?;
+    let n3 = 3 * aux.natoms() as usize;
+    w_len.checked_div(nn)?.checked_mul(n3.checked_mul(n3)?)
 }
 
 /// `M¹`, the metric's first derivative uncontracted, written into the

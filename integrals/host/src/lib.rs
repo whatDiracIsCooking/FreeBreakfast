@@ -15,8 +15,11 @@
 //!   derivatives of the four, each contracted with a caller's spherical
 //!   matrix into an `n_atom × 3` gradient.
 //! - [`df_metric_hessian`]: the metric's second derivative contracted
-//!   into a `3 n_atom × 3 n_atom` Hessian, and its first derivative
-//!   uncontracted, `M¹`, which the Hessian's cross terms read.
+//!   into a `3 n_atom × 3 n_atom` Hessian, at one matrix or a run of
+//!   them, and its first derivative uncontracted, `M¹`, which the
+//!   Hessian's cross terms read.
+//! - [`df_metric_cubic`]: the metric's third derivative contracted into a
+//!   `(3 n_atom)³` tensor.
 //! - [`s_overlap_hessian`], [`t_kinetic_hessian`],
 //!   [`v_potential_en_hessian`]: the second nuclear derivatives of S, T
 //!   and V, each contracted with a caller's spherical matrix into a
@@ -74,6 +77,7 @@ compile_error!(
 
 mod boys;
 pub mod df_metric;
+pub mod df_metric_cubic;
 pub mod df_metric_gradient;
 pub mod df_metric_hessian;
 mod gradients;
