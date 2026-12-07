@@ -458,7 +458,9 @@ fn unordered_steps_overlap_in_time_and_never_in_bytes() {
 #[test]
 fn the_wrapper_takes_a_declared_lock_and_its_holders_never_overlap() {
     // b, c and e declare the manager's lock: unordered, they may be ready
-    // together, and run one at a time; each is handed the guard.
+    // together, and run one at a time; each is handed the guard. b and c
+    // share their scratch's bytes under it (`fb_core::pack::share_lock`),
+    // and each run checks its region was not written under it.
     let plan = plan(bus(Spec {
         manager: vec![1, 2, 4],
         ..Spec::default()
@@ -466,9 +468,15 @@ fn the_wrapper_takes_a_declared_lock_and_its_holders_never_overlap() {
     let executor = Executor::new(8);
     plan.budget(&executor).unwrap();
     for _ in 0..10 {
-        plan.execute(&executor).unwrap();
+        plan.execute(&executor)
+            .expect("no holder's scratch is stomped");
     }
     assert_eq!(plan.bus().most_holding.load(Ordering::Acquire), 1);
+    assert_eq!(
+        plan.output(B).address,
+        plan.output(C).address,
+        "b and c share their scratch"
+    );
     let eri = [LockId::Manager(ManagerId::Eri)];
     assert_eq!(plan.output(B).taken, eri);
     assert_eq!(plan.output(E).taken, eri);

@@ -1877,7 +1877,8 @@ even where every reduce is ordered. That promise is a test here:
 
 The best fuzz target in the tree is the packing (`fb_core::pack`). It is
 pure, CPU-only, and its invariant is short to state: two steps' scratch
-regions share bytes only if the DAG orders them. Beside it are the
+regions share bytes only if the DAG orders them or they hold one
+manager's lock. Beside it are the
 budget's ledger and an `Output` buffer's tenant records, whose promises
 are contracts too ("Postconditions and invariants", above). Each is
 driven by a [`proptest`](https://crates.io/crates/proptest) property that
@@ -1889,6 +1890,7 @@ the contracts on the path are the oracle.
 | `core/host/tests/pack_properties.rs::a_packing_keeps_unordered_regions_apart` | DAGs of up to 40 steps, up to one region each, empty, a few bytes or up to a TiB | `pack`'s postconditions: unordered regions apart, each inside the peak, the peak between the bound and the sum |
 | `core/host/tests/pack_properties.rs::the_bound_is_an_antichain_weighing_the_bound` | the same, denser in edges | `lower_bound`'s postcondition: its set an antichain weighing the bound |
 | `core/host/tests/pack_properties.rs::random_packings_overlap_only_ordered_steps` | the packing's DAGs | the closure against a depth-first search, exactly, and a packing the same packed twice; `pack`'s postconditions on the way |
+| `core/host/tests/pack_properties.rs::steps_holding_one_lock_are_ordered_and_no_others_are` | the packing's DAGs, each step holding one of three locks or none | the relation the packer keeps apart against a depth-first search and the locks, exactly; `pack`'s postconditions on the way |
 | `core/host/tests/primitives_properties.rs::split_rows_hands_each_task_its_own_rows` | up to five tasks of up to five rows each, and up to two rows past the last | each task's slice exactly its rows' entries of the packed triangle, asserted by the property |
 | `core/gpu/tests/budget_properties.rs::a_plan_keeps_its_counters_and_its_caps` | a dry ledger over one to three gpus and their caps, each of up to eight steps making up to six `mem_budget` calls of every kind, then the final node over a random DAG | each charge's and the final node's postconditions (every counter its rows' sum and what the node added, an accepted plan within every cap), the remainder claim's invariant, the packer's postconditions |
 | `core/gpu/tests/budget_properties.rs::a_buffers_tenants_stay_inside_it` | a host-backed device or pinned buffer, a layout of up to a dozen spans over it, some empty, and up to 40 carves, drops and reaches of the whole | the tenant records' invariant: every record a run of the allocation's bytes |

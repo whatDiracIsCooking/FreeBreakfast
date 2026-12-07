@@ -312,21 +312,29 @@ records and work lists. A step declares it in `mem_budget`,
 `budget.scratch(gpu, kind, bytes)`, which records a row and charges and
 allocates nothing; the final node packs it, and `run` is lent the region.
 
-**Two steps share scratch bytes only if the DAG orders them**, one
-reaching the other (`fb_core::pack`). A finished node is finished device
-work, so a path is a happens-before on the device as on the host, under
-any schedule; steps the DAG leaves unordered never share, whatever lock
-serializes them. The packer is first fit, largest first and then by step
-name, each region at the lowest offset clear of every unordered region
-already placed, so the offsets are the same every run. Its quality is not
-its safety: any placement that keeps unordered regions apart is safe, and
-a poorer one costs bytes. Beside the peak it reports the plain sum and the
-lower bound, the heaviest set of regions no two of which the DAG orders,
-so a DAG that packs badly shows itself. That every packing keeps unordered
-regions apart, ends each region by the peak and lies between the bound
-and the sum are `pack`'s postconditions, and that the bound's set is such
-a set weighing it `lower_bound`'s, checked on every packing a debug build
-makes.
+**Two steps share scratch bytes only if they never run at once**: the
+DAG orders them, one reaching the other, or both declare one manager's
+lock (`fb_core::pack`). A finished node is finished device work, so a
+path is a happens-before on the device as on the host, under any
+schedule. A manager's lock is the same promise without the order: the
+wrapper takes it before the NaN fill and `run` and releases it only
+after the step-end sync, failed or not
+([`programming_model.md`](programming_model.md), "Steps on rustflow"),
+so whichever holder goes first, its device work is finished before the
+next one's begins. The lock orders its holders and nothing they reach,
+so a step that follows one holder still keeps apart from the other. A
+GPU's lock is held over the same span, and the packer does not count it
+yet (#2845). Every other pair is unordered here. The packer is first
+fit, largest first and then by step name, each region at the lowest
+offset clear of every unordered region already placed, so the offsets
+are the same every run. Its quality is not its safety: any placement
+that keeps unordered regions apart is safe, and a poorer one costs
+bytes. Beside the peak it reports the plain sum and the lower bound, the
+heaviest set of regions no two of which are ordered, so a DAG that packs
+badly shows itself. That every packing keeps unordered regions apart,
+ends each region by the peak and lies between the bound and the sum are
+`pack`'s postconditions, and that the bound's set is such a set weighing
+it `lower_bound`'s, checked on every packing a debug build makes.
 
 **The step-end sync carries memory safety.** Pinned scratch needs it
 whole: the host writes pinned bytes inside `run`, and the device reads
