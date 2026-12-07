@@ -22,7 +22,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Slot};
-use fb_integrals::df_eri::EriDims;
+use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::pool::HostPool;
@@ -32,6 +32,7 @@ use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, cont
 use serde::Deserialize;
 
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
+use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
 use crate::steps::df_cubic::DfCubicOutput;
 use crate::steps::gradient::{DfGradientOutput, GradientOutput};
@@ -173,6 +174,9 @@ pub struct Config {
     /// The closed-shell DF-RHF Hessian; absent, no Hessian steps, which
     /// read the gradient's.
     pub hessian: Option<HessianTable>,
+    /// The closed-shell DF-RHF cubic force constants; absent, no cubic
+    /// steps, which read the Hessian's.
+    pub cubic: Option<CubicTable>,
     /// The closed-shell DF-MP2 energy; absent, no MP2 steps.
     pub mp2: Option<Mp2Table>,
     /// The `overlap` step's files ([`StepTable`]).
@@ -352,6 +356,7 @@ impl MoleculeTable {
 /// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[hessian] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"cubic"` | `"hessian"`'s chain with `[hessian] first_order_fock` set, then `one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `"hessian"`'s, and `[cubic]` | the Hessian's, `cubic.npy`, `cubic.json`; under `[cubic] terms` `cubic_e3.npy`, `cubic_e2.npy`, `cubic_e1.npy`, `cubic_e0.npy` |
 /// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
 /// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
 /// | `"mp2_hessian"` | `"mp2_gradient"`'s chain, `hessian_shell`, `mo_store`, `hessian_response` with its whole stacks, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[hessian]` (its `terms`, `tolerance`, `max_iterations`, `mo_store_product`, `explicit_orbital_hessian` and `one_electron_bytes`), `[stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json` |
@@ -377,7 +382,9 @@ impl MoleculeTable {
 /// files are `[mp2_hessian]`'s, and a `load` or `write` in `[hessian]` is
 /// refused at that table's line; `[hessian] tolerance` defaults to 1e-10
 /// there, and a `moment_derivatives` other than 1 is refused, `Unsupported`
-/// (`docs/mp2_hessian.md`, "Config").
+/// (`docs/mp2_hessian.md`, "Config"). `"cubic"` sets `[hessian]
+/// first_order_fock`, whose stacks its steps read, and defaults `[hessian]
+/// tolerance` to 1e-10, a set value kept (`docs/cubic.md`, "Config").
 ///
 /// An optional table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -426,6 +433,10 @@ pub enum Calculation {
     /// `"mp2_hessian"`: that DF-MP2 gradient, then its analytic nuclear
     /// Hessian and harmonic frequencies (`docs/mp2_hessian.md`).
     Mp2Hessian,
+    /// `"cubic"`: that DF-RHF Hessian, then the analytic cubic force
+    /// constants, Cartesian and in the normal modes ([`CubicTable`],
+    /// `docs/cubic.md`).
+    Cubic,
 }
 
 impl Calculation {
@@ -501,6 +512,30 @@ impl Calculation {
                     "hessian_response",
                     "hessian",
                     "mo_store",
+                    "stability",
+                    "multipoles",
+                ],
+            ),
+            Calculation::Cubic => (
+                "cubic",
+                &[
+                    "overlap",
+                    "core_hamiltonian",
+                    "guess",
+                    "orthogonalizer",
+                    "metric",
+                    "eri",
+                    "scf",
+                    "one_electron_gradient",
+                    "df_gradient",
+                    "gradient",
+                    "one_electron_hessian",
+                    "hessian_shell",
+                    "df_hessian",
+                    "hessian_response",
+                    "hessian",
+                    "mo_store",
+                    "cubic",
                     "stability",
                     "multipoles",
                 ],
@@ -583,7 +618,7 @@ impl Calculation {
 /// values are refused, so a calculation's open shell is refused by its
 /// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
 /// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 30] = [
+const OPTIONAL_TABLES: [OptionalTable; 31] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -646,6 +681,17 @@ const OPTIONAL_TABLES: [OptionalTable; 30] = [
                 .as_ref()
                 .map_or(Ok(()), |t| t.check(&c.molecule, d))
         },
+    },
+    OptionalTable {
+        name: "cubic",
+        load: |c| c.cubic.as_ref().is_some_and(|t| t.load),
+        write: |c| c.cubic.as_ref().and_then(|t| t.write),
+        writes: true,
+        planned_with: Some("hessian"),
+        span: |s| s.cubic.as_ref().map(toml::Spanned::span),
+        at: |c| c.cubic.as_mut().map(|t| &mut t.at),
+        absent: Absent::Default(|c| c.cubic = Some(CubicTable::default())),
+        check: |c, d| c.cubic.as_ref().map_or(Ok(()), |t| t.check(c, d)),
     },
     OptionalTable {
         name: "hessian",
@@ -1043,6 +1089,7 @@ struct Spans {
     stability: Option<toml::Spanned<toml::Value>>,
     gradient: Option<toml::Spanned<toml::Value>>,
     hessian: Option<toml::Spanned<toml::Value>>,
+    cubic: Option<toml::Spanned<toml::Value>>,
     mp2: Option<toml::Spanned<toml::Value>>,
     overlap: Option<toml::Spanned<toml::Value>>,
     core_hamiltonian: Option<toml::Spanned<toml::Value>>,
@@ -2176,6 +2223,89 @@ impl HessianTable {
     }
 }
 
+/// `[cubic]`: the analytic cubic force constants of the closed-shell
+/// DF-RHF, after the Hessian (`docs/cubic.md`, "Config"), every key at its
+/// default when absent. `calculation = "cubic"` reads it beside
+/// `[hessian]`, whose `first_order_fock` it sets and whose `tolerance`
+/// defaults to 1e-10 beside it, a set value kept: the 2n + 1 cubic is first
+/// order in the CPHF's residual (`docs/cubic.md`, "The CPHF's residual").
+/// Setup refuses, `Unsupported`: an open shell, at `[molecule]`'s spin
+/// line; a basis past the cubic kernels' reach
+/// ([`EriManager::cubic_reach`]); and `[hessian] cross_pair_threshold`,
+/// whose localized pairs the first-order stores do not take. `[hessian]
+/// first_order_fock = false` beside it is refused, `InvalidConfig`.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "calculation = \"cubic\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert!(!config.cubic.unwrap().terms);
+/// let hessian = config.hessian.unwrap();
+/// assert_eq!((hessian.tolerance, hessian.first_order_fock), (1e-10, true));
+/// let set = format!("{base}[hessian]\ntolerance = 1e-8\n[cubic]\nterms = true\n");
+/// let config = Config::parse(&set, Path::new(".")).unwrap();
+/// assert_eq!(config.hessian.unwrap().tolerance, 1e-8);
+/// assert!(config.cubic.unwrap().terms);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CubicTable {
+    /// The four groups E3, E2, E1 and E0 apart: `cubic.json`'s `terms`,
+    /// each group's norm and, where it has them, its Coulomb and exchange
+    /// parts', and `cubic_<group>.npy` beside the sum. Default false: the
+    /// sum alone.
+    pub terms: bool,
+    /// Whether the `cubic` step reads `cubic.npy` and `cubic.json` from
+    /// the run's input instead of summing the groups. Default false.
+    pub load: bool,
+    /// Whether the `cubic` step writes its files at its end; absent, the
+    /// step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+    /// Where the table was set, `<file>:<line>`: its own line.
+    #[serde(skip)]
+    at: String,
+}
+
+impl CubicTable {
+    /// Refuse an open shell and `[hessian] cross_pair_threshold`,
+    /// `Unsupported`, a basis past [`EriManager::cubic_reach`], and
+    /// `[hessian] first_order_fock = false`, `InvalidConfig`.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [cubic] is the closed-shell DF-RHF cubic \
+                 force constants",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        let at = &self.at;
+        if let Some(hessian) = config.hessian.as_ref() {
+            if hessian.cross_pair_threshold.is_some() {
+                return Err(Error::unsupported(format!(
+                    "{}: [hessian] cross_pair_threshold beside [cubic], whose first-order \
+                     stores take every occupied pair",
+                    hessian.at
+                )));
+            }
+            if !hessian.first_order_fock {
+                return Err(Error::config(format!(
+                    "{}: [hessian] first_order_fock = false beside [cubic], whose steps read \
+                     its stacks",
+                    hessian.at
+                )));
+            }
+        }
+        if config.eri.as_ref().is_some_and(|e| e.mode == EriMode::Df) {
+            EriManager::cubic_reach(&dims.eri)
+                .map_err(|e| e.with_context(format!("{at}: [cubic]")))?;
+        }
+        Ok(())
+    }
+}
+
 /// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
 /// DF-RHF, over the SCF's own fitted ERI, every key at its default when
 /// absent (`docs/mp2.md`, "Config"). There is no aux basis of its own: the
@@ -2688,6 +2818,23 @@ impl Config {
         {
             hessian.tolerance = crate::steps::mp2_hessian::CPHF_TOLERANCE;
         }
+        // `[cubic]` reads `hessian_response`'s first-order stacks, and is
+        // first order in the CPHF's residual: the flag set, the tolerance's
+        // default tighter, each where not spelled (`docs/cubic.md`,
+        // "Config").
+        if config.cubic.is_some()
+            && let Some(hessian) = config.hessian.as_mut()
+        {
+            let spelled = |key: &str| {
+                (spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get(key).is_some())
+            };
+            if !spelled("first_order_fock") {
+                hessian.first_order_fock = true;
+            }
+            if !spelled("tolerance") {
+                hessian.tolerance = crate::steps::cubic::CPHF_TOLERANCE;
+            }
+        }
         // `[hessian] terms` reads the gradient pass's split W.
         if config.hessian.as_ref().is_some_and(|h| h.terms)
             && let Some(gradient) = config.gradient.as_mut()
@@ -2850,6 +2997,7 @@ pub struct MainBus {
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
+    pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
     pub(crate) mp2: Slot<Mp2Output>,
     pub(crate) mp2_density: Slot<Mp2DensityOutput>,
@@ -3037,6 +3185,7 @@ impl MainBus {
             hessian_response: Slot::new(),
             stability: Slot::new(),
             hessian: Slot::new(),
+            cubic: Slot::new(),
             mp2_pairs: Slot::new(),
             mp2: Slot::new(),
             mp2_density: Slot::new(),
@@ -3120,7 +3269,8 @@ mod tests {
     #[test]
     fn every_table_a_calculation_reads_is_an_optional_table() {
         use Calculation::{
-            Gradient, Guess, Hessian, Localization, Mp2, Mp2Gradient, Mp2Hessian, Overlap, Rhf,
+            Cubic, Gradient, Guess, Hessian, Localization, Mp2, Mp2Gradient, Mp2Hessian, Overlap,
+            Rhf,
         };
         for calculation in [
             Overlap,
@@ -3132,6 +3282,7 @@ mod tests {
             Mp2,
             Mp2Gradient,
             Mp2Hessian,
+            Cubic,
         ] {
             let (name, reads) = calculation.row();
             for read in reads {

@@ -433,7 +433,9 @@ stores do not take. An optional `[cubic]` table:
 | `terms` | `false` | Write the four groups beside their sum, each with Coulomb and exchange apart where it has them |
 
 Under `calculation = "cubic"`, `[hessian] tolerance` defaults to 1e-10
-("The CPHF's residual"); a set value is kept. `[scf]`, `[eri]`,
+("The CPHF's residual"); a set value is kept. `[hessian]
+first_order_fock` is set, and `first_order_fock = false` beside `[cubic]`
+is refused, `InvalidConfig`. `[scf]`, `[eri]`,
 `[gradient]` and the rest of `[hessian]` keep their defaults.
 `examples/cubic.toml` runs it on water (#2806).
 
@@ -477,7 +479,10 @@ hessian_shell ─┬─ one_electron_cubic
 - **`cubic`**, on gpu0 under its lock: the four groups' sum, its largest
   asymmetry under index permutation and its largest sum over the atoms on
   an index, then the symmetrized tensor; the cubic force constants in the
-  Hessian's normal modes, one transform (#2806).
+  Hessian's normal modes, one transform (#2806): the `hessian` step's
+  harmonic analysis run again on its total, which hands over the
+  internal modes `L = M^(−1/2) V` beside the frequencies, then three
+  gemms over the tensor.
 
 `hessian_response` keeps its first-order stacks for them behind a plan
 flag the run sets, `[hessian] first_order_fock` (#2797), its stacks
@@ -493,13 +498,19 @@ in the xyz file's atom order; and `cubic.json`:
 - `asymmetry`, the largest `|E^xyz − E^σ(xyz)|` of the groups' sum over
   the permutations σ, which symmetrizing discards;
 - `sum_rule`, the largest `|Σ_A E^(3A+k) y z|`;
-- `normal_modes`: `phi`, the cubic force constants `Σ_xyz L_xi L_yj L_zk
-  E^xyz` over the vibrational modes the harmonic analysis returns, in its
-  order, L the mass-weighted modes, in hartree/(bohr³ Da^{3/2}); and
-  `phi_cm`, the same in the reduced normal coordinates, cm⁻¹;
-- under `terms = true`, `terms`: `e3`, `e2`, `e1`, `e0`, each with
-  `coulomb` and `exchange` where the group has them, as norms and as
-  `cubic_<group>.npy`.
+- `max_abs`, the tensor's largest element;
+- `normal_modes`: `frequencies`, the Hessian's, cm⁻¹; `modes`, L, `3 n_atom`
+  rows of a value a mode, Da^{−1/2}; `phi`, the cubic force constants
+  `Σ_xyz L_xi L_yj L_zk E^xyz` over the vibrational modes the harmonic
+  analysis returns, in its order, L the mass-weighted modes, in
+  hartree/(bohr³ Da^{3/2}); `phi_cm`, the same in the reduced normal
+  coordinates `q_i = √ω_i Q_i`, `Φ_ijk / √|ω_i ω_j ω_k|` in atomic units,
+  cm⁻¹, an imaginary mode by its modulus; and `units`;
+- under `terms = true`, `terms`: `e3`, `e2`, `e1`, `e0`, each group's
+  Frobenius norm `norm`, and for `e3`, `e2` and `e1` the norms of
+  `df_cubic`'s `coulomb` and `exchange` parts, the groups' parts that
+  split (E1's derivative J/K terms and E0 do not); each group as summed,
+  before symmetrizing, as `cubic_<group>.npy`.
 
 The Hessian's products are written too, as the chain ran it. The file
 rows are [`step_files.md`](step_files.md)'s (#2806).

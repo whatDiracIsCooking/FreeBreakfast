@@ -40,7 +40,9 @@
 //! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
 //! `scf`, `mo_store` and `hessian_shell`, and `hessian` reads the
-//! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads
+//! three, `gradient` and `df_gradient`. With `[cubic]` (`calculation =
+//! "cubic"`), `cubic` reads `hessian`, `one_electron_cubic`, `df_cubic`
+//! and `cubic_response`. With `[mp2]`, `mp2_pairs` reads
 //! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
 //! The DF-MP2 gradient's `mp2_density` reads `scf` and `mp2_pairs`, and
 //! `mp2_lagrangian` reads `eri`, `scf` and `mp2_density`, and
@@ -83,6 +85,7 @@
 //! | [`DfHessianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the explicit pass's three-center term, Coulomb's and exchange's apart under `[hessian] terms`, and the two cross terms, `3 n_atom × 3 n_atom` each, on the host | on every GPU, [`EriManager::hessian_scratch`]'s: the records, the Coulomb pair's fitted vector, the accumulators and the Gram blocks, each with its host end; on gpu0 M¹, `3 n_aux²`, its host end and d's |
 //! | [`HessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the Hessian's response part `H_resp`, `3 n_atom × 3 n_atom`, the CPHF's U and residuals, and the MO stacks over every coordinate, on the host | on gpu0: [`EriManager::gradient_scratch`]'s, then M¹, a batch of atoms' AO stacks, MO blocks, B and U, the CPHF's vectors and the closing products; their pinned staging |
 //! | [`HessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its five terms; its asymmetry and sum rule, the CPHF's record, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
+//! | [`CubicStep`] | gpu0 | gpu0 | the cubic force constants, `(3 n_atom)³`, symmetrized, and under `[cubic] terms` its four groups; its asymmetry and sum rule, the Hessian's frequencies and modes, and the constants in the normal modes, on the host | on gpu0, the harmonic analysis's, then the transform's: the tensor, L, two half-transformed stacks and Φ, `4 (3 n_atom)³ + (3 n_atom)²`; their pinned ends and V's |
 //! | [`Mp2PairsStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | B_ia, B in the (active occupied, virtual) block, `n_aux × n_vir × n_occ`, on the host heap | none of its own: the transform's batches are tenants of the ERI buffer, made at [`EriManager::transform_least`] |
 //! | [`Mp2Step`] | gpu0, one ring stream | gpu0 | the DF-MP2 pair energies, `n_occ × n_occ × 2`, E_os, E_ss and the total energy, on the host | on gpu0, within `[mp2] mem_per_gpu`: B_ia whole or two blocks of it, one block pair's `(ia\|jb)`, the active orbital energies and the pair energies; pinned, one block of B_ia and the energies' host ends |
 //! | [`Mp2DensityStep`] | every GPU, one ring stream each | every GPU's | Γ_ia, laid out as B_ia, on the host heap, and the unrelaxed density's P_ij and P_ab; the pair energies, E_os, E_ss and the total energy, as [`Mp2Step`]'s | on every GPU, within `[mp2] mem_per_gpu`: the density phase's ([`fb_mp2::DensityPhase`]), the active orbital energies and the pair energies; pinned, its staging and landing and the energies' and the pair energies' host ends |
@@ -143,9 +146,10 @@ use crate::steps::Files;
 
 pub use bus::MultipolesTable;
 pub use bus::{
-    BasisTable, Calculation, Config, Dims, EriMode, EriTable, GradientTable, GuessTable, GuessType,
-    HessianTable, LocalizationMode, LocalizationTable, MainBus, MoleculeTable, Mp2Table,
-    ResourcesTable, ScfTable, Shared, StabilityKind, StabilityTable, StepTable,
+    BasisTable, Calculation, Config, CubicTable, Dims, EriMode, EriTable, GradientTable,
+    GuessTable, GuessType, HessianTable, LocalizationMode, LocalizationTable, MainBus,
+    MoleculeTable, Mp2Table, ResourcesTable, ScfTable, Shared, StabilityKind, StabilityTable,
+    StepTable,
 };
 /// The conventional ERI's manager, `eri`'s with `[eri] mode =
 /// "conventional"` ([`Eri`]).
@@ -157,6 +161,7 @@ pub use fb_integrals::df_eri::{
     ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
+pub use steps::cubic::{CubicOutput, CubicStep};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
 pub use steps::eri::{Eri, EriStep};
@@ -195,7 +200,8 @@ pub use steps::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 /// `[localization]`, the stability check with `[stability]`, the multipole
 /// moments with `[multipoles]` ([`Mp2MultipolesStep`] beside
 /// `"mp2_gradient"`, [`MultipolesStep`] beside the others), the three gradient steps with `[gradient]`, the four
-/// Hessian steps with `[hessian]`, the two MP2 steps with `[mp2]` (`mp2_pairs`
+/// Hessian steps with `[hessian]`, after them `one_electron_cubic`,
+/// `df_cubic`, `cubic_response` and `cubic` with `[cubic]`, the two MP2 steps with `[mp2]` (`mp2_pairs`
 /// alone with `"mp2_gradient"` and `"mp2_hessian"`, whose `mp2_density`
 /// gives the energy), the DF-MP2 gradient's five steps with
 /// `"mp2_gradient"`, and with
@@ -319,6 +325,14 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                     add(d, shared, DfHessianStep)?;
                     add(d, shared, HessianStep)?;
                 }
+            }
+            // The cubic after the Hessian, over its first-order stacks
+            // (`docs/cubic.md`, "Steps").
+            if config.cubic.is_some() {
+                add(d, shared, OneElectronCubicStep)?;
+                add(d, shared, DfCubicStep)?;
+                add(d, shared, CubicResponseStep)?;
+                add(d, shared, CubicStep)?;
             }
             // The gradient's chain takes the energy from `mp2_density`'s
             // walk, and plans no `mp2` (`docs/mp2_gradient.md`, "Steps").

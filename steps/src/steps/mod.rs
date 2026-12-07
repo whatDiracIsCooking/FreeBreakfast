@@ -19,6 +19,7 @@ macro_rules! solver_flag {
 
 pub mod core_hamiltonian;
 pub(crate) mod cphf;
+pub mod cubic;
 pub mod cubic_response;
 pub mod df_cubic;
 pub mod eri;
@@ -143,7 +144,7 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> 
 /// The steps that say something: a step's row here is all
 /// [`Run::report`](crate::Run::report) and `timing.json`
 /// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 21] = [
+static REPORTS: [Reporter; 22] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
     Reporter::of::<localization::LocalizationStep>(),
@@ -152,6 +153,7 @@ static REPORTS: [Reporter; 21] = [
     Reporter::of::<gradient::GradientStep>(),
     Reporter::of::<hessian_response::HessianResponseStep>(),
     Reporter::of::<hessian::HessianStep>(),
+    Reporter::of::<cubic::CubicStep>(),
     Reporter::of::<mp2::Mp2PairsStep>(),
     Reporter::of::<mp2::Mp2Step>(),
     Reporter::of::<mp2_gradient::Mp2DensityStep>(),
@@ -605,7 +607,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 34, "the steps");
+        assert_eq!(steps, 35, "the steps");
     }
 
     /// The triangle at the front, written out in place, is the symmetric

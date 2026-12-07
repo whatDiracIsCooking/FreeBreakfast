@@ -25,6 +25,7 @@ What a config can ask for today, each with a runnable example under
 | RHF and ROHF over the conventional four-index ERI | `conventional_rhf.toml`, `conventional_rohf.toml` |
 | Analytic DF-RHF nuclear gradient | `gradient.toml` |
 | Analytic DF-RHF Hessian and harmonic frequencies | `hessian.toml` |
+| Analytic DF-RHF cubic force constants, Cartesian and in the normal modes | `cubic.toml` |
 | Closed-shell DF-MP2 energy over the SCF's own fit, frozen core by default | `mp2.toml` |
 | Closed-shell DF-MP2 analytic nuclear gradient over the SCF's own fit, frozen core included | `mp2_gradient.toml` |
 | Closed-shell DF-MP2 analytic Hessian and harmonic frequencies over the SCF's own fit, frozen core included | `mp2_hessian.toml` |
