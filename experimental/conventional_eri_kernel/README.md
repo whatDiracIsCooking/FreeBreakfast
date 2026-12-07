@@ -5,17 +5,25 @@ How much faster do the conventional (full) ERI kernels in
 of #2858, and which of them should go into the FelizJueves emitter? Each one
 was applied by hand to a copy of a committed kernel and timed on the RTX 3080.
 
-**Answer.** Unrolling the folds (candidate 3) is the big win: 3.1× on
+**Answer.** Unrolling the folds (candidate 3) is the big win at d: 3.1× on
 `seri<2,2,2,2>` by itself. Taken together, the restructurings make that
 kernel 4.4× faster (3219 → 733 ms). Folding the `exp` prefactor into `s`
-(candidate 4) makes `seri<0,0,1,1>` 1.45× faster. Carry 1, 2, 3, 4 and 6;
-drop 5.
+(candidate 4) makes `seri<0,0,1,1>` 1.45× faster. Carry 1, 2, 4 and 6, and
+3 only below g; drop 5.
+
+**At g it does not carry.** The same unrolling on `seri<4,4,4,4>` gives
+0.98× at molecule scale. Both classes are bound by local-memory traffic to
+DRAM. At d, constant indices let that state stay in registers. At g there is
+far too much per-thread state (`R[969]` alone is 7.75 KB a thread) for
+registers to hold, so unrolling has nothing to remove ("(gg|gg): the
+triage", below).
 
 ## What is here
 
 | File | What |
 |------|------|
-| `kernels/seri_{0011,2222}_v0.cu` | The committed kernels at c01ce73d, renamed (`seri<…>` → `seri_…_v0`) and run through the tree's clang-format, otherwise unchanged |
+| `kernels/seri_{0011,2222,4444}_v0.cu` | The committed kernels at c01ce73d, renamed (`seri<…>` → `seri_…_v0`) and run through the tree's clang-format, otherwise unchanged |
+| `kernels/seri_4444_v3u.cu` | `seri_4444_v0.cu` with `#pragma unroll` on every loop of its G and Vk folds (candidate 3 alone), and its tables renamed |
 | `kernels/e_axis_22.inc`, `kernels/r_8.inc` | Two generated blocks cut verbatim out of the committed `seri_2222.cu`: the per-axis E tables (the bra's and the ket's) and Boys plus `R[165]` |
 | `kernels/e_axis_22_noexp.inc` | The E tables with `E^{00}_0 = 1.0` (candidate 4) |
 | `kernels/seri_2222_variants.cuh` | `seri<2,2,2,2>` written around those blocks, with candidates 1–6 switched on cumulatively by `V` (and `NR`, the bra rows per thread). Up to V = 2 its loops are the committed loops |
@@ -27,6 +35,7 @@ drop 5.
 ```bash
 experimental/conventional_eri_kernel/build.sh
 experimental/conventional_eri_kernel/run.sh 24 40 5   # atoms (22|22), atoms (00|11), timed reps
+experimental/conventional_eri_kernel/bench 4444 12 3  # (gg|gg); hold the card yourself
 ```
 
 The build needs only nvcc and the tree's submodules (`deps/FelizJueves/include`
@@ -45,6 +54,8 @@ is screened.
   committed launch shape gives 1.13 M threads, many waves on 68 SMs. The
   packing and the row batch are the tree's (`pidx(m,n) = m(m+1)/2 + n`, every
   row in one batch).
+- **(44|44)**: the same, one g shell a centre, with the d shells' exponents
+  and coefficients.
 - **(00|11)**: 40 centres with two s shells and one p shell each, 3,240 (s,s)
   pairs, 820 (p,p) pairs and 2.66 M tasks. The packing numbers the (s,s) AO
   pairs first, so the batch is the 7260 × 3240 block of (p,p) rows and (s,s)
@@ -87,6 +98,72 @@ measured against v5).
 | v0 committed | 349.3 | 1.00 | 0 B | 124 | 0 |
 | v4 exp folded into s (4) | 240.2 | **1.45** | 0 B | 98 | 2.0e-16 |
 
+### (gg|gg): the triage
+
+Is candidate 3 worth carrying at g, and if not, what binds the class? One
+change, `#pragma unroll` on the committed `seri<4,4,4,4>`'s G and Vk folds,
+answers it, alongside one Nsight Compute pass per kernel. The sums keep their
+order, so the output is bitwise the committed kernel's (deviation 0 in every
+run).
+
+**Built** (`build.sh`, sm_86):
+
+| | Machine code | ptxas | Registers | Stack frame | Spill loads |
+|---|---:|---:|---:|---:|---:|
+| `seri_4444_v0` committed | 17,672 instructions | 1.3 s | 255 | 30,232 B | 11,228 B |
+| `seri_4444_v3u` unrolled | 69,360 instructions | 6.9 s | 255 | 30,200 B | 24,488 B |
+
+**Timed** (card held, the median of three timed runs after the warm-up):
+
+| Centres | Tasks | Threads | v0 (ms) | v3u (ms) | Speedup |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 55 | 4,455 | 930 | 365 | 2.55 |
+| 6 | 231 | 18,711 | 1,761 | 1,537 | 1.15 |
+| 8 | 666 | 53,946 | 4,256 | 4,009 | 1.06 |
+| 12 | 3,081 | 249,561 | **17,480** | **17,824** | **0.98** |
+
+At 255 registers the 3080 holds 8 warps an SM, about 17,000 threads, so
+only the 4-centre launch fits in one wave. The gain shrinks as the launch
+fills the card and is gone at molecule scale.
+
+**Profiled** (Nsight Compute; the (dd|dd) at 12 centres, the (gg|gg) at 6):
+
+| | `seri<2,2,2,2>` committed | `seri<4,4,4,4>` unrolled |
+|---|---:|---:|
+| DRAM throughput | 86.8% (642 GB/s) | 72.8% (538 GB/s) |
+| Issue slots busy | 8.9% | 1.5% |
+| Executed IPC | 0.36 | 0.07 |
+| L1 / L2 hit rate | 24% / 18% | 14% / 36% |
+| Occupancy, theoretical / achieved | 25% / 24% | 16.7% / 16.0% |
+
+The committed `seri<4,4,4,4>` could not be profiled. Its launch hit the
+driver's launch timeout under instrumentation in every replay mode tried
+(kernel, then application with only the throughput section), while the
+same launch runs in 1.76 s unprofiled. It is 1.15× slower than the unrolled
+form on the same input, so it is at least as starved.
+
+**What this says.** Both classes are bound by DRAM traffic, and the traffic
+is local memory: the per-thread arrays (`R`, `Er`, `G`, the E tables) are
+indexed at run time, so they live on the stack, and the stack misses L1 and
+L2. At d that state is small, about 4 KB a thread. Constant indices let
+ptxas keep much of it in registers (the stack frame drops by 1 KB, v3's 3.1×),
+so the traffic falls. At g it is 30 KB a thread, which
+across 17,000 resident threads is about 500 MB, a hundred times the 3080's
+5 MB L2. No register file holds `R[969]`, so constant indices change the
+instruction stream, not the traffic: the issue slots are 98.5% idle either
+way. Neither index arithmetic nor the FP64 pipe binds at g.
+
+The lever at g is therefore traffic per thread: state that every row thread
+holds and rebuilds by itself. The committed launch gives each of a task's
+81 row threads its own `R[969]`, Boys and ket tables. A warp-shared tower
+(`R` and the bra tables formed once into shared memory, the lanes over the
+rows), the form `ssd2eri3` takes at ⟨2,4,4⟩ and ⟨4,4,4⟩
+(`docs/hessian.md`, "Stack at g") for 0.62–0.90× the time, removes that
+copy. Candidate 6 as built here (rows a thread, in each thread's stack)
+does the opposite at g: about 3 KB more stack a row, on 30 KB already.
+Where between d and g candidate 3 stops paying was not measured; f is
+the class to time.
+
 ### The tolerance
 
 The variants change only the order of the sums and, in candidate 4, where
@@ -111,15 +188,18 @@ The carried ones are FelizJueves#794.
    short next to the folds. But it needs no extra storage at one row a
    thread (NR × 35 doubles at NR rows), and it removes work that grows with
    the ket contraction depth.
-3. **Unrolled, constant-indexed folds: carry, first.** This is the whole
-   story: 3.13× on top of v2. With every Hermite index a constant, the
-   `/6`s and multiplies disappear, `R`, `Er` and `G` are addressed at
-   immediate offsets, and ptxas holds more of them in registers (the stack
-   frame drops from 4336 B to 3344 B). The emitter can write the loops
-   unrolled or emit straight-line folds; either way the index must be a
-   compile-time constant. Only the `G` and `Vk` folds were unrolled here.
-   `Er`'s formation and the scatter's transform still run rolled, since they
-   run once per bra record and once per task.
+3. **Unrolled, constant-indexed folds: carry below g, first.** At d this
+   is the whole story: 3.13× on top of v2. With every Hermite index a
+   constant, `R`, `Er` and `G` are addressed at immediate offsets and ptxas
+   holds more of them in registers (the stack frame drops from 4336 B to
+   3344 B), which cuts the local-memory traffic the kernel is bound by. The
+   emitter can write the loops unrolled or emit straight-line folds; either
+   way the index must be a compile-time constant. Only the `G` and `Vk`
+   folds were unrolled here. `Er`'s formation and the scatter's transform
+   still run rolled, since they run once per bra record and once per task.
+   **At g it gives 0.98×** and four times the machine code ("(gg|gg): the
+   triage"), so the emitter needs a cap. Where the cap falls between d and g
+   is open; f decides it.
 4. **exp folded into s: carry.** It gives 1.45× on (00|11), where six `exp`s
    are a large share of a short inner loop, and is still worth 1% at (22|22).
    It also lowers (00|11) from 124 to 98 registers. **Caveat for the
@@ -142,8 +222,10 @@ The carried ones are FelizJueves#794.
    times threads is where the cap binds. The emitter already has the "chunk
    of N bra rows" parameter (the committed kernel's launch comment); this
    sets N above 1, chosen per class by a stack budget that has to suit many
-   cards, not by the 3080's optimum.
+   cards, not by the 3080's optimum. At g the per-thread form adds traffic
+   to a class already bound by it; the sharing that pays there is the
+   warp-shared tower ("(gg|gg): the triage"), which was not built here.
 
-Not timed: other classes, the HIP build, or a full SCF's conventional pass.
-These are two classes on one card, enough to rank the candidates. They are
-not a ladder.
+Not timed: the f classes, every candidate but 3 at g, the warp-shared tower,
+the HIP build, or a full SCF's conventional pass. These are three classes on
+one card, enough to rank the candidates. They are not a ladder.
