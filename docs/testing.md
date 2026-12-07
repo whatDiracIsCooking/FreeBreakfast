@@ -1710,7 +1710,9 @@ its cargo half.
     from, and an unchanged tree's rerun, cannot fail it. The first floors
     are a run at f77766e9 (#2301, the same card), which is the baseline
     below rounded down in every row but `fb-diis`'s: #2409's EDIIS at
-    ROHF took it from 62/65 to 85/97, 87.6 %.
+    ROHF took it from 62/65 to 85/97, 87.6 %. Every floor was set again
+    from the run at c74f57d6 (#2862), the first to count each line once
+    with the lines' exclusions left out; none fell.
   - **Only up:** a PR that raises a crate's number raises its floor in the
     same PR, to the number its `test.py coverage` run prints (the review
     holds that; the nightly's `raise` lines say what a floor can rise to).
