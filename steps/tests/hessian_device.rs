@@ -878,14 +878,14 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
     let screened = at_defaults(None, true, true);
     assert_eq!(none.dropped, 0, "threshold 0 drops nothing");
     assert!(screened.dropped >= 1, "the default screen drops a pair");
-    let (s_e, s_f) = column_sensitivities(&none, &screened);
-    let (lambda_min, lambda_max) = orbital_hessian_bounds(&none);
+    let (s_e, s_f) = column_sensitivities(none, screened);
+    let (lambda_min, lambda_max) = orbital_hessian_bounds(none);
     let (mu, r, beta) = (REDUCED_EXPONENT, largest_distance(), screened.dropped_bound);
     let u = none.u.max(screened.u);
     let largest_residual = |run: &AtDefaults| max_abs(&run.cphf_residuals);
     let explicit = s_e * (4.0 * mu * mu * r * r + 2.0 * mu) * beta;
     let first = 8.0 * u * none.c_norms * s_f * 2.0 * mu * r * beta;
-    let cphf = 4.0 * u * (largest_residual(&none) + largest_residual(&screened));
+    let cphf = 4.0 * u * (largest_residual(none) + largest_residual(screened));
     let term_max = |name: &str| max_abs(&none.terms.iter().find(|t| t.0 == name).unwrap().1);
     let scale = 4.0
         * ["one_electron", "nuclear_repulsion", "coulomb", "exchange"]
@@ -935,8 +935,8 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
         none.c_norms,
         none.residual,
         screened.residual,
-        largest_residual(&none),
-        largest_residual(&screened),
+        largest_residual(none),
+        largest_residual(screened),
         scale * turn,
         max_abs(&none.hessian),
     );

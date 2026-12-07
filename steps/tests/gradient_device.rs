@@ -230,7 +230,8 @@ fn zinc_hydride_in_cc_pvtz_matches_pyscf() {
 }
 
 /// The default screen against none, each SCF at the tight commutator, the
-/// unscreened run a Hessian for its U.
+/// unscreened run a Hessian for its U and the screened one too, the run
+/// [`the_default_scf_tolerances_keep_the_gradient`] compares, shared.
 ///
 /// **The bar,** per component: the two runs' convergence errors, each
 /// `convergence_error` at its own final commutator, and the screen's own.
@@ -260,12 +261,14 @@ fn zinc_hydride_in_cc_pvtz_matches_pyscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_gradient() {
     let none = at_defaults(Some(0.0), true, true);
-    let screened = at_defaults(None, true, false);
+    // A Hessian run, as `the_default_scf_tolerances_keep_the_gradient`'s
+    // tight one is, so the binary runs it once (`at_defaults`).
+    let screened = at_defaults(None, true, true);
     assert_eq!(none.dropped, 0, "threshold 0 drops nothing");
     assert!(screened.dropped >= 1, "the default screen drops a pair");
     assert_eq!(none.dropped_bound, 0.0, "nothing dropped, nothing bound");
     let u = none.u;
-    let (s_e, s_f) = column_sensitivities(&none, &screened);
+    let (s_e, s_f) = column_sensitivities(none, screened);
     let explicit = 2.0 * REDUCED_EXPONENT * largest_distance() * s_e;
     let response = 4.0 * u * none.c_norms * s_f;
     let bar = screened.dropped_bound * (explicit + response)

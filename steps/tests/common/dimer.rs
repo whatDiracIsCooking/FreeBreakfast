@@ -106,8 +106,27 @@ pub struct AtDefaults {
 }
 
 /// [`AtDefaults`] of the stretched dimer, run, a Hessian when `hessian`
-/// (its gradient the same step's) and a gradient otherwise.
-pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaults {
+/// (its gradient the same step's) and a gradient otherwise: run once a
+/// test binary for each set of arguments and shared by the cases that ask
+/// for it, so a binary whose cases compare against the same run pays for
+/// it once (#2830).
+pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> &'static AtDefaults {
+    type Runs = Vec<((Option<u64>, bool, bool), &'static AtDefaults)>;
+    static RUNS: std::sync::Mutex<Runs> = std::sync::Mutex::new(Vec::new());
+    let key = (schwarz.map(f64::to_bits), tight, hessian);
+    let mut runs = RUNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, found)) = runs.iter().find(|(k, _)| *k == key) {
+        return found;
+    }
+    let found: &'static AtDefaults = Box::leak(Box::new(run_at_defaults(schwarz, tight, hessian)));
+    runs.push((key, found));
+    found
+}
+
+/// [`at_defaults`]' run.
+fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaults {
     // FULL CHAIN: the screen and the SCF's tolerances are what these cases
     // compare, so each run converges its own SCF under them.
     let mut config = super::reference_config(&stretched_dimer(), "dimer_");
