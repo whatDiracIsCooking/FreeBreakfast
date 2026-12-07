@@ -133,6 +133,7 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
     h: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
     check_cells(
+        KERNEL,
         &cells,
         n_cell,
         (n_rec, n_aux_rec),
@@ -184,10 +185,13 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
 /// bra record range inside `[0, n_rec]`, its aux record range inside
 /// `[0, n_aux_rec]`, its bra, ket and aux shells' spherical blocks inside
 /// `n_ao`, `n_ao` and `n_aux`, and its three atoms inside `[0, n_atom)`:
-/// what the kernel indexes by. A momentum outside the table gives the
-/// block it gives: the launcher refuses that class before reading a cell.
+/// what `kernel`, which each message names, indexes by. A momentum outside
+/// the table gives the block it gives: the launcher refuses that class
+/// before reading a cell. The third derivative's cells are these
+/// ([`three_center_cubic_class`](crate::three_center_cubic_class)).
 #[track_caller]
-fn check_cells(
+pub(crate) fn check_cells(
+    kernel: &str,
     cells: &impl HostSlice<i32>,
     n_cell: usize,
     (n_rec, n_aux_rec): (usize, usize),
@@ -204,11 +208,11 @@ fn check_cells(
         let (b0, b1, p0, p1) = (field(0, k), field(1, k), field(2, k), field(3, k));
         assert!(
             inside(b0, b1, n_rec),
-            "{KERNEL}: cell {k}'s bra records [{b0}, {b1}) are not inside [0, {n_rec})"
+            "{kernel}: cell {k}'s bra records [{b0}, {b1}) are not inside [0, {n_rec})"
         );
         assert!(
             inside(p0, p1, n_aux_rec),
-            "{KERNEL}: cell {k}'s aux records [{p0}, {p1}) are not inside [0, {n_aux_rec})"
+            "{kernel}: cell {k}'s aux records [{p0}, {p1}) are not inside [0, {n_aux_rec})"
         );
         for (f, which, l, end) in [
             (4, "bra", la, n_ao),
@@ -218,7 +222,7 @@ fn check_cells(
             let off = field(f, k);
             assert!(
                 inside(off, off + width(l), end),
-                "{KERNEL}: cell {k}'s {which} block [{off}, {}) is not inside [0, {end})",
+                "{kernel}: cell {k}'s {which} block [{off}, {}) is not inside [0, {end})",
                 off + width(l)
             );
         }
@@ -226,7 +230,7 @@ fn check_cells(
             let atom = field(f, k);
             assert!(
                 0 <= atom && atom < n_atom as i64,
-                "{KERNEL}: cell {k}'s {which} atom {atom} is not inside [0, {n_atom})"
+                "{kernel}: cell {k}'s {which} atom {atom} is not inside [0, {n_atom})"
             );
         }
     }

@@ -24,6 +24,7 @@
 //! | `three_center_gradient_class(stream, la, lb, lp, n_bra_rec, bra, …)` (`.../gradient`), Γ Cartesian in the bra | [`fb_three_center_gradient_class`], the launcher over the workspace's fully spherical `ssgeri3<la, lb, lP>`, the bra records a class view, Γ spherical in all three indices, and [`FB_THREE_CENTER_GRADIENT_CELL_FIELDS`], with [`FB_THREE_CENTER_GRADIENT_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_gradient_class`] |
 //! | `three_center_derivative_class(stream, la, lb, lp, n_bra_rec, bra, …, n_blk, aux0, x)` (`.../gradient`), `X` Cartesian, the cells the gradient's | [`fb_three_center_derivative_class`], the launcher over the workspace's fully spherical, uncontracted `ssxeri3<la, lb, lP>`, `X` spherical in all three indices, each cell's aux offset relative to the block (no `aux0`), over a row window of `X` (`row0`, `n_row`), and [`FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS`], the gradient cell's first seven, with [`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_derivative_class`] |
 //! | `three_center_hessian_class(stream, la, lb, lp, n_bra_rec, bra, …)` (`.../hessian`), Γ Cartesian in the bra | [`fb_three_center_hessian_class`], the launcher over the workspace's fully spherical `ssd2eri3<la, lb, lP>`, one warp a cell, its arguments and cells the gradient's, the accumulator `3 n_atom × 3 n_atom`, and [`FB_THREE_CENTER_HESSIAN_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_hessian_class`] |
+//! | nothing: the C++ tree has no third derivative | [`fb_three_center_cubic_class`], the launcher over the workspace's fully spherical `ssd3eri3<la, lb, lP>`, its arguments and cells the Hessian's, the accumulator `(3 n_atom)³`, and [`FB_THREE_CENTER_CUBIC_MAX_MOMENTUM`], [`FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM`], its limits, f and i; the safe call is [`three_center_cubic_class`] |
 //! | `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` (f and i) | [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`], the energy's, raised to g and l = 8; [`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`], [`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`], the gradient's and the Hessian's, raised with them |
 //! | `kThreeCenterAuxFields` | [`FB_THREE_CENTER_AUX_FIELDS`], for the safe layer to size its segments by; `kThreeCenterCellFields`, the square cell's, has nothing (#1725) |
 //! | `kThreeCenterBraFields`, the packed bra records' segment count | nothing: the bra records cross as a class view, a field per pointer |
@@ -67,6 +68,9 @@
 //! - [`three_center_hessian_class`], one class's share of
 //!   `Σ Γ d²(mn|P)/dR dR` through [`fb_three_center_hessian_class`]
 //!   (`ssd2eri3<la, lb, lP>`), its cells checked as the gradient's are.
+//! - [`three_center_cubic_class`], one class's share of
+//!   `Σ Γ d³(mn|P)/dR dR dR` through [`fb_three_center_cubic_class`]
+//!   (`ssd3eri3<la, lb, lP>`), its cells checked as the Hessian's are.
 //! - [`packed_gather`], a packed batch gathered into square matrices
 //!   through [`fb_packed_gather`], over the [`GatherTables`] that
 //!   [`gather_tables`] made: each column's row and column checked inside
@@ -97,6 +101,7 @@ mod bindings;
 mod conventional;
 mod mmd_records;
 mod packed_gather;
+mod three_center_cubic;
 mod three_center_derivative;
 mod three_center_gradient;
 mod three_center_hessian;
@@ -113,6 +118,7 @@ pub use mmd_records::{
     rank_at, rec_begin_at, record_bound, shells_len, tables_len,
 };
 pub use packed_gather::{GatherTables, Gathered, gather_tables, packed_gather};
+pub use three_center_cubic::three_center_cubic_class;
 pub use three_center_derivative::three_center_derivative_class;
 pub use three_center_gradient::three_center_gradient_class;
 pub use three_center_hessian::three_center_hessian_class;

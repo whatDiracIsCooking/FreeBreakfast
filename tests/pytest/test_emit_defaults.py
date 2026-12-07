@@ -31,7 +31,8 @@ _FJ = _ROOT / "deps/FelizJueves"
 # there: the Boys routine (eval_boys.h and its 21 orders) twice, one text;
 # the record bound's 25 classes and header; ssperi3's 135 classes and header;
 # ssgeri3's, ssgeri3_d6's and ssxeri3's 135 classes and header each; ssd2eri3's 135
-# classes and header; seri's and sxeri's 120 classes, header and threads table each.
+# classes and header; ssd3eri3's 70 classes and header; seri's and sxeri's 120
+# classes, header and threads table each.
 _DEFAULTS = {
     "one_electron_kernels.py": 22,
     "coulomb_kernels.py": 22,
@@ -39,6 +40,7 @@ _DEFAULTS = {
     "packed_three_center_kernels.py": 135 + 1,
     "df_gradient_kernels.py": 3 * (135 + 1),
     "df_hessian_kernels.py": 135 + 1,
+    "df_cubic_kernels.py": 70 + 1,
     "conventional_kernels.py": 2 * (120 + 2),
 }
 # The first-line marker FelizJueves writes on every emitted unit.

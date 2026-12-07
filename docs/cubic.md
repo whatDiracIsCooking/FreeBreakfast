@@ -307,18 +307,62 @@ key and its value.
 
 ### The kernels
 
-`ssd3eri3`, FelizJueves's `hessian/kernel_dneri3.py` with
-`--eri3-deriv-spherical`: each cell's third derivatives contracted with
-Γ, added into the `(3 n_atom)³` accumulator's sorted-index slots. Its
-ladder runs `la ≤ lb ≤ 3`, `lP ≤ 6` (#2798), then `(gg|8)` (#2803), the
-derivative kernels' reach.
+| Kernel | What it does | Status |
+|---|---|---|
+| `ssd3eri3<la, lb, lP>`, `la <= lb <= 3`, `lP <= 6`, 70 classes | `Σ Γ d³(mn\|P)` at a spherical Γ, one cell a warp, into the `(3 n_atom)³` accumulator | Built (#2798): FelizJueves's `ssd3eri3_` (`hessian/kernel_dneri3.py`), emitted by `tools/emit/df_cubic_kernels.py` into `integrals/kernels/eri/density_fitting/cubic/kernels/`, launched by `fb_three_center_cubic_class`, its safe call `fb_integrals_sys::three_center_cubic_class`; to `(gg\|8)`, the derivative kernels' reach, by #2803 |
 
-*Placeholder: the probe's table (#2795) lands here: for `⟨3,3,6⟩`,
-`⟨2,3,6⟩`, `⟨3,3,4⟩`, `⟨0,0,0⟩` and `⟨1,1,2⟩` the sm_86 stack, the
-shared memory a warp, the compile time under nvcc and clang `-x hip`, and
-one launch's time against `ssd2eri3`'s at the same cells; and its
-verdicts on the 41,120 B stack bar ([`hessian.md`](hessian.md), "The
-kernels"), the 300 s compile bar, and the two-centre form.*
+Each cell's 165 components, the sorted slot triples over its three
+centres, are reduced across the warp and added at every ordering of their
+slots, so the accumulator holds the full tensor, symmetric under every
+permutation of its indices. Every centre is differentiated by its own
+rule, none inferred from the others, so the sum over the atoms on an index
+is a check (`integrals/gpu/tests/three_center_cubic.rs`). Its parameter
+block is `ssd2eri3`'s with `H` replaced by `T`, its cells the Hessian's,
+and a launch's cells are cut toward the Hessian's target
+(`FB_THREE_CENTER_HESSIAN_CELL_TARGET`), the same one warp a cell. Its
+limits are `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` (f) and
+`FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM` (i), FelizJueves's
+`DN_ERI3_L_MAX` and `DN_ERI3_AUX_L_MAX`, which the emitter asserts and
+`cubic_launch.cu` holds its table to.
+
+**The form.** FelizJueves offers one form at d3, the low-stack one:
+`Q[165]`, `R[n_t(L+3)]`, `U[n_t(la+lb+3)]` and `F[30·(la+lb+4)]` held per
+lane, no shared memory. The probe (#2795) measured it at the pin a753615:
+each class compiled alone, cold, the stack read off the device-linked
+object (`cuobjdump --dump-resource-usage`, calibrated on `ssd2eri3⟨3,3,6⟩`'s
+5,104 B), gfx1200's scratch off the code object, and two launches timed on
+the RTX 3080 against `ssd2eri3` over the same cells.
+
+| Class | sm_86 stack | × 104,448 | sm_86 spills (st / ld) | gfx1200 scratch | Compile CUDA / HIP |
+|---|---|---|---|---|---|
+| `⟨0,0,0⟩` | 4,240 B | 0.44 GB | 40 / 40 B | 2,464 B | 1.1 / 2.4 s |
+| `⟨1,1,2⟩` | 9,376 B | 0.98 GB | 1,668 / 1,720 B | 7,520 B | 1.5 / 3.7 s |
+| `⟨2,2,4⟩` | 17,200 B | 1.80 GB | 3,932 / 4,548 B | 14,128 B | 2.0 / 3.8 s |
+| `⟨2,3,6⟩` | 26,080 B | 2.72 GB | 9,976 / 12,464 B | 20,320 B | 2.7 / 5.4 s |
+| `⟨3,3,4⟩` | 28,240 B | 2.95 GB | 10,488 / 12,856 B | 21,552 B | 2.5 / 5.1 s |
+| `⟨3,3,6⟩` | 30,880 B | 3.23 GB | 11,820 / 14,388 B | 24,304 B | 3.1 / 6.9 s |
+
+| Class | Cells | `ssd2eri3` | `ssd3eri3` | d3 / d2 |
+|---|---|---|---|---|
+| `⟨3,3,4⟩`, 29 waters, cc-pVTZ / cc-pVTZ-acCD-6-6 | 100,920 | 79.2 s | 309.3 s | 3.90× |
+| `⟨2,2,4⟩`, 12 waters | 112,896 | 30.9 s | 130.7 s | 4.23× |
+
+The verdicts:
+
+- **Stack**: every class is under the 41,120 B bar
+  ([`hessian.md`](hessian.md), "The kernels"); the largest,
+  `⟨3,3,6⟩`'s 30,880 B, is 75% of it and just under the binary's largest,
+  `sxeri⟨4,4,4,4⟩`'s 30,976 B. `tools/emit/lowstack.py` names no
+  `ssd3eri3` class.
+- **Compile time**: every class is under the 300 s bar, at most 3.1 s
+  under nvcc and 6.9 s under clang `-x hip`.
+- **The two-centre form** is taken once FelizJueves offers it
+  (FelizJueves#789): the 56 bra-only components per cell, the third
+  centre's 109 formed in the warp by `d/dC = −(d/dA + d/dB)` before the
+  scatter, so neither the accumulator nor the safe call changes, and the
+  sum rule holds by construction. It saves an estimated 46–51% over the
+  classes that dominate, measured at 0.52× on `⟨3,3,4⟩`. Until then the
+  165-component form is the one built.
 
 ## The cubic's landing
 
