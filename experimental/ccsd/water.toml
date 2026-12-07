@@ -1,0 +1,24 @@
+# The run that feeds ccsd: water's closed-shell DF-RHF in cc-pVDZ over
+# cc-pVDZ-JKFIT, converged tight, then the MO store written to disk.
+# "gradient" is the cheapest calculation that plans the mo_store step;
+# the gradient itself is a side product nobody reads here.
+calculation = "gradient"
+output = ".run/water"  # relative to this file; refused if it exists (run.sh clears it)
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0       # keep every pair: the reference fits unscreened
+
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[mo_store]
+write = true                  # mo_store_oo.npy, mo_store_vo.npy, mo_store_vv.npy

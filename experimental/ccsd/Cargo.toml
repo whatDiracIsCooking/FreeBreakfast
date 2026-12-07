@@ -1,0 +1,23 @@
+[package]
+name = "fb-ccsd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The closed-shell DF-CCSD energy on one GPU, from an fb-steps run's MO store, started from the MP2 amplitudes"
+
+[[bin]]
+name = "ccsd"
+path = "src/main.rs"
+
+[dependencies]
+# Only WarpWraps' C ABI: the runtime (stream, memory, copies) and BLAS
+# (dgemm). Nothing of the workspace is linked: the inputs come from a
+# free-breakfast run's files, so a change to the crates cannot break this
+# build. The element-wise kernels are ccsd.cu, compiled by build.rs.
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+    "blas",
+] }
+
+[profile.release]
+debug = 1
