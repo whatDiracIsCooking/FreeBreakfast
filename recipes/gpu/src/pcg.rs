@@ -23,7 +23,7 @@
 //!
 //! **fp32 sweeps, then fp64 from a restart.** When the caller allows
 //! them, the sweeps' products are asked of the operator in fp32 while
-//! some column's `‖r‖` is above `ρ ‖b‖` ([`FP32_UNTIL`]), for at most
+//! some column's `‖r‖` is above `ρ ‖b‖`, `ρ = 1e-7`, for at most
 //! half the sweeps allowed.
 //! An fp32 product is not A's: its error, a few `ε_f32` of it, enters
 //! the recurrence's `r` as drift, so `r` no longer tracks `b − A x`
@@ -173,7 +173,7 @@ impl Solver<'_> {
     /// `op` is A ([`LinearOperator::apply`]): once a sweep, over the
     /// active columns, and once at the end over every column with `x` as
     /// its input. With `fp32` its fp32 product is asked in the module's
-    /// "fp32 sweeps", until [`FP32_UNTIL`] or half `max_iterations` ends
+    /// "fp32 sweeps", until their bound `ρ` or half `max_iterations` ends
     /// them; the restart's product and every later one are fp64. Without
     /// it every product is fp64 and the fp32 sweeps are none.
     ///
