@@ -14,14 +14,13 @@
 //! ([`read_triangle`](super::read_triangle)).
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, staging, triangle_len};
+use fb_core_gpu::flow::{
+    Held, Placement, Slot, Step, StepStreams, View, unpack_lower_in_place, upload_triangle,
+};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{
-    Files, GPU0, declare_triangles, host_copy, read_triangle, staging, triangle_len,
-    unpack_lower_in_place, upload_triangle, write_file,
-};
+use crate::steps::{Files, GPU0, declare_triangles, host_copy, read_triangle, write_file};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -124,6 +123,7 @@ impl Step<MainBus> for CoreHamiltonianStep {
             n,
             std::slice::from_mut(&mut out.h),
             staged,
+            |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
         )?;
         match out.h_host() {
             Some(h) => write_file::<Self>(shared, FILE, &[n, n], h),

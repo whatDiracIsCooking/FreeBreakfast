@@ -51,6 +51,7 @@ use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
 use fb_basis::BasisSet;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::Stream;
+use fb_core_gpu::device::fast_tests;
 use fb_integrals_sys::{
     FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
     G_PASSES, PairIndex, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, Term, X_PASSES, ao_offset_at,
@@ -63,12 +64,6 @@ const TASK: usize = FB_CONVENTIONAL_TASK_FIELDS as usize;
 const ROLE: usize = FB_CONVENTIONAL_ROLE_FIELDS as usize;
 /// The most target blocks a quartet holds for one term.
 const BLOCKS: usize = 4;
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

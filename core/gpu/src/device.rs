@@ -34,6 +34,8 @@
 //!   over several devices ([`GpuResources::in_clique`]).
 //! - [`Range`]: a profiler range on this thread, behind the crate's `tx`
 //!   feature, the device view of a [`scope!`](crate::scope).
+//! - `fast_tests` and `hold_the_card`, in a test build alone: the gates'
+//!   fast switch, and the card held by one case of a test binary at a time.
 //! - `fault`, in a test build alone (`cfg(test)`, or the crate's
 //!   `test-support` feature): a named runtime, BLAS, solver or collective
 //!   call, or kernel launch, made to return a chosen status without being
@@ -77,7 +79,7 @@ use wwr_sys::wwr_status;
 pub(crate) use ccl::join_clique;
 pub use ccl::reduce;
 pub use fork::ForkStream;
-pub use gpu::{Blas, GpuResources, HANDLE_WORKSPACE_BYTES, extent};
+pub use gpu::{Blas, GpuResources, HANDLE_WORKSPACE_BYTES, extent, syevd_lwork};
 pub use range::Range;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
@@ -229,6 +231,34 @@ pub fn single_thread_host_blas() {
             shutdown();
         }
     });
+}
+
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+/// A dependent's tests alone (feature `test-support`).
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
+/// The card, held by one case of a test binary at a time: a device case
+/// takes it first and keeps the guard to its end, so its plan has dropped
+/// and given its memory back before a sibling's starts. Tier 4 runs a
+/// binary on one test thread (`docs/testing.md`, "Running on a card: the
+/// process model"), where this never waits; on libtest's default parallel
+/// threads it is what keeps a case that reads this process's VRAM twice
+/// (`fb-steps`' `eri_device.rs` dry budget, on an AMD card) from seeing a
+/// sibling's handles and buffers in between: 32 MiB of them on a GH200
+/// (#2341). No other process takes it, so no case reads the card's free
+/// memory twice. A case that panicked holding it leaves nothing on the
+/// card to guard, so the next one takes it anyway. A dependent's tests
+/// alone (feature `test-support`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn hold_the_card() -> std::sync::MutexGuard<'static, ()> {
+    static CARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CARD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The address of `name` in the objects loaded into the process, by the

@@ -54,7 +54,7 @@
 //! [`EriManager`]: crate::EriManager
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span, staging};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_core_gpu::scope;
@@ -74,7 +74,7 @@ use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
-    read_record, staging, table, write_file,
+    read_record, table, write_file,
 };
 use crate::write::write_json;
 

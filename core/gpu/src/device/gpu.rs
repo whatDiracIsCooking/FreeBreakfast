@@ -8,6 +8,7 @@ mod blas;
 mod solver;
 
 pub use blas::Blas;
+pub use solver::syevd_lwork;
 
 use std::ffi::c_void;
 use std::panic::Location;

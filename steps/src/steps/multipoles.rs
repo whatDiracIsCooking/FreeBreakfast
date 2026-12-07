@@ -19,7 +19,7 @@
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, staging};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::r_moment::{MAX_ORDER, components, moment_into};
@@ -30,7 +30,7 @@ use serde_json::json;
 use crate::bus::{Config, Dims, MainBus, MultipolesTable, Shared};
 use crate::steps::mp2_gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, staging, table};
+use crate::steps::{Files, GPU0, Report, table};
 use crate::write::write_json;
 
 /// The SCF density's multipole moments (`[multipoles]`): `multipoles`,

@@ -11,6 +11,7 @@
 mod common;
 
 use common::{device, gpu0, host, ledger, uniform};
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
 };
@@ -39,12 +40,6 @@ fn relative(x: &[f64], want: &[f64]) -> f64 {
     let diff: f64 = x.iter().zip(want).map(|(a, b)| (a - b).powi(2)).sum();
     let norm: f64 = want.iter().map(|b| b * b).sum();
     (diff / norm).sqrt()
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0`, as `FBF_SKIP_IF_FAST_TESTS` reads it.
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 /// A diagonally dominant lower-triangular `n × n` L, column-major: the

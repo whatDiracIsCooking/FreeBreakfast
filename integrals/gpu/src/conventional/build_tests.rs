@@ -45,6 +45,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
@@ -55,12 +56,6 @@ use crate::df_eri::{Density, EriDims, GPU0, JkSum};
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-10;
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-pub(super) fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
 
 /// Water in cc-pVDZ, spherical, as the pipeline places it.
 fn water() -> BasisSet {
