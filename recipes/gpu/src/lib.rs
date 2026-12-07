@@ -7,7 +7,9 @@
 //! diagonal kernels and the guard's BLAS (`docs/gpu_layer.md`, "The
 //! runtime"). Beside them, [`davidson`]: the block Davidson on gpu0, the
 //! lowest eigenpairs of a symmetric operator known only as the caller's
-//! function, written from the safe wrappers alone.
+//! function, written from the safe wrappers alone; and [`LinearOperator`],
+//! the product an iterative solver on gpu0 is handed, which a closure of
+//! its signature already is.
 //!
 //! The bindings are generated from `recipes/kernels/fb_recipes.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
@@ -50,12 +52,14 @@ mod bindings;
 pub mod davidson;
 pub mod diis;
 mod launch;
+mod operator;
 
 pub use bindings::*;
 pub use launch::{
     CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpy, cast, cholesky, inverse_sqrt, jacobi,
     mirror_triangle, trsm,
 };
+pub use operator::LinearOperator;
 
 use fb_kernel_abi::Backend;
 
