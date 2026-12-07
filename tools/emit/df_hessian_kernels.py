@@ -22,7 +22,18 @@ l = 7, 8 class over its stack target (#2384, #2385; docs/hessian.md, "The
 kernels"). Its classes and limits are df_gradient_kernels.py's CLASSES, g
 and l = 8, the packed three-center integrals', which
 hessian/hessian_launch.cu checks its table against at compile time, as
-gradient/gradient_launch.cu does `ssgeri3`'s.
+gradient/gradient_launch.cu does `ssgeri3`'s. Beside it, over the same
+classes in the same forms, the several-density `ssd2eri3_d6<la, lb, lP>`,
+FelizJueves's `build_d2eri3_kernel(cls, spherical=True,
+max_dens=MAX_DENS)` (its SEVERAL DENSITIES): one launch adds up to
+MAX_DENS densities' second derivatives, each `H[d]` from its own `M[d]`,
+the element's contractions formed once (#2840; the cubic's first-order
+explicit pass takes a run of coordinates' Gamma^z a launch,
+docs/cubic.md, "The passes"). MAX_DENS is the gradient's, two atoms'
+coordinates, and the launcher takes any count up to it
+(FB_THREE_CENTER_HESSIAN_MAX_DENSITIES, hessian/hessian.h, which
+hessian_launch.cu reads with the table named by it, so another MAX_DENS
+fails to build).
 No `d2metric` is written by default: the metric's second derivative is the
 host's (docs/hessian.md, "The kernels").
 
@@ -97,6 +108,7 @@ from df_gradient_kernels import (  # noqa: E402
     CPP_MAX_L,
     DF,
     KERNELS,
+    MAX_DENS,
     check_limits,
     write,
 )
@@ -134,6 +146,15 @@ def ssd2eri3(cls: tuple[int, int, int]):
     )
 
 
+def ssd2eri3_dens(cls: tuple[int, int, int]):
+    return split_axes(
+        build_d2eri3_kernel(
+            cls, spherical=True, max_dens=MAX_DENS, **forced("d2eri3", cls)
+        ),
+        {**BRA_AXES, **AUX_AXES},
+    )
+
+
 # One warp a cell: the block d2eri3 and ssd2eri3 are launched with.
 WARP_CELL = {"block_dim": (1, WAVEFRONT), "any_wavefront": True}
 
@@ -151,7 +172,10 @@ def main() -> int:
     arch = by_name(ARCH)
     if out_root is None:
         out = KERNELS / OUT
-        families = (("ssd2eri3", CLASSES, ssd2eri3, WARP_CELL),)
+        families = (
+            ("ssd2eri3", CLASSES, ssd2eri3, WARP_CELL),
+            (f"ssd2eri3_d{MAX_DENS}", CLASSES, ssd2eri3_dens, WARP_CELL),
+        )
     else:
         root = out_root.resolve()
         check_limits(root)

@@ -340,7 +340,10 @@ pub(super) struct Plan<'p> {
     /// The densities a batch's Γ holds, each store its own with every
     /// Coulomb pair added, and a launch takes (`ssgeri3`'s several-density
     /// form): 1 is one Γ over every store and pair.
-    dens: usize,
+    pub(super) dens: usize,
+    /// The Coulomb pairs each density takes, its own run of them in
+    /// order, past one density: 0 adds every pair to every density.
+    pub(super) pairs_a_density: usize,
 }
 
 /// One GPU's part of a gradient pass: its records, formed again on its
@@ -928,7 +931,7 @@ impl EriManager {
     /// copies of; and with `past_jk` the batches that stream no row of B
     /// at a width of their own, past [`Self::jk_width`]
     /// ([`Self::gradient_batch_width`]).
-    fn cut<'p>(
+    pub(super) fn cut<'p>(
         &self,
         d: &'p EriDims,
         bases: (&'p BasisSet, &'p BasisSet),
@@ -1023,6 +1026,7 @@ impl EriManager {
             rows_wide,
             split,
             dens,
+            pairs_a_density: 0,
             gl,
         })
     }
@@ -2609,9 +2613,11 @@ impl Kernel {
 /// adding into `acc`: its first term over Γᴶ + Γᴷ, or with `p.split` Γᴶ's
 /// into its first term and Γᴷ's into its second, each
 /// [`Kernel::len`] long. With `p.dens > 1` each store is a density of its
-/// own, its Γᴷ plus every pair's Γᴶ in a slab of the squares, and one
-/// launch takes them all, each density's term at its own [`Kernel::len`]
-/// of `acc`. The bra and aux records are `records`.
+/// own, its Γᴷ plus every pair's Γᴶ (or, with `p.pairs_a_density`, its own
+/// run of that many pairs) in a slab of the squares, and one launch takes
+/// them all, each density's term at its own [`Kernel::len`] of `acc`; with
+/// `p.split` too, the densities' Γᴶ terms first, `n_dens` of them, then
+/// their Γᴷ terms. The bra and aux records are `records`.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 #[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
 pub(super) fn three_center(
@@ -2632,6 +2638,18 @@ pub(super) fn three_center(
     let len = kernel.len(p.bases.0.natoms() as usize);
     // The densities a launch takes: each store's own Γ, or one over all.
     let n_dens = if p.dens > 1 { stores.len() } else { 1 };
+    // Density i's stores and Coulomb pairs.
+    let stores_of = |i: usize| {
+        if n_dens > 1 {
+            i..i + 1
+        } else {
+            0..stores.len()
+        }
+    };
+    let pairs_of = |i: usize| match p.pairs_a_density {
+        m if n_dens > 1 && m > 0 => i * m..(i + 1) * m,
+        _ => 0..coulomb.len(),
+    };
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned) = (&mut st.buf, &mut st.pinned);
@@ -2721,23 +2739,29 @@ pub(super) fn three_center(
             }
             Ok(())
         };
-        // Γᴶ = Σ d ⊗ vec D over the batch's rows, each pair's d and D,
-        // added at `beta`.
-        let coulomb_term =
-            |gpu: &mut GpuResources, gamma: &mut PartMut<'_, f64>, beta: f64| -> Status {
-                for (i, (fitted, density)) in coulomb.iter().enumerate() {
-                    let d_rows = part(fitted, p0, rows);
-                    let beta = if i == 0 { beta } else { 1.0 };
-                    gpu.gemm(
-                        OP_N, OP_N, r, n2i, 1, 1.0, &d_rows, r, density, 1, beta, gamma, r,
-                    )?;
-                }
-                Ok(())
-            };
+        // Γᴶ = Σ d ⊗ vec D over the batch's rows, each of `which` pairs'
+        // d and D, added at `beta`.
+        let coulomb_term = |gpu: &mut GpuResources,
+                            gamma: &mut PartMut<'_, f64>,
+                            beta: f64,
+                            which: Range<usize>|
+         -> Status {
+            for (i, (fitted, density)) in coulomb[which].iter().enumerate() {
+                let d_rows = part(fitted, p0, rows);
+                let beta = if i == 0 { beta } else { 1.0 };
+                gpu.gemm(
+                    OP_N, OP_N, r, n2i, 1, 1.0, &d_rows, r, density, 1, beta, gamma, r,
+                )?;
+            }
+            Ok(())
+        };
         let mut uploads = Vec::new();
         let stage = scope!(trace, "gamma");
         let stage = if p.split {
-            coulomb_term(gpu, &mut gamma, 0.0)?;
+            for i in 0..n_dens {
+                let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
+                coulomb_term(gpu, &mut gamma, 0.0, pairs_of(i))?;
+            }
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
             let stage = scope!(trace, "launches");
@@ -2748,9 +2772,9 @@ pub(super) fn three_center(
                 (ring, pinned, (gl, p.slot), ls, s, &p.kept),
                 (
                     &mut cells_dev,
-                    &part(&squares, 0, rows * n2),
-                    (rows, 1),
-                    &mut part_mut(acc, 0, len),
+                    &part(&squares, 0, n_dens * rows * n2),
+                    (rows, n_dens),
+                    &mut part_mut(acc, 0, n_dens * len),
                 ),
             )?);
             // Γᴷ overwrites the squares the launches read: the GPU's stream
@@ -2762,8 +2786,10 @@ pub(super) fn three_center(
             ring.join_into(gpu.stream())?;
             stage.end([gpu.stream(), up])?;
             let stage = scope!(trace, "gamma");
-            let mut gamma = part_mut(&mut squares, 0, rows * n2);
-            exchange_terms(gpu, &mut gamma, 0.0, 0..stores.len())?;
+            for i in 0..n_dens {
+                let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
+                exchange_terms(gpu, &mut gamma, 0.0, stores_of(i))?;
+            }
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
             let stage = scope!(trace, "launches");
@@ -2774,18 +2800,18 @@ pub(super) fn three_center(
                 (ring, pinned, (gl, p.slot), ls, s, &p.kept),
                 (
                     &mut cells_dev,
-                    &part(&squares, 0, rows * n2),
-                    (rows, 1),
-                    &mut part_mut(acc, len, len),
+                    &part(&squares, 0, n_dens * rows * n2),
+                    (rows, n_dens),
+                    &mut part_mut(acc, n_dens * len, n_dens * len),
                 ),
             )?);
             stage
         } else if n_dens > 1 {
-            // Each store its own density: its Γᴷ, then every pair's Γᴶ.
+            // Each store its own density: its Γᴷ, then its pairs' Γᴶ.
             for i in 0..n_dens {
                 let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
-                exchange_terms(gpu, &mut gamma, 0.0, i..i + 1)?;
-                coulomb_term(gpu, &mut gamma, 1.0)?;
+                exchange_terms(gpu, &mut gamma, 0.0, stores_of(i))?;
+                coulomb_term(gpu, &mut gamma, 1.0, pairs_of(i))?;
             }
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
@@ -2806,7 +2832,8 @@ pub(super) fn three_center(
         } else {
             // Both kernels are linear in Γ: one pass over Γᴶ + Γᴷ.
             exchange_terms(gpu, &mut gamma, 0.0, 0..stores.len())?;
-            coulomb_term(gpu, &mut gamma, if stores.is_empty() { 0.0 } else { 1.0 })?;
+            let beta = if stores.is_empty() { 0.0 } else { 1.0 };
+            coulomb_term(gpu, &mut gamma, beta, pairs_of(0))?;
             stage.end([gpu.stream()])?;
             // The launches read Γ: the ring stream forked behind it.
             let stage = scope!(trace, "launches");
@@ -2851,7 +2878,8 @@ type Records<'r, 'a> = (
 /// One batch's launches of `kernel` on `ring`'s stream: each launch of
 /// `ls`, a class's kept pairs against the batch's aux shells `shells` of
 /// one momentum, adding its sum over the batch's `rows` of `gamma` into
-/// `acc`, for each of `n_dens` densities (the gradient's alone past one):
+/// `acc`, for each of `n_dens` densities (the gradient's and the
+/// Hessian's past one):
 /// `gamma`'s slabs of `rows × n_ao²` into `acc`'s of [`Kernel::len`]. Each launch's cells are cut into sub-cells at the kernel's
 /// target ([`Split`], `docs/gpu_layer.md`, "Deep contractions"), and made
 /// as kernel launches of at most `slot` sub-cells each, one after the
@@ -2931,7 +2959,17 @@ fn launch_batch<'s>(
                     acc,
                 )?,
                 Kernel::Hessian => three_center_hessian_class(
-                    stream, class_l, n_rec, rec, n_aux_rec, aux_dev, n_cell, h, cells, dims, gamma,
+                    stream,
+                    class_l,
+                    n_rec,
+                    rec,
+                    n_aux_rec,
+                    aux_dev,
+                    n_cell,
+                    h,
+                    cells,
+                    (dims.0, dims.1, dims.2, n_dens),
+                    gamma,
                     acc,
                 )?,
                 Kernel::Cubic => three_center_cubic_class(

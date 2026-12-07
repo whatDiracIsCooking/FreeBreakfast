@@ -565,7 +565,7 @@ impl Geometry {
                 n_cell,
                 h,
                 &mut d_cells,
-                dims,
+                (dims.0, dims.1, dims.2, 1),
                 &out.gamma,
                 &mut out.acc,
             ),

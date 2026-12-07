@@ -1,5 +1,6 @@
 // The DF three-center second derivative's launch wrapper over the fully
-// spherical ssd2eri3<la, lb, lP> kernels: the workspace's own, which the C++
+// spherical ssd2eri3<la, lb, lP> kernels and their several-density form
+// ssd2eri3_d6: the workspace's own, which the C++
 // tree does not have (tools/emit/df_hessian_kernels.py). One source for both
 // backends -- nvcc under CUDA, clang -x hip under HIP.
 //
@@ -35,6 +36,7 @@
 #include <runtime.h>
 
 #include "eri/density_fitting/hessian/kernels/ssd2eri3.h"
+#include "eri/density_fitting/hessian/kernels/ssd2eri3_d6.h"
 
 // The emitter reads no limit of its own: the table it wrote is held to the
 // derivative limits here (gradient/gradient.h), so the second derivative
@@ -47,14 +49,30 @@ static_assert(std::extent_v<decltype(ssd2eri3_kernels), 0> ==
                       FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM + 1,
               "hessian/kernels/'s [la][lb][lP] extents and the three-center limits disagree: "
               "rerun tools/emit/df_hessian_kernels.py");
+static_assert(std::extent_v<decltype(ssd2eri3_d6_kernels), 0> ==
+                      std::extent_v<decltype(ssd2eri3_kernels), 0> &&
+                  std::extent_v<decltype(ssd2eri3_d6_kernels), 1> ==
+                      std::extent_v<decltype(ssd2eri3_kernels), 1> &&
+                  std::extent_v<decltype(ssd2eri3_d6_kernels), 2> ==
+                      std::extent_v<decltype(ssd2eri3_kernels), 2>,
+              "hessian/kernels/'s ssd2eri3_d6 and ssd2eri3 tables have different extents: rerun "
+              "tools/emit/df_hessian_kernels.py");
+// The several-density table is named after its cap.
+static_assert(FB_THREE_CENTER_HESSIAN_MAX_DENSITIES == 6,
+              "FB_THREE_CENTER_HESSIAN_MAX_DENSITIES names ssd2eri3_d6: rerun "
+              "tools/emit/df_hessian_kernels.py at its MAX_DENS and include that table");
 
-extern "C" fb_launch_status fb_three_center_hessian_class(
-    const wwr_stream stream, const fb_primitive_pair_class_view *cls, const int32_t lp,
-    const int32_t n_aux_rec, const double *aux, const int32_t n_cell, const int32_t *cells,
-    const int32_t n_ao, const int32_t n_aux, const int32_t n_atom, const double *gamma, double *h) {
+extern "C" fb_launch_status
+fb_three_center_hessian_class(const wwr_stream stream, const fb_primitive_pair_class_view *cls,
+                              const int32_t lp, const int32_t n_aux_rec, const double *aux,
+                              const int32_t n_cell, const int32_t *cells, const int32_t n_ao,
+                              const int32_t n_aux, const int32_t n_atom, const int32_t n_dens,
+                              const double *gamma, double *h) {
   if (cls == nullptr || aux == nullptr || cells == nullptr || gamma == nullptr || h == nullptr ||
-      n_aux_rec < 1 || n_cell < 1 || n_ao < 1 || n_aux < 1 || n_atom < 1 ||
-      int64_t{n_ao} * n_ao * n_aux > INT32_MAX || int64_t{3} * n_atom * 3 * n_atom > INT32_MAX) {
+      n_aux_rec < 1 || n_cell < 1 || n_ao < 1 || n_aux < 1 || n_atom < 1 || n_dens < 1 ||
+      n_dens > FB_THREE_CENTER_HESSIAN_MAX_DENSITIES ||
+      int64_t{n_dens} * n_ao * n_ao * n_aux > INT32_MAX ||
+      int64_t{n_dens} * 3 * n_atom * 3 * n_atom > INT32_MAX) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The bra fields the kernels read, in their parameter order.
@@ -81,12 +99,20 @@ extern "C" fb_launch_status fb_three_center_hessian_class(
   const auto c = [&](const int32_t field) {
     return cells + (static_cast<size_t>(field) * static_cast<size_t>(n_cell));
   };
-  const auto kernel = ssd2eri3_kernels[la][lb][lp];
   // One warp per cell, one cell a block.
   const dim3 block(ssd2eri3_block_dim[0], ssd2eri3_block_dim[1]);
-  kernel<<<static_cast<uint32_t>(n_cell), block, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
-      n_cell, cls->n_rec, n_aux_rec, n_ao, n_aux, n_atom, bra[0], bra[1], bra[2], bra[3], bra[4],
-      bra[5], bra[6], bra[7], bra[8], bra[9], bra[10], bra[11], bra[12], a(0), a(1), a(2), a(3),
-      a(4), c(0), c(1), c(2), c(3), c(4), c(5), c(6), c(7), c(8), c(9), gamma, h);
+  const auto s = static_cast<wwr::wwrStream_t>(stream);
+  const auto grid = static_cast<uint32_t>(n_cell);
+  if (n_dens == 1) {
+    ssd2eri3_kernels[la][lb][lp]<<<grid, block, 0, s>>>(
+        n_cell, cls->n_rec, n_aux_rec, n_ao, n_aux, n_atom, bra[0], bra[1], bra[2], bra[3], bra[4],
+        bra[5], bra[6], bra[7], bra[8], bra[9], bra[10], bra[11], bra[12], a(0), a(1), a(2), a(3),
+        a(4), c(0), c(1), c(2), c(3), c(4), c(5), c(6), c(7), c(8), c(9), gamma, h);
+  } else {
+    ssd2eri3_d6_kernels[la][lb][lp]<<<grid, block, 0, s>>>(
+        n_cell, cls->n_rec, n_aux_rec, n_ao, n_aux, n_atom, n_dens, bra[0], bra[1], bra[2], bra[3],
+        bra[4], bra[5], bra[6], bra[7], bra[8], bra[9], bra[10], bra[11], bra[12], a(0), a(1), a(2),
+        a(3), a(4), c(0), c(1), c(2), c(3), c(4), c(5), c(6), c(7), c(8), c(9), gamma, h);
+  }
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

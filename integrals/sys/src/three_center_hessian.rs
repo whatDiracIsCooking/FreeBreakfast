@@ -23,7 +23,7 @@ use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
     FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
-    fb_three_center_hessian_class,
+    FB_THREE_CENTER_HESSIAN_MAX_DENSITIES, fb_three_center_hessian_class,
 };
 
 /// The fields of one aux record.
@@ -35,9 +35,12 @@ const KERNEL: &str = "fb_three_center_hessian_class";
 
 /// Adds class `(la, lb, lp)`'s share of `Σ_mnP Γ_mnP d²(mn|P)/dR_x dR_y`
 /// into `h`, `3 n_atom × 3 n_atom` at `x 3 n_atom + y` with `x = 3 A + k`,
-/// on `stream`: `cells` uploaded into the head of `cells_dev`, then one
-/// [`fb_three_center_hessian_class`] launch, one warp a cell. The upload's
-/// [`Pending`] comes back, holding `cells` until its wait.
+/// on `stream`, for each of `n_dens` densities: `gamma`'s slab d, `n_ao ×
+/// n_ao × n_aux`, into `h`'s slab d, `(3 n_atom)²`. `cells` are uploaded
+/// into the head of `cells_dev`, then one [`fb_three_center_hessian_class`]
+/// launch, one warp a cell: past one density the several-density kernel,
+/// which forms each element's contractions once for all of them. The
+/// upload's [`Pending`] comes back, holding `cells` until its wait.
 ///
 /// `records`, `aux`, `cells` and `gamma` are
 /// [`three_center_gradient_class`](crate::three_center_gradient_class)'s,
@@ -88,23 +91,35 @@ const KERNEL: &str = "fb_three_center_hessian_class";
     "fb_three_center_hessian_class: cells_dev holds cells"
 )]
 #[requires(
-    le!(1, n_ao)
-        && le!(1, n_aux)
-        && fits_i32!(n_ao.checked_mul(n_ao).and_then(|n| n.checked_mul(n_aux))),
-    "fb_three_center_hessian_class: n_ao × n_ao × n_aux is a positive i32"
+    le!(1, n_dens) && le!(n_dens, FB_THREE_CENTER_HESSIAN_MAX_DENSITIES as usize),
+    "fb_three_center_hessian_class: n_dens is 1 to FB_THREE_CENTER_HESSIAN_MAX_DENSITIES"
 )]
 #[requires(
-    le!(n_ao * n_ao * n_aux, gamma.len()),
-    "fb_three_center_hessian_class: gamma holds n_ao × n_ao × n_aux"
+    le!(1, n_ao)
+        && le!(1, n_aux)
+        && fits_i32!(
+            (n_ao.checked_mul(n_ao))
+                .and_then(|n| n.checked_mul(n_aux))
+                .and_then(|n| n.checked_mul(n_dens))
+        ),
+    "fb_three_center_hessian_class: n_dens × n_ao × n_ao × n_aux is a positive i32"
+)]
+#[requires(
+    le!(n_dens * n_ao * n_ao * n_aux, gamma.len()),
+    "fb_three_center_hessian_class: gamma holds n_dens × n_ao × n_ao × n_aux"
 )]
 #[requires(
     le!(1, n_atom)
-        && fits_i32!(n_atom.checked_mul(3).and_then(|x| x.checked_mul(x))),
-    "fb_three_center_hessian_class: (3 n_atom)² is a positive i32"
+        && fits_i32!(
+            (n_atom.checked_mul(3))
+                .and_then(|x| x.checked_mul(x))
+                .and_then(|x| x.checked_mul(n_dens))
+        ),
+    "fb_three_center_hessian_class: n_dens × (3 n_atom)² is a positive i32"
 )]
 #[requires(
-    le!(9 * n_atom * n_atom, h.len()),
-    "fb_three_center_hessian_class: h holds 3 n_atom × 3 n_atom"
+    le!(9 * n_atom * n_atom * n_dens, h.len()),
+    "fb_three_center_hessian_class: h holds n_dens × 3 n_atom × 3 n_atom"
 )]
 // RELEASE: the launcher refuses a class outside its table as
 // FB_LAUNCH_UNSUPPORTED, enqueueing nothing.
@@ -128,7 +143,7 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
     n_cell: usize,
     cells: H,
     cells_dev: &mut impl DeviceSliceMut<i32>,
-    (n_ao, n_aux, n_atom): (usize, usize, usize),
+    (n_ao, n_aux, n_atom, n_dens): (usize, usize, usize, usize),
     gamma: &impl DeviceSlice<f64>,
     h: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
@@ -151,16 +166,16 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the view's thirteen fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, gamma holds
-    // n_ao² n_aux doubles and h (3 n_atom)² (the contracts, each count a
-    // positive i32 and n_ao² n_aux and (3 n_atom)² too, so the casts are
-    // exact); every cell, checked here and then uploaded just before on this
-    // stream from host memory the upload's `Pending` holds unwritten until
-    // its wait, has its record ranges inside those runs, its three spherical
-    // blocks inside gamma and its three atoms inside [0, n_atom)
-    // (check_cells), the only indices the kernel follows; h and cells_dev
-    // have no other user until the enqueued work finishes (DeviceSliceMut's
-    // promise); the view is a host value read before the call returns,
-    // which only enqueues.
+    // n_dens n_ao² n_aux doubles and h n_dens (3 n_atom)², n_dens at most
+    // the launcher's cap (the contracts, each count a positive i32 and both
+    // products too, so the casts are exact); every cell, checked here and
+    // then uploaded just before on this stream from host memory the upload's
+    // `Pending` holds unwritten until its wait, has its record ranges inside
+    // those runs, its three spherical blocks inside gamma and its three atoms
+    // inside [0, n_atom) (check_cells), the only indices the kernel follows,
+    // in every density's slab; h and cells_dev have no other user until the
+    // enqueued work finishes (DeviceSliceMut's promise); the view is a host
+    // value read before the call returns, which only enqueues.
     let launch = || unsafe {
         fb_three_center_hessian_class(
             stream.raw(),
@@ -173,6 +188,7 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
             n_ao as i32,
             n_aux as i32,
             n_atom as i32,
+            n_dens as i32,
             gamma.as_ptr(),
             write_address(h),
         )

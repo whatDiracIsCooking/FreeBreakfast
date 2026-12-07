@@ -18,6 +18,7 @@ use fb_core_gpu::device::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
+use fb_integrals_sys::FB_THREE_CENTER_HESSIAN_MAX_DENSITIES;
 
 use super::fragments::{Fragment, broadcast, reduce};
 use super::gradient::{
@@ -31,6 +32,9 @@ use super::layout::{Regions, ScratchLayout, scratch_layout_past, share, widest};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
 use crate::records::BraRecords;
+
+/// The densities one `ssd2eri3` launch takes at most, the launcher's cap.
+const MAX_DENSITIES: usize = FB_THREE_CENTER_HESSIAN_MAX_DENSITIES as usize;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -101,8 +105,9 @@ pub struct Localized<'a> {
 /// The explicit pass's resident scratch on each GPU, in the caller's
 /// lease past another tenant's bytes: the records the build's scratch
 /// holds (`scratch_layout_past`), then
-/// each Coulomb pair's fitted vector, the accumulators, the Hessian's two
-/// terms and the gradient's two, and the cross terms' two Gram matrices,
+/// each Coulomb pair's fitted vector for each of a launch's densities, the
+/// accumulators, the Hessian's two terms for each of them and the
+/// gradient's two, and the cross terms' two Gram matrices,
 /// each with its host end, and their Coulomb vectors, the store's and the
 /// partner's, summed over the GPUs (read on gpu0 alone).
 struct HessianScratch {
@@ -131,15 +136,15 @@ fn hessian_scratch(
         2 * Kernel::Gradient.len(n_atom),
     );
     let (dv, h, g, gram, t) = (
-        base.device.span(pairs * q),
-        base.device.span(hl),
+        base.device.span(pairs * q * MAX_DENSITIES),
+        base.device.span(hl * MAX_DENSITIES),
         base.device.span(gl),
         base.device.span(hl),
         base.device.span(2 * 3 * n_atom * q),
     );
     let (h_dv, h_h, h_g, h_gram) = (
-        base.pinned.span(pairs * q),
-        base.pinned.span(hl),
+        base.pinned.span(pairs * q * MAX_DENSITIES),
+        base.pinned.span(hl * MAX_DENSITIES),
         base.pinned.span(gl),
         base.pinned.span(hl),
     );
@@ -161,6 +166,9 @@ fn hessian_scratch(
 /// stream, and its tenants of the caller's scratch, carved by the first
 /// pass.
 pub(super) struct OnGpu<'s> {
+    /// The Coulomb pairs a density takes, the count the tenants were
+    /// carved at.
+    pairs: usize,
     bra: BraRecords<'s>,
     aux_dev: DeviceScratch<'s, f64>,
     aux_rec: Vec<i32>,
@@ -192,6 +200,7 @@ impl<'s> OnGpu<'s> {
         let (bra, (aux_dev, aux_rec, aux_sph)) =
             records(d, bases, threshold, gpu, scratch, sl.base)?;
         Ok(OnGpu {
+            pairs,
             bra,
             aux_dev,
             aux_rec,
@@ -210,18 +219,19 @@ impl<'s> OnGpu<'s> {
 
     /// A pass's start on GPU `gpu`: its accumulators zeroed, and each of
     /// `coulomb`'s fitted vectors, `n_aux` each, in the host end they go
-    /// up from.
+    /// up from: the carved count of pairs for each of up to
+    /// `MAX_DENSITIES` densities.
     ///
     /// # Panics
     /// If the tenants were carved at another count of Coulomb pairs.
     fn prepare(&mut self, gpu: &GpuResources, coulomb: &[CoulombPair<'_>], q: usize) -> Status {
+        let pairs = self.pairs;
         let h_dv = self
             .h_dv
             .as_mut()
             .expect("the fitted vectors' host end is home");
-        assert_eq!(
-            h_dv.len(),
-            q * coulomb.len(),
+        assert!(
+            coulomb.len().is_multiple_of(pairs) && coulomb.len() <= pairs * MAX_DENSITIES,
             "the resident scratch was carved by a pass at another count of Coulomb pairs"
         );
         for (to, (from, _)) in h_dv.chunks_mut(q).zip(coulomb) {
@@ -243,8 +253,11 @@ impl EriManager {
     /// [`Self::fit_scratch`]'s first), as [`Self::three_center_scratch`]
     /// takes it. The first pass carves it and every later one reuses it.
     /// It holds the bra and aux records
-    /// (the build's scratch, formed again), each pair's fitted vector, the
-    /// accumulators, `2 (3 n_atom)²` and `6 n_atom`, and the cross terms'
+    /// (the build's scratch, formed again), each pair's fitted vector and
+    /// the accumulators, `2 (3 n_atom)²`, for each of the densities an
+    /// `ssd2eri3` launch takes (`FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`,
+    /// which [`Self::cubic_first_order`]'s explicit pass shares a launch
+    /// among), the gradient's `6 n_atom`, and the cross terms'
     /// Gram matrices, `2 (3 n_atom)²`, each with its host end, and their
     /// Coulomb vectors summed, the store's and the partner's, `2 · 3 n_atom
     /// n_aux`: nothing that grows with the store's k columns, whose rows
@@ -667,9 +680,13 @@ impl EriManager {
 /// The explicit pass on one GPU, over its `run` of the aux batches: the
 /// pairs' fitted vectors up from their host end, then [`three_center`] at
 /// `ssd2eri3` into `on.h`, and with `gradient_too` at `ssgeri3` into
-/// `on.g`, at `mine`, the GPU's densities, one a pair, then its left and
-/// right factors, of `shape` columns at `scale`; at the end the
-/// accumulators down into their host ends.
+/// `on.g`, at `mine`, the GPU's parts in groups, one a density of the
+/// launch: its pairs' densities, one a pair (`on.pairs` of them), then its
+/// left and right factors, of `shape` columns at `scale`; at the end the
+/// accumulators down into their host ends. One group is one Γ over its
+/// store and pairs; several are [`EriManager::cubic_first_order`]'s
+/// densities, each its own store, pairs and right factor, `p.dens` a
+/// launch.
 #[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn explicit(
     p: &Plan<'_>,
@@ -683,6 +700,7 @@ fn explicit(
     gradient_too: bool,
 ) -> Status {
     let OnGpu {
+        pairs,
         bra,
         aux_dev,
         aux_rec,
@@ -695,7 +713,7 @@ fn explicit(
         h_g,
         ..
     } = on;
-    let q = p.d.n_aux;
+    let (q, pairs) = (p.d.n_aux, *pairs);
     // The fitted vectors up on the ring stream, behind the records.
     {
         let ring: &ForkStream = &st.ring[0];
@@ -707,16 +725,22 @@ fn explicit(
         *h_dv = Some(ring_wait!(d_up)?);
     }
     let records = (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..]));
-    let (densities, factors) = mine.split_at(mine.len() - 2);
-    let coulomb: Vec<_> = (densities.iter().enumerate())
-        .map(|(i, &density)| (part(&*dv, q * i, q), density))
+    let groups: Vec<_> = mine.chunks(pairs + 2).collect();
+    let dv = &*dv;
+    let coulomb: Vec<_> = (groups.iter().enumerate())
+        .flat_map(|(i, group)| {
+            (group[..pairs].iter().enumerate())
+                .map(move |(j, &density)| (part(dv, q * (pairs * i + j), q), density))
+        })
         .collect();
-    let stores = [Store {
-        left: factors[0],
-        right: factors[1],
-        shape,
-        scale,
-    }];
+    let stores: Vec<_> = (groups.iter())
+        .map(|group| Store {
+            left: group[pairs],
+            right: group[pairs + 1],
+            shape,
+            scale,
+        })
+        .collect();
     three_center(
         p,
         run.clone(),
@@ -1817,6 +1841,148 @@ fn atoms_of(coordinates: &Range<usize>) -> Range<usize> {
 }
 
 impl EriManager {
+    /// The explicit pass of [`Self::hessian`] over several densities that
+    /// share one left factor, store shape and scale, the first-order
+    /// explicit passes of [`Self::cubic_first_order`]: density z's store is
+    /// `slab`'s z-th run of `n_aux × n_l × k`, its right factor and its two
+    /// Coulomb pairs its own in `densities`, and its term goes to slab z of
+    /// `three_center`, `(3 n_atom)²` each, over its whole Γ or, with
+    /// `exchange`, over its pairs' part there and its store's in
+    /// `exchange`'s slab z. Up to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`
+    /// densities share a batch's launches of `ssd2eri3`'s several-density
+    /// form, each density's Γ a slab of the ERI buffer's batch; fewer where
+    /// a batch of one aux shell of more does not fit, one at the least. The
+    /// scratch is the Hessian's, carved at two pairs. A density's term is
+    /// the one [`Self::hessian`] gives at its store and pairs, but for the
+    /// order of the kernels' adds.
+    ///
+    /// # Errors
+    /// A launch's, a copy's or the library's failure; `Unsupported` past
+    /// the derivative kernels' reach, or when no batch of one aux shell
+    /// fits the ERI buffer.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
+    fn explicit_several(
+        &self,
+        d: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: &mut ResidentScratch<'_>,
+        (slab, left, shape, scale): (&[f64], Part<'_, f64>, (usize, usize), f64),
+        densities: &[([CoulombPair<'_>; 2], Part<'_, f64>)],
+        (three_center, mut exchange): (&mut [f64], Option<&mut [f64]>),
+    ) -> Status {
+        Self::derivatives_reach(d)?;
+        let n_atom = bases.0.natoms() as usize;
+        let (hl, n2) = (Kernel::Hessian.len(n_atom), d.n_ao * d.n_ao);
+        let per = shape.0 * shape.1 * d.n_aux;
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        let mut gpus = held.all_gpus();
+        let n_gpus = gpus.len();
+        let threshold = self.threshold;
+        let stage = fb_core_gpu::scope!("records");
+        let (lease, past, carved) = scratch.parts("hessian", |c| matches!(c, Carved::Hessian(_)));
+        if matches!(carved, Carved::Nothing) {
+            *carved = Carved::Hessian(fan_out(
+                gpus.iter_mut().collect(),
+                |gpu: &mut &mut GpuResources| {
+                    OnGpu::carve(d, bases, threshold, gpu, (lease, past), 2)
+                },
+            )?);
+        }
+        let Carved::Hessian(ons) = carved else {
+            unreachable!("the scratch holds a pass's tenants")
+        };
+        stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
+        let split = exchange.is_some();
+        let mut done = 0;
+        while done < densities.len() {
+            // The most of the densities left, up to a launch's, whose batch
+            // of one aux shell fits; one density when none past it does.
+            let st0 = &state[GPU0];
+            let room = (st0.buf.len(), st0.pinned.len());
+            let most = (densities.len() - done).min(MAX_DENSITIES);
+            let Some(mut p) = (1..=most).rev().find_map(|dens| {
+                let copies = if n_gpus > 1 {
+                    let group = [n2, n2, left.len(), d.n_ao * shape.1];
+                    group.repeat(dens)
+                } else {
+                    Vec::new()
+                };
+                self.cut(
+                    d,
+                    bases,
+                    &ons[GPU0].bra,
+                    (&[shape; MAX_DENSITIES][..dens], copies, n_gpus, dens),
+                    room,
+                    (split, false),
+                )
+            }) else {
+                return Err(Error::unsupported(
+                    "[eri] mem_per_gpu: no Hessian batch of one aux shell fits the ERI buffer; \
+                     raise it",
+                ));
+            };
+            p.pairs_a_density = 2;
+            let dens = p.dens;
+            let chunk = &densities[done..done + dens];
+            let coulomb: Vec<CoulombPair<'_>> =
+                chunk.iter().flat_map(|(pairs, _)| *pairs).collect();
+            let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
+            fan_out(work, |(gpu, on)| on.prepare(gpu, &coulomb, d.n_aux))?;
+            // Each density's pairs' densities and its two factors to the
+            // other GPUs through the host.
+            let srcs: Vec<Part<'_, f64>> = (chunk.iter())
+                .flat_map(|([a, b], right)| [a.1, b.1, left, *right])
+                .collect();
+            copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
+            let slabs = &slab[per * done..][..per * dens];
+            let stage = fb_core_gpu::scope!("explicit pass");
+            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                .zip(ons.iter_mut())
+                .collect();
+            fan_out(work, |((gpu, st), on)| {
+                let g = gpu.gpu();
+                let run = share(p.batches.len(), g, n_gpus);
+                let copies = copies_of(g, st, &p.gl);
+                let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
+                    srcs.clone()
+                } else {
+                    (copies.iter().zip(&srcs))
+                        .map(|(copy, src)| part(copy, 0, src.len()))
+                        .collect()
+                };
+                explicit(&p, run, gpu, st, on, &mine, (shape, scale), slabs, false)
+            })?;
+            stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
+            drop(p);
+            // The sums over the GPUs in GPU order, on the host, onto gpu0's
+            // host end, which the next pass zeroes on the device first.
+            let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
+            let h_h = on0
+                .h_h
+                .as_mut()
+                .expect("the accumulators' host end is home");
+            for on in rest {
+                let h = on.h_h.as_ref().expect("the accumulators' host end is home");
+                h_h.iter_mut().zip(h.iter()).for_each(|(s, x)| *s += x);
+            }
+            let len = hl * dens;
+            three_center[hl * done..][..len].copy_from_slice(&h_h[..len]);
+            if let Some(h_k) = exchange.as_deref_mut() {
+                h_k[hl * done..][..len].copy_from_slice(&h_h[len..2 * len]);
+            }
+            done += dens;
+        }
+        Ok(())
+    }
+
     /// The `(device, pinned)` bytes of [`Self::cubic_first_order`] at
     /// `n_occ` occupied orbitals on `n_gpus` GPUs, at a run of one
     /// coordinate: the most any of its passes takes, the explicit pass at
@@ -1909,9 +2075,12 @@ impl EriManager {
     /// most `width` coordinates of `n_atom` atoms and `n_occ` occupied
     /// orbitals, `(device, host)` doubles: on gpu0, the fitted derivative
     /// blocks of the atoms such a run lies on (three a atom, `n_aux n_occ²`
-    /// each), three right factors `n_ao × 2 n_occ` and `D^z`, `n_ao²`; on
-    /// the host, seven blocks of `n_aux n_occ²`, the zeroth-order
-    /// transform's and the three stores of two blocks each.
+    /// each), two right factors `n_ao × 2 n_occ` and, for each of `m`
+    /// coordinates whose explicit passes share a launch, its own `n_ao × 2
+    /// n_occ` and `D^z`, `n_ao²`; on the host, five blocks of `n_aux n_occ²`,
+    /// the zeroth-order transform's and two stores of two blocks each, and
+    /// each of the `m` coordinates' explicit store of two. `m` is the width,
+    /// at most `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`.
     #[must_use]
     pub fn cubic_first_order_work(
         dims: &EriDims,
@@ -1922,7 +2091,11 @@ impl EriManager {
         let (n, blk) = (dims.n_ao, dims.n_aux * n_occ * n_occ);
         // A run of w coordinates lies on at most ⌊(w + 4) / 3⌋ atoms.
         let atoms = ((width + 4) / 3).min(n_atom);
-        (3 * atoms * blk + 6 * n * n_occ + n * n, 7 * blk)
+        let m = width.clamp(1, MAX_DENSITIES);
+        (
+            3 * atoms * blk + 4 * n * n_occ + m * (2 * n * n_occ + n * n),
+            (5 + 2 * m) * blk,
+        )
     }
 
     /// The cubic's first-order explicit pass and cross terms over a run of
@@ -2005,12 +2178,21 @@ impl EriManager {
     ///      `(d^z, D^z)`, half the derivative: the partner's r is `r'` (its
     ///      second block's zero factor leaves `−L⁻¹ M^x c^z_R`), paired with
     ///      `r` twice. Its cross slices are doubled.
+    /// 3. **Without the cross terms**, the explicit passes share launches
+    ///    (#2840): each coordinate's store, right factor and `D^z` fill a
+    ///    slot of the work, and once `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`
+    ///    slots are full, or the run ends, one explicit pass takes their
+    ///    Γ^z as the densities of `ssd2eri3`'s several-density form, the
+    ///    second-derivative integrals formed once for all of them; each
+    ///    coordinate's slice is the one its own [`Self::hessian`] call
+    ///    gives, but for the order of the kernels' adds.
     ///
     /// Every pass is the Hessian's or a transform's, dealt across the GPUs
     /// as theirs are, so no sum depends on the device count, and a
     /// coordinate's slices do not depend on the run it is in but by the
     /// order of the derivative kernels' atomic adds. A coordinate costs a
-    /// transform, an explicit pass at twice the Hessian's store, and a cross
+    /// transform, an explicit pass at twice the Hessian's store (a share of
+    /// one, without the cross terms), and a cross
     /// walk at twice its columns on two sides, each pass as asked; the
     /// run's derivative transform is paid once.
     ///
@@ -2063,14 +2245,16 @@ impl EriManager {
     #[debug_requires(
         le!(
             3 * atoms_of(&run.0).len() * dims.n_aux * (fit.1.len() / dims.n_ao).pow(2)
-                + 6 * fit.1.len()
-                + dims.n_ao * dims.n_ao,
+                + 4 * fit.1.len()
+                + run.0.len().min(MAX_DENSITIES) * (2 * fit.1.len() + dims.n_ao * dims.n_ao),
             work.0.len()
-        ) && eq!(
-            work.1.len(),
-            7 * dims.n_aux * (fit.1.len() / dims.n_ao).pow(2)
+        ) && le!(
+            (5 + 2 * run.0.len().min(MAX_DENSITIES))
+                * dims.n_aux
+                * (fit.1.len() / dims.n_ao).pow(2),
+            work.1.len()
         ),
-        "the work holds the run's blocks, factors and D^z, and seven store blocks"
+        "the work holds the run's blocks, factors and D^z, and its store blocks"
     )]
     #[debug_requires(
         into.0.as_ref().is_none_or(|(t, e)| {
@@ -2120,19 +2304,30 @@ impl EriManager {
         let slice = n3 * n3;
         let atoms = atoms_of(&coordinates);
 
-        // The work: the run's derivative blocks, then the cross store's,
-        // the explicit store's and the partner's right factors, and D^z.
+        // The explicit passes share launches, a slot a coordinate, unless the
+        // cross terms are asked, which go a coordinate a Hessian call.
+        let (explicit, mut cross, fitted, stores) = into;
+        let slots = if cross.is_some() {
+            1
+        } else {
+            coordinates.len().min(MAX_DENSITIES)
+        };
+
+        // The work: the run's derivative blocks, then the cross store's and
+        // the partner's right factors, and each slot's explicit right factor
+        // and D^z.
         let blocks_len = 3 * atoms.len() * blk;
         let (mut blocks, mut rest) = split_at_mut(&mut *dev, blocks_len);
         let (mut r_a, mut rest) = split_at_mut(&mut rest, 2 * no);
-        let (mut r_e, mut rest) = split_at_mut(&mut rest, 2 * no);
-        let (mut r_x, mut d_z) = split_at_mut(&mut rest, 2 * no);
-        let mut d_z = part_mut(&mut d_z, 0, n * n);
-        // The host's: X, then the explicit store [2 c | c^z], the partner
-        // [2 c^z_U | c^z_R] and the cross store [c | c].
+        let (mut r_x, mut rest) = split_at_mut(&mut rest, 2 * no);
+        let (mut r_e, mut d_z) = split_at_mut(&mut rest, 2 * no * slots);
+        let mut d_z = part_mut(&mut d_z, 0, n * n * slots);
+        // The host's: X, the partner [2 c^z_U | c^z_R] and the cross store
+        // [c | c], then each slot's explicit store [2 c | c^z].
         let (x, rest) = host.split_at_mut(blk);
-        let (s_e, rest) = rest.split_at_mut(2 * blk);
-        let (s_x, s_a) = rest.split_at_mut(2 * blk);
+        let (s_x, rest) = rest.split_at_mut(2 * blk);
+        let (s_a, rest) = rest.split_at_mut(2 * blk);
+        let s_e = &mut rest[..2 * blk * slots];
 
         // 1. The run's derivative blocks.
         self.transform_derivative(
@@ -2147,12 +2342,16 @@ impl EriManager {
             (&mut blocks, atoms.len()),
             |_, _, _| Ok(()),
         )?;
-        let (explicit, mut cross, fitted, stores) = into;
         let (mut three_center, mut exchange) = explicit.map_or((None, None), |(t, e)| (Some(t), e));
-        // The explicit store's 2 c for the explicit pass, and the cross
-        // store [c | c] and its factors [C | C] for the cross terms.
+        // Each slot's explicit store's 2 c for the explicit pass, and the
+        // cross store [c | c] and its factors [C | C] for the cross terms.
         if three_center.is_some() {
-            s_e[..blk].iter_mut().zip(c).for_each(|(t, v)| *t = 2.0 * v);
+            for slot in s_e.chunks_mut(2 * blk) {
+                slot[..blk]
+                    .iter_mut()
+                    .zip(c)
+                    .for_each(|(t, v)| *t = 2.0 * v);
+            }
         }
         if cross.is_some() {
             s_a.chunks_mut(blk).for_each(|to| to.copy_from_slice(c));
@@ -2164,8 +2363,10 @@ impl EriManager {
         }
 
         let aux_blocks = atom_blocks(bases.1);
+        let last = coordinates.end - 1;
         for (zl, z) in coordinates.clone().enumerate() {
             let stage = fb_core_gpu::scope!("first-order store");
+            let slot = zl % slots;
             let cz = part(&first_order, no * zl, no);
             // X_Q,ij = (C_i | Q | C^z_j), the store's layout at left C.
             self.transform(d, bases.0, held, (cz, o), (c_o, o), &mut *x)?;
@@ -2182,21 +2383,22 @@ impl EriManager {
             let (u, rz) = s_x.split_at_mut(blk);
             let fz = &mut fitted[q * z..q * (z + 1)];
             fz.fill(0.0);
+            let s_z = &mut s_e[2 * blk * slot + blk..2 * blk * (slot + 1)];
             for b in 0..o {
                 for a in 0..o {
                     let (ab, ba) = (q * (a + o * b), q * (b + o * a));
                     for p in 0..q {
-                        s_e[blk + ab + p] = u[ab + p] + u[ba + p] + rz[ab + p];
+                        s_z[ab + p] = u[ab + p] + u[ba + p] + rz[ab + p];
                     }
                 }
             }
             for i in 0..o {
                 let ii = q * (i + o * i);
                 for p in 0..q {
-                    fz[p] += 2.0 * s_e[blk + ii + p];
+                    fz[p] += 2.0 * s_z[ii + p];
                 }
             }
-            stores[blk * zl..blk * (zl + 1)].copy_from_slice(&s_e[blk..2 * blk]);
+            stores[blk * zl..blk * (zl + 1)].copy_from_slice(s_z);
             let Some(three_center) = three_center.as_deref_mut() else {
                 // Neither the explicit pass nor the cross terms: the run's
                 // fit alone.
@@ -2208,15 +2410,17 @@ impl EriManager {
             {
                 let gpu = held.gpu(GPU0);
                 let (ni, oi) = (n as i32, o as i32);
+                let mut d_zs = part_mut(&mut d_z, n * n * slot, n * n);
                 for (first, second, beta) in [(&cz, &c_o, 0.0), (&c_o, &cz, 1.0)] {
                     gpu.gemm(
-                        OP_N, OP_T, ni, ni, oi, 2.0, first, ni, second, ni, beta, &mut d_z, ni,
+                        OP_N, OP_T, ni, ni, oi, 2.0, first, ni, second, ni, beta, &mut d_zs, ni,
                     )?;
                 }
+                let at = 2 * no * slot;
                 gpu.stream()
-                    .copy_device(&mut part_mut(&mut r_e, 0, no), &cz)?;
+                    .copy_device(&mut part_mut(&mut r_e, at, no), &cz)?;
                 gpu.stream()
-                    .copy_device(&mut part_mut(&mut r_e, no, no), &c_o)?;
+                    .copy_device(&mut part_mut(&mut r_e, at + no, no), &c_o)?;
                 if cross.is_some() {
                     u.iter_mut().for_each(|v| *v *= 2.0);
                     gpu.geam(
@@ -2238,8 +2442,42 @@ impl EriManager {
                 stage.end([gpu.stream()])?;
             }
 
-            // The explicit pass at Γ^z and, asked, the cross terms'
-            // derivative.
+            let Some([j, k]) = cross.as_mut() else {
+                // The explicit passes of the slots filled so far, once the
+                // slots are full or the run ends: a launch over their Γ^z.
+                if slot + 1 < slots && z < last {
+                    continue;
+                }
+                let z0 = z - slot;
+                let filled = z0..z + 1;
+                let densities: Vec<_> = filled
+                    .clone()
+                    .enumerate()
+                    .map(|(i, zi)| {
+                        let pairs: [CoulombPair<'_>; 2] = [
+                            (&fitted[q * zi..q * (zi + 1)], density),
+                            (dv, part(&d_z, n * n * i, n * n)),
+                        ];
+                        (pairs, part(&r_e, 2 * no * i, 2 * no))
+                    })
+                    .collect();
+                let range = slice * z0..slice * (z + 1);
+                self.explicit_several(
+                    d,
+                    bases,
+                    held,
+                    h_scratch,
+                    (&s_e[..2 * blk * filled.len()], c_o, (o, 2 * o), -1.0),
+                    &densities,
+                    (
+                        &mut three_center[range.clone()],
+                        exchange.as_mut().map(|h| &mut h[range]),
+                    ),
+                )?;
+                continue;
+            };
+
+            // The explicit pass at Γ^z and the cross terms' derivative.
             let at = z * slice;
             let (dz_host, dz_dev) = (&fitted[q * z..q * (z + 1)], part(&d_z, 0, n * n));
             let (r_a, r_e, r_x) = (
@@ -2249,29 +2487,23 @@ impl EriManager {
             );
             let side_a = (&*s_a, c_o, r_a, (dv, density));
             let side_x = (&*s_x, c_o, r_x, (dz_host, dz_dev));
-            let mut cross = cross
-                .as_mut()
-                .map(|[j, k]| [&mut j[at..at + slice], &mut k[at..at + slice]]);
+            let (j, k) = (&mut j[at..at + slice], &mut k[at..at + slice]);
             self.hessian(
                 d,
                 bases,
                 held,
                 h_scratch,
                 &[(dz_host, density), (dv, dz_dev)],
-                (&*s_e, c_o, r_e, -1.0),
+                (&s_e[..2 * blk], c_o, r_e, -1.0),
                 HessianInto {
                     three_center: &mut three_center[at..at + slice],
                     exchange: exchange.as_mut().map(|h| &mut h[at..at + slice]),
                     gradient: None,
-                    cross: cross
-                        .as_mut()
-                        .map(|[j, k]| (m1, [side_a, side_x], [&mut **j, &mut **k])),
+                    cross: Some((m1, [side_a, side_x], [&mut *j, &mut *k])),
                     localized: None,
                 },
             )?;
-            if let Some([j, k]) = cross {
-                j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
-            }
+            j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
         }
         Ok(())
     }

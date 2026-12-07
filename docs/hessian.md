@@ -918,6 +918,12 @@ largest (the spanning `⟨4,4,8⟩` holds 16,208 B). The kernel stack is not
 budgeted, and the device margin absorbs it ([`memory.md`](memory.md),
 "Caps and margins"): 16,816 B is under the 41,120 B a thread below, and
 under `ssgeri3⟨4,4,8⟩`'s 24,496 B.
+The several-density `ssd2eri3_d6` (#2840, the cubic's first-order
+explicit passes, [`cubic.md`](cubic.md), "The passes") takes each class's
+form with six densities' blocks, weights and 45 accumulators each: its
+largest is `⟨4,4,4⟩`'s 21,312 B (`⟨4,4,8⟩` 20,240 B, `⟨2,3,1⟩` 20,128 B),
+under the same bar and under `ssd3eri3⟨3,4,7⟩`'s 39,008 B, the library's
+largest.
 
 **Stack at g** (#2384), the top classes at g orbitals and aux l = 8,
 measured before #2385 emits the ladder: each emitted at FelizJueves
