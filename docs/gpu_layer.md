@@ -127,7 +127,7 @@ back with the EDIIS solve and blend, its library folded in;
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_INTEGRALS_ABI_VERSION` is 31, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 32, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -170,7 +170,8 @@ derivatives' tables reached g and l = 8 with the energy's, then as
 `fb_three_center_derivative_class` took a row window, `row0` and
 `n_row` (#2705), then as `fb_three_center_gradient_class` took `n_dens`
 densities a launch, up to `FB_THREE_CENTER_GRADIENT_MAX_DENSITIES`
-(#2780);
+(#2780), then as the third derivative's `fb_three_center_cubic_class`
+joined (#2798);
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -1191,14 +1192,14 @@ the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`)
 and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
-uncontracted first derivative and their second derivative, density
-fitting's gather over the packed shell-pair map, the unpack of a
+uncontracted first derivative, their second derivative and their third,
+density fitting's gather over the packed shell-pair map, the unpack of a
 host-built packed lower triangle, and the conventional ERI's class
 kernels over a row batch: `fb_mmd_records`,
 `fb_ordered_pair_bound`, `fb_three_center_spherical_class`,
 `fb_three_center_gradient_class`,
 `fb_three_center_derivative_class`, `fb_three_center_hessian_class`,
-`fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
+`fb_three_center_cubic_class`, `fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
 floats, an fp32 J/K pass's),
 `fb_unpack_lower`, `fb_conventional_eri_class` and
 `fb_conventional_eri_pass`, the scatter passes of `G` and `X`),
