@@ -243,6 +243,7 @@ macro_rules! solver_flag {
 mod diis;
 mod driver;
 mod follow;
+mod gaps;
 mod gdm;
 mod layout;
 mod open;
@@ -257,6 +258,7 @@ use serde::Deserialize;
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
 pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};
+pub use gaps::gaps;
 pub use gdm::Algorithm;
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};

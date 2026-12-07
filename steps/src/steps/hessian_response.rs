@@ -991,11 +991,6 @@ impl Step<MainBus> for HessianResponseStep {
         drop(gpu.stream().upload(&mut m1, h_m1)?);
         drop(gpu.stream().upload(&mut constants, h_small)?);
         let mut cphf = t.cphf.carve(scratch, gpu, eps)?;
-        // With `[eri] fp32_copy`, a fitted CPHF's early sweeps are fp32
-        // (`FP32_UNTIL`); the store's and the triangle's products ignore it.
-        if shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy) {
-            cphf.fp32_until = Some(FP32_UNTIL);
-        }
         let [l_eps, l_e] = small(o, w);
         let d_eps = part(&constants, 0, l_eps);
         let e = part(&constants, l_eps, l_e);
@@ -1516,7 +1511,7 @@ impl Step<MainBus> for HessianResponseStep {
             // C_vᵀ G(D_U) C_o, D_U against C_o with the left factor 2 C_v U.
             // The last batch's columns run on into the moments' residuals.
             let residuals = &mut out.residuals[x0..x0 + k];
-            let sweeps = cphf
+            let (sweeps, fp32_sweeps) = cphf
                 .solve_with(
                     held,
                     Self::NAME,
@@ -1532,13 +1527,10 @@ impl Step<MainBus> for HessianResponseStep {
                 )
                 .map_err(unstable_reference)?;
             out.sweeps = out.sweeps.max(sweeps);
-            out.fp32_sweeps = out.fp32_sweeps.max(cphf.fp32_sweeps());
+            out.fp32_sweeps = out.fp32_sweeps.max(fp32_sweeps);
             progress(format_args!(
-                "CPHF of atoms {}..{} of {} in {sweeps} sweeps ({} fp32)",
-                atoms.start,
-                atoms.end,
-                dims.n_atom,
-                cphf.fp32_sweeps()
+                "CPHF of atoms {}..{} of {} in {sweeps} sweeps ({fp32_sweeps} fp32)",
+                atoms.start, atoms.end, dims.n_atom,
             ));
             // B̃ = B − (M U − B), from the solve's residual vectors, into
             // the spent G block.
@@ -1883,13 +1875,6 @@ impl Step<MainBus> for HessianResponseStep {
         write_files(out, shared)
     }
 }
-
-/// With `[eri] fp32_copy`, a fitted CPHF's sweeps make fp32 J/K passes
-/// until every column's recurrence residual is at or under this times
-/// its `‖B^x‖` or `[hessian] tolerance`, then restart from U and finish
-/// in fp64 (`Cphf`'s `System::fp32_until`; `docs/hessian.md`, "The
-/// solver").
-const FP32_UNTIL: f64 = 1e-7;
 
 /// `hessian_response.json`'s name.
 const RECORD: &str = "hessian_response.json";

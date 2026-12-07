@@ -30,11 +30,11 @@ use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Result, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
 use fb_recipes::pcg::{Pcg, Solver};
-use fb_scf::{DENOMINATOR_FLOOR, OrbitalHessian};
+use fb_scf::{OrbitalHessian, gaps};
 
 use crate::bus::Shared;
 use crate::steps::GPU0;
@@ -70,14 +70,6 @@ pub(crate) struct System<'a> {
     /// preconditioner.
     diagonal: DeviceScratch<'a, f64>,
     solver: Solver<'a>,
-    /// The fp32 sweeps' bound ρ ([`Solver::solve`]'s): unset, the default,
-    /// every J/K pass is fp64. Set, a [`Product::Fitted`] solve's sweeps
-    /// make fp32 passes (`[eri] fp32_copy`'s) until every column's
-    /// recurrence residual is at or under ρ ‖b‖, then restart from x and
-    /// finish in fp64, the true residuals' pass fp64 too.
-    pub(crate) fp32_until: Option<f64>,
-    /// The fp32 passes of the last solve.
-    fp32_sweeps: usize,
 }
 
 /// Where each product of [`System::solve_with`] comes from.
@@ -163,8 +155,7 @@ impl Cphf {
     /// The tenants carved from `scratch` on gpu0, once for the `run`, and
     /// the diagonal of the orbital energies `eps`, `n` of them ascending,
     /// uploaded on `gpu`'s stream: `ε_a − ε_i` at `a + n_vir i`, and the
-    /// preconditioner, its inverse, a pair at or under
-    /// [`DENOMINATOR_FLOOR`] left unscaled. The upload's `Pending` is
+    /// preconditioner, its floored inverse ([`gaps`]). The upload's `Pending` is
     /// dropped: nothing rewrites its host end, which stays carved to the
     /// step-end sync.
     ///
@@ -185,16 +176,7 @@ impl Cphf {
         let v = n - o;
         let mut diagonal = scratch.device(GPU0, self.diagonal);
         let mut host: PinnedScratch<'a, f64> = scratch.pinned(GPU0, self.h_diagonal);
-        {
-            let (gaps, inverse) = host.split_at_mut(v * o);
-            for i in 0..o {
-                for a in 0..v {
-                    let d = eps[o + a] - eps[i];
-                    gaps[a + v * i] = d;
-                    inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
-                }
-            }
-        }
+        gaps(&eps[..n], o, host.split_at_mut(v * o));
         drop(gpu.stream().upload(&mut diagonal, host)?);
         Ok(System {
             n,
@@ -206,8 +188,6 @@ impl Cphf {
                 .collect(),
             diagonal,
             solver: self.pcg.carve(scratch),
-            fp32_until: None,
-            fp32_sweeps: 0,
         })
     }
 }
@@ -219,11 +199,12 @@ impl System<'_> {
     /// whose page is the recurrence, its stop (`tolerance`, an absolute
     /// bound on each column's recurrence residual norm, within
     /// `max_iterations` sweeps), the true residuals `‖M x − b‖` it leaves
-    /// in `residuals` and the sweeps it returns. Each sweep's product, and
-    /// the true residuals', is [`OrbitalHessian::apply`] over one
-    /// [`EriManager::build_jk`] of `manager` at `shared`'s basis, fp32 in
-    /// the early sweeps when [`System::fp32_until`] is set; the
-    /// preconditioner is the diagonal's inverse.
+    /// in `residuals` and the sweeps and fp32 sweeps it returns. Each
+    /// sweep's product, and the true residuals', is
+    /// [`OrbitalHessian::apply`] over one [`EriManager::build_jk`] of
+    /// `manager` at `shared`'s basis, its fp32 pass asked in the solver's
+    /// early sweeps with `[eri] fp32_copy`; the preconditioner is the
+    /// diagonal's inverse.
     ///
     /// `c_o` and `c_v` are C's first `n_occ` and last `n_vir` columns on
     /// gpu0, and `weights` the J/K weights of a pass of `k` densities
@@ -250,7 +231,7 @@ impl System<'_> {
         (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
         stop: (f64, usize),
         residuals: &mut [f64],
-    ) -> Result<usize> {
+    ) -> Result<(usize, usize)> {
         let system = (manager, shared);
         let fitted = Product::Fitted;
         self.solve_with(
@@ -269,7 +250,8 @@ impl System<'_> {
     /// J/K pass, a pass over the explicit orbital Hessian's triangle
     /// ([`EriManager::orbital_hessian_product`]), or the product from the
     /// MO store's blocks ([`EriManager::mo_rotation_product`]): the same
-    /// M to the rounding, the last two with no J/K pass and no fp32 sweep.
+    /// M to the rounding, the last two with no J/K pass and no fp32 sweep,
+    /// so the solver is allowed its fp32 sweeps for the first alone.
     ///
     /// # Errors
     /// [`System::solve`]'s.
@@ -290,7 +272,7 @@ impl System<'_> {
         stop: (f64, usize),
         residuals: &mut [f64],
         product: Product<'_>,
-    ) -> Result<usize> {
+    ) -> Result<(usize, usize)> {
         let System {
             n,
             o,
@@ -299,15 +281,10 @@ impl System<'_> {
             sums,
             diagonal,
             solver,
-            fp32_until,
-            fp32_sweeps,
         } = self;
         let vo = (*n - *o) * *o;
-        let fp32_until = match product {
-            Product::Fitted => *fp32_until,
-            Product::Triangle(_) | Product::MoStore(_) => None,
-        };
-        *fp32_sweeps = 0;
+        let fp32 = matches!(product, Product::Fitted)
+            && shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
         let hessian = OrbitalHessian::new((*n, *o), (c_o, c_v), part(&*diagonal, 0, vo), weights);
         let preconditioner = part(&*diagonal, vo, vo);
         solver.solve(
@@ -315,9 +292,13 @@ impl System<'_> {
             step,
             (b, &preconditioner),
             x,
-            (stop.0, stop.1, fp32_until),
+            (stop.0, stop.1, fp32),
             residuals,
-            |held, columns, input, output, fp32| {
+            &mut |held: &mut Held<'_>,
+                  columns: &[usize],
+                  input: &Part<'_, f64>,
+                  output: &mut PartMut<'_, f64>,
+                  fp32: bool| {
                 let gap = part(&*diagonal, 0, vo);
                 match product {
                     Product::Fitted => {}
@@ -342,7 +323,6 @@ impl System<'_> {
                         );
                     }
                 }
-                *fp32_sweeps += usize::from(fp32);
                 hessian.with_fp32(fp32).apply(
                     held,
                     &mut |held, d, into| {
@@ -354,12 +334,6 @@ impl System<'_> {
                 )
             },
         )
-    }
-
-    /// The fp32 J/K passes of the last [`System::solve`], its sweeps'
-    /// before the restart; none with [`System::fp32_until`] unset.
-    pub(crate) fn fp32_sweeps(&self) -> usize {
-        self.fp32_sweeps
     }
 
     /// `M U − B` of the last [`System::solve`]'s first `columns` columns,
@@ -538,7 +512,7 @@ pub(crate) mod tests {
             let mut weights = [0.0; 2];
             OrbitalHessian::weights(&mut weights, 1);
             let passes = manager.passes();
-            out.sweeps = system.solve(
+            (out.sweeps, _) = system.solve(
                 held,
                 Self::NAME,
                 (manager, shared),

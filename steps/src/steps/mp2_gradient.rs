@@ -1179,11 +1179,6 @@ impl Mp2ResponseOutput {
 /// max_iterations`' default: the system is the CPHF's, at one column.
 const MAX_SWEEPS: usize = 100;
 
-/// With `[eri] fp32_copy`, the Z-vector's sweeps make fp32 J/K passes
-/// until its recurrence residual is at or under this times `‖ℓ‖`, then
-/// restart from z and finish in fp64 (`System::fp32_until`).
-const FP32_UNTIL: f64 = 1e-7;
-
 /// `mp2_response.json`'s name.
 const RESPONSE_RECORD: &str = "mp2_response.json";
 /// z's file, `n_vir × n_occ`.
@@ -1496,12 +1491,9 @@ impl Step<MainBus> for Mp2ResponseStep {
         let mut weights = [0.0; 2];
         OrbitalHessian::weights(&mut weights, 1);
         let orbitals = (c_o, c_v, &weights[..]);
-        if shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy) {
-            system.fp32_until = Some(FP32_UNTIL);
-        }
         // The Z-vector's sweeps, each a J/K pass of the manager's.
         let stage = scope!("solve");
-        out.sweeps = system.solve(
+        (out.sweeps, out.fp32_sweeps) = system.solve(
             held,
             Self::NAME,
             (manager, shared),
@@ -1510,7 +1502,6 @@ impl Step<MainBus> for Mp2ResponseStep {
             (options.response_tolerance, MAX_SWEEPS),
             std::slice::from_mut(&mut out.residual),
         )?;
-        out.fp32_sweeps = system.fp32_sweeps();
         stage.end([held.gpu(GPU0).stream()])?;
         // z's block's J/K pass, P_AO and W, read once at the end.
         let stage = scope!("assembly");
