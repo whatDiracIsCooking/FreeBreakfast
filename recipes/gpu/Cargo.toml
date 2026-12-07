@@ -41,6 +41,8 @@ fb-core-gpu.workspace = true
 fb-core.workspace = true
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true
+# The PCG's one line at the end of its fp32 phase.
+log.workspace = true
 # The stream type the bindings take.
 wwr-sys.workspace = true
 

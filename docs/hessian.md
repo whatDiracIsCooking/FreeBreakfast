@@ -313,7 +313,7 @@ while some column's recurrence residual is above `1e-7 ‖B^x‖` and the
 tolerance, for at most half `[hessian] max_iterations`; then the batch
 restarts from U, `r = B − M U` by one fp64 product over every column, and
 every later product, the true residuals' among them, is fp64
-(`steps/src/steps/pcg.rs`, "fp32 sweeps, then fp64 from a restart").
+(`recipes/gpu/src/pcg.rs`, "fp32 sweeps, then fp64 from a restart").
 What the solve stops on and the residuals it returns are the fp64
 recurrence's, so the stationary forms' bound and every bar of "The bars"
 are the fp64 solve's: the bound moves sweeps, never the result.
@@ -1530,12 +1530,12 @@ fit but exchange, whose term is thirty times smaller.
 | S^x, T^x, V^x as matrices for a run of atoms; M¹ | `fb-integrals-host`, `one_electron_derivative.rs` and `df_metric_hessian.rs` (#2146, #2145); by shell pair beside the SCF and gathered, `hessian_store.rs` and `df_metric_hessian.rs`'s `metric_first_*` (#2586) |
 | `build_jk` over many densities, and `Density::Shared` | `fb-integrals`, `df_eri/manager.rs`, `pass.rs` and `layout.rs` (#2147, #2150); its cases `steps/tests/jk_many_device.rs` |
 | `ssd2eri3` and `ssxeri3`, emitted, committed, each with its C entry point and safe binding | FelizJueves; `tools/emit/df_hessian_kernels.py` and `df_gradient_kernels.py`; `integrals/kernels/`; `fb-integrals-sys` (#2151, #2152); its cases `integrals/gpu/tests/three_center_hessian.rs` and `three_center_derivative.rs` |
-| The lockstep PCG, carved once a run and solving batch after batch | `fb-steps`, `steps/src/steps/pcg.rs`, private beside `diis.rs` (#2148) |
+| The lockstep PCG, carved once a run and solving batch after batch | `fb-recipes`, `fb_recipes::pcg`, beside `davidson` and `diis` (#2148, #2873) |
 | `one_electron_hessian` | `fb-steps`, `steps/src/steps/one_electron_hessian.rs` (#2153); its case `steps/tests/one_electron_hessian_device.rs` |
 | The one-electron store: `HessianLayout`, V's kept pairs, the blocks and their contractions; `hessian_shell` | `fb-integrals-host`, `hessian_store.rs`, the blocks in `s_overlap_hessian.rs`, `t_kinetic_hessian.rs` and `v_potential_en_hessian.rs`; `fb-steps`, `steps/src/steps/hessian_shell.rs` (#2500); its cases `integrals/host/tests/hessian_store.rs`, `steps/tests/steps_host.rs` and `steps/tests/hessian_shell_device.rs` |
 | `EriManager::hessian`: the explicit pass, then the cross terms | `fb-integrals`, `df_eri/hessian.rs`, the launch in `df_eri/gradient.rs` (#2154, #2156); its cases `steps/tests/df_hessian_device.rs` |
 | `EriManager::jk_derivative` | `fb-integrals`, `df_eri/jk_derivative.rs` (#2155); its cases `steps/tests/jk_derivative_device.rs` |
-| The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-steps`, `steps/src/steps/cphf.rs`, private beside `pcg.rs` (#2592); its case in the module |
+| The CPHF's system: M's product, its preconditioner and the PCG as one type, its scratch declared by `Cphf::new` | `fb-steps`, `steps/src/steps/cphf.rs`, private, over `fb_recipes::pcg` (#2592); its case in the module |
 | `hessian_response` | `fb-steps`, `steps/src/steps/hessian_response.rs` (#2157); its cases `steps/tests/hessian_response_device.rs` |
 | The manager's calls across every GPU | `fb-integrals`, `df_eri/` (#2159) |
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian.rs`, `harmonic.rs`, `bus.rs`, `examples/hessian.toml`; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |

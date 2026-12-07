@@ -379,6 +379,7 @@ dependencies = [
  "fb-core",
  "fb-core-gpu",
  "fb-kernel-abi",
+ "log",
  "wwr-sys",
 ]
 

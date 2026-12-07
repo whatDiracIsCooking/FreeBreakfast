@@ -33,11 +33,11 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
+use fb_recipes::pcg::{Pcg, Solver};
 use fb_scf::{DENOMINATOR_FLOOR, OrbitalHessian};
 
 use crate::bus::Shared;
 use crate::steps::GPU0;
-use crate::steps::pcg::{Pcg, Solver};
 
 /// The CPHF's tenants of the caller's scratch on gpu0, for blocks of at
 /// most `k` columns at `n` AOs and `o` occupied orbitals: the one layout

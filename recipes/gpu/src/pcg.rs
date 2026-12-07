@@ -50,22 +50,33 @@
 //! once ([`Pcg::carve`]) and the [`Solver`] it gets solves as many blocks
 //! of at most `k` columns as the caller has, one after another, in them.
 
+#![forbid(unsafe_code)]
+
 use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
+    wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
-use crate::steps::{GPU0, LEFT, OP_N, OP_T};
+/// The GPU the solver runs on: the privileged one.
+const GPU0: usize = 0;
+
+/// BLAS's untransposed operand.
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+/// BLAS's transposed operand.
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+/// `dgmm`'s diagonal on the left: `diag(x) A`.
+const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
 
 /// A lockstep solve's tenants of the caller's scratch, for blocks of at
 /// most `k` columns of order `n`: the one layout `mem_budget` declares and
 /// `run` carves.
-pub(crate) struct Pcg {
+pub struct Pcg {
     n: usize,
     k: usize,
     r: Span<f64>,
@@ -80,7 +91,7 @@ pub(crate) struct Pcg {
 
 /// The solve's tenants carved from a lease for one `run`
 /// ([`Pcg::carve`]): it solves block after block in them.
-pub(crate) struct Solver<'a> {
+pub struct Solver<'a> {
     n: usize,
     k: usize,
     r: DeviceScratch<'a, f64>,
@@ -102,7 +113,7 @@ impl Pcg {
     /// its pinned.
     #[requires(fits_i32!(n.checked_mul(k)), "a block of k columns of order n fits a 32-bit index")]
     #[debug_requires(le!(1, n) && le!(1, k), "a column, and an unknown")]
-    pub(crate) fn new(device: &mut Layout, pinned: &mut Layout, n: usize, k: usize) -> Pcg {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, n: usize, k: usize) -> Pcg {
         Pcg {
             n,
             k,
@@ -122,7 +133,7 @@ impl Pcg {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
-    pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Solver<'a> {
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Solver<'a> {
         Solver {
             n: self.n,
             k: self.k,
@@ -178,7 +189,7 @@ impl Solver<'_> {
         reason = "the system, its stop, its result and its operator"
     )]
     #[allow(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
-    pub(crate) fn solve(
+    pub fn solve(
         &mut self,
         held: &mut Held<'_>,
         step: &str,
@@ -471,7 +482,7 @@ impl Solver<'_> {
     /// until the next solve. The stationary forms that read a solution's
     /// error at second order take it (`docs/hessian.md`, "The equations").
     #[debug_requires(le!(columns, self.k), "at most the layout's k columns")]
-    pub(crate) fn residual(&self, columns: usize) -> Part<'_, f64> {
+    pub fn residual(&self, columns: usize) -> Part<'_, f64> {
         part(&self.gathered, 0, self.n * columns)
     }
 }
