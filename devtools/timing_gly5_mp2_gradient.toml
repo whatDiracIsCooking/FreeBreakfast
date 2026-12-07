@@ -1,0 +1,25 @@
+# gly5's DF-MP2 gradient chain for devtools/timing.py, the once-a-milestone
+# timing check (docs/step.tmp.md, "What done means for a PR of the
+# refactor"): five glycines in cc-pVDZ over cc-pVDZ-JKFIT, the core frozen,
+# as docs/mp2_gradient.md's "What a run measured" has them. Not an example:
+# examples/ is run by fb-steps' tests, and this is a minutes-long chain on a
+# card. timing.py copies it into a run directory of its own, `xyz` made
+# absolute, so every run writes a fresh fbf_output there.
+calculation = "mp2_gradient"
+log_level = "info"     # the default, named: timing.py reads each step's `step '<name>': ...` line of its batch widths and passes
+
+[molecule]
+xyz = "../tests/data/gly5.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # every other key at its default
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # loosened to stop after a few turns, as the doc's table: a step's cost is set by the sizes and B, not by how far the SCF converged
+energy_tolerance = 0.3
+commutator_tolerance = 10.0
+
+[mp2]
+frozen_core = true     # the default, named

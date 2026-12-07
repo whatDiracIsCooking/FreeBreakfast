@@ -1,0 +1,18 @@
+# gly5's DF-RHF Hessian chain for devtools/timing.py, the once-a-milestone
+# timing check (docs/step.tmp.md, "What done means for a PR of the
+# refactor"): five glycines in cc-pVDZ over cc-pVDZ-JKFIT, every key at
+# its default, as docs/hessian.md's gly5 rows have them. Not an example:
+# examples/ is run by fb-steps' tests, and this is a minutes-long chain on a
+# card. timing.py copies it into a run directory of its own, `xyz` made
+# absolute, so every run writes a fresh fbf_output there.
+calculation = "hessian"
+log_level = "info"     # the default, named: timing.py reads each step's `step '<name>': ...` line of its batch widths and passes
+
+[molecule]
+xyz = "../tests/data/gly5.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # every other key at its default
+aux_basis = "cc-pvdz-jkfit"

@@ -1,0 +1,138 @@
+{
+ "profile": "release",
+ "setup": 1500000000,
+ "budget": 20000000,
+ "execute": 15190000000,
+ "steps": [
+  {
+   "name": "eri",
+   "loaded": false,
+   "run": 600000000,
+   "sync": 1400000000,
+   "began": 0,
+   "ended": 2000000000,
+   "locks": [
+    "Manager(Eri)",
+    "Gpu(0)"
+   ],
+   "waited": false,
+   "held": 0,
+   "released": 1999999000,
+   "scopes": [
+    {
+     "name": "pass",
+     "level": "debug",
+     "count": 1,
+     "total": 600000000,
+     "syncs": 1,
+     "blocked": 300000000,
+     "scopes": []
+    }
+   ]
+  },
+  {
+   "name": "scf",
+   "loaded": false,
+   "run": 450000000,
+   "sync": 1050000000,
+   "began": 2000000000,
+   "ended": 3500000000,
+   "locks": [
+    "Manager(Eri)",
+    "Gpu(0)"
+   ],
+   "waited": false,
+   "held": 2000000000,
+   "released": 3499999000,
+   "scopes": [
+    {
+     "name": "pass",
+     "level": "debug",
+     "count": 1,
+     "total": 450000000,
+     "syncs": 1,
+     "blocked": 225000000,
+     "scopes": []
+    }
+   ]
+  },
+  {
+   "name": "mp2_pairs",
+   "loaded": false,
+   "run": 297000000,
+   "sync": 693000000,
+   "began": 3500000000,
+   "ended": 4490000000,
+   "locks": [
+    "Manager(Eri)",
+    "Gpu(0)"
+   ],
+   "waited": false,
+   "held": 3500000000,
+   "released": 4489999000,
+   "scopes": [
+    {
+     "name": "pass",
+     "level": "debug",
+     "count": 1,
+     "total": 297000000,
+     "syncs": 1,
+     "blocked": 148500000,
+     "scopes": []
+    }
+   ]
+  },
+  {
+   "name": "mp2_density",
+   "loaded": false,
+   "run": 3000000000,
+   "sync": 7000000000,
+   "began": 4490000000,
+   "ended": 14490000000,
+   "locks": [
+    "Manager(Eri)",
+    "Gpu(0)"
+   ],
+   "waited": false,
+   "held": 4490000000,
+   "released": 14489999000,
+   "scopes": [
+    {
+     "name": "pass",
+     "level": "debug",
+     "count": 1,
+     "total": 3000000000,
+     "syncs": 1,
+     "blocked": 1500000000,
+     "scopes": []
+    }
+   ]
+  },
+  {
+   "name": "mp2_gradient",
+   "loaded": false,
+   "run": 210000000,
+   "sync": 490000000,
+   "began": 14490000000,
+   "ended": 15190000000,
+   "locks": [
+    "Manager(Eri)",
+    "Gpu(0)"
+   ],
+   "waited": false,
+   "held": 14490000000,
+   "released": 15189999000,
+   "scopes": [
+    {
+     "name": "pass",
+     "level": "debug",
+     "count": 1,
+     "total": 210000000,
+     "syncs": 1,
+     "blocked": 105000000,
+     "scopes": []
+    }
+   ]
+  }
+ ]
+}
