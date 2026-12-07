@@ -1641,23 +1641,41 @@ its cargo half.
   gate's cache is touched. `--no-fail-fast` runs every binary to its end,
   so a failing case still leaves every crate measured; it fails the run.
   One `cargo llvm-cov report` then merges the two runs' profiles into one
-  LCOV report, `<log>.coverage/coverage.lcov`, beside the run's log
+  LCOV report, `<log>.coverage/llvm-cov.lcov`, beside the run's log
   (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
-  night's).
+  night's), and the run rewrites it, with the lines below left out, as
+  `<log>.coverage/coverage.lcov`, which the table is read from.
 - **What it prints:** each test binary's counts, every case that did not
-  run with its reason (as tier 4 lists them), and the per-crate table,
-  covered over lines and the percentage, then the total. A by-hand
+  run with its reason (as tier 4 lists them), the lines the line
+  exclusions left out per crate, and the per-crate table, covered over
+  lines and the percentage, then the total. A by-hand
   `--crate NAME` narrows tier 4, for a partial measure; it records
   nothing. Exit 2 means it could not run (no `cargo-llvm-cov`, no
   `cmake`), never a pass.
-- **Out of the denominator:** the files `devtools/coverage_exclude.toml`
-  lists, one list, each entry a pattern and its reason: `experimental/`,
+- **Out of the denominator:** what `devtools/coverage_exclude.toml`
+  lists, one list, each entry a pattern and its reason. Its files
+  (`[[exclude]]`): `experimental/`,
   `deps/`, `vendor/` (the patched `contracts`, below), the generated FFI
   declarations (every `src/bindings.rs`, `devtools/rust-bindings.py`'s
   output) and test code (`tests/`, and a
   unit-test module in its own file, `tests.rs` or `*_tests.rs`). The run
-  passes the list to llvm-cov as `--ignore-filename-regex`, so the report
-  and the table agree. Two things it cannot leave out on stable: a
+  passes them to llvm-cov as `--ignore-filename-regex`. Its lines
+  (`[[exclude_line]]`, #2862), each a pattern matched against the whole of
+  a source line's text stripped of its indentation: today one, a line made
+  only of closing delimiters and a `?` (`)?;`, `})?;`, `)?);`, `)?,`),
+  whose one region of its own is the `?`'s error arm, most often a device
+  call's, which no test can make fail; the call is on the lines above and
+  counts there, and a line with anything else on it (`)?.len();`) counts.
+  llvm-cov has no line filter, so the run rewrites its report: each such
+  line's `DA` line dropped, and every file's `LF` and `LH` counted from
+  the `DA` lines left. So `coverage.lcov`, the table and the record agree,
+  and `llvm-cov.lcov` beside it is llvm-cov's own. A line is counted once:
+  llvm-cov's own `LF` and `LH` are its per-function summary's, which can
+  count a line in more than one function (a closure and the function
+  around it) or a generic function's by one instantiation, where a `DA`
+  line is the line once, covered when any instantiation reached it. A
+  line pattern stays textual and narrow: a form joins the list only when
+  every line of it is shown to carry nothing a test can reach. Two things it cannot leave out on stable: a
   `#[cfg(test)] mod tests { … }` written inline counts (its lines are
   covered whenever it runs), and doc-tests do not run at all
   (`--doctests` is unstable), so a line only an example reaches counts
@@ -1721,11 +1739,13 @@ its cargo half.
     exempt to a floor, is no lowering. The ratchet reads a last version
     from before the least as it was.
 
-A coverage record, schema version 1:
+A coverage record, schema version 2 (#2862; the records before it are
+schema 1, with no `excluded_lines`, every line llvm-cov maps in their
+count, and their counts llvm-cov's own `LF` and `LH`):
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `1` |
+| `schema` | `2` |
 | `kind` | `coverage` |
 | `started`, `finished` | UTC, ISO 8601, of the coverage run |
 | `host` | the machine, as a run's |
@@ -1733,13 +1753,15 @@ A coverage record, schema version 1:
 | `backend`, `preset` | the card tier 4 ran on |
 | `toolchain` | `rustc` and `cargo-llvm-cov`, each its `--version` line |
 | `tier4` | the crates tier 4 ran over |
-| `excluded` | the exclusions' patterns, as the list held them |
+| `excluded` | the files' exclusions, their patterns as the list held them |
+| `excluded_lines` | the lines' exclusions, their patterns as the list held them |
 | `lines` | `count` and `covered` over every crate, the sum of `crates` |
-| `crates` | per crate, `count` (lines llvm-cov can count) and `covered` (lines reached); every member is a row, one with no instrumented line `0` and `0` |
+| `crates` | per crate, `count` (lines llvm-cov can count, the lines' exclusions left out: the rewritten report's `DA` lines) and `covered` (those reached); every member is a row, one with no instrumented line `0` and `0` |
 | `skipped` | every case that did not run, `tiers 1-3 …` or `tier 4 …`, the binary, the case and its reason |
 | `result` | `pass`; `fail` when a case failed (the numbers still stand) |
 
-**The baseline** (#2295, at 75a14e14 with this run's tooling, 2026-12-03,
+**The baseline** (#2295, at 75a14e14 with the run's tooling of the time,
+llvm-cov's own counts with no line left out, 2026-12-03,
 this box's RTX 3080, eight build jobs): tiers 1 to 3 passed 424 cases in
 43 s, tier 4 386 in 193 s, and 13 tier-5 cases did not run (one device
 visible). `fb-device-check`'s library target is empty (its checks are its

@@ -98,7 +98,7 @@ MUTANT_FIELDS = (
 # A coverage run's line coverage, per crate (test.py coverage), in
 # coverage/YYYY-MM.jsonl: its own schema, held to docs/testing.md's table
 # ("Coverage") as FIELDS is to the run's.
-COVERAGE_SCHEMA = 1
+COVERAGE_SCHEMA = 2
 COVERAGE_FIELDS = (
     "schema",
     "kind",
@@ -111,6 +111,7 @@ COVERAGE_FIELDS = (
     "toolchain",
     "tier4",
     "excluded",
+    "excluded_lines",
     "lines",
     "crates",
     "skipped",
@@ -617,7 +618,7 @@ def append_coverage(record: dict, repo: Path, worktree: Path) -> tuple[str, Path
             f"a coverage record has the fields {', '.join(COVERAGE_FIELDS)}"
         )
     if record["kind"] != "coverage" or record["schema"] != COVERAGE_SCHEMA:
-        raise MetricsError("not a coverage record of schema 1")
+        raise MetricsError(f"not a coverage record of schema {COVERAGE_SCHEMA}")
     if not re.fullmatch(r"[0-9a-f]{40}", record["commit"]):
         raise MetricsError(f"commit {record['commit']!r} is not a full SHA")
     if record["result"] not in ("pass", "fail"):
