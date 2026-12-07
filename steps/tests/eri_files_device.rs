@@ -173,13 +173,22 @@ fn a_whole_build_leaves_a_loads_state() {
     assert!(error <= ENERGY_BAR, "{error:e} > {ENERGY_BAR:e}");
 }
 
-/// `b.npy`'s shape is the two bases' alone: benzene's B, written at
-/// `[eri] schwarz_threshold` 0, which drops no pair, and at the default,
-/// which drops some on benzene (`schwarz_device.rs`), is `[n_aux, n_col]`
-/// both times, `n_col` the unscreened pair columns.
+/// `b.npy`'s shape is the two bases' alone: the B of two waters 20 Å
+/// apart, written at `[eri] schwarz_threshold` 0, which drops no pair, and
+/// at the default, which drops the pairs across the two (a bound of
+/// `exp(-μ R²)` at R of 38 bohr), is `[n_aux, n_col]` both times, `n_col`
+/// the unscreened pair columns.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn b_npys_shape_is_the_same_at_two_thresholds() {
+    let xyz = common::fresh_output("eri_files_device_two_waters.xyz");
+    std::fs::write(
+        &xyz,
+        "6\ntwo waters 20 Angstrom apart\n\
+         O 0.000 0.000 0.000\nH 0.757 0.586 0.000\nH -0.757 0.586 0.000\n\
+         O 0.000 0.000 20.000\nH 0.757 0.586 20.000\nH -0.757 0.586 20.000\n",
+    )
+    .unwrap();
     let mut shapes = Vec::new();
     for threshold in ["0.0", "default"] {
         let dir = common::fresh_output(&format!("eri_files_device_threshold_{threshold}"));
@@ -188,7 +197,7 @@ fn b_npys_shape_is_the_same_at_two_thresholds() {
             t => format!("schwarz_threshold = {t}\n"),
         };
         let config = format!(
-            "[molecule]\nxyz = \"benzene.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+            "[molecule]\nxyz = {xyz:?}\n[basis]\nname = \"cc-pvdz\"\n\
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{key}write = true\n"
         );
         let mut config = fb_steps::Config::parse(&config, &common::geometry("")).unwrap();
@@ -204,6 +213,7 @@ fn b_npys_shape_is_the_same_at_two_thresholds() {
         shapes.push(shape);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+    std::fs::remove_file(&xyz).unwrap();
     assert_eq!(shapes[0], shapes[1], "the shape is the bases' alone");
 }
 

@@ -28,9 +28,9 @@
 //! - **At each placement,** one case each, the same bar against the host's
 //!   sum and against the widest one-GPU run's Λ (the key unset, every row
 //!   resident): batches of a few aux rows (the least `[eri] mem_per_gpu`),
-//!   on both molecules; every row streamed, at a limit a byte under its
-//!   first resident row's; half the rows resident; every row resident, on
-//!   both molecules; and two logical GPUs of one card, each with half its
+//!   on each molecule, a case each; every row streamed, at a limit a byte
+//!   under its first resident row's; half the rows resident; every row
+//!   resident, on both molecules; and two logical GPUs of one card, each with half its
 //!   share resident, so the factor crosses through the host, the fill runs
 //!   and the host adds two GPUs' Λ. Each limit is found from a dry budget,
 //!   and each run asserts the placement it got.
@@ -566,23 +566,34 @@ fn check(what: &str, name: &str, found: &Found) {
     }
 }
 
-/// At the least `[eri] mem_per_gpu`: batches of a few aux rows, on both
-/// molecules.
+/// At the least `[eri] mem_per_gpu`, batches of a few aux rows of the
+/// molecule `name`.
+fn batches_of_a_few_aux_rows(name: &str) {
+    let (_, _, dims) = bases(name);
+    let found = run_on(name, &[0], Some(least_limit(&dims)));
+    check("the least limit", name, &found);
+    for width in found.widths {
+        assert!(
+            4 * width <= found.n_aux,
+            "{name}: batches of a few rows: {width} of {}",
+            found.n_aux
+        );
+    }
+}
+
+/// At the least `[eri] mem_per_gpu`: batches of a few aux rows of the
+/// water.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn batches_of_a_few_aux_rows_give_the_host_sum() {
-    for name in ["h2o", "h2co"] {
-        let (_, _, dims) = bases(name);
-        let found = run_on(name, &[0], Some(least_limit(&dims)));
-        check("the least limit", name, &found);
-        for width in found.widths {
-            assert!(
-                4 * width <= found.n_aux,
-                "{name}: batches of a few rows: {width} of {}",
-                found.n_aux
-            );
-        }
-    }
+    batches_of_a_few_aux_rows("h2o");
+}
+
+/// And of the formaldehyde.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehydes_batches_of_a_few_aux_rows_give_the_host_sum() {
+    batches_of_a_few_aux_rows("h2co");
 }
 
 /// Every row streamed from the host copy, at a limit a byte under one

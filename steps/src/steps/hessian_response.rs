@@ -2551,10 +2551,10 @@ mod tests {
         Ok((run.plan.bus().ledger().heap_total(), held))
     }
 
-    /// The least host cap, in whole MiB, that holds benzene's MP2 Hessian
-    /// plan at `keys`: what the cap counts, heap and pinned.
-    fn least_cap(keys: [Option<bool>; 2]) -> u64 {
-        let (mut lo, mut hi) = (1u64, 1 << 16);
+    /// The least host cap, in whole MiB, over `lo` and at most `hi`, which
+    /// holds it, that holds benzene's MP2 Hessian plan at `keys`: what the
+    /// cap counts, heap and pinned.
+    fn least_cap(keys: [Option<bool>; 2], (mut lo, mut hi): (u64, u64)) -> u64 {
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             if mp2_benzene(keys, Some(mid)).is_ok() {
@@ -2573,18 +2573,39 @@ mod tests {
     /// (`docs/hessian.md`, "The CPHF's product from the MO store").
     /// Benzene, not water: water's triangle, `(n_occ n_vir)²` halves,
     /// is tens of KiB, and both plans land in one whole MiB.
+    ///
+    /// Each least is searched from what bounds it, a dry plan a step: the
+    /// cap counts the heap, so no plan fits under its own heap; the
+    /// triangle's is bisected from there to a cap that holds it; and the
+    /// fitted passes' is first guessed as the triangle's less the heap
+    /// between the two plans, their pinned bytes alike, and taken where
+    /// a cap holds it and the one under it does not, else bisected.
     #[test]
     fn the_mp2_hessian_s_default_falls_back_with_the_store() {
         let both = [Some(true), Some(true)];
         let neither = [Some(false), Some(false)];
-        let (least, fallback) = (least_cap(both), least_cap(neither));
+        let (with, _) = mp2_benzene(both, None).unwrap();
+        let (without, _) = mp2_benzene(neither, None).unwrap();
+        let mib = |bytes: u64| bytes.div_ceil(1 << 20);
+        let mut hi = 2 * mib(with);
+        while mp2_benzene(both, Some(hi)).is_err() {
+            hi *= 2;
+        }
+        let least = least_cap(both, (mib(with), hi));
+        // The heap between the plans in MiB, rounded up: the least is it
+        // under the triangle's or a MiB over that.
+        let guess = least.saturating_sub(mib(with.saturating_sub(without)));
+        let fits = |cap| mp2_benzene(neither, Some(cap)).is_ok();
+        let fallback = match (guess > mib(without)).then(|| fits(guess)) {
+            Some(true) if !fits(guess - 1) => guess,
+            Some(false) if fits(guess + 1) => guess + 1,
+            _ => least_cap(neither, (mib(without), least)),
+        };
         assert!(
             fallback < least,
             "the fitted passes' plan fits a whole MiB under the triangle's: {fallback} MiB \
              against {least} MiB"
         );
-        let (with, _) = mp2_benzene(both, None).unwrap();
-        let (without, _) = mp2_benzene(neither, None).unwrap();
         let fell = mp2_benzene([None, None], Some(fallback)).expect("the default falls back");
         assert_eq!(fell, (without, neither), "the fitted passes' plan");
         let (heap, held) = mp2_benzene([None, None], Some(least)).unwrap();

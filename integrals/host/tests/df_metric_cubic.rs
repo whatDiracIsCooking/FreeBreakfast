@@ -1,7 +1,8 @@
 //! The metric's third derivative, and its second at a run of weights, on
 //! a skew ZnH2 (no symmetry to hide a sign) in cc-pVTZ-acCD-6-6, whose
 //! zinc carries aux shells through l = 8, the Boys tables' reach three
-//! orders up; each contracted with a random symmetric W.
+//! orders up, and on the skew water in cc-pVTZ-JKFIT, the same code at a
+//! fraction of the cost; each contracted with a random symmetric W.
 //!
 //! **Against a central difference**, at h = 4e-4 bohr, of the crate's own
 //! `metric_hessian` at that W, along two seeded random unit directions v
@@ -56,17 +57,27 @@
 //! tensor's largest element: the first is exact by construction, every
 //! order of the indices written from one value, and the second the
 //! rounding of a sum of `n_atom` blocks equal but for sign by
-//! construction, a few units of `u` of the largest.
+//! construction, a few units of `u` of the largest. The ZnH2's tensor is
+//! held to both beside its difference, the one evaluation serving the
+//! two; the water's alone, its family's fast case.
 //!
 //! **The batched second derivative**, `metric_second_into` at a run of
 //! three weights, bitwise `metric_hessian` called once a weight: the same
-//! arithmetic for each weight, the pair's Hermite sums shared.
+//! arithmetic for each weight, the pair's Hermite sums shared. And the
+//! thread count changes no bit of either. Both are the same code at any
+//! l, so both run on the water.
+//!
+//! The ZnH2's case is slow (`docs/testing.md`, "Slow cases"): one Hessian
+//! and one third derivative through l = 8, about 7 s in the nightly's
+//! debug build.
 
 mod common;
 
 use std::collections::BTreeMap;
 
-use common::{displaced, fd, moved, random_symmetric, same_bits_on_one_and_eight_threads};
+use common::{
+    displaced, fd, moved, random_symmetric, same_bits_on_one_and_eight_threads, skew_water,
+};
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_integrals_host::df_metric_cubic::metric_cubic;
@@ -79,6 +90,8 @@ const H: f64 = 4e-4;
 const INVARIANCE_BAR: f64 = 1e-12;
 /// The fitting set: through l = 8 on zinc.
 const SET: &str = "cc-pvtz-accd-6-6";
+/// The water's fitting set.
+const WATER_SET: &str = "cc-pvtz-jkfit";
 /// The seed of W.
 const SEED: u64 = 0x2794;
 /// The seeds of the two directions the difference is taken along.
@@ -101,9 +114,20 @@ fn skew_znh2() -> Molecule {
     )
 }
 
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
 /// The fitting set on `m`, primitive-normalized as the DF steps do.
 fn aux(m: &Molecule) -> BasisSet {
-    fb_io::basis::resolve_aux_basis(SET)
+    aux_in(SET, m)
+}
+
+/// The fitting set `set` on `m`, primitive-normalized.
+fn aux_in(set: &str, m: &Molecule) -> BasisSet {
+    fb_io::basis::resolve_aux_basis(set)
         .expect("a carried aux basis")
         .primitive_normalized()
         .place(m)
@@ -149,12 +173,18 @@ fn weight() -> Vec<f64> {
     random_symmetric(SEED, aux(&skew_znh2()).nao_sphe() as usize)
 }
 
+/// The ZnH2's tensor against the difference, then its symmetry and its
+/// sums over the atoms ([`holds_its_symmetry`]).
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted: the metric's third derivative against its Hessian's central difference"
 )]
 fn the_metric_cubic_is_the_hessians_central_difference() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let reference = fd::read(TEST, &TAKEN, SET);
     let m = skew_znh2();
     let basis = aux(&m);
@@ -181,17 +211,12 @@ fn the_metric_cubic_is_the_hessians_central_difference() {
         max_abs(&got)
     );
     assert!(worst <= bar, "{SET}: {worst:e} > {bar:e}");
+    holds_its_symmetry(SET, &got, m.atoms().len());
 }
 
-#[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted: the metric's third derivative's symmetry and translational sums"
-)]
-fn the_metric_cubic_is_symmetric_and_translationally_invariant() {
-    let m = skew_znh2();
-    let got = metric_cubic(&aux(&m), &weight());
-    let natom = m.atoms().len();
+/// The tensor `got` of `natom` atoms symmetric under every permutation
+/// of its indices and summing to zero over the atoms on each, at the bar.
+fn holds_its_symmetry(set: &str, got: &[f64], natom: usize) {
     let n3 = 3 * natom;
     let at = |i: [usize; 3]| (i[0] * n3 + i[1]) * n3 + i[2];
     let (mut asymmetry, mut drift) = (0.0_f64, 0.0_f64);
@@ -211,31 +236,46 @@ fn the_metric_cubic_is_symmetric_and_translationally_invariant() {
             }
         }
     }
-    let largest = max_abs(&got);
+    let largest = max_abs(got);
     println!(
-        "{SET}: max |C| {largest:.3e}, asymmetry / max |C| = {:.2e}, \
+        "{set}: max |C| {largest:.3e}, asymmetry / max |C| = {:.2e}, \
          max |Σ_A C| / max |C| = {:.2e}, bar {INVARIANCE_BAR:e}",
         asymmetry / largest,
         drift / largest
     );
     assert!(
         asymmetry <= INVARIANCE_BAR * largest,
-        "asymmetric by {asymmetry:e}"
+        "{set}: asymmetric by {asymmetry:e}"
     );
     assert!(
         drift <= INVARIANCE_BAR * largest,
-        "sums over the atoms to {drift:e}"
+        "{set}: sums over the atoms to {drift:e}"
     );
 }
 
+/// The water's tensor: its symmetry and its sums over the atoms.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted: the metric's third derivative's symmetry and translational sums"
+)]
+fn the_metric_cubic_is_symmetric_and_translationally_invariant() {
+    let m = skew_water();
+    let basis = aux_in(WATER_SET, &m);
+    let w = random_symmetric(SEED, basis.nao_sphe() as usize);
+    holds_its_symmetry(WATER_SET, &metric_cubic(&basis, &w), m.atoms().len());
+}
+
+/// The water's batched second derivative at three weights, each its own
+/// one-weight call's bits.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted: the batched second derivative against one weight at a time"
 )]
 fn the_batched_second_derivative_is_each_weights_bitwise() {
-    let m = skew_znh2();
-    let basis = aux(&m);
+    let m = skew_water();
+    let basis = aux_in(WATER_SET, &m);
     let n = basis.nao_sphe() as usize;
     let n3 = 3 * m.atoms().len();
     let seeds = [SEED, SEED + 1, SEED + 2];
@@ -302,7 +342,7 @@ fn writes_the_difference_references() {
     fd::write(TEST, &TAKEN, &cases);
 }
 
-/// The third derivative and the batched second carry the same bits on one
+/// The water's third derivative and batched second carry the same bits on one
 /// thread as on eight: each task folds its own atom's pairs, and the
 /// tasks' accumulators are folded in the atoms' order.
 #[test]
@@ -311,9 +351,9 @@ fn writes_the_difference_references() {
     ignore = "miri: over 60 s interpreted: the third derivative on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
-    let basis = aux(&skew_znh2());
+    let basis = aux_in(WATER_SET, &skew_water());
     let n = basis.nao_sphe() as usize;
-    let w = weight();
+    let w = random_symmetric(SEED, n);
     let w2: Vec<f64> = w
         .iter()
         .chain(&random_symmetric(SEED + 1, n))

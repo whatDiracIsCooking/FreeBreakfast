@@ -119,12 +119,13 @@ fn free_breakfast(cwd: &Path, config: &Path) -> Output {
 /// named `name`: [`ran_in`].
 fn ran(name: &str, file: &str) -> PathBuf {
     let cwd = examples_copy(name);
-    ran_in(name, &cwd, &cwd.join(file))
+    ran_in(name, &cwd, &cwd.join(file)).0
 }
 
 /// `config` through the binary in `cwd`: exit 0, no error logged, the
-/// record written into `fbf_output` beside it. Returns that directory.
-fn ran_in(name: &str, cwd: &Path, config: &Path) -> PathBuf {
+/// record written into `fbf_output` beside it. Returns that directory and
+/// the run's output.
+fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     let out = free_breakfast(cwd, config);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{name} exits 0");
@@ -133,15 +134,27 @@ fn ran_in(name: &str, cwd: &Path, config: &Path) -> PathBuf {
     for file in ["budget.txt", "timing.json", "config.toml"] {
         assert!(dir.join(file).exists(), "{name}: {file} is written");
     }
-    dir
+    (dir, out)
+}
+
+/// The line of `out`'s stdout that times the overlap step.
+fn overlap_line(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find(|l| l.trim_start().starts_with("overlap ") && l.contains(" began "))
+        .expect("the overlap's line of times")
+        .to_owned()
 }
 
 /// The overlap example: S against the recorded S, at the bar, and nothing
-/// of the SCF written.
+/// of the SCF written; and stdout says the step `ran`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn overlap_example() {
-    let dir = ran("example_overlap", "overlap.toml");
+    let cwd = examples_copy("example_overlap");
+    let (dir, out) = ran_in("example_overlap", &cwd, &cwd.join("overlap.toml"));
+    let line = overlap_line(&out);
+    assert!(line.contains(" ran ") && !line.contains("loaded"), "{line}");
     let s = fb_io::npy::read_npy(&dir.join("overlap.npy")).unwrap();
     let want = fb_io::npy::read_npy(&data("old_path_h2o_s.npy")).unwrap();
     assert_eq!(s.shape, want.shape, "the AO count");
@@ -155,38 +168,29 @@ fn overlap_example() {
     assert!(!dir.join("scf.json").exists() && !dir.join("d.npy").exists());
 }
 
-/// stdout says of each step whether it ran or loaded: the overlap example
-/// through the binary, its step `ran`; then a config loading its
-/// `overlap.npy` as `input`, the step `loaded`, its output holding the
-/// input's bytes (`docs/step_files.md`, "What is written").
+/// stdout says of each step whether it ran or loaded: a config loading
+/// the overlap example's water's recorded S as `input`, the step `loaded`,
+/// its output holding the input's bytes (`docs/step_files.md`, "What is
+/// written"); [`overlap_example`] holds the line of a step that `ran`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_binary_says_whether_a_step_ran_or_loaded() {
-    let step_line = |out: &Output| {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .find(|l| l.trim_start().starts_with("overlap ") && l.contains(" began "))
-            .expect("the overlap's line of times")
-            .to_owned()
-    };
     let cwd = examples_copy("example_overlap_ran_or_loaded");
-    let out = free_breakfast(&cwd, &cwd.join("overlap.toml"));
-    assert_eq!(out.status.code(), Some(0));
-    let line = step_line(&out);
-    assert!(line.contains(" ran ") && !line.contains("loaded"), "{line}");
-    let input = cwd.join("fbf_output");
+    let input = cwd.join("recorded");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::copy(data("old_path_h2o_s.npy"), input.join("overlap.npy")).unwrap();
 
     let load = cwd.join("load.toml");
     std::fs::write(
         &load,
-        "calculation = \"overlap\"\ninput = \"fbf_output\"\noutput = \"loaded\"\n\
+        "calculation = \"overlap\"\ninput = \"recorded\"\noutput = \"loaded\"\n\
          [molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [overlap]\nload = true\n",
     )
     .unwrap();
     let out = free_breakfast(&cwd, &load);
     assert_eq!(out.status.code(), Some(0));
-    let line = step_line(&out);
+    let line = overlap_line(&out);
     assert!(line.contains(" loaded "), "{line}");
     assert_eq!(
         std::fs::read(cwd.join("loaded/overlap.npy")).unwrap(),
@@ -240,7 +244,7 @@ fn guess_example() {
         ),
     )
     .unwrap();
-    let again = ran_in("example_guess_loaded", &cwd, &loaded);
+    let (again, _) = ran_in("example_guess_loaded", &cwd, &loaded);
     assert!(
         std::fs::read(again.join("guess.npy")).unwrap() == std::fs::read(&written).unwrap(),
         "the loaded run writes the same bytes"
