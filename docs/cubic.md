@@ -268,11 +268,12 @@ pass's own, summed on the host in GPU order.
    block of first-order left factors. No `n_mo²` object is held for every
    pair (y, z) at once.
 
-The cost leads with items 2 and 4: `3 n_atom` explicit passes at
-`ssd2eri3`, and E1's exchange, about `(3 n_atom)² n_aux n_ao² n_occ`
-multiply-adds, which is O(N⁶) where the Hessian's is O(N⁵). Item 3, which
-led them before, forms its derivative integrals once a call (#2839); items
-2 and 4 are not tuned here ("Open").
+The cost leads with items 2 and 4: `3 n_atom` coordinates' explicit
+passes at `ssd2eri3`, six coordinates a launch (#2840), and E1's exchange,
+about `(3 n_atom)² n_aux n_ao² n_occ` multiply-adds, which is O(N⁶) where
+the Hessian's is O(N⁵). Item 3, which led them before, forms its
+derivative integrals once a call (#2839). Item 4 is not tuned here
+("Open").
 
 ### The manager's calls
 
@@ -609,77 +610,71 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 ### What a run measured
 
 `calculation = "cubic"` in cc-pVDZ / cc-pVDZ-JKFIT, the CUDA release
-binary at 70c465b1, one run a molecule on 2026-12-07 under the card's
-lock, with `[eri]`, `[scf]` and `[hessian]` at their defaults (so the CPHF
-at 1e-10 and `[eri] mem_per_gpu` unset, 2 GiB), `[cubic] terms = true`,
-the run's `sync_stages` on, and `[resources]` at `host_task_threads = 4`
-and `host_compute_threads = 4`. The card is one RTX 3080 (sm_86, 10 GB),
-`devices = [0]`. Water is `examples/water.xyz` and benzene is
-`tests/data/benzene.xyz`. Benzene's Hessian was timed alone first,
-`calculation = "hessian"` at the same keys and the CPHF at 1e-10: 4.6 s,
-so the cubic's 12 atoms at about `n_atom` Hessians were well within the
-15 minutes the issue allowed, and its `--budget-only` plan, 947 MiB of
-device memory, well within the card.
+binary at ecf76b39 (#2840) with #2854's log lines, one run a molecule on
+2026-12-07 under the card's lock, with `[eri]`, `[scf]` and `[hessian]` at
+their defaults (so the CPHF at 1e-10 and `[eri] mem_per_gpu` unset,
+2 GiB), `[cubic] terms = true`, the run's `sync_stages` on, and
+`[resources]` at `host_task_threads = 4` and `host_compute_threads = 4`.
+The card is one RTX 3080 (sm_86, 10 GB), `devices = [0]`. Water is
+`examples/water.xyz` and benzene is `tests/data/benzene.xyz`. Benzene's
+Hessian was timed alone at 70c465b1, `calculation = "hessian"` at the
+same keys: 4.6 s.
 
 Times are each step's `run` from `timing.json`, and the groups are the
 steps' top-level scopes, each closed by a sync of the stage's streams.
-The Hessian's steps are the same run's:
+The Hessian's steps are the same run's, and the last column is the run's
+setup, budget mode and execute mode:
 
-| Molecule | nao / naux / nocc | SCF | `hessian_response` | `df_hessian` | `one_electron_cubic` | `df_cubic` | `cubic_response` | `cubic` | Process wall |
+| Molecule | nao / naux / nocc | SCF | `hessian_response` | `df_hessian` | `one_electron_cubic` | `df_cubic` | `cubic_response` | `cubic` | Setup, budget, execute |
 |---|---|---|---|---|---|---|---|---|---|
-| water (3 atoms) | 24 / 116 / 5 | 0.029 s | 0.17 s | 0.046 s | 0.010 s | 1.92 s | 0.16 s | 0.001 s | 3.2 s |
-| benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 2.56 s | 0.84 s | 0.30 s | 134.2 s | 5.30 s | 0.014 s | 144.7 s |
+| water (3 atoms) | 24 / 116 / 5 | 0.029 s | 0.17 s | 0.055 s | 0.010 s | 0.63 s | 0.15 s | 0.001 s | 2.1 s |
+| benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 2.56 s | 0.77 s | 0.31 s | 15.6 s | 5.07 s | 0.010 s | 25.6 s |
 
 Benzene's `df_cubic` and `cubic_response` by group:
 
 | Group | Scope | Time | What it ran |
 |---|---|---|---|
-| E3's fit part | `df_cubic`, "E3's fit part" | 3.16 s | `EriManager::cubic` at `ssd3eri3` at the gradient's Γ, Coulomb's and exchange's apart, against the Hessian's explicit pass's 0.51 s |
-| E2 | `df_cubic`, "E2 and E1's fit terms": the explicit passes | 34.3 s | 36 `ssd2eri3` passes, one a coordinate |
-| E2's cross terms | the same scope: the cross terms | 25.5 s | 36 walks at `2 n_occ` columns, 17.3 s of it the 864 X formations |
-| E1's fit terms | `df_cubic`, "E1's fit terms" | 1.32 s (#2839; 70.4 s before) | two `EriManager::three_center_walk` calls, Coulomb's stores and exchange's, each one walk of the twelve aux atoms' `ssxeri3` blocks with every c against every y; before, 72 `EriManager::three_center` calls of 36 stores each, 864 launch groups at `ssgeri3`, 62.3 s of launches |
-| E1's derivative J/K | `cubic_response`, "E1's derivative J/K" | 4.22 s | `EriManager::jk_derivative_first_order` |
-| E0's fit terms | `cubic_response`, "E0's fit terms" | 1.07 s | the run's `(L_x\|B\|C)` transforms |
+| E3's fit part | `df_cubic`, "E3's fit part" | 3.15 s | `EriManager::cubic` at `ssd3eri3` at the gradient's Γ, Coulomb's and exchange's apart, against the Hessian's explicit pass's 0.46 s |
+| E2 | `df_cubic`, "E2 and E1's fit terms" | 11.1 s | six `ssd2eri3` explicit passes of six coordinates' Γ each, 10.4 s (#2840), and the 36 coordinates' first-order stores, 0.24 s |
+| E1's fit terms | `df_cubic`, "E1's fit terms" | 1.32 s | two `EriManager::three_center_walk` calls, Coulomb's stores and exchange's, each one walk of the twelve aux atoms' `ssxeri3` blocks with every c against every y |
+| E1's derivative J/K | `cubic_response`, "E1's derivative J/K" | 4.18 s | `EriManager::jk_derivative_first_order` |
+| E0's fit terms | `cubic_response`, "E0's fit terms" | 0.87 s | the run's `(L_x\|B\|C)` transforms |
 | E0's MO products, the f contraction | `cubic_response`, "E0's MO products" | 0.004 s | BLAS on gpu0 |
 | E3's and E2's one-electron parts | `one_electron_cubic` | 0.26 s and 0.05 s | the host, on rayon |
 
-Water's `df_cubic` splits the same way, 0.31 s, 0.67 s and 0.94 s.
+Water's `df_cubic` splits the same way, 0.31 s, 0.27 s and 0.05 s.
 
-The J/K passes, the runs and the bytes:
+The J/K passes, the widths and the bytes; the widths are the steps' own
+log lines:
 
 | | water | benzene |
 |---|---|---|
 | SCF J/K passes | 11 | 11 |
-| CPHF sweeps; its J/K passes | 13; 0, the MO store's products | 18; 0, the MO store's products |
-| `hessian_response`'s atom batch, `cubic_response`'s run | 3 atoms | 12 atoms |
-| `cubic_response`'s block of left factors, by the step's rule | 4, `n_ao / n_occ` | 5, `n_ao / n_occ` |
+| CPHF sweeps; the J/K passes `hessian_response` reports | 13; 1 | 18; 1 |
+| `hessian_response`'s atom batch | 3 atoms | 12 atoms |
+| `cubic_response`'s run, block of left factors, slab of `B^[z]` | 3 atoms, 4, 3 atoms | 12 atoms, 5, 12 atoms |
 | `df_cubic`'s run | 9 coordinates, every one | 36 coordinates, every one |
-| Planned: device, pinned, heap | 137 MiB, 6.75 MiB, 1.06 MiB | 947 MiB, 761 MiB, 73.5 MiB |
-| Device memory above the idle card, its peak | 1.77 GiB | 2.57 GiB |
-| Host resident set, its peak | 1.02 GiB | 1.78 GiB |
+| Planned: device, pinned, heap | 137 MiB, 6.39 MiB, 1.06 MiB | 942 MiB, 561 MiB, 73.5 MiB |
+| Device memory above the idle card, its peak | 1.82 GiB | 2.62 GiB |
+| Host resident set, its peak | 1.33 GiB | 1.97 GiB |
 
 The device peak is `nvidia-smi`'s reading every 0.2 s, less the card's
-532 MiB before the run, so it holds the CUDA context and libraries beside
-the plan. The host peak is the process's maximum resident set. Neither
-step prints its widths, so `cubic_response`'s block is read off its rule
-(at most three a run atom, `n_ao / n_occ`, and what the ERI buffer
-holds), and `df_cubic`'s run off its 318 MiB of planned device scratch,
-which holds every coordinate's run within the 2 GiB limit.
-`df_hessian` holds the manager's lock after `df_cubic` in this order, so
-benzene's Hessian is finished only at 143.7 s, though its own run takes
-0.84 s. At #2838's change, on the same card and keys, benzene's
-`cubic_response` took 5.28 s against 5.48 s on main just before it, its E0
-fit terms 0.99 s against 1.21 s, at the same widths. The sum is clean: benzene's asymmetry is 1.3e-14 and its sum rule
-5.5e-10, against a largest element of 1.35. Benzene's cubic takes
-about 32 times its Hessian's 4.6 s.
+518 MiB before the runs, so it holds the CUDA context and libraries beside
+the plan. The host peak is the process's `VmHWM`, read every 0.2 s. Every
+width is the widest, every atom or coordinate, within the unset key's
+2 GiB. `df_hessian` holds the manager's lock after `df_cubic` in this
+order, so benzene's Hessian is finished only at 25.0 s of the execute,
+though its own run takes 0.77 s. The sum is clean: benzene's asymmetry is
+2.7e-14 and its sum rule 5.5e-10, against a largest element of 1.35.
+Benzene's cubic's execute takes about 5.4 times its Hessian's 4.6 s.
 
-#2839 timed benzene again, the same keys and card, the release binary at
-91f19312 (after #2826) and with its walk: `df_cubic` 105.9 s → 38.4 s,
-E1's fit terms 68.7 s → 1.32 s, the process's execute 115.5 s → 47.9 s;
-`cubic.npy` moved by 1.6e-11 of its largest element, the order of the
-kernels' adds. Its other rows did not move, but for the "E2's cross
-terms" row, which #2826 had already removed by no longer asking for the
-cross terms ("Open").
+At 70c465b1 the same run took `df_cubic` 134.2 s and the execute about
+144 s. #2826 dropped E2's cross terms, 25.5 s, by no longer asking
+`EriManager::cubic_first_order` for them; #2839 took E1's fit terms from
+68.7 s to 1.32 s, 72 `EriManager::three_center` calls of 36 stores each
+before; #2840 took E2's explicit passes from 33.4 s to 10.5 s. Each moved
+`cubic.npy` by at most 4.1e-11 of its largest element, the order of the
+kernels' adds.
 
 #2840 timed benzene again, the same keys and card, the release binary at
 4542650b plus its change, against the same tree with one coordinate a
@@ -689,45 +684,22 @@ as before), one run each under the card's lock: E2's explicit passes
 and E1's fit terms" scope 34.06 s → 11.12 s, `df_cubic` 38.5 s → 15.6 s
 and the process's execute 48.0 s → 25.1 s. The 36 coordinates take six
 launch groups of six densities; `cubic.npy` moved by 4.1e-11 of its
-largest element, 1.35, the order of the kernels' adds. Its other rows
-did not move.
+largest element, 1.35, the order of the kernels' adds.
 
 ## Open
 
-- **The cost.** Benzene's `df_cubic` is 15.6 s since #2826, #2839 and
-  #2840 (their timings in "What a run measured"), led by E2's explicit
-  passes, 10.5 s since `ssd2eri3` takes six coordinates' Γ a launch
-  (#2840; 33.4 s a coordinate a launch). E1's fit terms,
-  70 s of the table's 134 s, are 1.3 s: `EriManager::three_center_walk`
-  forms the derivative integrals once a call for every first order
-  (#2839). E1's derivative J/K takes 4.2 s and `cubic_response`'s E0 fit
-  terms 1.1 s: the latter repeat each block's `(L_x|B|C)` transform once
-  a run of atoms, and the f contraction (`n_occ` gemms a left factor)
-  takes 4 ms. E1's exchange is O(N⁶), so the order may turn at a larger
-  molecule. The two-centre `ssd3eri3` form is taken (#2803), and E3's
-  whole explicit pass takes 3.2 s.
-- **What moved the table.** The table is 70c465b1's. Since then:
-  - #2826 holds `df_cubic`'s c^y a pair of runs at a time and no longer
-    asks `EriManager::cubic_first_order` for its cross terms, so the "E2's
-    cross terms" row, 25.5 s, is no longer spent (#2841, closed). Its
-    `--budget-only` pinned scratch on benzene fell from 618 to 416 MiB.
-  - #2839's timing, the paragraph after the table, took the "E1's fit
-    terms" row from 68.7 s to 1.32 s, `df_cubic` from 105.9 s (after
-    #2826) to 38.4 s and the process's execute from 115.5 s to 47.9 s.
-  - #2840's timing, the second paragraph after the table, took the "E2"
-    row from 33.4 s to 10.5 s, `df_cubic` from 38.5 s to 15.6 s and the
-    process's execute from 48.0 s to 25.1 s.
-  - #2832 sizes `cubic_response`'s run and block within `[eri]
-    mem_per_gpu`; at #2838's change the step took 5.48 s before it and
-    5.28 s after, against the table's 5.30 s.
-
-  The table's `df_cubic` cell, its "E2's cross terms" row and its planned
-  bytes are not timed again here.
+- **The cost.** Benzene's `df_cubic` is 15.6 s, led by E2's six explicit
+  passes, 10.4 s; then `cubic_response`'s E1 derivative J/K, 4.2 s, E3's
+  explicit pass, 3.2 s, E1's fit terms, 1.3 s, and E0's fit terms,
+  0.87 s. E1's exchange is O(N⁶) and E2's passes O(N⁵), so the order may
+  turn at a larger molecule: gly5's run, once its plan fits, names what
+  leads at molecule scale (#2853).
 - **gly5's plan does not fit the RTX 3080.** The whole cubic plan for
   gly5 is refused on the card's device cap. The packer places
   `df_cubic`'s scratch beside `cubic_response`'s although both hold the
-  manager's lock and never run at once (#2837). `df_cubic`'s own pinned
-  share there is 51.75 GiB, which falls to 1.47 GiB with #2826.
+  manager's lock and never run at once (#2837); whether the packer may
+  overlap the scratch of steps that hold one manager lock is the user's
+  decision. `df_cubic`'s own pinned share there is 1.47 GiB since #2826.
 - **`cubic_response`'s run at molecule scale.** Its fit terms make each
   block's `(L_x|B|C)` again a run, `2 n_aux n_ao² n_occ 3 n_atom`
   multiply-adds a run whatever the block, so the run, not the block, sets
@@ -738,3 +710,6 @@ did not move.
   about 1.9e14 multiply-adds, since the unset limit is raised to a run of
   one atom and no further. Column runs of C would not help: at the same
   bytes they make the same transforms' products and calls.
+- **The gate's budget.** The push gate's tier 4 on gfx1200 is past its
+  five minutes since the cubic suites joined it, 324 s and 342 s at
+  #2828 and #2829 (#2830).
