@@ -1,0 +1,4 @@
+[2026-12-07 22:00:00.101] [4101] [info] [mod.rs:105] step 'mp2_pairs': one transform, its aux batches of at most 1861 of the 1861 rows
+[2026-12-07 22:00:00.102] [4101] [info] [scf.rs:812] scf: iteration 4, energy -1263.2, commutator 0.04
+[2026-12-07 22:00:01.204] [4102] [info] [mod.rs:105] step 'mp2_density': blocks of 59 of the 59 active occupied, 1 blocks, B_ia resident, within 2147483648 B ([mp2] mem_per_gpu, the default)
+[2026-12-07 22:00:11.300] [4102] [info] [hessian_response.rs:2122] hessian_response: CPHF of atoms 0..38 of 38 in 16 sweeps (3 fp32)

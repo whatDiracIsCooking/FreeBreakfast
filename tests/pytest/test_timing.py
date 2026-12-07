@@ -1,0 +1,127 @@
+"""devtools/timing.py's rule, over committed fixture `timing.json` triples
+and run logs (tests/pytest/data/timing/): a step over 1 s fails more than
+10% above both mains, the mains 10% apart void it, a step under 1 s never
+fails, and a candidate's batch widths that differ from main's fail. One
+call each, exact outcomes; nothing here builds or needs a card."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[2]
+_DATA = Path(__file__).resolve().parent / "data" / "timing"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    # A dataclass looks its module up by name as the class is made.
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+timing = _load("devtools_timing", _ROOT / "devtools" / "timing.py")
+
+
+def _verdict(case: str, candidate_log: str = "widths.log"):
+    """The rule over `case`'s triple, every run's log widths.log but the
+    candidate's."""
+    logs = ("widths.log", candidate_log, "widths.log")
+    roles = ("main", "candidate", "main_again")
+    runs = [
+        timing.Record(
+            timing.load_timing(_DATA / case / f"{role}.json"),
+            timing.load_widths(_DATA / log),
+        )
+        for role, log in zip(roles, logs, strict=True)
+    ]
+    return timing.compare(*runs)
+
+
+def test_a_step_11_percent_above_both_mains_fails() -> None:
+    v = _verdict("slower_11")
+    assert (v.failed, v.void, v.code) == (
+        ["mp2_density: more than 10% above both mains"],
+        [],
+        1,
+    )
+
+
+def test_a_step_9_percent_above_both_mains_passes() -> None:
+    v = _verdict("slower_9")
+    assert (v.failed, v.void, v.code) == ([], [], 0)
+
+
+def test_a_step_under_1_s_never_fails() -> None:
+    # mp2_pairs: 0.5 s in both mains, 0.99 s in the candidate, 98% above.
+    v = _verdict("under_1s")
+    assert (v.failed, v.void, v.code) == ([], [], 0)
+
+
+def test_mains_11_percent_apart_void_the_step() -> None:
+    v = _verdict("mains_apart")
+    assert (v.failed, v.void, v.code) == (
+        [],
+        ["mp2_density: the mains differ by more than 10%"],
+        1,
+    )
+
+
+def test_a_changed_width_fails() -> None:
+    v = _verdict("same", candidate_log="widths_narrowed.log")
+    assert (v.failed, v.void, v.code) == (
+        ["mp2_density: widths differ from main's"],
+        [],
+        1,
+    )
+
+
+def test_the_width_lines_read() -> None:
+    # log_widths' lines by step, in order; hessian_response's CPHF sweep
+    # line is no width.
+    assert timing.load_widths(_DATA / "widths.log") == {
+        "mp2_pairs": [
+            "one transform, its aux batches of at most 1861 of the 1861 rows"
+        ],
+        "mp2_density": [
+            "blocks of 59 of the 59 active occupied, 1 blocks, B_ia resident, within "
+            "2147483648 B ([mp2] mem_per_gpu, the default)"
+        ],
+    }
+
+
+def test_a_step_is_its_run_and_sync() -> None:
+    times = timing.load_timing(_DATA / "same" / "main.json")
+    assert times == pytest.approx(
+        {
+            "eri": 2.0,
+            "scf": 1.5,
+            "mp2_pairs": 0.5,
+            "mp2_density": 10.0,
+            "mp2_gradient": 0.7,
+        }
+    )
+
+
+def test_compare_exits_by_the_verdict(tmp_path: Path) -> None:
+    # The command line over run directories: exit 1 on the failing triple,
+    # 2 on a debug build's record.
+    for role in ("main", "candidate", "main_again"):
+        run = tmp_path / role
+        (run / "fbf_output").mkdir(parents=True)
+        shutil.copy(
+            _DATA / "slower_11" / f"{role}.json", run / "fbf_output" / "timing.json"
+        )
+        shutil.copy(_DATA / "widths.log", run / "run.log")
+    runs = [str(tmp_path / r) for r in ("main", "candidate", "main_again")]
+    assert timing.main(["compare", *runs]) == 1
+    record = tmp_path / "candidate" / "fbf_output" / "timing.json"
+    record.write_text(json.dumps(json.loads(record.read_text()) | {"profile": "debug"}))
+    assert timing.main(["compare", *runs]) == 2
