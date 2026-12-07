@@ -442,10 +442,10 @@ fn rigid_basis(masses: &[f64], positions: &[Double3], q: &mut [f64]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    //! The analysis of PySCF's DF-RHF Hessians (`steps/tests/data/
-    //! frequencies_reference.py`, its `frequencies.json`, read from
-    //! `fb-steps`' tree, whose Hessian tests share it) on gpu0 (tier 4), by
-    //! a probe step on a bus of its own; the rigid basis on the host.
+    //! The analysis of PySCF's DF-RHF Hessians (`tests/data/frequencies.json`,
+    //! a copy of `fb-steps`' written by its `frequencies_reference.py`) on
+    //! gpu0 (tier 4), by a probe step on a bus of its own; the rigid basis
+    //! on the host.
     //!
     //! **The bar, by analysis, one run.** The Hessian in is PySCF's, so a
     //! frequency's distance from PySCF's is the two eigensolves' rounding,
@@ -486,10 +486,7 @@ mod tests {
 
     /// Case `name` of `frequencies.json`.
     fn case(name: &str) -> Case {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../steps/tests/data/frequencies.json"
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/frequencies.json");
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let case = doc["cases"]
             .as_array()
