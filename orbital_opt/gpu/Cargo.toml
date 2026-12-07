@@ -1,0 +1,23 @@
+[package]
+name = "fb-orbital-opt"
+description = "orbital_opt/gpu: the orbitals' direct minimisation on gpu0, geometric direct minimisation's rotation, pseudo-canonical frame, L-BFGS history and line search, and the `[scf] algorithm` that selects it; under the SCF's loop, which it knows nothing of, and over no J/K pass"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The layout's spans and the step scratch GDM's tenants are carved from
+# (budget); gpu0's guarded BLAS and eigensolve, the copies and the turn's
+# read (device).
+fb-core-gpu.workspace = true
+# The error value.
+fb-core.workspace = true
+# The recipes' inverse square root, on a GPU's guard: the preconditioner.
+fb-recipes.workspace = true
+# The line search's lines.
+log.workspace = true
+# `[scf] algorithm`, read by the step's table.
+serde.workspace = true

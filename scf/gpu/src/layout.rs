@@ -8,10 +8,10 @@ use fb_core_gpu::budget::{Layout, Span};
 use crate::Options;
 use crate::diis::ring;
 use crate::follow::FollowSpans;
-use crate::gdm::GdmSpans;
 use crate::open::OpenSpans;
 use crate::orbital_hessian::HessianSpans;
 use crate::trah::TrahSpans;
+use fb_orbital_opt::gdm::GdmSpans;
 
 /// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
 /// pinned layout opens with what gpu0 uploads from, an open shell's

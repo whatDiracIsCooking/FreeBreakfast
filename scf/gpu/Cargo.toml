@@ -26,6 +26,9 @@ fb-recipes.workspace = true
 # What a J/K pass is given and fills: the densities, the sums, the
 # pass's stage times.
 fb-integrals.workspace = true
+# GDM: its spans, tenants and host side, which the loop drives turn by
+# turn, `[scf] algorithm`, and the CPHF's pair floor, re-exported.
+fb-orbital-opt.workspace = true
 # The turn's line and the guess's factor's.
 log.workspace = true
 # `[scf] accelerator`, read by the step's table.

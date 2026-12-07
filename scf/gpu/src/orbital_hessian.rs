@@ -15,12 +15,6 @@ use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::{GPU0, LEFT, OP_N, OP_T};
 
-/// A pair `ε_a − ε_i` at or under this is left unscaled by the
-/// preconditioner `(ε_a − ε_i)⁻¹`: above an aufbau RHF's gap it guards
-/// only a non-aufbau one (`cpp-final:src/response/cphf`'s
-/// `kCphfDenominatorFloor`).
-pub const DENOMINATOR_FLOOR: f64 = 1e-8;
-
 /// The closed-shell orbital Hessian M at orbitals C, on gpu0: for a block
 /// of `n_vir × n_occ` columns U, element `U_ai` at `a + n_vir i`,
 ///

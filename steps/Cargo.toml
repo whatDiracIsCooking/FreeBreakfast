@@ -37,6 +37,8 @@ fb-mp2.workspace = true
 # The SCF's loop, which the scf step runs, and the open shell's spin
 # densities, which the guess from orbitals forms.
 fb-scf.workspace = true
+# `[scf] algorithm`, which the scf table reads.
+fb-orbital-opt.workspace = true
 # The ERI step's count of the shell pairs the screen dropped.
 log.workspace = true
 # The host integrals' pool, started in setup, and the host steps'

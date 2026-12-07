@@ -1897,7 +1897,7 @@ manager call or a step a test runs in-process, the generator is the Rust
 case above. Two differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
-three atoms in microseconds, and the GDM model gradient in `fb-scf`,
+three atoms in microseconds, and the GDM model gradient in `fb-orbital-opt`,
 a 12-orbital model energy at four rotations in milliseconds (#2643).
 `doc_check/tests/fd_references.rs` fails a committed reference without
 its command, provenance, generator case or guard, and a stencil outside a

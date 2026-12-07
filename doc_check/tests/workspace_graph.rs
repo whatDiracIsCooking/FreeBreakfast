@@ -111,6 +111,7 @@ const REASONS: &[(&str, Reason)] = &[
         ),
     ),
     ("fb-integrals", Reason::Links),
+    ("fb-orbital-opt", Reason::Links),
     ("fb-scf", Reason::Links),
     ("fb-steps", Reason::Links),
     (

@@ -11,8 +11,10 @@
 //!   the workspace's lints. `integrals/gpu/clippy.toml` is held the
 //!   same way for `fb-integrals`, whose ERI manager a step's `run` calls
 //!   into, `scf/gpu/clippy.toml` for `fb-scf`, whose loop the `scf`
-//!   step's `run` runs, and `mp2/gpu/clippy.toml` for `fb-mp2`, whose
-//!   pair phase a step's `run` runs ([`STEP_CRATES`]).
+//!   step's `run` runs, `orbital_opt/gpu/clippy.toml` for
+//!   `fb-orbital-opt`, whose GDM that loop drives, and
+//!   `mp2/gpu/clippy.toml` for `fb-mp2`, whose pair phase a step's `run`
+//!   runs ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
 //!   internal host sync** (`docs/programming_model.md`, "Granularity"):
@@ -43,6 +45,7 @@ const STEP_CRATES: &[(&str, &str)] = &[
     ("steps", "fb-steps"),
     ("integrals/gpu", "fb-integrals"),
     ("scf/gpu", "fb-scf"),
+    ("orbital_opt/gpu", "fb-orbital-opt"),
     ("mp2/gpu", "fb-mp2"),
 ];
 

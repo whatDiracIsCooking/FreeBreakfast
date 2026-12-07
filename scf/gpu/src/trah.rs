@@ -65,8 +65,8 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver, ascending, jacobi};
 
-use crate::gdm::GdmTenants;
 use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T};
+use fb_orbital_opt::gdm::GdmTenants;
 
 /// The trust radius of the first step, `‖κ‖_F` in radians: under GDM's
 /// largest rotation of 0.5 rad in κ's largest singular value.
