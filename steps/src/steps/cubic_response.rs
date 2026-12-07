@@ -50,22 +50,36 @@
 //! between C_o and C_o: d^x enters as `L⁻ᵀ 2 tr(v^x)` and c^x as `L⁻ᵀ
 //! v^x` ("The first-order quantities"' `d^x = M⁻¹ (g^x + u(D^x))`, `c^x_ij
 //! = M⁻¹ (R^x_ij + (U^xᵀ T + Tᵀ U^x)_ij)`, `L⁻¹ g^x = 2 Σ_i r^x_ii`). It is
-//! formed a run of atoms at a time: the run's `v^z` on gpu0, then for each
-//! block of left factors `(L_x | B | C)` by [`EriManager::transform`],
-//! `H^x· = (L_x | B | C) U_o` and its contraction with the run's ṽ, two
-//! gemms an occupied column. No `n_mo²` object is held for every pair.
+//! formed a run of atoms at a time: the run's `v^z` on gpu0, its `B^[z]`
+//! carried in a slab of atoms at a time, then for each block of left factors
+//! `W^x = (L_x | B | C)` by [`EriManager::transform`], and for each left
+//! factor x of it the run's
+//!
+//! ```text
+//! G^xz_pi = Σ_Qj W^x_Q,jp ṽ^z_Q,ij,   f(y, x; z) = −4 ⟨U^y_o, G^xz⟩
+//! ```
+//!
+//! a gemm an occupied column j into G, then one against every `U^y_o`
+//! (`ṽ^z` is symmetric in its two occupied indices). The run's coordinates
+//! are the gemms' columns, so their cost, `n_aux n_ao n_occ² 3 n_atom` a
+//! run coordinate, is the same at any run; only the transforms are made
+//! again a run. No `n_mo²` object is held for every pair.
 //!
 //! **The widths** are the step's own (`docs/cubic.md`, "What it holds"):
 //! the run the widest, at most every atom, and at it the block of left
 //! factors the widest, at most three a run atom and `n_ao / n_occ` (the
 //! transform's left block is at most `n_ao` columns), whose buffers on
-//! gpu0, the run's `B^[z]` and `v^z` (`n_aux n_occ²` a coordinate each)
-//! the largest at scale, fit beside the least of the calls a run makes
-//! within `[eri] mem_per_gpu`, as `df_cubic`'s run is planned; unset, the
-//! Hessian's limit (the larger of 2 GiB and the least a Hessian runs at)
-//! raised to a run of one atom, which is logged at `warn`. The derivative
-//! J/K takes its own blocks within the run. A width changes only the
-//! order of the sums.
+//! gpu0, the run's `v^z` (`n_aux n_occ²` a coordinate) the largest at
+//! scale, fit beside the least of the calls a run makes within `[eri]
+//! mem_per_gpu`, as `df_cubic`'s run is planned; unset, the Hessian's limit
+//! (the larger of 2 GiB and the least a Hessian runs at) raised to a run of
+//! one atom, which is logged at `warn`. The run is widened first, at a
+//! block of one and `B^[z]` an atom at a time: a run makes every block's
+//! transform again, a block only calls it fewer times. Then the block, and
+//! last the slab of `B^[z]`, at most the run, since a narrower slab only
+//! walks the derivative integrals' cells again.
+//! The derivative J/K takes its own blocks within the run. A width changes
+//! only the order of the sums.
 //!
 //! It writes no file: the `cubic` step writes the groups.
 
@@ -112,6 +126,7 @@ pub struct CubicResponseOutput {
     e0: HeapSlab<f64>,
     atoms: usize,
     block: usize,
+    slab: usize,
     passes: usize,
 }
 
@@ -152,54 +167,59 @@ impl CubicResponseOutput {
     }
 }
 
-/// The run's widths: the most atoms a run, `s`, from one to `n_atom`, and
+/// The run's widths, `(s, b, a)`: the most atoms a run, `s`, from one to
+/// `n_atom`, at a block of one left factor and `B^[z]` an atom at a time;
 /// at it the most left factors a block, `b`, at most `3 s` and `n_ao /
-/// n_occ` (the transform's left block is at most `n_ao` columns), whose
+/// n_occ` (the transform's left block is at most `n_ao` columns); then the
+/// most atoms of `B^[z]` a slab, `a`, at most `s`: each the widest whose
 /// [`run_bytes`] are within [`run_limit`], every BLAS extent a 32-bit
-/// index; `(0, 0)` when a run of one atom at a block of one does not fit,
-/// which `mem_budget` refuses.
-fn widths(shared: &Shared) -> (usize, usize) {
+/// index. The run first, since a run makes every block's transform again;
+/// the slab last, since an atom of it only walks the derivative integrals'
+/// cells again. `(0, 0, 0)` when a run of one atom at a block of one does
+/// not fit, which `mem_budget` refuses.
+fn widths(shared: &Shared) -> (usize, usize, usize) {
     let Some(aux) = shared.aux.as_ref() else {
-        return (0, 0);
+        return (0, 0, 0);
     };
     let dims = &shared.dims;
     let (n, o) = (dims.n_ao, dims.n_beta);
     let limit = run_limit(shared, aux);
-    let fits =
-        |s: usize, b: usize| extents_fit(dims, s, b) && run_bytes(shared, aux, s, b) <= limit;
-    (1..=dims.n_atom)
-        .map(|s| {
-            let b = (1..=(3 * s).min(n / o.max(1)))
-                .take_while(|&b| fits(s, b))
-                .last()
-                .unwrap_or(0);
-            (s, b)
-        })
-        .take_while(|&(_, b)| b > 0)
-        .last()
-        .unwrap_or((0, 0))
+    let fits = |s: usize, b: usize, a: usize| {
+        extents_fit(dims, s, b) && run_bytes(shared, aux, (s, b, a)) <= limit
+    };
+    let widest = |most: usize, fit: &dyn Fn(usize) -> bool| {
+        (1..=most).take_while(|&w| fit(w)).last().unwrap_or(0)
+    };
+    let s = widest(dims.n_atom, &|s| fits(s, 1, 1));
+    if s == 0 {
+        return (0, 0, 0);
+    }
+    let b = widest((3 * s).min(n / o.max(1)).max(1), &|b| fits(s, b, 1));
+    let a = widest(s, &|a| fits(s, b, a));
+    (s, b, a)
 }
 
 /// The bytes a run of `s` atoms at blocks of `b` left factors is sized
 /// within: `[eri] mem_per_gpu`, or unset the Hessian's limit
 /// ([`eri_limit`], the larger of 2 GiB and the least a Hessian runs at)
-/// raised to a run of one atom at a block of one, so an unset key runs a
+/// raised to a run of one atom at a block of one and `B^[z]` an atom at a
+/// time, so an unset key runs a
 /// large molecule at the narrowest run rather than refusing it, as it does
 /// the Hessian's atom batch.
 fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
     match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
         Some(limit) => limit,
-        None => eri_limit(shared).max(run_bytes(shared, aux, 1, 1)),
+        None => eri_limit(shared).max(run_bytes(shared, aux, (1, 1, 1))),
     }
 }
 
-/// A run's bytes at `s` atoms and blocks of `b` left factors: the step's
-/// own buffers on gpu0 ([`Tenants::own`]) beside the least of the calls a
-/// run makes of the ERI buffer ([`calls_least`]), as `df_cubic`'s run is
-/// sized beside its call's.
-fn run_bytes(shared: &Shared, aux: &BasisSet, s: usize, b: usize) -> u64 {
+/// A run's bytes at [`widths`]' `(s, b, a)`: the step's own buffers on
+/// gpu0 ([`Tenants::own`]) beside the least of the calls a run makes of
+/// the ERI buffer ([`calls_least`]), as `df_cubic`'s run is sized beside
+/// its call's.
+fn run_bytes(shared: &Shared, aux: &BasisSet, (s, b, a): (usize, usize, usize)) -> u64 {
     let least = calls_least(&shared.dims, aux, b);
-    (least + Tenants::new(shared, s, b).own()) as u64
+    (least + Tenants::new(shared, (s, b, a)).own()) as u64
 }
 
 /// The device bytes of the ERI buffer the calls of a run at blocks of `b`
@@ -220,8 +240,8 @@ fn calls_least(dims: &Dims, aux: &BasisSet, b: usize) -> usize {
 }
 
 /// The step's scratch on gpu0: the derivative J/K's records at the start
-/// of each kind, the derivative transform's past them, then its own, for
-/// runs of `s` atoms and blocks of `b` left factors. One layout for
+/// of each kind, the derivative transform's past them, then its own, at
+/// [`widths`]' `(s, b, a)`. One layout for
 /// `mem_budget`'s declaration and `run`'s carving.
 struct Tenants {
     device: Layout,
@@ -242,14 +262,15 @@ struct Tenants {
     c: Span<f64>,
     e: Span<f64>,
     tr: Span<f64>,
-    /// A run's `B^[z]` and `v^z`, `3 s n_aux n_occ²` each; one `L⁻¹ M^z c`.
+    /// A slab of `a` atoms' `B^[z]`, `3 a n_aux n_occ²`; a run's `v^z`, `3
+    /// s n_aux n_occ²`; one `L⁻¹ M^z c`.
     slab: Span<f64>,
     vt: Span<f64>,
     zm: Span<f64>,
-    /// A block's `(L_x | B | C)`, `n_aux n_ao b n_occ`; one `H^x·`, `n_aux
-    /// n_occ 3 n_atom`; a block's f, `3 n_atom 3 s b`.
+    /// A block's `(L_x | B | C)`, `n_aux n_ao b n_occ`; one left factor's
+    /// G against the run, `n_ao n_occ 3 s`; a block's f, `3 n_atom 3 s b`.
     w: Span<f64>,
-    h: Span<f64>,
+    g: Span<f64>,
     f: Span<f64>,
     /// E1: a block of V's products, `3 n_atom 3 s 3 n_atom`; a run's h^z,
     /// `3 s n_ao²`; `h^z L`, `n_ao n_occ 3 n_atom`; its products, `(3
@@ -271,7 +292,7 @@ struct Tenants {
 }
 
 impl Tenants {
-    fn new(shared: &Shared, s: usize, b: usize) -> Tenants {
+    fn new(shared: &Shared, (s, b, a): (usize, usize, usize)) -> Tenants {
         let dims = &shared.dims;
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (w, oo) = (3 * s, o * o);
@@ -285,7 +306,6 @@ impl Tenants {
         let lens = [
             n * o * x,
             3 * q * q,
-            q * oo * w,
             q * n * b * o,
             x * w * x,
             x * x * x,
@@ -303,11 +323,11 @@ impl Tenants {
             c: device.span(q * oo),
             e: device.span(oo),
             tr: device.span(q),
-            slab: device.span(q * oo * w),
+            slab: device.span(3 * a * q * oo),
             vt: device.span(q * oo * w),
             zm: device.span(q * oo),
             w: device.span(q * n * b * o),
-            h: device.span(q * o * x),
+            g: device.span(n * o * w),
             f: device.span(x * w * b),
             a1: device.span(x * w * x),
             hx: device.span(w * n * n),
@@ -342,7 +362,7 @@ fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
         n.checked_mul(o).and_then(|v| v.checked_mul(x)),
         n.checked_mul(n).and_then(|v| v.checked_mul(w)),
         x.checked_mul(x).and_then(|v| v.checked_mul(x)),
-        q.checked_mul(o).and_then(|v| v.checked_mul(x)),
+        n.checked_mul(o).and_then(|v| v.checked_mul(w)),
     ]
     .into_iter()
     .all(|e| e.is_some_and(|e| i32::try_from(e).is_ok()))
@@ -369,8 +389,8 @@ impl Step<MainBus> for CubicResponseStep {
 
     /// The two groups on the heap, `(3 n_atom)³` doubles each; its scratch
     /// on gpu0 (the derivative J/K's and the derivative transform's
-    /// records, the left factors, the fit's constants, a run's `B^[z]` and
-    /// `v^z`, a block's transform, the occupied-column stacks, a run's S^x
+    /// records, the left factors, the fit's constants, an atom's `B^[z]`, a
+    /// run's `v^z`, a block's transform, the occupied-column stacks, a run's S^x
     /// and κ^x and their accumulator) at the run's widths (the module
     /// doc's "The widths") and the pinned staging; the manager's lock and
     /// every GPU's.
@@ -403,7 +423,7 @@ impl Step<MainBus> for CubicResponseStep {
         let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
         EriManager::derivatives_reach(&dims.eri)?;
         let o = dims.n_beta;
-        let (s, b) = widths(shared);
+        let (s, b, a) = widths(shared);
         let fits = s > 0
             && EriManager::jk_derivative_fits(&dims.eri, aux, eri.mem_per_gpu, o, budget.gpus())
             && EriManager::transform_derivative_fits(&dims.eri, aux, (o, o), eri.mem_per_gpu)
@@ -416,7 +436,7 @@ impl Step<MainBus> for CubicResponseStep {
                 Self::NAME
             )));
         }
-        let t = Tenants::new(shared, s, b);
+        let t = Tenants::new(shared, (s, b, a));
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -426,6 +446,7 @@ impl Step<MainBus> for CubicResponseStep {
             e0: budget.heap(x * x * x),
             atoms: s,
             block: b,
+            slab: a,
             passes: 0,
         })
     }
@@ -450,7 +471,7 @@ impl Step<MainBus> for CubicResponseStep {
         let basis = &shared.basis;
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (v, oo, no) = (n - o, o * o, n * o);
-        let (s, b) = (out.atoms, out.block);
+        let (s, b, a) = (out.atoms, out.block, out.slab);
         let w = 3 * s;
         if s < dims.n_atom {
             let line = format!(
@@ -480,7 +501,7 @@ impl Step<MainBus> for CubicResponseStep {
             (n as i32, o as i32, q as i32, x as i32, oo as i32, no as i32);
         let (qoo, qo) = (q * oo, q * o);
 
-        let t = Tenants::new(shared, s, b);
+        let t = Tenants::new(shared, (s, b, a));
         let mut lall = scratch.device(GPU0, t.lall);
         let mut uo = scratch.device(GPU0, t.uo);
         let mut l = scratch.device(GPU0, t.l);
@@ -494,7 +515,7 @@ impl Step<MainBus> for CubicResponseStep {
         let mut vt = scratch.device(GPU0, t.vt);
         let mut zm = scratch.device(GPU0, t.zm);
         let mut wb = scratch.device(GPU0, t.w);
-        let mut hb = scratch.device(GPU0, t.h);
+        let mut gb = scratch.device(GPU0, t.g);
         let mut fb = scratch.device(GPU0, t.f);
         let mut a1 = scratch.device(GPU0, t.a1);
         let mut hx = scratch.device(GPU0, t.hx);
@@ -711,7 +732,8 @@ impl Step<MainBus> for CubicResponseStep {
                 )?;
                 stage = Some(h);
             }
-            // v^z += B^[z] − ½ L⁻¹ M^z c, then ṽ^z.
+            // v^z += B^[z] − ½ L⁻¹ M^z c, then ṽ^z: the run's B^[z] a slab
+            // of atoms at a time, each into its place in the run's v.
             manager.transform_derivative(
                 &dims.eri,
                 (basis, aux),
@@ -721,12 +743,13 @@ impl Step<MainBus> for CubicResponseStep {
                 (c_o, o),
                 (c_o, o),
                 part(&m1, 0, 3 * q * q),
-                (&mut slab, s),
+                (&mut slab, a),
                 |gpu, atoms, blocks| {
                     for zl in 0..3 * atoms.len() {
                         let (atom, axis) = ((3 * atoms.start + zl) / 3, zl % 3);
                         let rows = aux_rows[atom].clone();
-                        let mut vz = part_mut(&mut vt, qoo * zl, qoo);
+                        let at = 3 * (atoms.start - run.start) + zl;
+                        let mut vz = part_mut(&mut vt, qoo * at, qoo);
                         let one = part(&e, 0, 1);
                         let bz = part(&blocks, qoo * zl, qoo);
                         gpu.gemm(
@@ -787,9 +810,9 @@ impl Step<MainBus> for CubicResponseStep {
                 },
             )?;
             passes += 1;
-            // f(x, y; z) = −4 Σ_Q ⟨H^xy_Q, ṽ^z_Q⟩, a block of left factors x
-            // at a time: H^x· = (L_x | B | C) U_o, an occupied column of L_x
-            // at a time.
+            // f(y, x; z) = −4 ⟨U^y_o, G^xz⟩, a block of left factors x at a
+            // time: G^xz = Σ_j W^x_jᵀ ṽ^z_·j for the run's z, a gemm an
+            // occupied column j, then one against every U^y_o.
             for xs in (0..x).step_by(b).map(|a| a..(a + b).min(x)) {
                 let k = xs.len();
                 let mut h = stage.take().expect("the staging is home");
@@ -807,42 +830,34 @@ impl Step<MainBus> for CubicResponseStep {
                 let gpu = held.gpu(GPU0);
                 let h = turn_read!(gpu.stream().upload(&mut part_mut(&mut wb, 0, len), h)?)?;
                 stage = Some(h);
-                gpu.stream().zero(&mut fb)?;
+                // The run's ṽ^z_Q,ij, at column j, is n_aux × (n_occ 3 s)
+                // at stride n_aux n_occ: rows Q, columns (i, z).
+                let cols = (o * wz) as i32;
                 for xl in 0..k {
-                    for i in 0..o {
-                        let wi = part(&wb, q * n * (xl * o + i), q * n);
+                    for j in 0..o {
+                        let wj = part(&wb, q * n * (xl * o + j), q * n);
+                        let vj = part(&vt, q * j, qoo * wz - q * j);
+                        let beta = if j == 0 { 0.0 } else { 1.0 };
                         gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            qi,
-                            oi * xi,
+                            OP_T, OP_N, ni, cols, qi, 1.0, &wj, qi, &vj, qo as i32, beta, &mut gb,
                             ni,
-                            1.0,
-                            &wi,
-                            qi,
-                            &uo,
-                            ni,
-                            0.0,
-                            &mut hb,
-                            qi,
-                        )?;
-                        let vi = part(&vt, qo * i, qoo * (wz - 1) + qo);
-                        gpu.gemm(
-                            OP_T,
-                            OP_N,
-                            xi,
-                            wz as i32,
-                            qo as i32,
-                            -4.0,
-                            &hb,
-                            qo as i32,
-                            &vi,
-                            qoo as i32,
-                            1.0,
-                            &mut part_mut(&mut fb, x * w * xl, x * wz),
-                            xi,
                         )?;
                     }
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        xi,
+                        wz as i32,
+                        noi,
+                        -4.0,
+                        &uo,
+                        noi,
+                        &gb,
+                        noi,
+                        0.0,
+                        &mut part_mut(&mut fb, x * w * xl, x * wz),
+                        xi,
+                    )?;
                 }
                 let h = stage.take().expect("the staging is home");
                 let h = turn_read!(gpu.stream().download(h, &fb)?)?;

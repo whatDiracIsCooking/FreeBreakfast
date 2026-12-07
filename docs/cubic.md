@@ -320,7 +320,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 |---|---|---|
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
-| `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `B^[z]` and `v^z`, `n_aux n_occ² 3 s` each, the largest at scale; a block of `b` left factors' transform, `n_aux n_ao b n_occ`; the whole stacks, `H^x·` and the fit's constants) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized; unset, the Hessian's limit raised to a run of one atom, so the step never refuses a molecule for it and logs a run of one at `warn` |
+| `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `v^z`, `n_aux n_occ² 3 s`, the largest at scale, beside a slab of its atoms' `B^[z]`, `3 n_aux n_occ²` an atom; a block of `b` left factors' transform, `n_aux n_ao b n_occ`; the whole stacks and the fit's constants) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized, the run widened first at a block of one and a slab of one atom, since a run makes every block's transform again, then the block, then the slab (#2838); unset, the Hessian's limit raised to a run of one atom, so the step never refuses a molecule for it and logs a run of one at `warn` |
 | c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); for E1's fit terms by pairs (item 3) `df_cubic` holds a pair of runs' c^x, on the host and transposed on gpu0 for the exchange metric's row-dots, and a run's Coulomb stores `d^x ⊗ δ_ij`: run a's from its first-order call, each later run b's formed again by the call with neither pass (`EriManager::cubic_first_order` takes each as asked), `m (m − 1) / 2` runs over m runs, none at one run |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
@@ -483,10 +483,14 @@ hessian_shell ─┬─ one_electron_cubic
   and `hessian_response`. E0's fit terms take d^x and c^x in B's gauge,
   `v^z = L c^z = r^z + (L_z | B | C_o) + its transpose`, `r^z = B^[z] −
   ½ L⁻¹ M^z c` from `transform_derivative` between C_o and C_o a run of
-  atoms at a time, and `d^z = 2 L⁻ᵀ tr(v^z)`: no other step's c^z is
-  read. Its runs are its own, sized within `[eri] mem_per_gpu` ("What it
-  holds"). Its `Output` is the two groups apart, the run's and the
-  block's widths and the passes over B it took.
+  atoms a call, its `B^[z]` a slab of atoms at a time, and `d^z = 2 L⁻ᵀ
+  tr(v^z)`: no other step's c^z is read. The fit terms contract each
+  left factor's `(L_x | B | C)` with the run's `ṽ^z` first, `G^xz =
+  Σ_j (L_x | B | C)_jᵀ ṽ^z_·j`, then `G^xz` with every `U^y_o`, so only
+  the transforms are made again a run (#2838). Its runs are its own,
+  sized within `[eri] mem_per_gpu` ("What it holds"). Its `Output` is the
+  two groups apart, the run's and the block's widths and the passes over
+  B it took.
 - **`cubic`**, on gpu0 under its lock: the four groups' sum, its largest
   asymmetry under index permutation and its largest sum over the atoms on
   an index, then the symmetrized tensor; the cubic force constants in the
@@ -649,7 +653,9 @@ holds), and `df_cubic`'s run off its 318 MiB of planned device scratch,
 which holds every coordinate's run within the 2 GiB limit.
 `df_hessian` holds the manager's lock after `df_cubic` in this order, so
 benzene's Hessian is finished only at 143.7 s, though its own run takes
-0.84 s. The sum is clean: benzene's asymmetry is 1.3e-14 and its sum rule
+0.84 s. At #2838's change, on the same card and keys, benzene's
+`cubic_response` took 5.28 s against 5.48 s on main just before it, its E0
+fit terms 0.99 s against 1.21 s, at the same widths. The sum is clean: benzene's asymmetry is 1.3e-14 and its sum rule
 5.5e-10, against a largest element of 1.35. Benzene's cubic takes
 about 32 times its Hessian's 4.6 s.
 
@@ -684,12 +690,16 @@ about 32 times its Hessian's 4.6 s.
   `df_cubic`'s scratch beside `cubic_response`'s although both hold the
   manager's lock and never run at once (#2837). `df_cubic`'s own pinned
   share there is 51.75 GiB, which falls to 1.47 GiB with #2826.
-- **`cubic_response`'s block at molecule scale.** At gly5 its fit terms
-  run at a block of one left factor: about 1,500 transforms of B at
-  `[eri] mem_per_gpu = 4 GiB`, and about 4,300 with the key unset (#2832).
-  Forming `(L_x|B|C)` against column runs of C, and holding `B^[z]` and
-  `v^z` one coordinate at a time, would widen the run and the block
-  (#2838).
+- **`cubic_response`'s run at molecule scale.** Its fit terms make each
+  block's `(L_x|B|C)` again a run, `2 n_aux n_ao² n_occ 3 n_atom`
+  multiply-adds a run whatever the block, so the run, not the block, sets
+  their cost once their contraction is the same at any run (#2838). At
+  gly5 (379 / 1861 / 80) with `[eri] mem_per_gpu = 4 GiB` the run is 6
+  atoms at a block of one, 913 transforms of B, from 3 atoms and 1,597
+  before #2838; with the key unset it is still one atom, 4,447 transforms,
+  about 1.9e14 multiply-adds, since the unset limit is raised to a run of
+  one atom and no further. Column runs of C would not help: at the same
+  bytes they make the same transforms' products and calls.
 - **The widths are not reported.** `df_cubic` and `cubic_response` hold
   their runs' and blocks' widths in their `Output`s but print no line of
   them, so the table reads them off the rules.
