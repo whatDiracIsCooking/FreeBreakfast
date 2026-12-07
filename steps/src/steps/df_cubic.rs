@@ -12,7 +12,7 @@
 //!
 //! **E3** is `Σ Γ d³(mn|P)` by [`EriManager::cubic`] at the pairs against
 //! C_o on both sides at s = −1 and the pair `(d, D)`, its Coulomb and
-//! exchange launches apart, and `Σ W d³(P|Q)` by [`metric_cubic`] at Wᴶ and
+//! exchange launches apart, and `Σ W d³(P|Q)` by [`metric_cubic_into`] at Wᴶ and
 //! at Wᴷ in the host pool.
 //!
 //! **E2** comes from [`EriManager::cubic_first_order`] over runs of
@@ -29,23 +29,25 @@
 //! [`metric_second_into`] over the run's weights, one walk each kind, into
 //! slice z. The call's cross terms, the Hessian's cross terms
 //! differentiated at fixed integrals, are not E1's fit terms (#2824) and
-//! are not read.
+//! are not asked.
 //!
-//! **E1's fit terms** are formed a pair (c, y) of first orders at a time,
-//! after the runs, from every coordinate's `d^y` and `c^y` (`docs/cubic.md`,
-//! "The passes", item 3): for every x,
+//! **E1's fit terms** are formed a pair (c, y) of first orders at a time
+//! (`docs/cubic.md`, "The passes", item 3): for every x,
 //!
 //! ```text
 //! A_J[c][x][y] = Σ_P d^y_P (T^x_P, D^c) − ½ d^yᵀ M^x d^c
 //! A_K[c][x][y] = −2 Σ_ij c^y_ij · (T^x[C U^c_o, C_o]_ij − ½ M^x c^c_ij)
 //! ```
 //!
-//! and slice c is `A[c][x][y] + A[c][y][x]`. For each c the three-centre
-//! parts are two [`EriManager::three_center`] passes over every y as its
-//! several densities, between `C^c` and C_o: the stores `d^y ⊗ δ_ij` at
-//! s = 2 and `c^y` at s = −2, beside a zero Coulomb pair. The halved
-//! metric parts read `M¹_k d^y` (on the host) and `M¹_k c^y` (gemms on
-//! gpu0, a run at a time), summed over each atom's aux rows on the host.
+//! and slice c is `A[c][x][y] + A[c][y][x]`, over every pair of runs
+//! `(a, b)`, `a ≤ b`, both ways round: c of one run, y of the other. For
+//! each c the three-centre parts are two [`EriManager::three_center`]
+//! passes over the other run's y as its several densities, between `C^c`
+//! and C_o: the stores `d^y ⊗ δ_ij` at s = 2 and `c^y` at s = −2, beside a
+//! zero Coulomb pair. The halved metric parts are row-dots over each
+//! atom's aux rows, `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` and Coulomb's
+//! of `d^y` alike: exchange's by gemms on gpu0 over the two runs' `c^y`
+//! transposed, a pair of occupied orbitals fastest, Coulomb's on the host.
 //! `tests/pytest/test_cubic_formula.py` holds this grouping to the page's
 //! E1 fit terms on the model.
 //!
@@ -53,31 +55,38 @@
 //! ways to split `(x, y, z)` into a pair and a single, so every group is
 //! symmetric by construction, as `one_electron_cubic`'s.
 //!
-//! **What it holds.** Every coordinate's `c^y` and `M¹_k c^y` on the
-//! host, `n_aux n_occ² 3 n_atom` and three times that, in its pinned
-//! scratch, and the Coulomb stores beside them: whole, not a pair of runs
-//! at a time (`docs/cubic.md`, "What it holds").
+//! **What it holds.** The fits `c^y` of a pair of runs, `n_aux n_occ²` a
+//! coordinate, on the host and transposed on gpu0, and their Coulomb
+//! stores a run at a time (`docs/cubic.md`, "What it holds"). Run a's are
+//! the first-order call's with its explicit pass; each later run b's are
+//! formed again by the call with neither pass, so a molecule of m runs
+//! forms `m (m − 1) / 2` runs' fits twice over; at one run, every
+//! coordinate's, nothing is formed again.
 //!
 //! **The run's width** is the widest, at most `3 n_atom` coordinates,
-//! whose caller's buffers on gpu0 ([`EriManager::cubic_first_order_work`]
-//! and the run's `C^z`, `c^z` and X) fit beside the call's least
-//! ([`EriManager::cubic_first_order_least`]) within the Hessian's
-//! limit, `[eri] mem_per_gpu` or its default ("The runs' widths come from
-//! `[eri] mem_per_gpu`"). A width changes only which coordinates share a
-//! derivative transform, and a coordinate's slices then only by the order
-//! of the kernels' atomic adds.
+//! whose caller's buffers on gpu0 ([`EriManager::cubic_first_order_work`],
+//! the pair's `C^z`, `c^z` transposed and the row-dots, and X) fit beside
+//! the call's least ([`EriManager::cubic_first_order_least`]) within the
+//! Hessian's limit, `[eri] mem_per_gpu` or its default, which unset holds
+//! a run of one coordinate ([`DfCubicStep::mem_per_gpu`]; "The runs'
+//! widths come from `[eri] mem_per_gpu`"). A width changes only which
+//! coordinates share a derivative transform or a pass, and a coordinate's
+//! slices then only by the order of the kernels' atomic adds.
 //!
 //! It writes no file: the `cubic` step writes the groups.
 
 use std::ops::Range;
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::budget::{
+    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
+};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CubicInto, EriManager, ResidentScratch};
-use fb_integrals_host::df_metric_cubic::metric_cubic;
+use fb_integrals_host::df_metric_cubic::metric_cubic_into;
 use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_into};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -135,47 +144,57 @@ impl DfCubicOutput {
     }
 }
 
+/// The coordinates of the second run of a pair at runs of `w` of `x`: as
+/// many as follow the first run, at most `w`; none at one run.
+fn second(x: usize, w: usize) -> usize {
+    w.min(x - w.min(x))
+}
+
 /// The step's scratch at runs of `w` coordinates: on every GPU the
 /// Hessian's resident scratch at two Coulomb pairs, the fitted derivative
-/// transform's past it and the cubic pass's at one pair past that; then on
-/// gpu0 its own. One layout for `mem_budget`'s declaration and `run`'s
-/// carving.
+/// transform's past it, the cubic pass's at one pair past that and the
+/// three-centre pass's past that; then on gpu0 its own. One layout for
+/// `mem_budget`'s declaration and `run`'s carving.
 struct Tenants {
     device: Layout,
     pinned: Layout,
     /// Where the transform's, the cubic pass's and the three-centre
     /// pass's records start.
     past: [(usize, usize); 3],
-    /// gpu0's: M¹, `3 n_aux²`; the call's device work; a run's `U^z_o`
-    /// and `C^z`, `n_ao n_occ w` each; c, `n_aux n_occ²`; a run's `c^z`,
-    /// `w n_aux n_occ²`, `M¹_k c^z` of the run, likewise, and X, `w n_aux²`.
+    /// gpu0's, the pair's runs a and b: M¹, `3 n_aux²`; the call's device
+    /// work; a run's `U^z_o`, `n_ao n_occ w`; a's and b's `C^z`, as many
+    /// each as its run; c, `n_aux n_occ²`; a's and b's `c^z` transposed,
+    /// `n_occ² × n_aux` a coordinate; a run's `c^z`, then `(M¹_k c^z)ᵀ`,
+    /// `w n_aux n_occ²`; X, `w n_aux²`; and the row-dots both ways round,
+    /// `2 w² 3 n_atom`.
     m1: Span<f64>,
     work: Span<f64>,
     uo: Span<f64>,
-    cz: Span<f64>,
+    cz: [Span<f64>; 2],
     c: Span<f64>,
-    stores: Span<f64>,
-    z1: Span<f64>,
+    yt: [Span<f64>; 2],
+    zt: Span<f64>,
     x: Span<f64>,
+    dots: Span<f64>,
     /// Pinned: the call's host work; d and a zero vector, `n_aux` each;
-    /// every coordinate's `d^z`, `n_aux 3 n_atom`, `M¹_k d^z`, three times
-    /// that, `c^z`, `n_aux n_occ² 3 n_atom`, `M¹_k c^z`, three times that,
-    /// and the Coulomb stores `d^z ⊗ δ_ij`, as `c^z`; a pass's three-centre
-    /// terms, `(3 n_atom)²`; the run's W^z, Coulomb's then exchange's,
-    /// `2 w n_aux²`; their metric terms, `w (3 n_atom)²`; and the staging,
-    /// as long as the longest host end.
+    /// every coordinate's `d^z`, `n_aux 3 n_atom`, and `M¹_k d^z`, three
+    /// times that; a's and b's `c^z`; a run's Coulomb stores `d^z ⊗ δ_ij`,
+    /// as its `c^z`; a pass's three-centre terms, `3 n_atom w`; the run's
+    /// W^z, Coulomb's then exchange's, `2 w n_aux²`; their metric terms,
+    /// `w (3 n_atom)²`; the row-dots; and the staging, as long as the
+    /// longest host end.
     h_work: Span<f64>,
     h_d: Span<f64>,
     h_zero: Span<f64>,
     h_m1: Span<f64>,
     h_dz: Span<f64>,
     h_mdz: Span<f64>,
-    h_stores: Span<f64>,
-    h_mstores: Span<f64>,
+    h_c: [Span<f64>; 2],
     h_sj: Span<f64>,
     h_tc: Span<f64>,
     h_w: Span<f64>,
     h_metric: Span<f64>,
+    h_dots: Span<f64>,
     stage: Span<f64>,
 }
 
@@ -183,7 +202,7 @@ impl Tenants {
     fn new(shared: &Shared, gpu: usize, w: usize) -> Tenants {
         let dims = &shared.dims;
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
-        let blk = q * o * o;
+        let (blk, wb) = (q * o * o, second(x, w));
         let h = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 2, (0, 0));
         let t = EriManager::transform_derivative_scratch(&dims.eri, h);
         let cubic = EriManager::cubic_scratch(&dims.eri, dims.n_atom, 1, t);
@@ -194,29 +213,30 @@ impl Tenants {
         // gpu0 alone holds the rest: another GPU's spans are empty.
         let own = usize::from(gpu == GPU0);
         let (work, host) = EriManager::cubic_first_order_work(&dims.eri, dims.n_atom, o, w);
-        let lens = [3 * q * q, n * o * w, blk, w * q * q, q * q, w * blk];
+        let lens = [3 * q * q, n * o * w, blk, w * q * q];
         Tenants {
             past: [h, t, cubic],
             m1: device.span(own * 3 * q * q),
             work: device.span(own * work),
             uo: device.span(own * n * o * w),
-            cz: device.span(own * n * o * w),
+            cz: [device.span(own * n * o * w), device.span(own * n * o * wb)],
             c: device.span(own * blk),
-            stores: device.span(own * w * blk),
-            z1: device.span(own * w * blk),
+            yt: [device.span(own * w * blk), device.span(own * wb * blk)],
+            zt: device.span(own * w * blk),
             x: device.span(own * w * q * q),
+            dots: device.span(own * 2 * w * w * x),
             h_work: pinned.span(own * host),
             h_d: pinned.span(own * q),
             h_zero: pinned.span(own * q),
             h_m1: pinned.span(own * 3 * q * q),
             h_dz: pinned.span(own * q * x),
             h_mdz: pinned.span(own * 3 * q * x),
-            h_stores: pinned.span(own * x * blk),
-            h_mstores: pinned.span(own * 3 * x * blk),
-            h_sj: pinned.span(own * x * blk),
-            h_tc: pinned.span(own * x * x),
+            h_c: [pinned.span(own * w * blk), pinned.span(own * wb * blk)],
+            h_sj: pinned.span(own * w * blk),
+            h_tc: pinned.span(own * x * w),
             h_w: pinned.span(own * 2 * w * q * q),
             h_metric: pinned.span(own * w * x * x),
+            h_dots: pinned.span(own * 2 * w * w * x),
             stage: pinned.span(own * lens.into_iter().max().unwrap_or(0)),
             device,
             pinned,
@@ -225,37 +245,71 @@ impl Tenants {
 }
 
 /// gpu0's device bytes of the caller's buffers at runs of `w`
-/// coordinates: the call's work, the run's `U^z_o`, `C^z`, `c^z` and X,
-/// and c and M¹.
+/// coordinates ([`Tenants`]'s gpu0 spans): the call's work, a run's
+/// `U^z_o`, the pair's `C^z` and `c^z` transposed, a run's `c^z`, X and
+/// the row-dots, and c and M¹.
 fn run_bytes(dims: &Dims, w: usize) -> u64 {
-    let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
+    let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
+    let (blk, wb) = (q * o * o, second(x, w));
     let work = EriManager::cubic_first_order_work(&dims.eri, dims.n_atom, o, w).0;
-    let doubles = work + 2 * n * o * w + (2 * w + 1) * q * o * o + w * q * q + 3 * q * q;
+    let doubles = work
+        + n * o * (2 * w + wb)
+        + blk * (1 + 2 * w + wb)
+        + w * q * q
+        + 2 * w * w * x
+        + 3 * q * q;
     (doubles * size_of::<f64>()) as u64
 }
 
 /// The run's width: the most coordinates, one to `3 n_atom`, whose
-/// buffers ([`run_bytes`]) beside the call's least fit the Hessian's
-/// limit ([`eri_limit`]) and whose BLAS extents are 32-bit; 0 when one
-/// coordinate's do not, which `mem_budget` refuses.
+/// [`DfCubicStep::mem_per_gpu`] is within the Hessian's limit
+/// ([`eri_limit`]) and whose BLAS extents are 32-bit; 0 when one
+/// coordinate's is not, which `mem_budget` refuses.
 fn width(shared: &Shared, n_gpus: usize) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 0;
     };
     let dims = &shared.dims;
     let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
-    let least = EriManager::cubic_first_order_least(&dims.eri, aux, o, n_gpus).0 as u64;
     let limit = eri_limit(shared);
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
     (1..=3 * dims.n_atom)
         .take_while(|&w| {
-            least.saturating_add(run_bytes(dims, w)) <= limit
+            DfCubicStep::mem_per_gpu(dims, aux, n_gpus, w) <= limit
                 && fits_i32((n * o).checked_mul(w))
                 && fits_i32((q * q).checked_mul(w))
                 && fits_i32((q * o).checked_mul(o))
+                && fits_i32(w.checked_mul(w))
         })
         .last()
         .unwrap_or(0)
+}
+
+impl DfCubicStep {
+    /// The `[eri] mem_per_gpu` its runs of `width` coordinates take on
+    /// `n_gpus` GPUs, bytes: the first-order call's least
+    /// ([`EriManager::cubic_first_order_least`]) beside gpu0's buffers of
+    /// a pair of such runs. The step's width is the widest whose bytes the
+    /// key holds, and unset the key's default holds a width of one.
+    ///
+    /// ```
+    /// use fb_steps::DfCubicStep;
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = fb_steps::Dims::count(&molecule, &basis, Some(&aux), (5, 5));
+    /// let one = DfCubicStep::mem_per_gpu(&dims, &aux, 1, 1);
+    /// assert!(one < DfCubicStep::mem_per_gpu(&dims, &aux, 1, 2));
+    /// ```
+    #[must_use]
+    pub fn mem_per_gpu(d: &Dims, aux: &BasisSet, n_gpus: usize, width: usize) -> u64 {
+        let least = EriManager::cubic_first_order_least(&d.eri, aux, d.n_beta, n_gpus).0;
+        (least as u64).saturating_add(run_bytes(d, width))
+    }
 }
 
 impl Step<MainBus> for DfCubicStep {
@@ -338,9 +392,11 @@ impl Step<MainBus> for DfCubicStep {
         })
     }
 
-    /// E3, then the runs of coordinates: each run's `C^z` on gpu0, the
+    /// E3, then the runs of coordinates: each run a's `C^z` on gpu0, the
     /// first-order call, X and the metric weights, and the metric's
-    /// second derivative at them; then E2 and E1 summed over the splits.
+    /// second derivative at them; then every pair of runs (a, b), `b ≥ a`,
+    /// b's fits formed again, their row-dots and three-centre passes; then
+    /// E2 and E1 summed over the splits.
     ///
     /// # Errors
     /// The manager's calls', a copy's or a gemm's failure.
@@ -357,7 +413,7 @@ impl Step<MainBus> for DfCubicStep {
         let dims = &shared.dims;
         let bases = (&shared.basis, aux);
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
-        let (no, blk, qq, xx) = (n * o, q * o * o, q * q, x * x);
+        let (no, oo, blk, qq, xx) = (n * o, o * o, q * o * o, q * q, x * x);
         let w = out.width;
         let scf = view.read(ScfStep);
         let pass = view.read(DfGradientStep);
@@ -370,29 +426,30 @@ impl Step<MainBus> for DfCubicStep {
         let (c_all, density) = (scf.c_device(), part(scf.d_device(), 0, n * n));
         let c_o = part(c_all, 0, no);
         // In range: `mem_budget` held every extent to an i32.
-        let (ni, qi, ooi) = (n as i32, q as i32, (o * o) as i32);
+        let (qi, ooi) = (q as i32, oo as i32);
 
         let t = Tenants::new(shared, GPU0, w);
         let mut m1 = scratch.device(GPU0, t.m1);
         let mut work = scratch.device(GPU0, t.work);
         let mut uo = scratch.device(GPU0, t.uo);
-        let mut cz = scratch.device(GPU0, t.cz);
+        let [mut cz_a, mut cz_b] = t.cz.map(|s| scratch.device(GPU0, s));
         let mut c = scratch.device(GPU0, t.c);
-        let mut stores = scratch.device(GPU0, t.stores);
-        let mut z1 = scratch.device(GPU0, t.z1);
+        let [mut yt_a, mut yt_b] = t.yt.map(|s| scratch.device(GPU0, s));
+        let mut zt = scratch.device(GPU0, t.zt);
         let mut xd = scratch.device(GPU0, t.x);
+        let mut dots = scratch.device(GPU0, t.dots);
         let mut h_work = scratch.pinned(GPU0, t.h_work);
         let mut h_d = scratch.pinned(GPU0, t.h_d);
         let mut h_zero = scratch.pinned(GPU0, t.h_zero);
         let mut h_m1 = scratch.pinned(GPU0, t.h_m1);
         let mut h_dz = scratch.pinned(GPU0, t.h_dz);
         let mut h_mdz = scratch.pinned(GPU0, t.h_mdz);
-        let mut h_stores = scratch.pinned(GPU0, t.h_stores);
-        let mut h_mstores = scratch.pinned(GPU0, t.h_mstores);
+        let [mut h_ca, mut h_cb] = t.h_c.map(|s| scratch.pinned(GPU0, s));
         let mut h_sj = scratch.pinned(GPU0, t.h_sj);
         let mut h_tc = scratch.pinned(GPU0, t.h_tc);
         let mut h_w = scratch.pinned(GPU0, t.h_w);
         let mut h_metric = scratch.pinned(GPU0, t.h_metric);
+        let mut h_dots = scratch.pinned(GPU0, t.h_dots);
         let mut stage = Some(scratch.pinned(GPU0, t.stage));
 
         // d, M¹ and c on gpu0.
@@ -433,176 +490,28 @@ impl Step<MainBus> for DfCubicStep {
                     wj[a + q * b] = -0.5 * h_d[a] * h_d[b];
                 }
             }
-            let metric_j = pool.install(|| metric_cubic(aux, wj));
+            // The metric's terms into E1's slabs, zeroed before E1's.
+            let [m_j, m_k] = &mut out.e1;
+            pool.install(|| metric_cubic_into(aux, wj, m_j));
             let exchange_w = pass.exchange().map(|(_, w)| w);
             let (wj, wk) = h_w[..2 * qq].split_at_mut(qq);
             for (i, k) in wk.iter_mut().enumerate() {
                 *k = pass.w()[i] + exchange_w.map_or(0.0, |w| w[i]) - wj[i];
             }
-            let metric_k = pool.install(|| metric_cubic(aux, wk));
-            for (to, from) in [(e3_j, metric_j), (e3_k, metric_k)] {
-                to.iter_mut().zip(from).for_each(|(t, f)| *t += f);
+            pool.install(|| metric_cubic_into(aux, wk, m_k));
+            for (to, from) in [(e3_j, m_j), (e3_k, m_k)] {
+                to.iter_mut().zip(from.iter()).for_each(|(t, f)| *t += f);
             }
         }
         drop(third);
 
-        // E2 and E1's fit terms, a run of coordinates at a time.
-        let runs = scope!(info, "E2 and E1's fit terms");
+        // E2 a run a at a time, and E1's fit terms a pair of runs (a, b)
+        // at a time, b from a on: each run's two scopes, accumulated.
         let [s_first, _] = response.first_order();
-        let u_vo = response.u();
+        let orders = (s_first, response.u());
         let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
         let mut t_scratch = ResidentScratch::new(scratch, t.past[0]);
-        for zs in (0..x).step_by(w).map(|z| z..(z + w).min(x)) {
-            let k = zs.len();
-            // U^z_o, every row p and occupied column i, then C^z = C U^z_o.
-            {
-                let gpu = held.gpu(GPU0);
-                let mut h = stage.take().expect("the staging is home");
-                for (zl, z) in zs.clone().enumerate() {
-                    first_order_orbitals(
-                        z,
-                        (n, o),
-                        (s_first, u_vo),
-                        &mut h[no * zl..no * (zl + 1)],
-                    );
-                }
-                stage = Some(turn_read!(
-                    gpu.stream().upload(&mut part_mut(&mut uo, 0, no * k), h)?
-                )?);
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    (o * k) as i32,
-                    ni,
-                    1.0,
-                    &part(c_all, 0, n * n),
-                    ni,
-                    &uo,
-                    ni,
-                    0.0,
-                    &mut cz,
-                    ni,
-                )?;
-            }
-            {
-                let [e2_j, e2_k] = &mut out.e2;
-                let [e1_j, e1_k] = &mut out.e1;
-                manager.cubic_first_order(
-                    &dims.eri,
-                    bases,
-                    held,
-                    [&mut h_scratch, &mut t_scratch],
-                    ((pairs, &h_d[..]), c_o, density),
-                    part(&m1, 0, 3 * qq),
-                    (zs.clone(), part(&cz, 0, no * k)),
-                    (&mut work, &mut h_work[..]),
-                    (
-                        &mut e2_j[..],
-                        Some(&mut e2_k[..]),
-                        [&mut e1_j[..], &mut e1_k[..]],
-                        &mut h_dz[..],
-                        &mut h_stores[blk * zs.start..blk * zs.end],
-                    ),
-                )?;
-            }
-            // X = Σ_ij c^z_ij c_ijᵀ on gpu0, a gemm a coordinate, and the
-            // run's `M¹_k c^z` down for E1's metric terms.
-            {
-                let gpu = held.gpu(GPU0);
-                let mut h = stage.take().expect("the staging is home");
-                h[..blk * k].copy_from_slice(&h_stores[blk * zs.start..blk * zs.end]);
-                let mut h = turn_read!(
-                    gpu.stream()
-                        .upload(&mut part_mut(&mut stores, 0, blk * k), h)?
-                )?;
-                for axis in 0..3 {
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        qi,
-                        (o * o * k) as i32,
-                        qi,
-                        1.0,
-                        &part(&m1, axis * qq, qq),
-                        qi,
-                        &stores,
-                        qi,
-                        0.0,
-                        &mut z1,
-                        qi,
-                    )?;
-                    h = turn_read!(gpu.stream().download(h, &part(&z1, 0, blk * k))?)?;
-                    h_mstores[blk * (axis * x + zs.start)..blk * (axis * x + zs.end)]
-                        .copy_from_slice(&h[..blk * k]);
-                }
-                stage = Some(h);
-                for zl in 0..k {
-                    gpu.gemm(
-                        OP_N,
-                        OP_T,
-                        qi,
-                        qi,
-                        ooi,
-                        1.0,
-                        &part(&stores, blk * zl, blk),
-                        qi,
-                        &c,
-                        qi,
-                        0.0,
-                        &mut part_mut(&mut xd, qq * zl, qq),
-                        qi,
-                    )?;
-                }
-                let h = stage.take().expect("the staging is home");
-                let h = turn_read!(gpu.stream().download(h, &part(&xd, 0, qq * k))?)?;
-                // W^z_J = −½ (d^z dᵀ + d d^zᵀ) and W^z_K = X + Xᵀ.
-                let (wj, wk) = h_w[..2 * w * qq].split_at_mut(w * qq);
-                for (zl, z) in zs.clone().enumerate() {
-                    let dz = &h_dz[q * z..q * (z + 1)];
-                    for b in 0..q {
-                        for a in 0..q {
-                            let at = qq * zl + a + q * b;
-                            wj[at] = -0.5 * (dz[a] * h_d[b] + h_d[a] * dz[b]);
-                            wk[at] = h[at] + h[qq * zl + b + q * a];
-                        }
-                    }
-                }
-                stage = Some(h);
-            }
-            // Σ W^z d²(P|Q), one walk a kind, into slice z.
-            let slices = zs.start * xx..zs.end * xx;
-            for (kind, term) in out.e2.iter_mut().enumerate() {
-                let weights = &h_w[kind * w * qq..][..k * qq];
-                let metric = &mut h_metric[..k * xx];
-                pool.install(|| metric_second_into(aux, weights, metric));
-                let slab = &mut term[slices.clone()];
-                slab.iter_mut()
-                    .zip(metric.iter())
-                    .for_each(|(t, m)| *t += m);
-            }
-        }
-        drop(runs);
-
-        // E1's fit terms, a pair (c, y) of first orders at a time.
-        let fit = scope!(info, "E1's fit terms");
-        h_zero.fill(0.0);
-        h_sj.fill(0.0);
-        for y in 0..x {
-            for i in 0..o {
-                let at = blk * y + q * (i + o * i);
-                h_sj[at..at + q].copy_from_slice(&h_dz[q * y..q * (y + 1)]);
-            }
-        }
-        for axis in 0..3 {
-            for y in 0..x {
-                let dy = &h_dz[q * y..q * (y + 1)];
-                for p in 0..q {
-                    h_mdz[q * (axis * x + y) + p] =
-                        (0..q).map(|r| h_m1[axis * qq + p + q * r] * dy[r]).sum();
-                }
-            }
-        }
+        let mut records = ResidentScratch::new(scratch, t.past[2]);
         let aux_rows: Vec<Range<usize>> = (0..dims.n_atom as u32)
             .map(|atom| {
                 let first = aux.atom_shell_offset(atom);
@@ -620,84 +529,378 @@ impl Step<MainBus> for DfCubicStep {
         for term in &mut out.e1 {
             term.fill(0.0);
         }
-        let mut records = ResidentScratch::new(scratch, t.past[2]);
-        for c in 0..x {
-            // C^c = C U^c_o into C^z's head.
+        h_zero.fill(0.0);
+        let runs: Vec<Range<usize>> = (0..x).step_by(w).map(|z| z..(z + w).min(x)).collect();
+        for (ia, ra) in runs.iter().enumerate() {
+            let runs_scope = scope!(info, "E2 and E1's fit terms");
+            let ka = ra.len();
+            // Run a's C^z, then the call with its explicit pass: E2's
+            // three-centre slices, and a's d^z and c^z.
+            stage = Some(first_orders(
+                held.gpu(GPU0),
+                (ra.clone(), (n, o)),
+                orders,
+                c_all,
+                stage.take().expect("the staging is home"),
+                (&mut uo, &mut cz_a),
+            )?);
             {
-                let gpu = held.gpu(GPU0);
-                let mut h = stage.take().expect("the staging is home");
-                first_order_orbitals(c, (n, o), (s_first, u_vo), &mut h[..no]);
-                stage = Some(turn_read!(
-                    gpu.stream().upload(&mut part_mut(&mut uo, 0, no), h)?
-                )?);
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    o as i32,
-                    ni,
-                    1.0,
-                    &part(c_all, 0, n * n),
-                    ni,
-                    &uo,
-                    ni,
-                    0.0,
-                    &mut cz,
-                    ni,
-                )?;
-            }
-            // Coulomb's, the stores d^y ⊗ δ_ij at s = 2, then exchange's,
-            // the stores c^y at s = −2, each between C^c and C_o.
-            for (kind, scale) in [(0, 2.0), (1, -2.0)] {
-                let slab = if kind == 0 { &h_sj } else { &h_stores };
-                manager.three_center(
+                let [e2_j, e2_k] = &mut out.e2;
+                manager.cubic_first_order(
                     &dims.eri,
                     bases,
                     held,
-                    &mut records,
-                    &[(&h_zero[..], density)],
-                    (&slab[..], part(&cz, 0, no), c_o, scale),
-                    &mut h_tc[..],
-                    None,
+                    [&mut h_scratch, &mut t_scratch],
+                    ((pairs, &h_d[..]), c_o, density),
+                    part(&m1, 0, 3 * qq),
+                    (ra.clone(), part(&cz_a, 0, no * ka)),
+                    (&mut work, &mut h_work[..]),
+                    (
+                        Some((&mut e2_j[..], Some(&mut e2_k[..]))),
+                        None,
+                        &mut h_dz[..],
+                        &mut h_ca[..blk * ka],
+                    ),
                 )?;
-                let e1 = &mut out.e1[kind];
-                for y in 0..x {
-                    for xi in 0..x {
-                        let (rows, axis) = (aux_rows[xi / 3].clone(), xi % 3);
-                        let metric = if kind == 0 {
-                            let (dy, dc) = (&h_dz[q * y..], &h_dz[q * c..]);
-                            let (my, mc) =
-                                (&h_mdz[q * (axis * x + y)..], &h_mdz[q * (axis * x + c)..]);
-                            -0.5 * rows.map(|p| dy[p] * mc[p] + dc[p] * my[p]).sum::<f64>()
-                        } else {
-                            let (cy, cc) = (&h_stores[blk * y..], &h_stores[blk * c..]);
-                            let (my, mc) = (
-                                &h_mstores[blk * (axis * x + y)..],
-                                &h_mstores[blk * (axis * x + c)..],
-                            );
-                            (0..o * o)
-                                .map(|ij| {
-                                    rows.clone()
-                                        .map(|p| {
-                                            let at = q * ij + p;
-                                            cy[at] * mc[at] + cc[at] * my[at]
-                                        })
-                                        .sum::<f64>()
-                                })
-                                .sum::<f64>()
-                        };
-                        let a = h_tc[x * y + xi] + metric;
-                        e1[(c * x + xi) * x + y] += a;
-                        e1[(c * x + y) * x + xi] += a;
+            }
+            metric_first(&h_m1, &h_dz, &mut h_mdz, (ra.clone(), q, x));
+            // a's c^z up, X = Σ_ij c^z_ij c_ijᵀ by a gemm a coordinate, and
+            // c^z transposed into a's.
+            {
+                let gpu = held.gpu(GPU0);
+                h_ca = transposed(gpu, (h_ca, ka), (q, oo), &mut zt, &mut yt_a)?;
+                for zl in 0..ka {
+                    gpu.gemm(
+                        OP_N,
+                        OP_T,
+                        qi,
+                        qi,
+                        ooi,
+                        1.0,
+                        &part(&zt, blk * zl, blk),
+                        qi,
+                        &c,
+                        qi,
+                        0.0,
+                        &mut part_mut(&mut xd, qq * zl, qq),
+                        qi,
+                    )?;
+                }
+                let h = stage.take().expect("the staging is home");
+                let h = turn_read!(gpu.stream().download(h, &part(&xd, 0, qq * ka))?)?;
+                // W^z_J = −½ (d^z dᵀ + d d^zᵀ) and W^z_K = X + Xᵀ.
+                let (wj, wk) = h_w[..2 * w * qq].split_at_mut(w * qq);
+                for (zl, z) in ra.clone().enumerate() {
+                    let dz = &h_dz[q * z..q * (z + 1)];
+                    for b in 0..q {
+                        for a in 0..q {
+                            let at = qq * zl + a + q * b;
+                            wj[at] = -0.5 * (dz[a] * h_d[b] + h_d[a] * dz[b]);
+                            wk[at] = h[at] + h[qq * zl + b + q * a];
+                        }
+                    }
+                }
+                stage = Some(h);
+            }
+            // Σ W^z d²(P|Q), one walk a kind, into slice z.
+            let slices = ra.start * xx..ra.end * xx;
+            for (kind, term) in out.e2.iter_mut().enumerate() {
+                let weights = &h_w[kind * w * qq..][..ka * qq];
+                let metric = &mut h_metric[..ka * xx];
+                pool.install(|| metric_second_into(aux, weights, metric));
+                let slab = &mut term[slices.clone()];
+                slab.iter_mut()
+                    .zip(metric.iter())
+                    .for_each(|(t, m)| *t += m);
+            }
+            drop(runs_scope);
+
+            let fit = scope!(info, "E1's fit terms");
+            for rb in &runs[ia..] {
+                let (kb, same) = (rb.len(), rb.start == ra.start);
+                // A later run b's C^z and fits, formed again: the call
+                // with neither pass.
+                if !same {
+                    stage = Some(first_orders(
+                        held.gpu(GPU0),
+                        (rb.clone(), (n, o)),
+                        orders,
+                        c_all,
+                        stage.take().expect("the staging is home"),
+                        (&mut uo, &mut cz_b),
+                    )?);
+                    manager.cubic_first_order(
+                        &dims.eri,
+                        bases,
+                        held,
+                        [&mut h_scratch, &mut t_scratch],
+                        ((pairs, &h_d[..]), c_o, density),
+                        part(&m1, 0, 3 * qq),
+                        (rb.clone(), part(&cz_b, 0, no * kb)),
+                        (&mut work, &mut h_work[..]),
+                        (None, None, &mut h_dz[..], &mut h_cb[..blk * kb]),
+                    )?;
+                    metric_first(&h_m1, &h_dz, &mut h_mdz, (rb.clone(), q, x));
+                    h_cb = transposed(held.gpu(GPU0), (h_cb, kb), (q, oo), &mut zt, &mut yt_b)?;
+                }
+                // The exchange metric's row-dots on gpu0: y of b against c
+                // of a, then, b another run, y of a against c of b.
+                let len = w * w * x;
+                let sides = usize::from(!same) + 1;
+                {
+                    let gpu = held.gpu(GPU0);
+                    let yb = if same { &yt_a } else { &yt_b };
+                    let (a_side, b_side) =
+                        ((part(&yt_a, 0, ka * blk), ka), (part(yb, 0, kb * blk), kb));
+                    let m1 = part(&m1, 0, 3 * qq);
+                    let shape = (&aux_rows[..], oo, w);
+                    row_dots(
+                        gpu,
+                        (b_side, a_side),
+                        m1,
+                        &mut zt,
+                        shape,
+                        &mut part_mut(&mut dots, 0, len),
+                    )?;
+                    if !same {
+                        row_dots(
+                            gpu,
+                            (a_side, b_side),
+                            m1,
+                            &mut zt,
+                            shape,
+                            &mut part_mut(&mut dots, len, len),
+                        )?;
+                    }
+                    h_dots = turn_read!(
+                        gpu.stream()
+                            .download(h_dots, &part(&dots, 0, sides * len))?
+                    )?;
+                }
+                // The three-centre passes, c of one run against y of the
+                // other, both ways round unless the runs are one; Coulomb's
+                // stores d^y ⊗ δ_ij at s = 2, then exchange's c^y at s = −2,
+                // each between C^c and C_o; and each element's metric part.
+                for flip in [false, true].into_iter().take(sides) {
+                    let (cs, ys) = if flip { (rb, ra) } else { (ra, rb) };
+                    let (cz_c, h_cy) = match (flip, same) {
+                        (true, _) => (&cz_b, &h_ca),
+                        (false, true) => (&cz_a, &h_ca),
+                        (false, false) => (&cz_a, &h_cb),
+                    };
+                    // T[y][c] at `yc`, (y, c), and T[c][y] at `cy`, (c, y).
+                    let (yc, cy) = match (flip, same) {
+                        (_, true) => (0, 0),
+                        (false, false) => (0, len),
+                        (true, false) => (len, 0),
+                    };
+                    let ky = ys.len();
+                    h_sj[..ky * blk].fill(0.0);
+                    for (yl, y) in ys.clone().enumerate() {
+                        for i in 0..o {
+                            let at = blk * yl + q * (i + o * i);
+                            h_sj[at..at + q].copy_from_slice(&h_dz[q * y..q * (y + 1)]);
+                        }
+                    }
+                    for (cl, c) in cs.clone().enumerate() {
+                        for (kind, scale) in [(0, 2.0), (1, -2.0)] {
+                            let slab = if kind == 0 { &h_sj[..] } else { &h_cy[..] };
+                            manager.three_center(
+                                &dims.eri,
+                                bases,
+                                held,
+                                &mut records,
+                                &[(&h_zero[..], density)],
+                                (&slab[..ky * blk], part(cz_c, no * cl, no), c_o, scale),
+                                &mut h_tc[..x * ky],
+                                None,
+                            )?;
+                            let e1 = &mut out.e1[kind];
+                            for (yl, y) in ys.clone().enumerate() {
+                                for xi in 0..x {
+                                    let metric = if kind == 0 {
+                                        let (rows, axis) = (aux_rows[xi / 3].clone(), xi % 3);
+                                        let (dy, dc) = (&h_dz[q * y..], &h_dz[q * c..]);
+                                        let (my, mc) = (
+                                            &h_mdz[q * (axis * x + y)..],
+                                            &h_mdz[q * (axis * x + c)..],
+                                        );
+                                        -0.5 * rows
+                                            .map(|p| dy[p] * mc[p] + dc[p] * my[p])
+                                            .sum::<f64>()
+                                    } else {
+                                        let at = xi * w * w;
+                                        h_dots[yc + at + yl + w * cl]
+                                            + h_dots[cy + at + cl + w * yl]
+                                    };
+                                    let a = h_tc[x * yl + xi] + metric;
+                                    e1[(c * x + xi) * x + y] += a;
+                                    e1[(c * x + y) * x + xi] += a;
+                                }
+                            }
+                        }
                     }
                 }
             }
+            drop(fit);
         }
-        drop(fit);
         for term in out.e2.iter_mut().chain(out.e1.iter_mut()) {
             sum_splits(x, term);
         }
         Ok(())
+    }
+}
+
+/// A run's `C^z = C U^z_o` into `into` on gpu0, `U^z_o` up through `uo`
+/// by the staging, which it hands back.
+fn first_orders<'s>(
+    gpu: &GpuResources,
+    (zs, (n, o)): (Range<usize>, (usize, usize)),
+    orders: (&[f64], &[f64]),
+    c_all: &impl DeviceSlice<f64>,
+    mut h: PinnedScratch<'s, f64>,
+    (uo, into): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+) -> Result<PinnedScratch<'s, f64>> {
+    let (no, k) = (n * o, zs.len());
+    for (zl, z) in zs.enumerate() {
+        first_order_orbitals(z, (n, o), orders, &mut h[no * zl..no * (zl + 1)]);
+    }
+    let h = turn_read!(gpu.stream().upload(&mut part_mut(uo, 0, no * k), h)?)?;
+    // In range: `mem_budget` held `n_ao n_occ w` to an i32.
+    let ni = n as i32;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        (o * k) as i32,
+        ni,
+        1.0,
+        &part(c_all, 0, n * n),
+        ni,
+        &*uo,
+        ni,
+        0.0,
+        &mut part_mut(into, 0, no * k),
+        ni,
+    )?;
+    Ok(h)
+}
+
+/// A run's `k` fits `c^z` up from the host into `zt`, `n_aux × n_occ²`
+/// a coordinate, and each transposed into `yt`, `n_occ² × n_aux`, a pair
+/// of occupied orbitals fastest; the host end handed back.
+fn transposed<'s>(
+    gpu: &GpuResources,
+    (h, k): (PinnedScratch<'s, f64>, usize),
+    (q, oo): (usize, usize),
+    zt: &mut DeviceScratch<'_, f64>,
+    yt: &mut DeviceScratch<'_, f64>,
+) -> Result<PinnedScratch<'s, f64>> {
+    let blk = q * oo;
+    let h = turn_read!(gpu.stream().upload(&mut part_mut(zt, 0, blk * k), h)?)?;
+    // In range: `mem_budget` held `n_aux n_occ²` to an i32.
+    let (qi, ooi) = (q as i32, oo as i32);
+    for zl in 0..k {
+        let from = part(&*zt, blk * zl, blk);
+        gpu.geam(
+            OP_T,
+            OP_N,
+            ooi,
+            qi,
+            1.0,
+            &from,
+            qi,
+            0.0,
+            &from,
+            ooi,
+            &mut part_mut(yt, blk * zl, blk),
+            ooi,
+        )?;
+    }
+    Ok(h)
+}
+
+/// The exchange metric's row-dots of an ordered pair of runs `(ys, cs)`
+/// on gpu0, each its fits transposed ([`transposed`]) and its count: for
+/// every y of the first, c of the second and `x = 3 A + k`,
+/// `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` into `dots` at `x w² + y +
+/// w c`, the runs' own indices; `(M¹_k c^c)ᵀ` formed in `zt` an axis at
+/// a time, then a gemm an atom over its aux rows, `n_occ²` of them a row.
+fn row_dots(
+    gpu: &GpuResources,
+    ((yt_y, ky), (yt_c, kc)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
+    m1: Part<'_, f64>,
+    zt: &mut DeviceScratch<'_, f64>,
+    (rows, oo, w): (&[Range<usize>], usize, usize),
+    dots: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let q = yt_c.len() / (oo * kc);
+    let blk = q * oo;
+    // In range: `mem_budget` held `n_aux n_occ²` and `w²` to an i32.
+    let (qi, ooi, wi, blk_i) = (q as i32, oo as i32, w as i32, blk as i32);
+    let at = |k: usize, r: &Range<usize>| (k - 1) * blk + oo * r.len();
+    for axis in 0..3 {
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            ooi,
+            qi,
+            qi,
+            1.0,
+            &yt_c,
+            ooi,
+            blk as i64,
+            &part(&m1, axis * q * q, q * q),
+            qi,
+            0,
+            0.0,
+            zt,
+            ooi,
+            blk as i64,
+            kc as i32,
+        )?;
+        for (atom, r) in rows.iter().enumerate() {
+            let mut into = part_mut(dots, (3 * atom + axis) * w * w, w * w);
+            if r.is_empty() {
+                gpu.stream().zero(&mut into)?;
+                continue;
+            }
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ky as i32,
+                kc as i32,
+                (oo * r.len()) as i32,
+                1.0,
+                &part(&yt_y, oo * r.start, at(ky, r)),
+                blk_i,
+                &part(&*zt, oo * r.start, at(kc, r)),
+                blk_i,
+                0.0,
+                &mut into,
+                wi,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `M¹_k d^z` for the run's coordinates z, `n_aux` at `(k 3 n_atom + z)
+/// n_aux` of `into`, on the host: Coulomb's metric row-dots read it.
+fn metric_first(
+    m1: &[f64],
+    dz: &[f64],
+    into: &mut [f64],
+    (zs, q, x): (Range<usize>, usize, usize),
+) {
+    for axis in 0..3 {
+        for z in zs.clone() {
+            let d = &dz[q * z..q * (z + 1)];
+            for p in 0..q {
+                into[q * (axis * x + z) + p] =
+                    (0..q).map(|r| m1[axis * q * q + p + q * r] * d[r]).sum();
+            }
+        }
     }
 }
 

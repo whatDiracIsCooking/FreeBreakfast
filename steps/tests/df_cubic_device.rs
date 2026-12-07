@@ -5,7 +5,8 @@
 //!
 //! **The perturbation.** The step's first-order orbitals are replaced by a
 //! given perturbation along one coordinate z: a first run writes
-//! `hessian_response`'s files, U and S^x are set to zero in them for every
+//! `hessian_response`'s files (the unperturbed chain with the step, run
+//! once a process and shared with the E1 case, `wide`), U and S^x are set to zero in them for every
 //! coordinate but z, and a second run loads them. So the step's `C^w = C
 //! U^w_o` is the response's own `C^z` at w = z and zero elsewhere, while
 //! each coordinate's fit still moves with the integrals.
@@ -99,29 +100,7 @@ const SETS: (&str, &str) = ("cc-pvdz", "cc-pvdz-jkfit");
 /// under `[hessian] first_order_fock`, `df_gradient` and, with `cubic`,
 /// the step; `edit` applied to the config.
 fn executed(cubic: bool, edit: impl FnOnce(&mut fb_steps::Config)) -> Plan<MainBus> {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.hessian.as_mut().expect("[hessian]").first_order_fock = true;
-    edit(&mut config);
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(MoStoreStep)
-        .add(HessianShellStep)
-        .add(HessianResponseStep)
-        .add(DfGradientStep);
-    if cubic {
-        dag.add(DfCubicStep);
-    }
-    let executor = Executor::new(config.resources.host_task_threads);
-    let plan = dag
-        .build(MainBus::setup(config, Backing::Real).unwrap())
-        .unwrap();
-    plan.budget(&executor).unwrap();
+    let (plan, executor) = budgeted(cubic, edit, Backing::Real).unwrap();
     // A plan of the test's own makes the directory `fb_steps::run` would,
     // after setup, which refuses one that exists.
     if let Some(dir) = &plan.bus().shared().config.output {
@@ -143,21 +122,51 @@ fn executed(cubic: bool, edit: impl FnOnce(&mut fb_steps::Config)) -> Plan<MainB
     plan
 }
 
+/// [`executed`]'s plan, budgeted on `backing` and not run, or its
+/// refusal.
+fn budgeted(
+    cubic: bool,
+    edit: impl FnOnce(&mut fb_steps::Config),
+    backing: Backing,
+) -> Result<(Plan<MainBus>, Executor)> {
+    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    config.hessian.as_mut().expect("[hessian]").first_order_fock = true;
+    edit(&mut config);
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(MoStoreStep)
+        .add(HessianShellStep)
+        .add(HessianResponseStep)
+        .add(DfGradientStep);
+    if cubic {
+        dag.add(DfCubicStep);
+    }
+    let executor = Executor::new(config.resources.host_task_threads);
+    let plan = dag.build(MainBus::setup(config, backing)?)?;
+    plan.budget(&executor)?;
+    Ok((plan, executor))
+}
+
 /// `hessian_response`'s files written into a fresh directory, beside the
 /// SCF's, then U and S^x zeroed there for every coordinate but [`Z`]: the
 /// directory the perturbed runs load from.
 fn perturbed_input() -> std::path::PathBuf {
+    let wide = wide();
     let dir = common::fresh_output("df_cubic_device_perturbed");
-    let written = dir.clone();
-    let plan = executed(false, move |c| {
-        c.output = Some(written);
-        c.hessian_response = Some(StepTable {
-            load: false,
-            write: Some(true),
-        });
-    });
-    let dims = &plan.bus().shared().dims;
-    let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(&wide.dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+    }
+    let (n, o, x) = wide.shape;
     for (file, shape) in [
         ("orbital_response.npy", [x, o, n - o]),
         ("overlap_derivative_whole_mo.npy", [x, n, n]),
@@ -174,6 +183,50 @@ fn perturbed_input() -> std::path::PathBuf {
         fb_io::npy::write_npy_c(&path, &shape, &data).unwrap();
     }
     dir
+}
+
+/// The unperturbed chain with the step, run once a process and shared by
+/// the cases: the directory it wrote `hessian_response`'s files into,
+/// beside the SCF's; the step's six groups, E3's, E2's then E1's, each
+/// Coulomb's then exchange's; its width; the key its widest run takes;
+/// and `(n_ao, n_occ, 3 n_atom)`.
+struct Wide {
+    dir: std::path::PathBuf,
+    groups: Vec<Vec<f64>>,
+    width: usize,
+    widest: u64,
+    shape: (usize, usize, usize),
+}
+
+fn wide() -> &'static Wide {
+    static WIDE: std::sync::OnceLock<Wide> = std::sync::OnceLock::new();
+    WIDE.get_or_init(|| {
+        let dir = common::fresh_output("df_cubic_device_wide");
+        let written = dir.clone();
+        let plan = executed(true, move |c| {
+            c.output = Some(written);
+            c.hessian_response = Some(StepTable {
+                load: false,
+                write: Some(true),
+            });
+        });
+        let out = plan.output(DfCubicStep);
+        let shared = plan.bus().shared();
+        let dims = &shared.dims;
+        let x = 3 * dims.n_atom;
+        let aux = shared.aux.as_ref().unwrap();
+        Wide {
+            groups: [out.e3(), out.e2(), out.e1()]
+                .into_iter()
+                .flatten()
+                .map(<[f64]>::to_vec)
+                .collect(),
+            width: out.width(),
+            widest: DfCubicStep::mem_per_gpu(dims, aux, shared.num_gpus(), x),
+            shape: (dims.n_ao, dims.n_beta, x),
+            dir,
+        }
+    })
 }
 
 /// The step over the perturbed input.
@@ -750,30 +803,108 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 /// alone: the step is about 1e-8 off the reference, the size of the
 /// reference's own rounding. A dropped or
 /// mis-signed term moves an element by O(1e-2).
+///
+/// **At the narrowest width.** The step again, `hessian_response` loaded
+/// from the first run's files and `[eri] mem_per_gpu` at the least the
+/// chain is budgeted at, found dry by bisection: several runs, each later
+/// run's fits formed again for its pairs, against the widest's one run.
+/// The key cannot give a width of one here: the Hessian's least batch
+/// takes more of the buffer than the step's run of two coordinates. The
+/// two differ by which coordinates share a derivative transform or a
+/// pass, and by the gradient pass's batches, so only by the order of the
+/// kernels' atomic adds and of the sums over the batches. Each run's
+/// terms carry that rounding through the fit's `M⁻¹`, `ε κ(M)` of their
+/// scale, `κ(M) = κ(L)²`, so every group, Coulomb's and exchange's, is
+/// held to the widest within twice that, `2 ε κ(L)²` of its largest
+/// element: 1.1e-9 here. #2826 asked for 1e-10, which is no bound: one
+/// run measured 2.3e-10 of E1's Coulomb part and another 2.8e-11.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_waters_e1_fit_terms_match_the_reference() {
-    let plan = executed(true, |_| {});
-    let out = plan.output(DfCubicStep);
+    let Wide {
+        dir,
+        groups: wide,
+        width,
+        widest,
+        shape: (_, _, x),
+    } = wide();
     let reference: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(common::data("df_cubic.json")).unwrap())
             .unwrap();
     let e1 = fb_io::npy::read_npy(&common::data(reference["e1_fit"].as_str().unwrap()))
         .unwrap()
         .data;
-    let len = out.e1()[0].len();
+    let len = wide[4].len();
     assert_eq!(e1.len(), 2 * len, "Coulomb's then exchange's");
     for (k, name) in ["Coulomb's", "exchange's"].into_iter().enumerate() {
         let want = &e1[k * len..(k + 1) * len];
-        let (largest, off) = (max_abs(want), common::max_abs_difference(out.e1()[k], want));
+        let (largest, off) = (
+            max_abs(want),
+            common::max_abs_difference(&wide[4 + k], want),
+        );
         let rounding = reference["rounding"][k].as_f64().unwrap();
         let bar = 2.0 * (FIRST_ORDER_BAR * largest + 2.0 * rounding);
         println!(
             "E1 fit, {name}: off {off:.2e} of max {largest:.6e}, bar {bar:.2e} (the \
-             reference's rounding {rounding:.2e}), width {}",
-            out.width()
+             reference's rounding {rounding:.2e}), width {width}"
         );
         assert!(largest > 1e-2, "the reference is not empty");
         assert!(off <= bar, "{name}: {off:e} over {bar:e}");
+    }
+    assert_eq!(*width, *x, "the widest run is every coordinate");
+
+    // The narrowest: the least `[eri] mem_per_gpu` the chain is budgeted
+    // at, dry, by bisection from the widest run's.
+    let edit = |dir: std::path::PathBuf, limit: u64| {
+        move |c: &mut fb_steps::Config| {
+            c.input = Some(dir);
+            c.hessian_response = Some(StepTable {
+                load: true,
+                write: None,
+            });
+            c.eri.as_mut().expect("[eri]").mem_per_gpu = Some(limit);
+        }
+    };
+    let accepted = |limit| budgeted(true, edit(dir.clone(), limit), Backing::Dry).is_ok();
+    let (widest, x) = (*widest, *x);
+    assert!(accepted(widest), "the widest run's key is accepted");
+    let (mut low, mut high) = (0, widest);
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if accepted(mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    let start = std::time::Instant::now();
+    let narrow = executed(true, edit(dir.clone(), high));
+    let out = narrow.output(DfCubicStep);
+    println!(
+        "a width of {} at [eri] mem_per_gpu = {high}: {:.1} s",
+        out.width(),
+        start.elapsed().as_secs_f64()
+    );
+    assert!(out.width() < x, "the narrowest is several runs");
+    let names = [
+        "E3's Coulomb",
+        "E3's exchange",
+        "E2's Coulomb",
+        "E2's exchange",
+    ]
+    .into_iter()
+    .chain(["E1's Coulomb", "E1's exchange"]);
+    let shared = narrow.bus().shared();
+    let kappa = kappa_l(&metric(shared.aux.as_ref().unwrap()), shared.dims.eri.n_aux);
+    let unit = 2.0 * f64::EPSILON * kappa * kappa;
+    let groups = [out.e3(), out.e2(), out.e1()].into_iter().flatten();
+    for ((name, got), want) in names.zip(groups).zip(wide) {
+        let (largest, off) = (max_abs(want), common::max_abs_difference(got, want));
+        println!(
+            "{name}: the narrowest off the widest by {off:.2e} of max {largest:.3e}, bar {:.2e}",
+            unit * largest
+        );
+        assert!(largest > 0.0, "{name} is not empty");
+        assert!(off <= unit * largest, "{name}: {off:e} of {largest:e}");
     }
 }

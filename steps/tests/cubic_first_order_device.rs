@@ -375,6 +375,9 @@ struct ProbeOutput {
     work: DeviceBuf<f64>,
     host: Vec<f64>,
     h_m1: Vec<f64>,
+    /// Every coordinate's fitted first-order pairs, `n_aux n_occ² 3
+    /// n_atom`, made here: past the allocation record's bound in `run`.
+    fitted_pairs: Vec<f64>,
     /// The fitted pairs at `orbitals`.
     c: Vec<f64>,
     /// Each configuration's terms: three-center, Coulomb's and exchange's
@@ -441,6 +444,7 @@ impl Step<Run> for Probe {
             work: budget.device(0, work),
             host: vec![0.0; host],
             h_m1: vec![0.0; 3 * q * q],
+            fitted_pairs: vec![0.0; q * o * o * 3 * n_atom],
             c: Vec::new(),
             calls: Vec::new(),
             hessians: Vec::new(),
@@ -500,7 +504,6 @@ impl Step<Run> for Probe {
                 vec![0.0; n3 * n3 * n3],
             ];
             let mut fitted = vec![0.0; q * n3];
-            let mut stores = vec![0.0; q * o * o * n3];
             for run in runs {
                 let [t, j, k] = &mut terms;
                 eri.cubic_first_order(
@@ -517,11 +520,10 @@ impl Step<Run> for Probe {
                     (run.clone(), part(fo, n * o * run.start, n * o * run.len())),
                     (&mut out.work, &mut out.host[..]),
                     (
-                        &mut t[..],
-                        None,
-                        [&mut j[..], &mut k[..]],
+                        Some((&mut t[..], None)),
+                        Some([&mut j[..], &mut k[..]]),
                         &mut fitted[..],
-                        &mut stores[..q * o * o * run.len()],
+                        &mut out.fitted_pairs[..q * o * o * run.len()],
                     ),
                 )?;
             }

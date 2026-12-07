@@ -240,9 +240,10 @@ pass's own, summed on the host in GPU order.
    slice c `A[c][x][y] + A[c][y][x]`, then summed over the splits. The
    three-centre part is `EriManager::three_center`, the gradient's second
    pass, for each c over the stores `d^y ⊗ δ_ij` (s = 2) and `c^y`
-   (s = −2) of every y as its several densities, between `C U^c_o` and
-   C_o; the halved metric part is `M¹_k d^y` and `M¹_k c^y` summed over
-   each atom's aux rows. The Hessian's cross terms differentiated at fixed
+   (s = −2) of a run of y as its several densities, between `C U^c_o` and
+   C_o, over every pair of runs; the halved metric part is `M¹_k d^y` and
+   `M¹_k c^y` summed over each atom's aux rows, exchange's by gemms on
+   gpu0. The Hessian's cross terms differentiated at fixed
    integrals are not these: their paired side carries only the integrals'
    part of the fit, and pairing the full first-order fits with the metric
    whole counts each `⟨W_2^{ab}, M^c⟩` twice; `test_cubic_formula.py`
@@ -320,13 +321,16 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
 | `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `B^[z]` and `v^z`, `n_aux n_occ² 3 s` each, the largest at scale; a block of `b` left factors' transform, `n_aux n_ao b n_occ`; the whole stacks, `H^x·` and the fit's constants) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized; unset, the Hessian's limit raised to a run of one atom, so the step never refuses a molecule for it and logs a run of one at `warn` |
-| c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); `df_cubic` holds every c^x and its `M¹_k c^x` whole on the host for E1's fit terms by pairs (item 3), until a pair of runs at a time is built |
+| c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); for E1's fit terms by pairs (item 3) `df_cubic` holds a pair of runs' c^x, on the host and transposed on gpu0 for the exchange metric's row-dots, and a run's Coulomb stores `d^x ⊗ δ_ij`: run a's from its first-order call, each later run b's formed again by the call with neither pass (`EriManager::cubic_first_order` takes each as asked), `m (m − 1) / 2` runs over m runs, none at one run |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
 The runs' widths come from `[eri] mem_per_gpu`, as the Hessian's batches'
-do, the widest run that fits; a buffer that holds no run of one
-coordinate is refused when the step is budgeted, `Unsupported` naming the
-key and its value.
+do, the widest run that fits (`DfCubicStep::mem_per_gpu`, the first-order
+call's least beside gpu0's buffers of a pair of runs); a buffer that
+holds no run of one coordinate is refused when the step is budgeted,
+`Unsupported` naming the key and its value. Unset, the key's default is
+raised to hold a run of one coordinate, as it is raised to hold the
+Hessian's least batches.
 
 The kernels' own per-thread stack is not budgeted: the device margin
 holds the binary's largest ([`memory.md`](memory.md), "Caps and
@@ -668,9 +672,10 @@ about 32 times its Hessian's 4.6 s.
   The two-centre `ssd3eri3` form is taken (#2803), and E3's whole
   explicit pass takes 3.2 s.
 - **What would move the table.** #2826 holds `df_cubic`'s c^y a pair of
-  runs at a time and runs its row-dots on gpu0. It would move the "E1's
-  fit terms" row and the planned pinned and heap bytes, and it is
-  blocked on #2835. #2832, merged after the measurement, sizes
+  runs at a time, forming each later run's fits again, `m (m − 1) / 2`
+  runs over m runs and none at one run, and runs its row-dots on gpu0.
+  It would move the "E1's fit terms" row and the planned pinned and heap
+  bytes; it came after the measurement. #2832, merged after the measurement, sizes
   `cubic_response`'s run and block within `[eri] mem_per_gpu` rather than
   taking `hessian_response`'s batch, which may move its rows, its widths
   and the device bytes. The table was measured before either.

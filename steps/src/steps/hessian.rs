@@ -51,6 +51,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
+use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{DfGradientStep, GradientStep};
 use crate::steps::harmonic::Harmonic;
@@ -165,8 +166,11 @@ impl DfHessianOutput {
 /// mem_per_gpu` when it is set; unset, the larger of
 /// [`DEFAULT_MEM_PER_GPU`] and the least its steps run at, a response
 /// batch of one atom, its derivative J/K run and its pass, device or
-/// pinned ([`batch_least`]), and a cross terms' batch of one occupied
-/// column ([`EriManager::hessian_least`]).
+/// pinned ([`batch_least`]), a cross terms' batch of one occupied
+/// column ([`EriManager::hessian_least`]), and with `[cubic]` within the
+/// cubic kernels' reach `df_cubic`'s run of one coordinate beside its
+/// first-order call's least, at one GPU or several
+/// ([`DfCubicStep::mem_per_gpu`]).
 /// So the unset key never refuses a Hessian for its batches: the `eri`
 /// step makes the manager's buffer at least that run and that batch, and
 /// the plan is accepted or refused on the device cap, as any charge is
@@ -184,7 +188,14 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
         (None, Some(aux)) if EriManager::derivatives_reach(&dims.eri).is_ok() => {
             let run = batch_least(shared, aux, 1);
             let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1).0;
-            DEFAULT_MEM_PER_GPU.max(run.0.max(run.1).max(cross) as u64)
+            // The several GPUs' copies are the same at any count past one.
+            let cubic = (shared.config.cubic.is_some()
+                && EriManager::cubic_reach(&dims.eri).is_ok())
+            .then(|| [1, 2].map(|gpus| DfCubicStep::mem_per_gpu(dims, aux, gpus, 1)))
+            .map_or(0, |[one, more]| one.max(more));
+            DEFAULT_MEM_PER_GPU
+                .max(run.0.max(run.1).max(cross) as u64)
+                .max(cubic)
         }
         (None, _) => DEFAULT_MEM_PER_GPU,
     }
