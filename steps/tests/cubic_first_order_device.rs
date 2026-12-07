@@ -500,6 +500,7 @@ impl Step<Run> for Probe {
                 vec![0.0; n3 * n3 * n3],
             ];
             let mut fitted = vec![0.0; q * n3];
+            let mut stores = vec![0.0; q * o * o * n3];
             for run in runs {
                 let [t, j, k] = &mut terms;
                 eri.cubic_first_order(
@@ -515,7 +516,13 @@ impl Step<Run> for Probe {
                     part(m1, 0, 3 * q * q),
                     (run.clone(), part(fo, n * o * run.start, n * o * run.len())),
                     (&mut out.work, &mut out.host[..]),
-                    (&mut t[..], None, [&mut j[..], &mut k[..]], &mut fitted[..]),
+                    (
+                        &mut t[..],
+                        None,
+                        [&mut j[..], &mut k[..]],
+                        &mut fitted[..],
+                        &mut stores[..q * o * o * run.len()],
+                    ),
                 )?;
             }
             out.calls.push(terms);

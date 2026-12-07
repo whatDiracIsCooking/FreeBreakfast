@@ -455,6 +455,91 @@ def group_e1(pt, fo):
     return out
 
 
+def sum_splits(t):
+    """`t[c][x][y]` summed over the three splits: element (x, y, z) is
+    `t[z, x, y] + t[x, y, z] + t[y, x, z]`, `t` symmetric in its last two."""
+    return np.transpose(t, (1, 2, 0)) + t + np.transpose(t, (1, 0, 2))
+
+
+def e1_fit(pt, fo):
+    """E1's fit terms, Coulomb's and exchange's: `group_e1`'s Γ_2 at T^z and
+    W_2 at M^z less the products with no first-order fit, `d_P D_2` and the
+    `U c̃ U` sides, which are `cubic_response`'s (`docs/cubic.md`, "The
+    passes", items 3 and 4)."""
+    u, dd, ct = fo.u, fo.d, fo.ct
+    out = [np.zeros((N_X,) * 3), np.zeros((N_X,) * 3)]
+
+    def one_side(left, cc):
+        return np.einsum("pq,qrP->prP", u[left], cc) + np.einsum(
+            "pqP,rq->prP", cc, u[left]
+        )
+
+    for x, y, z in itertools.product(range(N_X), repeat=3):
+        for (a, b), c in pairs(x, y, z):
+            gj = (
+                dd[a][None, None, :] * fo.dens[b][:, :, None]
+                + dd[b][None, None, :] * fo.dens[a][:, :, None]
+            )
+            wj = -0.5 * (np.outer(dd[a], dd[b]) + np.outer(dd[b], dd[a]))
+            gk = -2.0 * (one_side(a, ct[b]) + one_side(b, ct[a]))
+            wk = np.einsum("ijP,ijQ->PQ", ct[a], ct[b]) + np.einsum(
+                "ijP,ijQ->PQ", ct[b], ct[a]
+            )
+            out[0][x, y, z] += tr(gj, pt.t[1][c]) + tr(wj, pt.m[1][c])
+            out[1][x, y, z] += tr(gk, pt.t[1][c]) + tr(wk, pt.m[1][c])
+    return out
+
+
+def first_order_fits(pt, fo):
+    """Each coordinate's first-order fit, `(d^x, c^x_ij)`, and its integrals'
+    part alone, `(M⁻¹ g^x, M⁻¹ R^x_ij)`, the orbitals held: `g^x = u^x(D) −
+    M^x d`, `R^x = T^x_ij − M^x c_ij`."""
+    o = OCC
+    g = 2.0 * np.einsum("xiiP->xP", pt.t[1][:, o, o]) - np.einsum(
+        "xPQ,Q->xP", pt.m[1], pt.d
+    )
+    r = pt.t[1][:, o, o] - np.einsum("xPQ,ijQ->xijP", pt.m[1], pt.ct[o, o])
+    return (fo.d, fo.ct[:, o, o]), (g @ pt.minv, r @ pt.minv)
+
+
+def e1_fit_by_pairs(pt, fo, partner=None, metric=0.5):
+    """E1's fit terms a pair (c, y) of first orders at a time, `df_cubic`'s
+    route: for every x,
+
+    ```text
+    A_J[c][x][y] = Σ_P d^y_P (T^x_P, D^c) − ½ d^yᵀ M^x d^c
+    A_K[c][x][y] = −2 Σ_ij c^y_ij · (T^x[U^c]_ij − ½ M^x c^c_ij)
+    ```
+
+    `T^x[U^c]_ij = Σ_p (U^c_pi T^x_pj + U^c_pj T^x_ip)`, the three-centre part
+    the gradient's pass at the pair `(d^y, D^c)` and the store c^y between
+    `C U^c_o` and C_o; slice c is `A[c][x][y] + A[c][y][x]`, then summed over
+    the splits. `partner` replaces the paired side's `(d^y, c^y)` and
+    `metric` the derivative side's ½, the variants the model holds apart.
+    """
+    o = OCC
+    (dfull, cfull), _ = first_order_fits(pt, fo)
+    dp, cp = partner if partner is not None else (dfull, cfull)
+    t1, m1, u = pt.t[1], pt.m[1], fo.u
+    out = []
+    for kind in range(2):
+        a = np.zeros((N_X,) * 3)
+        for c in range(N_X):
+            if kind == 0:
+                g = np.einsum("xpqP,pq->xP", t1, fo.dens[c]) - metric * np.einsum(
+                    "xPQ,Q->xP", m1, dfull[c]
+                )
+                a[c] = g @ dp.T
+            else:
+                tu = np.einsum("pi,xpjP->xijP", u[c][:, o], t1[:, :, o]) + np.einsum(
+                    "pj,xipP->xijP", u[c][:, o], t1[:, o, :]
+                )
+                r = tu - metric * np.einsum("xPQ,ijQ->xijP", m1, cfull[c])
+                a[c] = -2.0 * np.einsum("xijP,yijP->xy", r, cp)
+        out.append(sum_splits(a + np.swapaxes(a, 1, 2)))
+    return out
+
+
 def group_e0(pt, fo):
     """E0: no derivative integral; the MO-basis products and G at the UU densities."""
     eps, u, s1, k = pt.eps, fo.u, pt.s[1], fo.kappa
@@ -568,3 +653,31 @@ def test_cubic_is_symmetric_under_every_permutation(groups):
     scale = np.abs(total).max()
     for perm in itertools.permutations(range(3)):
         assert np.abs(total - np.transpose(total, perm)).max() <= 1e-10 * scale
+
+
+def test_e1_fit_terms_by_pairs_of_first_orders(model):
+    """`df_cubic`'s route to E1's fit terms against the page's, at 1e-10 of
+    the largest element, Coulomb's and exchange's apart: the same sums
+    regrouped, so rounding of O(1) terms.
+
+    And the two routes that are not it, each off by at least 1e-2 of the
+    largest element: the Hessian's cross terms differentiated at fixed
+    integrals (the paired side the integrals' part of the fit alone, the
+    metric whole), and the full first-order fits with the metric whole,
+    which counts each `⟨W_2^{ab}, M^c⟩` twice (#2824).
+    """
+    pt = Point(model, np.zeros(N_X))
+    fo = FirstOrder(pt)
+    ref = e1_fit(pt, fo)
+    got = e1_fit_by_pairs(pt, fo)
+    scale = max(np.abs(r).max() for r in ref)
+    for name, a, b in zip(("Coulomb", "exchange"), got, ref, strict=True):
+        error = np.abs(a - b).max()
+        print(f"{name}: by pairs {error:.3e} of max|E1 fit| {scale:.3e}")
+        assert error <= 1e-10 * scale
+    full, integrals = first_order_fits(pt, fo)
+    for name, partner in (("integrals' part", integrals), ("full", full)):
+        got = e1_fit_by_pairs(pt, fo, partner=partner, metric=1.0)
+        error = np.abs(sum(got) - sum(ref)).max()
+        print(f"{name} partner, metric whole: {error:.3e}")
+        assert error >= 1e-2 * scale

@@ -37,7 +37,7 @@
 //! reads `scf`, `mo_store` reads `eri` and `scf`, `df_gradient` reads
 //! `eri`, `scf` and `mo_store`, and `gradient` reads `scf`,
 //! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
-//! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
+//! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
 //! `scf`, `mo_store` and `hessian_shell`, and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[mp2]`, `mp2_pairs` reads
@@ -158,6 +158,7 @@ pub use fb_integrals::df_eri::{
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
+pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
 pub use steps::eri::{Eri, EriStep};
 pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, GradientStep};
 pub use steps::guess::{GuessOutput, GuessStep};

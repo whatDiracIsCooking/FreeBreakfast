@@ -1973,8 +1973,11 @@ impl EriManager {
     /// at `x 3 n_atom + y`, over the whole Γ^z or, with the second given,
     /// over the Coulomb pairs' part there and the stores' in the second, as
     /// [`HessianInto::exchange`]; the cross terms' derivative, Coulomb's
-    /// and exchange's, each laid out as the first; and `d^z`, `n_aux × 3
-    /// n_atom`, column z at `z n_aux`.
+    /// and exchange's, each laid out as the first; `d^z`, `n_aux × 3
+    /// n_atom`, column z at `z n_aux`; and the run's fitted first-order
+    /// pairs `c^z`, `n_aux × n_occ²` a coordinate in the run's order, pair
+    /// `(i, j)` at column `i + n_occ j` as c's, which the caller's metric
+    /// weight `Σ_ij (c^z_ij c_ijᵀ + c_ij c^zᵀ_ij)` reads.
     ///
     /// # The call
     ///
@@ -2072,6 +2075,11 @@ impl EriManager {
             && into.3.len() == 3 * bases.0.natoms() as usize * dims.n_aux,
         "each term is (3 n_atom)³ and d^z n_aux × 3 n_atom"
     )]
+    #[debug_requires(
+        into.4.len() * dims.n_ao * dims.n_ao
+            == dims.n_aux * fit.1.len() * fit.1.len() * run.0.len(),
+        "c^z is n_aux × n_occ² a coordinate of the run"
+    )]
     #[track_caller]
     pub fn cubic_first_order(
         &self,
@@ -2083,7 +2091,13 @@ impl EriManager {
         m1: Part<'_, f64>,
         run: (Range<usize>, Part<'_, f64>),
         work: (&mut impl DeviceSliceMut<f64>, &mut [f64]),
-        into: (&mut [f64], Option<&mut [f64]>, [&mut [f64]; 2], &mut [f64]),
+        into: (
+            &mut [f64],
+            Option<&mut [f64]>,
+            [&mut [f64]; 2],
+            &mut [f64],
+            &mut [f64],
+        ),
     ) -> Status {
         let d = dims;
         let ((c, dv), c_o, density) = fit;
@@ -2137,7 +2151,7 @@ impl EriManager {
         }
 
         let aux_blocks = atom_blocks(bases.1);
-        let (three_center, mut exchange, [cross_j, cross_k], fitted) = into;
+        let (three_center, mut exchange, [cross_j, cross_k], fitted, stores) = into;
         for (zl, z) in coordinates.clone().enumerate() {
             let stage = fb_core_gpu::scope!("first-order store");
             let cz = part(&first_order, no * zl, no);
@@ -2170,6 +2184,7 @@ impl EriManager {
                     fz[p] += 2.0 * s_e[blk + ii + p];
                 }
             }
+            stores[blk * zl..blk * (zl + 1)].copy_from_slice(&s_e[blk..2 * blk]);
             u.iter_mut().for_each(|v| *v *= 2.0);
             // D^z = 2 (C^z Cᵀ + C C^zᵀ), and the factors [C^z | C] and
             // [2 C^z | 0].

@@ -229,13 +229,24 @@ pass's own, summed on the host in GPU order.
    takes: the store c with factors `(C U^z_o, C_o)` and `(C_o, C U^z_o)`,
    the store c^z with `(C_o, C_o)`, and the Coulomb pairs `(d^z, D)` and
    `(d, D^z)`. One `ssd2eri3` pass a coordinate fills slice z. The store
-   c^z needs R^z_ij, which the cross terms' walk forms a batch of occupied
-   columns at a time, and `Uᵀ T + Tᵀ U` at zeroth order, a J/K-type pass
-   over B at the left factor `C U^z_o`.
-3. **E1's fit terms**, from the same walk as item 2 (#2799):
-   `⟨W_2^xy_PQ, M^z⟩` through M¹, `Σ_P d^x_P u^z(D^y)`, the derivative
-   integrals contracted with D^y and left open in P, and the three-centre
-   terms with one first-order store, `(C U^x_o | T^z | C_o) · c^y`.
+   c^z needs R^z_ij, taken from `transform_derivative`'s `B^[z]` between
+   C_o and C_o a run of atoms at a time (the cross terms' walk consumes its
+   own r inside it), and `Uᵀ T + Tᵀ U` at zeroth order, a transform of B
+   at the left factor `C U^z_o`.
+3. **E1's fit terms**, a pair (c, y) of first orders at a time (#2804,
+   #2824): for every x,
+   `A_J[c][x][y] = Σ_P d^y_P (T^x_P, D^c) − ½ d^yᵀ M^x d^c` and
+   `A_K[c][x][y] = −2 Σ_ij c^y_ij · (T^x[C U^c_o, C_o]_ij − ½ M^x c^c_ij)`,
+   slice c `A[c][x][y] + A[c][y][x]`, then summed over the splits. The
+   three-centre part is `EriManager::three_center`, the gradient's second
+   pass, for each c over the stores `d^y ⊗ δ_ij` (s = 2) and `c^y`
+   (s = −2) of every y as its several densities, between `C U^c_o` and
+   C_o; the halved metric part is `M¹_k d^y` and `M¹_k c^y` summed over
+   each atom's aux rows. The Hessian's cross terms differentiated at fixed
+   integrals are not these: their paired side carries only the integrals'
+   part of the fit, and pairing the full first-order fits with the metric
+   whole counts each `⟨W_2^{ab}, M^c⟩` twice; `test_cubic_formula.py`
+   holds all three on the model.
 4. **E1's derivative J/K terms at first-order factors** (#2800, in
    `cubic_response`): `⟨D_2^xy, J_d^(z)⟩` with `J_d^(z) = Σ_P d_P T^z_P`, and
    `(C U^x_o | T^z | C U^y_o) · c`, a walk over the derivative integrals
@@ -283,8 +294,11 @@ sum depends on the device count:
   pass over `[2 c | c^z]` between C and `[C^z | C]` at the pairs
   `(d^z, D)`, `(d, D^z)`, which is Γ^z, and the cross terms of `[c | c]`
   against the partner `[2 c^z_U | c^z_R]` between C and `[2 C^z | 0]`
-  with `(d^z, D^z)`, doubled, into slice z. Every pass is the Hessian's or
-  a transform's. `EriManager::cubic_first_order_least` and `_fits` answer
+  with `(d^z, D^z)`, doubled, into slice z: the derivative of the
+  Hessian's cross terms at fixed integrals, which is not E1's fit terms
+  (item 3). The run's `c^z` and `d^z` come back to the caller, whose
+  metric weight W^z and E1's fit terms read them. Every pass is the
+  Hessian's or a transform's. `EriManager::cubic_first_order_least` and `_fits` answer
   the plan's question at a run of one coordinate, and
   `cubic_first_order_work` sizes the caller's buffers for a run's width.
 - `EriManager::jk_derivative_first_order` (#2800): `V^z_y = Σ_P T^z_P
@@ -305,7 +319,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 |---|---|---|
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
-| c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only") |
+| c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); `df_cubic` holds every c^x and its `M¹_k c^x` whole on the host for E1's fit terms by pairs (item 3), until a pair of runs at a time is built |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
 The runs' widths come from `[eri] mem_per_gpu`, as the Hessian's batches'
@@ -411,8 +425,14 @@ hessian_shell ─┬─ one_electron_cubic
   without `[hessian] first_order_fock`.
 - **`df_cubic`**, on every GPU under the manager's lock: E3's
   three-centre and metric parts, E2's, and E1's fit terms (#2804). It
-  reads `df_gradient`'s pairs and W and `hessian_response`'s stacks; its
-  `Output` is Coulomb's and exchange's parts apart, by group.
+  reads `df_gradient`'s pairs and W, `hessian_shell`'s M¹ and
+  `hessian_response`'s stacks; its `Output` is Coulomb's and exchange's
+  parts apart, by group, E2's and E1's summed over the splits. Its runs
+  of coordinates are the widest whose buffers on gpu0 fit beside
+  `cubic_first_order`'s least within `[eri] mem_per_gpu`; E2's metric
+  weights are `W^z_J = −½ (d^z dᵀ + d d^zᵀ)` and `W^z_K = X + Xᵀ`,
+  `X = Σ_ij c^z_ij c_ijᵀ` by a gemm on gpu0, from the call's `d^z` and
+  `c^z`.
 - **`cubic_response`**, on every GPU under the manager's lock: E1's
   derivative J/K and one-electron terms, and E0 (#2805). It reads `eri`,
   `scf`, `metric` (L, for `c = L⁻ᵀ B_oo` and `L⁻¹ M^z c`), `hessian_shell`
@@ -522,8 +542,10 @@ molecule of 10 to 15 atoms beside the same run's Hessian.
 
 ## Open
 
-- **The cost.** E1's exchange is O(N⁶) and E2's three-centre part is
-  `3 n_atom` explicit passes; both are stated, not tuned. `ssd2eri3` over
+- **The cost.** E1's exchange is O(N⁶), E2's three-centre part is
+  `3 n_atom` explicit passes, and E1's fit terms are `2 · 3 n_atom`
+  gradient passes of `3 n_atom` densities each, `(3 n_atom)²` densities
+  at `ssgeri3`; all are stated, not tuned. `ssd2eri3` over
   several Γ a launch, as `ssgeri3` takes several densities (#2780), is the
   first lever once a run is timed (#2808).
 - **The screen's bar** is an estimate whose number #2807 computes
