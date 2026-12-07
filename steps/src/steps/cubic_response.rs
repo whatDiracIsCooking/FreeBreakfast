@@ -79,7 +79,10 @@
 //! last the slab of `B^[z]`, at most the run, since a narrower slab only
 //! walks the derivative integrals' cells again.
 //! The derivative J/K takes its own blocks within the run. A width changes
-//! only the order of the sums.
+//! only the order of the sums. The run logs one line of its widths before
+//! its first group, the run, the block, the slab and the bytes they were
+//! sized within, at `info`, or at `warn` for a run of one atom short of
+//! every one, as `hessian_response` logs its batch.
 //!
 //! It writes no file: the `cubic` step writes the groups.
 
@@ -473,19 +476,28 @@ impl Step<MainBus> for CubicResponseStep {
         let (v, oo, no) = (n - o, o * o, n * o);
         let (s, b, a) = (out.atoms, out.block, out.slab);
         let w = 3 * s;
-        if s < dims.n_atom {
-            let line = format!(
-                "step '{}': runs of {s} of {} atoms, blocks of {b} left factors; a larger [eri] \
-                 mem_per_gpu widens them",
-                Self::NAME,
-                dims.n_atom
-            );
-            if s == 1 {
-                log::warn!("{line}");
-            } else {
-                log::info!("{line}");
-            }
+        let key = match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
+            Some(_) => "[eri] mem_per_gpu",
+            None => "[eri] mem_per_gpu unset: the Hessian's limit raised to a run of one atom",
+        };
+        let wider = if s < dims.n_atom {
+            "; a larger [eri] mem_per_gpu widens them"
+        } else {
+            ""
+        };
+        let line = format!(
+            "step '{}': runs of {s} of the {} atoms, blocks of {b} left factors and B^[z] {a} \
+             atoms a slab, the widest within {} B ({key}){wider}",
+            Self::NAME,
+            dims.n_atom,
+            run_limit(shared, aux)
+        );
+        if s == 1 && s < dims.n_atom {
+            log::warn!("{line}");
+        } else {
+            log::info!("{line}");
         }
+        fb_core::log::flush();
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
