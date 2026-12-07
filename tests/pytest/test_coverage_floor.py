@@ -247,7 +247,7 @@ class _Metrics:
     """metrics.py stood in for: a record and a coverage record taken."""
 
     MetricsError = gates.load_metrics().MetricsError
-    COVERAGE_SCHEMA = 1
+    COVERAGE_SCHEMA = 2
 
     def host_name(self, _override: str = "") -> str:
         return "box"

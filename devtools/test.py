@@ -120,7 +120,8 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   under its lock, the gates' commands instrumented, with
   FREE_BREAKFAST_FAST_TESTS, built in target/coverage-<backend>; the two
   runs' profiles merged into one LCOV report, the files
-  devtools/coverage_exclude.toml lists (each with its reason) left out.
+  devtools/coverage_exclude.toml lists (each with its reason) left out, and
+  the lines it lists, by their text, rewritten out of the report.
   Prints the per-crate table and every case that did not run, with its
   reason, then the table against devtools/coverage_floor.toml (a crate or
   the total under its floor fails the run; a floor the run would raise is
@@ -176,6 +177,7 @@ import sys
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
@@ -3476,18 +3478,23 @@ def coverage_target(backend: str) -> Path:
     return REPO_ROOT / "target" / f"coverage-{backend}"
 
 
-def coverage_excludes(path: Path = COVERAGE_EXCLUDE) -> list[dict[str, str]]:
-    """The exclusions file's entries, each a `pattern` and its `reason`.
-    Raises ValueError on an entry without either, or a pattern Python
-    cannot compile."""
+def coverage_excludes(
+    path: Path = COVERAGE_EXCLUDE, kind: str = "exclude"
+) -> list[dict[str, str]]:
+    """The exclusions file's entries of `kind`, the files' (`exclude`) or
+    the lines' (`exclude_line`), each a `pattern` and its `reason`. Raises
+    ValueError on an entry without either, a pattern Python cannot
+    compile, or a file with no files' list or with anything but the two."""
     try:
         doc = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ValueError(f"{path}: {e}") from e
-    entries = doc.get("exclude", [])
-    if not entries or set(doc) != {"exclude"}:
-        raise ValueError(f"{path}: one [[exclude]] list, and nothing else")
-    for e in entries:
+    if not doc.get("exclude") or not set(doc) <= {"exclude", "exclude_line"}:
+        raise ValueError(
+            f"{path}: one [[exclude]] list and one [[exclude_line]] list,"
+            " and nothing else"
+        )
+    for e in [*doc["exclude"], *doc.get("exclude_line", [])]:
         if set(e) != {"pattern", "reason"} or not all(
             isinstance(v, str) and v.strip() for v in e.values()
         ):
@@ -3496,7 +3503,7 @@ def coverage_excludes(path: Path = COVERAGE_EXCLUDE) -> list[dict[str, str]]:
             re.compile(e["pattern"])
         except re.error as err:
             raise ValueError(f"{path}: {e['pattern']!r}: {err}") from err
-    return entries
+    return doc.get(kind, [])
 
 
 def coverage_regex(root: Path, patterns: list[str]) -> str:
@@ -3508,6 +3515,50 @@ def coverage_regex(root: Path, patterns: list[str]) -> str:
     special = set(".[]()*+?{}|^$\\")
     anchored = "".join(f"\\{c}" if c in special else c for c in str(root))
     return f"^{anchored}/({'|'.join(patterns)})"
+
+
+def lcov_filter(
+    text: str, patterns: list[str], read: Callable[[str], str] | None = None
+) -> tuple[str, dict[str, int]]:
+    """An LCOV report rewritten with the lines' exclusions (`patterns`,
+    each matched against a source line's whole text, stripped) left out:
+    each file's DA line for a line one matches dropped, and its LF and LH
+    counted from the DA lines left (lines found, and found with a count
+    above zero), so the report and the table read from it agree. llvm-cov's
+    own LF and LH are its per-function summary's, which can count a line
+    in more than one function, or a generic one's by one instantiation; a
+    DA line is the line once, its count merged over every instantiation.
+    Also each file's number of lines dropped. A file `read` (its path to
+    its text; the file on disk by default) cannot give is counted whole."""
+    leave = re.compile("|".join(f"(?:{p})" for p in patterns)) if patterns else None
+    out: list[str] = []
+    dropped: dict[str, int] = {}
+    source: list[str] = []
+    name = None
+    found = hit = 0
+    for line in text.splitlines():
+        if m := LCOV_FILE.match(line):
+            name, found, hit = m.group(1), 0, 0
+            try:
+                source = (read or (lambda p: Path(p).read_text()))(name).splitlines()
+            except (OSError, UnicodeDecodeError):
+                source = []
+            dropped[name] = 0
+        elif name is not None and line.startswith("DA:"):
+            number, count = (int(f) for f in line[3:].split(",")[:2])
+            code = source[number - 1].strip() if number <= len(source) else None
+            if leave is not None and code is not None and leave.fullmatch(code):
+                dropped[name] += 1
+                continue
+            found += 1
+            hit += count > 0
+        elif name is not None and LCOV_LINES.match(line):
+            continue
+        elif line == "end_of_record" and name is not None:
+            out += [f"LF:{found}", f"LH:{hit}"]
+            name = None
+        out.append(line)
+    return "\n".join(out) + "\n", dropped
 
 
 def lcov_files(text: str) -> dict[str, tuple[int, int]]:
@@ -3637,10 +3688,12 @@ def coverage_run(
     commands instrumented, in debug, with FREE_BREAKFAST_FAST_TESTS as the
     gates set it, built in coverage_target; the two runs' profiles merged
     by one `cargo llvm-cov report` into one LCOV report beside `log`
-    (`<log>.coverage/coverage.lcov`), the exclusions file's patterns left
-    out; then the per-crate table and every case that did not run, with its
-    reason, printed. A failing test still yields the report, and fails the
-    run."""
+    (`<log>.coverage/llvm-cov.lcov`), the exclusions file's files left
+    out, and that report rewritten with its lines left out too
+    (lcov_filter, `<log>.coverage/coverage.lcov`, which the table reads);
+    then the per-crate table, the lines left out per crate, and every case
+    that did not run, with its reason, printed. A failing test still yields
+    the report, and fails the run."""
     fail = CoverageRun(2, [], {}, [], None)
     backend = backend_of_preset(preset, cfg)
     if shutil.which("cargo-llvm-cov") is None:
@@ -3651,6 +3704,7 @@ def coverage_run(
         return fail
     try:
         excludes = coverage_excludes()
+        line_excludes = coverage_excludes(kind="exclude_line")
         free = link_free_crates()
         members = members_dirs()
         linking = sorted(set(members.values()) - set(free))
@@ -3663,6 +3717,7 @@ def coverage_run(
             return fail
         linking = sorted(only)
     patterns = [e["pattern"] for e in excludes]
+    line_patterns = [e["pattern"] for e in line_excludes]
     build = REPO_ROOT / f"build-{backend}"
     env = dict(
         fast_env(),
@@ -3728,20 +3783,30 @@ def coverage_run(
             err=True,
             log=log,
         )
-    lcov = out / "coverage.lcov"
+    raw = out / "llvm-cov.lcov"
     report = [
-        *("cargo", "llvm-cov", "report", "--lcov", "--output-path", str(lcov)),
+        *("cargo", "llvm-cov", "report", "--lcov", "--output-path", str(raw)),
         *("--ignore-filename-regex", coverage_regex(REPO_ROOT, patterns)),
     ]
     rrc, _ = run_captured(report, env, log)
-    if rrc or not lcov.is_file():
+    if rrc or not raw.is_file():
         say(f"{tag}: coverage: cargo llvm-cov report exited {rrc}", err=True, log=log)
         return CoverageRun(1, linking, {}, skipped, None)
-    crates, stray = coverage_table(
-        lcov_files(lcov.read_text()), REPO_ROOT, members, patterns
-    )
+    text, dropped = lcov_filter(raw.read_text(), line_patterns)
+    lcov = out / "coverage.lcov"
+    lcov.write_text(text)
+    crates, stray = coverage_table(lcov_files(text), REPO_ROOT, members, patterns)
     for path in stray:
         say(f"{tag}: coverage: {path} is in no member, and not excluded", log=log)
+    left, _ = coverage_table(
+        {p: (n, 0) for p, n in dropped.items()}, REPO_ROOT, members, patterns
+    )
+    say(
+        f"{tag}: coverage: lines the line exclusions left out:"
+        f" {sum(r['count'] for r in left.values())}"
+        + "".join(f", {c} {r['count']}" for c, r in left.items() if r["count"]),
+        log=log,
+    )
     say(f"{tag}: line coverage, merged over tiers 1 to 4 -> {lcov}", log=log)
     table = coverage_rows(crates)
     for row in table:
@@ -3776,6 +3841,9 @@ def coverage_record(
         },
         "tier4": run.tier4,
         "excluded": [e["pattern"] for e in coverage_excludes()],
+        "excluded_lines": [
+            e["pattern"] for e in coverage_excludes(kind="exclude_line")
+        ],
         "lines": {
             k: sum(c[k] for c in run.crates.values()) for k in ("count", "covered")
         },

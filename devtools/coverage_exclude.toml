@@ -1,15 +1,23 @@
-# The coverage run's exclusions (docs/testing.md, "Coverage"): every file
+# The coverage run's exclusions (docs/testing.md, "Coverage"): everything
 # `devtools/test.py coverage` leaves out of the line-coverage denominator,
-# and why. This is the one list: the run passes it to llvm-cov as
-# --ignore-filename-regex, so the merged report leaves out what the table
-# does, and the per-crate table is read from that report.
+# and why. This is the one list, of two kinds: the files ([[exclude]]) and
+# the lines ([[exclude_line]]). An entry with no reason is refused.
 #
-# Each `pattern` is a regular expression matched against a file's path
+# A file's `pattern` is a regular expression matched against its path
 # relative to the repository root, from its start (Python's re.match; the
 # run anchors it at the root for llvm-cov). Keep to what POSIX extended
 # regular expressions share with Python's -- `.*`, `\.`, `[^/]`, `(a|b)`,
-# `?`, `$` -- since llvm-cov reads the same text. An entry with no reason
-# is refused.
+# `?`, `$` -- since llvm-cov reads the same text: the run passes the files
+# to llvm-cov as --ignore-filename-regex, so the merged report leaves out
+# what the table does.
+#
+# A line's `pattern` is a Python regular expression matched against the
+# whole of a source line's text, stripped of its indentation (re.fullmatch).
+# llvm-cov has no such filter, so the run rewrites its report: every line
+# one matches is dropped from the report's DA lines, and its LF and LH are
+# counted again from what is left, so the report beside the log, the table
+# and the record agree. Keep a line's pattern textual and narrow: a line
+# carrying anything a test can reach still counts.
 
 [[exclude]]
 pattern = 'experimental/'
@@ -34,3 +42,7 @@ reason = "test code: a member's integration tests and their common/ helpers"
 [[exclude]]
 pattern = '.*/src/(.*/)?(tests|[a-z0-9_]+_tests)\.rs$'
 reason = "test code: a unit-test module kept in its own file (`mod tests;`, `screen_tests.rs`); a `#[cfg(test)] mod tests { … }` written inline cannot be left out on stable and counts"
+
+[[exclude_line]]
+pattern = '(?:[)\]}]+\?)+[)\]};,]*'
+reason = "a line that is only closing delimiters and a `?` (`)?;`, `})?;`, `)?);`, `)?,`): the one region it holds of its own is the `?`'s error arm, most often a device call's, which no test can make fail, while the call itself is on the lines above it and counts there; a line carrying anything after the `?` (`)?.len();`) still counts (#2862)"
