@@ -1184,6 +1184,18 @@ item's case its first name after the crate, which `fb-doc-check`'s
   committed difference, every coordinate a run and one run of all (#2799);
   `water_first_order_slices_match_the_hessians_difference_at_any_run_width`
   is its family's representative.
+- `fb-steps`' `the_skew_formaldehyde_in_cc_pvtz_matches_the_hessians_difference`
+  (`tests/cubic_device.rs`), `calculation = "cubic"` on the skew
+  formaldehyde in cc-pVTZ / cc-pVTZ-JKFIT against #2796's Richardson
+  difference of the Hessian along three directions, the whole chain over
+  f orbital and g aux shells; `the_skew_water_matches_the_hessians_difference`
+  is its family's representative.
+- `fb-steps`' `the_default_screen_keeps_the_cubic` (`tests/cubic_device.rs`),
+  the stretched water dimer's cubic at the default `[eri]
+  schwarz_threshold` against the unscreened one, two cubics and two
+  Hessians of eighteen coordinates; the same file's
+  `the_skew_water_matches_the_hessians_difference` is its family's
+  representative.
 - `fb-integrals`' `the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound`
   (`src/conventional/build_tests.rs`), every product of water's fp32
   slabs on one GPU and two against its rounding bound (#2615);
