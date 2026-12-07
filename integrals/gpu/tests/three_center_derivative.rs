@@ -595,11 +595,14 @@ fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {
     check(&zinc_hydride(), ("cc-pvtz", "cc-pvtz-accd-6-6"));
 }
 
-/// The row window (#2705): each aux atom's block on each orbital atom's
+/// The row window (#2705): the oxygen's aux block on each orbital atom's
 /// rows, the rest of the buffer zero, is the whole block's rows bit for
-/// bit. Its cells are launched whole (a target of 0, one sub-cell a
-/// launch's work, which no cell exceeds), so each slot is one thread's adds
-/// in that thread's order in both launches, the same arithmetic.
+/// bit. The oxygen's aux shells hold every momentum the hydrogens' do, and
+/// a window is of orbital rows, the same for any aux atom's block, so one
+/// aux atom stands for the three at a third of the launches. Its cells are
+/// launched whole (a target of 0, one sub-cell a launch's work, which no
+/// cell exceeds), so each slot is one thread's adds in that thread's order
+/// in both launches, the same arithmetic.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_row_window_is_the_whole_blocks_rows() {
@@ -615,25 +618,25 @@ fn a_row_window_is_the_whole_blocks_rows() {
             at[0]..at[at.len() - 1] + 1
         })
         .collect();
-    for b in 0..here.n_atom as i32 {
-        let (whole, _, n_blk) = here.block(&budget, &stream, b, (0..n, 0));
-        for rows in &atoms {
-            let (got, _, _) = here.block(&budget, &stream, b, (rows.clone(), 0));
-            let len = 3 * rows.len() * n * n_blk;
-            for k in 0..3 {
-                let want = &whole[n * n_blk * (k * n + rows.start)..][..n * n_blk * rows.len()];
-                let have = &got[n * n_blk * (k * rows.len())..][..n * n_blk * rows.len()];
-                assert_eq!(have, want, "aux atom {b}, rows {rows:?}, axis {k}");
-            }
-            assert!(
-                got[len..].iter().all(|&v| v == 0.0),
-                "nothing past the window"
-            );
-            assert!(
-                got[..len].iter().any(|&v| v != 0.0),
-                "the window is written"
-            );
+    // The oxygen, aux atom 0.
+    let b = 0;
+    let (whole, _, n_blk) = here.block(&budget, &stream, b, (0..n, 0));
+    for rows in &atoms {
+        let (got, _, _) = here.block(&budget, &stream, b, (rows.clone(), 0));
+        let len = 3 * rows.len() * n * n_blk;
+        for k in 0..3 {
+            let want = &whole[n * n_blk * (k * n + rows.start)..][..n * n_blk * rows.len()];
+            let have = &got[n * n_blk * (k * rows.len())..][..n * n_blk * rows.len()];
+            assert_eq!(have, want, "aux atom {b}, rows {rows:?}, axis {k}");
         }
+        assert!(
+            got[len..].iter().all(|&v| v == 0.0),
+            "nothing past the window"
+        );
+        assert!(
+            got[..len].iter().any(|&v| v != 0.0),
+            "the window is written"
+        );
     }
 }
 

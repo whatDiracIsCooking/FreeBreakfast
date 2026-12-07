@@ -1846,9 +1846,16 @@ fn rotation(o: usize) -> Vec<f64> {
 ///   `EriManager::hessian_least` it forms U each walk over them. The
 ///   same pairs kept as U = 1's, and both terms within 1e-10 of each
 ///   term's largest element of the formed run's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): seven plans of the dimer, about
+/// 10 s in the nightly's debug build.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn localized_cross_terms_hold_to_the_canonical_ones() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (m, c) = local_dimer(12.0);
     let o = 10;
     // The narrowest batch the plan's least leaves, at most five columns,

@@ -117,7 +117,9 @@
 //! bar's largest term; ZnH2's within 3.0e-7 against 1.1e-5. The other
 //! checks are each under 0.13 of their bars. One cubic call is 0.16 s on
 //! the water and 1.5 s on ZnH2, about four Hessians' work, and the centres'
-//! terms 0.2 s and 5.2 s, so neither case is a slow one.
+//! terms 0.2 s and 5.2 s, so the ZnH2's case, 9 s in the nightly's debug
+//! build, is a slow one (`docs/testing.md`, "Slow cases"), and the water's
+//! its family's representative.
 //!
 //! On the gfx1200 (debug), against the reference taken on the RTX 3080: the
 //! same slices; the guard moved 4.6e-3 of its bar on the water and 2.3e-4
@@ -135,7 +137,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use common::centres::{centres, density, gamma, seeded_factors};
-use common::fd;
+use common::{fast_tests, fd};
 
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
@@ -838,8 +840,13 @@ fn waters_cubic_matches_the_difference_of_the_explicit_pass() {
 }
 
 /// ZnH2, its d and f orbital shells and aux shells through i: the same.
+/// Slow: its centres' terms on the host, about 5 s of the 9.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zinc_hydrides_cubic_matches_the_difference_of_the_explicit_pass() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check(&zinc_hydride(), "zinc_hydride");
 }

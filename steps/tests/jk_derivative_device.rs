@@ -687,9 +687,10 @@ fn derivative_jk_matches_pyscf_the_gradient_and_itself_on_a_skew_formaldehyde() 
 
 /// The derivative J/K on a GPU on each of `devices` against the same plan
 /// on one GPU, on the skew water, within 1e-10 of each stack's largest
-/// element: streamed, every row resident, and at the narrowest; and at the
-/// general density's two factors, streamed and at the narrowest.
-fn across_gpus_against_one(devices: &[i32]) {
+/// element, at each placement `placed` takes by name: streamed, every row
+/// resident, and at the narrowest; and at the general density's two
+/// factors, streamed, at the narrowest and in column blocks.
+fn across_gpus_against_one(devices: &[i32], placed: impl Fn(&str) -> bool) {
     let case = case("h2o");
     let n_atom = case.molecule.atoms().len();
     let basis = fb_io::basis::resolve_basis("cc-pvdz")
@@ -751,7 +752,10 @@ fn across_gpus_against_one(devices: &[i32]) {
             Job::Derivative(n_atom),
             (Some(blocks.0), 1, Some(blocks.1)),
         ),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(what, ..)| placed(what))
+    {
         let one = run_on(&[0], &case, given, job, plan);
         let many = run_on(devices, &case, given, job, plan);
         assert_eq!(many.runs, one.runs, "{what}: the runs cut alike");
@@ -775,18 +779,46 @@ fn across_gpus_against_one(devices: &[i32]) {
     }
 }
 
-/// Two logical GPUs of one card against one GPU.
+/// The placements [`two_gpus_of_one_card_give_one_gpus_derivative_jk`]
+/// takes, a run of one atom each, so the runs are dealt to the GPUs: one
+/// factor and two at the narrowest. Column blocks, a run of one atom too,
+/// cost as much as the rest together, and
+/// [`derivative_jk_in_column_blocks_matches_the_columns_whole`] holds them
+/// on one GPU.
+const DEALT: [&str; 2] = ["narrowest", "two factors, narrowest"];
+
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
+/// Two logical GPUs of one card against one GPU, at the placements whose
+/// runs are dealt to them ([`DEALT`]).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_gpus_of_one_card_give_one_gpus_derivative_jk() {
-    across_gpus_against_one(&[0, 0]);
+    across_gpus_against_one(&[0, 0], |what| DEALT.contains(&what));
 }
 
-/// And two devices.
+/// The same at the other placements: streamed, every row resident, the
+/// two factors streamed and in column blocks. Slow (`docs/testing.md`,
+/// "Slow cases"): eight plans, the column blocks' half the time.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_gpus_of_one_card_give_one_gpus_derivative_jk_at_every_other_placement() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    across_gpus_against_one(&[0, 0], |what| !DEALT.contains(&what));
+}
+
+/// And two devices, at every placement.
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
 fn tier5_two_devices_give_one_gpus_derivative_jk() {
-    across_gpus_against_one(&[0, 1]);
+    across_gpus_against_one(&[0, 1], |_| true);
 }
 
 /// The two-factor case's bar: the fit's solves carry ε through κ(L) along

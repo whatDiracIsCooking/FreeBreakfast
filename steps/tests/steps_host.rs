@@ -24,7 +24,11 @@
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
 //! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings; and
 //! `hessian_response`'s whole MO stacks, charged only under
-//! `calculation = "mp2_hessian"`.
+//! `calculation = "mp2_hessian"`; and the plan's refusals of a stability
+//! check it cannot run or load, of a load no file can serve, of
+//! `[hessian]` values out of range or beside `"mp2_hessian"`, and of
+//! helium in STO-3G, which has no virtual orbital, under MP2 and the MO
+//! store.
 
 mod common;
 
@@ -1840,4 +1844,313 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
             && out.frozen_active().is_empty()
             && out.field().iter().all(|s| s.is_empty())
     );
+}
+
+/// A config of the water in cc-pVDZ / cc-pVDZ-JKFIT under `calculation`,
+/// with the TOML `extra` appended, written to `name`, its `input` the
+/// directory `input` when given.
+fn water_config(
+    name: &str,
+    calculation: &str,
+    input: Option<&std::path::Path>,
+    extra: &str,
+) -> fb_steps::Config {
+    let input = input.map_or_else(String::new, |dir| {
+        format!("input = {:?}\n", dir.display().to_string())
+    });
+    let (_, config) = read_config(
+        name,
+        &format!(
+            "calculation = \"{calculation}\"\n{input}[molecule]\nxyz = \"@data/h2o.xyz\"\n\
+             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
+        ),
+    );
+    config.unwrap()
+}
+
+/// A fresh directory `name` in the target's scratch directory, the
+/// `input` of a load, holding each of `files`: a `.npy` of zeros of its
+/// shape, else its text.
+fn input_dir(name: &str, files: &[(&str, &[usize], &str)]) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for &(file, shape, text) in files {
+        if file.ends_with(".npy") {
+            let len = shape.iter().product();
+            let zeros: Vec<f64> = std::iter::repeat_n(0.0, len).collect();
+            fb_io::npy::write_npy(&dir.join(file), shape, &zeros).unwrap();
+        } else {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    }
+    dir
+}
+
+/// The dry run of `config` refused with `kind`, its message holding each
+/// of `names`.
+fn refused_naming(what: &str, config: fb_steps::Config, kind: ErrorKind, names: &[&str]) {
+    let Err(error) = fb_steps::run(config, Backing::Dry) else {
+        panic!("{what}: the dry run is accepted");
+    };
+    assert_eq!(error.kind, kind, "{what}: {}", error.message);
+    for name in names {
+        assert!(
+            error.message.contains(name),
+            "{what}: no {name:?} in {}",
+            error.message
+        );
+    }
+}
+
+/// The stability check's refusals, each when its plan is budgeted:
+/// beside `[eri] mode = "conventional"`, whose ERI fits nothing,
+/// `Unsupported`; and a loaded `stability.json` of another kind than
+/// `[stability] kind`, or holding other than `roots` eigenvalues,
+/// `InvalidConfig` naming `[stability]`, the file and what differs.
+#[test]
+fn the_stability_checks_refusals_when_planned() {
+    let (_, config) = read_config(
+        "h2o_stability_conventional.toml",
+        "calculation = \"rhf\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
+         name = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n[stability]\n",
+    );
+    refused_naming(
+        "conventional",
+        config.unwrap(),
+        ErrorKind::Unsupported,
+        &["stability", "[eri] mode = \"conventional\""],
+    );
+
+    let check = |n: usize| {
+        let values = ["-0.1"].repeat(n).join(", ");
+        format!(
+            "{{\"eigenvalues\": [{values}], \"residuals\": [{values}], \"iterations\": 3, \
+             \"passes\": 3}}"
+        )
+    };
+    for (what, record, differs) in [
+        (
+            "another kind",
+            format!(
+                "{{\"kind\": \"triplet\", \"singlet\": null, \"triplet\": {}}}",
+                check(1)
+            ),
+            "kind = \"triplet\", not \"singlet\"",
+        ),
+        (
+            "two roots",
+            format!(
+                "{{\"kind\": \"singlet\", \"singlet\": {}, \"triplet\": null}}",
+                check(2)
+            ),
+            "2 singlet eigenvalues and 2 residuals, not roots = 1",
+        ),
+    ] {
+        let input = input_dir(
+            &format!("stability_load_{}", what.replace(' ', "_")),
+            &[("stability.json", &[], &record)],
+        );
+        let config = water_config(
+            "h2o_stability_load.toml",
+            "rhf",
+            Some(&input),
+            "[stability]\nload = true\n",
+        );
+        refused_naming(
+            what,
+            config,
+            ErrorKind::InvalidConfig,
+            &["[stability] load = true", "stability.json", differs],
+        );
+    }
+}
+
+/// A load the plan refuses before anything runs, `InvalidConfig` naming
+/// the step's table and why, each over files of the right shapes: an
+/// `scf.json` of more follows than a run makes; `[cubic] load` beside
+/// `[cubic] terms` and `[mp2_hessian] load` beside `[hessian] terms`,
+/// whose groups and parts no file holds; and `[mp2_df_gradient] load`
+/// under `"mp2_hessian"` without `[mp2_df_hessian] load`, whose sides for
+/// the Hessian no file holds.
+#[test]
+fn a_load_no_file_can_serve_is_refused_when_planned() {
+    let follows = ["{\"eigenvalue\": -0.1, \"energy_drop\": 0.01}"]
+        .repeat(4)
+        .join(", ");
+    let scf = format!(
+        "{{\"energy\": -76.0, \"residual\": 1e-8, \"iterations\": 10, \"converged\": true, \
+         \"fp32_iterations\": 0, \"guess_rank\": 5, \"n_alpha\": 5, \"n_beta\": 5, \
+         \"follows\": [{follows}]}}"
+    );
+    let input = input_dir(
+        "scf_load_follows",
+        &[
+            ("orbitals.npy", &[24, 24], ""),
+            ("orbital_energies.npy", &[24], ""),
+            ("scf.json", &[], &scf),
+        ],
+    );
+    let config = water_config(
+        "h2o_scf_follows.toml",
+        "rhf",
+        Some(&input),
+        "[scf]\nload = true\n",
+    );
+    refused_naming(
+        "four follows",
+        config,
+        ErrorKind::InvalidConfig,
+        &["[scf] load = true", "scf.json' has 4 follows"],
+    );
+
+    let input = input_dir(
+        "cubic_load_terms",
+        &[("cubic.npy", &[9, 9, 9], ""), ("cubic.json", &[], "{}")],
+    );
+    let config = water_config(
+        "h2o_cubic_load_terms.toml",
+        "cubic",
+        Some(&input),
+        "[cubic]\nload = true\nterms = true\n",
+    );
+    refused_naming(
+        "the cubic's terms",
+        config,
+        ErrorKind::InvalidConfig,
+        &["[cubic] load = true: [cubic] terms = true"],
+    );
+
+    let input = input_dir(
+        "mp2_hessian_load_terms",
+        &[("hessian.npy", &[9, 9], ""), ("hessian.json", &[], "{}")],
+    );
+    let config = water_config(
+        "h2o_mp2_hessian_load_terms.toml",
+        "mp2_hessian",
+        Some(&input),
+        "[hessian]\nterms = true\n[mp2_hessian]\nload = true\n",
+    );
+    refused_naming(
+        "the MP2 Hessian's terms",
+        config,
+        ErrorKind::InvalidConfig,
+        &["[mp2_hessian] load = true: [hessian] terms = true"],
+    );
+
+    let input = input_dir(
+        "mp2_df_gradient_load",
+        &[
+            ("mp2_df_gradient.json", &[], "{\"aux_batch_width\": 10}"),
+            ("mp2_three_center_gradient.npy", &[3, 3], ""),
+            ("mp2_metric_weight.npy", &[116, 116], ""),
+            ("mp2_fitted_store.npy", &[116, 5, 24], ""),
+        ],
+    );
+    let config = water_config(
+        "h2o_mp2_df_gradient_load.toml",
+        "mp2_hessian",
+        Some(&input),
+        "[mp2_df_gradient]\nload = true\n",
+    );
+    refused_naming(
+        "the MP2 gradient's sides",
+        config,
+        ErrorKind::InvalidConfig,
+        &["[mp2_df_gradient] load = true beside [mp2_df_hessian]"],
+    );
+}
+
+/// `[hessian]`'s values refused at their line: a `cross_pair_threshold`
+/// not positive and a `moment_derivatives` past the octupole
+/// `InvalidConfig`; and a `cross_pair_threshold` beside `calculation =
+/// "mp2_hessian"`, whose cross terms are over every pair, `Unsupported`.
+#[test]
+fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
+    for (what, calculation, key, kind, names) in [
+        (
+            "a negative threshold",
+            "hessian",
+            "cross_pair_threshold = -1.0",
+            ErrorKind::InvalidConfig,
+            &[
+                "[hessian] cross_pair_threshold = -1",
+                "not a positive finite",
+            ][..],
+        ),
+        (
+            "the hexadecapole",
+            "hessian",
+            "moment_derivatives = 4",
+            ErrorKind::InvalidConfig,
+            &["[hessian] moment_derivatives = 4, not between 1"][..],
+        ),
+        (
+            "a threshold under the MP2 Hessian",
+            "mp2_hessian",
+            "cross_pair_threshold = 1e-6",
+            ErrorKind::Unsupported,
+            &["[hessian] cross_pair_threshold beside calculation = \"mp2_hessian\""][..],
+        ),
+    ] {
+        let config = water_config(
+            &format!("h2o_hessian_{}.toml", what.replace(' ', "_")),
+            calculation,
+            None,
+            &format!("[hessian]\n{key}\n"),
+        );
+        refused_naming(what, config, kind, names);
+    }
+}
+
+/// Helium in STO-3G, one orbital and it occupied: MP2 has no virtual
+/// orbital to correlate into, refused `InvalidConfig` at `[mp2]`, and a
+/// Hessian whose CPHF takes the MO store, which needs one, refused
+/// `InvalidConfig` naming the step.
+#[test]
+fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
+    let xyz = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("he.xyz");
+    std::fs::write(&xyz, "1\nhelium\nHe 0 0 0\n").unwrap();
+    for (what, calculation, extra, names) in [
+        (
+            "MP2",
+            "mp2",
+            "",
+            &["[mp2]: the basis has no virtual orbital"][..],
+        ),
+        (
+            "the MO store",
+            "hessian",
+            "[hessian]\nmo_store_product = true\n",
+            &[
+                "the mo_store step needs an occupied and a virtual orbital",
+                "1 of 1",
+            ][..],
+        ),
+    ] {
+        let (_, config) = read_config(
+            &format!("he_{calculation}.toml"),
+            &format!(
+                "calculation = \"{calculation}\"\n[molecule]\nxyz = {:?}\n[basis]\n\
+                 name = \"sto-3g\"\n[eri]\naux_basis = \"def2-universal-jkfit\"\n{extra}",
+                xyz.display().to_string()
+            ),
+        );
+        let Err(error) = config.and_then(|c| fb_steps::run(c, Backing::Dry)) else {
+            panic!("{what}: the dry run is accepted");
+        };
+        assert_eq!(
+            error.kind,
+            ErrorKind::InvalidConfig,
+            "{what}: {}",
+            error.message
+        );
+        for name in names {
+            assert!(
+                error.message.contains(name),
+                "{what}: no {name:?} in {}",
+                error.message
+            );
+        }
+    }
 }

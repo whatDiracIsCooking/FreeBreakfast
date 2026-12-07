@@ -1189,7 +1189,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   formaldehyde in cc-pVTZ / cc-pVTZ-JKFIT against #2796's Richardson
   difference of the Hessian along three directions, the whole chain over
   f orbital and g aux shells; `the_skew_water_matches_the_hessians_difference`
-  is its family's representative.
+  is its family's representative, and `examples.rs`' `cubic_example`, the
+  example's chain through the binary, its end-to-end level's
+  representative.
 - `fb-steps`' `the_default_screen_keeps_the_cubic` (`tests/cubic_device.rs`),
   the stretched water dimer's cubic at the default `[eri]
   schwarz_threshold` against the unscreened one, two cubics and two
@@ -1319,7 +1321,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `ammoniums_hessian_matches_the_reference`
   (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` over the
   skew ammonium from its SCF; `waters_hessian_matches_the_reference` is
-  its family's representative.
+  its family's representative, and `examples.rs`' `mp2_hessian_example`,
+  the example's chain through the binary, its end-to-end level's
+  representative.
 - `fb-steps`' `carbon_monoxides_hessian_matches_the_reference`
   (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` over
   carbon monoxide in cc-pVTZ, its f shells through every derivative call;
@@ -1340,6 +1344,33 @@ item's case its first name after the crate, which `fb-doc-check`'s
   over the MO store;
   `waters_hessian_with_its_core_frozen_matches_the_reference` is its
   family's representative.
+- `fb-integrals-host`' `the_metric_cubic_is_the_hessians_central_difference`
+  (`tests/df_metric_cubic.rs`), the metric's third derivative of the skew
+  ZnH2 in cc-pVTZ-acCD-6-6, aux shells through l = 8, against its
+  Hessian's committed difference, and its symmetry and sums over the
+  atoms, about 7 s in the nightly's debug build (#2693);
+  `the_metric_cubic_is_symmetric_and_translationally_invariant`, the skew
+  water's in cc-pVTZ-JKFIT through the same code, is its family's
+  representative.
+- `fb-steps`' `zinc_hydrides_cubic_matches_the_difference_of_the_explicit_pass`
+  (`tests/cubic_explicit_device.rs`), `EriManager::cubic` on a skew ZnH2
+  in def2-SVP / def2-universal-JKFIT against the explicit pass's
+  committed difference, most of its time the centres' terms of its bars
+  on the host; `waters_cubic_matches_the_difference_of_the_explicit_pass`
+  is its family's representative.
+- `fb-steps`' `localized_cross_terms_hold_to_the_canonical_ones`
+  (`tests/df_hessian_device.rs`), the cross terms over localized pairs of
+  a water dimer, rotated, dropped, shuffled and with U held, against the
+  plain ones, seven plans at five-column batches (#2693); `examples.rs`'
+  `hessian_example`, whose `[hessian] cross_pair_threshold` takes the
+  localized cross terms through the binary, is its family's
+  representative.
+- `fb-steps`' `two_gpus_of_one_card_give_one_gpus_derivative_jk_at_every_other_placement`
+  (`tests/jk_derivative_device.rs`), the derivative J/K on two logical
+  GPUs of one card against one, streamed, every row resident, and at two
+  factors streamed and in column blocks;
+  `two_gpus_of_one_card_give_one_gpus_derivative_jk`, the placements whose
+  runs are dealt to the GPUs, is its family's representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.
