@@ -1,6 +1,6 @@
 //! The `multipoles` step's MP2 record on the card (tier 4): water's
 //! dipole, quadrupole and octupole about a non-zero origin over the
-//! relaxed DF-MP2 density, `calculation = "mp2_gradient"` from the SCF
+//! relaxed DF-MP2 density, `[mp2]` with `[gradient]` from the SCF
 //! loaded from the committed run `runs/h2o_skew_ccpvdz`, against PySCF's
 //! relaxed DF-MP2 density over the same basis and aux set
 //! (`tests/data/multipoles_mp2.json`, `multipoles_mp2_reference.py`); and
@@ -37,7 +37,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
-use fb_steps::{Calculation, Config, Mp2Step, MultipolesStep, ScfStep, run};
+use fb_steps::{Config, Mp2Step, MultipolesStep, ScfStep, run};
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_skew_ccpvdz";
@@ -62,14 +62,17 @@ fn numbers(value: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
-/// The fixture's config under `calculation = "mp2_gradient"`, every
+/// The fixture's config under `[mp2]` with `[gradient]`, every
 /// electron correlated, its SCF loaded, with `[multipoles]` about
 /// `origin`, writing into a fresh `name`.
 fn config(origin: [f64; 3], name: &str) -> Config {
-    let mut config = common::loaded(CASE, Calculation::Mp2);
+    let mut config = common::loaded(CASE, "[mp2]\n");
     // Every electron correlated, as the reference's case.
     config.options_mut::<Mp2Step>().frozen_core = Some(0);
-    config.calculation = Some(Calculation::Mp2Gradient);
+    if !config.written::<fb_steps::Mp2Step>() {
+        config.set_table("mp2", "").unwrap();
+    }
+    config.set_table("gradient", "").unwrap();
     config.set_table("multipoles", "").unwrap();
     config.options_mut::<MultipolesStep>().origin = origin;
     config.output = Some(common::fresh_output(name));

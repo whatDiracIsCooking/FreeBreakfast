@@ -5,7 +5,6 @@
 # examples/ is run by fb-steps' tests, and this is a minutes-long chain on a
 # card. timing.py copies it into a run directory of its own, `xyz` made
 # absolute, so every run writes a fresh fbf_output there.
-calculation = "hessian"
 log_level = "info"     # the default, named: timing.py reads each step's `step '<name>': ...` line of its batch widths and passes
 
 [molecule]
@@ -16,3 +15,7 @@ name = "cc-pvdz"
 
 [eri]                  # every other key at its default
 aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the run's method, at its defaults
+
+[hessian]              # requests the SCF's Hessian: the chain to the SCF, the gradient, then the Hessian

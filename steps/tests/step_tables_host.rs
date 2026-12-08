@@ -1,11 +1,13 @@
 //! Each step's config table with no device (tier 3): every planned step
 //! has a table named as the step is, holding `load` and `write` alone
-//! beside a table's own keys; each step's defaults under each calculation
-//! and with none; a spelled `write` turning its own step on or off and no
-//! other; a table read under the calculations that plan its step and
-//! refused, at its line, under the others; and a table planning nothing,
-//! the DAG the same with or without it (`docs/step_files.md`, "Config",
-//! "What is written").
+//! beside a table's own keys; each step's defaults under each request,
+//! by its kind; a spelled `write` turning its own step on or off and no
+//! other; in a run with a method a table read where the plan holds its
+//! step and refused, at its line, where it does not, and a table planning
+//! nothing, the DAG the same with or without it; the four refusals of the
+//! tables; and every example's plan as its `calculation` planned it
+//! (`docs/step_files.md`, "Config", "What is written"; `docs/step.tmp.md`,
+//! "The four rules").
 
 #![allow(
     clippy::disallowed_macros,
@@ -16,6 +18,7 @@ mod common;
 
 use std::path::PathBuf;
 
+use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
@@ -89,53 +92,55 @@ const STEP_TABLES: [&str; 21] = [
     "mp2_hessian",
 ];
 
-/// The steps with results, which write by default under any calculation.
-const RESULTS: [&str; 6] = [
+/// The steps whose kind is not an intermediate's, which write by default
+/// wherever they are planned: the methods' energies, the properties'
+/// targets and the bound steps.
+const RESULTS: [&str; 8] = [
     "scf",
     "localization",
     "gradient",
     "hessian",
     "mp2",
     "multipoles",
+    "mp2_gradient",
+    "mp2_hessian",
 ];
 
 const MOLECULE: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
 const ERI: &str = "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 
-/// The configs the cases run over: each calculation's least config, and
-/// two with no calculation, the bare one and one whose tables plan every
-/// step. Each is `(calculation, text)`.
-fn bases() -> Vec<(Option<&'static str>, String)> {
-    let mut bases = vec![
-        (
-            Some("overlap"),
-            format!("calculation = \"overlap\"\n{MOLECULE}"),
-        ),
-        (
-            Some("guess"),
-            format!("calculation = \"guess\"\n{MOLECULE}"),
-        ),
-    ];
-    for name in [
-        "rhf",
-        "localization",
-        "gradient",
-        "hessian",
-        "mp2",
-        "mp2_gradient",
-        "mp2_hessian",
-    ] {
-        bases.push((
-            Some(name),
-            format!("calculation = \"{name}\"\n{MOLECULE}{ERI}"),
-        ));
-    }
-    bases.push((None, MOLECULE.to_owned()));
-    bases.push((
-        None,
-        format!("{MOLECULE}{ERI}[scf]\n[scf.localization]\n[gradient]\n[hessian]\n"),
-    ));
-    bases
+/// The requests the cases run over, each the tables that replaced one of
+/// the retired `calculation`'s values, and one whose tables plan the SCF's
+/// every step.
+const REQUESTS: [&str; 10] = [
+    "[overlap]\n",
+    "[guess]\n",
+    "[scf]\n",
+    "[scf.localization]\n",
+    "[scf]\n[gradient]\n",
+    "[scf]\n[hessian]\n",
+    "[mp2]\n",
+    "[mp2]\n[gradient]\n",
+    "[mp2]\n[hessian]\n",
+    "[scf]\n[scf.localization]\n[gradient]\n[hessian]\n",
+];
+
+/// The configs the cases run over, each `(request, text)`: the two with no
+/// method table over the molecule alone, the rest with `[eri]`.
+fn bases() -> Vec<(&'static str, String)> {
+    (REQUESTS.iter())
+        .map(|&r| match r {
+            "[overlap]\n" | "[guess]\n" => (r, format!("{MOLECULE}{r}")),
+            _ => (r, format!("{MOLECULE}{ERI}{r}")),
+        })
+        .collect()
+}
+
+/// [`bases`] with a method table, where a table only tunes.
+fn method_bases() -> impl Iterator<Item = (&'static str, String)> {
+    bases()
+        .into_iter()
+        .filter(|(r, _)| r.contains("[scf") || r.contains("[mp2]"))
 }
 
 /// The table of the step named `step`: its name, but the steps bound to
@@ -168,12 +173,12 @@ fn planned(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Every step a calculation plans has a table, named as the step is, the
-/// bound steps' dotted under `[scf]`, that the calculation reads: spelled
+/// Every step a request plans has a table, named as the step is, the
+/// bound steps' dotted under `[scf]`, that the request reads: spelled
 /// with `load = true`, the config says the step loads.
 #[test]
 fn every_planned_step_has_a_table() {
-    for (calculation, base) in bases().into_iter().filter(|(c, _)| c.is_some()) {
+    for (request, base) in bases() {
         for step in planned(&base) {
             assert!(STEPS.contains(&step), "{step} is no step of the list");
             let table = table(step);
@@ -185,7 +190,7 @@ fn every_planned_step_has_a_table() {
                 format!("{base}{header}load = true\n")
             };
             let config = parse(&text);
-            assert!(config.loads(step), "{calculation:?}: [{step}] load = true");
+            assert!(config.loads(step), "{request:?}: [{step}] load = true");
         }
     }
 }
@@ -194,7 +199,7 @@ fn every_planned_step_has_a_table() {
 /// table's, at its line.
 #[test]
 fn a_step_table_holds_load_and_write_alone() {
-    let base = format!("calculation = \"hessian\"\n{MOLECULE}{ERI}");
+    let base = format!("{MOLECULE}{ERI}");
     let line = base.matches('\n').count() + 2;
     for step in STEP_TABLES {
         let text = format!("{base}[{}]\nfp32_copy = true\n", table(step));
@@ -209,24 +214,18 @@ fn a_step_table_holds_load_and_write_alone() {
     }
 }
 
-/// With no step table spelled, no step loads, and a step writes when it
-/// has results or is the step `calculation` names.
+/// With no step table spelled, no step loads, and a step writes by its
+/// kind (`docs/rules.md`, "The step contract", the kind's row): wherever
+/// it is planned when it is no intermediate, the SCF's under `[mp2]` too;
+/// an intermediate only where it is the request, with no method table.
 #[test]
 fn every_step_writes_by_its_default() {
-    for (calculation, base) in bases() {
+    for (request, base) in bases() {
         let config = parse(&base);
         for step in STEPS {
-            assert!(!config.loads(step), "{calculation:?}: {step} loads");
-            // `"mp2_hessian"` writes its chain's gradient, as `"hessian"`
-            // does.
-            let expected = RESULTS.contains(&step)
-                || calculation == Some(step)
-                || (calculation == Some("mp2_hessian") && step == "mp2_gradient");
-            assert_eq!(
-                config.writes(step),
-                expected,
-                "{calculation:?}: {step}'s write"
-            );
+            assert!(!config.loads(step), "{request:?}: {step} loads");
+            let expected = RESULTS.contains(&step) || request == format!("[{step}]\n").as_str();
+            assert_eq!(config.writes(step), expected, "{request:?}: {step}'s write");
         }
     }
 }
@@ -235,11 +234,11 @@ fn every_step_writes_by_its_default() {
 /// `[scf] write = false` and `[eri] write = true`.
 #[test]
 fn a_spelled_write_turns_on_or_off_its_step_alone() {
-    let base = format!("calculation = \"rhf\"\n{MOLECULE}{ERI}");
-    let default = parse(&base);
+    let base = format!("{MOLECULE}{ERI}");
+    let default = parse(&format!("{base}[scf]\n"));
     let spelled = [
         (format!("{base}[scf]\nwrite = false\n"), "scf", false),
-        (format!("{base}write = true\n"), "eri", true),
+        (format!("{base}write = true\n[scf]\n"), "eri", true),
     ];
     for (text, step, write) in spelled {
         let config = parse(&text);
@@ -254,11 +253,13 @@ fn a_spelled_write_turns_on_or_off_its_step_alone() {
     }
 }
 
-/// Each new step table is read under the configs that plan its step, and
-/// refused at its line under the others.
+/// In a run with a method each new step table is read where the plan
+/// holds its step, and refused at its line where it does not, naming the
+/// step, `InvalidConfig` (`docs/rules.md`, "The step contract", the
+/// refusals' row: a table for a step the plan does not hold).
 #[test]
 fn each_step_table_is_read_where_its_step_is_planned() {
-    for (calculation, base) in bases() {
+    for (request, base) in method_bases() {
         let steps = planned(&base);
         let line = base.matches('\n').count() + 1;
         for step in STEP_TABLES {
@@ -268,12 +269,18 @@ fn each_step_table_is_read_where_its_step_is_planned() {
                 let config = parse(&text);
                 assert!(config.loads(step) && config.writes(step), "{text}");
             } else {
-                let error = Config::parse(&text, &dir()).unwrap_err();
+                // A load the SCF's own setup refuses first (`[mo_store]`'s);
+                // the leftover is the plan's.
+                let text = format!("{base}[{table}]\nwrite = true\n");
+                let bus = MainBus::setup(parse(&text), Backing::Dry).unwrap();
+                let error = plan(bus).err().expect("a leftover table");
+                assert_eq!(error.kind, ErrorKind::InvalidConfig);
                 assert!(
-                    error
-                        .message
-                        .starts_with(&format!("config:{line}: [{table}] is set")),
-                    "{calculation:?}: {}",
+                    error.message.starts_with(&format!(
+                        "config:{line}: [{table}] is set, but the plan does not hold step \
+                         '{step}'"
+                    )),
+                    "{request:?}: {}",
                     error.message
                 );
             }
@@ -281,24 +288,43 @@ fn each_step_table_is_read_where_its_step_is_planned() {
     }
 }
 
-/// A step table plans nothing: every new table a config's plan reads,
-/// spelled with `write = true`, plans the same DAG as without them. (With
-/// `load = true` and no `input` the plan is refused, a refusal of its own:
-/// `step_files_host.rs`.)
+/// In a run with a method a step table only tunes and plans nothing
+/// (`docs/rules.md`, "The step contract", the tuning row): every new table
+/// a config's plan reads, spelled with `write = true`, plans the same DAG
+/// as without them, `[scf.response]` among them, and so does `[scf]`
+/// beside `[mp2]`. (With `load = true` and no `input` the plan is refused,
+/// a refusal of its own: `step_files_host.rs`.)
 #[test]
 fn a_step_table_plans_nothing() {
-    for (calculation, base) in bases() {
+    for (request, base) in method_bases() {
         let steps = planned(&base);
         let mut text = base.clone();
         for step in STEP_TABLES.iter().filter(|s| steps.contains(s)) {
             text.push_str(&format!("[{}]\nwrite = true\n", table(step)));
         }
-        // `calculation = "guess"` plans the guess alone, which has none.
-        if text == base {
-            continue;
+        if request.starts_with("[mp2]") {
+            text.push_str("[scf]\nmax_iterations = 60\n");
         }
-        assert_eq!(planned(&text), steps, "{calculation:?}");
+        assert_eq!(planned(&text), steps, "{request:?}");
     }
+    // The dotted table of an intermediate requests nothing (the dotted
+    // request's row): beside `[scf]` alone the run is the SCF's, so the
+    // response's table is left over, refused naming its step; beside
+    // `[hessian]` it tunes the response the Hessian plans.
+    let scf = format!("{MOLECULE}{ERI}[scf]\n");
+    let response = "[scf.response]\ntolerance = 1e-8\n";
+    let bus = MainBus::setup(parse(&format!("{scf}{response}")), Backing::Dry).unwrap();
+    let error = plan(bus).err().expect("a leftover table");
+    assert!(
+        error.message.contains(
+            "[scf.response] is set, but the plan does not hold step \
+                                'hessian_response'"
+        ),
+        "{}",
+        error.message
+    );
+    let hessian = format!("{scf}[hessian]\n");
+    assert_eq!(planned(&format!("{hessian}{response}")), planned(&hessian));
 }
 
 /// A key lives in the table of the step that reads it (`docs/rules.md`,
@@ -310,7 +336,7 @@ fn a_step_table_plans_nothing() {
 /// key, not an unknown field.
 #[test]
 fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
-    let hessian = format!("calculation = \"hessian\"\n{MOLECULE}{ERI}");
+    let hessian = format!("{MOLECULE}{ERI}");
     let text = format!("{hessian}[scf]\nmax_iterations = 7\n[scf.response]\nmax_iterations = 9\n");
     let config = parse(&text);
     assert_eq!(config.options::<ScfStep>().max_iterations, 7);
@@ -322,7 +348,7 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
         format!("config:{line}: [hessian_response] is spelled [scf.response]")
     );
 
-    let mp2 = format!("calculation = \"mp2_hessian\"\n{MOLECULE}{ERI}");
+    let mp2 = format!("{MOLECULE}{ERI}");
     // Each moved key: the base it is read under, its old table and key,
     // its new table and key, a value off the default, and the new table's
     // options and defaults, as `Debug` prints them.
@@ -460,4 +486,164 @@ fn every_examples_dry_budget_is_as_before() {
     }
     let before = std::fs::read_to_string(&golden).unwrap();
     assert!(text == before, "the dry budgets moved:\n{text}");
+}
+
+/// The refusal of `tables` over water, planned dry: its kind and message.
+fn refusal(tables: &str) -> (ErrorKind, String) {
+    let text = format!("{MOLECULE}{ERI}{tables}");
+    let error = fb_steps::run(parse(&text), Backing::Dry)
+        .err()
+        .expect("refused");
+    (error.kind, error.message)
+}
+
+/// The four refusals of the tables (`docs/step.tmp.md`, "The four rules";
+/// `docs/rules.md`, "The step contract", the refusals' row), each
+/// `InvalidConfig` at the table's line, through [`fb_steps::run`], the
+/// binary's call: a table that names no step, refused as the config is
+/// read; a table for a step the plan does not hold; a property the run's
+/// method does not implement, naming the property and the method; and a
+/// property with no method table, naming the fix, as is a config with no
+/// step's table at all.
+#[test]
+fn each_refusal_names_its_table_at_its_line() {
+    let line = format!("{MOLECULE}{ERI}").matches('\n').count() + 1;
+    let at = |n: usize| format!("config:{}:", line + n);
+
+    let error = Config::parse(&format!("{MOLECULE}{ERI}[scf]\n[gradiant]\n"), &dir()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    assert!(
+        error
+            .message
+            .starts_with(&format!("{} unknown field `gradiant`", at(1))),
+        "{}",
+        error.message
+    );
+
+    let (kind, message) = refusal("[scf]\n[mp2_density]\n");
+    assert_eq!(kind, ErrorKind::InvalidConfig);
+    assert!(
+        message.starts_with(&format!(
+            "{} [mp2_density] is set, but the plan does not hold step 'mp2_density'",
+            at(1)
+        )),
+        "{message}"
+    );
+
+    let (kind, message) = refusal("[mp2]\n[cubic]\n");
+    assert_eq!(kind, ErrorKind::InvalidConfig);
+    assert!(
+        message.starts_with(&format!(
+            "{} [cubic] asks for the cubic of the run's method, mp2, which has none",
+            at(1)
+        )),
+        "{message}"
+    );
+
+    for property in ["gradient", "hessian", "cubic", "multipoles"] {
+        let (kind, message) = refusal(&format!("[{property}]\n"));
+        assert_eq!(kind, ErrorKind::InvalidConfig, "[{property}]");
+        assert!(
+            message.starts_with(&format!("{} [{property}] asks for the {property}", at(0)))
+                && message.ends_with("no method table is set: add [scf]"),
+            "{message}"
+        );
+    }
+
+    let error = fb_steps::run(parse(MOLECULE), Backing::Dry)
+        .err()
+        .expect("refused");
+    assert_eq!(error.kind, ErrorKind::InvalidConfig);
+    assert!(
+        error.message.ends_with("add [scf] for the SCF's run"),
+        "{}",
+        error.message
+    );
+}
+
+/// A run is its tables (`docs/rules.md`, "The step contract", the
+/// request's row): `[scf]` is the SCF's run and `[mp2]` MP2's, whose top
+/// is the run's method; with no method table each table present is a
+/// request with its closure, `[overlap]` alone, `[guess]` alone, `[eri]`
+/// alone with the metric it reads; and every example plans the steps its
+/// `calculation` planned at the parent commit, recorded here.
+#[test]
+fn a_run_is_its_tables() {
+    let water = format!("{MOLECULE}{ERI}");
+    assert_eq!(planned(&format!("{MOLECULE}[overlap]\n")), ["overlap"]);
+    assert_eq!(planned(&format!("{MOLECULE}[guess]\n")), ["guess"]);
+    assert_eq!(
+        planned(&format!("{water}write = true\n")),
+        ["metric", "eri"]
+    );
+    let chain = [
+        "overlap",
+        "core_hamiltonian",
+        "guess",
+        "orthogonalizer",
+        "metric",
+        "eri",
+    ];
+    assert_eq!(
+        planned(&format!("{water}[scf]\n")),
+        [&chain[..], &["scf"]].concat()
+    );
+    let mp2 = planned(&format!("{water}[mp2]\n"));
+    assert_eq!(mp2, [&chain[..], &["scf", "mp2_pairs", "mp2"]].concat());
+    assert_eq!(planned(&format!("{water}[scf]\n[mp2]\n")), mp2);
+
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let scf = "overlap core_hamiltonian guess orthogonalizer metric eri scf";
+    let hessian = "mo_store one_electron_gradient df_gradient gradient hessian_shell \
+                   hessian_response one_electron_hessian df_hessian hessian";
+    let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response \
+                        mp2_df_gradient mp2_gradient";
+    let recorded = [
+        ("conventional_rhf", scf.to_owned()),
+        ("conventional_rohf", scf.to_owned()),
+        (
+            "cubic",
+            format!("{scf} {hessian} one_electron_cubic df_cubic cubic_response cubic"),
+        ),
+        (
+            "gradient",
+            format!("{scf} one_electron_gradient df_gradient gradient"),
+        ),
+        ("guess", "guess".to_owned()),
+        ("hessian", format!("{scf} {hessian}")),
+        ("localization", format!("{scf} localization")),
+        ("mixed", scf.to_owned()),
+        ("mp2", format!("{scf} mp2_pairs mp2")),
+        ("mp2_gradient", format!("{scf} {mp2_gradient}")),
+        (
+            "mp2_hessian",
+            format!(
+                "{scf} mo_store hessian_shell hessian_response {mp2_gradient} mp2_df_hessian \
+                 mp2_hessian_amplitudes mp2_hessian_response mp2_hessian"
+            ),
+        ),
+        ("multipoles", format!("{scf} multipoles")),
+        ("overlap", "overlap".to_owned()),
+        ("resources", scf.to_owned()),
+        ("rhf", scf.to_owned()),
+        ("rohf", scf.to_owned()),
+        ("stability", format!("{scf} stability")),
+        ("two_gpus", scf.to_owned()),
+    ];
+    let mut names: Vec<String> = std::fs::read_dir(&examples)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let listed: Vec<String> = recorded.iter().map(|(n, _)| (*n).to_owned()).collect();
+    assert_eq!(names, listed, "the examples");
+    for (name, steps) in recorded {
+        let config = Config::read(&examples.join(format!("{name}.toml"))).unwrap();
+        let bus = MainBus::setup(config, Backing::Dry).unwrap();
+        let plan = plan(bus).unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names.join(" "), steps, "{name}");
+    }
 }

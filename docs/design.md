@@ -36,21 +36,21 @@ written before its milestone: the packing, the slabs `G` and `X` and
 their build, the triangle pass, the split over GPUs, what it holds and
 what refuses it, with the issue that builds each piece.
 [`mp2.md`](mp2.md), the closed-shell DF-MP2 energy under
-`calculation = "mp2"`, is a method's page of the same kind: the
+`[mp2]`, is a method's page of the same kind: the
 transform and the pair phase, the two steps, the `[mp2]` table, what it
 holds in each regime, and the bars.
 [`mp2_gradient.md`](mp2_gradient.md), the DF-MP2 gradient under
-`calculation = "mp2_gradient"`, is written before its milestone as the
+`[mp2]` with `[gradient]`, is written before its milestone as the
 conventional ERI's was: the densities, the Lagrangian, the Z-vector and
 the store with every factor fixed, the five steps and what each holds,
 the bars, and the issue that builds each piece.
 [`mp2_hessian.md`](mp2_hessian.md), the DF-MP2 Hessian under
-`calculation = "mp2_hessian"`, is written the same way: the 2n+1 form
+`[mp2]` with `[hessian]`, is written the same way: the 2n+1 form
 with no derivative Z-vector, the first-order response and the Hessian's
 three parts, the steps and what each holds, the bars, the dense script
 that checked the equations, and the issue that builds each piece.
 [`cubic.md`](cubic.md), the DF-RHF cubic force constants under
-`calculation = "cubic"`, is written the same way: the 2n + 1 form over a
+`[scf]` with `[cubic]`, is written the same way: the 2n + 1 form over a
 robust fit in four groups by integral derivative order, the CPHF's
 residual at first order, the passes, steps and files, the bars, the model
 that checked the equations, and the issue that builds each piece.

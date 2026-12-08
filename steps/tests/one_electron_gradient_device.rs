@@ -8,7 +8,7 @@
 //! (`cpp-final:test/gtest/data/gradient/gradient.json`), its
 //! provenance inside, written by `tools/emit/gradient_reference.py`. The
 //! test builds its own plan, the chain to the SCF and the step after it,
-//! so the step runs without the device steps `calculation = "gradient"`
+//! so the step runs without the device steps `[scf]` with `[gradient]`
 //! adds beside it.
 //!
 //! **The bar, one run.** Every component of each term within 1e-8
@@ -34,8 +34,8 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor};
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
-    OneElectronGradientStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, OneElectronGradientStep,
+    OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -73,7 +73,7 @@ fn rows(v: &Value) -> Vec<f64> {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_one_electron_terms_match_pyscfs() {
     let case = case("h2o_ccpvdz");
-    let config = common::loaded("h2o_ccpvdz", Calculation::Gradient);
+    let config = common::loaded("h2o_ccpvdz", "[gradient]\n");
 
     let mut dag = Dag::new();
     dag.add(OverlapStep)

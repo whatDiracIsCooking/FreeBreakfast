@@ -406,8 +406,7 @@ kernel accumulated (below):
 | Zn(gly)₂, the same sets | 12.2 s | 2.14 s | `⟨2,2,3⟩`, 2,730 cells, 0.67 s | 97,050 cells, 0.012 s |
 | gly5, cc-pVDZ / cc-pVDZ-JKFIT | 0.52 s | 0.50 s | `⟨0,0,0⟩`, 1,321,334 cells, 0.076 s | unchanged |
 
-**The conventional ERI**, timed through the binary (`calculation =
-"rhf"`, `[eri] mode = "conventional"`, the `eri` step's run in
+**The conventional ERI**, timed through the binary (`[scf]`, `[eri] mode = "conventional"`, the `eri` step's run in
 `timing.json`, which holds the build and its host packing), not a launch
 at a time: ZnH₂ in cc-pVDZ, 53 AOs, 90.7 s; Zn(gly)₂, 223 AOs, 628 s;
 benzene (`tests/data/benzene.xyz`), 114 AOs and no deep contraction,

@@ -13,9 +13,10 @@ use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde::Deserialize;
 
-use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
+use crate::steps::mp2::Mp2Step;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
@@ -35,18 +36,18 @@ pub struct GradientStep;
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, GradientStep, ScfStep};
+/// use fb_steps::{Config, GradientStep};
 ///
-/// let base = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(!config.options::<GradientStep>().terms && config.requests::<ScfStep>());
+/// assert!(!config.options::<GradientStep>().terms);
 /// let text = format!("{base}[gradient]\nterms = true\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
 /// assert!(config.options::<GradientStep>().terms);
 /// let error = Config::parse(&format!("{base}[gradient]\nfused = true\n"), Path::new("."))
 ///     .unwrap_err();
-/// assert!(error.message.starts_with("config:9: unknown field `fused`"), "{}", error.message);
+/// assert!(error.message.starts_with("config:8: unknown field `fused`"), "{}", error.message);
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -72,27 +73,25 @@ impl Table for GradientTable {
         self.write
     }
 
-    /// Where the config asks for the gradient: under `"mp2_gradient"`,
-    /// whose gradient's files are `[mp2_gradient]`'s, a load or write
-    /// refused, `[gradient]` giving it `terms` alone; an open shell
-    /// refused, `Unsupported` at `[molecule]`'s spin line.
+    /// Where the config asks for the gradient: under `[mp2]`, whose
+    /// gradient's files are `[mp2_gradient]`'s, a load or write refused,
+    /// `[gradient]` giving it `terms` alone; an open shell refused,
+    /// `Unsupported` at `[molecule]`'s spin line.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.requests::<GradientStep>() {
+        if !config.written::<GradientStep>() {
             return Ok(());
         }
-        if config.calculation == Some(Calculation::Mp2Gradient)
-            && (self.load || self.write.is_some())
-        {
+        if config.written::<Mp2Step>() && (self.load || self.write.is_some()) {
             return Err(Error::config(format!(
-                "{}: [gradient] load or write beside calculation = \"mp2_gradient\", \
-                 whose gradient's files are [mp2_gradient]'s",
+                "{}: [gradient] load or write beside [mp2], whose gradient's files are \
+                 [mp2_gradient]'s",
                 config.tables.at(GradientStep::TABLE).unwrap_or_default()
             )));
         }
         if dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: calculation = \"gradient\" is the \
-                 closed-shell DF-RHF gradient",
+                "{}: [molecule] multiplicity = {}: [gradient] is the closed-shell DF-RHF \
+                 gradient",
                 config.molecule.at, config.molecule.multiplicity
             )));
         }

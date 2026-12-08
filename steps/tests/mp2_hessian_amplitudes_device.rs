@@ -1,6 +1,6 @@
 //! `mp2_hessian_amplitudes` on a card (tier 4, `docs/mp2_hessian.md`, "The
 //! first-order response", "The Hessian", "The bars"): the DF-MP2 Hessian's
-//! amplitudes' loop through `calculation = "mp2_hessian"`'s own plan,
+//! amplitudes' loop through `[mp2]` with `[hessian]`'s own plan,
 //! `hessian_response` keeping its whole stacks for it.
 //!
 //! The SCF is loaded from `h2o_skew_ccpvdz`, the dense script's skew water
@@ -38,8 +38,8 @@ mod common;
 
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
-    Calculation, Config, EriStep, HessianResponseStep, MainBus, Mp2DensityStep,
-    Mp2HessianAmplitudesStep, Mp2Step, ScfStep,
+    Config, EriStep, HessianResponseStep, MainBus, Mp2DensityStep, Mp2HessianAmplitudesStep,
+    Mp2Step, ScfStep,
 };
 use serde_json::Value;
 
@@ -51,14 +51,11 @@ const PART_BAR: f64 = 1e-9;
 /// A placement against the plain run, of each array's largest element.
 const PLACEMENT_BAR: f64 = 1e-10;
 
-/// The skew water's config under `calculation = "mp2_hessian"`, its SCF
+/// The skew water's config under `[mp2]` with `[hessian]`, its SCF
 /// loaded, `frozen` orbitals out of the correlation, `[hessian]` at the
 /// tight CPHF.
 fn water(frozen: usize) -> Config {
-    let config = common::mp2_hessian(
-        common::loaded("h2o_skew_ccpvdz", Calculation::Hessian),
-        frozen,
-    );
+    let config = common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", "[hessian]\n"), frozen);
     assert_eq!(
         config.options::<fb_steps::HessianResponseStep>().tolerance,
         Some(common::TIGHT_CPHF)

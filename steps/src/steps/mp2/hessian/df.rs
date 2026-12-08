@@ -11,7 +11,7 @@
 //! each term `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, in
 //! hartree/bohr².
 //!
-//! `calculation = "mp2_hessian"` plans it ([`planned`]); with
+//! `[mp2]` with `[hessian]` plans it ([`planned`]); with
 //! it `mp2_df_gradient` keeps what the step reads, and the step demands
 //! its cross terms' least of the `eri` step, which makes the ERI buffer at
 //! it.
@@ -189,7 +189,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or no `[eri]`; when the plan does
-    /// not keep `mp2_df_gradient`'s sides (no `calculation = "mp2_hessian"`); for a load of
+    /// not keep `mp2_df_gradient`'s sides (no `[mp2]` with `[hessian]`); for a load of
     /// `mp2_df_gradient` when this step does not load, its kept sides being
     /// in no file. `Unsupported`: a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
@@ -202,7 +202,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
         if !planned(config) {
             return Err(Error::config(format!(
-                "the {} step runs under calculation = \"mp2_hessian\", which keeps \
+                "the {} step runs under [mp2] with [hessian], which keeps \
                  mp2_df_gradient's sides for it",
                 Self::NAME
             )));

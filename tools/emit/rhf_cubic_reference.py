@@ -2,12 +2,12 @@
 """Write the references the DF-RHF cubic force constants' device test
 reads (`steps/tests/cubic_device.rs`, #2807): Richardson central
 differences of this tree's own analytic DF-RHF Hessian, the
-`free-breakfast` binary's `calculation = "hessian"` at displaced
+`free-breakfast` binary's `[scf]` with `[hessian]` at displaced
 geometries (`docs/cubic.md`, "The decisions", "The bars").
 
 Two cases, each unscreened (`[eri] schwarz_threshold = 0`, so no shell
 pair enters or leaves between displacements), at `[scf]
-commutator_tolerance` 1e-10 and the CPHF's `[hessian] tolerance` 1e-10,
+commutator_tolerance` 1e-10 and the CPHF's `[scf.response] tolerance` 1e-10,
 the cubic's default (`docs/cubic.md`, "The CPHF's residual"):
 
 - `h2o`: the skew water (`df_reference.WATER_SKEW`) in cc-pVDZ /
@@ -71,7 +71,7 @@ then each case's orbital and aux basis files and its `xyz` and `config`
 text, in that order, cases by name; the guard test recomputes it and
 fails when any no longer hashes to the file's value. Each case also
 stores the centre's Hessian, `hessian`, which the device test's own
-Hessian, at the stored `xyz` and `config` under `calculation = "cubic"`,
+Hessian, at the stored `xyz` and `config` with `[cubic]`,
 is held to first, within `epsilon`: a change to the chain the reference
 has not seen.
 
@@ -167,9 +167,8 @@ def xyz_text(atoms: list[tuple[str, tuple[float, ...]]]) -> str:
 
 
 def config_text(case: dict, scale: float = 1.0) -> str:
-    """The run's config less its `calculation` line, the tolerances divided
-    by `scale`: the device test prepends `calculation = "cubic"`, this
-    script `calculation = "hessian"`."""
+    """The run's config less its request table, the tolerances divided by
+    `scale`: the device test appends `[cubic]`, this script `[hessian]`."""
     return (
         'output = "fbf_output"\n\n'
         '[molecule]\nxyz = "molecule.xyz"\n\n'
@@ -177,7 +176,7 @@ def config_text(case: dict, scale: float = 1.0) -> str:
         f'[eri]\naux_basis = "{case["aux_basis"][0]}"\nschwarz_threshold = 0.0\n\n'
         f"[scf]\ncommutator_tolerance = {SCF_TOLERANCE / scale!r}\n"
         f"energy_tolerance = {1e-10 / scale!r}\nmax_iterations = 200\n\n"
-        f"[hessian]\ntolerance = {CPHF_TOLERANCE / scale!r}\n"
+        f"[scf.response]\ntolerance = {CPHF_TOLERANCE / scale!r}\n"
         f"max_iterations = {CPHF_SWEEPS}\n"
     )
 
@@ -202,7 +201,7 @@ class Runner:
         run.mkdir()
         (run / "molecule.xyz").write_text(xyz_text(atoms))
         config = run / "run.toml"
-        config.write_text('calculation = "hessian"\n' + config_text(case, scale))
+        config.write_text(config_text(case, scale) + "\n[hessian]\n")
         start = time.monotonic()
         done = subprocess.run(
             [str(self.binary), str(config)], capture_output=True, text=True

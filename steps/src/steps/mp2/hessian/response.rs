@@ -4,7 +4,7 @@
 //! against the field. This module is private, so rustdoc publishes no page
 //! for this header; the spec is on [`Mp2HessianResponseStep`]'s page.
 //!
-//! `calculation = "mp2_hessian"` plans it ([`planned`]); it demands its
+//! `[mp2]` with `[hessian]` plans it ([`planned`]); it demands its
 //! two calls' least of the `eri` step, which makes the ERI buffer at it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"): `mp2_response_hessian.npy`,
@@ -389,8 +389,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
     /// at the least this step demands of it.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or `[eri]`, under a calculation other
-    /// than `"mp2_hessian"`, or with `mp2_response` loaded, which keeps no
+    /// `InvalidConfig` with no `[mp2]` or `[eri]`, with no `[hessian]`, or with `mp2_response` loaded, which keeps no
     /// `G(P_AO)`. `Unsupported`: a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under a
     /// call's least ([`EriManager::lambda_derivative_fits`],
@@ -402,7 +401,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
         if !planned(config) {
             return Err(Error::config(format!(
-                "the {} step runs under calculation = \"mp2_hessian\"",
+                "the {} step runs under [mp2] with [hessian]",
                 Self::NAME
             )));
         }

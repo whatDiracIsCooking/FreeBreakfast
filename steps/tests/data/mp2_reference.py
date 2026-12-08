@@ -2,7 +2,7 @@
 
 Each case is a DF-RHF (`scf.RHF(mol).density_fit(auxbasis=...)`, converged
 to 1e-12 Eh) followed by `mp.dfmp2.DFMP2` over the SCF's own fit, as
-`calculation = "mp2"` is, with `frozen` the lowest occupied orbitals left
+`[mp2]` is, with `frozen` the lowest occupied orbitals left
 out (water's 1 and CO's 2 are the chemical cores, `[mp2] frozen_core =
 true`'s; `h2o_ccpcvdz_ae` is the all-electron core-valence case, cc-pCVDZ
 over cc-pCVDZ-acCD-6-6, `frozen_core = false`). The orbital and fitting

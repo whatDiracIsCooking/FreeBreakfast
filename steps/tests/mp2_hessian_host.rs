@@ -1,4 +1,4 @@
-//! `calculation = "mp2_hessian"` with no device (tier 3,
+//! `[mp2]` with `[hessian]` with no device (tier 3,
 //! `docs/mp2_hessian.md`, "Steps", "Config"): the chain planned and
 //! budgeted dry, and its refusals, each an `Error` value.
 //!
@@ -35,12 +35,17 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{Config, DEFAULT_MEM_PER_GPU, HessianResponseStep, MainBus, plan, run};
 
-/// `xyz`'s `calculation = "mp2_hessian"` in cc-pVDZ / cc-pVDZ-JKFIT,
+/// `xyz`'s `[mp2]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`
 /// after them.
 fn text(xyz: &str, molecule: &str, eri: &str, tables: &str) -> String {
+    // The request, but a table `tables` spells.
+    let request: String = ["[mp2]\n", "[hessian]\n"]
+        .into_iter()
+        .filter(|h| !tables.contains(h))
+        .collect();
     format!(
-        "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"{xyz}\"\n{molecule}[basis]\nname = \
+        "{request}[molecule]\nxyz = \"{xyz}\"\n{molecule}[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}{tables}"
     )
 }
@@ -168,9 +173,9 @@ fn a_set_tolerance_is_kept() {
     assert_eq!(request.tolerance(set), 1e-10);
 }
 
-/// Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, a
-/// `[hessian]` load or write, a moment's derivative past none, and a
-/// `[gradient]`.
+/// Setup refuses what MP2's gradient and the SCF's Hessian refuse, a
+/// `[hessian]` load or write and a moment's derivative past none; a
+/// `[gradient]` beside it requests MP2's gradient, which the plan holds.
 #[test]
 fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
     let open = text("h2o.xyz", "charge = 1\nmultiplicity = 2\n", "", "");
@@ -178,7 +183,7 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("multiplicity = 2"), "{error}");
 
-    let conventional = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+    let conventional = "[mp2]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                         [basis]\nname = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n";
     let error = refused("the conventional mode", config(conventional).and_then(dry));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
@@ -205,10 +210,13 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("moment_derivatives = 2"), "{error}");
 
-    let spelled = text("h2o.xyz", "", "", "[gradient]\nterms = true\n");
-    let error = refused("a [gradient]", config(&spelled));
-    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(error.message.contains("[gradient] is set"), "{error}");
+    // `[gradient]` under MP2 requests MP2's gradient, which the Hessian's
+    // plan holds already: the same steps, the gradient's terms apart.
+    let edges = |tables: &str| {
+        let plan = dry(config(&text("h2o.xyz", "", "", tables)).unwrap()).unwrap();
+        plan.edges().into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+    };
+    assert_eq!(edges("[gradient]\nterms = true\n"), edges(""));
 }
 
 /// gly5's plan under a device cap 256 MiB under what it takes at the
@@ -270,8 +278,9 @@ fn a_device_caps_refusal_names_the_mp2_grant_that_fits() {
     assert!(!lines.contains("made again"), "{lines}");
 }
 
-/// The stand-ins are gone: `"mp2_gradient"` reads none of the DF-MP2
-/// Hessian's step tables.
+/// The stand-ins are gone: `[mp2]` with `[gradient]` plans none of the
+/// DF-MP2 Hessian's steps, so each of their tables is left over, refused
+/// at its line naming its step.
 #[test]
 fn mp2_gradient_reads_no_hessian_table() {
     for table in [
@@ -281,11 +290,16 @@ fn mp2_gradient_reads_no_hessian_table() {
         "mp2_hessian",
     ] {
         let spelled = format!(
-            "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
+            "[mp2]\n[gradient]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
              \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[{table}]\n"
         );
-        let error = refused(table, config(&spelled));
+        let error = refused(table, config(&spelled).and_then(dry));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        assert!(error.message.contains("does not read it"), "{error}");
+        assert!(
+            error.message.starts_with(&format!(
+                "config:9: [{table}] is set, but the plan does not hold step '{table}'"
+            )),
+            "{error}"
+        );
     }
 }

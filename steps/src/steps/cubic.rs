@@ -1,4 +1,4 @@
-//! The `cubic` step, the last of `calculation = "cubic"` (`docs/cubic.md`,
+//! The `cubic` step, the last of `[scf]` with `[cubic]` (`docs/cubic.md`,
 //! "Steps", "What a run writes"): on gpu0 under its lock, the sum of the
 //! four groups E3, E2, E1 and E0 that `one_electron_cubic`, `df_cubic` and
 //! `cubic_response` left on the host, the full Cartesian tensor
@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(sum_rule(&z, x), 0.0);
     }
 
-    /// `calculation = "cubic"`'s plan, dry (`docs/cubic.md`, "Config",
+    /// `[scf]` with `[cubic]`'s plan, dry (`docs/cubic.md`, "Config",
     /// "Steps"): the Hessian's steps then `one_electron_cubic`, `df_cubic`,
     /// `cubic_response` and `cubic`, whose three readers of
     /// `hessian_response` request its first-order stacks and a CPHF
@@ -576,8 +576,9 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let text = |extra: &str| {
             format!(
-                "calculation = \"cubic\"\n{extra}[molecule]\nxyz = \"h2o.xyz\"\n\
-                 [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
+                "{extra}[molecule]\nxyz = \"h2o.xyz\"\n\
+                 [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                 [scf]\n[cubic]\n"
             )
         };
         let config = |t: &str| {

@@ -1,6 +1,6 @@
 //! The `stability` step with no device: `[scf.stability]`'s keys refused out
-//! of range, and its triplet kinds at a triplet, the table read beside `calculation =
-//! "rhf"`, `"localization"`, `"gradient"` and `"hessian"`, which plan the
+//! of range, and its triplet kinds at a triplet, the table read beside `[scf]` alone,
+//! `[scf.localization]`, `[gradient]` and `[hessian]`, which plan the
 //! step after the SCF only when it is set, and its scratch budgeted
 //! exactly, dry (`docs/programming_model.md`, "The MainBus and its
 //! steps").
@@ -16,11 +16,11 @@ use fb_steps::{Config, EriManager, EriStep, MainBus, plan};
 /// The ledger's alignment of a region.
 const ALIGN: u64 = 256;
 
-/// Water in cc-pVDZ over cc-pVDZ-JKFIT, `calculation = "rhf"`, and the
+/// Water in cc-pVDZ over cc-pVDZ-JKFIT, `[scf]`, and the
 /// TOML `tail` after.
 fn water(tail: &str) -> String {
     format!(
-        "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n{tail}[basis]\n\
+        "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n{tail}[basis]\n\
          name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
     )
 }
@@ -103,21 +103,21 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
     }
 }
 
-/// `[scf.stability]` is read beside `calculation = "localization"`,
-/// `"gradient"` and `"hessian"` as beside `"rhf"`: each plans the step
-/// when the table is set, after the SCF (it reads `scf` and `eri`), and
-/// not without it.
+/// `[scf.stability]` is read beside `[scf.localization]`, `[gradient]`
+/// and `[hessian]` as beside `[scf]` alone: each plans the step when the
+/// table is set, after the SCF (it reads `scf` and `eri`), and not
+/// without it.
 #[test]
-fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
+fn the_check_is_planned_after_the_scf_beside_the_later_requests() {
     let dir = common::geometry("");
-    for calculation in ["rhf", "localization", "gradient", "hessian"] {
-        let base = water("").replace("\"rhf\"", &format!("\"{calculation}\""));
+    for request in ["", "[scf.localization]\n", "[gradient]\n", "[hessian]\n"] {
+        let base = format!("{}{request}", water(""));
         let plain =
             plan(MainBus::setup(Config::parse(&base, &dir).unwrap(), Backing::Dry).unwrap())
                 .unwrap();
         assert!(
             plain.edges().iter().all(|(name, _)| *name != "stability"),
-            "{calculation}: no [scf.stability], no step"
+            "{request}: no [scf.stability], no step"
         );
         let text = format!("{base}[scf.stability]\nkind = \"both\"\n");
         let config = Config::parse(&text, &dir).unwrap();
@@ -127,17 +127,16 @@ fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
             .iter()
             .find(|(name, _)| *name == "stability")
             .map(|(_, reads)| reads.clone());
-        let reads =
-            reads.unwrap_or_else(|| panic!("{calculation}: [scf.stability] plans the step"));
+        let reads = reads.unwrap_or_else(|| panic!("{request}: [scf.stability] plans the step"));
         assert!(
             reads.contains(&"scf") && reads.contains(&"eri"),
-            "{calculation}: the check reads the SCF and the ERI: {reads:?}"
+            "{request}: the check reads the SCF and the ERI: {reads:?}"
         );
         planned.budget(&Executor::new(2)).unwrap();
     }
 }
 
-/// `calculation = "rhf"` plans the step only with `[scf.stability]`, and its
+/// `[scf]` plans the step only with `[scf.stability]`, and its
 /// dry budget holds the step's scratch on gpu0 exactly: the gaps and the
 /// preconditioner, the product's left factors, `G C_o` blocks and sums at
 /// the pass's width, the Ritz vectors and the Davidson's tenants at a

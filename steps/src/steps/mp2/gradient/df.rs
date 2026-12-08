@@ -53,7 +53,7 @@ pub struct Mp2DfGradientStep;
 /// under `[gradient] terms`, Coulomb's (Γᴶ's, Wᴶ) with exchange's (the
 /// store's, Wᴷ, the MP2's Γ in it) apart.
 ///
-/// When the plan has `mp2_df_hessian` (`calculation = "mp2_hessian"`) it
+/// When the plan has `mp2_df_hessian` (`[mp2]` with `[hessian]`) it
 /// keeps what that step's cross terms read, each `n_aux × n_occ × n_mo`
 /// fitted in the same call of [`EriManager::fit`] as S: `c = L⁻ᵀ T`, the
 /// fitted pairs, and `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ`, the separable store without
@@ -219,7 +219,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// ([`EriManager::coulomb_vector_fits`]), of pass two ([`EriManager::three_center_fits`]) or of
     /// the fit, `2 n_aux` doubles; S⁰ and T that with B_ia, Γ_ia and its transposed copy pass the
     /// host cap, naming their bytes and the cap's, and naming `mp2_df_hessian` when they hold its
-    /// kept sides (`calculation = "mp2_hessian"`: each slab `2 n_aux n_occ n_mo + n_aux n_act
+    /// kept sides (`[mp2]` with `[hessian]`: each slab `2 n_aux n_occ n_mo + n_aux n_act
     /// n_vir`).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;

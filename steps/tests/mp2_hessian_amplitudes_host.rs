@@ -1,7 +1,7 @@
 //! `mp2_hessian_amplitudes` with no device (tier 3, `docs/mp2_hessian.md`,
 //! "What it holds"): the step planned and budgeted dry on water, and each
 //! of its plan's refusals by name, an `Error` value from a dry budget.
-//! Each case builds the graph itself under `calculation = "mp2_hessian"`,
+//! Each case builds the graph itself under `[mp2]` with `[hessian]`,
 //! the step's own chain without the rest of the calculation's plan.
 //!
 //! - Water with its core frozen: the step in the budget's table, every
@@ -15,7 +15,7 @@
 //!   it, `InvalidConfig` naming the key, its value and the bytes.
 //! - `[mp2] mem_per_gpu` where every atom's batch fits but leaves the
 //!   phase narrow: the batch of the fewest phase tasks, one atom.
-//! - The step in a graph under `calculation = "mp2_gradient"`:
+//! - The step in a graph under `[mp2]` with `[gradient]`:
 //!   `InvalidConfig` naming `"mp2_hessian"`.
 //! - `[eri] mem_per_gpu` a byte under the least of the calculation's
 //!   calls, the fitted derivative transform's among them: `Unsupported`
@@ -37,11 +37,15 @@ use fb_steps::{
     Mp2PairsStep, Mp2Step, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
-/// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `calculation =
-/// "mp2_hessian"`, `eri` appended to `[eri]` and `tables` after `[scf]`.
+/// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `[mp2]` with `[hessian]`, `eri` appended to `[eri]` and `tables` after `[scf]`.
 fn config(eri: &str, tables: &str) -> Config {
+    // The request, but a table `tables` spells.
+    let request: String = ["[mp2]\n", "[hessian]\n"]
+        .into_iter()
+        .filter(|h| !tables.contains(h))
+        .collect();
     let text = format!(
-        "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
+        "{request}[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}[scf]\n{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();

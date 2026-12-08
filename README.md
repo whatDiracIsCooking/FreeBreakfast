@@ -55,8 +55,6 @@ it. The density-fitted RHF energy of water, cut down from
 `examples/rhf.toml`, which carries every key with its default:
 
 ```toml
-calculation = "rhf"
-
 [molecule]
 xyz = "water.xyz"               # Angstrom, relative to this file
 
@@ -65,6 +63,8 @@ name = "cc-pvdz"                # a compiled-in name, or a BSE JSON path
 
 [eri]
 aux_basis = "cc-pvdz-jkfit"     # or "acCD", generated from [basis]
+
+[scf]                           # the method: the tables are the request
 ```
 
 ```sh

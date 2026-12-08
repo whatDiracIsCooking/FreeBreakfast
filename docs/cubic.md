@@ -1,6 +1,6 @@
 # Rust rebuild: the DF-RHF cubic force constants
 
-This page is the design of record for `calculation = "cubic"`: the third
+This page is the design of record for `[scf]` with `[cubic]`: the third
 nuclear derivative `E^xyz` of the closed-shell density-fitted RHF energy,
 `(3 n_atom)³` in hartree/bohr³, and the cubic force constants in the
 Hessian's normal modes. It is written before the code, as
@@ -447,7 +447,7 @@ The verdicts:
 
 ### Config
 
-`calculation = "cubic"` is the chain to the SCF, the gradient, the
+`[scf]` with `[cubic]` is the chain to the SCF, the gradient, the
 Hessian, then the cubic. A multiplicity above 1 is refused in setup, as
 the Hessian refuses it, and so is a basis past the cubic kernels' reach,
 `Unsupported` through `EriManager::derivatives_reach`'s cubic arm; so is
@@ -458,7 +458,7 @@ stores do not take. An optional `[cubic]` table:
 |---|---|---|
 | `terms` | `false` | Write the four groups beside their sum, each with Coulomb and exchange apart where it has them |
 
-Under `calculation = "cubic"`, the cubic's steps that read
+Under `[scf]` with `[cubic]`, the cubic's steps that read
 `hessian_response` request of it its first-order stacks and a CPHF
 tolerance of at most 1e-10 ("The CPHF's residual"), folded by the
 planner (`REQUEST` in `steps/src/steps/cubes.rs`; [`step.tmp.md`](step.tmp.md),
@@ -532,7 +532,7 @@ groups are its list's host arrays too; its load reads the tensor and
 `hessian_response` keeps its first-order stacks for them where they
 request them (#2797, #2919), its stacks written as
 `overlap_derivative_whole_mo.npy` and `first_order_fock_whole_mo.npy`;
-`calculation = "hessian"` and `"mp2_hessian"`, with no such reader, plan
+`[scf]` with `[hessian]` and `[mp2]` with `[hessian]`, with no such reader, plan
 and write what they did.
 
 ### What a run writes
@@ -625,7 +625,7 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 
 ### What a run measured
 
-`calculation = "cubic"` in cc-pVDZ / cc-pVDZ-JKFIT, the CUDA release
+`[scf]` with `[cubic]` in cc-pVDZ / cc-pVDZ-JKFIT, the CUDA release
 binary at ecf76b39 (#2840) with #2854's log lines, one run a molecule on
 2026-12-07 under the card's lock, with `[eri]`, `[scf]` and `[hessian]` at
 their defaults (so the CPHF at 1e-10 and `[eri] mem_per_gpu` unset,
@@ -633,7 +633,7 @@ their defaults (so the CPHF at 1e-10 and `[eri] mem_per_gpu` unset,
 `[resources]` at `host_task_threads = 4` and `host_compute_threads = 4`.
 The card is one RTX 3080 (sm_86, 10 GB), `devices = [0]`. Water is
 `examples/water.xyz` and benzene is `tests/data/benzene.xyz`. Benzene's
-Hessian was timed alone at 70c465b1, `calculation = "hessian"` at the
+Hessian was timed alone at 70c465b1, `[scf]` with `[hessian]` at the
 same keys: 4.6 s.
 
 Times are each step's `run` from `timing.json`, and the groups are the

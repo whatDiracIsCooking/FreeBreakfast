@@ -1,4 +1,4 @@
-//! `calculation = "hessian"` on a card (tier 4): the whole DF-RHF
+//! `[scf]` with `[hessian]` on a card (tier 4): the whole DF-RHF
 //! Hessian, term by term, against PySCF's `df.hessian.rhf` (auxbasis
 //! response 2) over the same documents, fitting set and geometry
 //! (`data/hessian_reference.py`, its CPHF column by column to 1e-12): a
@@ -66,7 +66,7 @@
 //! bars"), each by one run:
 //!
 //! - **The skew water's Hessian against a central difference of
-//!   `calculation = "gradient"` within 1e-5 hartree/bohr²**, at h = 1e-3
+//!   `[scf]` with `[gradient]` within 1e-5 hartree/bohr²**, at h = 1e-3
 //!   bohr, along two seeded random unit directions v of all the atoms at
 //!   once, `H v` against `(g(+h v) - g(-h v)) / 2h`, each displaced
 //!   gradient a full SCF at the same tolerances: the step model has no
@@ -126,8 +126,8 @@ use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, GradientStep, GradientTable, HessianResponseStep,
-    HessianStep, HessianTable, MainBus, ScfStep, run,
+    Config, EriManager, EriStep, GradientStep, GradientTable, HessianResponseStep, HessianStep,
+    HessianTable, MainBus, ScfStep, run,
 };
 use serde_json::{Value, json};
 
@@ -260,12 +260,12 @@ fn fixture(case: &Value) -> &'static str {
 /// chain at [`tight`]'s tolerances, the run directory's.
 fn config(case: &Value, full: bool) -> Config {
     if !full {
-        return common::loaded(fixture(case), Calculation::Hessian);
+        return common::loaded(fixture(case), "[hessian]\n");
     }
     // FULL CHAIN: the family's representative, the Hessian on the chain
     // from the SAD guess.
     let mut config = common::reference_config(case, "hessian_");
-    config.calculation = Some(Calculation::Hessian);
+    config.set_table("hessian", "").unwrap();
     *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     tight(&mut config);
@@ -554,7 +554,7 @@ fn tier5_two_devices_give_one_gpus_hessian() {
 fn gradient(case: &Value) -> Vec<f64> {
     // FULL CHAIN: a displaced geometry, which no run directory holds.
     let mut config = common::reference_config(case, "hessian_difference_");
-    config.calculation = Some(Calculation::Gradient);
+    config.set_table("gradient", "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     tight(&mut config);
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
@@ -574,7 +574,7 @@ fn displaced(case: &Value, by: f64, v: &[f64], name: &str) -> Value {
 }
 
 /// The skew water in cc-pVDZ / cc-pVDZ-JKFIT along each direction against
-/// the committed central difference of `calculation = "gradient"` at
+/// the committed central difference of `[scf]` with `[gradient]` at
 /// h = [`STEP`], within [`DIFFERENCE_BAR`], after the gradient's guard.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -600,7 +600,7 @@ fn the_skew_water_matches_a_central_difference_of_the_gradient() {
 }
 
 /// The generator (`docs/testing.md`, "Finite-difference references are
-/// generated, not recomputed"): `calculation = "gradient"` at the skew
+/// generated, not recomputed"): `[scf]` with `[gradient]` at the skew
 /// water, the guard's value, and its central difference along each
 /// direction, `(g(+h v) - g(-h v)) / 2h`, each displaced gradient the
 /// whole chain, written to `tests/data/hessian_device_fd.json`. It runs
@@ -975,7 +975,7 @@ struct Solved {
 /// its SCF loaded, with the stability check when `stability`.
 fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved {
     let case = case("h2o");
-    let mut config = common::loaded(fixture(&case), Calculation::Hessian);
+    let mut config = common::loaded(fixture(&case), "[hessian]\n");
     // A Hessian alone requests no ceiling: the default, 1e-6, where unset.
     let tolerance = fb_steps::ResponseRequest::default().tolerance(tolerance);
     let table = config.options_mut::<fb_steps::HessianResponseStep>();
@@ -1303,7 +1303,7 @@ const CARRY_BAR: f64 = 1e-10;
 #[ignore = "tier 4: needs a GPU"]
 fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() {
     let dir = common::fresh_output("hessian_device_first_order");
-    let mut config = common::loaded(fixture(&case("h2o")), Calculation::Hessian);
+    let mut config = common::loaded(fixture(&case("h2o")), "[hessian]\n");
     config.output = Some(dir.clone());
     config.options_mut::<HessianResponseStep>().write = Some(true);
     let mut dag = fb_core_gpu::flow::Dag::new();

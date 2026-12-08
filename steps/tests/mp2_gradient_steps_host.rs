@@ -1,4 +1,4 @@
-//! `calculation = "mp2_gradient"` with no device (tier 3,
+//! `[mp2]` with `[gradient]` with no device (tier 3,
 //! `docs/mp2_gradient.md`, "Steps", "Config", "What it holds"): the chain
 //! planned and budgeted dry, and its refusals, each an `Error` value.
 //!
@@ -30,12 +30,17 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{Config, EriManager, EriStep, MainBus, Mp2DfGradientStep, plan};
 
-/// `xyz`'s `calculation = "mp2_gradient"` in cc-pVDZ / cc-pVDZ-JKFIT,
+/// `xyz`'s `[mp2]` with `[gradient]` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`
 /// after them.
 fn text(xyz: &str, molecule: &str, eri: &str, tables: &str) -> String {
+    // The request, but a table `tables` spells.
+    let request: String = ["[mp2]\n", "[gradient]\n"]
+        .into_iter()
+        .filter(|h| !tables.contains(h))
+        .collect();
     format!(
-        "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"{xyz}\"\n{molecule}[basis]\nname = \
+        "{request}[molecule]\nxyz = \"{xyz}\"\n{molecule}[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}{tables}"
     )
 }
@@ -131,7 +136,7 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_gradients_files() {
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("multiplicity = 2"), "{error}");
 
-    let conventional = "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+    let conventional = "[mp2]\n[gradient]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                         [basis]\nname = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n";
     let error = refused("the conventional mode", config(conventional).and_then(dry));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");

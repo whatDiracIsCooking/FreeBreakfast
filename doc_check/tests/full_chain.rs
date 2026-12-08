@@ -12,20 +12,19 @@
 //! attribute lines directly above it, the reason not empty. A spelling
 //! outside every `fn` (a config's text in a `const`) is held the same way
 //! by the comment lines directly above its line. The marker is the shape of
-//! `// SAFETY:` and `// RELEASE:`. `common::loaded` itself, which names the
-//! calculations it takes, is the one body passed by name.
+//! `// SAFETY:` and `// RELEASE:`. `common::loaded` itself, which takes the
+//! tables its caller names, is the one body passed by name.
 //!
-//! A body plans a downstream step when it spells one of [`MARKERS`]:
-//! `Calculation::Localization`, `Gradient`, `Hessian` or `Mp2` (and so
-//! `Mp2Gradient`), `Calculation::Mp2Hessian` and `Calculation::Cubic`; a
-//! config's text with `calculation = "localization"`, `"gradient"`,
-//! `"hessian"`, `"mp2"`, `"mp2_gradient"`, `"mp2_hessian"` or `"cubic"`; one of
-//! those calculations' tables built (`GradientTable::default()`, `…Table {`)
-//! or `[scf.localization]` set in code (`set_table("scf.localization", …)`);
-//! or a downstream step added to a `Dag` (`.add(GradientStep)`). It is a
-//! text scan, and sees only those spellings: a config built by a helper of
-//! another file, a table parsed from a string that names no
-//! calculation, or a calculation in a raw string, is not seen; and a body that calls `loaded` on one path and
+//! A body plans a downstream step when it spells one of [`MARKERS`]: a
+//! config's text with a table that requests one, `[scf.localization]`,
+//! `[gradient]`, `[hessian]`, `[mp2]` or `[cubic]`, each closed by its
+//! line's end; one of those tables set in code
+//! (`set_table("gradient", …)`) or built (`GradientTable::default()`,
+//! `…Table {`); or a downstream step added to a `Dag`
+//! (`.add(GradientStep)`). It is a text scan, and sees only those
+//! spellings: a config built by a helper of another file, a table parsed
+//! from a string that names none, or a table in a raw string, is not seen;
+//! and a body that calls `loaded` on one path and
 //! runs the chain on another passes, so its `FULL CHAIN` comment is the
 //! reader's, not this check's.
 
@@ -39,16 +38,15 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 44] = [
-    "Calculation::Localization",
-    "Calculation::Gradient",
-    "Calculation::Hessian",
-    "Calculation::Mp2",
-    "calculation = \\\"localization\\\"",
-    "calculation = \\\"gradient\\\"",
-    "calculation = \\\"hessian\\\"",
-    "calculation = \\\"mp2\\\"",
+const MARKERS: [&str; 40] = [
+    "[scf.localization]\\n",
+    "[gradient]\\n",
+    "[hessian]\\n",
+    "[mp2]\\n",
     "set_table(\"scf.localization\"",
+    "set_table(\"gradient\"",
+    "set_table(\"hessian\"",
+    "set_table(\"mp2\"",
     "GradientTable::",
     "HessianTable::",
     "Mp2Table::",
@@ -67,18 +65,15 @@ const MARKERS: [&str; 44] = [
     ".add(Mp2ResponseStep)",
     ".add(Mp2DfGradientStep)",
     ".add(Mp2GradientStep)",
-    "calculation = \\\"mp2_gradient\\\"",
     ".add(MoStoreStep)",
     ".add(MultipolesStep)",
     ".add(Mp2MultipolesStep)",
     ".add(Mp2DfHessianStep)",
     ".add(Mp2HessianAmplitudesStep)",
     ".add(Mp2HessianResponseStep)",
-    "Calculation::Mp2Hessian",
-    "calculation = \\\"mp2_hessian\\\"",
     ".add(Mp2HessianStep)",
-    "Calculation::Cubic",
-    "calculation = \\\"cubic\\\"",
+    "[cubic]\\n",
+    "set_table(\"cubic\"",
     "CubicTable::",
     ".add(OneElectronCubicStep)",
     ".add(DfCubicStep)",
@@ -150,9 +145,11 @@ fn unmarked(path: &str, source: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
     for marker in MARKERS {
         for (at, _) in text.match_indices(marker) {
-            // A whole name: `Calculation::Gradient` is not `…::GradientStep`.
+            // A whole name: `HessianTable::` is not `Mp2HessianTable::`; a
+            // table's line ends in its escaped `\n`, whatever follows.
             let end = at + marker.len();
             if marker.ends_with(|c: char| c.is_ascii_alphanumeric())
+                && !marker.ends_with("\\n")
                 && text[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
             {
                 continue;
@@ -162,7 +159,7 @@ fn unmarked(path: &str, source: &str) -> Vec<String> {
                 .filter(|f| f.body.is_some_and(|(open, close)| open < at && at < close))
                 .max_by_key(|f| f.at);
             let line = line_of(source, at);
-            // The helper itself names the calculations it takes.
+            // The helper itself takes the tables its caller names.
             if holder.is_some_and(|f| f.name == "loaded") && path.contains("/common/") {
                 continue;
             }
@@ -318,7 +315,7 @@ fn fixture(above: &str, body: &str) -> String {
 #[test]
 fn a_planted_case_running_the_chain_unmarked_fails() {
     let chain = "    let mut config = common::reference_config(&case, \"x_\");\n    \
-                 config.calculation = Some(Calculation::Hessian);";
+                 config.set_table(\"hessian\", \"\").unwrap();";
     let f = unmarked("a.rs", &fixture("/// A case.", chain));
     assert_eq!(f.len(), 1, "{f:#?}");
     assert!(
@@ -336,7 +333,7 @@ fn a_planted_case_running_the_chain_unmarked_fails() {
         "    let mut dag = Dag::new();\n    dag.add(ScfStep).add(HessianResponseStep);",
     );
     assert_eq!(unmarked("a.rs", &dag).len(), 1);
-    let text = "const WATER: &str = \"calculation = \\\"gradient\\\"\\n\";\n";
+    let text = "const WATER: &str = \"[scf]\\n[gradient]\\n\";\n";
     assert_eq!(unmarked("a.rs", text).len(), 1);
 }
 
@@ -345,23 +342,22 @@ fn a_loaded_or_marked_case_passes() {
     let cases = [
         fixture(
             "",
-            "    let config = common::loaded(\"h2o_skew_ccpvdz\", Calculation::Hessian);",
+            "    let config = common::loaded(\"h2o_skew_ccpvdz\", \"[hessian]\\n\");",
         ),
         fixture(
             "/// A case.\n// FULL CHAIN: displaced geometries.",
-            "    config.calculation = Some(Calculation::Gradient);",
+            "    config.set_table(\"gradient\", \"\").unwrap();",
         ),
         fixture(
             "",
-            "    // FULL CHAIN: the round trip.\n    config.calculation = Some(Calculation::Gradient);",
+            "    // FULL CHAIN: the round trip.\n    config.set_table(\"gradient\", \"\").unwrap();",
         ),
-        "// FULL CHAIN: the round trip.\nconst WATER: &str = \"calculation = \\\"hessian\\\"\\n\";\n"
+        "// FULL CHAIN: the round trip.\nconst WATER: &str = \"[scf]\\n[hessian]\\n\";\n"
             .to_owned(),
-        // Neither a downstream step nor a calculation, and one in a comment.
+        // Neither a downstream step nor a request, and one in a comment.
         fixture(
-            "// config.calculation = Some(Calculation::Hessian);",
-            "    let s = run.plan.output(GradientStep);\n    config.calculation = \
-             Some(Calculation::Rhf);",
+            "// config.set_table(\"hessian\", \"\").unwrap();",
+            "    let s = run.plan.output(GradientStep);\n    config.set_table(\"scf\", \"\").unwrap();",
         ),
     ];
     for c in &cases {

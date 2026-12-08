@@ -1,4 +1,4 @@
-//! `multipoles` beside `calculation = "mp2_gradient"`, the multipole
+//! `multipoles` under `[mp2]`, the multipole
 //! moments of the MP2 relaxed density as well as the SCF's
 //! (`[multipoles]`). This module is private, so rustdoc publishes no page
 //! for this header; the spec is on [`Mp2MultipolesStep`]'s page.
@@ -20,7 +20,7 @@ use crate::steps::{Entry, StepKind};
 use crate::files;
 use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, output};
 
-/// `multipoles` beside `calculation = "mp2_gradient"`: [`MultipolesStep`]'s
+/// `multipoles` under `[mp2]`: [`MultipolesStep`]'s
 /// moments of the SCF's density, and from the same moment matrices those
 /// of the MP2 relaxed density ([`MultipolesOutput::mp2`]),
 ///
@@ -35,8 +35,11 @@ use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, 
 /// differs from [`MultipolesStep`] in its reads alone, `scf` and
 /// `mp2_response`: a step's reads are its type's
 /// (`docs/programming_model.md`, "Steps on rustflow"), and
-/// `calculation = "mp2"` plans no `mp2_response`, so the calculation picks
-/// the type. What it holds is [`MultipolesStep`]'s and a second record's
+/// `[multipoles]` requests the moments of the run's method, so the run's
+/// method picks the type: under `[mp2]` this one, whose read of
+/// `mp2_response` plans the relaxed density's chain, `mp2_density`,
+/// `mp2_lagrangian` and `mp2_response`, beside the MP2 energy alone too
+/// (`docs/step.tmp.md`, "The spelling"). What it holds is [`MultipolesStep`]'s and a second record's
 /// three parts.
 #[derive(Clone, Copy)]
 pub struct Mp2MultipolesStep;

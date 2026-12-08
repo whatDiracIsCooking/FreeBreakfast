@@ -66,8 +66,8 @@ use record::{ORDERS, RECORD, label, record, set_record};
 /// kind; under `[multipoles] moment_matrices` every order's on the heap
 /// instead, its file's, and no scratch. No GPU, no lock.
 ///
-/// The plan holds it beside every calculation that runs the SCF but
-/// `"mp2_gradient"`, which plans [`Mp2MultipolesStep`](crate::Mp2MultipolesStep) in its place: the
+/// `[multipoles]` plans it under `[scf]`; under `[mp2]` it plans
+/// [`Mp2MultipolesStep`](crate::Mp2MultipolesStep) in its place: the
 /// same step, table, file and slot, reading the MP2 response as well.
 #[derive(Clone, Copy)]
 pub struct MultipolesStep;

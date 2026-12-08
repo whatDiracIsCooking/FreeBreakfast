@@ -12,11 +12,11 @@ use crate::steps::multipoles::MultipolesStep;
 /// `[multipoles]`: the multipole moments of the SCF's total density
 /// through `max_order` about a fixed `origin`
 /// ([`MultipolesStep`](crate::MultipolesStep)), every key at its default
-/// when absent. Its presence plans the `multipoles` step, beside no
-/// `calculation` or any that runs the SCF: `"rhf"`, `"localization"`,
-/// `"gradient"`, `"hessian"`, `"mp2"` and `"mp2_gradient"`; beside
-/// `"overlap"` or `"guess"` it is refused at its line, as any table a
-/// calculation does not read. Setup refuses a `max_order` outside 1 to
+/// when absent. It requests the moments of the run's method, the SCF's
+/// density's under `[scf]` and the MP2 relaxed density's beside them under
+/// `[mp2]` ([`Mp2MultipolesStep`](crate::Mp2MultipolesStep)); with no
+/// method table it is refused at its line, naming the fix, add `[scf]`
+/// ([`plan`](crate::plan)). Setup refuses a `max_order` outside 1 to
 /// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER), an origin
 /// that is not finite and `moment_matrices` beside `write = false`,
 /// `InvalidConfig` naming the key.
@@ -24,18 +24,20 @@ use crate::steps::multipoles::MultipolesStep;
 /// ```
 /// use std::path::Path;
 /// use fb_core_gpu::budget::Backing;
-/// use fb_steps::{Config, MainBus, MultipolesStep};
+/// use fb_steps::{Config, MainBus, MultipolesStep, plan};
 ///
 /// let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
-/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(&format!("{base}[multipoles]\n"), dir).unwrap();
 /// let table = config.options::<MultipolesStep>();
 /// assert_eq!((table.origin, table.max_order), ([0.0; 3], 3));
-/// let overlap = "calculation = \"overlap\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///                [basis]\nname = \"cc-pvdz\"\n[multipoles]\n";
-/// let error = Config::parse(overlap, dir).unwrap_err();
-/// assert!(error.message.starts_with("config:6: [multipoles] is set"), "{}", error.message);
+/// let overlap = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///                [overlap]\n[multipoles]\n";
+/// let bus = MainBus::setup(Config::parse(overlap, dir).unwrap(), Backing::Dry).unwrap();
+/// let error = plan(bus).err().unwrap();
+/// assert!(error.message.starts_with("config:6: [multipoles] asks for"), "{}", error.message);
+/// assert!(error.message.ends_with("add [scf]"), "{}", error.message);
 /// let fourth = Config::parse(&format!("{base}[multipoles]\nmax_order = 4\n"), dir).unwrap();
 /// let error = MainBus::setup(fourth, Backing::Dry).err().unwrap();
 /// assert!(error.message.contains("[multipoles] max_order = 4"), "{}", error.message);

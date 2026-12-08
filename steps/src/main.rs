@@ -2,8 +2,9 @@
 //! steps ([`fb_steps::run`]: setup, budget mode, execute mode), and write
 //! the run's record ([`fb_steps::Run::write`]; each step writes its own
 //! files at its end), then print what
-//! each step says ([`fb_steps::Run::report`]). `calculation`
-//! picks the steps and the products ([`fb_steps::Calculation`]). `main` is
+//! each step says ([`fb_steps::Run::report`]). The config's tables are
+//! the request: they pick the steps and the products ([`fb_steps::plan`],
+//! `docs/step_files.md`, "Config"). `main` is
 //! the one place an error is logged, and the process exits with its kind's
 //! code (`docs/diagnostics.md`, "The one boundary").
 //!
@@ -30,7 +31,7 @@
 //! card visible it reads none ([`Backing::Dry`]): a defaulted device cap is
 //! `none` and a work buffer zero. The table's `cards:` line says which.
 //!
-//! That is the whole command line: every option of a calculation is a key
+//! That is the whole command line: every option of a run is a key
 //! of the config (`[resources] devices` and `host_task_threads`, `[eri]
 //! mem_per_gpu` in bytes, `sync_stages`, ...), so the config is the
 //! full record of a run, its verbosity included (`log_level`, set as the

@@ -30,14 +30,14 @@ use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
-    Mp2DensityStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Mp2DensityStep,
+    Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 
 /// `xyz`'s config in cc-pVDZ / cc-pVDZ-JKFIT with `[scf]`, `eri` appended
 /// to `[eri]` and `tables` after them, the tables present read; then
-/// `calculation = "mp2_gradient"` set, which sizes the ERI buffer.
+/// `[mp2]` with `[gradient]` set, which sizes the ERI buffer.
 fn config(xyz: &str, eri: &str, tables: &str) -> Config {
     let text = format!(
         "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \
@@ -45,7 +45,10 @@ fn config(xyz: &str, eri: &str, tables: &str) -> Config {
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    config.calculation = Some(Calculation::Mp2Gradient);
+    if !config.written::<fb_steps::Mp2Step>() {
+        config.set_table("mp2", "").unwrap();
+    }
+    config.set_table("gradient", "").unwrap();
     config
 }
 

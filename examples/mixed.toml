@@ -1,7 +1,6 @@
 # The DF-RHF of water as rhf.toml, its first iterations' J/K passes in
 # fp32 and the rest in fp64: the same converged energy. Writes what
 # rhf.toml writes; scf.json's fp32_iterations counts the fp32 ones.
-calculation = "rhf"
 
 [molecule]
 xyz = "water.xyz"
@@ -13,6 +12,6 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 fp32_copy = true       # keep an fp32 copy of B; with it the SCF's first passes are fp32
 
-[scf]
+[scf]                  # the run's method
 fp32_until = 1e-3      # the default: fp32 passes until |e| is under it; then DIIS restarts and the passes are fp64
 max_fp32_iterations = 20   # the default: at most this many fp32 iterations, whatever |e|

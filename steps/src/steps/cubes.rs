@@ -160,8 +160,8 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 
 /// `[cubic]`: the analytic cubic force constants of the closed-shell
 /// DF-RHF, after the Hessian (`docs/cubic.md`, "Config"), every key at its
-/// default when absent. `calculation = "cubic"` reads it beside
-/// `[hessian]`, of whose response its steps request the first-order stacks
+/// default when absent. It requests the cubic of the run's method, the
+/// SCF's, whose plan holds the Hessian, of whose response its steps request the first-order stacks
 /// and a tighter tolerance ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
 /// open shell, at `[molecule]`'s spin line; a basis past the cubic
 /// kernels' reach
@@ -172,7 +172,7 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 /// use std::path::Path;
 /// use fb_steps::{Config, CubicStep};
 ///
-/// let base = "calculation = \"cubic\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// assert!(!config.options::<CubicStep>().terms);
@@ -209,7 +209,7 @@ impl Table for CubicTable {
     /// `[hessian] cross_pair_threshold`, `Unsupported`, and a basis past
     /// [`EriManager::cubic_reach`].
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.requests::<CubicStep>() {
+        if !config.written::<CubicStep>() {
             return Ok(());
         }
         if dims.n_alpha != dims.n_beta {
@@ -219,7 +219,7 @@ impl Table for CubicTable {
                 config.molecule.at, config.molecule.multiplicity
             )));
         }
-        if config.requests::<HessianStep>() {
+        if config.written::<HessianStep>() {
             let hessian = config.options::<HessianStep>();
             let at = config.tables.at(HessianStep::TABLE).unwrap_or_default();
             if hessian.cross_pair_threshold.is_some() {

@@ -12,7 +12,7 @@ commutator of 1e-10 (`docs/testing.md`, "The steps' tests", "Loaded
 upstream").
 
 The arrays are not PySCF's: this script writes a config for each case
-into a scratch directory, `calculation = "mp2_gradient"` with
+into a scratch directory, `[mp2]` with `[gradient]` and
 `[mp2_response] write = true`, runs the tree's own binary on it
 
     cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>
@@ -125,7 +125,7 @@ def write_xyz(case: dict, path: Path, angstrom_per_bohr: float) -> None:
 def config(case: dict, output: Path | str, xyz: Path | str, input_: Path | None) -> str:
     """The case's config, reading `xyz` (and the SCF from `input_`, if any)
     and writing into `output`."""
-    head = f'calculation = "mp2_gradient"\noutput = "{output}"\n'
+    head = f'output = "{output}"\n'
     if input_ is not None:
         head += f'input = "{input_}"\n'
     scf_table = "[scf]\n" + (
@@ -148,6 +148,7 @@ def config(case: dict, output: Path | str, xyz: Path | str, input_: Path | None)
         f"frozen_core = {case['frozen']}\n"
         "[mp2_response]\n"
         "write = true\n"
+        "[gradient]\n"
     )
 
 

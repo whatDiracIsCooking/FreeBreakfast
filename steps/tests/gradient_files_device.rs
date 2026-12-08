@@ -1,7 +1,7 @@
 //! The three gradient steps' files on a card (tier 4): each one's round
 //! trip through `common::round_trip` (`docs/step_files.md`, "The
 //! round-trip tests"), water's DF-RHF gradient in cc-pVDZ over
-//! cc-pVDZ-JKFIT under `calculation = "gradient"`, under the NaN fill and
+//! cc-pVDZ-JKFIT under `[scf]` with `[gradient]`, under the NaN fill and
 //! the allocation record every test binary of the steps installs
 //! (`tests/common`).
 //!
@@ -36,7 +36,7 @@ const GRADIENT_BAR: f64 = 1e-8;
 
 /// Water's gradient calculation, every table but the step's.
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-const WATER: &str = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
@@ -91,6 +91,7 @@ fn refused(text: &str, input: &std::path::Path, opening: &str, names: &str) {
 /// for term; the gradient after it at its bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_one_electron_gradient_gives_the_same_gradient() {
     let files = [
         "kinetic_gradient.npy",
@@ -99,7 +100,7 @@ fn waters_loaded_one_electron_gradient_gives_the_same_gradient() {
         "nuclear_repulsion_gradient.npy",
     ];
     let (ran, loaded) = common::round_trip::<OneElectronGradientStep>(
-        &format!("{WATER}[one_electron_gradient]\n"),
+        &format!("{WATER}[gradient]\n[one_electron_gradient]\n"),
         Backing::Real,
         "gradient_files_device_one_electron",
         &files,
@@ -129,9 +130,10 @@ fn waters_loaded_one_electron_gradient_gives_the_same_gradient() {
 /// A load beside `[gradient] terms` is refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_df_gradient_gives_the_same_gradient() {
     let (ran, loaded) = common::round_trip::<DfGradientStep>(
-        &format!("{WATER}[df_gradient]\n"),
+        &format!("{WATER}[gradient]\n[df_gradient]\n"),
         Backing::Real,
         "gradient_files_device_df",
         &[
@@ -188,6 +190,7 @@ fn waters_loaded_df_gradient_gives_the_same_gradient() {
 /// not the record, are refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_gradient_round_trips_through_its_files() {
     let (ran, loaded) = common::round_trip::<GradientStep>(
         &format!("{WATER}[gradient]\n"),

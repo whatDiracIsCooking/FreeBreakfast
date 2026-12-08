@@ -1,7 +1,7 @@
 //! The three Hessian steps' files on a card (tier 4): each one's round
 //! trip through `common::round_trip` (`docs/step_files.md`, "The
 //! round-trip tests"), water's DF-RHF Hessian in cc-pVDZ over
-//! cc-pVDZ-JKFIT under `calculation = "hessian"`, under the NaN fill and
+//! cc-pVDZ-JKFIT under `[scf]` with `[hessian]`, under the NaN fill and
 //! the allocation record every test binary of the steps installs
 //! (`tests/common`).
 //!
@@ -48,7 +48,7 @@ const FREQUENCY_BAR: f64 = 1e-3;
 
 /// Water's Hessian calculation, every table but the step's.
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
@@ -106,6 +106,7 @@ fn refused(text: &str, input: Option<&std::path::Path>, opening: &str, names: &s
 /// bitwise, term for term; the Hessian after it at its bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
     let files = [
         "kinetic_hessian.npy",
@@ -114,7 +115,7 @@ fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
         "nuclear_repulsion_hessian.npy",
     ];
     let (ran, loaded) = common::round_trip::<OneElectronHessianStep>(
-        &format!("{WATER}[one_electron_hessian]\n"),
+        &format!("{WATER}[hessian]\n[one_electron_hessian]\n"),
         Backing::Real,
         "hessian_files_device_one_electron",
         &files,
@@ -144,6 +145,7 @@ fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
 /// and a load beside `[hessian] terms` are each refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_df_hessian_gives_the_same_hessian() {
     let files = [
         "three_center_hessian.npy",
@@ -151,7 +153,7 @@ fn waters_loaded_df_hessian_gives_the_same_hessian() {
         "exchange_cross_hessian.npy",
     ];
     let (ran, loaded) = common::round_trip::<DfHessianStep>(
-        &format!("{WATER}[df_hessian]\n"),
+        &format!("{WATER}[hessian]\n[df_hessian]\n"),
         Backing::Real,
         "hessian_files_device_df",
         &files,
@@ -195,6 +197,7 @@ fn waters_loaded_df_hessian_gives_the_same_hessian() {
 /// that is not the record, are refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_hessian_round_trips_through_its_files() {
     // hessian.json's report is recomputed by the loading run: its read
     // keys are compared below, not its bytes.

@@ -1,4 +1,4 @@
-//! `calculation = "mp2_hessian"` on a card (tier 4, `docs/mp2_hessian.md`,
+//! `[mp2]` with `[hessian]` on a card (tier 4, `docs/mp2_hessian.md`,
 //! "The bars"): the closed-shell DF-MP2 Hessian through the calculation's
 //! own plan, `mp2_hessian` after the three parts, against the generated
 //! Richardson references of `data/mp2_hessian.json`
@@ -77,8 +77,8 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
-    Calculation, Config, EriStep, HessianResponseStep, MainBus, Mp2DfHessianStep,
-    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, ScfStep,
+    Config, EriStep, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
+    Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, ScfStep,
 };
 use serde_json::Value;
 
@@ -136,7 +136,7 @@ fn floats(value: &Value) -> Vec<f64> {
 
 /// The config over the run directory `fixture`, its SCF loaded.
 fn loaded(fixture: &str, frozen: usize) -> Config {
-    common::mp2_hessian(common::loaded(fixture, Calculation::Hessian), frozen)
+    common::mp2_hessian(common::loaded(fixture, "[hessian]\n"), frozen)
 }
 
 /// The skew ammonium's config, its SCF run at the fixtures' tolerances,

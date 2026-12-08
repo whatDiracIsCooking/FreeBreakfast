@@ -46,14 +46,13 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
     ]
 }
 
-/// Whether `config` takes the CPHF's products from the store, `[scf.response]
-/// mo_store_product` (`docs/hessian.md`, "The CPHF's product from the MO
-/// store").
+/// Whether `config`'s `hessian_response`, where planned, takes the CPHF's
+/// products from the store, `[scf.response] mo_store_product`
+/// (`docs/hessian.md`, "The CPHF's product from the MO store").
 pub(crate) fn product(config: &Config) -> bool {
-    config.requests::<crate::HessianStep>()
-        && config
-            .options::<crate::HessianResponseStep>()
-            .mo_store_product
+    config
+        .options::<crate::HessianResponseStep>()
+        .mo_store_product
 }
 
 /// The context [`crate::run`] puts on the host cap's refusal of a plan
@@ -439,7 +438,7 @@ mod tests {
         device_mib: Option<u64>,
     ) -> Result<u64> {
         let text = format!(
-            "calculation = \"hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\n\
+            "[scf]\n[hessian]\n[molecule]\nxyz = \"{xyz}\"\n[basis]\n\
              name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
         );
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -528,10 +527,11 @@ mod tests {
     /// reader requested, is refused, `InvalidConfig` naming the table.
     #[test]
     fn the_store_is_planned_exactly_where_it_is_wanted() {
-        let edges = |calculation: &str, extra: &str| {
+        let edges = |property: &str, extra: &str| {
             let text = format!(
-                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
-                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
+                "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[{property}]\n\
+                 {extra}"
             );
             let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
             let mut config = Config::parse(&text, &dir).unwrap();
@@ -560,7 +560,7 @@ mod tests {
         assert!(planned(&hessian), "the default");
         assert!(reads(&hessian, "df_gradient").contains(&"mo_store"));
         assert!(reads(&hessian, "hessian_response").contains(&"mo_store"));
-        let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+        let text = "[scf]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n\
                     mo_store_product = false\n[mo_store]\nwrite = true\n";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -573,7 +573,7 @@ mod tests {
         assert!(
             error
                 .message
-                .starts_with("[mo_store] is set, but no step requests the MO store"),
+                .starts_with("config:11: [mo_store] is set, but the plan does not hold step"),
             "{}",
             error.message
         );

@@ -1,4 +1,4 @@
-//! Where `calculation = "mp2_gradient"`'s time goes, by scope (tier 4,
+//! Where `[mp2]` with `[gradient]`'s time goes, by scope (tier 4,
 //! `docs/mp2_gradient.md`, "What a run measured"; `docs/diagnostics.md`,
 //! "Scopes"): water in cc-pVDZ / cc-pVDZ-JKFIT under `sync_stages`, its
 //! SCF loaded from the `h2o_skew_ccpvdz` run directory. Each gradient step
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::ScopeTime;
-use fb_steps::{Calculation, GradientTable};
+use fb_steps::GradientTable;
 
 /// A phase: its scope's name, and the names of the stages it holds.
 type Phase = (&'static str, &'static [&'static str]);
@@ -67,8 +67,11 @@ const STEPS: [(&str, &[Phase]); 4] = [
 #[ignore = "tier 4: needs a GPU"]
 fn the_gradient_steps_report_their_phases() {
     let _card = common::hold_the_card();
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
-    config.calculation = Some(Calculation::Mp2Gradient);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[mp2]\n");
+    if !config.written::<fb_steps::Mp2Step>() {
+        config.set_table("mp2", "").unwrap();
+    }
+    config.set_table("gradient", "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.sync_stages = true;
     let run = fb_steps::run(config, Backing::Real).expect("the MP2 gradient runs");

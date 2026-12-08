@@ -12,7 +12,7 @@
 //!   the true residual meet the fp64 solve's bars.
 //!
 //! Each case builds the graph itself, the chain to the SCF, `mp2_pairs`,
-//! `mp2` and the three, under `calculation = "mp2_gradient"`, which sizes
+//! `mp2` and the three, under `[mp2]` with `[gradient]`, which sizes
 //! the ERI buffer for them. The SCF is loaded from water's committed run
 //! directory, `h2o_skew_ccpvdz` (`common::loaded`), converged to 1e-12 Eh
 //! and a commutator of 1e-10, whose geometry is the gradient reference's
@@ -45,9 +45,9 @@ use std::sync::Arc;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
-    Mp2DensityStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Mp2DensityStep,
+    Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 use serde_json::Value;
 
@@ -70,12 +70,14 @@ fn case(name: &str) -> Value {
 }
 
 /// The config over the run directory `fixture`, its SCF loaded, with
-/// `frozen` orbitals out of the correlation and `calculation =
-/// "mp2_gradient"`, so the ERI buffer holds the Lagrangian's passes.
+/// `frozen` orbitals out of the correlation and `[mp2]` with `[gradient]`, so the ERI buffer holds the Lagrangian's passes.
 fn loaded(fixture: &str, frozen: usize) -> Config {
-    let mut config = common::loaded(fixture, Calculation::Mp2);
+    let mut config = common::loaded(fixture, "[mp2]\n");
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
-    config.calculation = Some(Calculation::Mp2Gradient);
+    if !config.written::<fb_steps::Mp2Step>() {
+        config.set_table("mp2", "").unwrap();
+    }
+    config.set_table("gradient", "").unwrap();
     config
 }
 

@@ -14,8 +14,13 @@ use fb_steps::{Config, run};
 
 /// Water's gradient with the tables `tables` appended, run on a dry budget.
 fn dry(tables: &str) -> fb_core::error_handling::Result<fb_steps::Run> {
+    // The request, but a table `tables` spells.
+    let request: String = ["[scf]\n", "[gradient]\n"]
+        .into_iter()
+        .filter(|h| !tables.contains(h))
+        .collect();
     let text = format!(
-        "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+        "{request}[molecule]\nxyz = \"h2o.xyz\"\n\
          [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();

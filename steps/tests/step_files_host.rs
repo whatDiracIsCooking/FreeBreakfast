@@ -14,7 +14,7 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, CoreHamiltonianStep, OverlapStep, run};
 
 /// Water in cc-pVDZ, the overlap alone, its table last.
-const OVERLAP: &str = "calculation = \"overlap\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const OVERLAP: &str = "[molecule]\nxyz = \"h2o.xyz\"\n\
                        [basis]\nname = \"cc-pvdz\"\n[overlap]\n";
 
 /// Whether `a` and `b` hold the same bits.
@@ -54,9 +54,10 @@ fn the_overlap_round_trips_through_overlap_npy() {
 }
 
 /// With `[overlap] write = false`, the overlap keeps no host copy and
-/// writes no file, under the calculation that would write it by default;
-/// with `[overlap] write = true` in a calculation that would not, it keeps
-/// one: `host_copy`'s condition is that the step writes.
+/// writes no file, where it is the request and would write by default;
+/// with `[overlap] write = true` it keeps one, and under `[scf]`, whose
+/// closure plans it, it keeps none: `host_copy`'s condition is that the
+/// step writes.
 #[test]
 fn the_host_copy_is_kept_when_the_step_writes() {
     for (text, writes) in [
@@ -67,7 +68,9 @@ fn the_host_copy_is_kept_when_the_step_writes() {
             true,
         ),
         (
-            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n".to_owned(),
+            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n"
+                .to_owned(),
             false,
         ),
     ] {

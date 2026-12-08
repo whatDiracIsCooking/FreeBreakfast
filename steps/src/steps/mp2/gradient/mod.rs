@@ -4,7 +4,7 @@
 //! (`response.rs`), `mp2_df_gradient` (`df.rs`) and `mp2_gradient`
 //! (`sum.rs`).
 //!
-//! `calculation = "mp2_gradient"` plans the five after `mp2_pairs`, and
+//! `[mp2]` with `[gradient]` plans the five after `mp2_pairs`, and
 //! no `mp2`: `mp2_density`'s walk gives the pair energies too, and it
 //! reports the energy. The steps that call the ERI manager each declare
 //! their calls' least of it (`Step::demands`), and the `eri` step makes
@@ -91,7 +91,7 @@ fn dim<S: Step<MainBus>>(n: usize) -> Result<i32> {
 /// Whether the plan splits the gradient's terms: `[gradient] terms`, false
 /// with no `[gradient]` (a caller's own `Dag`).
 fn terms(config: &Config) -> bool {
-    config.requests::<crate::GradientStep>() && config.options::<crate::GradientStep>().terms
+    config.written::<crate::GradientStep>() && config.options::<crate::GradientStep>().terms
 }
 
 /// Setup's refusal of step `S`'s write (`writes`) or load beside

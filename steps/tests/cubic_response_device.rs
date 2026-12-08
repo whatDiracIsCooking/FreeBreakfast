@@ -45,9 +45,8 @@ use fb_core_gpu::budget::{Backing, Kind, LockId, ManagerId};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, CubicResponseStep, EriStep, GuessStep,
-    HessianResponseStep, HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Config, CoreHamiltonianStep, CubicResponseStep, EriStep, GuessStep, HessianResponseStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -60,7 +59,7 @@ const WIDTHS_BAR: f64 = 1e-10;
 
 /// The skew water's config: its SCF loaded, `[eri] mem_per_gpu` `mem`.
 fn water(mem: Option<u64>) -> Config {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     config.options_mut::<EriStep>().mem_per_gpu = mem;
     config
 }
@@ -223,6 +222,7 @@ fn narrow_mem_per_gpu(least: u64, n_atom: usize) -> u64 {
 /// it is planned at the run its line names (`docs/cubic.md`, "What it
 /// holds"). Each line names the transforms of B the widths make.
 #[test]
+// FULL CHAIN: gly5's plan sized on the card, which no run directory holds.
 fn gly5s_run_is_sized_within_the_key() {
     let config = |mem: Option<u64>| {
         let text = "[molecule]\nxyz = \"gly5.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\

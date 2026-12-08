@@ -47,9 +47,9 @@ use fb_integrals_host::t_kinetic_cubic::kinetic_cubic;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_cubic::potential_en_cubic;
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep,
-    HessianShellStep, MainBus, MetricStep, MoStoreStep, OneElectronCubicStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Config, CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep, HessianShellStep,
+    MainBus, MetricStep, MoStoreStep, OneElectronCubicStep, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 
 use common::{max_abs, max_abs_difference};
@@ -62,7 +62,7 @@ const BAR: f64 = 1e-10;
 /// `hessian_response` with the stacks the step requests and the step,
 /// with `edit` applied to the config, executed, with its times.
 fn executed(edit: impl FnOnce(&mut Config)) -> (Plan<MainBus>, Vec<StepTime>) {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)

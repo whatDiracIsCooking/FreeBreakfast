@@ -1,7 +1,6 @@
 # The DF-ROHF energy of the water cation, a doublet, in cc-pVDZ over
 # cc-pVDZ-JKFIT, from the SAD guess. Writes scf.json (n_alpha 5, n_beta 4),
 # orbitals.npy, orbital_energies.npy, fock.npy, budget.txt and timing.json.
-calculation = "rhf"    # the SCF step: ROHF at a multiplicity above 1
 
 [molecule]
 xyz = "water_cation.xyz"   # Angstrom, relative to this file
@@ -13,3 +12,5 @@ name = "cc-pvdz"
 
 [eri]
 aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the SCF: the run's method, its energy requested; ROHF at a multiplicity above 1

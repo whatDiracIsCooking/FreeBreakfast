@@ -1,7 +1,7 @@
 # Rust rebuild: the DF-RHF gradient
 
 The analytic nuclear gradient of a closed-shell density-fitted RHF,
-`calculation = "gradient"`. It was built first as a prototype over the
+`[scf]` with `[gradient]`. It was built first as a prototype over the
 host derivatives of `experimental/one_electron_gradients`, a port of
 `cpp-final:src/gradient`'s `df_rhf` held to the same PySCF references;
 the prototype is deleted, and what it measured is kept here. This page is
@@ -177,7 +177,7 @@ the sums over atoms below 5e-14.
 
 ### What the gradient measures
 
-The landed `calculation = "gradient"` on the glycine chains in cc-pVDZ /
+The landed `[scf]` with `[gradient]` on the glycine chains in cc-pVDZ /
 cc-pVDZ-JKFIT after the nuclear gradient's milestone (the scopes, the
 batch's width, the fit over packed pairs, the MO store's A and u and the
 cells' write, below): the release binary at main 08bff47e on the RTX
@@ -240,7 +240,7 @@ left out:
   `ssgeri3`'s time at gly10 and gly20, under its 10 % rule ("The
   screen", #2584).
 
-The landed calculation, `calculation = "gradient"` with `[eri]` and
+The landed calculation, `[scf]` with `[gradient]` with `[eri]` and
 `[scf]` at their defaults, on one RTX A6000 (`devices = [0]`), one run,
 for comparison. The gradient is `df_gradient` and `gradient` together;
 `one_electron_gradient` runs beside `df_gradient` on the host. The SCF
@@ -251,7 +251,7 @@ took 19 iterations, the screen at its default 1e-12.
 | gly10 (73 atoms) | RTX A6000 | 41.9 s | 11.3 s, the one-electron 1.6 s beside it | ≤ 62 rows (~59) |
 
 Across cards: gly20 (143 atoms; nao 1444, naux 7096, nocc 305) in
-cc-pVDZ / cc-pVDZ-JKFIT, `calculation = "gradient"`, the release binary
+cc-pVDZ / cc-pVDZ-JKFIT, `[scf]` with `[gradient]`, the release binary
 on `devices = [0]`, `[0, 1]` and `[0, 1, 2, 3]` of RTX A6000s (48 GB,
 sm_86, PCIe) and 56 host threads, one run each, on 2026-12-01; not held
 to a bar. `[eri]` at its defaults; `[scf]` loosened to `energy_tolerance
@@ -296,7 +296,7 @@ compute before it. `steps/tests/df_gradient_device.rs` holds the rows on
 water. The Hessian's explicit pass runs the same second pass, so
 `df_hessian` has pass two's three rows too.
 
-gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT, `calculation = "gradient"`
+gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT, `[scf]` with `[gradient]`
 with `sync_stages = true`, the release binary on one A100-PCIE-40GB
 (`devices = [0]`, sm_80, 40 GB) and 12 host compute threads, one run
 each, on 2026-12-04; not held to a bar. `[eri]` at its defaults and
@@ -402,8 +402,7 @@ screened by Γ 36.3 % and 14.3 %, no pass one 24.1 % and 33.3 %, and
 `cells` 11.9 % and 5.4 %.
 
 **From the MO store, measured** (#2583). gly5 in cc-pVDZ / cc-pVDZ-JKFIT
-(379 AOs, 1861 aux functions, 80 occupied orbitals), `calculation =
-"hessian"` on the RTX 3080 (CUDA), the release binary, one run each, on
+(379 AOs, 1861 aux functions, 80 occupied orbitals), `[scf]` with `[hessian]` on the RTX 3080 (CUDA), the release binary, one run each, on
 2026-12-05; `[eri]` at its defaults, `[scf]` loosened as above (stopped
 after 3 iterations) and `[scf.response] tolerance = 1e-2`, which `df_gradient`
 does not read; not held to a bar. With the store built (`[scf.response]
@@ -563,7 +562,7 @@ it measured 2.6 to 3.7× faster than cuBLAS's 53-bit emulation at the K
 pass's shapes, and 10 to 20× faster than the pass's `Dsyrk`.
 
 **Measured.** gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT on the RTX
-3080 (sm_86, 10 GB), `calculation = "gradient"` with `sync_stages =
+3080 (sm_86, 10 GB), `[scf]` with `[gradient]` with `sync_stages =
 true`, the release binary on `devices = [0]` and 4 host compute
 threads, `[eri]` at its defaults and `[scf]` loosened as in the
 across-cards table (gly10 stopped after 3 iterations, gly20 after 4),
@@ -632,7 +631,7 @@ most of what taking it off the path would buy, with no kernel and no
 buffer of every launch's cells.
 
 **Measured.** gly10 and gly20 in cc-pVDZ / cc-pVDZ-JKFIT on the RTX
-3080 (sm_86, 10 GB), `calculation = "gradient"` with `sync_stages =
+3080 (sm_86, 10 GB), `[scf]` with `[gradient]` with `sync_stages =
 true`, the release binary on `devices = [0]` and 4 host compute
 threads, `[eri]` at its defaults and `[scf]` loosened as in the
 across-cards table (gly10 stopped after 3 iterations, gly20 after 4),
@@ -774,7 +773,7 @@ What the workspace builds, piece by piece, and where.
 
 ### Config
 
-`calculation = "gradient"` is the chain to the SCF, then
+`[scf]` with `[gradient]` is the chain to the SCF, then
 the gradient. A multiplicity above 1 is refused in setup, `Unsupported`
 at `[molecule]`'s spin line: the gradient is closed-shell. An optional
 `[gradient]` table has one key of its own, `terms`, false by default,

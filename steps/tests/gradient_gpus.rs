@@ -1,4 +1,4 @@
-//! `calculation = "gradient"` through the steps on more than one GPU:
+//! `[scf]` with `[gradient]` through the steps on more than one GPU:
 //! `df_gradient`'s `mem_budget` declares the pass's scratch on every GPU
 //! (`EriManager::gradient_scratch`), and the whole calculation on two
 //! logical GPUs of one card (tier 4) and on two devices (tier 5) gives the
@@ -28,7 +28,7 @@ mod common;
 
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Calculation, EriManager, GradientStep, GradientTable, ScfStep, run};
+use fb_steps::{EriManager, GradientStep, GradientTable, ScfStep, run};
 use serde_json::Value;
 
 use common::max_abs_difference;
@@ -60,7 +60,7 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     // FULL CHAIN: the SCF on several GPUs, its J/K reduction and its
     // iterations, is part of what is compared.
     let mut config = common::reference_config(&water(), "gradient_gpus_");
-    config.calculation = Some(Calculation::Gradient);
+    config.set_table("gradient", "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.resources.devices = devices.to_vec();
     let scf = config.options_mut::<ScfStep>();

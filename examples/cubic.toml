@@ -6,7 +6,6 @@
 # file's atom order) and cubic.json (its asymmetry, its sum rule's residual
 # and the normal-mode constants with their units), beside budget.txt and
 # timing.json.
-calculation = "cubic"  # the chain to the SCF, the gradient, the Hessian, then the cubic; a closed shell only
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -14,11 +13,13 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"
 
-[eri]                  # required by "cubic"; [scf], [gradient], [hessian] and the rest of [scf.response] keep their defaults
+[eri]                  # required: aux_basis has no default; [gradient], [hessian] and the rest of [scf.response] keep their defaults
 aux_basis = "cc-pvdz-jkfit"
 
+[scf]                  # the run's method, its keys at their defaults; with [cubic], the chain to the SCF, the gradient, the Hessian, then the cubic; a closed shell only
+
 [scf.response]         # optional, the Hessian's CPHF
-tolerance = 1e-10      # unset, 1e-10 here (1e-6 under "hessian"): the cubic's steps request it, first order in the CPHF's residual
+tolerance = 1e-10      # unset, 1e-10 here (1e-6 under [hessian] alone): the cubic's steps request it, first order in the CPHF's residual
 
 [one_electron_cubic]   # load: read E3's and E2's one-electron terms from the input's files; write: them, off by default
 load = false
@@ -32,7 +33,7 @@ write = false
 load = false
 write = false
 
-[cubic]                # optional
+[cubic]                # requests the cubic of the run's method
 terms = true           # default false: cubic.json holds each group's norm and cubic_e3.npy .. cubic_e0.npy hold the groups
 load = false           # load: read cubic.npy and cubic.json from the input; write: them, on by default
 write = true

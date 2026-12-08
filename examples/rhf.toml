@@ -1,7 +1,6 @@
 # The closed-shell DF-RHF energy of water in cc-pVDZ over cc-pVDZ-JKFIT,
 # from the SAD guess. Writes scf.json, orbitals.npy, orbital_energies.npy, budget.txt,
 # timing.json and copies of this file and the geometry into fbf_output.
-calculation = "rhf"    # the chain to the SCF; ROHF at a multiplicity above 1
 output = "fbf_output"  # the default, relative to this file; refused if it exists
 # input = "run1"       # a previous run's output, where a loading step reads its files
 
@@ -22,7 +21,7 @@ write = false
 [guess]
 type = "sad"           # the default; "orbitals" seeds the SCF from the input's orbitals.npy; or load = true alone, the input's guess.npy read back
 
-[eri]                  # required by "rhf": aux_basis has no default
+[eri]                  # required: aux_basis has no default
 aux_basis = "cc-pvdz-jkfit"   # a compiled-in aux basis, a BSE JSON path, or "acCD", generated from [basis]
 schwarz_threshold = 1e-12     # the default: a shell pair whose bound is under it is dropped; 0 keeps all
 fp32_copy = false            # the default: no fp32 copy of B; true keeps one beside it, 1.5 times its bytes on the host and in each resident row
@@ -33,7 +32,7 @@ write = false
 load = false
 write = false
 
-[scf]                  # every key optional; these are the defaults
+[scf]                  # the run's method: the chain to the SCF; ROHF at a multiplicity above 1; every key optional, these are the defaults
 max_iterations = 100          # Fock builds before MaxIterationsExceeded
 energy_tolerance = 1e-10      # |dE| between builds, hartree
 commutator_tolerance = 1e-7   # |X^T (F D S - S D F) X|_F

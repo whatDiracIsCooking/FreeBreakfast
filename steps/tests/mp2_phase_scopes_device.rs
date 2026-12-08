@@ -2,7 +2,7 @@
 //! `docs/mp2_gradient.md`, "What a run measured"; `docs/diagnostics.md`,
 //! "Scopes"): water in cc-pVDZ / cc-pVDZ-JKFIT under `sync_stages`, its
 //! SCF loaded from the `h2o_skew_ccpvdz` run directory, `mp2` under
-//! `calculation = "mp2"` and `mp2_density` under `"mp2_gradient"`, which
+//! `[mp2]` and `mp2_density` under `"mp2_gradient"`, which
 //! plans no `mp2`. The `mp2` and
 //! `mp2_density` steps open no scope of their own: their rows in
 //! `timing.json` are `fb-mp2`'s stages, on each GPU's thread of the
@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Calculation, GradientTable};
+use fb_steps::GradientTable;
 
 /// Each step, whether it runs under the gradient rather than the energy,
 /// and its stages, in the order they first close on a GPU's thread:
@@ -49,9 +49,12 @@ const STEPS: [(bool, &str, &[&str]); 2] = [
 fn the_mp2_phases_report_their_stages() {
     let _card = common::hold_the_card();
     for (gradient, step, stages) in STEPS {
-        let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
+        let mut config = common::loaded("h2o_skew_ccpvdz", "[mp2]\n");
         if gradient {
-            config.calculation = Some(Calculation::Mp2Gradient);
+            if !config.written::<fb_steps::Mp2Step>() {
+                config.set_table("mp2", "").unwrap();
+            }
+            config.set_table("gradient", "").unwrap();
             *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
         }
         config.sync_stages = true;

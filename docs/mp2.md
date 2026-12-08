@@ -1,12 +1,12 @@
 # Rust rebuild: the DF-MP2 energy
 
-This page is the design of record for `calculation = "mp2"`, the
+This page is the design of record for `[mp2]`, the
 closed-shell DF-MP2 correlation energy at a converged DF-RHF: its
 equations and two phases, the steps, the config, what it holds and the
 bars its tests hold it to. It keeps what spans the pieces; each piece's
 spec is its own rustdoc page. Each rule it states has a row in
 [`rules.md`](rules.md), "The DF-MP2 energy", naming its check.
-Its analytic gradient, `calculation = "mp2_gradient"`, is designed in
+Its analytic gradient, `[mp2]` with `[gradient]`, is designed in
 [`mp2_gradient.md`](mp2_gradient.md).
 
 ## The energy
@@ -85,7 +85,7 @@ Two steps of `fb-steps` after the SCF, one to a file under
   energies, E_os, E_ss, the SCF's energy and so E_corr and the total;
   its report prints them with the SCS energy and the frozen count.
 
-`calculation = "mp2_gradient"` and `"mp2_hessian"` plan `mp2_pairs` and
+`[mp2]` with `[gradient]` and `[mp2]` with `[hessian]` plan `mp2_pairs` and
 `mp2` too, and `mp2` reads their `mp2_density` optionally: that step
 takes the same pair energies from its own rows of `(ia|jb)` and sums
 them in the same order, held to `mp2`'s at the placements' bar below,
@@ -101,7 +101,7 @@ rewrites it
 
 ## Config
 
-`calculation = "mp2"` is the chain to the SCF, then the two steps; with
+`[mp2]` is the chain to the SCF, then the two steps; with
 `[scf.stability]`, the SCF's stability check too. The optional `[mp2]` table:
 
 | Key | Default | Meaning |
@@ -237,12 +237,12 @@ gemm.
 |---|---|---|---|---|---|---|
 | gly5 | prototype | RTX 3080 | 11.5 s | 0.86 s | 2.2 s | 3.4 s |
 | gly5 | prototype | A100 | 10.2 s | 1.17 s | 0.97 s | 2.8 s |
-| gly5 | `calculation = "mp2"` | A100 | 3.2 s | 0.07 s | 0.10 s | 0.17 s |
-| gly5 | `calculation = "mp2"` | 2 × A100 | 5.2 s | 0.05 s | 0.10 s | 0.15 s |
+| gly5 | `[mp2]` | A100 | 3.2 s | 0.07 s | 0.10 s | 0.17 s |
+| gly5 | `[mp2]` | 2 × A100 | 5.2 s | 0.05 s | 0.10 s | 0.15 s |
 | gly10 | prototype | RTX 3080 | 94.6 s | 4.4 s | 41.4 s | 46.5 s |
 | gly10 | prototype | A100 | 42.8 s | 7.3 s | 4.9 s | 16.6 s |
-| gly10 | `calculation = "mp2"` | A100 | 14.3 s | 0.62 s | 1.56 s | 2.18 s |
-| gly10 | `calculation = "mp2"` | 2 × A100 | 19.2 s | 0.34 s | 0.90 s | 1.24 s |
+| gly10 | `[mp2]` | A100 | 14.3 s | 0.62 s | 1.56 s | 2.18 s |
+| gly10 | `[mp2]` | 2 × A100 | 19.2 s | 0.34 s | 0.90 s | 1.24 s |
 
 Each A100 is an A100-PCIE-40GB under CUDA 13.0, beside an EPYC 7H12 at
 12 host threads, the two-card rows `[resources] devices = [0, 1]`; the

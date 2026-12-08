@@ -1,4 +1,4 @@
-//! Where `calculation = "mp2_hessian"`'s time goes, by scope (tier 4,
+//! Where `[mp2]` with `[hessian]`'s time goes, by scope (tier 4,
 //! `docs/mp2_hessian.md`, "What a run measured"; `docs/diagnostics.md`,
 //! "Scopes"): water in cc-pVDZ / cc-pVDZ-JKFIT under `sync_stages`, one
 //! orbital frozen, its SCF loaded from the `h2o_skew_ccpvdz` run
@@ -17,7 +17,6 @@ use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::ScopeTime;
-use fb_steps::Calculation;
 
 /// How many times a phase closes in one run.
 #[derive(Clone, Copy, Debug)]
@@ -98,8 +97,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
 #[ignore = "tier 4: needs a GPU"]
 fn the_hessian_steps_report_their_phases() {
     let _card = common::hold_the_card();
-    let mut config =
-        common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", Calculation::Hessian), 1);
+    let mut config = common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", "[hessian]\n"), 1);
     config.sync_stages = true;
     let coordinates = 9;
     let run = fb_steps::run(config, Backing::Real).expect("the MP2 Hessian runs");

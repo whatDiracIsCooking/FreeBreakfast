@@ -156,7 +156,7 @@ impl Step<MainBus> for Mp2DensityStep {
     /// The density phase cut from `[mp2] mem_per_gpu`
     /// ([`DensityPhase::new`]), the one limit every GPU is granted, unset
     /// the larger of the default and the phase's least, the default lowered
-    /// under `"mp2_hessian"` where the device cap refuses the plan
+    /// under `[mp2]` with `[hessian]` where the device cap refuses the plan
     /// ([`run`](crate::run)): on every GPU its
     /// device scratch, with the orbital energies beside it, and its pinned
     /// staging and landing, and the pair energies and their pinned end;

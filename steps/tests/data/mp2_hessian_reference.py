@@ -1,5 +1,5 @@
 """The DF-MP2 Hessian's references, written to mp2_hessian.json and its .npy
-files for the device cases of `calculation = "mp2_hessian"`
+files for the device cases of `[mp2]` with `[hessian]`
 (`docs/mp2_hessian.md`, "The bars"). Generated once and committed: no test
 recomputes a finite difference.
 

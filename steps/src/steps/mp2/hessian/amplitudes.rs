@@ -4,7 +4,7 @@
 //! the part. This module is private, so rustdoc publishes no page for this
 //! header; the spec is on [`Mp2HessianAmplitudesStep`]'s page.
 //!
-//! `calculation = "mp2_hessian"` plans it ([`planned`](super::planned)), and
+//! `[mp2]` with `[hessian]` plans it ([`planned`](super::planned)), and
 //! it requests `hessian_response`'s whole stacks ([`REQUEST`](super::REQUEST));
 //! it demands its calls' least of the `eri` step, which makes the ERI buffer
 //! at it.
