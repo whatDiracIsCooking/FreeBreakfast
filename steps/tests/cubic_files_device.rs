@@ -1,19 +1,38 @@
-//! The cubic's three part steps' files on a card (tier 4): each one's
-//! round trip through `common::round_trip` (`docs/step_files.md`, "The
+//! The cubic's four steps' files on a card (tier 4): each one's round
+//! trip through `common::round_trip` (`docs/step_files.md`, "The
 //! round-trip tests"), water's DF-RHF cubic in cc-pVDZ over cc-pVDZ-JKFIT
 //! under `[scf]` with `[cubic]`, under the NaN fill and the allocation
-//! record every test binary of the steps installs (`tests/common`).
+//! record every test binary of the steps installs (`tests/common`); and
+//! the `cubic` step's groups under `[cubic] terms`, which no load reads.
 //!
 //! **The bars, by analysis, one run each.** What a load reads from a file
-//! is bitwise: each `(3 n_atom)³` term is the bytes the first run wrote,
-//! read back with no arithmetic between them, so the loaded `Output` is
-//! the ran one's, bit for bit, and each file holds the ran `Output`'s
-//! bytes. The cubic after a loaded part is held to the bar of one run
-//! against another of the tree, 1e-10 of its largest element, as
-//! `hessian_files_device.rs` holds the Hessian after a loaded term, not
-//! bitwise: the loading run makes the SCF, the Hessian's response and the
-//! other two parts again on the card, whose kernels add in the card's
-//! order.
+//! is bitwise: each `(3 n_atom)³` term and the total are the bytes the
+//! first run wrote, read back with no arithmetic between them, so the
+//! loaded `Output` is the ran one's, bit for bit, and each file holds the
+//! ran `Output`'s bytes; `cubic.json`'s `asymmetry` and `sum_rule` are
+//! serde_json's shortest round-trip form read back exactly. The cubic
+//! after a loaded part is held to the bar of one run against another of
+//! the tree, 1e-10 of its largest element, as `hessian_files_device.rs`
+//! holds the Hessian after a loaded term, not bitwise: the loading run
+//! makes the SCF, the Hessian's response and the other two parts again on
+//! the card, whose kernels add in the card's order.
+//!
+//! A loaded `cubic` transforms the total it read into the normal modes
+//! again, over the Hessian the loading run makes again, so that part is
+//! rebuilt and held to a bar of its own. The frequencies are held to
+//! `hessian_files_device.rs`'s 1e-3 cm⁻¹. Φ moves only by the modes' turn:
+//! the Hessian within 1e-10 of its largest element moves the mass-weighted
+//! one by at most `x · 1e-10 max|H| / m_min` in norm (`x = 3 n_atom`), each
+//! eigenvector turning by at most that over g, the least gap between the
+//! mass-weighted eigenvalues, the rigid motions' zero among them; L =
+//! M^(−1/2) V then turns by that over `√m_min`, and each of Φ's three
+//! contractions with L moves it by at most `x^(3/2) max|E| / m_min^(3/2)`
+//! times the turn. That first-order bound, computed from the run's own
+//! frequencies, masses and largest elements, is Φ's bar, after each mode's
+//! sign, which the eigensolve leaves free, is matched by `cubic.json`'s L.
+//! `cubic.json`'s normal modes are a report the loading run writes again,
+//! so it is held key by key, not byte for byte. Nothing reads the cubic,
+//! so its round trip is its whole test.
 
 #![allow(
     clippy::disallowed_macros,
@@ -22,15 +41,23 @@
 
 mod common;
 
+use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
+use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
-use fb_steps::{CubicResponseStep, CubicStep, DfCubicStep, MainBus, OneElectronCubicStep, Run};
+use fb_steps::{
+    Config, CubicResponseStep, CubicStep, DfCubicStep, HessianStep, MainBus, OneElectronCubicStep,
+    Run, run,
+};
+use serde_json::Value;
 
 use common::{max_abs, max_abs_difference};
 
 /// The bar of one run's cubic against another's, of its largest element:
 /// `hessian_files_device.rs`'s `SAME_BAR` for the Hessian.
 const SAME_BAR: f64 = 1e-10;
+/// The bar on each frequency, cm⁻¹: `hessian_files_device.rs`'s.
+const FREQUENCY_BAR: f64 = 1e-3;
 
 /// Water's cubic calculation, every table but the step's.
 // FULL CHAIN: a round trip, which runs the chain to write its files.
@@ -41,6 +68,22 @@ const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// `file` of `run`'s output, `(3 n_atom)³`, in C order: element `(a, b,
+/// c)` at `(a 3 n_atom + b) 3 n_atom + c`.
+fn cube_file(run: &Run, file: &str) -> Vec<f64> {
+    let shared = run.plan.bus().shared();
+    let (dir, x) = (
+        shared.config.output.clone().unwrap(),
+        3 * shared.dims.n_atom,
+    );
+    let read = fb_io::npy::read_npy(&dir.join(file)).unwrap();
+    assert_eq!(read.shape, [x, x, x], "{file}: the coordinates cubed");
+    // `read_npy` is Fortran order: element (a, b, c) at a + x b + x² c.
+    (0..x * x * x)
+        .map(|i| read.data[i / (x * x) + x * (i / x % x) + x * x * (i % x)])
+        .collect()
 }
 
 /// Step `S`'s round trip over `files`, its terms by `terms`: each file of
@@ -55,19 +98,11 @@ fn round_trip<S: Step<MainBus>>(name: &str, files: &[&str], terms: impl Fn(&Run)
         name,
         files,
     );
-    let shared = ran.plan.bus().shared();
-    let (dir, x) = (
-        shared.config.output.clone().unwrap(),
-        3 * shared.dims.n_atom,
-    );
     for ((file, want), got) in files.iter().zip(terms(&ran)).zip(terms(&loaded)) {
-        let read = fb_io::npy::read_npy(&dir.join(file)).unwrap();
-        assert_eq!(read.shape, [x, x, x], "{file}: the coordinates cubed");
-        // `read_npy` is Fortran order: element (a, b, c) at a + x b + x² c.
-        let held: Vec<f64> = (0..x * x * x)
-            .map(|i| read.data[i / (x * x) + x * (i / x % x) + x * x * (i % x)])
-            .collect();
-        assert!(bitwise(&held, &want), "{file} holds the Output's bytes");
+        assert!(
+            bitwise(&cube_file(&ran, file), &want),
+            "{file} holds the Output's bytes"
+        );
         assert!(bitwise(&got, &want), "the loaded {file}");
     }
     let total = |run: &Run| run.plan.output(CubicStep).total().to_vec();
@@ -142,5 +177,154 @@ fn waters_loaded_cubic_response_gives_the_same_cubic() {
             let out = run.plan.output(CubicResponseStep);
             Vec::from([out.e1().to_vec(), out.e0().to_vec()])
         },
+    );
+}
+
+/// `cubic.json` of `run`'s output.
+fn record(run: &Run) -> Value {
+    let dir = run.plan.bus().shared().config.output.clone().unwrap();
+    serde_json::from_str(&std::fs::read_to_string(dir.join("cubic.json")).unwrap()).unwrap()
+}
+
+/// Water's cubic written, then loaded: `cubic.npy` the total's bytes; the
+/// loaded total, asymmetry and sum rule bitwise, and `cubic.json`'s
+/// `asymmetry`, `sum_rule` and `max_abs`; the frequencies at
+/// [`FREQUENCY_BAR`] and Φ at its bar of the modes' turn (the header's),
+/// the transform made again over the Hessian the loading run makes again.
+/// Nothing reads the cubic, so its round trip is its whole test.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_cubic_round_trips_through_its_files() {
+    let _card = common::hold_the_card();
+    // cubic.json's normal modes are the loading run's transform: its read
+    // keys are compared below, not its bytes.
+    let (ran, loaded) = common::round_trip_reporting::<CubicStep>(
+        &format!("{WATER}[cubic]\n"),
+        Backing::Real,
+        "cubic_files_device_cubic",
+        &["cubic.npy", "cubic.json"],
+        &["cubic.json"],
+    );
+    let (ran_json, loaded_json) = (record(&ran), record(&loaded));
+    for key in ["asymmetry", "sum_rule", "max_abs"] {
+        assert_eq!(
+            loaded_json[key].as_f64().map(f64::to_bits),
+            ran_json[key].as_f64().map(f64::to_bits),
+            "cubic.json's {key}"
+        );
+    }
+    let (a, b) = (ran.plan.output(CubicStep), loaded.plan.output(CubicStep));
+    assert!(
+        bitwise(&cube_file(&ran, "cubic.npy"), a.total()),
+        "cubic.npy holds the total's bytes"
+    );
+    assert!(bitwise(b.total(), a.total()), "the loaded total");
+    for (what, got, want) in [
+        ("asymmetry", b.asymmetry(), a.asymmetry()),
+        ("sum rule", b.sum_rule(), a.sum_rule()),
+    ] {
+        assert_eq!(got.to_bits(), want.to_bits(), "{what}");
+    }
+
+    let m = a.frequencies().len();
+    assert_eq!(b.frequencies().len(), m, "the modes");
+    let off = max_abs_difference(b.frequencies(), a.frequencies());
+    println!(
+        "water: loaded cubic bitwise, frequencies {:?} cm⁻¹ within {off:.1e} (bar \
+         {FREQUENCY_BAR:e})",
+        b.frequencies()
+    );
+    assert!(off <= FREQUENCY_BAR, "{off:e}");
+
+    // Φ's bar: the modes' turn θ ≤ x SAME_BAR max|H| / (m_min g), g the
+    // least gap of the mass-weighted eigenvalues, the rigid motions' zero
+    // among them; then |δΦ| ≤ 3 θ x^(3/2) max|E| / m_min^(3/2).
+    let shared = ran.plan.bus().shared();
+    let x = 3 * shared.dims.n_atom;
+    let m_min = shared
+        .molecule
+        .masses()
+        .into_iter()
+        .fold(f64::INFINITY, f64::min);
+    let mut lambda: Vec<f64> = (a.frequencies().iter())
+        .map(|w| w.signum() * (w / WAVENUMBERS_PER_HARTREE).powi(2) * ELECTRON_MASSES_PER_DALTON)
+        .chain([0.0])
+        .collect();
+    lambda.sort_by(f64::total_cmp);
+    let gap = lambda
+        .windows(2)
+        .map(|l| l[1] - l[0])
+        .fold(f64::INFINITY, f64::min);
+    let h = max_abs(ran.plan.output(HessianStep).total());
+    let x_f = x as f64;
+    let turn = x_f * SAME_BAR * h / (m_min * gap);
+    let bar = 3.0 * turn * x_f.powf(1.5) * max_abs(a.total()) / m_min.powf(1.5);
+    // Each mode's sign, which the eigensolve leaves free, from cubic.json's
+    // L, `x` rows of a value a mode.
+    let l = |json: &Value| -> Vec<f64> {
+        (json["normal_modes"]["modes"].as_array().unwrap().iter())
+            .flat_map(|row| row.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()))
+            .collect()
+    };
+    let (l_a, l_b) = (l(&ran_json), l(&loaded_json));
+    assert_eq!((l_a.len(), l_b.len()), (x * m, x * m), "L, x × m");
+    let sign: Vec<f64> = (0..m)
+        .map(|i| {
+            (0..x)
+                .map(|r| l_a[r * m + i] * l_b[r * m + i])
+                .sum::<f64>()
+                .signum()
+        })
+        .collect();
+    let phi: Vec<f64> = (b.normal_mode_constants().iter().enumerate())
+        .map(|(n, p)| p * sign[n / (m * m)] * sign[n / m % m] * sign[n % m])
+        .collect();
+    let off = max_abs_difference(&phi, a.normal_mode_constants());
+    println!(
+        "water: Φ within {off:.2e} of max |Φ| {:.4e} (bar {bar:.2e}: least gap {gap:.3e}, turn \
+         {turn:.1e})",
+        max_abs(a.normal_mode_constants())
+    );
+    assert!(!off.is_nan() && off <= bar, "Φ, {off:e}");
+}
+
+/// Water's cubic under `[cubic] terms`, written: the four groups' files
+/// `(3 n_atom)³`, each one's Frobenius norm `cubic.json`'s `terms`' norm
+/// bitwise, the same sum over the same bytes in the same order; and a
+/// load beside `[cubic] terms` refused at a dry setup. No load reads the
+/// groups, so this is their whole test.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the run writing the groups runs the chain.
+fn waters_cubic_writes_its_groups_apart() {
+    let _card = common::hold_the_card();
+    let text = format!("{WATER}[cubic]\nterms = true\n");
+    let dir = common::fresh_output("cubic_files_device_terms");
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = Some(dir.clone());
+    let ran = run(config, Backing::Real).expect("the run writing the groups");
+    ran.write().unwrap();
+    let json = record(&ran);
+    for group in ["e3", "e2", "e1", "e0"] {
+        let held = cube_file(&ran, &format!("cubic_{group}.npy"));
+        let norm = held.iter().map(|e| e * e).sum::<f64>().sqrt();
+        assert_eq!(
+            Some(norm.to_bits()),
+            json["terms"][group]["norm"].as_f64().map(f64::to_bits),
+            "cubic_{group}.npy holds the group's bytes"
+        );
+    }
+
+    let mut config = Config::parse(&format!("{text}load = true\n"), &common::geometry("")).unwrap();
+    (config.input, config.output) = (Some(dir), None);
+    let Err(error) = run(config, Backing::Dry) else {
+        panic!("a load beside [cubic] terms is refused at setup");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+    assert!(
+        error.message.starts_with("[cubic] load = true") && error.message.contains("terms"),
+        "{}",
+        error.message
     );
 }
