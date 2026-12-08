@@ -7,9 +7,9 @@
 //! What the files share is here: whether the plan has them ([`planned`]),
 //! the CPHF's tolerance under it ([`CPHF_TOLERANCE`]), the ERI buffer's
 //! least for the amplitudes' and the response's calls ([`least`]), the
-//! amplitudes' batch (`sizing`) and the grant a device cap lowers
-//! ([`lowered_grant`]), and the orbital response and Fock blocks both
-//! parts form.
+//! amplitudes' batch (`sizing`) and the `[mp2] mem_per_gpu` a device
+//! cap's refusal names ([`fitting_mem_per_gpu`]), and the orbital response
+//! and Fock blocks both parts form.
 
 pub mod amplitudes;
 pub mod df;
@@ -21,7 +21,7 @@ use std::ops::Range;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Ledger;
 use fb_integrals::df_eri::EriManager;
-use fb_mp2::{DensityPhase, ResponsePhase};
+use fb_mp2::{DensityPhase, PairPhase, ResponsePhase};
 
 use crate::bus::{Calculation, Config, Shared};
 use crate::steps::hessian_response::DIPOLE;
@@ -194,18 +194,19 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
         .ok_or_else(|| Error::unsupported("the mp2_hessian_amplitudes step: no phase fits"))
 }
 
-/// The grant an unset `[mp2] mem_per_gpu` takes in the plan made again
-/// after `ledger` refused the plan at `shared` ([`run`]): under
-/// `calculation = "mp2_hessian"` with the key unset and a device cap
-/// refused, the most of the grant the chain's MP2 phases take,
-/// `mp2_density`'s phase or a batch of this step's first-order `B_ia` and
-/// its phase, less the bytes the GPU furthest past its cap is over, so
-/// the larger of the two takes at least that much less. `None` for any
-/// other plan or refusal, and where that grant is no lower than the one
-/// the plan had, each phase at its least.
+/// The `[mp2] mem_per_gpu` the device cap's refusal of the plan at
+/// `shared` names ([`run`]): under `calculation = "mp2_hessian"` with the
+/// key unset and a device cap refused in `ledger`, the most of the default
+/// grant the chain's MP2 phases take, `mp2_density`'s phase or a batch of
+/// this step's first-order `B_ia` and its phase, less the bytes the GPU
+/// furthest past its cap is over, so the larger of the two takes at least
+/// that much less. A plan at it may still be refused. `None` for any other
+/// plan or refusal, where that grant is no lower than the default, and
+/// where it is under a phase's least: the pair phase's, the density
+/// phase's, or one atom's batch and the response phase's.
 ///
 /// [`run`]: crate::run
-pub(crate) fn lowered_grant(shared: &Shared, ledger: &Ledger) -> Option<u64> {
+pub(crate) fn fitting_mem_per_gpu(shared: &Shared, ledger: &Ledger) -> Option<u64> {
     let (config, dims) = (&shared.config, &shared.dims);
     let options = config.mp2.as_ref().filter(|m| m.mem_per_gpu.is_none())?;
     let over = (0..ledger.gpus())
@@ -223,9 +224,17 @@ pub(crate) fn lowered_grant(shared: &Shared, ledger: &Ledger) -> Option<u64> {
     let sizing = sizing(shared, (a, v)).ok()?;
     let batch = 3 * sizing.atoms * q * a * v + sizing.most().0;
     let taken = (density.device_len().max(batch) * size_of::<f64>()) as u64;
+    let least = [
+        PairPhase::least_bytes(q, a, v),
+        DensityPhase::least_bytes(q, a, v),
+        3 * q * a * v * size_of::<f64>() + ResponsePhase::least_bytes(q, a, v),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0) as u64;
     taken
         .checked_sub(over)
-        .filter(|&lowered| lowered < options.unset)
+        .filter(|&fits| fits < crate::DEFAULT_MEM_PER_GPU && fits >= least)
 }
 
 /// A gemm's dimension.

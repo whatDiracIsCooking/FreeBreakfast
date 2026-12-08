@@ -324,14 +324,12 @@ same failure reported earlier. Admission reads it in one place,
 `fb_steps::run`. Given the host cap's refusal of a plan with the MO store
 for `[hessian] mo_store_product`, it returns the refusal with the key,
 the store's bytes and the cap on its context, and that the key off takes
-the fitted passes; it plans nothing again for it
-([`hessian.md`](hessian.md), "The CPHF's product from the MO store").
-The one exception is a device cap's refusal under `calculation =
-"mp2_hessian"` with `[mp2] mem_per_gpu` unset, which it plans again with
-the MP2 phases' grant lowered by the bytes the plan is over, until it is
-accepted or the phases are at their least
-([`mp2_hessian.md`](mp2_hessian.md), "Config"), until that replan goes
-too ([`step.tmp.md`](step.tmp.md), "Planning is one pass").
+the fitted passes ([`hessian.md`](hessian.md), "The CPHF's product
+from the MO store"). Given a device cap's refusal under `calculation =
+"mp2_hessian"` with `[mp2] mem_per_gpu` unset, it returns the refusal
+with the key and the most to set it to on its context
+([`mp2_hessian.md`](mp2_hessian.md), "Config"). It plans nothing again
+for either ([`step.tmp.md`](step.tmp.md), "Planning is one pass").
 
 ### Sticky faults
 
