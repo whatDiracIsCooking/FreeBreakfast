@@ -41,12 +41,12 @@ __global__ void unpack_lower_kernel(const int64_t n, const double *__restrict__ 
   }
 }
 
-// One thread per element, kFourWarps to a block, the grid capped at the
-// 65535 blocks both backends take on any axis and the rest grid-strided.
+// One thread per element, kFourWarps to a block, the grid capped at
+// kMaxBlocks and the rest grid-strided.
 uint32_t blocks_for(const int64_t total) {
-  constexpr int64_t kMaxBlocks = 65535;
   const int64_t blocks = free_breakfast::math::idivup(total, int64_t{free_breakfast::kFourWarps});
-  return static_cast<uint32_t>(blocks < kMaxBlocks ? blocks : kMaxBlocks);
+  return static_cast<uint32_t>(
+      blocks < int64_t{free_breakfast::kMaxBlocks} ? blocks : int64_t{free_breakfast::kMaxBlocks});
 }
 
 } // namespace
