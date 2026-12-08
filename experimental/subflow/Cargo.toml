@@ -12,4 +12,4 @@ path = "src/main.rs"
 [dependencies]
 # The workspace's pin (Cargo.toml, "rustflow"), so the probe measures the
 # executor the steps run on.
-rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "f184bcabac5ab01dec0def8c3f369d1bbdb3bbaf" }
+rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "22f8b575708add0b258e7b8061f25cbd09be3a14" }

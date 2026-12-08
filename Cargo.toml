@@ -75,7 +75,7 @@ rayon = "1.12"
 # here alone; a prototype under experimental/, a package of its own,
 # names the same rev (docs/testing.md, "What runs when"). fb-core-gpu is
 # the one member that names it (docs/programming_model.md, "CPU workers").
-rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "f184bcabac5ab01dec0def8c3f369d1bbdb3bbaf" }
+rustflow = { git = "https://github.com/whatDiracIsCooking/rustflow", rev = "22f8b575708add0b258e7b8061f25cbd09be3a14" }
 log = { version = "0.4.35", features = ["std"] }
 proptest = "1"
 # io: the BSE JSON documents.
