@@ -46,7 +46,7 @@ fn lwork(order: usize) -> Result<usize> {
 
 /// `layout`'s error at `n` AOs and `occupations` under `options`.
 fn refused(n: usize, occupations: (usize, usize), options: &Options) -> Error {
-    match layout(n, occupations, options, false, lwork) {
+    match layout(n, occupations, options, 0, lwork) {
         Ok(_) => panic!("{n} AOs at {occupations:?} under {options:?} laid out"),
         Err(e) => e,
     }
@@ -60,7 +60,7 @@ fn an_n_squared_past_the_i32_is_refused() {
     let e = refused(last + 1, (5, 5), &options());
     assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
     assert!(e.message.contains("46341 AOs"), "{e}");
-    let at = layout(last, (5, 5), &options(), false, |_| Ok(1));
+    let at = layout(last, (5, 5), &options(), 0, |_| Ok(1));
     assert!(at.is_ok(), "{:?}", at.err());
 }
 
@@ -94,7 +94,7 @@ fn a_minimiser_or_the_follow_at_an_open_shell_is_refused() {
             "{e}"
         );
     }
-    assert!(layout(24, (5, 4), &options(), false, lwork).is_ok());
+    assert!(layout(24, (5, 4), &options(), 0, lwork).is_ok());
 }
 
 /// An open shell's EDIIS column is `2n²` doubles: past the `i32` it is
@@ -111,7 +111,7 @@ fn an_open_shells_ediis_column_past_the_i32_is_refused() {
     assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
     assert!(e.message.contains("EDIIS column"), "{e}");
     for (occupations, options) in [((5, 5), ediis), ((5, 4), options())] {
-        let at = layout(n, occupations, &options, false, |_| Ok(1));
+        let at = layout(n, occupations, &options, 0, |_| Ok(1));
         assert!(at.is_ok(), "{occupations:?}: {:?}", at.err());
     }
 }
@@ -173,7 +173,7 @@ fn the_follows_extents_past_the_i32_are_refused() {
         algorithm: Algorithm::Gdm,
         ..options()
     };
-    let at = layout(n, (o, o), &gdm, false, |_| Ok(1));
+    let at = layout(n, (o, o), &gdm, 0, |_| Ok(1));
     assert!(at.is_ok(), "GDM's history fits: {:?}", at.err());
     let wide = Options {
         follow: Some(follow(1)),
@@ -195,7 +195,7 @@ fn the_follows_extents_past_the_i32_are_refused() {
 /// `lwork`'s failure is the layout's, unchanged.
 #[test]
 fn the_work_querys_failure_is_the_layouts() {
-    let e = match layout(24, (5, 5), &options(), false, |order| {
+    let e = match layout(24, (5, 5), &options(), 0, |order| {
         Err(Error::unsupported(format!("no work at {order}")))
     }) {
         Ok(_) => panic!("laid out"),
@@ -206,17 +206,18 @@ fn the_work_querys_failure_is_the_layouts() {
 }
 
 /// Each option adds its tenants and takes none away: EDIIS's energy
-/// half, GDM's, TRAH's beside GDM's, the follow's beside GDM's, and an
-/// open shell's published Fock matrix on the host with `files` alone.
+/// half, GDM's, TRAH's beside GDM's, the follow's beside GDM's; and the
+/// caller's `staged` bytes at the front of the pinned layout, an open
+/// shell's Fock matrix's staging, added there alone.
 #[test]
 fn each_option_adds_its_tenants() {
     let (n, closed, open) = (24, (5, 5), (5, 4));
-    let bytes = |occupations, options: &Options, files| {
-        let l = layout(n, occupations, options, files, lwork).expect("laid out");
+    let bytes = |occupations, options: &Options, staged| {
+        let l = layout(n, occupations, options, staged, lwork).expect("laid out");
         (l.device_bytes, l.pinned_bytes)
     };
-    let diis = bytes(closed, &options(), false);
-    let with = |options: Options| bytes(closed, &options, false);
+    let diis = bytes(closed, &options(), 0);
+    let with = |options: Options| bytes(closed, &options, 0);
     let ediis = with(Options {
         accelerator: Accelerator::EdiisCdiis,
         ..options()
@@ -246,11 +247,11 @@ fn each_option_adds_its_tenants() {
         ..options()
     });
     assert_eq!(diis_gdm, gdm);
-    let open_bytes = bytes(open, &options(), false);
-    let open_files = bytes(open, &options(), true);
-    assert_eq!(open_files.0, open_bytes.0);
-    // At least the 24² doubles, and the spans after it realigned.
     let fock = n * n * size_of::<f64>();
+    let open_bytes = bytes(open, &options(), 0);
+    let open_files = bytes(open, &options(), fock);
+    assert_eq!(open_files.0, open_bytes.0);
+    // At least the 24² doubles, and the spans after them realigned.
     let added = open_files.1 - open_bytes.1;
     assert!(fock <= added && added < 2 * fock, "{added} for {fock}");
 }

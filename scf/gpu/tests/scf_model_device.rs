@@ -252,7 +252,7 @@ impl Step<ModelBus> for ModelProbe {
     }
 
     fn mem_budget(model: &Model, budget: &Budget<'_>) -> Result<ModelOutput> {
-        let l = layout(N, (O, O), &model.options, false, |_| Ok(model.lwork))?;
+        let l = layout(N, (O, O), &model.options, 0, |_| Ok(model.lwork))?;
         budget.scratch(0, Kind::Device, l.device_bytes);
         budget.scratch(0, Kind::Pinned, l.pinned_bytes);
         budget.locks(std::iter::once(LockId::Gpu(0)));

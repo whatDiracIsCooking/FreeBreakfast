@@ -210,8 +210,7 @@ impl<'a> Loop<'a> {
     /// Its record is
     /// kept in `out` as it goes; once converged, the orbitals of F as
     /// built and their density are on gpu0 and in `hosts`, C, ε and D in
-    /// that order. An open shell's published Fock matrix's host end, read,
-    /// when the layout kept one.
+    /// that order, and an open shell's effective Fock matrix on gpu0.
     ///
     /// # Errors
     /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
@@ -220,16 +219,16 @@ impl<'a> Loop<'a> {
     /// Davidson stagnating; `MaxIterationsExceeded` at `[scf]
     /// max_iterations`.
     #[allow(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
-    pub fn run<'p, F>(
+    pub fn run<F>(
         self,
         held: &mut Held<'_>,
-        scratch: &'p Lease<'_>,
+        scratch: &Lease<'_>,
         start: Start<'_>,
         jk: F,
         e_nuc: f64,
         out: &mut Outcome,
         hosts: [&mut [f64]; 3],
-    ) -> Result<Option<PinnedScratch<'p, f64>>>
+    ) -> Status
     where
         F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
@@ -257,7 +256,6 @@ impl<'a> Loop<'a> {
             h_d,
             h_w,
             h_open_info,
-            h_fock,
         } = host;
         // The turn's host ends, gpu0's, carved once and handed from
         // `Pending` to `Pending`.
@@ -891,45 +889,40 @@ impl<'a> Loop<'a> {
                 }
             }
             let _publish = scope!("publish");
-            let published = ([h_c, h_epsilon, h_d], h_open_info, h_fock);
-            let fock = publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
+            let published = ([h_c, h_epsilon, h_d], h_open_info);
+            publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
             out.converged = true;
             out.jk_passes = passes.get();
-            return Ok(fock);
+            return Ok(());
         }
     }
 
-    /// A load, in place of the loop (`docs/step_files.md`, "Loading"): C,
-    /// ε and an open shell's Fock matrix read by `read` into their pinned
-    /// tenants, in that order (the Fock matrix's only when the layout kept
-    /// its host end), C and ε copied into the first two of `hosts` and
-    /// uploaded to gpu0 with the Fock matrix; D rebuilt there from C by the
-    /// loop's routine; then D read on the host, after the step's last
-    /// enqueue, every copy joined, one wait, into the third of `hosts`.
-    /// The Fock matrix's host end, the bytes read.
+    /// A load, in place of the loop (`docs/step_files.md`, "Loading"): C
+    /// and ε, read by the caller, staged into their pinned tenants and
+    /// uploaded to gpu0; D rebuilt there from C by the loop's routine; then
+    /// D read on the host, after the step's last enqueue, every copy
+    /// joined, one wait, into `d_host`. An open shell's Fock matrix is the
+    /// caller's to upload.
     ///
     /// # Errors
-    /// `read`'s; an enqueue's or the read's failure.
-    pub fn load<'p>(
+    /// An enqueue's or the read's failure.
+    pub fn load(
         self,
         gpu: &mut GpuResources,
-        scratch: &'p Lease<'_>,
-        read: impl FnOnce(&mut [f64], &mut [f64], Option<&mut [f64]>) -> Status,
-        hosts: [&mut [f64]; 3],
-    ) -> Result<Option<PinnedScratch<'p, f64>>> {
+        scratch: &Lease<'_>,
+        [c, epsilon]: [&[f64]; 2],
+        d_host: &mut [f64],
+    ) -> Status {
         let Loop {
             tenants: mut lp,
             host,
             dims: (n, n_alpha, n_beta),
             ..
         } = self;
-        let [c_host, epsilon_host, d_host] = hosts;
         let mut h_c = scratch.pinned(GPU0, host.h_c);
         let mut h_epsilon = scratch.pinned(GPU0, host.h_epsilon);
-        let mut h_fock = host.h_fock.map(|span| scratch.pinned(GPU0, span));
-        read(&mut h_c, &mut h_epsilon, h_fock.as_deref_mut())?;
-        c_host.copy_from_slice(&h_c);
-        epsilon_host.copy_from_slice(&h_epsilon);
+        h_c.copy_from_slice(c);
+        h_epsilon.copy_from_slice(epsilon);
         // C's copy is dropped: its host end is a tenant of the lease, and D's
         // product after it is on the same stream.
         drop(gpu.stream().upload(&mut *lp.c, h_c)?);
@@ -941,15 +934,8 @@ impl<'a> Loop<'a> {
         let read = on
             .upload(&mut *lp.epsilon, h_epsilon)?
             .join(on.download(scratch.pinned(GPU0, host.h_d), &*lp.d)?)?;
-        let (h_d, h_fock) = match (h_fock, lp.fock.as_deref_mut()) {
-            (Some(h), Some(fock)) => {
-                let ((_, h_d), h) = read_loaded(read.join(on.upload(fock, h)?)?)?;
-                (h_d, Some(h))
-            }
-            (h, _) => (read_loaded(read)?.1, h),
-        };
-        d_host.copy_from_slice(&h_d);
-        Ok(h_fock)
+        d_host.copy_from_slice(&read_loaded(read)?.1);
+        Ok(())
     }
 }
 
@@ -1151,28 +1137,26 @@ fn read_turn<'p>(
 
 /// The converged turn's last work ([`Tenants::publish`]), then its read on
 /// the host, after the step's last enqueue: the solver flags with the
-/// orbitals they vouch for, every copy
-/// joined, one wait, into the pinned tenants `published`, C's, ε's and
-/// D's, the open block's flag's and, when it has one, the open shell's
-/// Fock matrix's; C, ε and D into `hosts`, in that order. The Fock
-/// matrix's host end, read.
+/// orbitals they vouch for, every copy joined, one wait, into the pinned
+/// tenants `published`, C's, ε's and D's and the open block's flag's; C,
+/// ε and D into `hosts`, in that order.
 ///
 /// # Errors
 /// An enqueue's or the read's failure; `Numerical` for a failed
 /// eigensolve.
-fn publish<'p>(
+fn publish(
     held: &mut Held<'_>,
     lp: &mut Tenants<'_>,
     turn: &Turn,
-    scratch: &'p Lease<'_>,
-    published: ([Span<f64>; 3], Span<i32>, Option<Span<f64>>),
+    scratch: &Lease<'_>,
+    published: ([Span<f64>; 3], Span<i32>),
     h_info: PinnedScratch<'_, i32>,
     hosts: [&mut [f64]; 3],
-) -> Result<Option<PinnedScratch<'p, f64>>> {
+) -> Status {
     let gpu = held.gpu(GPU0);
     lp.publish(gpu, turn)?;
     let r0 = &*lp;
-    let ([c, epsilon, d], open_info, h_fock) = published;
+    let ([c, epsilon, d], open_info) = published;
     let on = gpu.stream();
     let (h_c, h_epsilon, h_d) = (
         on.download(scratch.pinned(GPU0, c), &*r0.c)?,
@@ -1184,24 +1168,16 @@ fn publish<'p>(
         Some(o) => Some(on.download(scratch.pinned(GPU0, open_info), &o.info)?),
         None => None,
     };
-    let read_fock = match (h_fock, r0.fock.as_deref()) {
-        (Some(h), Some(fock)) => Some(on.download(scratch.pinned(GPU0, h), fock)?),
-        _ => None,
-    };
     // The solver's flag, with the orbitals it vouches for, read
     // on the host after the step's last enqueue. Every copy
     // joined: one wait.
     let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
-    let (((((h_info, h_c), h_epsilon), h_d), h_open), h_fock) = match (read_open, read_fock) {
-        (Some(r), Some(f)) => {
-            let ((read, open), fock) = solver_flag!(read.join(r)?.join(f)?)?;
-            ((read, Some(open)), Some(fock))
-        }
-        (Some(r), None) => {
+    let ((((h_info, h_c), h_epsilon), h_d), h_open) = match read_open {
+        Some(r) => {
             let (read, open) = solver_flag!(read.join(r)?)?;
-            ((read, Some(open)), None)
+            (read, Some(open))
         }
-        (None, _) => ((solver_flag!(read)?, None), None),
+        None => (solver_flag!(read)?, None),
     };
     if h_info[0] != 0 {
         return Err(Error::numerical(format!(
@@ -1219,7 +1195,7 @@ fn publish<'p>(
     c.copy_from_slice(&h_c);
     epsilon.copy_from_slice(&h_epsilon);
     d.copy_from_slice(&h_d);
-    Ok(h_fock)
+    Ok(())
 }
 
 /// A load's one wait, after the step's last enqueue: its copies' joined
