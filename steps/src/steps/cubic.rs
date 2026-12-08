@@ -468,6 +468,7 @@ fn reduced(phi: f64, w: [f64; 3]) -> f64 {
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
 impl Entry for CubicStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

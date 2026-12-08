@@ -541,6 +541,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
 ///
 /// Pass two's widest batch and whether the terms are apart.
 impl Entry for Mp2DfGradientStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let mut files = Vec::from([
             (DF_RECORD, Vec::new()),

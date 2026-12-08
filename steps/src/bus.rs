@@ -32,6 +32,7 @@ use fb_scf::{Accelerator, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
+use crate::registry::{self, Entry, STEPS, Tables};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
@@ -42,7 +43,7 @@ use crate::steps::guess::GuessOutput;
 use crate::steps::hessian::df::DfHessianOutput;
 use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
-use crate::steps::metric::MetricOutput;
+use crate::steps::metric::{MetricOutput, MetricStep};
 use crate::steps::mp2::gradient::{
     Mp2DensityOutput, Mp2DfGradientOutput, Mp2GradientOutput, Mp2LagrangianOutput,
     Mp2ResponseOutput,
@@ -182,59 +183,14 @@ pub struct Config {
     pub cubic: Option<CubicTable>,
     /// The closed-shell DF-MP2 energy; absent, no MP2 steps.
     pub mp2: Option<Mp2Table>,
-    /// The `overlap` step's files ([`StepTable`]).
-    pub overlap: Option<StepTable>,
-    /// The `core_hamiltonian` step's files ([`StepTable`]).
-    pub core_hamiltonian: Option<StepTable>,
-    /// The `orthogonalizer` step's files ([`StepTable`]).
-    pub orthogonalizer: Option<StepTable>,
-    /// The `metric` step's files ([`StepTable`]).
-    pub metric: Option<StepTable>,
-    /// The `one_electron_gradient` step's files ([`StepTable`]).
-    pub one_electron_gradient: Option<StepTable>,
-    /// The `df_gradient` step's files ([`StepTable`]).
-    pub df_gradient: Option<StepTable>,
-    /// The `one_electron_hessian` step's files ([`StepTable`]).
-    pub one_electron_hessian: Option<StepTable>,
-    /// The `hessian_shell` step's files ([`StepTable`]).
-    pub hessian_shell: Option<StepTable>,
-    /// The `df_hessian` step's files ([`StepTable`]).
-    pub df_hessian: Option<StepTable>,
-    /// The `hessian_response` step's files ([`StepTable`]).
-    pub hessian_response: Option<StepTable>,
-    /// The `mp2_pairs` step's files ([`StepTable`]).
-    pub mp2_pairs: Option<StepTable>,
-    /// The `mp2_density` step's files ([`StepTable`]).
-    pub mp2_density: Option<StepTable>,
-    /// The `mp2_lagrangian` step's files ([`StepTable`]).
-    pub mp2_lagrangian: Option<StepTable>,
-    /// The `mp2_response` step's files ([`StepTable`]).
-    pub mp2_response: Option<StepTable>,
-    /// The `mp2_df_gradient` step's files ([`StepTable`]).
-    pub mp2_df_gradient: Option<StepTable>,
-    /// The `mp2_gradient` step's files ([`StepTable`]): `gradient.npy` and
-    /// `gradient.json`, written by default under `calculation =
-    /// "mp2_gradient"`.
-    pub mp2_gradient: Option<StepTable>,
-    /// The `mp2_df_hessian` step's files ([`StepTable`]), under
-    /// `calculation = "mp2_hessian"` (`docs/mp2_hessian.md`, "Steps").
-    pub mp2_df_hessian: Option<StepTable>,
-    /// The `mp2_hessian_amplitudes` step's files ([`StepTable`]), under
-    /// `calculation = "mp2_hessian"`.
-    pub mp2_hessian_amplitudes: Option<StepTable>,
-    /// The `mp2_hessian_response` step's files ([`StepTable`]), under
-    /// `calculation = "mp2_hessian"`.
-    pub mp2_hessian_response: Option<StepTable>,
-    /// The `mp2_hessian` step's files ([`StepTable`]): `hessian.npy` and
-    /// `hessian.json`, written by default under `calculation =
-    /// "mp2_hessian"`.
-    pub mp2_hessian: Option<StepTable>,
-    /// The `mo_store` step's files ([`StepTable`]): its three blocks,
-    /// under the Hessians' calculations, where the store is planned when
-    /// `[hessian] mo_store_product` or `explicit_orbital_hessian` is on,
-    /// and refused where neither is; `df_gradient` then takes its A from
-    /// the occupied block.
-    pub mo_store: Option<StepTable>,
+    /// The tables of the steps the registry parses
+    /// (`crate::registry::Tables`), each its step's `Options`: `[overlap]`,
+    /// `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`, the
+    /// gradient's, the Hessian's, the cubic's, `[mo_store]` and the MP2
+    /// steps' own, each [`StepTable`]. Set in code by
+    /// [`Config::set_table`].
+    #[serde(skip)]
+    pub(crate) tables: Tables,
     /// The SCF density's multipole moments; absent, no `multipoles` step.
     pub multipoles: Option<MultipolesTable>,
     /// GPUs, threads and caps.
@@ -370,7 +326,9 @@ impl MoleculeTable {
 /// `[metric]`, the gradient's `[one_electron_gradient]` and
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
 /// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]` and
-/// `[mo_store]` (refused where nothing requests the store), and the MP2's `[mp2_pairs]`.
+/// `[mo_store]` (refused where nothing requests the store), the cubic's
+/// `[one_electron_cubic]`, `[df_cubic]` and `[cubic_response]`, and the
+/// MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
 /// `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`
 /// and `[mp2_gradient]` are the DF-MP2 gradient's (`docs/mp2_gradient.md`,
@@ -538,6 +496,9 @@ impl Calculation {
                     "hessian_response",
                     "hessian",
                     "mo_store",
+                    "one_electron_cubic",
+                    "df_cubic",
+                    "cubic_response",
                     "cubic",
                     "stability",
                     "multipoles",
@@ -613,15 +574,16 @@ impl Calculation {
     }
 }
 
-/// The optional tables, each one's row: adding one is a row here, beside
-/// its fields in [`Config`] and [`Spans`]. Parsing locates each one set at
-/// its line, refuses a table that is set and that `calculation` does not
-/// read, then meets each one it reads and is absent as `absent` says;
-/// setup calls each one's `check` in this order, the one place a table's
-/// values are refused, so a calculation's open shell is refused by its
-/// own table first: `[hessian]`'s before `[gradient]`'s. Every step has a
-/// row, named as the step is.
-const OPTIONAL_TABLES: [OptionalTable; 31] = [
+/// The optional tables with options of their own still on [`Config`],
+/// each one's row, beside its fields in [`Config`] and [`Spans`]; a
+/// step's table the registry parses has none
+/// (`crate::registry::Tables`). Parsing locates each one set at its line,
+/// refuses a table that is set and that `calculation` does not read, then
+/// meets each one it reads and is absent as `absent` says; setup calls
+/// each one's `check` in this order, then each parsed table's, the one
+/// place a table's values are refused, so a calculation's open shell is
+/// refused by its own table first: `[hessian]`'s before `[gradient]`'s.
+const OPTIONAL_TABLES: [OptionalTable; 10] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -642,7 +604,21 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         span: |s| s.eri.as_ref().map(toml::Spanned::span),
         at: |c| c.eri.as_mut().map(|t| &mut t.at),
         absent: Absent::Refused("whose aux_basis has no default"),
-        check: |c, d| c.eri.as_ref().map_or(Ok(()), |t| t.check(d)),
+        // The conventional mode's `metric` holds nothing: no file to load
+        // or write.
+        check: |c, d| match &c.eri {
+            Some(eri)
+                if eri.mode == EriMode::Conventional
+                    && (c.loads("metric") || c.tables.get::<MetricStep>().write == Some(true)) =>
+            {
+                Err(Error::config(format!(
+                    "{}: [metric] load or write beside [eri] mode = \"conventional\", whose \
+                     metric holds nothing",
+                    eri.at
+                )))
+            }
+            eri => eri.as_ref().map_or(Ok(()), |t| t.check(d)),
+        },
     },
     OptionalTable {
         name: "scf",
@@ -653,7 +629,20 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         span: |s| s.scf.as_ref().map(toml::Spanned::span),
         at: |c| c.scf.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
-        check: |c, d| c.scf.as_ref().map_or(Ok(()), |t| t.check(c, d)),
+        // The MO store's blocks are in the writing run's orbitals, whose
+        // signs another SCF need not share: a reader that multiplies them
+        // into its own orbitals' vectors (the explicit orbital Hessian)
+        // needs that SCF.
+        check: |c, d| {
+            if c.loads("mo_store") && !c.loads("scf") {
+                return Err(Error::config(
+                    "[mo_store] load = true beside an [scf] that does not load: the MO store \
+                     is in the orbitals of the run that wrote it, whose signs another SCF need \
+                     not share; load [scf] from the same run",
+                ));
+            }
+            c.scf.as_ref().map_or(Ok(()), |t| t.check(c, d))
+        },
     },
     OptionalTable {
         name: "localization",
@@ -706,9 +695,38 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         at: |c| c.hessian.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.hessian = Some(HessianTable::default())),
         check: |c, d| {
-            c.hessian
-                .as_ref()
-                .map_or(Ok(()), |t| t.check(&c.molecule, d))
+            let Some(hessian) = &c.hessian else {
+                return Ok(());
+            };
+            hessian.check(&c.molecule, d)?;
+            // Under `"mp2_hessian"` the step's files are `[mp2_hessian]`'s;
+            // `[hessian]` gives the calculation the CPHF's keys and `terms`.
+            if c.calculation != Some(Calculation::Mp2Hessian) {
+                return Ok(());
+            }
+            if hessian.load || hessian.write.is_some() {
+                return Err(Error::config(format!(
+                    "{}: [hessian] load or write beside calculation = \"mp2_hessian\", \
+                     whose Hessian's files are [mp2_hessian]'s",
+                    hessian.at
+                )));
+            }
+            if hessian.moment_derivatives != 1 {
+                return Err(Error::unsupported(format!(
+                    "{}: [hessian] moment_derivatives = {} beside calculation = \
+                     \"mp2_hessian\", which forms no moment's derivative past the dipole's",
+                    hessian.at, hessian.moment_derivatives
+                )));
+            }
+            if hessian.cross_pair_threshold.is_some() {
+                return Err(Error::unsupported(format!(
+                    "{}: [hessian] cross_pair_threshold beside calculation = \
+                     \"mp2_hessian\", whose cross terms are over its separable density's \
+                     partnered factors, every pair",
+                    hessian.at
+                )));
+            }
+            Ok(())
         },
     },
     OptionalTable {
@@ -720,10 +738,22 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         span: |s| s.gradient.as_ref().map(toml::Spanned::span),
         at: |c| c.gradient.as_mut().map(|t| &mut t.at),
         absent: Absent::Default(|c| c.gradient = Some(GradientTable::default())),
-        check: |c, d| {
-            c.gradient
-                .as_ref()
-                .map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
+        // Under `"mp2_gradient"` the step's files are `[mp2_gradient]`'s:
+        // `[gradient]` gives the calculation its `terms` alone.
+        check: |c, d| match &c.gradient {
+            Some(gradient)
+                if c.calculation == Some(Calculation::Mp2Gradient)
+                    && (gradient.load || gradient.write.is_some()) =>
+            {
+                Err(Error::config(format!(
+                    "{}: [gradient] load or write beside calculation = \"mp2_gradient\", \
+                     whose gradient's files are [mp2_gradient]'s",
+                    gradient.at
+                )))
+            }
+            gradient => {
+                (gradient.as_ref()).map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
+            }
         },
     },
     OptionalTable {
@@ -738,233 +768,6 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         check: |c, d| c.mp2.as_ref().map_or(Ok(()), |t| t.check(c, d)),
     },
     OptionalTable {
-        name: "overlap",
-        load: |c| c.overlap.as_ref().is_some_and(|t| t.load),
-        write: |c| c.overlap.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: None,
-        span: |s| s.overlap.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "core_hamiltonian",
-        load: |c| c.core_hamiltonian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.core_hamiltonian.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: None,
-        span: |s| s.core_hamiltonian.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "orthogonalizer",
-        load: |c| c.orthogonalizer.as_ref().is_some_and(|t| t.load),
-        write: |c| c.orthogonalizer.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: None,
-        span: |s| s.orthogonalizer.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "metric",
-        load: |c| c.metric.as_ref().is_some_and(|t| t.load),
-        write: |c| c.metric.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("eri"),
-        span: |s| s.metric.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        // The conventional mode's `metric` holds nothing: no file to load
-        // or write.
-        check: |c, _| match (&c.eri, &c.metric) {
-            (Some(eri), Some(metric))
-                if eri.mode == EriMode::Conventional
-                    && (metric.load || metric.write == Some(true)) =>
-            {
-                Err(Error::config(format!(
-                    "{}: [metric] load or write beside [eri] mode = \"conventional\", whose \
-                     metric holds nothing",
-                    eri.at
-                )))
-            }
-            _ => Ok(()),
-        },
-    },
-    OptionalTable {
-        name: "one_electron_gradient",
-        load: |c| c.one_electron_gradient.as_ref().is_some_and(|t| t.load),
-        write: |c| c.one_electron_gradient.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("gradient"),
-        span: |s| s.one_electron_gradient.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "df_gradient",
-        load: |c| c.df_gradient.as_ref().is_some_and(|t| t.load),
-        write: |c| c.df_gradient.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("gradient"),
-        span: |s| s.df_gradient.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "one_electron_hessian",
-        load: |c| c.one_electron_hessian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.one_electron_hessian.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("hessian"),
-        span: |s| s.one_electron_hessian.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "hessian_shell",
-        load: |c| c.hessian_shell.as_ref().is_some_and(|t| t.load),
-        write: |c| c.hessian_shell.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("hessian"),
-        span: |s| s.hessian_shell.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "df_hessian",
-        load: |c| c.df_hessian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.df_hessian.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("hessian"),
-        span: |s| s.df_hessian.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "hessian_response",
-        load: |c| c.hessian_response.as_ref().is_some_and(|t| t.load),
-        write: |c| c.hessian_response.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("hessian"),
-        span: |s| s.hessian_response.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_pairs",
-        load: |c| c.mp2_pairs.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_pairs.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_pairs.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_density",
-        load: |c| c.mp2_density.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_density.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_density.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_lagrangian",
-        load: |c| c.mp2_lagrangian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_lagrangian.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_lagrangian.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_response",
-        load: |c| c.mp2_response.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_response.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_response.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_df_gradient",
-        load: |c| c.mp2_df_gradient.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_df_gradient.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_df_gradient.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_gradient",
-        load: |c| c.mp2_gradient.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_gradient.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_gradient.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        // The step's files are `[mp2_gradient]`'s: `[gradient]` gives the
-        // calculation its `terms` alone.
-        check: |c, _| match &c.gradient {
-            Some(gradient)
-                if c.calculation == Some(Calculation::Mp2Gradient)
-                    && (gradient.load || gradient.write.is_some()) =>
-            {
-                Err(Error::config(format!(
-                    "{}: [gradient] load or write beside calculation = \"mp2_gradient\", \
-                     whose gradient's files are [mp2_gradient]'s",
-                    gradient.at
-                )))
-            }
-            _ => Ok(()),
-        },
-    },
-    OptionalTable {
-        name: "mo_store",
-        load: |c| c.mo_store.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mo_store.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("hessian"),
-        span: |s| s.mo_store.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        // The blocks are in the writing run's orbitals, whose signs another
-        // SCF need not share: a reader that multiplies them into its own
-        // orbitals' vectors (the explicit orbital Hessian) needs that SCF.
-        check: |c, _| {
-            if c.loads("mo_store") && !c.loads("scf") {
-                return Err(Error::config(
-                    "[mo_store] load = true beside an [scf] that does not load: the MO store \
-                     is in the orbitals of the run that wrote it, whose signs another SCF need \
-                     not share; load [scf] from the same run",
-                ));
-            }
-            Ok(())
-        },
-    },
-    OptionalTable {
         name: "multipoles",
         load: |c| c.multipoles.as_ref().is_some_and(|t| t.load),
         write: |c| c.multipoles.as_ref().and_then(|t| t.write),
@@ -975,80 +778,33 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         absent: Absent::Allowed,
         check: |c, _| c.multipoles.as_ref().map_or(Ok(()), MultipolesTable::check),
     },
-    OptionalTable {
-        name: "mp2_df_hessian",
-        load: |c| c.mp2_df_hessian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_df_hessian.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_df_hessian.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_hessian_amplitudes",
-        load: |c| c.mp2_hessian_amplitudes.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_hessian_amplitudes.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_hessian_amplitudes.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_hessian_response",
-        load: |c| c.mp2_hessian_response.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_hessian_response.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_hessian_response.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        check: |_, _| Ok(()),
-    },
-    OptionalTable {
-        name: "mp2_hessian",
-        load: |c| c.mp2_hessian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2_hessian.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2_hessian.as_ref().map(toml::Spanned::span),
-        at: |_| None,
-        absent: Absent::Allowed,
-        // The step's files are `[mp2_hessian]`'s; `[hessian]` gives the
-        // calculation the CPHF's keys and `terms`.
-        check: |c, _| match &c.hessian {
-            Some(hessian) if c.calculation == Some(Calculation::Mp2Hessian) => {
-                if hessian.load || hessian.write.is_some() {
-                    return Err(Error::config(format!(
-                        "{}: [hessian] load or write beside calculation = \"mp2_hessian\", \
-                         whose Hessian's files are [mp2_hessian]'s",
-                        hessian.at
-                    )));
-                }
-                if hessian.moment_derivatives != 1 {
-                    return Err(Error::unsupported(format!(
-                        "{}: [hessian] moment_derivatives = {} beside calculation = \
-                         \"mp2_hessian\", which forms no moment's derivative past the dipole's",
-                        hessian.at, hessian.moment_derivatives
-                    )));
-                }
-                if hessian.cross_pair_threshold.is_some() {
-                    return Err(Error::unsupported(format!(
-                        "{}: [hessian] cross_pair_threshold beside calculation = \
-                         \"mp2_hessian\", whose cross terms are over its separable density's \
-                         partnered factors, every pair",
-                        hessian.at
-                    )));
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        },
-    },
 ];
+
+/// The table whose presence plans the step of the parsed step table
+/// `table` with no `calculation`, as an optional table's `planned_with`
+/// does: none for the one-electron steps and the orthogonalizer, which
+/// are always planned then.
+fn planned_with(table: &str) -> Option<&'static str> {
+    match table {
+        "metric" => Some("eri"),
+        "one_electron_gradient" | "df_gradient" | "mo_store" => Some("gradient"),
+        "one_electron_hessian" | "hessian_shell" | "df_hessian" | "hessian_response" => {
+            Some("hessian")
+        }
+        "one_electron_cubic" | "df_cubic" | "cubic_response" => Some("cubic"),
+        "mp2_pairs"
+        | "mp2_density"
+        | "mp2_lagrangian"
+        | "mp2_response"
+        | "mp2_df_gradient"
+        | "mp2_gradient"
+        | "mp2_df_hessian"
+        | "mp2_hessian_amplitudes"
+        | "mp2_hessian_response"
+        | "mp2_hessian" => Some("mp2"),
+        _ => None,
+    }
+}
 
 /// An optional table: its name in the config, the step's, its `load`
 /// (false when absent) and `write` as spelled, whether its step writes by default, the table
@@ -1094,28 +850,7 @@ struct Spans {
     hessian: Option<toml::Spanned<toml::Value>>,
     cubic: Option<toml::Spanned<toml::Value>>,
     mp2: Option<toml::Spanned<toml::Value>>,
-    overlap: Option<toml::Spanned<toml::Value>>,
-    core_hamiltonian: Option<toml::Spanned<toml::Value>>,
-    orthogonalizer: Option<toml::Spanned<toml::Value>>,
-    metric: Option<toml::Spanned<toml::Value>>,
-    one_electron_gradient: Option<toml::Spanned<toml::Value>>,
-    df_gradient: Option<toml::Spanned<toml::Value>>,
-    one_electron_hessian: Option<toml::Spanned<toml::Value>>,
-    hessian_shell: Option<toml::Spanned<toml::Value>>,
-    df_hessian: Option<toml::Spanned<toml::Value>>,
-    hessian_response: Option<toml::Spanned<toml::Value>>,
-    mp2_pairs: Option<toml::Spanned<toml::Value>>,
-    mp2_density: Option<toml::Spanned<toml::Value>>,
-    mp2_lagrangian: Option<toml::Spanned<toml::Value>>,
-    mp2_response: Option<toml::Spanned<toml::Value>>,
-    mp2_df_gradient: Option<toml::Spanned<toml::Value>>,
-    mp2_gradient: Option<toml::Spanned<toml::Value>>,
-    mo_store: Option<toml::Spanned<toml::Value>>,
     multipoles: Option<toml::Spanned<toml::Value>>,
-    mp2_df_hessian: Option<toml::Spanned<toml::Value>>,
-    mp2_hessian_amplitudes: Option<toml::Spanned<toml::Value>>,
-    mp2_hessian_response: Option<toml::Spanned<toml::Value>>,
-    mp2_hessian: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -2531,16 +2266,18 @@ impl Mp2Table {
     }
 }
 
-/// The table of a step that has no options of its own, named as the step
-/// is (`[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
-/// `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]`, `[mp2_pairs]`, `[mp2_density]`,
+/// The `Options` of a step that has no options of its own, its table
+/// named as the step is (`[overlap]`, `[core_hamiltonian]`,
+/// `[orthogonalizer]`, `[metric]`, `[one_electron_gradient]`,
+/// `[df_gradient]`, `[one_electron_hessian]`, `[df_hessian]`,
+/// `[hessian_response]`, `[hessian_shell]`, `[one_electron_cubic]`,
+/// `[df_cubic]`, `[cubic_response]`, `[mp2_pairs]`, `[mp2_density]`,
 /// `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`,
 /// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`,
-/// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`): its `load` and `write` alone
-/// (`docs/step_files.md`, "Config"). None is required, and none plans its
-/// step by being present: a table whose step the config does not plan is
-/// refused at its line, `InvalidConfig`.
+/// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`):
+/// its `load` and `write` alone (`docs/step_files.md`, "Config"). None is
+/// required, and none plans its step by being present: a table whose step
+/// the config does not plan is refused at its line, `InvalidConfig`.
 ///
 /// ```
 /// use std::path::Path;
@@ -2550,9 +2287,8 @@ impl Mp2Table {
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(&format!("{base}[metric]\nwrite = true\n"), Path::new("."))
 ///     .unwrap();
-/// let metric = config.metric.as_ref().unwrap();
-/// assert!(!metric.load && metric.write == Some(true));
-/// assert!(config.writes("metric") && !config.writes("orthogonalizer"));
+/// assert!(!config.loads("metric") && config.writes("metric"));
+/// assert!(!config.writes("orthogonalizer"));
 /// let text = format!("{base}[df_gradient]\n");
 /// let error = Config::parse(&text, Path::new(".")).unwrap_err();
 /// assert!(error.message.starts_with("config:8: [df_gradient] is set"), "{}", error.message);
@@ -2649,10 +2385,52 @@ impl Config {
     /// none (`docs/step_files.md`, "Config").
     #[must_use]
     pub fn loads(&self, step: &str) -> bool {
+        if let Some(row) = registry::parsed(step) {
+            return (row.load)(self);
+        }
         OPTIONAL_TABLES
             .iter()
             .find(|t| t.name == step)
             .is_some_and(|t| (t.load)(self))
+    }
+
+    /// Whether the document wrote step `S`'s table, which the registry
+    /// parses; its options are their defaults where it did not.
+    pub(crate) fn written<S: Entry>(&self) -> bool {
+        self.tables.at(S::TABLE).is_some()
+    }
+
+    /// Step table `table` set in code, as a test builds a config: `keys`,
+    /// TOML, parsed as the document's table of that name is, through the
+    /// registry, in place of the table parsed or its defaults. No plan is
+    /// checked against it until setup and [`plan`](crate::plan).
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_steps::Config;
+    ///
+    /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// let mut config = Config::parse(text, Path::new(".")).unwrap();
+    /// assert!(!config.writes("overlap"));
+    /// config.set_table("overlap", "write = true").unwrap();
+    /// assert!(config.writes("overlap") && !config.loads("overlap"));
+    /// assert!(config.set_table("overlap", "fp32_copy = true").is_err());
+    /// assert!(config.set_table("scf", "load = true").is_err());
+    /// ```
+    ///
+    /// # Errors
+    /// `InvalidConfig`: a table the registry does not parse (one whose
+    /// options are still a field of `Config`), and the table's own
+    /// refusals, an unknown key among them.
+    pub fn set_table(&mut self, table: &str, keys: &str) -> Result<()> {
+        let refused = |why: String| Error::config(format!("[{table}] set in code: {why}"));
+        let row = registry::parsed(table)
+            .ok_or_else(|| refused("no step's table the registry parses".to_owned()))?;
+        let value = toml::de::DeTable::parse(keys).map_err(|e| refused(e.to_string()))?;
+        let (span, value) = (value.span(), toml::de::DeValue::Table(value.into_inner()));
+        let value = toml::de::ValueDeserializer::from(toml::Spanned::new(span, value));
+        (self.tables.parse(row, value, "set in code".to_owned()))
+            .map_err(|e| refused(e.message().to_owned()))
     }
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
@@ -2677,16 +2455,20 @@ impl Config {
     /// ```
     #[must_use]
     pub fn writes(&self, step: &str) -> bool {
-        let Some(table) = OPTIONAL_TABLES.iter().find(|t| t.name == step) else {
-            return false;
+        let (writes, write) = match registry::parsed(step) {
+            Some(row) => (false, (row.write)(self)),
+            None => match OPTIONAL_TABLES.iter().find(|t| t.name == step) {
+                Some(table) => (table.writes, (table.write)(self)),
+                None => return false,
+            },
         };
         // `"mp2_hessian"` writes the gradient of its chain too, as
         // `"hessian"` does.
-        let default = table.writes
+        let default = writes
             || self.calculation.is_some_and(|c| {
                 c.row().0 == step || (c == Calculation::Mp2Hessian && step == "mp2_gradient")
             });
-        (table.write)(self).unwrap_or(default)
+        write.unwrap_or(default)
     }
 
     /// Read and parse the config file at `path`; a refusal names the file
@@ -2708,12 +2490,46 @@ impl Config {
     /// optional tables located in `file`.
     fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Config> {
         let line = |offset: usize| text[..offset].matches('\n').count() + 1;
-        let mut config: Config = toml::from_str(text).map_err(|e| {
+        let located = |e: toml::de::Error| {
             let at = e
                 .span()
                 .map_or(file.to_owned(), |s| format!("{file}:{}", line(s.start)));
             Error::config(format!("{at}: {}", e.message().trim_end()))
-        })?;
+        };
+        // The steps' tables the registry parses are lifted out of the
+        // document, each into its step's options; the rest is `Config`'s,
+        // which refuses a key it does not have.
+        let document = toml::de::DeTable::parse(text).map_err(located)?;
+        let (span, mut rest) = (document.span(), toml::de::DeTable::new());
+        let mut tables = Tables::default();
+        for (key, value) in document.into_inner() {
+            match registry::parsed(key.get_ref()) {
+                Some(row) => {
+                    let at = format!("{file}:{}", line(value.span().start));
+                    let value = toml::de::ValueDeserializer::from(value);
+                    tables.parse(row, value, at).map_err(located)?;
+                }
+                None => {
+                    rest.insert(key, value);
+                }
+            }
+        }
+        let mut config =
+            Config::deserialize(toml::de::Deserializer::from(toml::Spanned::new(span, rest)))
+                .map_err(|e| {
+                    // Serde's refusal of an unknown key at the top lists `Config`'s
+                    // fields; the steps' tables the registry parses are accepted too.
+                    let mut error = located(e);
+                    if error.message.contains("unknown field")
+                        && error.message.contains("`calculation`")
+                    {
+                        for row in STEPS.iter().filter(|r| r.parsed) {
+                            error.message.push_str(&format!(", `{}`", row.table));
+                        }
+                    }
+                    error
+                })?;
+        config.tables = tables;
         // The text parsed as a `Config`, so it parses again.
         let spans: Spans = toml::from_str(text).map_err(|e| Error::config(e.to_string()))?;
         let table = &spans.molecule;
@@ -2761,13 +2577,13 @@ impl Config {
         if config.calculation.is_none() {
             // With no calculation the tables present plan the steps; a
             // step table whose step they do not plan is refused.
+            let span_of = |name: &str| {
+                OPTIONAL_TABLES
+                    .iter()
+                    .find(|t| t.name == name)
+                    .and_then(|t| (t.span)(&spans))
+            };
             for table in &OPTIONAL_TABLES {
-                let span_of = |name: &str| {
-                    OPTIONAL_TABLES
-                        .iter()
-                        .find(|t| t.name == name)
-                        .and_then(|t| (t.span)(&spans))
-                };
                 if let (Some(span), Some(with)) = ((table.span)(&spans), table.planned_with)
                     && span_of(with).is_none()
                 {
@@ -2775,6 +2591,15 @@ impl Config {
                         "{file}:{}: [{}] is set, but no [{with}] plans its step",
                         line(span.start),
                         table.name
+                    )));
+                }
+            }
+            for (table, at) in config.tables.written() {
+                if let Some(with) = planned_with(table)
+                    && span_of(with).is_none()
+                {
+                    return Err(Error::config(format!(
+                        "{at}: [{table}] is set, but no [{with}] plans its step"
                     )));
                 }
             }
@@ -2790,6 +2615,11 @@ impl Config {
                         table.name
                     )));
                 }
+            }
+            if let Some((table, at)) = config.tables.written().find(|(t, _)| !reads.contains(t)) {
+                return Err(Error::config(format!(
+                    "{at}: [{table}] is set, but calculation = \"{name}\" does not read it"
+                )));
             }
             for table in OPTIONAL_TABLES.iter().filter(|t| reads.contains(&t.name)) {
                 if (table.span)(&spans).is_some() {
@@ -2942,6 +2772,20 @@ impl Shared {
         !self.executed.load(Ordering::Relaxed) && self.config.loads(step)
     }
 
+    /// Step `S`'s options (`docs/step.tmp.md`, "Options"): its table as
+    /// the config wrote it, or its defaults where it did not
+    /// ([`Config::written`]).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the steps with keys of their own read it as their tables convert"
+        )
+    )]
+    pub(crate) fn options<S: Entry>(&self) -> &S::Options {
+        self.config.tables.get::<S>()
+    }
+
     /// The host integrals' pool, `[resources] host_compute_threads` threads: a host
     /// step calls a host integral inside its
     /// [`install`](HostPool::install), never outside it, so rayon's global
@@ -3079,6 +2923,9 @@ impl MainBus {
         let dims = Dims::count(&molecule, &basis, aux.as_ref(), occupations);
         for table in &OPTIONAL_TABLES {
             (table.check)(&config, &dims)?;
+        }
+        for row in STEPS.iter().filter(|r| r.parsed) {
+            (row.check)(&config, &dims)?;
         }
         let e_nuc = fb_basis::molecule::nuclear_repulsion_energy(&molecule);
 
@@ -3265,10 +3112,29 @@ impl<S: Step<MainBus>> Reading<MainBus> for Option<S> {
 #[cfg(test)]
 mod tests {
     use super::{Calculation, OPTIONAL_TABLES};
+    use crate::registry::STEPS;
 
-    /// Every table a calculation reads is a row of [`OPTIONAL_TABLES`],
-    /// so parsing locates it, fills or refuses it when absent, and setup
-    /// checks it.
+    /// A step whose table the registry parses has no row left in
+    /// [`OPTIONAL_TABLES`], and every other step's table has one
+    /// (`docs/rules.md`, "The step contract", the tables' row).
+    #[test]
+    fn a_converted_step_has_no_optional_table() {
+        for row in STEPS {
+            let optional = OPTIONAL_TABLES.iter().any(|t| t.name == row.table);
+            assert_eq!(optional, !row.parsed, "[{}]", row.table);
+        }
+        for table in &OPTIONAL_TABLES {
+            assert!(
+                STEPS.iter().any(|r| r.table == table.name && !r.parsed),
+                "[{}] is no unconverted step's table",
+                table.name
+            );
+        }
+    }
+
+    /// Every table a calculation reads is a row of [`OPTIONAL_TABLES`] or
+    /// a table the registry parses, so parsing locates it, fills or
+    /// refuses it when absent, and setup checks it.
     #[test]
     fn every_table_a_calculation_reads_is_an_optional_table() {
         use Calculation::{
@@ -3290,8 +3156,9 @@ mod tests {
             let (name, reads) = calculation.row();
             for read in reads {
                 assert!(
-                    OPTIONAL_TABLES.iter().any(|t| t.name == *read),
-                    "calculation = \"{name}\" reads [{read}], no row of OPTIONAL_TABLES"
+                    OPTIONAL_TABLES.iter().any(|t| t.name == *read)
+                        || crate::registry::parsed(read).is_some(),
+                    "calculation = \"{name}\" reads [{read}], no table's row"
                 );
             }
         }

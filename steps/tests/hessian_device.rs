@@ -1302,10 +1302,9 @@ fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() 
     let mut config = common::loaded(fixture(&case("h2o")), Calculation::Hessian);
     config.hessian.as_mut().unwrap().first_order_fock = true;
     config.output = Some(dir.clone());
-    config.hessian_response = Some(fb_steps::StepTable {
-        load: false,
-        write: Some(true),
-    });
+    config
+        .set_table("hessian_response", "write = true")
+        .unwrap();
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     let shared = run.plan.bus().shared();
     let dims = &shared.dims;

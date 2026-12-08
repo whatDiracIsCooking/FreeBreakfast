@@ -429,6 +429,7 @@ fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
 
 /// `multipoles.json` (the module doc's "Its file").
 impl Entry for MultipolesStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {

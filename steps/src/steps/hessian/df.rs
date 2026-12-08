@@ -511,9 +511,9 @@ fn write_df_files(out: &DfHessianOutput, shared: &Shared) -> Status {
     Ok(())
 }
 
-/// `three_center_hessian.npy`, `coulomb_cross_hessian.npy` and
-/// `exchange_cross_hessian.npy` (the module doc's "Its files").
+/// Its three terms' files (the module doc's "Its files").
 impl Entry for DfHessianStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         std::iter::once(THREE_CENTER)

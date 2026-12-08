@@ -290,6 +290,7 @@ impl Step<MainBus> for Mp2Step {
 ///
 /// The energies, the SCS one beside them, and the frozen orbitals.
 impl Entry for Mp2Step {
+    type Options = ();
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

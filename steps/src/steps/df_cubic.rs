@@ -78,7 +78,8 @@
 //! was sized within, at `info`, or at `warn` for a run of one coordinate
 //! short of every one, as `hessian_response` logs its batch.
 //!
-//! It writes no file: the `cubic` step writes the groups.
+//! **Its files** ([`DF`]), each a part `(3 n_atom)³` in C order as
+//! held, written under `[df_cubic] write` and read by its load ([`cubes`]).
 
 use std::ops::Range;
 
@@ -95,12 +96,12 @@ use fb_integrals_host::df_metric_cubic::metric_cubic_into;
 use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_into};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::steps::cubes::{DF, cube_files, cubes, first_order_orbitals, sum_splits};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::HessianShellStep;
-use crate::steps::one_electron_cubic::sum_splits;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
 
@@ -415,6 +416,13 @@ impl Step<MainBus> for DfCubicStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        let terms = |o: &mut DfCubicOutput| {
+            let terms = o.e3.iter_mut().chain(&mut o.e2).chain(&mut o.e1);
+            cubes::<Self>(shared, &DF, terms.map(|t| &mut t[..]))
+        };
+        if shared.loads(Self::NAME) {
+            return terms(out);
+        }
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let bases = (&shared.basis, aux);
@@ -780,7 +788,7 @@ impl Step<MainBus> for DfCubicStep {
         for term in out.e2.iter_mut().chain(out.e1.iter_mut()) {
             sum_splits(x, term);
         }
-        Ok(())
+        terms(out)
     }
 }
 
@@ -937,30 +945,10 @@ fn metric_first(
     }
 }
 
-/// `U^z_o`, every row p and occupied column i, into `into`, `n × o`
-/// column-major: `−½ S^z_pi` on the occupied rows, the CPHF's `U^z_ai` on
-/// the virtual (`docs/cubic.md`, "The first-order quantities").
-fn first_order_orbitals(
-    z: usize,
-    (n, o): (usize, usize),
-    (s_first, u_vo): (&[f64], &[f64]),
-    into: &mut [f64],
-) {
-    let v = n - o;
-    for i in 0..o {
-        for p in 0..n {
-            into[p + n * i] = if p < o {
-                -0.5 * s_first[n * n * z + p + n * i]
-            } else {
-                u_vo[v * o * z + (p - o) + v * i]
-            };
-        }
-    }
-}
-
-/// None: the step writes no file (the module doc).
+/// Its six parts' files (the module doc's "Its files").
 impl Entry for DfCubicStep {
-    fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::new()
+    type Options = crate::StepTable;
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        cube_files(&DF, dims)
     }
 }

@@ -257,6 +257,7 @@ impl Step<MainBus> for DfGradientStep {
 /// `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`
 /// and `fitted_pairs.npy` (the module doc's "Its files").
 impl Entry for DfGradientStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
         Vec::from([

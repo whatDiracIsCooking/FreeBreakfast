@@ -21,6 +21,18 @@ aux_basis = "cc-pvdz-jkfit"
 tolerance = 1e-10      # default 1e-10 here (1e-6 under "hessian"): the cubic is first order in the CPHF's residual
 first_order_fock = true  # set by "cubic", whose steps read hessian_response's first-order stacks; false is refused
 
+[one_electron_cubic]   # load: read E3's and E2's one-electron terms from the input's files; write: them, off by default
+load = false
+write = false
+
+[df_cubic]             # load: read E3's, E2's and E1's fit parts, Coulomb's and exchange's, from the input's files; write: them, off by default
+load = false
+write = false
+
+[cubic_response]       # load: read E1's derivative J/K and one-electron terms and E0 from the input's files; write: them, off by default
+load = false
+write = false
+
 [cubic]                # optional
 terms = true           # default false: cubic.json holds each group's norm and cubic_e3.npy .. cubic_e0.npy hold the groups
 load = false           # load: read cubic.npy and cubic.json from the input; write: them, on by default

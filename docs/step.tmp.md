@@ -339,8 +339,7 @@ A step implements two traits, split by what each may name, and no more.
   and what depends on it").
 - **One trait of `fb-steps`** holds the items that name the config:
   `Options`, the file list, the kind, `TABLE` and the report. It is
-  `Entry`, in `steps/src/registry.rs`; `Options` joins it in the PR that
-  builds it.
+  `Entry`, in `steps/src/registry.rs`, with `Options` (#2906).
 
 **Signatures are the building PR's.** This page fixes each item's name,
 what it is handed and what it promises. The signatures it does not give
@@ -356,7 +355,7 @@ in the same PR.
 | `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease | today |
 | `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges | today |
 | `Option<S>` in `Reads` | `flow::Step` | An optional read | milestone 2 |
-| `Options` | `fb-steps`' | The step's table as a type | milestone 2; today a field per table on `Config` |
+| `Options` | `fb-steps`' | The step's table as a type | built for the tables of `load` and `write` alone (`StepTable`), `type Options: Table` on `Entry`; milestone 2 for the ten with keys of their own, a field per table on `Config` today and `()` their `Options` |
 | `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | today |
 | `slot` | `flow::Step` | The step's slot on the bus | today |
 | `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
@@ -388,7 +387,12 @@ keep today's meaning ([`programming_model.md`](programming_model.md),
 
 ### Options
 
-State: milestone 2.
+State: built (#2906) for the tables of `load` and `write` alone, the
+three cubic part steps' among them; the ten tables with keys of their
+own (`guess`, `eri`, `scf`, `stability`, `localization`, `multipoles`,
+`gradient`, `hessian`, `cubic`, `mp2`) milestone 2, each still a field
+of `Config` with its row of the optional tables, and `()` its step's
+`Options` until it converts.
 
 `type Options` is the step's table: a serde type whose fields are the
 step's keys, each documented with its default and unit, and whose
@@ -399,6 +403,30 @@ module goes. Every `Options` carries `load` and `write`
 ([`step_files.md`](step_files.md), "Config"); a step with no key of its
 own has those two alone. The table sits in the step's file, beside the
 step.
+
+What #2906 settled:
+
+- **`type Options: Table`** on `Entry`, `Table` the small trait of
+  `steps/src/registry.rs` that gives the registry what every table has:
+  `load(&self) -> bool`, `write(&self) -> Option<bool>` and a defaulted
+  `check(&self, &Config, &Dims) -> Result<()>`, setup's refusal of a
+  value out of range, whose message names the table's line. It requires
+  `DeserializeOwned + Default + Clone + Debug + Send + Sync`; the type
+  itself carries `deny_unknown_fields`. A step with `load` and `write`
+  alone takes the one shared type, `StepTable`, rather than a copy of
+  it.
+- **The parse.** `Config` lifts each top-level table a registry row's
+  `TABLE` names out of the document before the rest is parsed as
+  `Config`'s own, and parses it into the row's `Options` (`Tables`): the
+  defaults where the document has no such table, and for each whether it
+  was written and its `<file>:<line>`. A top-level key no row and no
+  field names is refused at its line, naming it, its list of what was
+  expected naming the rows' tables too.
+- **The accessors.** `shared.options::<S>() -> &S::Options` is the one a
+  step reads; `config.written::<S>()` says whether the document had the
+  table; `Config::loads` and `Config::writes` read the row's `load` and
+  `write`. A test that builds a config in code sets a table with
+  `Config::set_table(table, keys)`, the keys parsed as the document's.
 
 ### Reads and the optional read
 
@@ -572,8 +600,10 @@ step's side and the method crate's") with no ceiling of its own.
 ### The registry
 
 State: the step list and the registry's rows today, holding each step's
-name, `TABLE`, kind, the names it reads and its report, which the run's
-report reads (`REPORTS` is gone); the rest milestone 2. A step is still
+name, `TABLE`, kind, the names it reads, its report, which the run's
+report reads (`REPORTS` is gone), and its table's parse, defaults,
+`load`, `write` and check, which the config reads for the tables of
+`load` and `write` alone (#2906); the rest milestone 2. A step is still
 listed by hand in two more places of `fb-steps`: its row of the optional
 tables in the `bus` module and its `add` call in `plan`, which takes an
 `Entry`, and the registry's tests hold every step type of the sources to

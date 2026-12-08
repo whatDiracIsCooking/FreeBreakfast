@@ -82,6 +82,7 @@ impl Step<MainBus> for Mp2MultipolesStep {
 
 /// [`MultipolesStep`]'s file, the `mp2` record in it, and its lines.
 impl Entry for Mp2MultipolesStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Property;
 
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

@@ -41,7 +41,10 @@
 //! bitwise (the layout's "A run at a time"), the store built once a run
 //! of weights. It logs at `info` the runs it took and their space.
 //!
-//! It writes no file: the `cubic` step writes the groups.
+//! **Its files** (`docs/step_files.md`, "Files"), each a term
+//! `(3 n_atom)³` in C order as held, E3's then E2's ([`ONE_ELECTRON`]), written
+//! at the step's end under `[one_electron_cubic] write` and read in place
+//! of the work by its load ([`cubes`]).
 
 use std::ops::Range;
 
@@ -58,6 +61,7 @@ use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 use fb_basis::molecule::nuclear_repulsion_cubic_into;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::steps::cubes::{ONE_ELECTRON, cube_files, cubes, sum_splits};
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::{HessianShellStep, RUN_BYTES, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
@@ -202,6 +206,13 @@ impl Step<MainBus> for OneElectronCubicStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        let terms = |out: &mut OneElectronCubicOutput| {
+            let terms = out.third.iter_mut().chain(&mut out.second);
+            cubes::<Self>(shared, &ONE_ELECTRON, terms.map(|t| &mut t[..]))
+        };
+        if shared.loads(Self::NAME) {
+            return terms(out);
+        }
         let (scf, store, response) = (
             view.read(ScfStep),
             view.read(HessianShellStep),
@@ -324,7 +335,7 @@ impl Step<MainBus> for OneElectronCubicStep {
         for term in &mut out.second {
             sum_splits(x3, term);
         }
-        Ok(())
+        terms(out)
     }
 }
 
@@ -362,34 +373,10 @@ fn symmetric_product(n: usize, n_occ: usize, scale: f64, y: &[f64], c: &[f64], m
     }
 }
 
-/// `t`, `(3 n_atom)³` with `t[a][b][c]` symmetric in b and c, summed in
-/// place over the three ways to split each triple into a pair and a
-/// single: `t[z][x][y] + t[x][y][z] + t[y][x][z]` at every permutation of
-/// `(x, y, z)`.
-pub(crate) fn sum_splits(x3: usize, t: &mut [f64]) {
-    let at = |a: usize, b: usize, c: usize| (a * x3 + b) * x3 + c;
-    for x in 0..x3 {
-        for y in x..x3 {
-            for z in y..x3 {
-                let sum = t[at(z, x, y)] + t[at(x, y, z)] + t[at(y, x, z)];
-                for (a, b, c) in [
-                    (x, y, z),
-                    (x, z, y),
-                    (y, x, z),
-                    (y, z, x),
-                    (z, x, y),
-                    (z, y, x),
-                ] {
-                    t[at(a, b, c)] = sum;
-                }
-            }
-        }
-    }
-}
-
-/// None: the step writes no file (the module doc).
+/// Its seven terms' files (the module doc's "Its files").
 impl Entry for OneElectronCubicStep {
-    fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::new()
+    type Options = crate::StepTable;
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        cube_files(&ONE_ELECTRON, dims)
     }
 }

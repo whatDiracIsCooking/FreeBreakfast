@@ -195,6 +195,7 @@ impl Step<MainBus> for Mp2PairsStep {
 /// `mp2_pairs.json` and `b_occupied_virtual.npy` (the module doc's "Their
 /// files").
 impl Entry for Mp2PairsStep {
+    type Options = crate::StepTable;
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(PAIRS_RECORD, Vec::new()), (B_FILE, b_shape(config, dims))])
     }

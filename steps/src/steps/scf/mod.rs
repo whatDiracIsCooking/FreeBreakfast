@@ -329,6 +329,7 @@ fn write_files(
 /// rows, the loop's time and host waits and, with `sync_stages`, each of
 /// its stages' mean.
 impl Entry for ScfStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Energy;
 
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

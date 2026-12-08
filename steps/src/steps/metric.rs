@@ -136,6 +136,7 @@ impl Step<MainBus> for MetricStep {
 
 /// `metric.npy`, one file for every GPU's copy.
 impl Entry for MetricStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_aux]))])
     }

@@ -88,7 +88,6 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
     HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
-    StepTable,
 };
 use serde_json::Value;
 
@@ -372,10 +371,9 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
         config.gradient = None;
         config.mp2 = Some(Default::default());
         config.output = Some(dir.clone());
-        config.hessian_response = Some(StepTable {
-            load: false,
-            write: Some(true),
-        });
+        config
+            .set_table("hessian_response", "write = true")
+            .unwrap();
     });
     let shared = plan.bus().shared();
     let dims = &shared.dims;

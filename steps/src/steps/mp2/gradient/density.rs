@@ -388,6 +388,7 @@ impl Step<MainBus> for Mp2DensityStep {
 /// The phase's blocks and the two traces, then the energy as `mp2`
 /// reports it.
 impl Entry for Mp2DensityStep {
+    type Options = crate::StepTable;
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let mut files = Vec::from(density_files(config, dims));
         files.extend(Energy::files(config, dims));

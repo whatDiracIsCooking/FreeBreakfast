@@ -612,6 +612,7 @@ impl Step<MainBus> for LocalizationStep {
 /// One line, L after and before and the sweeps; the step writes its files
 /// itself, at its end.
 impl Entry for LocalizationStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Bound;
 
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

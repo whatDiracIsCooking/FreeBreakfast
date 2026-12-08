@@ -381,6 +381,7 @@ impl Step<MainBus> for HessianShellStep {
 
 /// The stores' files (the module doc's "Its files").
 impl Entry for HessianShellStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         FILES
             .into_iter()

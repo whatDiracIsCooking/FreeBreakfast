@@ -19,10 +19,27 @@
 //! (`docs/step.tmp.md`, "The four rules", the listed exception until the
 //! third milestone): the registry holds both rows, and a lookup takes the
 //! one the plan holds, told apart by the steps each reads.
+//!
+//! **The tables** (`docs/step.tmp.md`, "Options"). Each step's table is
+//! its [`Entry::Options`], a [`Table`]; the config parses a document's
+//! top-level table through the row whose `TABLE` names it, into
+//! [`Tables`], and a table no row and no field of [`Config`] names is
+//! refused at its line. A step whose table still has options of its own
+//! on [`Config`] (`[guess]`, `[eri]`, `[scf]`, `[localization]`,
+//! `[stability]`, `[multipoles]`, `[gradient]`, `[hessian]`, `[cubic]`,
+//! `[mp2]`) has `()` for its `Options` until its issue converts it, and
+//! its row of `bus`'s optional tables keeps it.
 
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use fb_core::error_handling::Result;
 use fb_core_gpu::flow::{Bus, Plan, ReadSet, ScopeTime, Step, StepTime};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
-use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::steps::{
     core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess, hessian,
     hessian_response, hessian_shell, metric, mo_store, mp2, multipoles, one_electron_cubic,
@@ -51,6 +68,12 @@ pub(crate) enum StepKind {
 /// them does not compile into the list or into [`plan`](crate::plan); its
 /// report says nothing by default.
 pub(crate) trait Entry: Step<MainBus> {
+    /// The step's table as a type (`docs/step.tmp.md`, "Options"): its
+    /// fields the table's keys, its `Default` the absent table;
+    /// [`StepTable`] for a step whose table holds `load` and `write`
+    /// alone, `()` for one whose table is still a field of [`Config`].
+    type Options: Table;
+
     /// What the step is to a run, an intermediate unless it sets
     /// another.
     const KIND: StepKind = StepKind::Intermediate;
@@ -81,19 +104,154 @@ pub(crate) trait Entry: Step<MainBus> {
     }
 }
 
+/// What every step's table has, which the registry reads of a step's
+/// [`Entry::Options`] (`docs/step.tmp.md`, "Options"): a serde type
+/// refusing an unknown key, whose `Default` is the absent table.
+pub(crate) trait Table:
+    DeserializeOwned + Default + Clone + std::fmt::Debug + Send + Sync
+{
+    /// Whether the config parses the table through the registry: false
+    /// for `()` alone, the `Options` of a step whose table is still a
+    /// field of [`Config`].
+    const PARSED: bool = true;
+
+    /// `load`: whether the step reads its files from `input` in place of
+    /// its work (`docs/step_files.md`, "Config").
+    fn load(&self) -> bool;
+
+    /// `write` as spelled; absent, the step's default
+    /// ([`Config::writes`]).
+    fn write(&self) -> Option<bool>;
+
+    /// Setup's refusal of a value out of range, given the config and the
+    /// dimensions, its message naming the table's line; none by default.
+    ///
+    /// # Errors
+    /// The refusal.
+    fn check(&self, _config: &Config, _dims: &Dims) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl Table for StepTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+}
+
+/// The `Options` of a step whose table is still a field of [`Config`],
+/// which the registry does not parse.
+impl Table for () {
+    const PARSED: bool = false;
+
+    fn load(&self) -> bool {
+        false
+    }
+
+    fn write(&self) -> Option<bool> {
+        None
+    }
+}
+
+/// The config's tables the registry parses, each its step's
+/// [`Entry::Options`] by `TABLE` and its `<file>:<line>`, `None` where
+/// the document has no such table and the options are the defaults.
+/// Every parsed row has its entry from the start, at its defaults.
+#[derive(Clone)]
+pub(crate) struct Tables(BTreeMap<&'static str, (Arc<dyn Any + Send + Sync>, Option<String>)>);
+
+impl Default for Tables {
+    fn default() -> Tables {
+        let rows = STEPS.iter().filter(|r| r.parsed);
+        Tables(rows.map(|r| (r.table, ((r.default)(), None))).collect())
+    }
+}
+
+impl std::fmt::Debug for Tables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map()
+            .entries(self.0.iter().map(|(table, (_, at))| (table, at)))
+            .finish()
+    }
+}
+
+impl Tables {
+    /// Step `S`'s options: the table as parsed, or its defaults.
+    ///
+    /// # Panics
+    /// For a step whose `Options` the registry does not parse (`()`),
+    /// which has no entry.
+    pub(crate) fn get<S: Entry>(&self) -> &S::Options {
+        let entry = self.0.get(S::TABLE).and_then(|(o, _)| o.downcast_ref());
+        entry.unwrap_or_else(|| panic!("[{}] is no table the registry parses", S::TABLE))
+    }
+
+    /// Where the document wrote the table `table`, `<file>:<line>`; `None`
+    /// where it did not.
+    pub(crate) fn at(&self, table: &str) -> Option<&str> {
+        self.0.get(table).and_then(|(_, at)| at.as_deref())
+    }
+
+    /// The tables the document wrote, each with its `<file>:<line>`.
+    pub(crate) fn written(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        (self.0.iter()).filter_map(|(table, (_, at))| Some((*table, at.as_deref()?)))
+    }
+
+    /// The table `table` from `value`, through its row, written at `at`.
+    ///
+    /// # Errors
+    /// The row's parse refusal, serde's, its span within `value`; none
+    /// for a table no row parses, which the caller does not hand here.
+    pub(crate) fn parse(
+        &mut self,
+        row: &Row,
+        value: toml::de::ValueDeserializer<'_>,
+        at: String,
+    ) -> std::result::Result<(), toml::de::Error> {
+        self.0.insert(row.table, ((row.parse)(value)?, Some(at)));
+        Ok(())
+    }
+}
+
+/// Step `S`'s options deserialized from `value`.
+fn parse_of<S: Entry>(
+    value: toml::de::ValueDeserializer<'_>,
+) -> std::result::Result<Arc<dyn Any + Send + Sync>, toml::de::Error> {
+    Ok(Arc::new(S::Options::deserialize(value)?))
+}
+
+/// The row parsing the table `table`, a document's top-level key; `None`
+/// for a key no parsed row names.
+pub(crate) fn parsed(table: &str) -> Option<&'static Row> {
+    STEPS.iter().find(|r| r.parsed && r.table == table)
+}
+
 /// A step's row of [`STEPS`], its [`Entry`] by name.
 pub(crate) struct Row {
     /// The step's `NAME`.
     pub(crate) name: &'static str,
     /// Its [`Entry::TABLE`].
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the config's parse reads it once Options is built"
-        )
-    )]
     pub(crate) table: &'static str,
+    /// Whether the config parses its table through the registry, its
+    /// [`Table::PARSED`]; the rest of a row's table items are read only
+    /// where it does.
+    pub(crate) parsed: bool,
+    /// Its `Options` from a table's value.
+    parse: fn(
+        toml::de::ValueDeserializer<'_>,
+    ) -> std::result::Result<Arc<dyn Any + Send + Sync>, toml::de::Error>,
+    /// Its `Options`' defaults, the absent table.
+    default: fn() -> Arc<dyn Any + Send + Sync>,
+    /// Its table's [`Table::load`] in a config.
+    pub(crate) load: fn(&Config) -> bool,
+    /// Its table's [`Table::write`] in a config.
+    pub(crate) write: fn(&Config) -> Option<bool>,
+    /// Its table's [`Table::check`] in a config.
+    pub(crate) check: fn(&Config, &Dims) -> Result<()>,
     /// Its [`Entry::KIND`].
     #[cfg_attr(
         not(test),
@@ -126,6 +284,12 @@ macro_rules! steps {
         pub(crate) static STEPS: &[Row] = &[$(Row {
             name: <$step as Step<MainBus>>::NAME,
             table: <$step as Entry>::TABLE,
+            parsed: <<$step as Entry>::Options as Table>::PARSED,
+            parse: parse_of::<$step>,
+            default: || Arc::new(<<$step as Entry>::Options>::default()),
+            load: |c| c.tables.get::<$step>().load(),
+            write: |c| c.tables.get::<$step>().write(),
+            check: |c, d| c.tables.get::<$step>().check(c, d),
             kind: <$step as Entry>::KIND,
             reads: <<$step as Step<MainBus>>::Reads as ReadSet<MainBus>>::names,
             lines: |plan, times| lines_of(plan, times, $step),
@@ -196,10 +360,10 @@ mod tests {
     use std::path::Path;
 
     use fb_core_gpu::budget::Backing;
-    use fb_core_gpu::flow::Executor;
+    use fb_core_gpu::flow::{Bus, Executor};
 
     use super::{STEPS, StepKind, reporters, row};
-    use crate::{Config, MainBus, plan};
+    use crate::{Config, MainBus, MetricStep, OverlapStep, plan};
 
     /// The examples' directory, `examples/`.
     fn examples() -> std::path::PathBuf {
@@ -288,6 +452,64 @@ mod tests {
                 assert!((a.reads)() != (b.reads)() || a.name != b.name, "{}", a.name);
             }
         }
+    }
+
+    /// Every row the registry parses takes its `TABLE` as the config spells
+    /// it into its `Options`: the empty table at the defaults, and `load`
+    /// and `write` read back through the row, the step's own accessor
+    /// ([`Shared::options`](crate::bus::Shared)) and [`Config`]'s; another key
+    /// is refused at its line, naming the key (`docs/rules.md`, "The step
+    /// contract", the tables' row).
+    #[test]
+    fn every_rows_table_parses_to_its_options() {
+        let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+        let mut parsed = 0;
+        for row in STEPS.iter().filter(|r| r.parsed) {
+            let table = row.table;
+            for (keys, load, write) in [
+                ("", false, None),
+                ("load = true\nwrite = false\n", true, Some(false)),
+                ("write = true\n", false, Some(true)),
+            ] {
+                let text = format!("{base}[{table}]\n{keys}");
+                let mut tables = super::Tables::default();
+                let document = toml::de::DeTable::parse(&text).expect("TOML");
+                let value = (document.into_inner().into_iter())
+                    .find(|(k, _)| k.get_ref() == table)
+                    .expect("the table")
+                    .1;
+                let value = toml::de::ValueDeserializer::from(value);
+                tables
+                    .parse(row, value, "here".to_owned())
+                    .expect("the options");
+                assert_eq!(tables.at(table), Some("here"), "[{table}]");
+                let mut config = Config::parse(base, Path::new(".")).expect("the base");
+                config.tables = tables;
+                assert_eq!(((row.load)(&config), (row.write)(&config)), (load, write));
+                assert_eq!(config.loads(row.name), load, "[{table}] {keys}");
+            }
+            let text = format!("{base}[{table}]\nzz_unknown = 1\n");
+            let error = Config::parse(&text, Path::new(".")).expect_err("refused");
+            assert!(
+                error
+                    .message
+                    .starts_with("config:6: unknown field `zz_unknown`"),
+                "[{table}]: {}",
+                error.message
+            );
+            parsed += 1;
+        }
+        assert_eq!(parsed, 24, "the step tables the registry parses");
+        let config = Config::parse(
+            &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
+            &examples().join("../tests/data"),
+        )
+        .expect("the config");
+        assert!(config.written::<MetricStep>() && !config.written::<OverlapStep>());
+        let plan = plan(MainBus::setup(config, Backing::Dry).expect("setup")).expect("the plan");
+        let shared = plan.bus().shared();
+        assert_eq!(shared.options::<MetricStep>().write, Some(true));
+        assert!(!shared.options::<OverlapStep>().load);
     }
 
     /// The kinds of `docs/step.tmp.md`, "Targets and intermediates": the
