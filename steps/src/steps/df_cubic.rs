@@ -46,12 +46,11 @@
 //! once, between `C^c` and C_o: the stores `d^y ⊗ δ_ij` (the gradient
 //! pass's s = 2) and `c^y` (s = −2), each transposed on gpu0, so the
 //! derivative integrals are formed once a call rather than once a c. The
-//! halved metric parts are row-dots over each
-//! atom's aux rows, `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` and Coulomb's
-//! of `d^y` alike: exchange's by gemms on gpu0 over the two runs' `c^y`
-//! transposed, a pair of occupied orbitals fastest, Coulomb's on the host.
-//! `tests/pytest/test_cubic_formula.py` holds this grouping to the page's
-//! E1 fit terms on the model.
+//! halved metric parts are row-dots over each atom's aux rows,
+//! `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` and Coulomb's of `d^y` alike:
+//! exchange's by gemms on gpu0 over the two runs' `c^y` transposed, a pair
+//! of occupied orbitals fastest, Coulomb's on the host. A model holds the
+//! grouping to the page's E1 fit terms, `tests/pytest/test_cubic_formula.py`.
 //!
 //! After the last pair E2's and E1's terms are each summed over the three
 //! ways to split `(x, y, z)` into a pair and a single, so every group is
@@ -76,7 +75,8 @@
 //! slices then only by the order of the kernels' atomic adds. The run
 //! logs one line of it before its first group, the width and the bytes it
 //! was sized within, at `info`, or at `warn` for a run of one coordinate
-//! short of every one, as `hessian_response` logs its batch.
+//! short of every one, as `hessian_response` logs its batch; then a line,
+//! flushed, as E3 and each run's E2 and E1 fit terms end: the stamps time them.
 //!
 //! **Its files** ([`cube_files`]), each a part `(3 n_atom)³` in C order
 //! as held, written by the generic write under `[df_cubic] write` and
@@ -443,11 +443,7 @@ impl Step<MainBus> for DfCubicStep {
             Some(_) => "[eri] mem_per_gpu",
             None => "[eri] mem_per_gpu unset: the Hessian's limit, raised to a run of one",
         };
-        let wider = if w < x {
-            "; a larger [eri] mem_per_gpu widens them"
-        } else {
-            ""
-        };
+        let wider = ["; a larger [eri] mem_per_gpu widens them", ""][usize::from(w == x)];
         log_widths::<Self>(
             format_args!(
                 "runs of {w} of the {x} coordinates, the widest within {} B ({key}){wider}",
@@ -544,6 +540,8 @@ impl Step<MainBus> for DfCubicStep {
             }
         }
         drop(third);
+        log::info!("step 'df_cubic': E3's fit part done");
+        fb_core::log::flush();
 
         // E2 a run a at a time, and E1's fit terms a pair of runs (a, b)
         // at a time, b from a on: each run's two scopes, accumulated.
@@ -565,9 +563,7 @@ impl Step<MainBus> for DfCubicStep {
                 at(first)..at(end)
             })
             .collect();
-        for term in &mut out.e1 {
-            term.fill(0.0);
-        }
+        out.e1.iter_mut().for_each(|term| term.fill(0.0));
         let runs: Vec<Range<usize>> = (0..x).step_by(w).map(|z| z..(z + w).min(x)).collect();
         for (ia, ra) in runs.iter().enumerate() {
             let runs_scope = scope!(info, "E2 and E1's fit terms");
@@ -652,6 +648,8 @@ impl Step<MainBus> for DfCubicStep {
                     .for_each(|(t, m)| *t += m);
             }
             drop(runs_scope);
+            log::info!("step 'df_cubic': coordinates {ra:?} of {x}: E2 done");
+            fb_core::log::flush();
 
             let fit = scope!(info, "E1's fit terms");
             for rb in &runs[ia..] {
@@ -794,6 +792,8 @@ impl Step<MainBus> for DfCubicStep {
                 }
             }
             drop(fit);
+            log::info!("step 'df_cubic': coordinates {ra:?} of {x}: E1's fit terms done");
+            fb_core::log::flush();
         }
         for term in out.e2.iter_mut().chain(out.e1.iter_mut()) {
             sum_splits(x, term);
