@@ -646,7 +646,7 @@ mod tests {
             Path::new("."),
         )
         .expect("the config");
-        assert_eq!(config.options::<LocalizationStep>().exponent, 4);
+        assert_eq!(config.options::<LocalizationStep>().exponent, Some(4));
         assert_eq!(
             config.options::<ScfStep>().max_iterations,
             ScfTable::default().max_iterations
