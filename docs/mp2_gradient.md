@@ -299,7 +299,7 @@ scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `mp2_density` | The density phase of `fb-mp2` on every GPU, under every GPU's lock, cut from `[mp2] mem_per_gpu`: the blocks I dealt as `PairPhase::run_share` deals block pairs, P_ij and P_ab added on the host in block order, the pair energies gathered by pair and summed | Γ_ia, P_ij, P_ab; the pair energies, E_os, E_ss and the total energy, as `mp2`'s | #2593, #2597, #2740 |
-| `mp2_lagrangian` | Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
+| `mp2_lagrangian` | `fb_mp2::Lagrangian::run`: Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
 | `mp2_response` | `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over z's block; P_AO and W | z, P_AO, W, the true residual, the sweeps | #2592, #2598 |
 | `mp2_df_gradient` | The two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599 |
 | `mp2_gradient` | A host step: the one-electron terms at D_rel and W, `Σ W_PQ d(P\|Q)`, dV_nn, the sum | The gradient, its terms | #2599 |
@@ -621,6 +621,7 @@ the floor costs those cheap sweeps; one above it costs fp64 sweeps.
 | The references and their generator | `steps/tests/data/mp2_gradient_reference.py`, `mp2_gradient.json` | #2591 |
 | The CPHF's operator as one function | `fb-scf`, `scf/gpu/src/cphf.rs` | #2592, moved by #2878 |
 | The density phase and its kernel | `fb-mp2` (`mp2/gpu`, `mp2/kernels/`) | #2593 |
+| The Lagrangian's body, `Lagrangian` | `fb-mp2`, `mp2/gpu/src/lagrangian.rs` | #2597, moved by #2880 |
 | Λ, a three-index density against AO B | `fb-integrals`, `integrals/gpu/src/df_eri/`, beside `transform.rs` | #2594 |
 | Pass two over a store of k columns and Coulomb pairs | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2595 |
 | The fit over a caller's store and `W[A, B]` | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2596 |

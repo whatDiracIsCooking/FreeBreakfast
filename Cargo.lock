@@ -367,8 +367,10 @@ name = "fb-mp2"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-basis",
  "fb-core",
  "fb-core-gpu",
+ "fb-integrals",
  "fb-kernel-abi",
  "wwr-sys",
 ]

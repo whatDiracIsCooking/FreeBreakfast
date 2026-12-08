@@ -1,6 +1,6 @@
 [package]
 name = "fb-mp2"
-description = "mp2/gpu: the closed-shell DF-MP2 energy's pair phase on one GPU or dealt over several, from B_ia and the orbital energies it is handed: FFI bindings over libfb_mp2_kernels.so with its load check, the safe launch of the pair energies' kernel, the block walk over it, a GPU's share of it and the host's gather of the shares by pair, the gradient's density phase, Γ_ia and the unrelaxed density by occupied block, and the Hessian's response phase, their first-order change for a batch of perturbations; under a step, which it knows nothing of"
+description = "mp2/gpu: the closed-shell DF-MP2 energy's pair phase on one GPU or dealt over several, from B_ia and the orbital energies it is handed: FFI bindings over libfb_mp2_kernels.so with its load check, the safe launch of the pair energies' kernel, the block walk over it, a GPU's share of it and the host's gather of the shares by pair, the gradient's density phase, Γ_ia and the unrelaxed density by occupied block, and the Hessian's response phase, their first-order change for a batch of perturbations, and the gradient's Lagrangian, from Γ against AO B in the manager's two passes and one J/K pass; under a step, which it knows nothing of"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,11 +11,16 @@ workspace = true
 
 [dependencies]
 contracts.workspace = true
+# The orbital basis the Lagrangian's manager calls take.
+fb-basis.workspace = true
 # The guard, its stream, slices and gemm, the ring's fork stream and the
-# copies' `Pending` (device).
+# copies' `Pending` (device), and the Lagrangian's step scratch (budget).
 fb-core-gpu.workspace = true
 # The error value, and the value checks of the contracts.
 fb-core.workspace = true
+# The manager the Lagrangian's two passes and its J/K pass are calls of
+# (`Lagrangian::run`).
+fb-integrals.workspace = true
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true
 # The stream type the bindings take.

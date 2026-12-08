@@ -55,12 +55,12 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span, staging};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, Density, EriManager, JkSum, ResidentScratch};
+use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
-use fb_mp2::DensityPhase;
+use fb_mp2::{DensityPhase, Lagrangian};
 use fb_scf::{Cphf, OrbitalHessian};
 use serde::Deserialize;
 use serde_json::json;
@@ -736,54 +736,6 @@ fn write_lagrangian(out: &mut Mp2LagrangianOutput, shared: &Shared) -> Status {
     })
 }
 
-/// `mp2_lagrangian`'s scratch on gpu0, one layout for `mem_budget`'s
-/// declaration and `run`'s carving: P⁰ in the MO basis, `C P⁰` (then
-/// `G C_occ` in its head), P⁰_AO, `G(P⁰_AO)` and `C_virᵀ G C_occ` on the
-/// device; pinned, P⁰'s host end and the last three's.
-struct LagrangianTenants {
-    device: Layout,
-    pinned: Layout,
-    p_mo: Span<f64>,
-    half: Span<f64>,
-    p_ao: Span<f64>,
-    g_ao: Span<f64>,
-    g_vo: Span<f64>,
-    h_p_mo: Span<f64>,
-    h_p_ao: Span<f64>,
-    h_g_ao: Span<f64>,
-    h_g_vo: Span<f64>,
-}
-
-/// The layout at `n` AOs and `o` occupied orbitals, frozen and active.
-fn lagrangian_tenants(n: usize, o: usize) -> LagrangianTenants {
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let vo = (n - o) * o;
-    LagrangianTenants {
-        p_mo: device.span(n * n),
-        half: device.span(n * n),
-        p_ao: device.span(n * n),
-        g_ao: device.span(n * n),
-        g_vo: device.span(vo),
-        h_p_mo: pinned.span(n * n),
-        h_p_ao: pinned.span(n * n),
-        h_g_ao: pinned.span(n * n),
-        h_g_vo: pinned.span(vo),
-        device,
-        pinned,
-    }
-}
-
-/// `Cᵀ Λ` on the host: `out`, `p × l` column-major, from the `p` columns
-/// of `c` and the `l` of `lambda`, each `n` long.
-fn project(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
-    let p = c.len() / n;
-    for (l, column) in lambda.chunks_exact(n).enumerate() {
-        for (orbital, y) in c.chunks_exact(n).zip(&mut out[p * l..p * (l + 1)]) {
-            *y = orbital.iter().zip(column).map(|(c, x)| c * x).sum();
-        }
-    }
-}
-
 /// A gemm's dimension in step `S`.
 ///
 /// # Errors
@@ -830,9 +782,10 @@ impl Step<MainBus> for Mp2LagrangianStep {
         }
         // B_ia, Γ_ia and the transposed Γ.
         let len = slab_len(shared, (a, v), 3, "Γ_ia transposed")?;
-        let t = lagrangian_tenants(n, o);
-        budget.scratch(GPU0, Kind::Device, t.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        Lagrangian::new(&mut device, &mut pinned, (n, o));
+        budget.scratch(GPU0, Kind::Device, device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         lock_eri_and_every_gpu(budget);
         Ok(Mp2LagrangianOutput {
             lagrangian: budget.heap(v * o),
@@ -850,17 +803,12 @@ impl Step<MainBus> for Mp2LagrangianStep {
         })
     }
 
-    /// Λ° from Γ as it lies and Λᵛ from its transposed host copy
-    /// ([`EriManager::lambda`], which leaves each on the host); the four
-    /// projections and the frozen-active block on the host; then on gpu0
-    /// `P⁰_AO = C P⁰ Cᵀ`, one [`EriManager::build_jk`] over it as a dense
-    /// density, and `C_virᵀ G C_occ`, read once after the last enqueue;
-    /// and ℓ. Or, loading, the step's files in its place.
+    /// [`Lagrangian::run`] over the manager's two passes and one J/K pass,
+    /// and the passes' batches logged. Or, loading, the step's files in
+    /// its place.
     ///
     /// # Errors
-    /// The manager's ([`EriManager::lambda`], [`EriManager::build_jk`]), a
-    /// gemm's or a copy's failure; the wrapper names the step. A file's
-    /// `Io`.
+    /// [`Lagrangian::run`]'s; the wrapper names the step. A file's `Io`.
     fn run(
         out: &mut Mp2LagrangianOutput,
         view: &View<'_, MainBus, Self>,
@@ -870,7 +818,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
     ) -> Status {
         let shared = view.shared();
         let dims = &shared.dims;
-        let (frozen, a, v) = orbitals_of::<Self>(shared)?;
+        let (frozen, _, _) = orbitals_of::<Self>(shared)?;
         if shared.loads(Self::NAME) {
             let files = lagrangian_files(&shared.config, dims);
             for ((file, shape), data) in files.iter().zip(lagrangian_arrays(out)) {
@@ -883,41 +831,30 @@ impl Step<MainBus> for Mp2LagrangianStep {
         let density = view.read(Mp2DensityStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let (c, eps) = (scf.c(), scf.epsilon());
-        let c_device = scf.c_device();
-        let gamma = density.gamma();
-
-        // Γ with its indices exchanged, each (j, a) column where Λᵛ's pass
-        // reads it.
-        let stage = scope!("transpose");
-        for i in 0..a {
-            for b in 0..v {
-                out.gamma_t[q * (i + a * b)..][..q].copy_from_slice(&gamma[q * (b + v * i)..][..q]);
-            }
-        }
-        drop(stage);
-        let [lambda_o, lambda_v] = passes(a, v);
-        // Each call's Λ is on the host when it returns.
-        let stage = scope!("lambda occupied");
-        out.widths[0] = manager.lambda(
-            &dims.eri,
-            &shared.basis,
+        out.widths = Lagrangian::new(&mut Layout::new(), &mut Layout::new(), (n, o)).run(
             held,
-            (gamma, lambda_o.1),
-            (part(c_device, n * o, n * v), lambda_o.0),
-            &mut out.lambda_o[..],
+            scratch,
+            Self::NAME,
+            (manager, &dims.eri, &shared.basis),
+            frozen,
+            (scf.c(), scf.epsilon(), scf.c_device()),
+            (density.gamma(), density.p_ij(), density.p_ab()),
+            [
+                &mut out.lagrangian,
+                &mut out.p_occupied,
+                &mut out.p_ao,
+                &mut out.g_ao,
+                &mut out.y_oo,
+                &mut out.y_ov,
+                &mut out.y_vv,
+            ],
+            [
+                &mut out.y_vo,
+                &mut out.gamma_t,
+                &mut out.lambda_o,
+                &mut out.lambda_v,
+            ],
         )?;
-        drop(stage);
-        let stage = scope!("lambda virtual");
-        out.widths[1] = manager.lambda(
-            &dims.eri,
-            &shared.basis,
-            held,
-            (&out.gamma_t[..], lambda_v.1),
-            (part(c_device, n * frozen, n * a), lambda_v.0),
-            &mut out.lambda_v[..],
-        )?;
-        drop(stage);
         let [w_o, w_v] = out.widths;
         log_widths::<Self>(
             format_args!(
@@ -925,130 +862,6 @@ impl Step<MainBus> for Mp2LagrangianStep {
             ),
             w_o.min(w_v) == 1 && 1 < q,
         );
-
-        // The four projections, from the SCF's host copy of C.
-        let stage = scope!("projections");
-        let (c_occ, c_vir) = c[..n * n].split_at(n * o);
-        project(n, c_occ, &out.lambda_o, &mut out.y_oo);
-        project(n, c_vir, &out.lambda_o, &mut out.y_vo);
-        project(n, c_occ, &out.lambda_v, &mut out.y_ov);
-        project(n, c_vir, &out.lambda_v, &mut out.y_vv);
-
-        // P⁰'s occupied block: P_ij among the active orbitals and the
-        // frozen-active block from Y^oo's frozen rows.
-        out.p_occupied.fill(0.0);
-        for j in 0..a {
-            for i in 0..a {
-                out.p_occupied[frozen + i + o * (frozen + j)] = density.p_ij()[i + a * j];
-            }
-            for core in 0..frozen {
-                let p = 2.0 * out.y_oo[core + o * j] / (eps[frozen + j] - eps[core]);
-                out.p_occupied[core + o * (frozen + j)] = p;
-                out.p_occupied[frozen + j + o * core] = p;
-            }
-        }
-
-        drop(stage);
-
-        // P⁰ in the MO basis, its two diagonal blocks, on its way up.
-        let stage = scope!("separable");
-        let t = lagrangian_tenants(n, o);
-        let mut staged = scratch.pinned(GPU0, t.h_p_mo);
-        staged.fill(0.0);
-        for p in 0..o {
-            staged[n * p..n * p + o].copy_from_slice(&out.p_occupied[o * p..o * (p + 1)]);
-        }
-        for b in 0..v {
-            staged[n * (o + b) + o..n * (o + b + 1)]
-                .copy_from_slice(&density.p_ab()[v * b..v * (b + 1)]);
-        }
-        let (dn, d_occ, d_vir) = (dim::<Self>(n)?, dim::<Self>(o)?, dim::<Self>(v)?);
-        let mut p_mo = scratch.device(GPU0, t.p_mo);
-        let mut half = scratch.device(GPU0, t.half);
-        let mut p_ao = scratch.device(GPU0, t.p_ao);
-        let mut g_ao = scratch.device(GPU0, t.g_ao);
-        let mut g_vo = scratch.device(GPU0, t.g_vo);
-        {
-            let gpu = held.gpu(GPU0);
-            drop(gpu.stream().upload(&mut p_mo, staged)?);
-            // P⁰_AO = (C P⁰) Cᵀ.
-            gpu.gemm(
-                OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &p_mo, dn, 0.0, &mut half, dn,
-            )?;
-            gpu.gemm(
-                OP_N, OP_T, dn, dn, dn, 1.0, &half, dn, c_device, dn, 0.0, &mut p_ao, dn,
-            )?;
-        }
-        // G(P⁰_AO) = J − ½ K: one pass, one dense density.
-        manager.build_jk(
-            &dims.eri,
-            &shared.basis,
-            held,
-            (&[Density::Dense(part(&p_ao, 0, n * n))], false),
-            &mut [JkSum {
-                j: &[1.0],
-                k: &[-0.5],
-                into: part_mut(&mut g_ao, 0, n * n),
-            }],
-        )?;
-        let gpu = held.gpu(GPU0);
-        // C_virᵀ (G C_occ), `n_vir × n_occ`.
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            dn,
-            d_occ,
-            dn,
-            1.0,
-            &g_ao,
-            dn,
-            &part(c_device, 0, n * o),
-            dn,
-            0.0,
-            &mut part_mut(&mut half, 0, n * o),
-            dn,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            d_vir,
-            d_occ,
-            dn,
-            1.0,
-            &part(c_device, n * o, n * v),
-            dn,
-            &part(&half, 0, n * o),
-            dn,
-            0.0,
-            &mut g_vo,
-            d_vir,
-        )?;
-        let stream = gpu.stream();
-        let read = stream
-            .download(scratch.pinned(GPU0, t.h_p_ao), &p_ao)?
-            .join(stream.download(scratch.pinned(GPU0, t.h_g_ao), &g_ao)?)?
-            .join(stream.download(scratch.pinned(GPU0, t.h_g_vo), &g_vo)?)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the mp2_lagrangian step reads P⁰_AO, G and its virtual-occupied block on the host, to form ℓ and hold them for the response, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        let ((h_p_ao, h_g_ao), h_g_vo) = read.sync()?;
-        drop(stage);
-        out.p_ao.copy_from_slice(&h_p_ao);
-        out.g_ao.copy_from_slice(&h_g_ao);
-
-        // ℓ: a frozen column has no Y^vo term.
-        for i in 0..o {
-            for b in 0..v {
-                let three_index = if i < frozen {
-                    0.0
-                } else {
-                    -2.0 * out.y_vo[b + v * (i - frozen)]
-                };
-                out.lagrangian[b + v * i] =
-                    three_index + 2.0 * out.y_ov[i + o * b] - 2.0 * h_g_vo[b + v * i];
-            }
-        }
         write_lagrangian(out, shared)
     }
 }
