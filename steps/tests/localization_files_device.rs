@@ -13,7 +13,10 @@
 //! there is no downstream product: the round trip is the whole test.
 //! `localization.molden`, a report built from that `Output`, the SCF's
 //! virtuals and the run's atoms and basis, is so the same bytes from the
-//! loaded step, and the writer's (`fb_io::molden::write`) of the localized
+//! loaded step through the localized orbitals, then the loading run's own
+//! SCF's virtuals (its SCF runs again, so no bitwise bar across the two
+//! runs: each file is held to the writer's text of its own run's
+//! columns); each is the writer's (`fb_io::molden::write`) of the localized
 //! orbitals then the SCF's canonical virtuals at occupation 0, its
 //! localized part the bytes of the localized orbitals' file alone (the
 //! file before #3006); the energies, written to 16 significant digits, are
@@ -55,7 +58,7 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// `run`. `localization.molden` holds the `n_alpha` localized orbitals at
 /// occupation 2 and their energies, then the SCF's virtuals at 0 and
 /// theirs, the writer's text of those columns, and the loaded step writes
-/// its bytes;
+/// the localized orbitals' bytes, then its own SCF's virtuals;
 /// a load without it passes a dry setup. Then a `localization.json` that
 /// is not the record is refused at a dry setup, naming the table and the
 /// file.
@@ -109,11 +112,6 @@ fn waters_localization_round_trips_through_its_files() {
 
     let molden = std::fs::read_to_string(dir.join("localization.molden")).unwrap();
     let loaded_dir = loaded.plan.bus().shared().config.output.clone().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(loaded_dir.join("localization.molden")).unwrap(),
-        molden,
-        "the loaded step writes localization.molden's bytes"
-    );
     let livvo_molden =
         |d: &std::path::Path| std::fs::read_to_string(d.join("localization_livvo.molden")).unwrap();
     assert_eq!(
@@ -162,9 +160,25 @@ fn waters_localization_round_trips_through_its_files() {
     };
     let c = [a.c(), &scf.c()[n * k..]].concat();
     assert_eq!(molden, text(&c, &want, &occupations), "the writer's text");
+    let localized = text(a.c(), a.orbital_energies(), &occupations[..k]);
     assert!(
-        molden.starts_with(&text(a.c(), a.orbital_energies(), &occupations[..k])),
+        molden.starts_with(&localized),
         "the localized orbitals' text is the file of them alone"
+    );
+    // The loading run's SCF ran again, so its virtuals are its own: the
+    // localized orbitals' bytes, then the writer's text of those.
+    let loaded_scf = loaded.plan.output(ScfStep);
+    let c = [b.c(), &loaded_scf.c()[n * k..]].concat();
+    let e = [b.orbital_energies(), &loaded_scf.epsilon()[k..]].concat();
+    let reloaded = std::fs::read_to_string(loaded_dir.join("localization.molden")).unwrap();
+    assert_eq!(
+        reloaded,
+        text(&c, &e, &occupations),
+        "the loaded step's localization.molden"
+    );
+    assert!(
+        reloaded.starts_with(&localized),
+        "the loaded step writes the localized orbitals' bytes"
     );
 
     let input = common::fresh_output("localization_files_device_molden");
