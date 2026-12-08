@@ -31,8 +31,8 @@
 //!   the two products are the same M and G to the rounding, which moves
 //!   only the solver's path, and it stops within the tolerance, so the two
 //!   differ by the tolerance through B, as forced batches do.
-//! - **fp32 early sweeps**, `[eri] fp32_copy` on the fitted passes, on
-//!   the skew water: U and H_resp keep the PySCF bars above, and each true
+//! - **fp32 early sweeps**, `[eri] fp32_copy`, on the fitted passes and
+//!   on the MO store's products, on the skew water: U and H_resp keep the PySCF bars above, and each true
 //!   residual is within ten times the tolerance, the Brillouin bar below.
 //!   The fp32 products' error enters only the recurrence's residual,
 //!   which the solve's restart from U discards, so the solve stops on an
@@ -466,10 +466,12 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The skew water with `[eri] fp32_copy` on the fitted passes (`[scf.response]
-/// mo_store_product = false`), at `common::TIGHT_CPHF`: the CPHF's early
-/// sweeps make fp32 J/K passes, then the solve restarts from U with one
-/// fp64 product and finishes in fp64 (`docs/hessian.md`, "The solver"),
+/// The skew water with `[eri] fp32_copy`, on the fitted passes
+/// (`[scf.response] mo_store_product = false`) and on the MO store's
+/// products (the default), at `common::TIGHT_CPHF`: the CPHF's early
+/// sweeps' products are fp32, fp32 J/K passes or the store's product in
+/// fp32, then the solve restarts from U with one fp64 product and
+/// finishes in fp64 (`docs/hessian.md`, "The solver"),
 /// so U and H_resp keep PySCF's bars, [`U_BAR`] and [`H_BAR`], and each
 /// column's true residual, an fp64 product's, is within [`BRILLOUIN_BAR`],
 /// ten times the tolerance. The check of `docs/rules.md`'s row for the
@@ -478,11 +480,18 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
     let case = case("h2o");
+    for mo_store_product in [false, true] {
+        fp32_early_sweeps(&case, mo_store_product);
+    }
+}
+
+/// [`waters_response_with_fp32_early_sweeps_matches_pyscf`] on one product.
+fn fp32_early_sweeps(case: &Value, mo_store_product: bool) {
     let plan = executed("h2o_skew_ccpvdz", |config| {
         config.options_mut::<EriStep>().fp32_copy = true;
         config
             .options_mut::<fb_steps::HessianResponseStep>()
-            .mo_store_product = false;
+            .mo_store_product = mo_store_product;
     });
     let out = plan.output(HessianResponseStep);
     let found = Found {
@@ -495,13 +504,13 @@ fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
     };
     let largest = common::max_abs(out.residuals());
     println!(
-        "h2o with fp32 early sweeps: {} sweeps, {} fp32, {} passes; largest true residual \
-         {largest:.1e}",
+        "h2o with fp32 early sweeps, mo_store_product {mo_store_product}: {} sweeps, {} fp32, \
+         {} passes; largest true residual {largest:.1e}",
         found.sweeps,
         out.fp32_sweeps(),
         found.passes
     );
     assert!(out.fp32_sweeps() >= 1, "the first sweeps are fp32");
     assert!(largest <= BRILLOUIN_BAR, "a true residual of {largest:e}");
-    against_pyscf("h2o with fp32 early sweeps", &case, &found);
+    against_pyscf("h2o with fp32 early sweeps", case, &found);
 }

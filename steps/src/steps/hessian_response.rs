@@ -421,9 +421,9 @@ impl HessianResponseOutput {
         self.sweeps
     }
 
-    /// The most sweeps of a batch's CPHF whose J/K pass was fp32, before
-    /// the solve's restart: none without `[eri] fp32_copy`, on products
-    /// that make no J/K pass, and on a load.
+    /// The most sweeps of a batch's CPHF whose product was fp32, before
+    /// the solve's restart: none without `[eri] fp32_copy`, on the
+    /// explicit orbital Hessian's triangle, and on a load.
     #[must_use]
     pub fn fp32_sweeps(&self) -> usize {
         self.fp32_sweeps

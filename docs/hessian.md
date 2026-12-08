@@ -303,11 +303,19 @@ solver's for blocks of at most k columns, as `Pcg::new` declares the
 solver's, and the system it carves solves any step's right-hand sides,
 `hessian_response`'s batches and a Z-vector equation's one column alike.
 
-**With `[eri] fp32_copy` a fitted CPHF's early sweeps are fp32**
-(#2765), as the DF-MP2 Z-vector's are ([`mp2_gradient.md`](mp2_gradient.md),
+**With `[eri] fp32_copy` the CPHF's early sweeps are fp32** (#2765,
+#2188), as the DF-MP2 Z-vector's are ([`mp2_gradient.md`](mp2_gradient.md),
 "The Z-vector"). Where a sweep's product is the fitted J/K pass,
-`[scf.response] mo_store_product = false`, and under `[mp2]` with `[hessian]` only where the triangle and the
-store's product are both off, the products are `build_jk`'s fp32 pass
+`[scf.response] mo_store_product = false`, the products are
+`build_jk`'s fp32 pass; where it is the MO store's, the default, they
+are `EriManager::mo_rotation_product` in fp32: the store's blocks cast
+to `f32` as they are staged, so the stream is half as many bytes and no
+fp32 copy of the store is kept, the columns cast once a call, sgemms
+and an ssymm over `(ab|Q)`'s staged triangle, and each aux batch's
+`f32` sum folded into the fp64 fragment by the mixed-precision axpy,
+the diagonal's term fp64. The triangle's product
+(`explicit_orbital_hessian`) has no fp32 form and stays fp64, under
+`[mp2]` with `[hessian]` too. The fp32 products are taken
 while some column's recurrence residual is above `1e-7 ‖B^x‖` and the
 tolerance, for at most half `[scf.response] max_iterations`; then the batch
 restarts from U, `r = B − M U` by one fp64 product over every column, and
@@ -316,11 +324,14 @@ every later product, the true residuals' among them, is fp64
 What the solve stops on and the residuals it returns are the fp64
 recurrence's, so the stationary forms' bound and every bar of "The bars"
 are the fp64 solve's: the bound moves sweeps, never the result.
-G(D_S^x)'s pass, which B reads at first order, stays fp64, and the MO
-store's products and the triangle's make no J/K pass, so at the defaults
-the key changes the SCF's turns alone. The step's report line gives the
-most fp32 sweeps a batch (`HessianResponseOutput::fp32_sweeps`). Why
-1e-7 is "fp32 early sweeps".
+G(D_S^x)'s pass or product, which B reads at first order, stays fp64.
+The key's other costs are its own and not the CPHF's: B's fp32 copy,
+resident where B's rows are at 12 bytes an element against 8 and on
+the host half again B, which the store's product never reads, and the
+SCF's first turns in fp32 (`[scf] fp32_until`). The step's report line
+gives the most fp32 sweeps a batch
+(`HessianResponseOutput::fp32_sweeps`). Why 1e-7, and what it buys at
+gly5, is "fp32 early sweeps".
 
 All `3 n_atom` coordinates are solved. Taking one atom's responses as
 minus the others' would save three columns and make the sum rule over the
@@ -1535,7 +1546,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | U against PySCF's CPHF solutions | 1e-8 | both solves' tolerance, 1e-10 (`TIGHT_CPHF`, not the default), over the smallest ε_a − ε_i | 5e-11 |
 | `H_resp` against PySCF's total less its explicit part | 1e-7 | the two CPHF residuals at second order over λ_min (the stationary form), and the SCF's commutator through B, a few hartree/bohr | 9.1e-12 |
 | The total and each term against PySCF | 1e-7 | the same | 1.3e-10 |
-| U and `H_resp` with `[eri] fp32_copy` on the fitted passes, the skew water at `TIGHT_CPHF` (`hessian_response_device.rs`, #2765), and each true residual | 1e-8, 1e-7 and ten times the tolerance | the fp64 solve's: the fp32 sweeps' error is the recurrence's drift, which the restart from U discards ("The solver") | |
+| U and `H_resp` with `[eri] fp32_copy` on the fitted passes and on the MO store's products, the skew water at `TIGHT_CPHF` (`hessian_response_device.rs`, #2765), and each true residual | 1e-8, 1e-7 and ten times the tolerance | the fp64 solve's: the fp32 sweeps' error is the recurrence's drift, which the restart from U discards ("The solver") | |
 | The skew ZnH2's Coulomb term and total against PySCF (cc-pVTZ / cc-pVTZ-acCD-6-6), its other terms at 1e-7 | `κ ε √n_aux` times the Coulomb term's largest element, 1.0e-6 | the fit's solves at the acCD metric's conditioning, below; 2.7e-7 measured on the RTX 3080 | |
 | The sum's asymmetry | 1e-10 of max \|H\| | each term is symmetric to rounding | 1.4e-14 |
 | The translational sum rule | 1e-8 | the CPHF tolerance, over the second index | 8.7e-12 |
@@ -2043,9 +2054,8 @@ stages of their own.
 gly5 as above, the CUDA release binary of #2765 on e1ee8a30, on the RTX
 3080 under the card lock, one run a column on 2026-12-05, `[eri]
 fp32_copy = true` in every column and **`[scf.response] mo_store_product =
-false`**: at the default the sweeps' products are the MO store's, which
-make no J/K pass and take no fp32 sweep, so the key would leave the CPHF
-as it is. `[resources]` and every other key as in "What a run
+false`**: at #2765 the MO store's products, the default, took no fp32
+sweep; since #2188 they do, the second table below. `[resources]` and every other key as in "What a run
 measured". The before column is the same binary with the bound unset, the
 fp64 solve of main (a local edit read the bound from the environment
 for these three runs, not committed). Times are `timing.json`'s.
@@ -2083,6 +2093,43 @@ the same in all three (the same fp64 loop after the key's fp32 turns, its
 energy to 1e-15), so the difference is that of two solves stopped at the
 same tolerance on different paths, which the stationary form carries at
 second order ("The bars").
+
+**On the MO store's products, the default** (#2188): gly5 in cc-pVDZ /
+cc-pVDZ-JKFIT, `[scf]` with `[hessian]` and every key at its default
+but `[eri] fp32_copy`, the CUDA release binary of #2188 on d2f02fe4, on
+one RTX A6000 (sm_86, 48 GB) under the card lock, one run a column on
+2026-12-08, `[resources]` as in "What a run measured". The seeded
+columns start from a converged SCF ([`testing.md`](testing.md), "Timing
+a step at molecule scale"); the loaded ones load it (`[scf] load`), so
+both solves read the same SCF and their difference is the CPHF's alone.
+
+| gly5, the store's products | `fp32_copy` off, seeded | on, seeded | off, loaded | on, loaded |
+|---|---|---|---|---|
+| Sweeps, fp32 + fp64 | 0 + 16 | 16 + 1 | 0 + 16 | 16 + 1 |
+| At the restart: the recurrence's largest `‖r‖ / ‖B‖`; the true one | | 8.66e-6; 8.67e-6 | | 8.66e-6; 8.67e-6 |
+| Largest true residual | 9.90e-7 | 9.80e-7 | 9.90e-7 | 9.80e-7 |
+| `cphf` scope | 158.35 s | **42.03 s** | 157.87 s | 42.31 s |
+| `hessian_response` run | 175.69 s | **59.23 s** | 175.09 s | 59.59 s |
+| The SCF's run, from the seed | 0.65 s, 2 turns | 2.93 s, 11 turns, 2 fp32 | loaded | loaded |
+| Execute mode | 213.7 s | 99.3 s | 213.1 s | 97.4 s |
+| max \|H − H_off\| of the same start | | 1.1e-8 | | 1.8e-12 |
+
+The CPHF is **3.8 times** faster and the step 3.0 times, the run 2.2
+times; `df_hessian` (33 s) now leads the step. The fp32 phase again
+ended on the tolerance, every column's fp32 recurrence at 1e-6 in the
+16 sweeps the fp64 solve takes. What is left of the 42 s is mostly the
+restart's and the true residuals' fp64 products over every column,
+about 10 s each, and the fp32 sweeps, bound now by the host's staging
+of the store's rows. On one SCF the two Hessians agree within 1.8e-12
+of max |H| (0.97): the solves stop at one tolerance on different paths,
+which the stationary form carries at second order. Seeded, the key's
+fp32 SCF turns leave a different converged SCF, within the SCF's own
+tolerance, and its Hessian moves by 1.1e-8, the SCF's commutator
+through B at first order, under the 1e-7 bar, as two seeded fp64 runs
+differ from a loaded one (4.3e-9 here). The key stays off by default:
+its side costs are not the CPHF's (the copy of B on the device and the
+host, the SCF's fp32 turns), and on a card with full-rate fp64 the
+fp32 sweeps buy at most twice.
 
 #### `df_hessian`'s explicit pass and cross terms
 
@@ -2324,9 +2371,11 @@ absent by default, its measured point 3.2e-6.
     narrow gemm (#2718 sizes the batch for the store's product). At the
     widest batch the products' multiply-adds are still about 1.7 hours of
     this card's fp64, so the levers left of #2188's are fewer sweeps (a
-    better preconditioner or starting guess) and fp32 products from the
-    stores: `[eri] fp32_copy`'s early sweeps (#2765, "fp32 early
-    sweeps") take only the fitted pass, which no default product is.
+    better preconditioner or starting guess), the K products as a
+    symmetric rank-2k update, and fp32 products from the triangle:
+    `[eri] fp32_copy`'s early sweeps take the fitted pass (#2765) and the
+    MO store's product (#2188, 3.8 times the CPHF at gly5, "fp32 early
+    sweeps"), not the explicit orbital Hessian's triangle.
   - **`df_hessian`**, 47 s at gly5, half the run with the explicit key,
     and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
     occupied pairs in localized orbitals (counted by #2701, built behind
