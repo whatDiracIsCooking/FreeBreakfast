@@ -381,8 +381,8 @@ impl Step<MainBus> for Mp2DfHessianStep {
         // The explicit pass and the cross terms, every GPU.
         let terms = scope!(info, "three-center and cross terms");
         let pairs: [CoulombPair<'_>; 2] = [(d, part(&d_rel, 0, n2)), (d_diff, d_device)];
-        let plain = (c_fit, c_occ, c, (d, d_device));
-        let barred = (
+        let plain = fb_integrals::df_eri::CrossSide::new(c_fit, c_occ, c, (d, d_device));
+        let barred = fb_integrals::df_eri::CrossSide::new(
             separable,
             c_occ,
             part(&left, 0, n2),
@@ -395,7 +395,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             &pairs,
-            (pass.store(), c_occ, c, -1.0),
+            fb_integrals::df_eri::Store::new(pass.store(), c_occ, c, -1.0),
             HessianInto {
                 three_center,
                 exchange: None,

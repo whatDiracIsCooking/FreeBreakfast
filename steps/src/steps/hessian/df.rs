@@ -448,9 +448,9 @@ impl Step<MainBus> for DfHessianStep {
         let side = match &localized {
             Some(((c_loc, _), _)) => {
                 let c_loc = part(c_loc, 0, n * o);
-                (pairs, c_loc, c_loc, pair)
+                fb_integrals::df_eri::CrossSide::new(pairs, c_loc, c_loc, pair)
             }
-            None => (pairs, c, c, pair),
+            None => fb_integrals::df_eri::CrossSide::new(pairs, c, c, pair),
         };
         out.pairs = o * o;
         let _terms = scope!(info, "three-center and cross terms");
@@ -461,7 +461,7 @@ impl Step<MainBus> for DfHessianStep {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             &[pair],
-            (pairs, c, c, -1.0),
+            fb_integrals::df_eri::Store::new(pairs, c, c, -1.0),
             HessianInto {
                 three_center: &mut out.three_center[..],
                 exchange: out.exchange.as_mut().map(|h| &mut h[..]),

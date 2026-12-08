@@ -78,7 +78,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch};
+use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_steps::{
     Calculation, CoreHamiltonianStep, DfCubicStep, DfGradientStep, EriStep, GuessStep,
@@ -453,7 +453,12 @@ impl Step<Run> for Probe {
         let (cp, dp) = (part(&out.c_dev.0, 0, n * o), part(&out.d_dev.0, 0, n * n));
         let mut t = [vec![0.0; x * x], vec![0.0; x * x]];
         let mut cross = [vec![0.0; x * x], vec![0.0; x * x]];
-        let side = (&c[..], cp, cp, (&d[..], dp));
+        let side = CrossSide {
+            slab: &c[..],
+            left: cp,
+            right: cp,
+            coulomb: (&d[..], dp),
+        };
         {
             let [tj, tk] = &mut t;
             let [cj, ck] = &mut cross;
@@ -463,7 +468,12 @@ impl Step<Run> for Probe {
                 held,
                 &mut h_scratch,
                 &[(&d[..], dp)],
-                (&c[..], cp, cp, -1.0),
+                Store {
+                    slab: &c[..],
+                    left: cp,
+                    right: cp,
+                    scale: -1.0,
+                },
                 HessianInto {
                     three_center: &mut tj[..],
                     exchange: Some(&mut tk[..]),

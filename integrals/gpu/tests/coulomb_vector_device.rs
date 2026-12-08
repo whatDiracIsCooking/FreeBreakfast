@@ -72,7 +72,9 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, ResidentScratch, pair_columns};
+use fb_integrals::df_eri::{
+    EriDims, EriManager, GradientInto, ResidentScratch, Store, pair_columns,
+};
 
 /// The occupied columns of C.
 const N_OCC: usize = 5;
@@ -883,7 +885,12 @@ fn three_center_into(
             (&d1[..], part(first, 0, n * n)),
             (&d2[..], part(second, 0, n * n)),
         ],
-        (store, part(r, 0, n * N_OCC), part(r, 0, n * n), -1.0),
+        Store {
+            slab: store,
+            left: part(r, 0, n * N_OCC),
+            right: part(r, 0, n * n),
+            scale: -1.0,
+        },
         &mut out.three_center,
         None,
     )

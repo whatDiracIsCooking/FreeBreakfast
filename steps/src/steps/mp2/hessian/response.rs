@@ -656,7 +656,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             held,
             scratch,
             &[(&out.zeros[..q], part(scf.d_device(), 0, n2))],
-            (&out.c_gamma[..], c_act, c_vir, 1.0),
+            fb_integrals::df_eri::Store::new(&out.c_gamma[..], c_act, c_vir, 1.0),
             (&mut slab, s),
             |gpu, run, z| {
                 let len = 3 * run.len();

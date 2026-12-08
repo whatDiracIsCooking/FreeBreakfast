@@ -519,7 +519,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             held,
             &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&dims.eri, (0, 0))),
             &pairs,
-            (&out.store[..len], c_occ, c, -1.0),
+            fb_integrals::df_eri::Store::new(&out.store[..len], c_occ, c, -1.0),
             &mut out.three_center[..],
             out.exchange.as_mut().map(|(g, _)| &mut g[..]),
         )?;

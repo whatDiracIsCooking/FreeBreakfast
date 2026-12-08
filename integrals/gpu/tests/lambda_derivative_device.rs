@@ -50,7 +50,7 @@ use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager, Store};
 
 /// One of the reference's cases.
 #[derive(Clone)]
@@ -326,12 +326,12 @@ impl Step<Run> for Probe {
             held,
             scratch,
             &coulomb,
-            (
-                &s.case.store,
-                part(&out.left, 0, out.left.len()),
-                part(&out.right, 0, out.right.len()),
-                -1.0,
-            ),
+            Store {
+                slab: &s.case.store,
+                left: part(&out.left, 0, out.left.len()),
+                right: part(&out.right, 0, out.right.len()),
+                scale: -1.0,
+            },
             (&mut out.slab, s.most),
             |gpu, atoms, matrices| {
                 runs.push(atoms.clone());

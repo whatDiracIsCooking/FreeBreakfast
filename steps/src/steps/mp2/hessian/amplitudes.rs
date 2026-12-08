@@ -1178,7 +1178,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                 held,
                 &mut pass_scratch,
                 &pairs,
-                (&out.gamma_x[..k * qav], c_vir, c_act, 2.0),
+                fb_integrals::df_eri::Store::new(&out.gamma_x[..k * qav], c_vir, c_act, 2.0),
                 terms,
                 None,
             )?;
