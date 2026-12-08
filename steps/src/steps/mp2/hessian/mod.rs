@@ -196,11 +196,12 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
 
 /// The `[mp2] mem_per_gpu` the device cap's refusal of the plan at
 /// `shared` names ([`run`]): under `calculation = "mp2_hessian"` with the
-/// key unset and a device cap refused in `ledger`, the most of the default
-/// grant the chain's MP2 phases take, `mp2_density`'s phase or a batch of
+/// key unset and a device cap refused in `ledger`, the lesser of the
+/// default grant's two MP2 phases, `mp2_density`'s phase and a batch of
 /// this step's first-order `B_ia` and its phase, less the bytes the GPU
-/// furthest past its cap is over, so the larger of the two takes at least
-/// that much less. A plan at it may still be refused. `None` for any other
+/// furthest past its cap is over, so each of the two takes at least that
+/// much less, whichever is on the peak: `mp2`'s pair phase sits beside
+/// the batch. A plan at it may still be refused. `None` for any other
 /// plan or refusal, where that grant is no lower than the default, and
 /// where it is under a phase's least: the pair phase's, the density
 /// phase's, or one atom's batch and the response phase's.
@@ -223,7 +224,7 @@ pub(crate) fn fitting_mem_per_gpu(shared: &Shared, ledger: &Ledger) -> Option<u6
     let density = DensityPhase::new(q, a, v, usize::try_from(grant).unwrap_or(usize::MAX))?;
     let sizing = sizing(shared, (a, v)).ok()?;
     let batch = 3 * sizing.atoms * q * a * v + sizing.most().0;
-    let taken = (density.device_len().max(batch) * size_of::<f64>()) as u64;
+    let taken = (density.device_len().min(batch) * size_of::<f64>()) as u64;
     let least = [
         PairPhase::least_bytes(q, a, v),
         DensityPhase::least_bytes(q, a, v),

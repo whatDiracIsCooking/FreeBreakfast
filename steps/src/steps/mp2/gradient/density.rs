@@ -5,9 +5,10 @@
 //!
 //! **Their files** (the parent's "Their files"): `mp2_gamma.npy`, Γ_ia,
 //! `n_aux × n_vir × n_act`; `mp2_density_occupied.npy`, P_ij,
-//! `n_act × n_act`; and `mp2_density_virtual.npy`, P_ab, `n_vir × n_vir`.
-//! And the energy's `mp2.json` and `pair_energies.npy`, as `mp2` writes
-//! them, under `[mp2] write`, on by default; its load reads all five.
+//! `n_act × n_act`; and `mp2_density_virtual.npy`, P_ab, `n_vir × n_vir`;
+//! its load reads the three. The energy's `mp2.json` and
+//! `pair_energies.npy` are `mp2`'s, which takes the energy from this
+//! step's `Output`.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
@@ -22,9 +23,9 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, log_widths, read_file, table};
 
 /// The `mp2_density` step: all-GPU, reading B_ia and the SCF's orbital
-/// energies. The gradient's chain plans no `mp2`: this step's walk gives
-/// the pair energies too, and it reports the energy
-/// (`docs/mp2_gradient.md`, "Steps").
+/// energies. Its walk gives the pair energies too, which the chain's
+/// `mp2` takes in place of a walk of its own (`docs/mp2_gradient.md`,
+/// "Steps").
 #[derive(Clone, Copy)]
 pub struct Mp2DensityStep;
 
@@ -40,10 +41,14 @@ pub struct Mp2DensityStep;
 ///
 /// Γ unfitted, `Σ Γ B = E_corr` with the factor 1, and P_ij and P_ab the
 /// unrelaxed density, the correction to the SCF's, `tr P_ij + tr P_ab = 0`.
-/// Beside them the MP2 energy, as [`Mp2Output`](crate::Mp2Output) holds
-/// it, from the pair energies of the same walk.
+/// Beside them the pair energies of the same walk, which the chain's `mp2`
+/// takes ([`Mp2Output`](crate::Mp2Output)).
 pub struct Mp2DensityOutput {
-    energy: Energy,
+    /// The energy of the walk, which `mp2` copies.
+    pub(in crate::steps::mp2) energy: Energy,
+    /// Whether the last run walked the pairs, so [`energy`](Self::energy)
+    /// holds them; a load reads no energy.
+    pub(in crate::steps::mp2) walked: bool,
     gamma: HeapSlab<f64>,
     p_ij: HeapSlab<f64>,
     p_ab: HeapSlab<f64>,
@@ -86,37 +91,6 @@ impl Mp2DensityOutput {
     #[must_use]
     pub fn resident(&self) -> bool {
         self.phase.resident()
-    }
-
-    /// The pair energies, as [`Mp2Output::pair_energies`](crate::Mp2Output::pair_energies)
-    /// lays them out.
-    #[must_use]
-    pub fn pair_energies(&self) -> &[f64] {
-        self.energy.pair_energies()
-    }
-
-    /// E_os, the opposite-spin correlation energy.
-    #[must_use]
-    pub fn opposite_spin(&self) -> f64 {
-        self.energy.opposite_spin()
-    }
-
-    /// E_ss, the same-spin correlation energy.
-    #[must_use]
-    pub fn same_spin(&self) -> f64 {
-        self.energy.same_spin()
-    }
-
-    /// E_corr, `E_os + E_ss`.
-    #[must_use]
-    pub fn correlation(&self) -> f64 {
-        self.energy.correlation()
-    }
-
-    /// The total energy, the SCF's plus E_corr.
-    #[must_use]
-    pub fn energy(&self) -> f64 {
-        self.energy.energy()
     }
 }
 
@@ -171,15 +145,12 @@ fn density_files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 3
     ]
 }
 
-/// `mp2_density`'s files written at its end: its own three when it
-/// writes, the energy's two when `[mp2]` does.
+/// `mp2_density`'s three files written at its end when it writes.
 ///
 /// # Errors
 /// `Io`, naming the file that cannot be written.
 fn write_density(out: &Mp2DensityOutput, shared: &Shared) -> Status {
     let [gamma, p_ij, p_ab] = density_files(&shared.config, &shared.dims);
-    out.energy
-        .write(shared, out.block_width(), out.resident())?;
     write_files::<Mp2DensityStep>(
         shared,
         &[
@@ -219,24 +190,11 @@ impl Step<MainBus> for Mp2DensityStep {
     /// # Errors
     /// `InvalidConfig` with no `[mp2]`, and for a set `[mp2] mem_per_gpu`
     /// under the phase's least ([`DensityPhase::least_bytes`]), naming the
-    /// key and the bytes; for `[mp2] load = true`, the energy being this
-    /// step's in the chain, which plans no `mp2`, so its load is
-    /// `[mp2_density]`'s; and, loading, for an `mp2.json` that is not the
-    /// record. `Unsupported` for a Γ_ia that with B_ia is past the host
+    /// key and the bytes. `Unsupported` for a Γ_ia that with B_ia is past the host
     /// cap, naming its bytes and the cap's: there is no disk-backed slab.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DensityOutput> {
         let (_, o, v) = orbitals_of::<Self>(shared)?;
         let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
-        if shared.config.loads(Mp2Step::NAME) {
-            return Err(Error::config(
-                "[mp2] load = true: the mp2 step is not planned beside the MP2 gradient, whose \
-                 energy is mp2_density's; load [mp2_density] instead, which reads mp2.json and \
-                 pair_energies.npy too",
-            ));
-        }
-        if shared.config.loads(Self::NAME) {
-            Energy::check_record::<Self>(shared)?;
-        }
         let q = shared.dims.eri.n_aux;
         let least = DensityPhase::least_bytes(q, o, v);
         let limit = options.grant(least);
@@ -258,6 +216,7 @@ impl Step<MainBus> for Mp2DensityStep {
         budget.locks((0..budget.gpus()).map(LockId::Gpu));
         Ok(Mp2DensityOutput {
             energy: Energy::budget::<Self>(shared, budget)?,
+            walked: false,
             gamma: budget.heap(len),
             p_ij: budget.heap(o * o),
             p_ab: budget.heap(v * v),
@@ -274,8 +233,9 @@ impl Step<MainBus> for Mp2DensityStep {
     /// added in block order ([`DensityPhase::add`]), whatever the GPU
     /// count; and each GPU's pair energies read once after its last
     /// enqueue, gathered by pair ([`DensityPhase::gather`]) and summed in
-    /// the one order ([`fb_mp2::sum`]), as `mp2` sums its own. Or, loading,
-    /// the step's files in its place.
+    /// the one order ([`fb_mp2::sum`]), as `mp2` sums its own, for `mp2`
+    /// to take. Or, loading, the step's files in its place, and the pair
+    /// energies are not read: `mp2` walks them itself or loads its own.
     ///
     /// # Errors
     /// A share's or a copy's failure, the first GPU's in GPU order;
@@ -289,12 +249,12 @@ impl Step<MainBus> for Mp2DensityStep {
     ) -> Status {
         let shared = view.shared();
         let (frozen, o, v) = orbitals_of::<Self>(shared)?;
+        out.walked = false;
         if shared.loads(Self::NAME) {
             let [gamma, p_ij, p_ab] = density_files(&shared.config, &shared.dims);
             read_file::<Self>(shared, gamma.0, &gamma.1, &mut out.gamma)?;
             read_file::<Self>(shared, p_ij.0, &p_ij.1, &mut out.p_ij)?;
             read_file::<Self>(shared, p_ab.0, &p_ab.1, &mut out.p_ab)?;
-            out.energy.load::<Self>(shared)?;
             return write_density(out, shared);
         }
         if streams.gpus().is_empty() {
@@ -377,42 +337,34 @@ impl Step<MainBus> for Mp2DensityStep {
         let read: Vec<&[f64]> = read.iter().map(|host| &host[..2 * o * o]).collect();
         phase.gather(&read, out.energy.pairs_mut());
         out.energy.finish(scf.energy());
+        out.walked = true;
         write_density(out, shared)
     }
 }
 
 /// `mp2_gamma.npy`, `mp2_density_occupied.npy` and
-/// `mp2_density_virtual.npy`, and the energy's `mp2.json` and
-/// `pair_energies.npy` (the module doc's "Their files").
+/// `mp2_density_virtual.npy` (the module doc's "Their files").
 ///
-/// The phase's blocks and the two traces, then the energy as `mp2`
-/// reports it.
+/// The phase's blocks and the two traces; the energy is `mp2`'s report.
 impl Entry for Mp2DensityStep {
     type Options = crate::StepTable;
     fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        let mut files = Vec::from(density_files(config, dims));
-        files.extend(Energy::files(config, dims));
-        crate::files::own(files)
+        crate::files::own(Vec::from(density_files(config, dims)))
     }
 
     fn lines(out: &Mp2DensityOutput, shared: &Shared) -> Vec<String> {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();
         let trace = |p: &[f64], n: usize| (0..n).map(|i| p[i + n * i]).sum::<f64>();
-        let [energies, total] = out.energy.lines(Self::NAME);
-        Vec::from([
-            format!(
-                "mp2_density: blocks of {} occupied, B_ia {}; tr P_ij = {:.12}, tr P_ab = {:.12}",
-                out.block_width(),
-                if out.resident() {
-                    "resident"
-                } else {
-                    "streamed"
-                },
-                trace(&out.p_ij, o),
-                trace(&out.p_ab, v)
-            ),
-            energies,
-            total,
-        ])
+        Vec::from([format!(
+            "mp2_density: blocks of {} occupied, B_ia {}; tr P_ij = {:.12}, tr P_ab = {:.12}",
+            out.block_width(),
+            if out.resident() {
+                "resident"
+            } else {
+                "streamed"
+            },
+            trace(&out.p_ij, o),
+            trace(&out.p_ab, v)
+        )])
     }
 }

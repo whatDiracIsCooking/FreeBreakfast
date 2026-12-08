@@ -3,13 +3,14 @@
 //! planned and budgeted dry, and its refusals, each an `Error` value.
 //!
 //! - Water with its core frozen: the plan is the chain to the SCF,
-//!   `mp2_pairs` and the five gradient steps, and none of the DF-RHF
+//!   `mp2_pairs`, `mp2` and the five gradient steps, and none of the DF-RHF
 //!   gradient's; `mp2_gradient` writes by default and the other four do
 //!   not; the budget charges the store and its partner, `n_aux n_occ
-//!   n_mo` doubles each; no `mp2` is planned, `mp2_density` giving the
-//!   energy, and it reads `scf` and `mp2_pairs` alone.
-//! - `[mp2] load = true` is refused at the budget, naming the key: the
-//!   energy is `mp2_density`'s, whose own load reads its files.
+//!   n_mo` doubles each; `mp2` reads `mp2_density`, whose walk gives the
+//!   energy, and `mp2_density` reads `scf` and `mp2_pairs` alone.
+//! - `[mp2] load = true` is `mp2`'s load, refused at setup for its missing
+//!   `mp2.json`; `[mp2_density] load = true` asks for its three files
+//!   alone.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"` and a
 //!   `[gradient] load` or `write`, whose files are `[mp2_gradient]`'s.
 //! - The budget refuses `[mp2_df_gradient] write` beside `[gradient]
@@ -63,7 +64,7 @@ fn refused<T>(what: &str, result: Result<T>) -> Error {
     error
 }
 
-/// Water's chain planned and budgeted dry, the five steps after `mp2` and
+/// Water's chain planned and budgeted dry, `mp2` and the five steps and
 /// none of the DF-RHF gradient's, and the store and its partner charged.
 #[test]
 fn waters_chain_is_planned_and_budgeted() {
@@ -74,6 +75,7 @@ fn waters_chain_is_planned_and_budgeted() {
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
     let tail = [
         "mp2_pairs",
+        "mp2",
         "mp2_density",
         "mp2_lagrangian",
         "mp2_response",
@@ -96,23 +98,28 @@ fn waters_chain_is_planned_and_budgeted() {
     the_density_phase_gives_the_energy(&plan);
 }
 
-/// No `mp2` in `plan`: `mp2_density`'s walk gives the energy
-/// (`docs/mp2_gradient.md`, "Steps"), and it reads `scf` and `mp2_pairs`
-/// alone.
+/// `mp2` in `plan` reading `mp2_density`, whose walk gives the energy
+/// (`docs/mp2_gradient.md`, "Steps"), and `mp2_density` reading `scf` and
+/// `mp2_pairs` alone.
 fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     let edges = plan.edges();
-    assert!(
-        edges.iter().all(|(name, _)| *name != "mp2"),
-        "mp2 is planned: {edges:?}"
+    let reads = |step: &str| {
+        let mut reads = (edges.iter().find(|(name, _)| *name == step))
+            .map(|(_, reads)| reads.clone())
+            .unwrap_or_else(|| panic!("{step} is planned: {edges:?}"));
+        reads.sort_unstable();
+        reads
+    };
+    assert_eq!(
+        reads("mp2"),
+        ["mp2_density", "mp2_pairs", "scf"],
+        "mp2's reads"
     );
-    let reads = edges
-        .iter()
-        .find(|(name, _)| *name == "mp2_density")
-        .map(|(_, reads)| reads)
-        .expect("mp2_density is planned");
-    let mut reads = reads.clone();
-    reads.sort_unstable();
-    assert_eq!(reads, ["mp2_pairs", "scf"], "mp2_density's reads");
+    assert_eq!(
+        reads("mp2_density"),
+        ["mp2_pairs", "scf"],
+        "mp2_density's reads"
+    );
 }
 
 /// Setup refuses what `"mp2"` and `"gradient"` refuse, and a `[gradient]`
@@ -157,17 +164,31 @@ fn a_write_beside_the_terms_is_refused() {
     assert!(error.message.starts_with("[mp2_df_gradient]"), "{error}");
 }
 
-/// `[mp2] load = true` is refused at the budget, naming the key: the
-/// chain plans no `mp2`, whose files `mp2_density` writes and its own load
-/// reads.
+/// `[mp2] load = true` is the chain's `mp2`'s load: setup refuses it over
+/// an empty input for its `mp2.json`, naming the key. `[mp2_density] load =
+/// true` asks for its own three files, never the energy's.
 #[test]
-fn an_mp2_load_is_refused() {
+fn an_mp2_load_is_mp2s() {
+    let input = common::fresh_output("mp2_gradient_steps_host_empty");
+    std::fs::create_dir_all(&input).unwrap();
     let spelled = text("h2o.xyz", "", "", "[mp2]\nload = true\n");
-    let mut config = config(&spelled).unwrap();
-    config.input = Some(std::env::temp_dir());
-    let error = refused("an [mp2] load", dry(config));
+    let mut loads = config(&spelled).unwrap();
+    loads.input = Some(input.clone());
+    let error = refused("an [mp2] load", dry(loads));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(error.message.starts_with("[mp2] load = true"), "{error}");
+    assert!(
+        error.message.starts_with("[mp2] load = true") && error.message.contains("mp2.json"),
+        "{error}"
+    );
+    let spelled = text("h2o.xyz", "", "", "[mp2_density]\nload = true\n");
+    let mut loads = config(&spelled).unwrap();
+    loads.input = Some(input);
+    let error = refused("an [mp2_density] load", dry(loads));
+    assert!(
+        error.message.starts_with("[mp2_density] load = true")
+            && error.message.contains("mp2_gamma.npy"),
+        "{error}"
+    );
 }
 
 /// A set `[eri] mem_per_gpu` a byte under the largest least of the plan's

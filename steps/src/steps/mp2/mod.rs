@@ -10,10 +10,9 @@
 //! - `mp2` (on by default): `pair_energies.npy`, `n_occ × n_occ × 2` in
 //!   Fortran order, and `mp2.json`, whose `opposite_spin_energy`,
 //!   `same_spin_energy` and `scf_energy` a load reads; the rest is a report's,
-//!   never read back. Under `calculation = "mp2_gradient"` and
-//!   `"mp2_hessian"`, which plan no `mp2`, `mp2_density` writes the two
-//!   from its own pair energies under `[mp2] write` and reads them in its
-//!   load ([`Energy`]).
+//!   never read back. `mp2` alone writes and loads them, under
+//!   `calculation = "mp2_gradient"` and `"mp2_hessian"` too, where it
+//!   takes the pair energies from `mp2_density`'s walk ([`Energy`]).
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab};
@@ -57,10 +56,10 @@ fn orbitals_of<S: Step<MainBus>>(shared: &Shared) -> Result<(usize, usize, usize
         .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", S::NAME)))
 }
 
-/// The MP2 energy as a phase leaves it, one type for the two steps that
-/// report it: `mp2`'s, and `mp2_density`'s under the calculations that
-/// plan no `mp2` (`docs/mp2_gradient.md`, "Steps"). The pair energies on
-/// the heap, their two sums, the SCF's energy and the frozen count; it
+/// The MP2 energy as a phase leaves it, one type for the two steps whose
+/// walk sums it: `mp2`'s, and `mp2_density`'s, whose energy `mp2` takes
+/// (`docs/mp2_gradient.md`, "Steps"). The pair energies on the heap,
+/// their two sums, the SCF's energy and the frozen count; for `mp2` it
 /// writes `mp2.json` and `pair_energies.npy` under `[mp2] write`, reads
 /// them in a load and prints the energy's report lines.
 pub(crate) struct Energy {

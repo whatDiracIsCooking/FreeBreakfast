@@ -45,7 +45,8 @@
 //! three, `gradient` and `df_gradient`. With `[cubic]` (`calculation =
 //! "cubic"`), `cubic` reads `hessian`, `one_electron_cubic`, `df_cubic`
 //! and `cubic_response`. With `[mp2]`, `mp2_pairs` reads
-//! `eri` and `scf`, and `mp2` reads `scf` and `mp2_pairs`.
+//! `eri` and `scf`, and `mp2` reads `scf`, `mp2_pairs` and, where it is
+//! planned, `mp2_density`, whose walk's energy it takes.
 //! The DF-MP2 gradient's `mp2_density` reads `scf` and `mp2_pairs`, and
 //! `mp2_lagrangian` reads `eri`, `scf` and `mp2_density`, and
 //! `mp2_response` reads `eri`, `scf`, `mp2_density` and `mp2_lagrangian`,
@@ -54,9 +55,9 @@
 //! `multipoles` (with `[multipoles]`) reads `scf`, and beside
 //! `calculation = "mp2_gradient"` `scf` and `mp2_response`
 //! ([`Mp2MultipolesStep`], the same step as another type);
-//! `calculation = "mp2_gradient"` plans the five after `mp2_pairs`, not
-//! `mp2`, whose energy `mp2_density`'s walk gives, and not the DF-RHF
-//! gradient's steps (`docs/mp2_gradient.md`, "Steps").
+//! `calculation = "mp2_gradient"` plans the five after `mp2_pairs` and
+//! `mp2`, and not the DF-RHF gradient's steps (`docs/mp2_gradient.md`,
+//! "Steps").
 //! The DF-MP2 Hessian's `mp2_df_hessian` reads `eri`, `scf`,
 //! `mp2_response` and `mp2_df_gradient`; `mp2_hessian_amplitudes` reads
 //! `eri`, `metric`, `scf`, `hessian_shell`, `hessian_response`,
@@ -91,7 +92,7 @@
 //! | [`CubicStep`] | gpu0 | gpu0 | the cubic force constants, `(3 n_atom)³`, symmetrized, and under `[cubic] terms` its four groups; its asymmetry and sum rule, the Hessian's frequencies and modes, and the constants in the normal modes, on the host | on gpu0, the harmonic analysis's, then the transform's: the tensor, L, two half-transformed stacks and Φ, `4 (3 n_atom)³ + (3 n_atom)²`; their pinned ends and V's |
 //! | [`Mp2PairsStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | B_ia, B in the (active occupied, virtual) block, `n_aux × n_vir × n_occ`, on the host heap | none of its own: the transform's batches are tenants of the ERI buffer, made at [`EriManager::transform_least`] |
 //! | [`Mp2Step`] | gpu0, one ring stream | gpu0 | the DF-MP2 pair energies, `n_occ × n_occ × 2`, E_os, E_ss and the total energy, on the host | on gpu0, within `[mp2] mem_per_gpu`: B_ia whole or two blocks of it, one block pair's `(ia\|jb)`, the active orbital energies and the pair energies; pinned, one block of B_ia and the energies' host ends |
-//! | [`Mp2DensityStep`] | every GPU, one ring stream each | every GPU's | Γ_ia, laid out as B_ia, on the host heap, and the unrelaxed density's P_ij and P_ab; the pair energies, E_os, E_ss and the total energy, as [`Mp2Step`]'s | on every GPU, within `[mp2] mem_per_gpu`: the density phase's ([`fb_mp2::DensityPhase`]), the active orbital energies and the pair energies; pinned, its staging and landing and the energies' and the pair energies' host ends |
+//! | [`Mp2DensityStep`] | every GPU, one ring stream each | every GPU's | Γ_ia, laid out as B_ia, on the host heap, and the unrelaxed density's P_ij and P_ab; the pair energies and their sums, which [`Mp2Step`] takes | on every GPU, within `[mp2] mem_per_gpu`: the density phase's ([`fb_mp2::DensityPhase`]), the active orbital energies and the pair energies; pinned, its staging and landing and the energies' and the pair energies' host ends |
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
 //! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
@@ -211,9 +212,9 @@ pub use steps::scf::{ScfOutput, ScfStep};
 /// moments with `[multipoles]` ([`Mp2MultipolesStep`] beside
 /// `"mp2_gradient"`, [`MultipolesStep`] beside the others), the three gradient steps with `[gradient]`, the four
 /// Hessian steps with `[hessian]`, after them `one_electron_cubic`,
-/// `df_cubic`, `cubic_response` and `cubic` with `[cubic]`, the two MP2 steps with `[mp2]` (`mp2_pairs`
-/// alone with `"mp2_gradient"` and `"mp2_hessian"`, whose `mp2_density`
-/// gives the energy), the DF-MP2 gradient's five steps with
+/// `df_cubic`, `cubic_response` and `cubic` with `[cubic]`, the two MP2 steps with `[mp2]`
+/// (`mp2` taking the energy from `mp2_density`'s walk where that is
+/// planned), the DF-MP2 gradient's five steps with
 /// `"mp2_gradient"`, and with
 /// `"mp2_hessian"` those, `hessian_shell`, `hessian_response`
 /// and the DF-MP2 Hessian's four steps in place of the DF-RHF Hessian's,
@@ -355,13 +356,12 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                 add(d, shared, CubicResponseStep)?;
                 add(d, shared, CubicStep)?;
             }
-            // The gradient's chain takes the energy from `mp2_density`'s
-            // walk, and plans no `mp2` (`docs/mp2_gradient.md`, "Steps").
+            // `mp2` wherever `[mp2]` is: in the gradient's chain it reads
+            // `mp2_density` optionally and takes its walk's energy
+            // (`docs/mp2_gradient.md`, "Steps").
             if config.mp2.is_some() {
                 add(d, shared, Mp2PairsStep)?;
-                if !mp2_gradient {
-                    add(d, shared, Mp2Step)?;
-                }
+                add(d, shared, Mp2Step)?;
             }
             if mp2_gradient {
                 add(d, shared, Mp2DensityStep)?;

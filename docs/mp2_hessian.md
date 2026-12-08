@@ -332,7 +332,9 @@ of PySCF's DF-MP2 relaxed dipole over the same basis and fit
 ## Steps
 
 After the gradient's chain ([`mp2_gradient.md`](mp2_gradient.md),
-"Steps") and `hessian_response`:
+"Steps"), its `mp2` among it, which takes the energy from
+`mp2_density`'s walk and alone writes `mp2.json` and
+`pair_energies.npy`, and `hessian_response`:
 
 ```text
 scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─ mp2_df_gradient ─┬─ mp2_gradient ───────────┐
