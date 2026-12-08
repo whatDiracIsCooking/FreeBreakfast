@@ -94,7 +94,7 @@ fn waters_localization_round_trips_through_its_files() {
     .unwrap();
     std::fs::write(input.join("localization.json"), "{ \"sweeps\": 1 }\n").unwrap();
     let mut config = Config::parse(
-        &format!("{LOCALIZATION}[scf.localization]\nload = true\n"),
+        &format!("{LOCALIZATION}load = true\n"),
         &common::geometry(""),
     )
     .unwrap();

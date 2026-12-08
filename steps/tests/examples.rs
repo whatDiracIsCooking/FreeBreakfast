@@ -1236,7 +1236,7 @@ fn the_calculation_key_is_refused() {
 fn too_few_iterations_exits_max_iterations_exceeded() {
     let cwd = refused(
         "failed_max_iterations",
-        "[scf]\n[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
+        "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\nmax_iterations = 2\n",
         ErrorKind::MaxIterationsExceeded,
         &["2 iterations"],

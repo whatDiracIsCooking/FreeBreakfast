@@ -231,8 +231,10 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_mo_store_gives_the_same_hessian() {
     let parse = |keys: &str| {
+        // `[scf]` once: `WATER`'s, or the keys' where they spell it.
+        let water = WATER.replacen("[scf]\n", "", usize::from(keys.contains("[scf]\n")));
         let mut config =
-            Config::parse(&format!("{WATER}[hessian]\n{keys}"), &common::geometry("")).unwrap();
+            Config::parse(&format!("{water}[hessian]\n{keys}"), &common::geometry("")).unwrap();
         config.output = None;
         config
     };
