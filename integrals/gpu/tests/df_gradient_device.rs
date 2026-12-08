@@ -102,6 +102,12 @@
 //!   kernel adds each density's terms as the one-density kernel does, so
 //!   only the order of the atomic adds and the kernels' contractions
 //!   differ, `√N ε`.
+//! - **Pass two with no Coulomb pair** (#2937). `EriManager::three_center`
+//!   on the several-density input's seven stores and factors with an empty
+//!   list of pairs, against the same call with one all-zero pair, each
+//!   density's term within 1e-11; and split on the first store, its two
+//!   terms the same. The two calls differ only by adding zeros and by the
+//!   order of the atomic adds, `√N ε`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -195,6 +201,7 @@ struct Run {
     fit: [Slot<FitOutput>; 2],
     store: [Slot<StoreOutput>; 5],
     dens: Slot<DensOutput>,
+    no_pair: Slot<NoPairOutput>,
 }
 
 impl Bus for Run {
@@ -587,6 +594,7 @@ fn run_on(
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
+        no_pair: Slot::new(),
     });
     if job == Job::Emulated && !bus.locks.emulate_fp64(53)? {
         println!("this backend has no fp64 emulation: the fit's product is native");
@@ -1263,6 +1271,7 @@ fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
+        no_pair: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
@@ -1534,9 +1543,10 @@ struct StoreFound {
     n_aux: usize,
 }
 
-/// The DF-RHF probe and the five store probes on water, on a GPU on each
-/// device of `devices`, at `mem_per_gpu`.
-fn store_on(devices: &[i32], mem_per_gpu: Option<u64>) -> StoreFound {
+/// The bus of a plan over water in cc-pVDZ / cc-pVDZ-JKFIT, the metric
+/// formed on the host, on a GPU on each device of `devices`, at
+/// `mem_per_gpu`.
+fn water_run(devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
     let m = water();
     let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
     let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
@@ -1553,7 +1563,7 @@ fn store_on(devices: &[i32], mem_per_gpu: Option<u64>) -> StoreFound {
         }
     }
     let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
-    let bus = Arc::new(Run {
+    Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
         locks: Locks::new(devices),
         shared: Shared {
@@ -1569,7 +1579,15 @@ fn store_on(devices: &[i32], mem_per_gpu: Option<u64>) -> StoreFound {
         fit: [Slot::new(), Slot::new()],
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
-    });
+        no_pair: Slot::new(),
+    })
+}
+
+/// The DF-RHF probe and the five store probes on water, on a GPU on each
+/// device of `devices`, at `mem_per_gpu`.
+fn store_on(devices: &[i32], mem_per_gpu: Option<u64>) -> StoreFound {
+    let bus = water_run(devices, mem_per_gpu);
+    let q = bus.shared.dims.n_aux;
     let mut dag = Dag::new();
     dag.add(EriS)
         .add(Probe)
@@ -1793,39 +1811,7 @@ impl Step<Run> for DensityProbe {
 /// `devices`, at `mem_per_gpu`: its batch call's terms, its per-store
 /// calls', and the batch call's width.
 fn densities_on(devices: &[i32], mem_per_gpu: Option<u64>) -> (Vec<f64>, Vec<f64>, usize) {
-    let m = water();
-    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
-    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
-    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
-    let dims = EriDims::count(&basis, Some(&aux));
-    let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
-    let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
-        locks: Locks::new(devices),
-        shared: Shared {
-            basis,
-            aux,
-            dims,
-            metric,
-            mem_per_gpu,
-            job: Job::Gradient { split: false },
-        },
-        eri: Slot::new(),
-        probe: Slot::new(),
-        fit: [Slot::new(), Slot::new()],
-        store: std::array::from_fn(|_| Slot::new()),
-        dens: Slot::new(),
-    });
+    let bus = water_run(devices, mem_per_gpu);
     let mut dag = Dag::new();
     dag.add(EriS).add(DensityProbe);
     let plan = dag.build(bus).unwrap();
@@ -1874,5 +1860,149 @@ fn pass_two_over_several_densities_is_each_density_alone() {
         }
         let distinct = worst(&batch[..len], &batch[len..2 * len]);
         assert!(distinct > 1e-3, "{what}: the densities' terms differ");
+    }
+}
+
+/// What the no-pair probe leaves on the host: each call's
+/// [`DENSITIES`] terms, `n_atom × 3` each, and its split call's two terms
+/// on the first store, by the count of pairs, none then one all-zero.
+struct NoPairOutput {
+    r: DeviceBuf<f64>,
+    h_n2: Option<PinnedBuf<f64>>,
+    batch: [Vec<f64>; 2],
+    split: [[Vec<f64>; 2]; 2],
+}
+
+/// A reader of the manager that calls `EriManager::three_center` over
+/// [`DensityProbe`]'s seven stores and factors, fused, then split on the
+/// first store, with no Coulomb pair and then with one all-zero pair:
+/// each count its own resident scratch, the empty list's first and the
+/// zero pair's past it.
+#[derive(Clone, Copy)]
+struct NoPairProbe;
+
+impl Step<Run> for NoPairProbe {
+    const NAME: &'static str = "no pair";
+    type Output = NoPairOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<NoPairOutput> {
+        &bus.no_pair
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<NoPairOutput> {
+        let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
+        let none = EriManager::three_center_scratch(&s.dims, n_atom, 0, (0, 0));
+        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, 1, none);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        let len = 3 * n_atom;
+        Ok(NoPairOutput {
+            r: budget.device(0, n * n),
+            h_n2: Some(budget.pinned(0, n * n)),
+            batch: std::array::from_fn(|_| vec![0.0; DENSITIES * len]),
+            split: std::array::from_fn(|_| [vec![0.0; len], vec![0.0; len]]),
+        })
+    }
+
+    fn run(
+        out: &mut NoPairOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, N_OCC);
+        let n_atom = s.basis.natoms() as usize;
+        let mut h = out.h_n2.take().expect("the staging is home");
+        h.copy_from_slice(&factor_of(n));
+        out.h_n2 = Some(held.gpu(0).stream().upload(&mut out.r, h)?.sync()?);
+        // [`DensityProbe`]'s stores and factors; the zero pair's density
+        // the right factor, any `n_ao²` will do.
+        let stores = seeded(q, o * n * DENSITIES, 11);
+        let (left, right) = (part(&out.r, 0, n * o), part(&out.r, 0, n * n));
+        let zero = vec![0.0; q];
+        let zero_pair = [(&zero[..], part(&out.r, 0, n * n))];
+        let none = EriManager::three_center_scratch(&s.dims, n_atom, 0, (0, 0));
+        let manager = &view.read(EriS).manager;
+        for ((pairs, past), (batch, [three_center, apart])) in
+            [(&[][..], (0, 0)), (&zero_pair[..], none)]
+                .into_iter()
+                .zip(out.batch.iter_mut().zip(&mut out.split))
+        {
+            let mut pass = ResidentScratch::new(scratch, past);
+            manager.three_center(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                &mut pass,
+                pairs,
+                (&stores, left, right, -1.0),
+                batch,
+                None,
+            )?;
+            manager.three_center(
+                &s.dims,
+                (&s.basis, &s.aux),
+                held,
+                &mut pass,
+                pairs,
+                (&stores[..q * o * n], left, right, -1.0),
+                three_center,
+                Some(apart.as_mut_slice()),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// `EriManager::three_center` with no Coulomb pair against the same call
+/// with one all-zero pair, on [`DensityProbe`]'s seven stores and, split,
+/// on its first: each term within 1e-11 hartree/bohr, `√N ε` of the
+/// atomic adds, since the two differ only by adding zeros and by that
+/// order.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pass_two_with_no_pair_is_the_pass_with_a_zero_pair() {
+    let bus = water_run(&[0], None);
+    let mut dag = Dag::new();
+    dag.add(EriS).add(NoPairProbe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let out = plan.output(NoPairProbe);
+    let [none, zero] = &out.batch;
+    let len = none.len() / DENSITIES;
+    for (d, (got, want)) in none
+        .chunks_exact(len)
+        .zip(zero.chunks_exact(len))
+        .enumerate()
+    {
+        assert!(largest(want) > 1e-3, "density {d}'s term is not empty");
+        let off = worst(got, want);
+        println!("density {d}: max |no pair − zero pair| = {off:.2e}");
+        assert!(
+            off <= SAME_BAR,
+            "density {d}: off the zero pair's call by {off:e}"
+        );
+    }
+    let [[j_none, k_none], [j_zero, k_zero]] = &out.split;
+    assert!(
+        largest(k_zero) > 1e-3,
+        "the store's split term is not empty"
+    );
+    for (what, got, want) in [("pairs'", j_none, j_zero), ("store's", k_none, k_zero)] {
+        let off = worst(got, want);
+        println!("split, the {what} term: max |no pair − zero pair| = {off:.2e}");
+        assert!(off <= SAME_BAR, "split, the {what} term: off by {off:e}");
     }
 }
