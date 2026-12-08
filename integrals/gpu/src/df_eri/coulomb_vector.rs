@@ -13,7 +13,7 @@ use std::sync::PoisonError;
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::{eq, fits_i32};
+use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId};
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_diag_type,
@@ -222,6 +222,11 @@ impl EriManager {
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        le!(Self::coulomb_vector_least(dims).0, self.least.0)
+            && le!(Self::coulomb_vector_least(dims).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
     pub fn coulomb_vector(

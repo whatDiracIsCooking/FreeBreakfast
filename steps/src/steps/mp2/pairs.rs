@@ -13,7 +13,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 use serde_json::json;
@@ -107,10 +107,21 @@ impl Step<MainBus> for Mp2PairsStep {
         Placement::AllGpus
     }
 
+    /// The transform's least batch of the ERI buffer and its staging,
+    /// [`EriManager::transform_least`] of the (active occupied, virtual)
+    /// blocks: `eri` makes the manager at it. Nothing without `[mp2]` or an
+    /// aux basis, which `mem_budget` refuses.
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        if let (Some((_, o, v)), Some(_)) = (orbitals(&shared.config, &shared.dims), &shared.aux) {
+            let (device, pinned) = EriManager::transform_least(&shared.dims.eri, (o, v));
+            on.bytes(EriStep, device, pinned);
+        }
+    }
+
     /// B_ia on the heap, charged whole; the manager's lock and every
     /// GPU's, as any reader of the manager. No scratch of its own: the
     /// transform's batches are tenants of the ERI buffer, which the `eri`
-    /// step makes at [`EriManager::transform_least`].
+    /// step makes at the least this step demands of it.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or no `[eri]`, and for an

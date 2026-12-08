@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 
 use crate::budget::{
-    Backing, Budget, Cap, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
+    Backing, Budget, Cap, Caps, Demand, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId,
+    Span,
 };
 use crate::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Plan, Reading, Slot, Step, StepStreams, View,
-    locked,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Reading, Slot, Step, StepStreams,
+    View, locked,
 };
 
 /// The allocation record: every `run` the wrapper calls in this binary is
@@ -58,6 +59,8 @@ struct Out {
     /// `a`'s runs as [`Maybe`]'s optional read found them: `None` where
     /// `a` is not planned, or for any other step.
     seen_a: Option<usize>,
+    /// The demand `mem_budget` found on its `Budget`.
+    demand: Demand,
 }
 
 struct TestBus {
@@ -112,6 +115,7 @@ fn budget_of(i: usize, bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
         address: Vec::new(),
         taken: Vec::new(),
         seen_a: None,
+        demand: budget.demand(),
     })
 }
 
@@ -256,6 +260,10 @@ impl Step<TestBus> for Maybe {
     fn mem_budget(bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
         budget_of(4, bus, budget)
     }
+    /// Three MiB of device memory and one pinned of `a`, an optional read.
+    fn demands(_: &TestBus, _: usize, on: &mut Demands<'_, TestBus, Self>) {
+        on.bytes(Some(A), 3 * MIB as usize, MIB as usize);
+    }
     fn run(
         out: &mut Out,
         view: &View<'_, TestBus, Self>,
@@ -265,6 +273,35 @@ impl Step<TestBus> for Maybe {
     ) -> Status {
         out.seen_a = view.read_optional(A).map(|a| a.runs);
         run_of(4, out, view.shared(), held, scratch)
+    }
+}
+
+/// A step in `b`'s slot that reads `a` and demands two MiB of device
+/// memory and four pinned of it.
+#[derive(Clone, Copy)]
+struct Wants;
+impl Step<TestBus> for Wants {
+    const NAME: &'static str = "wants";
+    type Output = Out;
+    type Reads = (A,);
+    fn slot(bus: &TestBus) -> &Slot<Out> {
+        &bus.slots[1]
+    }
+    fn mem_budget(bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
+        budget_of(1, bus, budget)
+    }
+    fn demands(_: &TestBus, gpus: usize, on: &mut Demands<'_, TestBus, Self>) {
+        assert_eq!(gpus, 1, "the run's GPU count");
+        on.bytes(A, 2 * MIB as usize, 4 * MIB as usize);
+    }
+    fn run(
+        out: &mut Out,
+        view: &View<'_, TestBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        run_of(1, out, view.shared(), held, scratch)
     }
 }
 
@@ -356,6 +393,43 @@ fn a_missing_declared_read_is_refused_when_the_dag_is_built() {
 /// optional read is an edge where its step is planned, run after it and
 /// read; and alone it plans nothing, no edge and no refusal, the read
 /// `None`.
+/// The check of `docs/rules.md`'s demands row, the planner's part: each
+/// reader's demand on `a`, a required and an optional read, folded into
+/// `a`'s `Budget`, the largest device and the largest pinned bytes each
+/// with the reader that set it; a step no reader demands of has none.
+#[test]
+fn the_planner_folds_each_producers_demands_into_its_budget() {
+    let executor = Executor::new(2);
+    let mut dag = Dag::new();
+    dag.add(Maybe).add(Wants).add(A);
+    let plan = dag.build(bus(Spec::default())).expect("the steps close");
+    plan.budget(&executor).unwrap();
+    let folded = Demand {
+        device: 3 * MIB as usize,
+        pinned: 4 * MIB as usize,
+        device_by: Some("maybe"),
+        pinned_by: Some("wants"),
+    };
+    assert_eq!(plan.output(A).demand, folded);
+    assert_eq!(plan.output(Wants).demand, Demand::default());
+    assert_eq!(plan.output(Maybe).demand, Demand::default());
+    assert_eq!(
+        plan.demands(),
+        [
+            ("maybe", Demand::default()),
+            ("wants", Demand::default()),
+            ("a", folded)
+        ]
+    );
+
+    // A demand on an optional read whose step is not planned is folded
+    // onto nothing.
+    let mut dag = Dag::new();
+    dag.add(Maybe);
+    let plan = dag.build(bus(Spec::default())).expect("nothing is refused");
+    assert_eq!(plan.demands(), [("maybe", Demand::default())]);
+}
+
 #[test]
 fn an_optional_read_is_an_edge_where_its_step_is_planned_and_nothing_elsewhere() {
     let executor = Executor::new(2);

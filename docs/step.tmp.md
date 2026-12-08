@@ -343,11 +343,11 @@ A step implements two traits, split by what each may name, and no more.
 
 **Signatures are the building PR's.** This page fixes each item's name,
 what it is handed and what it promises. The signatures it does not give
-(`demands` over several producers, the folded values on `Budget`,
-`View::read` of an optional read, `Dag::build` accepting an optional
-read of a step not planned, and how a reader requests a step from its
-options) are settled by the PR that builds each, which amends this page
-in the same PR.
+(`View::read` of an optional read, `Dag::build` accepting an optional
+read of a step not planned, the request's on `Demands` and on `Budget`,
+and how a reader requests a step from its options) are settled by the PR
+that builds each, which amends this page in the same PR; `demands` and
+the folded bytes on `Budget` are settled ("Demands and requests").
 
 | Item | Trait | What it is | State |
 |---|---|---|---|
@@ -359,8 +359,8 @@ in the same PR.
 | `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | today |
 | `slot` | `flow::Step` | The step's slot on the bus | today |
 | `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
-| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; in milestone 2 it also reads the folded demand and request from its `Budget` |
-| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | milestone 2; today `eri`'s `mem_budget` calls into its readers' modules |
+| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand from its `Budget` (#2908), and in milestone 2 the folded request |
+| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), `mp2_pairs` declaring them; the request milestone 2; `eri`'s `mem_budget` still calls into its other readers' modules |
 | The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | milestone 2; today `keeps_stacks` and `[hessian] first_order_fock` |
 | `compute` | `flow::Step` | The step's work | milestone 2; today the work branch of `run` |
 | `load` | `flow::Step` | Its files read in place of the work, into the same buffers | milestone 2; today the load branch of `run` |
@@ -471,11 +471,23 @@ wanted it, its readers testing for an empty `Output`.
 
 ### Demands and requests
 
-State: milestone 2. Today `eri`'s `mem_budget` sizes the ERI buffer by
-calling the least-batch functions of its readers' modules
-(`hessian_response`, `hessian`, `mp2`, `mp2_gradient`, `mp2_df_hessian`,
+State: the bytes built (#2908), `mp2_pairs` the one reader declaring
+them; the request type milestone 2. `eri`'s `mem_budget` still sizes the
+ERI buffer by calling the least-batch functions of its other readers'
+modules (`hessian_response`, `hessian`, `mp2_gradient`, `mp2_df_hessian`,
 `mp2_hessian_response`, `mo_store`, and the cubic's calls inline), each of
-which asks the config whether its step is planned.
+which asks the config whether its step is planned, beside the folded
+demand.
+
+**The signatures.** `fn demands(shared: &B::Shared, gpus: usize, on:
+&mut Demands<'_, B, Self>)`, empty by default, and in it
+`on.bytes(step, device, pinned)` once per producer, `step` the producer
+for a required read and `Some(step)` for an optional one, bound by `Has`
+as `View::read` is. The fold is a `fb_core_gpu::budget::Demand`: the
+largest `device` and `pinned` bytes, each with the reader that set it
+(`device_by`, `pinned_by`, `None` where no reader declared), which
+`mem_budget` reads from `budget.demand()`. `Plan::demands` returns every
+step's fold, for a test.
 
 **A reader declares its demand.** `demands` is a defaulted item that
 states, for a step in the reader's `Reads`, the least bytes, device and
@@ -498,7 +510,9 @@ as each least-batch function is today, and it compiles only for a step in
   its own least with it: a debug contract, so a reader that calls the
   manager without declaring fails on water in every gate. Without it the
   default buffer, 2 GiB at least, hides the omission on every test-sized
-  molecule.
+  molecule. Built for the orbital-block calls ([`memory.md`](memory.md),
+  "Demands"); the derivative calls, whose least is set by a batch their
+  caller picks or by the GPU count, are not yet checked.
 
 **A producer may define a request type**: what a reader may ask of it
 beyond bytes. Stable Rust has no default for an associated type, so every

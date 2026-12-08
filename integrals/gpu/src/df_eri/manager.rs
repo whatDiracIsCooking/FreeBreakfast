@@ -426,6 +426,12 @@ pub struct EriManager {
     /// The bytes of each GPU's ERI buffer and of its pinned staging,
     /// `(device, pinned)`: what a pass's layout must fit.
     buffer: (usize, usize),
+    /// The `least` it was made at, `(device, pinned)`: the planner's fold
+    /// of its readers' demands. Each call with a least-batch function
+    /// holds its own least within it, a debug contract, so a reader that
+    /// calls without declaring its demand fails on any molecule, where
+    /// the default buffer would hold the batch.
+    pub(super) least: (usize, usize),
     /// `[eri] schwarz_threshold`: the screen's.
     pub(super) threshold: f64,
     pub(super) l: Vec<DeviceBuf<f64>>,
@@ -633,6 +639,7 @@ impl EriManager {
             depth,
             jk_width,
             buffer,
+            least,
             threshold: schwarz_threshold,
             l,
             b,

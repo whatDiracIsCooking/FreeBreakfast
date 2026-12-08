@@ -264,13 +264,19 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
+        // The MO store's least where the probe builds the store, the
+        // demand of its call; none for the passes alone.
+        let least = match s.job {
+            Job::Store { .. } => EriManager::mo_store_least(&s.dims, (N_OCC, s.dims.n_ao - N_OCC)),
+            _ => (0, 0),
+        };
         let manager = EriManager::new(
             &s.dims,
             1,
             2,
             s.mem_per_gpu,
             (0.0, false, false),
-            (0, 0),
+            least,
             budget,
         );
         lock_eri_and_every_gpu(budget);

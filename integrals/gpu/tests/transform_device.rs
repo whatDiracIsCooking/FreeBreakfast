@@ -2,9 +2,10 @@
 //! skew water of `data/jk_derivative.json` (no symmetry to hide a
 //! transposed index) in cc-pVDZ / cc-pVDZ-JKFIT, unscreened. Each run is a
 //! plan of two steps, as the steps run them: one that builds the manager's
-//! B from the host's metric, with the transform's least handed to it
-//! (`EriManager::transform_least`), and a probe that reads the manager and
-//! calls the transform into a host slab.
+//! B from the host's metric, made at the least its reader demands of it
+//! (`Budget::demand`), and a probe, the model reader, that declares the
+//! transform's least as its demand (`EriManager::transform_least`), reads
+//! the manager and calls the transform into a host slab.
 //!
 //! The blocks are columns of one orthogonal matrix, the DCT-IV basis of
 //! `n_ao` points, cut as a DF-MP2 cuts its orbitals: one frozen column,
@@ -29,6 +30,12 @@
 //!   run asserts the placement it got.
 //!
 //! The slab starts as NaN, so an element no GPU wrote fails the case.
+//!
+//! - **An undeclared demand trips the manager's contract.** The probe
+//!   with no demand declared makes the manager at no least, and the
+//!   transform's debug contract fails the plan on water, where the
+//!   default buffer would hold its batch (`docs/rules.md`, "The step
+//!   contract").
 
 #![allow(
     clippy::disallowed_macros,
@@ -49,7 +56,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
@@ -107,6 +114,8 @@ struct Shared {
     c: Vec<f64>,
     /// `[eri] mem_per_gpu`, unset the default.
     mem_per_gpu: Option<u64>,
+    /// Whether the probe declares its demand on the manager.
+    declares: bool,
 }
 
 impl Shared {
@@ -170,8 +179,9 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        // Room for the transform's batch of one row.
-        let least = EriManager::transform_least(&s.dims, s.blocks());
+        // Its reader's demand: room for the transform's batch of one row.
+        let demand = budget.demand();
+        let least = (demand.device, demand.pinned);
         let manager = EriManager::new(
             &s.dims,
             1,
@@ -240,6 +250,13 @@ impl Step<Run> for Probe {
 
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        if s.declares {
+            let (device, pinned) = EriManager::transform_least(&s.dims, s.blocks());
+            on.bytes(EriS, device, pinned);
+        }
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
@@ -398,8 +415,9 @@ fn host_transform(
     out
 }
 
-/// The plan on a GPU on each device of `devices` at `[eri] mem_per_gpu`.
-fn run_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
+/// The plan on a GPU on each device of `devices` at `[eri] mem_per_gpu`,
+/// budgeted, its probe declaring its demand where `declares`.
+fn plan_on(devices: &[i32], mem_per_gpu: Option<u64>, declares: bool) -> (Plan<Run>, Executor) {
     let (basis, aux, dims) = bases();
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
@@ -428,18 +446,33 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
             aux,
             dims,
             metric,
-            c: c.clone(),
+            c,
             mem_per_gpu,
+            declares,
         },
         eri: Slot::new(),
         probe: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
-    let plan = dag.build(bus.clone()).unwrap();
+    let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
+    (plan, executor)
+}
+
+/// The plan on a GPU on each device of `devices` at `[eri] mem_per_gpu`,
+/// its probe declaring its demand, run.
+fn run_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
+    let (plan, executor) = plan_on(devices, mem_per_gpu, true);
     plan.execute(&executor).unwrap();
+    let bus = plan.bus();
+    let (basis, c, n, q) = (
+        &bus.shared.basis,
+        &bus.shared.c,
+        bus.shared.dims.n_ao,
+        bus.shared.dims.n_aux,
+    );
     let probe = plan.output(Probe);
     let eri = plan.output(EriS);
     let dims = &bus.shared.dims;
@@ -449,7 +482,7 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
     let right = &c[n * OCCUPIED..];
     Found {
         slab: probe.slab.clone(),
-        host: host_transform(dims, &basis, &b, (left, right)),
+        host: host_transform(dims, basis, &b, (left, right)),
         width: probe.width,
         resident: eri.manager.resident_rows().to_vec(),
         on_host,
@@ -539,4 +572,23 @@ fn two_gpus_of_one_card_give_the_host_transform() {
     let found = run_on(&[0, 0], Some(limit_holding(&dims, 2, half)));
     check("two logical GPUs", &found);
     assert_eq!(found.resident, [half, half], "half of each share");
+}
+
+/// The model reader with no demand declared: the manager is made at no
+/// least of its call, and the transform's debug contract fails the plan on
+/// water, where the default buffer holds the batch. The check of
+/// `docs/rules.md`'s row of the step contract that a reader declares its
+/// demand; with the demand declared, every case above runs.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[cfg(debug_assertions)]
+fn a_reader_with_no_demand_declared_trips_the_managers_contract() {
+    let (plan, executor) = plan_on(&[0], None, false);
+    let error = plan
+        .execute(&executor)
+        .expect_err("the transform's contract trips");
+    assert!(
+        error.to_string().contains("its caller declared its demand"),
+        "{error}"
+    );
 }
