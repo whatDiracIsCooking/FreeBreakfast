@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the numerical-gradient references the DF-NEVPT2 gradient tests read.
+"""Compute the numerical-gradient references the DF-NEVPT2 gradient tests read.
 
 No reference program has a NEVPT2 nuclear gradient this tree can import, so
 the oracle is the numerical gradient of re-converged energies, at the same
@@ -59,14 +59,9 @@ above LADDER_FLOOR; the translational sum of each Richardson gradient is below
 TRANSLATION_TOL; and the CASSCF's Richardson gradient matches PySCF's
 analytic one to ANALYTIC_TOL, which checks the differencing machinery itself.
 
-BLAS and OpenMP run on one thread and nothing run-dependent (date, host) is
-written, so a rerun on the same PySCF, block2 and numpy is byte-identical:
-
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_gradient_reference.py --out DIR
-
-writes DIR/nevpt2_gradient/nevpt2_gradient.json. Never hand-edited. DIR stands
-for cpp-final:test/gtest/data/, where the C++ tree kept it.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 """
 
 from __future__ import annotations
@@ -78,14 +73,10 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
-import argparse  # noqa: E402
-import json  # noqa: E402
 import pathlib  # noqa: E402
 import time  # noqa: E402
-from importlib.metadata import version  # noqa: E402
 
 import numpy  # noqa: E402
-import pyscf  # noqa: E402
 
 # isort: split
 # casscf_reference pins its own thread count on import; numpy is loaded by
@@ -111,9 +102,7 @@ from nevpt2_reference import (  # noqa: E402
     BLOCK2_SC,
     CASCI_AGREEMENT,
     CLASSES,
-    DEGENERATE,
     INVARIANCE,
-    PC_NOISE,
     PC_TAU,
     SAME_STATE,
     block2,
@@ -121,7 +110,7 @@ from nevpt2_reference import (  # noqa: E402
     nevpt,
 )
 from pyblock2.icmr import icnevpt2_full  # noqa: E402
-from pyscf import ao2mo, fci, gto, lib, mcscf, scf  # noqa: E402
+from pyscf import ao2mo, fci, gto, mcscf, scf  # noqa: E402
 from pyscf.df.grad import casscf as dfcasscf_grad  # noqa: E402
 from pyscf.mcscf import mc1step  # noqa: E402
 from pyscf.mcscf.df import _DFCAS  # noqa: E402
@@ -599,60 +588,3 @@ def case_reference(case: dict) -> dict:
             "reference_point": ref.nevpt2["checks"],
         },
     }
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    parser.add_argument("--only", nargs="+", help="these cases alone (development)")
-    args = parser.parse_args()
-    args.out = args.out / OUT
-    lib.num_threads(1)
-    assert lib.num_threads() == 1
-    cases = [c for c in CASES if not args.only or c["name"] in args.only]
-    doc = {
-        "description": "Numerical nuclear gradients of the single-state "
-        "density-fitted CASSCF, SC-NEVPT2 (PySCF mrpt.NEVPT, DF throughout) "
-        "and PC-NEVPT2 (block2 WickICNEVPT2 over PySCF's fitted integrals) "
-        "total energies, each re-converged at every displaced geometry over "
-        "this tree's data/basis and data/aux_basis files: central "
-        "differences at each of 'steps' and one Richardson step over the "
-        "two finest, every displacement through the continuity guard. "
-        "Hartree, bohr; G[A][k] = dE/dR_Ak",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "block2": version("block2"),
-            "numpy": numpy.__version__,
-            "threads": 1,
-            "command": COMMAND,
-        },
-        "guard": {
-            "prediction_bound": PREDICTION_BOUND,
-            "subspace_tol": SUBSPACE_TOL,
-            "ci_tol": CI_TOL,
-            "degenerate": DEGENERATE,
-            "pc_tau": PC_TAU,
-            "pc_noise": PC_NOISE,
-        },
-        "tolerances": {
-            "richardson": RICHARDSON_TOL,
-            "ladder": list(LADDER),
-            "ladder_floor": LADDER_FLOOR,
-            "translation": TRANSLATION_TOL,
-            "analytic": ANALYTIC_TOL,
-        },
-        "cases": [case_reference(case) for case in cases],
-    }
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {args.out}")
-
-
-if __name__ == "__main__":
-    main()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the DF-CASSCF nuclear-gradient tests read.
+"""Compute the reference data the DF-CASSCF nuclear-gradient tests read.
 
 For each case below, the density-fitted CASSCF of casscf_reference.py's
 casscf_df.json (the same molecule, start, active space and fitting set,
@@ -46,15 +46,9 @@ the average, in PySCF's `cistring` order, with the CI vectors c_r they are
 paired with. The residual |A z + b| is written beside them. PySCF refuses
 unequal weights in SA gradients, so the SA cases are equally weighted.
 
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casscf_gradient_reference.py --out DIR --source SRC
-
-writes DIR/casscf_gradient/casscf_gradient.json. Re-run it to regenerate; the
-file is never hand-edited. BLAS and OpenMP are pinned to one thread and nothing
-run-dependent (date, host) is written, so a rerun on the same PySCF and numpy
-regenerates the file byte for byte. DIR stands for cpp-final:test/gtest/data/,
-where the C++ tree kept it, and SRC for a copy of it holding the fixtures this
-reads.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 """
 
 from __future__ import annotations
@@ -66,13 +60,11 @@ import os
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
-import argparse  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 
 import numpy  # noqa: E402
-import pyscf  # noqa: E402
 
 # casscf_reference pins its own thread count on import; numpy's BLAS is
 # already loaded at one, and main() pins PySCF's OpenMP.
@@ -579,53 +571,3 @@ def case_reference(case: dict) -> dict:
         "finite_difference": fd,
     }
     return record
-
-
-def main() -> None:
-    global OUT, OUT_DF
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    parser.add_argument(
-        "--source",
-        type=pathlib.Path,
-        required=True,
-        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
-        "the fixtures this reads",
-    )
-    args = parser.parse_args()
-    OUT = args.out / OUT
-    OUT_DF = args.source / OUT_DF
-    lib.num_threads(1)
-    doc = {
-        "description": "PySCF analytic nuclear gradients of the "
-        "density-fitted CASSCF (df.grad.casscf; df.grad.sacasscf at every "
-        "root), over this tree's data/basis and data/aux_basis files, each "
-        "case's CASSCF and its _scf sharing one fit. Each root's total and "
-        "its parts (kinetic, potential, overlap, two_electron, "
-        "nuclear_repulsion); for a state average, its responses "
-        "(hamiltonian, orbital, ci) and multipliers z (orbital over 'pairs', "
-        "ci per root of the average over 'ci'). Hartree, bohr; G[A][k] = "
-        "dE/dR_Ak",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "numpy": numpy.__version__,
-            "command": COMMAND,
-            "threads": 1,
-        },
-        "cases": [case_reference(case) for case in CASES],
-    }
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT}")
-    for case in doc["cases"]:
-        print(case["name"], json.dumps(case["checks"]))
-
-
-if __name__ == "__main__":
-    main()

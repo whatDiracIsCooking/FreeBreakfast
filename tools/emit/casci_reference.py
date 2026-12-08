@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the Casci step's tests read.
+"""Compute the reference data the Casci step's tests read.
 
 For each case below, PySCF's closed-shell RHF (as scf_reference.py runs
 it, over this tree's own basis files, converged tighter) is handed to PySCF's
@@ -48,27 +48,17 @@ energies are invariant under rotations within the core and within the active
 space, so each active space keeps every degenerate set of orbitals whole; the
 tool refuses one that splits a set.
 
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casci_reference.py [--append] --out DIR
-
-writes DIR/casci/casci.json. Re-run it to regenerate; the file is never
-hand-edited. A rerun moves the recorded cases in their last digits (threaded
-BLAS), so `--append` keeps every case the file already has byte for byte and
-computes only the ones CASES adds; the description and provenance are the
-run's. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept it.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 """
 
 from __future__ import annotations
 
-import argparse
-import datetime
 import hashlib
-import json
 import pathlib
-import platform
 
 import numpy
-import pyscf
 from active_integrals_reference import NITROGEN
 from fci_reference import dense_hamiltonian
 from pyscf import ao2mo, df, fci, gto, mcscf, scf
@@ -404,58 +394,3 @@ def case_reference(case: dict) -> dict:
         out["scf"] = "rohf"
         out["aux_basis"] = aux_provenance
     return out
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--append",
-        action="store_true",
-        help="keep the file's cases as written; compute only the ones it lacks",
-    )
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    args = parser.parse_args()
-    global OUT
-    OUT = args.out / OUT
-    kept = json.loads(OUT.read_text())["cases"] if args.append else []
-    written = {case["name"] for case in kept}
-    doc = {
-        "description": "PySCF closed-shell RHF (spherical, conv_tol 1e-14, "
-        "conv_tol_grad 1e-11) over this tree's data/basis files, and PySCF "
-        "mcscf.CASCI over its canonical orbitals (the frontier ones, or "
-        "'active' by sort_mo, 0-based, or by mcscf.avas over "
-        "data/basis/minao.json) with fci.direct_spin1 (conv_tol 1e-13, "
-        "checked against the dense spectrum) at N_alpha - N_beta = "
-        "'multiplicity' - 1 (1 when absent): the lowest roots of that spin, "
-        "their total energy (hartree), <S^2> and natural occupations. A case "
-        "with 'scf' 'rohf' is over PySCF's DF-ROHF orbitals instead (at its "
-        "multiplicity, its 'aux_basis' this tree's data/aux_basis file, "
-        "conv_tol 1e-14, conv_tol_grad 1e-10), its 'rhf_energy' and "
-        "'mo_energies' that ROHF's, and its CASCI integrals exact (by "
-        "mcscf.avas at openshell_option 2, its first n_alpha orbitals the "
-        "occupied ones). 'active_overlaps', where present, is per active "
-        "orbital |<SCF orbital k|active orbital>| over every k; "
-        "coordinates in bohr",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "numpy": numpy.__version__,
-            "date": datetime.date.today().isoformat(),
-            "host": platform.node(),
-            "command": "uv run --group tools tools/emit/casci_reference.py",
-        },
-        "cases": kept
-        + [case_reference(case) for case in CASES if case["name"] not in written],
-    }
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT}")
-
-
-if __name__ == "__main__":
-    main()

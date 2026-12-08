@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the DF-NEVPT2 tests read.
+"""Compute the reference data the DF-NEVPT2 tests read.
 
 For each density-fitted case of casscf_reference.py (casscf_df.json) but
 those in EXCLUDED (N2: see there), from
@@ -57,18 +57,13 @@ Recorded: per case, the polished CASSCF's energies (checked against
 casscf_df.json's to CASSCF_AGREEMENT, so the starts are those cases'), the
 CASCI's per-root energies over the polished orbitals, and per root the eight
 classes' norms and energies and their total, and block2's eight PC class
-energies and their total. BLAS and OpenMP run on one
-thread, and nothing run-dependent (date, host) is written, so a rerun is
-byte-identical:
+energies and their total.
 
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_reference.py --out DIR --source SRC
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 
-writes DIR/nevpt2/nevpt2_df.json. Never hand-edited. DIR stands for
-cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC for a copy of
-it holding the fixtures this reads.
-
-**Frozen core** (#859), with `--frozen-core`: the cases of FROZEN_CASES
+**Frozen core** (#859): the cases of FROZEN_CASES
 polished and gated exactly as above, then each root's SC- and PC-NEVPT2
 with its lowest n_f canonical core orbitals frozen, n_f each variant's
 count or "auto" (PySCF's `chemcore`, 1s for B to Ne). Neither PySCF's
@@ -84,19 +79,10 @@ class to FROZEN_ZERO; Sr and Srs, which have no core index, equal the
 all-electron ones to FROZEN_ZERO; block2's SC with its own `frozen=n_f`
 equals it per class to BLOCK2_SC; and block2's PC, `frozen=n_f`, is
 recorded, its Sijrs gated against SC's and its active-rotation
-invariance to INVARIANCE as above:
-
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/nevpt2_reference.py --frozen-core --out DIR --source SRC
-
-writes DIR/nevpt2/nevpt2_df_frozen_core.json, and leaves nevpt2_df.json alone.
-DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC
-for a copy of it holding the fixtures this reads.
-"""
+invariance to INVARIANCE as above:"""
 
 from __future__ import annotations
 
-import argparse
 import os
 
 # Before numpy loads its BLAS: one thread, so every reduction runs in one
@@ -105,15 +91,12 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = "1"
 
 import copy  # noqa: E402
-import json  # noqa: E402
 import pathlib  # noqa: E402
 import types  # noqa: E402
-from importlib.metadata import version  # noqa: E402
 
 import numpy  # noqa: E402
-import pyscf  # noqa: E402
 from pyblock2.icmr import eri_helper, icnevpt2_full, scnevpt2  # noqa: E402
-from pyscf import fci, lib, mcscf, mrpt, scf  # noqa: E402
+from pyscf import fci, mcscf, mrpt, scf  # noqa: E402
 from pyscf.data import elements  # noqa: E402
 from pyscf.mcscf import avas, mc1step  # noqa: E402
 from pyscf.mcscf.df import _DFCAS  # noqa: E402
@@ -124,8 +107,6 @@ from pyscf.mrpt import dfnevpt2, nevpt2  # noqa: E402
 # loaded by then, so this module's single thread stands.
 from casci_reference import WEIGHT_MARGIN  # noqa: E402
 from casscf_reference import (  # noqa: E402
-    CASES,
-    OUT_DF,
     POLISH_CURVATURE,
     POLISH_GRAD,
     POLISH_STEPS,
@@ -144,7 +125,7 @@ OUT = pathlib.Path("nevpt2", "nevpt2_df.json")
 COMMAND = "uv run --group tools tools/emit/nevpt2_reference.py"
 OUT_FROZEN = pathlib.Path("nevpt2", "nevpt2_df_frozen_core.json")
 
-# The frozen-core cases (--frozen-core): case name -> the frozen_core values
+# The frozen-core cases: case name -> the frozen_core values
 # recorded, each as the [nevpt2] key spells it. H2O freezes its O 1s by
 # "auto"; H2CO its C and O 1s, and by count 1 only the O 1s, the lowest.
 FROZEN_CASES = {"h2o_ccpvdz": ["auto"], "h2co_ccpvdz_sa2": ["auto", 1]}
@@ -726,136 +707,3 @@ def frozen_reference(case: dict, recorded: dict, keys: list) -> tuple[dict, dict
         },
         misses,
     )
-
-
-def main_frozen() -> None:
-    """--frozen-core: nevpt2_df_frozen_core.json."""
-    lib.num_threads(1)
-    assert lib.num_threads() == 1
-    recorded = {c["name"]: c for c in json.loads(OUT_DF.read_text())["cases"]}
-    cases = []
-    worst = {"zero": 0.0, "no_core_class": 0.0, "block2_sc": 0.0, "pc_natorb": 0.0}
-    for case in CASES:
-        if case["name"] not in FROZEN_CASES:
-            continue
-        record, misses = frozen_reference(
-            case, recorded[case["name"]], FROZEN_CASES[case["name"]]
-        )
-        cases.append(record)
-        worst = {k: max(worst[k], misses[k]) for k in worst}
-    doc = {
-        "description": "Frozen-core SC- and PC-NEVPT2 per root on the cases "
-        "of nevpt2_df.json named here, the same polished DF (SA-)CASSCF "
-        "orbitals and multi-root DFCASCI: per frozen_core value (as the "
-        "[nevpt2] key spells it) and its count n_frozen, each root's eight "
-        "SC classes' norms and energies (PySCF's class functions with the "
-        "lowest n_frozen canonical core orbitals sliced out of dfnevpt2's "
-        "integrals; h1eff over the whole core), their sum e_corr and the "
-        "total, and block2's PC with frozen=n_frozen per class and its "
-        "total, on the root's canonical state with the active orbitals "
-        "unrotated. Hartree",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "block2": version("block2"),
-            "numpy": numpy.__version__,
-            "threads": 1,
-            "command": COMMAND + " --frozen-core",
-            "casscf": str(pathlib.Path(OUT_DF.parent.name, OUT_DF.name)),
-        },
-        "checks": {
-            "zero": "the frozen class functions at n_frozen = 0 against "
-            "PySCF's NEVPT.kernel (cas_natorb=False), per class norm and energy",
-            "no_core_class": "frozen Sr and Srs, which have no core index, "
-            "against the all-electron ones, norm and energy",
-            "tolerance": FROZEN_ZERO,
-            "block2_sc": "block2's SC with frozen=n_frozen against the frozen "
-            "PySCF classes, per class energy",
-            "block2_sc_tolerance": BLOCK2_SC,
-            "pc_natorb": "block2's frozen PC on the root's natural orbitals "
-            "against the recorded unrotated one, per class",
-            "pc_natorb_tolerance": INVARIANCE,
-            "max_difference": worst,
-        },
-        "block2": {"pc_tau": PC_TAU, "pc_noise": PC_NOISE},
-        "cases": cases,
-    }
-    OUT_FROZEN.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT_FROZEN}: {worst}")
-
-
-def main() -> None:
-    lib.num_threads(1)
-    assert lib.num_threads() == 1
-    recorded = {c["name"]: c for c in json.loads(OUT_DF.read_text())["cases"]}
-    cases, worst, pc_worst = [], 0.0, 0.0
-    for case in CASES:
-        if case["name"] in EXCLUDED:
-            continue
-        record, miss, pc_miss = case_reference(case, recorded[case["name"]])
-        cases.append(record)
-        worst = max(worst, miss)
-        pc_worst = max(pc_worst, pc_miss)
-    doc = {
-        "description": "PySCF strongly contracted NEVPT2 (mrpt.NEVPT, density "
-        "fitted throughout) per root over a multi-root DFCASCI on the "
-        "polished DF (SA-)CASSCF orbitals of casscf_df.json's cases, from "
-        "the same starts and over the same data/aux_basis fitting set: each "
-        "root's eight classes' norms and energies, their sum e_corr and the "
-        "total, and block2's PC-NEVPT2 per class and pc total on the same "
-        "state with the active orbitals unrotated. Hartree",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "block2": version("block2"),
-            "numpy": numpy.__version__,
-            "threads": 1,
-            "command": COMMAND,
-            "casscf": str(pathlib.Path(OUT_DF.parent.name, OUT_DF.name)),
-        },
-        "invariance": {
-            "check": "every root again with cas_natorb=False (core and "
-            "virtuals canonicalized over the root's Fock, active orbitals "
-            "unrotated): every class's norm and energy and e_corr",
-            "tolerance": INVARIANCE,
-            "max_difference": worst,
-            "pc_check": "block2's PC on each root's natural orbitals "
-            "(cas_natorb=True) against the recorded unrotated one, per class",
-            "pc_max_difference": pc_worst,
-        },
-        "block2": {
-            "sc_tolerance": BLOCK2_SC,
-            "pc_tau": PC_TAU,
-            "pc_noise": PC_NOISE,
-        },
-        "cases": cases,
-    }
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT} (cas_natorb agreement {worst:.2e}, PC {pc_worst:.2e})")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--frozen-core",
-        action="store_true",
-        help="write nevpt2_df_frozen_core.json, not nevpt2_df.json",
-    )
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    parser.add_argument(
-        "--source",
-        type=pathlib.Path,
-        required=True,
-        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
-        "the fixtures this reads",
-    )
-    args = parser.parse_args()
-    OUT = args.out / OUT
-    OUT_FROZEN = args.out / OUT_FROZEN
-    OUT_DF = args.source / OUT_DF
-    main_frozen() if args.frozen_core else main()
