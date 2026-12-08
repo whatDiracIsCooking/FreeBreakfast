@@ -19,7 +19,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
-use crate::steps::{Files, GPU0, OP_N, OP_T, RIGHT, read_file, write_file};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, RIGHT, read_file, write_file};
 
 /// The eigenvalues of S at or below which a direction is dropped: the
 /// C++ tree's `kOrthogonalizeEigenvalueFloor`.
@@ -179,7 +179,7 @@ impl Step<MainBus> for OrthogonalizerStep {
 }
 
 /// `orthogonalizer.npy`.
-impl Files for OrthogonalizerStep {
+impl Entry for OrthogonalizerStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }

@@ -29,8 +29,7 @@ use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::mp2::hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
-    read_record, table,
+    Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table,
 };
 use crate::write::write_json;
 
@@ -539,7 +538,9 @@ impl Step<MainBus> for Mp2DfGradientStep {
 
 /// `mp2_df_gradient.json` and the three arrays' files (the module doc's
 /// "Their files").
-impl Files for Mp2DfGradientStep {
+///
+/// Pass two's widest batch and whether the terms are apart.
+impl Entry for Mp2DfGradientStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let mut files = Vec::from([
             (DF_RECORD, Vec::new()),
@@ -548,11 +549,6 @@ impl Files for Mp2DfGradientStep {
         files.extend(df_files(dims));
         files
     }
-}
-
-/// Pass two's widest batch and whether the terms are apart.
-impl Report for Mp2DfGradientStep {
-    const STEP: Self = Mp2DfGradientStep;
 
     fn lines(out: &Mp2DfGradientOutput, shared: &Shared) -> Vec<String> {
         Vec::from([format!(

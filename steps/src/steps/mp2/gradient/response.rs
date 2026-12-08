@@ -24,7 +24,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table,
+    Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table,
 };
 use crate::write::write_json;
 
@@ -481,17 +481,14 @@ impl Step<MainBus> for Mp2ResponseStep {
 
 /// `mp2_response.json` and the three arrays' files (the module doc's
 /// "Their files").
-impl Files for Mp2ResponseStep {
+///
+/// The solve's sweeps, its true residual and z's largest element.
+impl Entry for Mp2ResponseStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let mut files = Vec::from([(RESPONSE_RECORD, Vec::new())]);
         files.extend(response_files(dims));
         files
     }
-}
-
-/// The solve's sweeps, its true residual and z's largest element.
-impl Report for Mp2ResponseStep {
-    const STEP: Self = Mp2ResponseStep;
 
     fn lines(out: &Mp2ResponseOutput, _: &Shared) -> Vec<String> {
         let largest = out.z.iter().fold(0.0_f64, |m, x| m.max(x.abs()));

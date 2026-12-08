@@ -25,8 +25,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table,
-    write_file,
+    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table, write_file,
 };
 use crate::write::write_json;
 
@@ -255,7 +254,7 @@ impl Step<MainBus> for DfGradientStep {
 
 /// `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`
 /// and `fitted_pairs.npy` (the module doc's "Its files").
-impl Files for DfGradientStep {
+impl Entry for DfGradientStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
         Vec::from([
@@ -265,10 +264,6 @@ impl Files for DfGradientStep {
             (PAIRS, Vec::from([q, n_occ, n_occ])),
         ])
     }
-}
-
-impl Report for DfGradientStep {
-    const STEP: Self = DfGradientStep;
 
     fn lines(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
         Vec::from([format!(

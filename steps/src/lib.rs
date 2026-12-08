@@ -131,6 +131,7 @@
 #![forbid(unsafe_code)]
 
 mod bus;
+mod registry;
 mod steps;
 mod write;
 
@@ -142,7 +143,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 
-use crate::steps::Files;
+use crate::registry::Entry;
 
 pub use bus::MultipolesTable;
 pub use bus::{
@@ -362,12 +363,13 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 }
 
 /// `step` into `dag`, once its load passes setup's refusals
-/// ([`steps::check_load`]): a step that names no files does not compile
-/// here, the trait having no default.
+/// ([`steps::check_load`]): only a step of the registry's
+/// ([`registry::Entry`]), so one that names no files does not compile here,
+/// the trait's files having no default.
 ///
 /// # Errors
 /// Those refusals, `InvalidConfig`.
-fn add<S: Files>(dag: &mut Dag<MainBus>, shared: &Shared, step: S) -> Result<()> {
+fn add<S: Entry>(dag: &mut Dag<MainBus>, shared: &Shared, step: S) -> Result<()> {
     steps::check_load::<S>(&shared.config, &shared.dims)?;
     dag.add(step);
     Ok(())
@@ -449,7 +451,7 @@ impl Run {
         if self.steps.is_empty() {
             return Vec::new();
         }
-        steps::reporters(&self.plan)
+        registry::reporters(&self.plan)
             .flat_map(|step| (step.lines)(&self.plan, &self.steps))
             .collect()
     }

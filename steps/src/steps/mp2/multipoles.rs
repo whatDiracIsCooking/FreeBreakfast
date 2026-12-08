@@ -13,9 +13,9 @@ use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::Files;
 use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
+use crate::steps::{Entry, StepKind};
 
 use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, output};
 
@@ -80,9 +80,15 @@ impl Step<MainBus> for Mp2MultipolesStep {
     }
 }
 
-/// [`MultipolesStep`]'s file, the `mp2` record in it.
-impl Files for Mp2MultipolesStep {
+/// [`MultipolesStep`]'s file, the `mp2` record in it, and its lines.
+impl Entry for Mp2MultipolesStep {
+    const KIND: StepKind = StepKind::Property;
+
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         MultipolesStep::files(config, dims)
+    }
+
+    fn lines(out: &MultipolesOutput, shared: &Shared) -> Vec<String> {
+        MultipolesStep::lines(out, shared)
     }
 }

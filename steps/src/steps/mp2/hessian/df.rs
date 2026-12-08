@@ -39,7 +39,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::gradient::{Mp2DfGradientStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The cross terms' least batch: one column of the store and one of its
 /// partner ([`EriManager::hessian_least`] at two).
@@ -437,16 +437,13 @@ fn sum_and_write(out: &mut Mp2DfHessianOutput, shared: &Shared) -> Status {
 }
 
 /// `mp2_explicit_hessian.npy` (the module doc's "Its file").
-impl Files for Mp2DfHessianStep {
+///
+/// The explicit part's largest element.
+impl Entry for Mp2DfHessianStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         Vec::from([(FILE, Vec::from([TERMS.len(), x, x]))])
     }
-}
-
-/// The explicit part's largest element.
-impl Report for Mp2DfHessianStep {
-    const STEP: Self = Mp2DfHessianStep;
 
     fn lines(out: &Mp2DfHessianOutput, _: &Shared) -> Vec<String> {
         let largest = out.total().iter().fold(0.0_f64, |m, x| m.max(x.abs()));

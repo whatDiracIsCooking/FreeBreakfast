@@ -48,7 +48,7 @@ use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
-use crate::steps::{Files, GPU0, OP_N, OP_T, Report, read_file, read_record, table, write_file};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_file, read_record, table, write_file};
 use crate::write::write_json;
 
 /// The CPHF's tolerance under `[cubic]` when `[hessian] tolerance` is not
@@ -467,15 +467,13 @@ fn reduced(phi: f64, w: [f64; 3]) -> f64 {
 }
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
-impl Files for CubicStep {
+impl Entry for CubicStep {
+    const KIND: StepKind = StepKind::Property;
+
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x, x]))])
     }
-}
-
-impl Report for CubicStep {
-    const STEP: Self = CubicStep;
 
     fn lines(out: &CubicOutput, _: &Shared) -> Vec<String> {
         let largest = out.total.iter().fold(0.0_f64, |m, e| m.max(e.abs()));

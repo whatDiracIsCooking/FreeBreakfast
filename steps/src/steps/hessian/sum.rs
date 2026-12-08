@@ -35,7 +35,7 @@ use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, aux_basis, read_file, read_record, table, write_file};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_file, read_record, table, write_file};
 use crate::write::write_json;
 
 use super::ORIGIN;
@@ -546,14 +546,6 @@ fn sum_terms(out: &mut HessianOutput, view: &View<'_, MainBus, HessianStep>) -> 
     Ok(())
 }
 
-/// `hessian.json` and `hessian.npy` (the module doc's "Its files").
-impl Files for HessianStep {
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        let x = 3 * dims.n_atom;
-        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))])
-    }
-}
-
 /// `h`, `x × x`, as rows.
 fn rows(h: &[f64], x: usize) -> Value {
     Value::from(
@@ -563,8 +555,14 @@ fn rows(h: &[f64], x: usize) -> Value {
     )
 }
 
-impl Report for HessianStep {
-    const STEP: Self = HessianStep;
+/// `hessian.json` and `hessian.npy` (the module doc's "Its files").
+impl Entry for HessianStep {
+    const KIND: StepKind = StepKind::Property;
+
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let x = 3 * dims.n_atom;
+        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))])
+    }
 
     fn lines(out: &HessianOutput, _: &Shared) -> Vec<String> {
         let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));

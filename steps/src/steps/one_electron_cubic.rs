@@ -62,7 +62,7 @@ use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::{HessianShellStep, RUN_BYTES, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0};
+use crate::steps::{Entry, GPU0};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -388,7 +388,7 @@ pub(crate) fn sum_splits(x3: usize, t: &mut [f64]) {
 }
 
 /// None: the step writes no file (the module doc).
-impl Files for OneElectronCubicStep {
+impl Entry for OneElectronCubicStep {
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::new()
     }

@@ -371,8 +371,8 @@ the largest file of a run and its load changes the host slab's budget
 
 What this design changed in the rules before it.
 
-- **Every step implements load and names its files.** The `Files` trait
-  has no default and `plan` adds only a step that implements it, so a
+- **Every step implements load and names its files.** The `Entry` trait's
+  files have no default and `plan` adds only a step that implements it, so a
   step without them does not compile; its load is its `run`.
 - **A step's `run` writes its files at its end and may read them from
   disk.** The rule that no step's `run` allocates or waits on the disk

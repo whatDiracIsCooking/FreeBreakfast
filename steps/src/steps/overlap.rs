@@ -18,7 +18,7 @@ use fb_core_gpu::flow::{
 };
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{Files, GPU0, declare_triangles, host_copy, read_triangle, write_file};
+use crate::steps::{Entry, GPU0, declare_triangles, host_copy, read_triangle, write_file};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -112,7 +112,7 @@ impl Step<MainBus> for OverlapStep {
 }
 
 /// `overlap.npy`.
-impl Files for OverlapStep {
+impl Entry for OverlapStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }

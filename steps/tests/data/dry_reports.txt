@@ -1,0 +1,85 @@
+== conventional_rhf.toml
+eri: the conventional ERI, G over 300 AO pairs on the host, built in [1] row batches of at most 90000 elements per GPU
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+== conventional_rohf.toml
+eri: the conventional ERI, G and X over 300 AO pairs on the host, built in [1] row batches of at most 90000 elements per GPU
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+== cubic.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+df_gradient: aux batches of at most 0 of 116 rows, fused
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+hessian_response: 9 coordinates in batches of 3 atoms, CPHF at most 0 sweeps a batch (0 fp32), largest residual 0.00e0, 0 J/K passes
+hessian: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
+cubic: max |E| = 0.000000e0 hartree/bohr³, asymmetry 0.00e0, sum rule 0.00e0; 0 modes, max |Φ| = 0.000000e0 hartree/(bohr³ Da^(3/2))
+== gradient.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+df_gradient: aux batches of at most 0 of 116 rows, Coulomb and exchange apart
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+== guess.toml
+== hessian.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+df_gradient: aux batches of at most 0 of 116 rows, Coulomb and exchange apart
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+hessian_response: 9 coordinates in batches of 3 atoms, CPHF at most 0 sweeps a batch (0 fp32), largest residual 0.00e0, 0 J/K passes
+hessian: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
+== localization.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+localization: L = 0.000000000000 from 0.000000000000 in 0 sweeps
+== mixed.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+== mp2.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+mp2_pairs: B_ia is 116 aux x 19 virtual x 4 occupied on the host, transformed in aux batches of at most 0 rows
+mp2: 1 frozen, 4 active occupied and 19 virtual orbitals; pair blocks of 4 occupied, B_ia resident
+mp2: E_os = 0.000000000000, E_ss = 0.000000000000, E_corr = 0.000000000000 hartree
+mp2: E = 0.000000000000 hartree; SCS E_corr = 0.000000000000, E = 0.000000000000
+== mp2_gradient.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+mp2_pairs: B_ia is 116 aux x 19 virtual x 4 occupied on the host, transformed in aux batches of at most 0 rows
+(panics on a dry output)
+mp2_lagrangian: Λ° and Λᵛ in aux batches of at most 0 and 0 rows; max |ℓ| = 0.000000e0
+mp2_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
+mp2_df_gradient: aux batches of at most 0 of 116 rows, fused
+mp2_gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+== mp2_hessian.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+hessian_response: 9 coordinates in batches of 3 atoms, CPHF at most 0 sweeps a batch (0 fp32), largest residual 0.00e0, 0 J/K passes
+mp2_pairs: B_ia is 116 aux x 19 virtual x 4 occupied on the host, transformed in aux batches of at most 0 rows
+(panics on a dry output)
+mp2_lagrangian: Λ° and Λᵛ in aux batches of at most 0 and 0 rows; max |ℓ| = 0.000000e0
+mp2_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
+mp2_df_gradient: aux batches of at most 0 of 116 rows, fused
+mp2_gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+mp2_df_hessian: max |explicit part| = 0.000000e0 hartree/bohr²
+mp2_hessian_amplitudes: batches of 3 of 3 atoms, the phase resident in blocks of 4, 9 perturbations a pass; max |amplitudes' part| = 0.000000e0 hartree/bohr²
+mp2_hessian_response: derivative runs of 3 of 3 atoms; max |response part| = 0.000000e0 hartree/bohr²
+mp2_hessian: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
+== multipoles.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+(panics on a dry output)
+== overlap.toml
+== resources.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+== rhf.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+== rohf.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+== stability.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+(panics on a dry output)
+== two_gpus.toml
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 58
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs

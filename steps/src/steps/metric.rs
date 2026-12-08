@@ -30,7 +30,7 @@ use fb_core_gpu::flow::{
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::{
-    Files, GPU0, aux_basis, declare_triangles, host_copy, read_triangle, write_file,
+    Entry, GPU0, aux_basis, declare_triangles, host_copy, read_triangle, write_file,
 };
 
 /// The step.
@@ -135,7 +135,7 @@ impl Step<MainBus> for MetricStep {
 }
 
 /// `metric.npy`, one file for every GPU's copy.
-impl Files for MetricStep {
+impl Entry for MetricStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_aux]))])
     }

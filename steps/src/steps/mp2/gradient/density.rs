@@ -19,7 +19,7 @@ use super::{orbitals_of, slab_len, write_files};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, Report, log_widths, read_file, table};
+use crate::steps::{Entry, log_widths, read_file, table};
 
 /// The `mp2_density` step: all-GPU, reading B_ia and the SCF's orbital
 /// energies. The gradient's chain plans no `mp2`: this step's walk gives
@@ -384,18 +384,15 @@ impl Step<MainBus> for Mp2DensityStep {
 /// `mp2_gamma.npy`, `mp2_density_occupied.npy` and
 /// `mp2_density_virtual.npy`, and the energy's `mp2.json` and
 /// `pair_energies.npy` (the module doc's "Their files").
-impl Files for Mp2DensityStep {
+///
+/// The phase's blocks and the two traces, then the energy as `mp2`
+/// reports it.
+impl Entry for Mp2DensityStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let mut files = Vec::from(density_files(config, dims));
         files.extend(Energy::files(config, dims));
         files
     }
-}
-
-/// The phase's blocks and the two traces, then the energy as `mp2`
-/// reports it.
-impl Report for Mp2DensityStep {
-    const STEP: Self = Mp2DensityStep;
 
     fn lines(out: &Mp2DensityOutput, shared: &Shared) -> Vec<String> {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();

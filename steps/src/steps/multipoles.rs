@@ -27,7 +27,7 @@ use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, MultipolesTable, Shared};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, table};
+use crate::steps::{Entry, GPU0, StepKind, table};
 use crate::write::write_json;
 
 /// The SCF density's multipole moments (`[multipoles]`): `multipoles`,
@@ -428,14 +428,12 @@ fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
 }
 
 /// `multipoles.json` (the module doc's "Its file").
-impl Files for MultipolesStep {
+impl Entry for MultipolesStep {
+    const KIND: StepKind = StepKind::Property;
+
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(RECORD, Vec::new())])
     }
-}
-
-impl Report for MultipolesStep {
-    const STEP: Self = MultipolesStep;
 
     /// A line an order and record: its components' totals, atomic units,
     /// about the origin, the MP2 record's after the SCF's. It reports for

@@ -23,7 +23,7 @@ use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0};
+use crate::steps::{Entry, GPU0};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -197,7 +197,7 @@ fn write_files(out: &OneElectronGradientOutput, shared: &Shared) -> Status {
 }
 
 /// The four terms' files (the module doc's "Its files").
-impl Files for OneElectronGradientStep {
+impl Entry for OneElectronGradientStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         FILES
             .into_iter()

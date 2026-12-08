@@ -42,7 +42,7 @@ use crate::steps::hessian::{read_square, write_square};
 use crate::steps::hessian_shell::{HessianShellStep, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, log_widths};
+use crate::steps::{Entry, GPU0, log_widths};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -263,7 +263,7 @@ fn write_files(out: &OneElectronHessianOutput, shared: &Shared) -> Status {
 }
 
 /// The four terms' files (the module doc's "Its files").
-impl Files for OneElectronHessianStep {
+impl Entry for OneElectronHessianStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         FILES

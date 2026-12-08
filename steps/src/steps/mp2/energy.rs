@@ -14,7 +14,7 @@ use fb_mp2::PairPhase;
 use super::{Energy, Mp2PairsStep, orbitals, orbitals_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, Report, log_widths, table};
+use crate::steps::{Entry, StepKind, log_widths, table};
 
 /// The `mp2` step: all-GPU, reading B_ia and the SCF's orbital energies.
 #[derive(Clone, Copy)]
@@ -287,15 +287,14 @@ impl Step<MainBus> for Mp2Step {
 }
 
 /// `mp2.json` and `pair_energies.npy` (the module doc's "Their files").
-impl Files for Mp2Step {
+///
+/// The energies, the SCS one beside them, and the frozen orbitals.
+impl Entry for Mp2Step {
+    const KIND: StepKind = StepKind::Energy;
+
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from(Energy::files(config, dims))
     }
-}
-
-/// The energies, the SCS one beside them, and the frozen orbitals.
-impl Report for Mp2Step {
-    const STEP: Self = Mp2Step;
 
     fn lines(out: &Mp2Output, shared: &Shared) -> Vec<String> {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();

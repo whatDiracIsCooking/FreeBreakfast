@@ -46,10 +46,14 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, LockId, ManagerId, staging, triangle_len};
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
-use fb_core_gpu::flow::{Bus, Plan, ScopeTime, Step, StepTime};
+use fb_core_gpu::flow::Step;
 use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+
+/// The registry's trait and kinds, which every step implements, beside
+/// what the steps share.
+pub(crate) use crate::registry::{Entry, StepKind};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
@@ -96,89 +100,6 @@ pub(crate) fn log_widths<S: Step<MainBus>>(line: std::fmt::Arguments<'_>, narrow
     fb_core::log::flush();
 }
 
-/// What a step says about itself after execute mode, beside its `Output`:
-/// each a function of the `Output` and [`Shared`], and of its scope rows
-/// ([`StepTime::scopes`](fb_core_gpu::flow::StepTime::scopes)), reached
-/// through the step's row of [`REPORTS`]. The default says nothing. A step's files are
-/// its own `run`'s, at its end ([`Files`]).
-pub(crate) trait Report: Step<MainBus> {
-    /// The step, for [`Plan::output`].
-    const STEP: Self;
-
-    /// Its lines, which the binary prints after the run's times.
-    fn lines(_out: &Self::Output, _shared: &Shared) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// Its lines from its scope rows, printed after [`Self::lines`].
-    fn timed(_out: &Self::Output, _shared: &Shared, _scopes: &[ScopeTime]) -> Vec<String> {
-        Vec::new()
-    }
-}
-
-/// A row of [`REPORTS`]: a step's name and its [`Report`] over the plan.
-pub(crate) struct Reporter {
-    name: &'static str,
-    /// [`Report::lines`], then [`Report::timed`] of the step's rows
-    /// among the run's times.
-    pub(crate) lines: fn(&Plan<MainBus>, &[StepTime]) -> Vec<String>,
-}
-
-impl Reporter {
-    /// The row of step `S`.
-    const fn of<S: Report>() -> Reporter {
-        Reporter {
-            name: S::NAME,
-            lines: lines_of::<S>,
-        }
-    }
-}
-
-/// [`Report::lines`] of `S`'s `Output` in `plan`, then [`Report::timed`]
-/// of its rows in `times`, none when `times` has no row of `S`.
-fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> {
-    let (out, shared) = (plan.output(S::STEP), plan.bus().shared());
-    let scopes = (times.iter().find(|t| t.name == S::NAME)).map_or(&[][..], |t| &t.scopes[..]);
-    let mut lines = S::lines(&out, shared);
-    lines.extend(S::timed(&out, shared, scopes));
-    lines
-}
-
-/// The steps that say something: a step's row here is all
-/// [`Run::report`](crate::Run::report) and `timing.json`
-/// ([`Run::write`](crate::Run::write)) know of it.
-static REPORTS: [Reporter; 22] = [
-    Reporter::of::<eri::EriStep>(),
-    Reporter::of::<scf::ScfStep>(),
-    Reporter::of::<scf::localization::LocalizationStep>(),
-    Reporter::of::<scf::stability::StabilityStep>(),
-    Reporter::of::<gradient::df::DfGradientStep>(),
-    Reporter::of::<gradient::sum::GradientStep>(),
-    Reporter::of::<hessian_response::HessianResponseStep>(),
-    Reporter::of::<hessian::sum::HessianStep>(),
-    Reporter::of::<cubic::CubicStep>(),
-    Reporter::of::<mp2::Mp2PairsStep>(),
-    Reporter::of::<mp2::Mp2Step>(),
-    Reporter::of::<mp2::gradient::Mp2DensityStep>(),
-    Reporter::of::<mp2::gradient::Mp2LagrangianStep>(),
-    Reporter::of::<mp2::gradient::Mp2ResponseStep>(),
-    Reporter::of::<mp2::gradient::Mp2DfGradientStep>(),
-    Reporter::of::<mp2::gradient::Mp2GradientStep>(),
-    Reporter::of::<mo_store::MoStoreStep>(),
-    Reporter::of::<multipoles::MultipolesStep>(),
-    Reporter::of::<mp2::hessian::df::Mp2DfHessianStep>(),
-    Reporter::of::<mp2::hessian::amplitudes::Mp2HessianAmplitudesStep>(),
-    Reporter::of::<mp2::hessian::response::Mp2HessianResponseStep>(),
-    Reporter::of::<mp2::hessian::sum::Mp2HessianStep>(),
-];
-
-/// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
-pub(crate) fn reporters(plan: &Plan<MainBus>) -> impl Iterator<Item = &'static Reporter> {
-    plan.edges()
-        .into_iter()
-        .filter_map(|(name, _)| REPORTS.iter().find(|r| r.name == name))
-}
-
 /// The host copy of a host step's product, `len` doubles on the heap, for
 /// a step that writes its files (`[<step>] write`;
 /// [`Config::writes`](crate::Config::writes)); `None` for any other, a
@@ -195,19 +116,6 @@ pub(crate) fn host_copy<S: Step<MainBus>>(
     shared.config.writes(S::NAME).then(|| budget.heap(len))
 }
 
-/// A step's files (`docs/step_files.md`, "Files"): what it writes into
-/// `output` at its end and what its load reads from `input`, each named by
-/// the step, with an array's shape from the dimensions, the set the
-/// config's where it picks one (`eri`'s, by `[eri] mode`); a file that is no
-/// `.npy` is checked for its presence alone. [`plan`](crate::plan) adds
-/// only a step that implements it, and it has no default, so a step
-/// without its files does not compile; its load is its `run`
-/// (`docs/step_files.md`, "Loading").
-pub(crate) trait Files: Step<MainBus> {
-    /// The step's files under `config`, each its name and its shape.
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)>;
-}
-
 /// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
 /// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
 /// no `input`, a file missing from `input`,
@@ -216,7 +124,7 @@ pub(crate) trait Files: Step<MainBus> {
 ///
 /// # Errors
 /// Those refusals.
-pub(crate) fn check_load<S: Files>(config: &Config, dims: &Dims) -> Result<()> {
+pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
     let name = S::NAME;
     if !config.loads(name) {
         return Ok(());
@@ -379,83 +287,5 @@ pub(crate) fn declare_triangles(budget: &Budget<'_>, n: usize, gpus: usize) {
     let bytes = staging(triangle_len(n)).0.bytes();
     for gpu in 0..gpus {
         budget.scratch(gpu, Kind::Device, bytes);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::REPORTS;
-
-    /// Every step that implements [`Report`](super::Report) has its row in
-    /// [`REPORTS`], read off the sources: a step without one says nothing
-    /// and writes nothing, and nothing else would notice.
-    #[test]
-    fn every_report_has_a_row() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps");
-        let module = std::fs::read_to_string(dir.join("mod.rs")).expect("mod.rs reads");
-        let rows = &module[module.find("static REPORTS").expect("REPORTS is in mod.rs")..];
-        let rows = &rows[..rows.find("];").expect("REPORTS ends")];
-        let mut impls = 0;
-        let mut dirs = Vec::from([dir]);
-        while let Some(dir) = dirs.pop() {
-            for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
-                let path = file.expect("an entry reads").path();
-                if path.is_dir() {
-                    dirs.push(path);
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).expect("a step's source reads");
-                for step in source
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("impl Report for "))
-                {
-                    let step = step.trim_end_matches(" {");
-                    assert!(
-                        rows.contains(&format!("::{step}>()")),
-                        "{step} implements Report in {} but has no row in REPORTS",
-                        path.display()
-                    );
-                    impls += 1;
-                }
-            }
-        }
-        assert_eq!(impls, REPORTS.len(), "one row per Report");
-    }
-
-    /// Every step names its files: each `impl Step<MainBus> for` a step
-    /// in the steps' sources has its `impl Files for` beside it, read off
-    /// the sources (a test-only probe, indented, aside). [`plan`]'s bound
-    /// refuses to compile a planned step without one; this holds it for
-    /// every step (`docs/step_files.md`, "Rules that change").
-    ///
-    /// [`plan`]: crate::plan
-    #[test]
-    fn every_step_names_its_files() {
-        let mut dirs =
-            Vec::from([std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps")]);
-        let mut steps = 0;
-        while let Some(dir) = dirs.pop() {
-            for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
-                let path = file.expect("an entry reads").path();
-                if path.is_dir() {
-                    dirs.push(path);
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).expect("a step's source reads");
-                for step in source
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("impl Step<MainBus> for "))
-                {
-                    let step = step.trim_end_matches(" {");
-                    assert!(
-                        source.contains(&format!("impl Files for {step} ")),
-                        "{step} has no impl Files in {}",
-                        path.display()
-                    );
-                    steps += 1;
-                }
-            }
-        }
-        assert_eq!(steps, 35, "the steps");
     }
 }
