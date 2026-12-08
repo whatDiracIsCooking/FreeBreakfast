@@ -27,12 +27,14 @@ use wwr_sys::{
 pub type Result<T> = std::result::Result<T, String>;
 
 unsafe extern "C" {
-    /// ccsd.cu: `out = alpha permute(in) + beta out`, rank ≤ 4.
+    /// ccsd.cu: `out = alpha permute(in) + beta out`, rank ≤ 4, into the
+    /// whole of `out` or a block of it.
     fn fb_ccsd_permute(
         stream: wwr_stream,
         rank: i32,
         dims: *const u64,
         strides: *const u64,
+        out_strides: *const u64,
         alpha: f64,
         input: *const f64,
         beta: f64,
@@ -277,29 +279,56 @@ impl Gpu {
         to: &[char],
         out: *mut f64,
     ) -> Result<()> {
+        let out_dims: Vec<usize> = to
+            .iter()
+            .map(|c| in_dims[from.iter().position(|x| x == c).unwrap()])
+            .collect();
+        self.strided(
+            alpha,
+            in_dims,
+            from,
+            input,
+            (beta, to, out),
+            &row_major(&out_dims),
+        )
+    }
+
+    /// [`Self::permute_raw`] into a block of a larger tensor: `out_strides`
+    /// are that tensor's strides along `to`'s axes, and `out` points at the
+    /// block's first element.
+    fn strided(
+        &self,
+        alpha: f64,
+        in_dims: &[usize],
+        from: &[char],
+        input: *const f64,
+        (beta, to, out): (f64, &[char], *mut f64),
+        out_strides: &[usize],
+    ) -> Result<()> {
         let rank = from.len();
         if rank > 4 {
             return Err(format!("rank {rank}: the permute takes at most 4"));
         }
-        let mut in_strides = vec![1u64; rank];
-        for k in (0..rank.saturating_sub(1)).rev() {
-            in_strides[k] = in_strides[k + 1] * in_dims[k + 1] as u64;
-        }
+        let in_strides = row_major(in_dims);
         let mut dims = [0u64; 4];
         let mut strides = [0u64; 4];
+        let mut o_strides = [0u64; 4];
         for (k, c) in to.iter().enumerate() {
             let src = from.iter().position(|x| x == c).unwrap();
             dims[k] = in_dims[src] as u64;
-            strides[k] = in_strides[src];
+            strides[k] = in_strides[src] as u64;
+            o_strides[k] = out_strides[k] as u64;
         }
-        // SAFETY: `input` holds prod(in_dims) doubles and `out` as many in
-        // `to`'s order (the callers' checks); the arrays are 4 long.
+        // SAFETY: `input` holds prod(in_dims) doubles and `out` reaches
+        // every element of the block at `out_strides` (the callers'
+        // checks); the arrays are 4 long.
         launch("fb_ccsd_permute", unsafe {
             fb_ccsd_permute(
                 self.stream,
                 rank as i32,
                 dims.as_ptr(),
                 strides.as_ptr(),
+                o_strides.as_ptr(),
                 alpha,
                 input,
                 beta,
@@ -308,6 +337,62 @@ impl Gpu {
         })
     }
 
+    /// `out[at..] = alpha · permute(a) + beta · out[at..]`, spelled as
+    /// [`Self::add_permuted`]: the block of `out` that starts at `at`, one
+    /// offset an axis, and spans the permuted `a`.
+    pub fn add_block(
+        &self,
+        alpha: f64,
+        spec: &str,
+        a: &Tensor<'_>,
+        beta: f64,
+        out: &mut Tensor<'_>,
+        at: &[usize],
+    ) -> Result<()> {
+        let (from, to) = spec
+            .split_once("->")
+            .ok_or_else(|| format!("{spec}: no ->"))?;
+        let (from, to): (Vec<char>, Vec<char>) = (from.chars().collect(), to.chars().collect());
+        check_axes(spec, &from, &a.dims)?;
+        check_axes(spec, &to, &out.dims)?;
+        if at.len() != to.len() {
+            return Err(format!(
+                "{spec}: {} offsets for rank {}",
+                at.len(),
+                to.len()
+            ));
+        }
+        let mut sorted = (from.clone(), to.clone());
+        sorted.0.sort_unstable();
+        sorted.1.sort_unstable();
+        if sorted.0 != sorted.1 {
+            return Err(format!("{spec}: not a permutation"));
+        }
+        for (k, c) in to.iter().enumerate() {
+            let src = from.iter().position(|x| x == c).unwrap();
+            if at[k] + a.dims[src] > out.dims[k] {
+                return Err(format!(
+                    "{spec}: {c} spans {}..{} of {}",
+                    at[k],
+                    at[k] + a.dims[src],
+                    out.dims[k]
+                ));
+            }
+        }
+        let strides = row_major(&out.dims);
+        let offset: usize = at.iter().zip(&strides).map(|(x, s)| x * s).sum();
+        // SAFETY: the block lies inside `out` (checked above), so its
+        // first element is in the buffer.
+        let first = unsafe { out.buf.ptr.add(offset) };
+        self.strided(
+            alpha,
+            &a.dims,
+            &from,
+            a.buf.ptr,
+            (beta, &to, first),
+            &strides,
+        )
+    }
     /// `out = alpha · Σ a·b + beta · out`, a pairwise contraction spelled
     /// as numpy's einsum spells it, `"kcld,ilcd->ki"`. Each index is in
     /// exactly two of the three terms: in `a` and `out`, in `b` and `out`,
@@ -454,6 +539,15 @@ impl Drop for Gpu {
         // SAFETY: as above.
         unsafe { wwr_sys::wwr_stream_destroy(self.stream) };
     }
+}
+
+/// Row-major strides of `dims`.
+fn row_major(dims: &[usize]) -> Vec<usize> {
+    let mut strides = vec![1usize; dims.len()];
+    for k in (0..dims.len().saturating_sub(1)).rev() {
+        strides[k] = strides[k + 1] * dims[k + 1];
+    }
+    strides
 }
 
 fn check_axes(spec: &str, s: &[char], dims: &[usize]) -> Result<()> {

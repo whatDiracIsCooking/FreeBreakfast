@@ -123,4 +123,17 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
     }
     println!("cargo:rustc-link-lib=dylib=fb_ccsd_kernels");
+    // The workspace's kernel libraries, which fb-integrals and fb-core-gpu
+    // link: a crate's rpaths reach its own targets alone, so the binary
+    // carries its own to each `<build>/<module>/kernels`.
+    let mut kernels: Vec<PathBuf> = std::fs::read_dir(&build)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|e| e.path().join("kernels")))
+        .filter(|d| d.is_dir())
+        .collect();
+    kernels.sort();
+    for dir in kernels {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
+    }
 }

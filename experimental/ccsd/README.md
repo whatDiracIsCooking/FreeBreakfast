@@ -1,8 +1,10 @@
 # `ccsd/`
 
 The closed-shell CCSD energy over density-fitted integrals, on one GPU,
-started from the MP2 amplitudes. A prototype for a small single-reference
-molecule: water in cc-pVDZ over cc-pVDZ-JKFIT is its case.
+started from the MP2 amplitudes, and its analytic nuclear gradient. A
+prototype for a small single-reference molecule: water in cc-pVDZ over
+cc-pVDZ-JKFIT is its case, and a skewed water with no symmetry the
+gradient's second.
 
 **This directory is allowed to break.** Nothing outside `experimental/`
 owes it anything: a later change to the workspace (milestone 61 or any
@@ -14,9 +16,10 @@ green. Fix it when you next want it, or delete it.
 
 1. `free-breakfast water.toml` runs the DF-RHF and writes the MO store,
    the fitted integrals in the SCF's orbitals by block, `(ij|Q)`, `(ai|Q)`
-   and `(ab|Q)` (`docs/memory.md`, "The MO store"), beside `scf.json` and
-   `orbital_energies.npy`. That run is the only link to the workspace:
-   the crate links nothing of it.
+   and `(ab|Q)` (`docs/memory.md`, "The MO store"), beside `scf.json`,
+   `orbital_energies.npy`, `orbitals.npy` and the DF-RHF gradient's
+   `gradient.npy`. The energy reads nothing else of the workspace; the
+   gradient also links its integrals (3. below).
 2. `ccsd RUN_DIR` reads those files, builds the seven integral blocks
    `(pq|rs) = Σ_Q B_Q,pq B_Q,rs` on the GPU by one dgemm each, and
    iterates:
@@ -35,10 +38,40 @@ green. Fix it when you next want it, or delete it.
      and up once an iteration. Fine at this size, the first thing to move
      to the device for a larger one.
    - **Stop** at `|ΔE| < 1e-10` and `|Δt| < 1e-8`.
+3. `ccsd RUN_DIR --gradient XYZ` goes on to the analytic gradient, every
+   tensor step on the GPU by the same einsum:
+   - **Λ** (`src/lambda.rs`): a port of PySCF's `cc/ccsd_lambda.py`
+     (`make_intermediates`, `update_lambda`) at the canonical Fock
+     matrix, from `λ = t`, Jacobi with DIIS, until `|Δλ| < 1e-9`.
+   - **The densities** (`src/rdm.rs`): a port of PySCF's
+     `cc/ccsd_rdm.py`, D (`n_mo²`) and Γ (`n_mo⁴`) whole over every
+     orbital, the reference's part in them, symmetrized, so that
+     `E = Σ h D + ½ Σ (pq|rs) Γ + E_nuc`.
+   - **The orbital response** (`src/response.rs`), in the MO basis over
+     the run's own fitted integrals: h from ε, the three-index density
+     `Γ3_Q,pq = Σ_rs Γ_pqrs B_Q,rs`, the generalized Fock matrix F̃, the
+     Z-vector against the RHF orbital Hessian (conjugate gradients, the
+     product on the GPU, to a residual of 1e-10), and from z̄ the relaxed
+     density, the relaxed Γ3 and the energy-weighted W. The module's
+     header has the equations.
+   - **The derivative integrals** (`src/derivatives.rs`), the one part
+     that links the workspace (`fb-integrals`, `fb-integrals-host`,
+     `fb-core-gpu`, `fb-io`, `fb-basis`): the one-electron terms at
+     `C D_rel Cᵀ` and `C W Cᵀ` on the host; the three-center term and
+     the metric's through `EriManager::fit` and `EriManager::three_center`
+     (`docs/mp2_gradient.md`, "The store") over a store of `n_mo × n_mo`
+     with both factors C, in a plan of two steps as the device tests
+     build one; and the nuclear repulsion's.
+
+   The SCF's own densities go through the same derivative path beside the
+   CCSD ones, and their gradient is held to the run's `gradient.npy`.
+   The result is printed and written to `RUN_DIR/ccsd_gradient.json`.
 
 Every orbital is correlated (no frozen core). Memory is the whole of
 each block, `vvvv` the largest at `n_vir⁴` doubles, with no batching: a
-few hundred virtuals at most.
+few hundred virtuals at most. The gradient holds Γ whole, `n_mo⁴`
+doubles, a few of them at once, which caps it lower: about 150 orbitals
+on a 10 GB card.
 
 ## Running it
 
@@ -50,15 +83,20 @@ cargo build --locked --release -p fb-steps --bin free-breakfast
 experimental/ccsd/run.sh
 ```
 
-`run.sh` runs `free-breakfast` into `.run/water`, then
-`reference/ccsd_reference.py` (PySCF; `PYTHON=` one that has it, the
-container's `python3` does), then `ccsd` with `--check` against what the
-reference wrote. `FB_RUST_BUILD_DIR` points `build.rs` at another CMake
-build than `build-cuda`; `FB_BINARY` at another `free-breakfast`.
+`run.sh` runs each case, `water` and `water_skew` (`CASES=` to pick):
+`free-breakfast` into `.run/<case>`, then `reference/ccsd_reference.py
+--gradient` (PySCF; `PYTHON=` one that has it, the container's `python3`
+does; about a minute a case, for its finite differences), then `ccsd
+--gradient` with `--check` against what the reference wrote; about four
+minutes in all. `FB_RUST_BUILD_DIR` points `build.rs` at another CMake
+build than `build-cuda`; `FB_BINARY` at another `free-breakfast`. The
+crate's `Cargo.lock` is its own and ignored: copying the workspace's in
+before the first build pins the workspace crates' dependencies as the
+workspace has them.
 
 ## The check
 
-`reference/ccsd_reference.py` gives two references:
+`reference/ccsd_reference.py` gives three references:
 
 - **The same integrals**: PySCF's RCCSD solver handed the integrals
   rebuilt from the run's MO store and `diag(ε)`, converged to 1e-11. The
@@ -66,6 +104,32 @@ build than `build-cuda`; `FB_BINARY` at another `free-breakfast`.
   `ccsd --check` holds the MP2 and CCSD correlation energies to 1e-9.
 - **End to end**: PySCF's own DF-RHF and DF-CCSD of the molecule from its
   built-in basis sets, printed for the reader. Not held to a bar.
+- **The gradient**, with `--gradient`: Richardson's central difference of
+  that end-to-end energy, steps of 1e-3 and 2e-3 bohr, the SCF at 1e-13
+  and CCSD at 1e-12. `ccsd --check` holds the analytic gradient to it at
+  1e-7 hartree/bohr, the DF-MP2 gradient's bar (`docs/mp2_gradient.md`,
+  "The bars"): the difference's truncation is under 1e-10 and its noise,
+  each energy's convergence over the step, about 1e-8. PySCF's own
+  `grad.ccsd` is no reference: it contracts the exact four-center
+  integrals' derivatives, not the fitted ones, and on water is 3.2e-5
+  off.
+
+Beside them, `ccsd` checks itself, and each is printed:
+
+- **The SCF's gradient by the same path**: D_HF, its Γ and its W through
+  the response's assembly and the derivative integrals, against the run's
+  own `gradient.npy`, to 1e-8: that holds every factor and sign of the
+  derivative part.
+- **The densities' identity**: `Σ h (D − D_HF) + ½ Σ (pq|rs) (Γ − Γ_HF)`
+  against E_corr, and **the invariance**: `F̃ − F̃ᵀ` on the
+  occupied-occupied and virtual-virtual blocks, zero only at the right
+  Λ. Not held to a bar.
+
+**The equations were checked before the port**, by a dense NumPy script
+over PySCF's conventional integrals on a skewed water: PySCF's CCSD
+densities, this crate's z̄, D_rel, Γ_rel and W, and the exact derivative
+integrals, against PySCF's analytic CCSD gradient, 2.5e-8 hartree/bohr,
+about where PySCF's Λ and CPHF stop.
 
 ### Measured
 
@@ -79,3 +143,14 @@ On the RTX 3080 (CUDA), release build, one run each:
 Water's run against PySCF end to end (its own DF-RHF, DF-MP2 and DF-CCSD): the SCF energy within 1.7e-12, the MP2 correlation energy within 8.6e-12 and the CCSD within about 1e-11
 (2.1e-12 and 1.1e-11 in two runs: PySCF's own stopping point moves). E(DF-CCSD) =
 −76.240148285591 Eh. HIP is unbuilt and unrun.
+
+The gradient, the same card and build, one `run.sh` on 2026-12-08:
+
+| Case | Λ iterations | Energy identity | `F̃ − F̃ᵀ` oo / vv | Z-vector sweeps; residual | SCF gradient vs the run's | Gradient vs the difference | Sum over atoms | Λ to W; derivatives |
+|---|---|---|---|---|---|---|---|---|
+| water | 12 | 4.6e-12 | 1.3e-12 / 3.0e-12 | 11; 1.1e-11 | 6.9e-14 | 1.5e-10 | 5e-15 | 0.03 s; 0.16 s |
+| water, skewed | 12 | 4.0e-12 | 2.2e-12 / 3.6e-12 | 11; 5.2e-11 | 5.9e-14 | 1.2e-10 | 3e-14 | 0.03 s; 0.16 s |
+
+The difference's own noise moves its last digit: water's was 8.0e-11
+in an earlier run. Water's gradient (hartree/bohr): O (0, 0,
+−0.0120315718), each H (0, ∓0.0023891293, +0.0060157859).
