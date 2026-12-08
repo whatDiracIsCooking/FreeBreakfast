@@ -221,9 +221,9 @@ impl Step<MainBus> for EriStep {
         // With the DF-MP2 gradient planned, its calls' least batches too.
         let least = mp2_gradient::least(shared, budget.gpus(), least);
         // With the DF-MP2 Hessian's explicit part planned, its cross terms'.
-        let least = crate::steps::mp2_df_hessian::least(shared, least);
+        let least = crate::steps::mp2::hessian::df::least(shared, least);
         // With the DF-MP2 Hessian's amplitudes' loop planned, its calls'.
-        let least = crate::steps::mp2_hessian_response::least(shared, budget.gpus(), least);
+        let least = crate::steps::mp2::hessian::least(shared, budget.gpus(), least);
         // With the MO store wanted, its build's, and with [hessian]
         // explicit_orbital_hessian the explicit orbital Hessian's.
         let least = crate::steps::mo_store::least(shared, least);

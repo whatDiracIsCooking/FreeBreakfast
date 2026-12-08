@@ -23,6 +23,8 @@
 //!
 //! [`EriManager`]: crate::EriManager
 
+pub mod hessian;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
