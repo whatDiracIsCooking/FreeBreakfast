@@ -10,8 +10,8 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, ForkStream};
-use fb_core_gpu::flow::{Held, StepStreams, fan_out};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources};
+use fb_core_gpu::flow::{Held, StepStreams, fan_out, fan_out_staged};
 use fb_core_gpu::scope;
 
 use super::builder::{gpu_build, gpu_load};
@@ -1346,7 +1346,6 @@ impl EriManager {
         (d, fp32): (&[Density<'_>], bool),
         sums: &mut [JkSum<'_, '_>],
     ) -> Status {
-        let stage = scope!("broadcast");
         if fp32 && self.b.host32.is_none() {
             return Err(Error::unsupported(
                 "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the plan does not \
@@ -1376,88 +1375,104 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
-        // A pass's layout follows its densities and sums, so its tenants
-        // can lie where the last call's did, which the GPU's stream may
-        // still read (the last pass's sums on their way to the caller):
-        // every manager stream is forked from its GPU's stream behind that
-        // work before it writes the buffer.
-        for (gpu, st) in gpus.iter().zip(state.iter()) {
-            for fork in &st.ring {
-                fork.fork_from(gpu.stream())?;
-            }
-        }
-        // The resident rows whole on every GPU, the first pass since a
-        // build on several GPUs.
-        self.b.fill(&mut state)?;
-
-        // Each density, or its factor, and the shared right factor reach
-        // the other GPUs through the host: a download from gpu0 on the
-        // manager's stream after the caller's work, then one host end
-        // uploaded to every other GPU in one `Pending`.
-        if n_gpus > 1 {
-            let right = d.iter().find_map(|m| m.right());
-            let copies = (d.iter().zip(layout.d.iter().zip(&layout.h_d)))
-                .map(|(m, (&at, &h_at))| (m.matrix(), at, h_at))
-                .chain(right.map(|r| (r, layout.right, layout.h_right)));
-            for (m, at, h_at) in copies {
-                let (device, host) = (
-                    layout.r.span::<f64>(at, m.len()),
-                    layout.p.span::<f64>(h_at, m.len()),
-                );
-                broadcast(&mut state, &m, &device, &host)?;
-            }
-        }
-        stage.end(gpus.iter().map(|g| g.stream()))?;
-        let stage = scope!("contract");
-        // The host copy while it holds a row a batch reads, a streamed
-        // one: with every row resident no batch reads the host.
-        let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
-        let host32 =
-            (self.b.host32.as_ref()).map(|h| h.read().unwrap_or_else(PoisonError::into_inner));
-        let streams = self.b.streams(n_gpus);
-        let b = if streams { &host[..] } else { &[] };
-        let b32 = host32.as_ref().map(|h| if streams { &h[..] } else { &[] });
         let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
-        let work: Vec<_> = gpus.iter_mut().zip(state.iter_mut()).zip(&shares).collect();
-        let l = &layout;
-        let resident = &self.b.resident;
-        fan_out(work, |((gpu, st), share)| {
-            // gpu0 reads the caller's densities, every other GPU its copies.
-            let source = (gpu.gpu() == GPU0).then_some(d);
-            let pass = if fp32 {
-                gpu_pass::<f32>
-            } else {
-                gpu_pass::<f64>
-            };
-            pass(
-                dims,
-                basis,
-                (b, b32),
-                share.clone(),
-                resident[gpu.gpu()],
-                jk_width,
-                gpu,
-                st,
-                l,
-                source,
-                d,
-                &weights,
-            )
-        })?;
-        stage.end(gpus.iter().map(|g| g.stream()))?;
-        drop((host, host32));
-        let stage = scope!("reduce");
-
-        // The reduction onto gpu0: every sum in one call, so the host
-        // sum's waits are shared.
-        let mut fragments: Vec<_> = (sums.iter_mut().zip(layout.sums.iter().zip(&layout.h_sums)))
-            .map(|(s, (&at, &h_at))| {
-                Fragment::new(layout.r.span(at, n2), layout.p.span(h_at, n2), &mut s.into)
-            })
+        let (l, resident, slab) = (&layout, &self.b.resident, &self.b);
+        // SPIKE: each GPU's guard and state, behind a mutex of that GPU's
+        // (fan_out_staged), which its task and the two end stages lock: the
+        // graph's edges order them, so no two ready tasks want one.
+        let each: Vec<(&mut GpuResources, &mut GpuState)> = (gpus.iter_mut())
+            .map(|g| &mut **g)
+            .zip(state.iter_mut())
             .collect();
-        reduce(&mut gpus, &mut state, &mut fragments)?;
-        drop(fragments);
-        stage.end(gpus.iter().map(|g| g.stream()))?;
+        fan_out_staged(
+            ["broadcast", "contract", "reduce"],
+            each,
+            |all| {
+                let stage = scope!("broadcast");
+                // A pass's layout follows its densities and sums, so its
+                // tenants can lie where the last call's did, which the GPU's
+                // stream may still read (the last pass's sums on their way
+                // to the caller): every manager stream is forked from its
+                // GPU's stream behind that work before it writes the buffer.
+                for (gpu, st) in all.iter().map(|g| (&*g.0, &*g.1)) {
+                    for fork in &st.ring {
+                        fork.fork_from(gpu.stream())?;
+                    }
+                }
+                let mut st: Vec<&mut GpuState> = all.iter_mut().map(|g| &mut *g.1).collect();
+                // The resident rows whole on every GPU, the first pass since
+                // a build on several GPUs.
+                slab.fill(&mut st)?;
+                // Each density, or its factor, and the shared right factor
+                // reach the other GPUs through the host: a download from
+                // gpu0 on the manager's stream after the caller's work, then
+                // one host end uploaded to every other GPU in one `Pending`.
+                if n_gpus > 1 {
+                    let right = d.iter().find_map(|m| m.right());
+                    let copies = (d.iter().zip(l.d.iter().zip(&l.h_d)))
+                        .map(|(m, (&at, &h_at))| (m.matrix(), at, h_at))
+                        .chain(right.map(|r| (r, l.right, l.h_right)));
+                    for (m, at, h_at) in copies {
+                        let (device, host) =
+                            (l.r.span::<f64>(at, m.len()), l.p.span::<f64>(h_at, m.len()));
+                        broadcast(&mut st, &m, &device, &host)?;
+                    }
+                }
+                drop(st);
+                stage.end(all.iter().map(|g| g.0.stream()))
+            },
+            |(gpu, st)| {
+                // The host copy while it holds a row a batch reads, a
+                // streamed one: with every row resident no batch reads the
+                // host. Read after the broadcast's fill, which may give it
+                // back.
+                let host = slab.host.read().unwrap_or_else(PoisonError::into_inner);
+                let host32 = (slab.host32.as_ref())
+                    .map(|h| h.read().unwrap_or_else(PoisonError::into_inner));
+                let streams = slab.streams(n_gpus);
+                let b = if streams { &host[..] } else { &[] };
+                let b32 = host32.as_ref().map(|h| if streams { &h[..] } else { &[] });
+                // gpu0 reads the caller's densities, every other GPU its
+                // copies.
+                let g = gpu.gpu();
+                let source = (g == GPU0).then_some(d);
+                let pass = if fp32 {
+                    gpu_pass::<f32>
+                } else {
+                    gpu_pass::<f64>
+                };
+                pass(
+                    dims,
+                    basis,
+                    (b, b32),
+                    shares[g].clone(),
+                    resident[g],
+                    jk_width,
+                    gpu,
+                    st,
+                    l,
+                    source,
+                    d,
+                    &weights,
+                )
+            },
+            |all, contract| {
+                contract.end(all.iter().map(|g| g.0.stream()))?;
+                let stage = scope!("reduce");
+                // The reduction onto gpu0: every sum in one call, so the
+                // host sum's waits are shared.
+                let mut fragments: Vec<_> = (sums.iter_mut().zip(l.sums.iter().zip(&l.h_sums)))
+                    .map(|(s, (&at, &h_at))| {
+                        Fragment::new(l.r.span(at, n2), l.p.span(h_at, n2), &mut s.into)
+                    })
+                    .collect();
+                let (mut gs, mut st): (Vec<&mut GpuResources>, Vec<&mut GpuState>) =
+                    all.iter_mut().map(|g| (&mut *g.0, &mut *g.1)).unzip();
+                reduce(&mut gs, &mut st, &mut fragments)?;
+                drop(fragments);
+                stage.end(gs.iter().map(|g| g.stream()))
+            },
+        )?;
         self.passes.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }

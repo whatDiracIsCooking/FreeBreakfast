@@ -50,6 +50,8 @@ struct Spec {
     child_panics: Option<usize>,
     /// The steps whose body makes one 2 MiB allocation on the plain heap.
     allocates: Vec<usize>,
+    /// The steps whose body runs a staged pass over three GPUs ([`staged_work`]).
+    staged: Vec<usize>,
 }
 
 struct Out {
@@ -181,6 +183,9 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
     if bus.spec.allocates.contains(&i) {
         std::hint::black_box(vec![0u8; 2 * MIB as usize]);
     }
+    if bus.spec.staged.contains(&i) {
+        staged_work(bus)?;
+    }
     if bus.spec.fans_out.contains(&i) {
         locked(&bus.events).push(("fan-out", i, thread));
         assert_eq!(fan_out_work(bus)?, [0, 10, 20], "in GPU order");
@@ -211,6 +216,50 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
         return Err(Error::numerical("told to fail"));
     }
     Ok(())
+}
+
+/// A staged pass over three GPUs under a `phase` scope: `first` multiplies
+/// each item by ten, each GPU's task records into `bus.children` as
+/// [`fan_out_work`]'s children do and adds one, the one at
+/// [`Spec::child_panics`] panicking instead, naming its GPU, and `last`
+/// ends the middle stage and checks every item; each stage opens a scope
+/// of its name and pushes it onto `bus.events`.
+fn staged_work(bus: &TestBus) -> Status {
+    let _phase = crate::scope!("phase");
+    let thread = || std::thread::current().id();
+    crate::flow::fan_out_staged(
+        ["first", "middle", "last"],
+        vec![0usize, 1, 2],
+        |all| {
+            let _first = crate::scope!("first");
+            locked(&bus.events).push(("first", 0, thread()));
+            all.iter_mut().for_each(|x| **x *= 10);
+            Ok(())
+        },
+        |x| {
+            let _gpu = crate::scope!("per gpu");
+            let gpu = *x / 10;
+            let worker = crate::flow::scope::current()
+                .is_some_and(|c| c.executor().this_worker_id().is_some());
+            locked(&bus.children).push((gpu, worker, thread()));
+            locked(&bus.events).push(("gpu", gpu, thread()));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert_ne!(
+                bus.spec.child_panics,
+                Some(gpu),
+                "gpu {gpu}'s task panicked"
+            );
+            *x += 1;
+            Ok(())
+        },
+        |all, middle| {
+            middle.end([])?;
+            let _last = crate::scope!("last");
+            locked(&bus.events).push(("last", 0, thread()));
+            assert_eq!(all.iter().map(|x| **x).collect::<Vec<_>>(), [1, 11, 21]);
+            Ok(())
+        },
+    )
 }
 
 /// A fan-out over three GPUs, each child recording into `bus.children`
@@ -1188,6 +1237,93 @@ fn a_step_run_inside_a_fan_outs_wait_is_charged_to_itself() {
         nested > 0,
         "never nested in {trials} trials: the case shows nothing"
     );
+}
+
+/// A staged pass under a step is a scoped graph on its executor: `first`
+/// before every GPU's task, each on a worker, `last` after them; its
+/// scopes rows of the step, `first`, `middle` and `last` under the scope
+/// open at the call in that order, each GPU's under `middle`, tagged with
+/// its index. Off a worker the stages run in order on the caller.
+#[test]
+fn a_staged_pass_is_a_graph_on_the_steps_executor_and_in_order_off_a_worker() {
+    let bus = bus(Spec {
+        staged: vec![1],
+        ..Spec::default()
+    });
+    let plan = plan(Arc::clone(&bus));
+    let executor = Executor::new(4);
+    plan.budget(&executor).unwrap();
+    let times = plan.execute(&executor).unwrap();
+    let stages: Vec<&str> = (locked(&bus.events).iter())
+        .filter(|e| e.0 != "body")
+        .map(|e| e.0)
+        .collect();
+    assert_eq!(
+        stages,
+        ["first", "gpu", "gpu", "gpu", "last"],
+        "the edges: first, every GPU's task, last"
+    );
+    let children = std::mem::take(&mut *locked(&bus.children));
+    assert!(children.iter().all(|c| c.1), "{children:?}");
+    let mut gpus: Vec<usize> = children.iter().map(|c| c.0).collect();
+    gpus.sort_unstable();
+    assert_eq!(gpus, [0, 1, 2]);
+    let rows = &times[1].scopes;
+    let at = |name: &str, gpu: Option<usize>| {
+        rows.iter()
+            .position(|r| r.name == name && r.gpu == gpu)
+            .unwrap_or_else(|| panic!("no row '{name}' on {gpu:?}: {rows:?}"))
+    };
+    let phase = at("phase", None);
+    let stages: Vec<_> = (rows.iter())
+        .filter(|r| r.parent == Some(phase) && r.gpu.is_none())
+        .map(|r| (r.name, r.count))
+        .collect();
+    assert_eq!(stages, [("first", 1), ("middle", 1), ("last", 1)]);
+    for gpu in 0..3 {
+        let row = &rows[at("per gpu", Some(gpu))];
+        assert_eq!((row.parent, row.count), (Some(at("middle", None)), 1));
+    }
+    locked(&bus.events).clear();
+    staged_work(&bus).unwrap();
+    let caller = std::thread::current().id();
+    let children = std::mem::take(&mut *locked(&bus.children));
+    assert_eq!(
+        children,
+        [(0, false, caller), (1, false, caller), (2, false, caller)]
+    );
+    let events: Vec<_> = locked(&bus.events).iter().map(|e| (e.0, e.2)).collect();
+    let order = ["first", "gpu", "gpu", "gpu", "last"].map(|s| (s, caller));
+    assert_eq!(
+        events, order,
+        "off a worker, the stages in order on the caller"
+    );
+}
+
+/// A panic in one GPU's task of a staged pass surfaces as that panic, its
+/// payload the task's, under a step (the execute's error carries its
+/// message) and off a worker (it unwinds the caller); the later stage
+/// never runs.
+#[test]
+fn a_panic_in_a_staged_pass_gpu_task_surfaces_as_that_panic() {
+    let bus = bus(Spec {
+        staged: vec![1],
+        child_panics: Some(1),
+        ..Spec::default()
+    });
+    let plan = plan(Arc::clone(&bus));
+    let executor = Executor::new(4);
+    plan.budget(&executor).unwrap();
+    let error = plan.execute(&executor).expect_err("gpu 1's task panicked");
+    assert!(
+        error.message.contains("gpu 1's task panicked"),
+        "{}",
+        error.message
+    );
+    assert!(!locked(&bus.events).iter().any(|e| e.0 == "last"));
+    let payload = std::panic::catch_unwind(|| staged_work(&bus)).expect_err("off a worker");
+    let what = payload.downcast_ref::<String>().expect("a String payload");
+    assert!(what.contains("gpu 1's task panicked"), "{what}");
 }
 
 /// A panic in one GPU's child of `fan_out` surfaces as that panic, its

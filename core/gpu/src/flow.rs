@@ -122,6 +122,7 @@
 
 mod dag;
 mod fan_out;
+mod graph;
 mod scope;
 #[cfg(test)]
 mod tests;
@@ -143,11 +144,12 @@ use crate::device::GpuResources;
 
 pub use dag::{Dag, Plan, StepTime};
 pub use fan_out::fan_out;
+pub use graph::fan_out_staged;
 /// A scope's level, [`ScopeTime::level`]'s type: re-exported so that
 /// [`scope!`](crate::scope)'s expansion names it, and a caller needs no
 /// `log` edge for its scopes.
 pub use log::Level;
-pub use scope::{Scope, ScopeTime};
+pub use scope::{Scope, ScopeTime, Stage};
 pub use upload::{unpack_lower_in_place, upload, upload_triangle};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]

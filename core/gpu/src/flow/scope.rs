@@ -146,7 +146,7 @@ impl Drop for Installed {
 }
 
 /// Run `f` with `context` as this thread's, then put the previous back.
-fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
     let _restore = Installed(CONTEXT.with(|c| c.replace(context)));
     f()
 }
@@ -224,6 +224,110 @@ pub(crate) fn on_gpu<T>(context: Option<&Context>, gpu: usize, f: impl FnOnce() 
     with_context(tagged, f)
 }
 
+/// The row `name` at `level` under `context`'s open scope, made the first
+/// time: its index.
+fn row_of(context: &Context, level: Level, name: &'static str) -> usize {
+    let mut rows = locked(&context.tree);
+    let (parent, gpu) = (context.current, context.gpu);
+    rows.iter()
+        .position(|r| r.parent == parent && r.name == name && r.gpu == gpu)
+        .unwrap_or_else(|| {
+            rows.push(ScopeTime {
+                name,
+                level,
+                parent,
+                gpu,
+                count: 0,
+                total: Duration::ZERO,
+                syncs: 0,
+                blocked: Duration::ZERO,
+            });
+            rows.len() - 1
+        })
+}
+
+/// Close row `row` of `tree` after `elapsed`, its host waits those since
+/// `waits` ([`sync_meter`]'s when it opened).
+fn close_row(tree: &Tree, row: usize, elapsed: Duration, waits: (u64, Duration)) {
+    let (syncs, blocked) = sync_meter();
+    if let Some(row) = locked(tree).get_mut(row) {
+        row.count += 1;
+        row.total += elapsed;
+        row.syncs += syncs.saturating_sub(waits.0);
+        row.blocked += blocked.saturating_sub(waits.1);
+    }
+}
+
+/// Under the run's `sync_stages` (`sync`), each of `streams` synced, where
+/// a stage ends.
+fn sync_stage<'s>(sync: bool, streams: impl IntoIterator<Item = &'s Stream>) -> Status {
+    if sync {
+        for stream in streams {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "sync_stages, a measurement off by default, syncs the streams a stage ran on where it ends, so its time is the device's (docs/diagnostics.md, \"Scopes\")"
+            )]
+            stream.sync()?;
+        }
+    }
+    Ok(())
+}
+
+/// SPIKE: a staged pass's middle stage ([`fan_out_staged`]): a scope's row
+/// held open across the tasks of a graph, opened by one and ended by
+/// another, so it is `Send` and pushes no profiler range (a range is a
+/// thread's). Its row records as a scope's does, under the scope open at
+/// the pass's call, and the GPUs' scopes nest under it.
+///
+/// [`fan_out_staged`]: crate::flow::fan_out_staged
+pub struct Stage {
+    /// The context nested under its row, and when it opened; `None` with
+    /// no step context.
+    open: Option<(Context, Instant, (u64, Duration))>,
+}
+
+impl Stage {
+    /// The stage `name` under `context`'s open scope, at `debug`.
+    pub(crate) fn open(context: Option<&Context>, name: &'static str) -> Stage {
+        let open = context.map(|c| {
+            let row = row_of(c, Level::Debug, name);
+            let nested = Context {
+                current: Some(row),
+                gpu: None,
+                ..c.clone()
+            };
+            (nested, Instant::now(), sync_meter())
+        });
+        Stage { open }
+    }
+
+    /// The context nested under its row, for a GPU's task.
+    pub(crate) fn context(&self) -> Option<Context> {
+        self.open.as_ref().map(|(c, _, _)| c.clone())
+    }
+
+    /// End the stage as [`Scope::end`] ends one: under the run's
+    /// [`Bus::sync_stages`](crate::flow::Bus::sync_stages), each of
+    /// `streams` synced first; then its row closed.
+    ///
+    /// # Errors
+    /// A sync's: a fault of the enqueued work, surfaced here.
+    pub fn end<'s>(self, streams: impl IntoIterator<Item = &'s Stream>) -> Status {
+        sync_stage(self.open.as_ref().is_some_and(|o| o.0.sync), streams)
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        // The nested context's open scope is the stage's own row.
+        if let Some((context, start, waits)) = self.open.take()
+            && let Some(row) = context.current
+        {
+            close_row(&context.tree, row, start.elapsed(), waits);
+        }
+    }
+}
+
 /// Where a scope records when it drops, and whether a stage end syncs.
 struct Record {
     step: &'static str,
@@ -257,25 +361,8 @@ impl Scope {
         let record = CONTEXT.with(|c| {
             let mut c = c.borrow_mut();
             let context = c.as_mut()?;
-            let mut rows = locked(&context.tree);
-            let (parent, gpu) = (context.current, context.gpu);
-            let row = rows
-                .iter()
-                .position(|r| r.parent == parent && r.name == name && r.gpu == gpu)
-                .unwrap_or_else(|| {
-                    rows.push(ScopeTime {
-                        name,
-                        level,
-                        parent,
-                        gpu,
-                        count: 0,
-                        total: Duration::ZERO,
-                        syncs: 0,
-                        blocked: Duration::ZERO,
-                    });
-                    rows.len() - 1
-                });
-            drop(rows);
+            let parent = context.current;
+            let row = row_of(context, level, name);
             context.current = Some(row);
             Some(Record {
                 step: context.step,
@@ -314,16 +401,7 @@ impl Scope {
     /// # Errors
     /// A sync's: a fault of the enqueued work, surfaced here.
     pub fn end<'s>(self, streams: impl IntoIterator<Item = &'s Stream>) -> Status {
-        if self.record.as_ref().is_some_and(|r| r.sync) {
-            for stream in streams {
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "sync_stages, a measurement off by default, syncs the streams a stage ran on where it ends, so its time is the device's (docs/diagnostics.md, \"Scopes\")"
-                )]
-                stream.sync()?;
-            }
-        }
-        Ok(())
+        sync_stage(self.record.as_ref().is_some_and(|r| r.sync), streams)
     }
 }
 
@@ -333,13 +411,7 @@ impl Drop for Scope {
         let Some(record) = self.record.take() else {
             return;
         };
-        let (syncs, blocked) = sync_meter();
-        if let Some(row) = locked(&record.tree).get_mut(record.row) {
-            row.count += 1;
-            row.total += elapsed;
-            row.syncs += syncs.saturating_sub(self.waits.0);
-            row.blocked += blocked.saturating_sub(self.waits.1);
-        }
+        close_row(&record.tree, record.row, elapsed, self.waits);
         CONTEXT.with(|c| {
             if let Some(context) = c.borrow_mut().as_mut() {
                 context.current = record.previous;
