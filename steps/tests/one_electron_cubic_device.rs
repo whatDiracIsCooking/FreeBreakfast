@@ -63,7 +63,9 @@ const BAR: f64 = 1e-10;
 /// with `edit` applied to the config, executed, with its times.
 fn executed(edit: impl FnOnce(&mut Config)) -> (Plan<MainBus>, Vec<StepTime>) {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.hessian.as_mut().expect("[hessian]").first_order_fock = true;
+    config
+        .options_mut::<fb_steps::HessianStep>()
+        .first_order_fock = true;
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)
@@ -258,7 +260,7 @@ fn the_skew_waters_one_electron_cubic_terms_match_their_definitions() {
 fn the_batched_store_gives_the_whole_stores_terms() {
     let (whole, _) = executed(|_| {});
     let (batched, _) = executed(|c| {
-        c.hessian.as_mut().unwrap().one_electron_bytes = Some(0);
+        c.options_mut::<fb_steps::HessianStep>().one_electron_bytes = Some(0);
     });
     assert!(
         batched.output(HessianShellStep).kinetic().is_empty(),

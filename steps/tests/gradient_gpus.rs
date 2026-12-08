@@ -61,7 +61,7 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     // iterations, is part of what is compared.
     let mut config = common::reference_config(&water(), "gradient_gpus_");
     config.calculation = Some(Calculation::Gradient);
-    config.gradient = Some(GradientTable::default());
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.resources.devices = devices.to_vec();
     let scf = config.scf.as_mut().unwrap();
     scf.max_iterations = 200;

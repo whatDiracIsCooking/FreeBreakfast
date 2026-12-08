@@ -26,9 +26,9 @@
 //! [`Tables`], and a table no row and no field of [`Config`] names is
 //! refused at its line. A step whose table still has options of its own
 //! on [`Config`] (`[guess]`, `[eri]`, `[scf]`, `[localization]`,
-//! `[stability]`, `[multipoles]`, `[gradient]`, `[hessian]`, `[cubic]`,
-//! `[mp2]`) has `()` for its `Options` until its issue converts it, and
-//! its row of `bus`'s optional tables keeps it.
+//! `[stability]`, `[multipoles]`, `[mp2]`) has `()` for its `Options`
+//! until its issue converts it, and its row of `bus`'s optional tables
+//! keeps it.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -51,7 +51,7 @@ use crate::steps::{
 /// intermediates"): the constant closure planning and the write default
 /// will read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StepKind {
+pub enum StepKind {
     /// A method's energy: `scf`, `mp2`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
@@ -67,8 +67,10 @@ pub(crate) enum StepKind {
 /// `fb_core_gpu::flow::Step`'s, which name none (`docs/step.tmp.md`, "The
 /// trait, item by item"). Its files have no default, so a step without
 /// them does not compile into the list or into [`plan`](crate::plan); its
-/// report says nothing by default.
-pub(crate) trait Entry: Step<MainBus> {
+/// report says nothing by default. Public in a private module, so no crate
+/// outside names it, but a test outside reads a step's options by its type
+/// ([`Config::options`]).
+pub trait Entry: Step<MainBus> {
     /// The step's table as a type (`docs/step.tmp.md`, "Options"): its
     /// fields the table's keys, its `Default` the absent table;
     /// [`StepTable`] for a step whose table holds `load` and `write`
@@ -112,9 +114,7 @@ pub(crate) trait Entry: Step<MainBus> {
 /// What every step's table has, which the registry reads of a step's
 /// [`Entry::Options`] (`docs/step.tmp.md`, "Options"): a serde type
 /// refusing an unknown key, whose `Default` is the absent table.
-pub(crate) trait Table:
-    DeserializeOwned + Default + Clone + std::fmt::Debug + Send + Sync
-{
+pub trait Table: DeserializeOwned + Default + Clone + std::fmt::Debug + Send + Sync {
     /// Whether the config parses the table through the registry: false
     /// for `()` alone, the `Options` of a step whose table is still a
     /// field of [`Config`].
@@ -193,6 +193,22 @@ impl Tables {
     pub(crate) fn get<S: Entry>(&self) -> &S::Options {
         let entry = self.0.get(S::TABLE).and_then(|(o, _)| o.downcast_ref());
         entry.unwrap_or_else(|| panic!("[{}] is no table the registry parses", S::TABLE))
+    }
+
+    /// Step `S`'s options to change in place, copied first where another
+    /// config shares them.
+    ///
+    /// # Panics
+    /// As [`Tables::get`].
+    pub(crate) fn get_mut<S: Entry>(&mut self) -> &mut S::Options {
+        let copy = self.get::<S>().clone();
+        let entry = self.0.get_mut(S::TABLE).map(|(o, _)| o);
+        let entry = entry.unwrap_or_else(|| panic!("[{}] has no entry", S::TABLE));
+        if Arc::get_mut(entry).is_none() {
+            *entry = Arc::new(copy);
+        }
+        let options = Arc::get_mut(entry).and_then(|o| o.downcast_mut());
+        options.unwrap_or_else(|| panic!("[{}] is no table the registry parses", S::TABLE))
     }
 
     /// Where the document wrote the table `table`, `<file>:<line>`; `None`
@@ -504,7 +520,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 24, "the step tables the registry parses");
+        assert_eq!(parsed, 27, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),

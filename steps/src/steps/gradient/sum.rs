@@ -7,16 +7,17 @@
 //! load reads and whose `sum_over_atoms`, `max_abs`, `rms` and `terms`
 //! are a report's, never read back.
 
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde::Deserialize;
 
-use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
+use crate::registry::Table;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, StepKind, aux_basis, read_record, table};
+use crate::steps::{Entry, StepKind, aux_basis, read_record};
 
 use super::df::DfGradientStep;
 use super::{FILE, RECORD, TERMS, check_record, largest_and_rms, read_rows, write_record};
@@ -24,6 +25,79 @@ use super::{FILE, RECORD, TERMS, check_record, largest_and_rms, read_rows, write
 /// The `gradient` step.
 #[derive(Clone, Copy)]
 pub struct GradientStep;
+
+/// `[gradient]`: the analytic nuclear gradient of the closed-shell
+/// DF-RHF, every key at its default when absent (`docs/gradient.md`,
+/// "Config"). Setup refuses an open shell, `Unsupported` at the line of
+/// `[molecule]`'s spin: the gradient is the closed shell's. An unknown key
+/// is refused as parsing refuses one, naming it and its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, GradientStep};
+///
+/// let base = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert!(!config.options::<GradientStep>().terms && config.scf.is_some());
+/// let text = format!("{base}[gradient]\nterms = true\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert!(config.options::<GradientStep>().terms);
+/// let error = Config::parse(&format!("{base}[gradient]\nfused = true\n"), Path::new("."))
+///     .unwrap_err();
+/// assert!(error.message.starts_with("config:9: unknown field `fused`"), "{}", error.message);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct GradientTable {
+    /// The terms apart: the gradient pass split into its Coulomb and
+    /// exchange parts, and `gradient.json` holding each of the six terms
+    /// beside their sum. Default false: one fused pass, the sum alone.
+    pub terms: bool,
+    /// Whether the `gradient` step reads its files from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `gradient` step writes its files at its end, `gradient.json` and `gradient.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Table for GradientTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the config asks for the gradient: under `"mp2_gradient"`,
+    /// whose gradient's files are `[mp2_gradient]`'s, a load or write
+    /// refused, `[gradient]` giving it `terms` alone; an open shell
+    /// refused, `Unsupported` at `[molecule]`'s spin line.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.requests::<GradientStep>() {
+            return Ok(());
+        }
+        if config.calculation == Some(Calculation::Mp2Gradient)
+            && (self.load || self.write.is_some())
+        {
+            return Err(Error::config(format!(
+                "{}: [gradient] load or write beside calculation = \"mp2_gradient\", \
+                 whose gradient's files are [mp2_gradient]'s",
+                config.tables.at(GradientStep::TABLE).unwrap_or_default()
+            )));
+        }
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: calculation = \"gradient\" is the \
+                 closed-shell DF-RHF gradient",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        Ok(())
+    }
+}
 
 /// The gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr; its
 /// six terms under `[gradient] terms`; and the SCF's final commutator,
@@ -83,10 +157,10 @@ impl Step<MainBus> for GradientStep {
     /// `n_atom × 3`.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[gradient]`, and for a load beside
-    /// `[gradient] terms` or a `gradient.json` that is not the record.
+    /// `InvalidConfig` for a load beside `[gradient] terms` or a
+    /// `gradient.json` that is not the record.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GradientOutput> {
-        let options = table::<Self, _>(shared.config.gradient.as_ref())?;
+        let options = shared.options::<Self>();
         check_record::<Self, Record>(shared, options.terms, RECORD)?;
         let len = 3 * shared.dims.n_atom;
         Ok(GradientOutput {
@@ -156,7 +230,7 @@ impl Step<MainBus> for GradientStep {
 
 /// `gradient.json` and `gradient.npy` (the module doc's "Its files").
 impl Entry for GradientStep {
-    type Options = ();
+    type Options = GradientTable;
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {

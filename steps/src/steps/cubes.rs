@@ -4,12 +4,19 @@
 //! ([`sum_splits`]), and each one of the step's files, a `.npy` of shape
 //! `[3 n_atom; 3]` in C order as it is held (`docs/step_files.md`,
 //! "Files"), read in place of the work by its load, which writes the
-//! bytes it read ([`cubes`]); with them the file lists, and the pure
-//! pieces of `df_cubic` and `cubic_response` that need no step.
+//! bytes it read ([`cubes`]); with them the file lists, the pure
+//! pieces of `df_cubic` and `cubic_response` that need no step, and
+//! `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
+//! what the four share since `cubic.rs` is at its length's ceiling.
 
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_integrals::df_eri::EriManager;
+use serde::Deserialize;
 
-use crate::bus::{Dims, Shared};
+use crate::bus::{Config, Dims, EriMode, Shared};
+use crate::registry::Table;
+use crate::steps::cubic::CubicStep;
+use crate::steps::hessian::sum::HessianStep;
 use crate::steps::{Entry, input};
 
 /// `one_electron_cubic`'s files, E3's four terms then E2's three, in the `Output`'s
@@ -133,4 +140,96 @@ pub(crate) fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
     ]
     .into_iter()
     .all(|e| e.is_some_and(|e| i32::try_from(e).is_ok()))
+}
+
+/// `[cubic]`: the analytic cubic force constants of the closed-shell
+/// DF-RHF, after the Hessian (`docs/cubic.md`, "Config"), every key at its
+/// default when absent. `calculation = "cubic"` reads it beside
+/// `[hessian]`, whose `first_order_fock` it sets and whose `tolerance`
+/// defaults to 1e-10 beside it, a set value kept: the 2n + 1 cubic is first
+/// order in the CPHF's residual (`docs/cubic.md`, "The CPHF's residual").
+/// Setup refuses, `Unsupported`: an open shell, at `[molecule]`'s spin
+/// line; a basis past the cubic kernels' reach
+/// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[hessian] cross_pair_threshold`,
+/// whose localized pairs the first-order stores do not take. `[hessian]
+/// first_order_fock = false` beside it is refused, `InvalidConfig`.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, CubicStep, HessianStep};
+///
+/// let base = "calculation = \"cubic\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert!(!config.options::<CubicStep>().terms);
+/// let hessian = config.options::<HessianStep>();
+/// assert_eq!((hessian.tolerance, hessian.first_order_fock), (1e-10, true));
+/// let set = format!("{base}[hessian]\ntolerance = 1e-8\n[cubic]\nterms = true\n");
+/// let config = Config::parse(&set, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<HessianStep>().tolerance, 1e-8);
+/// assert!(config.options::<CubicStep>().terms);
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CubicTable {
+    /// The four groups E3, E2, E1 and E0 apart: `cubic.json`'s `terms`,
+    /// each group's norm and, where it has them, its Coulomb and exchange
+    /// parts', and `cubic_<group>.npy` beside the sum. Default false: the
+    /// sum alone.
+    pub terms: bool,
+    /// Whether the `cubic` step reads `cubic.npy` and `cubic.json` from
+    /// the run's input instead of summing the groups. Default false.
+    pub load: bool,
+    /// Whether the `cubic` step writes its files at its end; absent, the
+    /// step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Table for CubicTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the config asks for the cubic: refuse an open shell and
+    /// `[hessian] cross_pair_threshold`, `Unsupported`, a basis past
+    /// [`EriManager::cubic_reach`], and `[hessian] first_order_fock =
+    /// false`, `InvalidConfig`.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.requests::<CubicStep>() {
+            return Ok(());
+        }
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [molecule] multiplicity = {}: [cubic] is the closed-shell DF-RHF cubic \
+                 force constants",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        if config.requests::<HessianStep>() {
+            let hessian = config.options::<HessianStep>();
+            let at = config.tables.at(HessianStep::TABLE).unwrap_or_default();
+            if hessian.cross_pair_threshold.is_some() {
+                return Err(Error::unsupported(format!(
+                    "{at}: [hessian] cross_pair_threshold beside [cubic], whose first-order \
+                     stores take every occupied pair"
+                )));
+            }
+            if !hessian.first_order_fock {
+                return Err(Error::config(format!(
+                    "{at}: [hessian] first_order_fock = false beside [cubic], whose steps read \
+                     its stacks"
+                )));
+            }
+        }
+        if config.eri.as_ref().is_some_and(|e| e.mode == EriMode::Df) {
+            let at = config.tables.at(CubicStep::TABLE).unwrap_or_default();
+            EriManager::cubic_reach(&dims.eri)
+                .map_err(|e| e.with_context(format!("{at}: [cubic]")))?;
+        }
+        Ok(())
+    }
 }

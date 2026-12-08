@@ -53,9 +53,7 @@ const TERM_BAR: f64 = 1e-8;
 fn executed(one_electron_bytes: Option<u64>) -> (Plan<MainBus>, Vec<StepTime>) {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
     config
-        .hessian
-        .as_mut()
-        .expect("[hessian]")
+        .options_mut::<fb_steps::HessianStep>()
         .one_electron_bytes = one_electron_bytes;
     let mut dag = Dag::new();
     dag.add(OverlapStep)

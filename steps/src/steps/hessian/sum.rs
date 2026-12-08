@@ -35,7 +35,7 @@ use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessianStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_file, read_record, table, write_file};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_file, read_record, write_file};
 use crate::write::write_json;
 
 use super::ORIGIN;
@@ -369,11 +369,11 @@ impl Step<MainBus> for HessianStep {
     /// terms on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]`, and for a load beside
-    /// `[hessian] terms` or a `hessian.json` that is not the record;
-    /// syevd's size query's failure.
+    /// `InvalidConfig` for a load beside `[hessian] terms` or a
+    /// `hessian.json` that is not the record; syevd's size query's
+    /// failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianOutput> {
-        let options = table::<Self, _>(shared.config.hessian.as_ref())?;
+        let options = shared.options::<Self>();
         if shared.config.loads(Self::NAME) {
             if options.terms {
                 return Err(Error::config(
@@ -453,7 +453,7 @@ impl Step<MainBus> for HessianStep {
         out.passes = response.passes();
         out.residual = response.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
 
-        let highest = table::<Self, _>(shared.config.hessian.as_ref())?.moment_derivatives;
+        let highest = shared.options::<Self>().moment_derivatives;
         let lwork = held.gpu(GPU0).syevd_lwork(x)?;
         let (_, _, harmonic, infrared) = harmonic_layout(&shared.dims, lwork, highest);
         let moments_scope = scope!("moment derivatives");
@@ -557,7 +557,7 @@ fn rows(h: &[f64], x: usize) -> Value {
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").
 impl Entry for HessianStep {
-    type Options = ();
+    type Options = super::HessianTable;
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {

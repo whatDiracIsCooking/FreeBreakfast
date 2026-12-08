@@ -113,7 +113,7 @@ fn config(case: &Value, full: bool) -> Config {
     // from the SAD guess.
     let mut config = common::reference_config(case, "gradient_");
     config.calculation = Some(Calculation::Gradient);
-    config.gradient = Some(GradientTable::default());
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
     let scf = config.scf.as_mut().unwrap();
     scf.max_iterations = 200;
@@ -126,7 +126,7 @@ fn config(case: &Value, full: bool) -> Config {
 /// the whole chain with `full`, else its SCF loaded.
 fn gradient(case: &Value, terms: bool, full: bool) -> Found {
     let mut config = config(case, full);
-    config.gradient.as_mut().unwrap().terms = terms;
+    config.options_mut::<fb_steps::GradientStep>().terms = terms;
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged());

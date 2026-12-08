@@ -52,7 +52,7 @@ fn the_mp2_phases_report_their_stages() {
         let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
         if gradient {
             config.calculation = Some(Calculation::Mp2Gradient);
-            config.gradient = Some(GradientTable::default());
+            *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
         }
         config.sync_stages = true;
         let run = fb_steps::run(config, Backing::Real).expect("the calculation runs");

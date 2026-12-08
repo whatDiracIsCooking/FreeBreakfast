@@ -177,11 +177,7 @@ pub(crate) fn second_derivative_runs(
     shared: &Shared,
     layout: &HessianLayout,
 ) -> Option<Vec<Range<usize>>> {
-    let limit = shared
-        .config
-        .hessian
-        .as_ref()
-        .and_then(|h| h.one_electron_bytes);
+    let limit = shared.options::<crate::HessianStep>().one_electron_bytes;
     let lengths = lengths(&shared.dims);
     let whole = bytes(&lengths).is_some_and(|b| b <= shared.host_cap)
         && limit.is_none_or(|l| bytes(&lengths[..3]).is_some_and(|b| b <= l));
@@ -199,11 +195,7 @@ pub(crate) fn second_derivative_runs(
 /// builds each batch's S^x, T^x and V^x (the module doc's "Past the host
 /// cap"). The second derivatives leave first ([`second_derivative_runs`]).
 pub(crate) fn holds_first_derivatives(shared: &Shared) -> bool {
-    let limit = shared
-        .config
-        .hessian
-        .as_ref()
-        .and_then(|h| h.one_electron_bytes);
+    let limit = shared.options::<crate::HessianStep>().one_electron_bytes;
     let lengths = lengths(&shared.dims);
     bytes(&lengths[3..]).is_some_and(|b| b <= shared.host_cap)
         && limit.is_none_or(|l| bytes(&lengths[3..6]).is_some_and(|b| b <= l))

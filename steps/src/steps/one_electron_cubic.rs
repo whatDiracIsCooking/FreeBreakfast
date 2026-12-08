@@ -106,9 +106,7 @@ impl OneElectronCubicOutput {
 /// [`RUN_BYTES`] without it, one at the least and `3 n_atom` at the most.
 fn weight_run(shared: &Shared) -> usize {
     let n = shared.dims.n_ao;
-    let bytes = (shared.config.hessian.as_ref())
-        .and_then(|h| h.one_electron_bytes)
-        .unwrap_or(RUN_BYTES);
+    let bytes = (shared.options::<crate::HessianStep>().one_electron_bytes).unwrap_or(RUN_BYTES);
     let per = (2 * n * n * size_of::<f64>()) as u64;
     let fits = usize::try_from(bytes / per.max(1)).unwrap_or(usize::MAX);
     fits.clamp(1, 3 * shared.dims.n_atom)

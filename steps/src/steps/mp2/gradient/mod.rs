@@ -157,7 +157,7 @@ fn dim<S: Step<MainBus>>(n: usize) -> Result<i32> {
 /// Whether the plan splits the gradient's terms: `[gradient] terms`, false
 /// with no `[gradient]` (a caller's own `Dag`).
 fn terms(config: &Config) -> bool {
-    config.gradient.as_ref().is_some_and(|g| g.terms)
+    config.requests::<crate::GradientStep>() && config.options::<crate::GradientStep>().terms
 }
 
 /// Setup's refusal of step `S`'s write (`writes`) or load beside

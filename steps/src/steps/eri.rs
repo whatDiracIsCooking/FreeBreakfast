@@ -176,8 +176,8 @@ impl Step<MainBus> for EriStep {
         // terms' batch of columns: the larger of the two, each.
         // A basis past the derivative kernels has neither: the Hessian's
         // steps refuse it (`EriManager::derivatives_reach`).
-        let least = match (&shared.config.hessian, &shared.aux) {
-            (Some(_), Some(aux)) if EriManager::derivatives_reach(&d.eri).is_ok() => {
+        let least = match (shared.config.requests::<crate::HessianStep>(), &shared.aux) {
+            (true, Some(aux)) if EriManager::derivatives_reach(&d.eri).is_ok() => {
                 let run = Some(atom_batch(shared, budget.gpus()))
                     .filter(|&s| s > 0)
                     .map_or((0, 0), |s| batch_least(shared, aux, s));
@@ -197,8 +197,8 @@ impl Step<MainBus> for EriStep {
         // (`EriManager::cubic_first_order_least`) and E1's three-centre
         // walk's (`EriManager::three_center_walk_least`), past the cubic
         // kernels' reach none, which `df_cubic` refuses.
-        let least = match (&shared.config.cubic, &shared.aux) {
-            (Some(_), Some(aux)) if EriManager::cubic_reach(&d.eri).is_ok() => {
+        let least = match (shared.config.requests::<crate::CubicStep>(), &shared.aux) {
+            (true, Some(aux)) if EriManager::cubic_reach(&d.eri).is_ok() => {
                 let (o, gpus) = (d.n_beta, budget.gpus());
                 let pass = EriManager::three_center_least(&d.eri, aux, (o, o), 1, gpus);
                 let first = EriManager::cubic_first_order_least(&d.eri, aux, o, gpus);
