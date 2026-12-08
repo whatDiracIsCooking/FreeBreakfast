@@ -1,8 +1,11 @@
-//! The closed-shell orbital Hessian's product on gpu0, over a J/K pass its
-//! caller hands it: the CPHF's operator, and the stability check's, singlet
-//! and triplet; and its tenants of the loop's layout, TRAH's and the
+//! The orbital Hessian's product on gpu0, over a J/K pass its caller
+//! hands it: the closed shell's, the CPHF's operator, and the stability
+//! check's, singlet and triplet, and ROHF's, the check's at an open shell
+//! (`open`); and its tenants of the loop's layout, TRAH's and the
 //! instability follow's ([`HessianSpans`]), with the diagonal each is
 //! handed.
+
+mod open;
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -45,6 +48,10 @@ use crate::{GPU0, LEFT, OP_N, OP_T};
 /// `stability(external=True)` diagonalizes, itself (not twice it). The
 /// weights are the mode: J's block zero, K's −½.
 ///
+/// **The open mode**, ROHF's Hessian at an open shell
+/// ([`OrbitalHessian::open`]), is the module `open`'s, documented at its
+/// constructor.
+///
 /// It borrows what the product reads; the buffers it writes are the
 /// caller's, so one caller may lend them to other work between products.
 /// The J/K pass is a function with `Eri::build_jk`'s shape (densities,
@@ -56,9 +63,24 @@ pub struct OrbitalHessian<'a> {
     o: usize,
     c_o: Part<'a, f64>,
     c_v: Part<'a, f64>,
-    gap: Part<'a, f64>,
+    diagonal: Diagonal<'a>,
     weights: &'a [f64],
     fp32: bool,
+}
+
+/// What the product's one-electron part reads.
+#[derive(Clone, Copy)]
+enum Diagonal<'a> {
+    /// The closed shell's gaps `ε_a − ε_i` at `a + n_vir i`.
+    Gaps(Part<'a, f64>),
+    /// The open shell's: its `n_beta` doubly occupied orbitals, C's
+    /// columns from them on, and the spin Fock matrices in the MO basis,
+    /// `n²` each ([`OrbitalHessian::spin_fock`]).
+    Open {
+        beta: usize,
+        c_sv: Part<'a, f64>,
+        fock: (Part<'a, f64>, Part<'a, f64>),
+    },
 }
 
 impl<'a> OrbitalHessian<'a> {
@@ -87,7 +109,7 @@ impl<'a> OrbitalHessian<'a> {
             o,
             c_o,
             c_v,
-            gap,
+            diagonal: Diagonal::Gaps(gap),
             weights,
             fp32: false,
         }
@@ -130,18 +152,19 @@ impl<'a> OrbitalHessian<'a> {
     /// `left = 2 C_v U` (`n × o m`), one J/K pass by `jk` over the `m`
     /// densities `L C_oᵀ + C_o Lᵀ` into the first `m` of `sums` (each
     /// `n²`), `half = G C_o` (`n × o m`), then `(ε_a − ε_i) ∘ U + C_vᵀ
-    /// half`, everything on gpu0's stream.
+    /// half`, everything on gpu0's stream. In the open mode the product
+    /// is ROHF's, each column two densities ([`OrbitalHessian::open`]).
     ///
     /// # Errors
     /// `jk`'s or an enqueue's failure.
     #[debug_requires(
-        le!(1, m) && le!(m, sums.len())
-            && le!((self.n - self.o) * self.o * m, input.len())
-            && le!((self.n - self.o) * self.o * m, output.len())
-            && le!(self.n * self.o * m, left.len())
-            && le!(self.n * self.o * m, half.len())
+        le!(1, m) && le!(self.densities(m), sums.len())
+            && le!(self.order() * m, input.len())
+            && le!(self.order() * m, output.len())
+            && le!(self.n * self.o * self.densities(m), left.len())
+            && le!(self.n * self.o * self.densities(m), half.len())
             && le!(2 * sums.len() * sums.len(), self.weights.len()),
-        "a column and at most the sums, and every block and the weights hold them"
+        "a column's densities at most the sums, and every block and the weights hold them"
     )]
     pub fn apply<F>(
         &self,
@@ -158,6 +181,13 @@ impl<'a> OrbitalHessian<'a> {
     where
         F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
+        let gap = match self.diagonal {
+            Diagonal::Gaps(gap) => gap,
+            Diagonal::Open { beta, c_sv, fock } => {
+                let lent = (left, half, sums);
+                return self.apply_open(held, jk, lent, (input, m), output, (beta, c_sv, fock));
+            }
+        };
         let (n, o) = (self.n, self.o);
         let (v, no) = (n - o, n * o);
         let vo = v * o;
@@ -197,7 +227,7 @@ impl<'a> OrbitalHessian<'a> {
                 ni,
             )?;
         }
-        gpu.dgmm(LEFT, vo_i, mi, input, vo_i, &self.gap, output, vo_i)?;
+        gpu.dgmm(LEFT, vo_i, mi, input, vo_i, &gap, output, vo_i)?;
         gpu.gemm(
             OP_T,
             OP_N,

@@ -15,9 +15,10 @@ use crate::steps::scf::stability::StabilityStep;
 /// ([`StabilityStep`](crate::StabilityStep)), every key at its default
 /// when absent. Its presence plans the `stability` step, beside no
 /// `calculation` or `calculation = "rhf"`, `"localization"`, `"gradient"`
-/// or `"hessian"`. Setup refuses an open shell, `Unsupported` at the line
-/// of `[molecule]`'s spin: the ROHF and UHF checks need the open-shell
-/// orbital Hessian, which is not built. A key out of range is
+/// or `"hessian"`. At an open shell the check is ROHF → ROHF, `kind =
+/// "singlet"`'s; setup refuses `"triplet"` and `"both"` there,
+/// `Unsupported` at the line of `[molecule]`'s spin: ROHF → UHF is not
+/// built. A key out of range is
 /// `InvalidConfig`, naming it.
 ///
 /// ```
@@ -43,7 +44,7 @@ pub struct StabilityTable {
     /// `"singlet"`, RHF → RHF.
     pub kind: StabilityKind,
     /// The lowest eigenvalues found, each kind's, at least 1 and at most the rotations
-    /// `n_vir n_occ`. Default 1: the verdict rests on the lowest alone.
+    /// (`fb_scf::OrbitalHessian::rotations`, `n_vir n_occ` at a closed shell). Default 1: the verdict rests on the lowest alone.
     pub roots: usize,
     /// The Davidson's absolute tolerance on each eigenpair's residual
     /// norm `‖M x − λ x‖`, and the stability bar: the solution is stable
@@ -86,28 +87,28 @@ impl Table for StabilityTable {
         self.write
     }
 
-    /// Where the document wrote `[scf.stability]`: refuse an open shell,
-    /// `Unsupported` at `[molecule]`'s spin line; `roots` of 0 or past the
-    /// rotations `n_vir n_occ`, a tolerance that is not a positive finite
+    /// Where the document wrote `[scf.stability]`: refuse an open shell's
+    /// `"triplet"` and `"both"`, `Unsupported` at `[molecule]`'s spin
+    /// line; `roots` of 0 or past the rotations, a tolerance that is not a positive finite
     /// number and a `max_iterations` of 0, `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<StabilityStep>() {
             return Ok(());
         }
         let molecule = &config.molecule;
-        if dims.n_alpha != dims.n_beta {
+        if dims.n_alpha != dims.n_beta && self.kind != StabilityKind::Singlet {
             return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [scf.stability] checks the closed shell's RHF; the \
-                 ROHF and UHF checks need the open-shell orbital Hessian, not built",
+                "{}: [molecule] multiplicity = {}: [scf.stability] checks an open shell's ROHF \
+                 alone, kind = \"singlet\"; ROHF → UHF is not built",
                 molecule.at, molecule.multiplicity
             )));
         }
         let at = config.tables.at(StabilityStep::TABLE).unwrap_or_default();
-        let rotations = dims.n_ao.saturating_sub(dims.n_beta) * dims.n_beta;
+        let (n, a, b) = (dims.n_ao, dims.n_alpha.min(dims.n_ao), dims.n_beta);
+        let rotations = fb_scf::OrbitalHessian::rotations((n, a, b.min(a)));
         if self.roots == 0 || self.roots > rotations {
             return Err(Error::config(format!(
-                "{at}: [scf.stability] roots = {}, not between 1 and the {rotations} rotations \
-                 n_vir n_occ",
+                "{at}: [scf.stability] roots = {}, not between 1 and the {rotations} rotations",
                 self.roots
             )));
         }
@@ -133,7 +134,7 @@ impl Table for StabilityTable {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityKind {
-    /// `"singlet"`: RHF → RHF, `A + B`.
+    /// `"singlet"`: RHF → RHF, `A + B`; at an open shell ROHF → ROHF.
     #[default]
     Singlet,
     /// `"triplet"`: RHF → UHF, the triplet `A + B`, with no Coulomb term.

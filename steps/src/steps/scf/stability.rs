@@ -1,5 +1,5 @@
-//! The RHF solution's stability check, RHF → RHF and RHF → UHF, the
-//! `stability` step (`docs/programming_model.md`, "The MainBus and its
+//! The SCF solution's stability check, RHF → RHF and RHF → UHF, and
+//! ROHF → ROHF at an open shell, the `stability` step (`docs/programming_model.md`, "The MainBus and its
 //! steps"). This module is private, so rustdoc publishes no page for this
 //! header; the spec is on [`StabilityStep`]'s page.
 //!
@@ -16,11 +16,9 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, 
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Density, EriManager, JkSum};
 use fb_recipes::davidson::Davidson;
 use fb_scf::OrbitalHessian;
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -29,7 +27,8 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_record};
 
 pub mod options;
-use options::StabilityKind;
+mod record;
+use record::{RECORD, Record, check_record, kinds, record, set_record};
 
 /// The RHF solution's stability check (`[scf.stability]`): `stability`, after
 /// the SCF, closed shell only, on gpu0 under the [`EriManager`]'s lock
@@ -75,6 +74,18 @@ use options::StabilityKind;
 /// of 64 syevd's work buffer and flag; and their pinned ends: the kinds'
 /// solves run one after the other in the same scratch. On the heap, each kind's eigenvalues and residuals, and the pass's J/K
 /// weights.
+///
+/// **At an open shell** (`n_alpha > n_beta`), `kind = "singlet"`, the
+/// default and the one kind setup takes there, is ROHF → ROHF: the
+/// lowest eigenvalues of ROHF's orbital Hessian `M_RO`,
+/// [`OrbitalHessian::open`]'s product, over its closed → open, closed →
+/// virtual and open → virtual rotations, preconditioned by
+/// [`fb_scf::open_gaps`]' estimate, two densities a column against the
+/// alpha orbitals; its spin Fock matrices formed once from the SCF's
+/// Roothaan matrix by one J/K pass ([`OrbitalHessian::spin_fock`]), in
+/// two more `n²` of the scratch, the first two sums its own. PySCF's
+/// `stability.rohf_internal` Hessian is `2 M_RO`. An unstable one is a
+/// saddle point of ROHF.
 #[derive(Clone, Copy)]
 pub struct StabilityStep;
 
@@ -86,10 +97,13 @@ pub struct StabilityOutput {
     /// The J/K weights of a pass of `width` densities, each its own sum.
     weights: HeapSlab<f64>,
     width: usize,
+    /// Whether the shell is open, the check ROHF's.
+    open: bool,
 }
 
 impl StabilityOutput {
-    /// The RHF → RHF check's, with `kind = "singlet"` or `"both"`.
+    /// The RHF → RHF check's, with `kind = "singlet"` or `"both"`; at an
+    /// open shell ROHF → ROHF's.
     #[must_use]
     pub fn singlet(&self) -> Option<&StabilityCheck> {
         self.singlet.as_ref()
@@ -105,6 +119,11 @@ impl StabilityOutput {
     #[must_use]
     pub fn stable(&self) -> bool {
         self.checks().all(|(_, c)| c.stable())
+    }
+
+    /// A check's name in its line: the kind's, `"ROHF"` at an open shell.
+    fn label(&self, name: &'static str) -> &'static str {
+        if self.open { "ROHF" } else { name }
     }
 
     /// The checks made, each with its kind's name, the singlet's first.
@@ -162,25 +181,32 @@ impl StabilityCheck {
     }
 }
 
-/// The densities a pass of the product holds: `roots`, or fewer when the
-/// ERI buffer `[eri] mem_per_gpu` gives holds fewer left factors of
-/// `n_occ` columns at one aux row ([`EriManager::jk_densities`], at the
-/// manager's least, which the `eri` step's only raises); 0 when it holds
-/// none.
+/// The densities a pass of the product holds: `roots` columns' (one a
+/// column, two at an open shell), or fewer whole columns' when the ERI
+/// buffer `[eri] mem_per_gpu` gives holds fewer left factors of `n_alpha`
+/// columns at one aux row ([`EriManager::jk_densities`], at the manager's
+/// least, which the `eri` step's only raises); 0 when it holds no column's.
 fn width(shared: &Shared, n_gpus: usize, roots: usize) -> usize {
     if !shared.config.written::<EriStep>() {
         return 0;
     }
     let eri = shared.options::<EriStep>();
     let dims = &shared.dims;
-    roots.min(EriManager::jk_densities(
+    let per = per_column(dims);
+    let fits = EriManager::jk_densities(
         &dims.eri,
-        (Some(dims.n_beta), 1),
+        (Some(dims.n_alpha), 1),
         (densities(dims), eri.ring),
         eri.mem_per_gpu,
         (0, 0),
         n_gpus,
-    ))
+    );
+    (roots * per).min(fits) / per * per
+}
+
+/// A column's densities: one, two at an open shell.
+fn per_column(dims: &Dims) -> usize {
+    1 + usize::from(dims.n_alpha > dims.n_beta)
 }
 
 /// The step's scratch on gpu0, for `roots` pairs and passes of `w`
@@ -198,9 +224,12 @@ struct Tenants {
     left: Span<f64>,
     half: Span<f64>,
     sums: Vec<Span<f64>>,
-    /// The Ritz vectors, `n_vir n_occ` × the Davidson's block
+    /// The Ritz vectors, the rotations × the Davidson's block
     /// ([`fb_orbital_opt::follow::davidson_block`]).
     vectors: Span<f64>,
+    /// At an open shell, the spin Fock matrices in the MO basis, `n²`
+    /// each.
+    fock: Option<(Span<f64>, Span<f64>)>,
     davidson: Davidson,
 }
 
@@ -218,14 +247,15 @@ impl Tenants {
         lwork: impl FnOnce(usize) -> Result<usize>,
     ) -> Result<Tenants> {
         let dims = &shared.dims;
-        let (n, o) = (dims.n_ao, dims.n_beta);
-        let vo = (n - o) * o;
+        let (n, a, b) = (dims.n_ao, dims.n_alpha, dims.n_beta);
+        let vo = OrbitalHessian::rotations((n, a, b));
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (constants, h_constants) = (device.span(2 * vo), pinned.span(2 * vo));
-        let (left, half) = (device.span(n * o * w), device.span(n * o * w));
+        let (left, half) = (device.span(n * a * w), device.span(n * a * w));
         let sums = (0..w).map(|_| device.span(n * n)).collect();
         let block = fb_orbital_opt::follow::davidson_block(vo, roots);
         let vectors = device.span(vo * block);
+        let fock = (a > b).then(|| (device.span(n * n), device.span(n * n)));
         let s = subspace(vo, roots);
         let davidson = Davidson::new(&mut device, &mut pinned, vo, block, s, lwork)?;
         Ok(Tenants {
@@ -237,6 +267,7 @@ impl Tenants {
             half,
             sums,
             vectors,
+            fock,
             davidson,
         })
     }
@@ -291,14 +322,15 @@ impl Step<MainBus> for StabilityStep {
             )));
         }
         let dims = &shared.dims;
-        let (n, o) = (dims.n_ao, dims.n_beta);
-        if o == 0 || o >= n {
+        let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
+        if o == 0 || a >= n {
             return Err(Error::unsupported(format!(
-                "{}: {o} occupied orbitals of {n} leave no rotation to test",
+                "{}: {o} doubly occupied orbitals and {a} occupied of {n} leave no rotation to \
+                 test",
                 Self::NAME
             )));
         }
-        let (k, vo) = (options.roots, (n - o) * o);
+        let (k, vo) = (options.roots, OrbitalHessian::rotations((n, a, o)));
         let w = width(shared, budget.gpus(), k);
         if w == 0 {
             return Err(Error::unsupported(format!(
@@ -311,7 +343,7 @@ impl Step<MainBus> for StabilityStep {
         let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
         if !(fits_i32(vo.checked_mul(subspace(vo, k)))
             && fits_i32(n.checked_mul(n))
-            && fits_i32(w.checked_mul(n * o)))
+            && fits_i32(w.checked_mul(n * a)))
         {
             return Err(Error::unsupported(format!(
                 "{}: {vo} rotations of {n} AOs past a 32-bit BLAS extent",
@@ -337,11 +369,13 @@ impl Step<MainBus> for StabilityStep {
             triplet: check(triplet),
             weights: budget.heap(2 * w * w),
             width: w,
+            open: a > o,
         })
     }
 
     /// Each kind's lowest eigenvalues by the Davidson over the orbital
-    /// Hessian's product in that mode, the singlet's first.
+    /// Hessian's product in that mode, the singlet's first; at an open
+    /// shell ROHF's, after its spin Fock matrices.
     ///
     /// # Errors
     /// The manager's calls' and the copies' failures; the Davidson's
@@ -359,15 +393,19 @@ impl Step<MainBus> for StabilityStep {
         let options = shared.options::<Self>();
         let dims = &shared.dims;
         let basis = &shared.basis;
-        let (n, o, k, w) = (dims.n_ao, dims.n_beta, options.roots, out.width);
-        let (v, no) = (n - o, n * o);
-        let vo = v * o;
+        let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
+        let (k, w, per) = (options.roots, out.width, per_column(dims));
+        let vo = OrbitalHessian::rotations((n, a, o));
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
+        let jk =
+            &mut |held: &mut Held<'_>, d: (&[Density<'_>], bool), sums: &mut [JkSum<'_, '_>]| {
+                manager.build_jk(&dims.eri, basis, held, d, sums)
+            };
         let eps = scf.epsilon();
-        let c_o = part(scf.c_device(), 0, no);
-        let c_v = part(scf.c_device(), no, n * v);
+        let c = scf.c_device();
+        let (c_o, c_v) = (part(c, 0, n * a), part(c, n * a, n * (n - a)));
 
         let t = Tenants::new(shared, k, w, |s| held.gpu(GPU0).syevd_lwork(s))?;
         let mut constants = scratch.device(GPU0, t.constants);
@@ -380,6 +418,9 @@ impl Step<MainBus> for StabilityStep {
             .map(|s| scratch.device(GPU0, s))
             .collect();
         let mut vectors = scratch.device(GPU0, t.vectors);
+        let mut fock = t
+            .fock
+            .map(|(a, b)| (scratch.device(GPU0, a), scratch.device(GPU0, b)));
         let mut solver = t.davidson.carve(scratch);
 
         // The gaps ε_a − ε_i and their floored inverse, uploaded once from
@@ -388,7 +429,11 @@ impl Step<MainBus> for StabilityStep {
         // block ([`davidson_start`]).
         let start = {
             let (gaps, inverse) = h_constants.split_at_mut(vo);
-            fb_scf::gaps(&eps[..n], o, (&mut *gaps, &mut *inverse));
+            if out.open {
+                fb_scf::open_gaps(&eps[..n], (a, o), (&mut *gaps, &mut *inverse));
+            } else {
+                fb_scf::gaps(&eps[..n], o, (&mut *gaps, &mut *inverse));
+            }
             fb_orbital_opt::follow::davidson_start(gaps, inverse, k)
         };
         drop(
@@ -399,17 +444,34 @@ impl Step<MainBus> for StabilityStep {
         let gap = part(&constants, 0, vo);
         let prec = part(&constants, vo, vo);
 
+        let mut passes = manager.passes();
+        if let Some((fa, fb)) = &mut fock {
+            let Some(roothaan) = scf.fock() else {
+                return Err(Error::unsupported(
+                    "stability: an open shell's SCF left no Roothaan matrix",
+                ));
+            };
+            let (delta, t) = sums.split_at_mut(1);
+            let scratch = (&mut delta[0], &mut t[0]);
+            OrbitalHessian::spin_fock(held, jk, (n, a, o), (c, roothaan), (fa, fb), scratch)?;
+        }
         let _davidson = scope!(info, "davidson");
         let checks = [(false, out.singlet.as_mut()), (true, out.triplet.as_mut())];
         for (triplet, check) in checks {
             let Some(check) = check else { continue };
-            if triplet {
-                OrbitalHessian::triplet_weights(&mut out.weights, w);
+            let hessian = if let Some((fa, fb)) = &fock {
+                OrbitalHessian::open_weights(&mut out.weights, w);
+                let (fa, fb) = (part(fa, 0, n * n), part(fb, 0, n * n));
+                let c_sv = part(c, n * o, n * (n - o));
+                OrbitalHessian::open((n, a, o), (c_o, c_v, c_sv), (fa, fb), &out.weights)
             } else {
-                OrbitalHessian::weights(&mut out.weights, w);
-            }
-            let hessian = OrbitalHessian::new((n, o), (c_o, c_v), gap, &out.weights);
-            let passes = manager.passes();
+                if triplet {
+                    OrbitalHessian::triplet_weights(&mut out.weights, w);
+                } else {
+                    OrbitalHessian::weights(&mut out.weights, w);
+                }
+                OrbitalHessian::new((n, o), (c_o, c_v), gap, &out.weights)
+            };
             check.iterations = solver.solve(
                 held,
                 if triplet {
@@ -428,11 +490,11 @@ impl Step<MainBus> for StabilityStep {
                 &mut vectors,
                 |held, input, output| {
                     let m = input.len() / vo;
-                    for c0 in (0..m).step_by(w) {
-                        let mc = w.min(m - c0);
+                    for c0 in (0..m).step_by(w / per) {
+                        let mc = (w / per).min(m - c0);
                         hessian.apply(
                             held,
-                            &mut |held, d, sums| manager.build_jk(&dims.eri, basis, held, d, sums),
+                            jk,
                             (&mut left, &mut half, &mut sums),
                             (&part(input, c0 * vo, mc * vo), mc),
                             &mut part_mut(output, c0 * vo, mc * vo),
@@ -442,6 +504,7 @@ impl Step<MainBus> for StabilityStep {
                 },
             )?;
             check.passes = manager.passes() - passes;
+            passes = manager.passes();
         }
         say(out);
         Ok(())
@@ -468,37 +531,20 @@ impl Step<MainBus> for StabilityStep {
     }
 }
 
-/// Which checks `kind` makes: the singlet's, the triplet's.
-fn kinds(kind: StabilityKind) -> (bool, bool) {
-    match kind {
-        StabilityKind::Singlet => (true, false),
-        StabilityKind::Triplet => (false, true),
-        StabilityKind::Both => (true, true),
-    }
-}
-
-/// `kind`'s name in the config and the file.
-fn kind_name(kind: StabilityKind) -> &'static str {
-    match kind {
-        StabilityKind::Singlet => "singlet",
-        StabilityKind::Triplet => "triplet",
-        StabilityKind::Both => "both",
-    }
-}
-
 /// The verdict at `info`, and an unstable one at `warn` too, a line a
 /// kind.
 fn say(out: &StabilityOutput) {
     for (name, check) in out.checks() {
+        let name = out.label(name);
         log::info!("{}", line(name, check));
         if !check.stable() {
-            let (lowered, found) = if name == "singlet" {
-                ("RHF", "a saddle point of RHF")
-            } else {
-                ("UHF", "an RHF solution above a UHF one")
+            let (of, lowered, found) = match name {
+                "ROHF" => ("ROHF", "ROHF", "a saddle point of ROHF"),
+                "singlet" => ("RHF", "RHF", "a saddle point of RHF"),
+                _ => ("RHF", "UHF", "an RHF solution above a UHF one"),
             };
             log::warn!(
-                "stability: the RHF solution is unstable: the {name} orbital Hessian's lowest \
+                "stability: the {of} solution is unstable: the {name} orbital Hessian's lowest \
                  eigenvalue is {:.6e} Eh, a rotation that lowers the {lowered} energy; the SCF \
                  found {found}",
                 check.eigenvalues[0]
@@ -526,101 +572,6 @@ fn line(name: &str, check: &StabilityCheck) -> String {
     )
 }
 
-/// `stability.json`'s name.
-const RECORD: &str = "stability.json";
-
-/// The fields of one kind's object in `stability.json` a load reads.
-#[derive(Deserialize)]
-struct CheckRecord {
-    eigenvalues: Vec<f64>,
-    residuals: Vec<f64>,
-    iterations: usize,
-    passes: usize,
-}
-
-/// The fields of `stability.json` a load reads.
-#[derive(Deserialize)]
-struct Record {
-    kind: StabilityKind,
-    singlet: Option<CheckRecord>,
-    triplet: Option<CheckRecord>,
-}
-
-/// `[scf.stability] load`'s refusal of `why`, naming the file.
-fn refused(why: &str) -> Error {
-    Error::config(format!("[scf.stability] load = true: '{RECORD}' {why}"))
-}
-
-/// Refuse a `record` not of the config's `kind` and `roots`.
-///
-/// # Errors
-/// Those refusals, `InvalidConfig` naming `[scf.stability]` and the file.
-fn check_record(record: &Record, shared: &Shared) -> Status {
-    let options = shared.options::<StabilityStep>();
-    let (kind, roots) = (options.kind, options.roots);
-    let (singlet, triplet) = kinds(kind);
-    if record.kind != kind
-        || record.singlet.is_some() != singlet
-        || record.triplet.is_some() != triplet
-    {
-        return Err(refused(&format!(
-            "is the record of kind = \"{}\", not \"{}\"",
-            kind_name(record.kind),
-            kind_name(kind)
-        )));
-    }
-    for (name, check) in [("singlet", &record.singlet), ("triplet", &record.triplet)] {
-        let Some(check) = check else { continue };
-        if check.eigenvalues.len() != roots || check.residuals.len() != roots {
-            return Err(refused(&format!(
-                "holds {} {name} eigenvalues and {} residuals, not roots = {roots}",
-                check.eigenvalues.len(),
-                check.residuals.len()
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// `stability.json` read back into `out`, checked against the config: a
-/// record that does not parse is refused as [`check_record`]'s are.
-fn set_record(out: &mut StabilityOutput, shared: &Shared, record: serde_json::Value) -> Status {
-    let record: Record = serde_json::from_value(record).map_err(|e| refused(&e.to_string()))?;
-    check_record(&record, shared)?;
-    let pairs = [
-        (out.singlet.as_mut(), record.singlet),
-        (out.triplet.as_mut(), record.triplet),
-    ];
-    for (check, read) in pairs {
-        if let (Some(check), Some(read)) = (check, read) {
-            check.eigenvalues.copy_from_slice(&read.eigenvalues);
-            check.residuals.copy_from_slice(&read.residuals);
-            (check.iterations, check.passes) = (read.iterations, read.passes);
-        }
-    }
-    Ok(())
-}
-
-/// `stability.json` built from `out` and the table.
-fn record(out: &StabilityOutput, shared: &Shared) -> serde_json::Value {
-    let options = shared.options::<StabilityStep>();
-    let mut record = json!({
-        "kind": kind_name(options.kind),
-        "stable": out.stable(),
-        "tolerance": options.tolerance,
-    });
-    for (name, check) in out.checks() {
-        record[name] = json!({
-            "eigenvalues": &*check.eigenvalues,
-            "residuals": &*check.residuals,
-            "iterations": check.iterations,
-            "passes": check.passes,
-            "stable": check.stable(),
-        });
-    }
-    record
-}
-
 /// `stability.json` (the module doc's "Its file").
 impl Entry for StabilityStep {
     type Options = options::StabilityTable;
@@ -633,7 +584,7 @@ impl Entry for StabilityStep {
 
     fn lines(out: &StabilityOutput, _: &Shared) -> Vec<String> {
         out.checks()
-            .map(|(name, check)| line(name, check))
+            .map(|(name, check)| line(out.label(name), check))
             .collect()
     }
 }

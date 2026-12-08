@@ -1,0 +1,63 @@
+{
+ "description": "PySCF DF-ROHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-10, internally stable) over this tree's data/basis and data/aux_basis files, at the committed runs' geometries: the lowest eigenvalues of the ROHF orbital Hessian M_RO (newton_ah.gen_g_hop_rohf's product; stability.rohf_internal's Hessian over 2), dense, each one's distance to the rest of the spectrum, and the largest eigenvalue (hartree)",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "threads": 6,
+  "command": "OMP_NUM_THREADS=6 uv run --frozen --group tools python steps/tests/data/rohf_stability_reference.py"
+ },
+ "conv_tol": 1e-12,
+ "conv_tol_grad": 1e-10,
+ "cases": {
+  "h2o_cation_ccpvdz": {
+   "name": "h2o_cation_ccpvdz",
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 1,
+   "multiplicity": 2,
+   "nao": 24,
+   "n_alpha": 5,
+   "n_beta": 4,
+   "rotations": 99,
+   "energy": -75.6273437521808,
+   "rohf": {
+    "eigenvalues": [
+     0.082711079947271,
+     0.24602241230119423,
+     0.5697061427958976
+    ],
+    "gaps": [
+     0.16331133235392323,
+     0.16331133235392323,
+     0.09419426778443196
+    ],
+    "largest": 47.83635609693078
+   }
+  },
+  "ch2_ccpvdz": {
+   "name": "ch2_ccpvdz",
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "multiplicity": 3,
+   "nao": 24,
+   "n_alpha": 5,
+   "n_beta": 3,
+   "rotations": 101,
+   "energy": -38.921392280749004,
+   "rohf": {
+    "eigenvalues": [
+     0.28001987386919863,
+     0.30543493668452765,
+     0.3131444532523033
+    ],
+    "gaps": [
+     0.025415062815329015,
+     0.007709516567775632,
+     0.007709516567775632
+    ],
+    "largest": 27.291123971840467
+   }
+  }
+ }
+}

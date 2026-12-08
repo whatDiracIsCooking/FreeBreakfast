@@ -1,0 +1,354 @@
+//! The orbital Hessian's open mode, ROHF's at an open shell: its
+//! constructor, its spin Fock matrices, its weights and its product
+//! ([`OrbitalHessian::open`] has the equations).
+
+use contracts::debug_requires;
+use fb_core::error_handling::Status;
+use fb_core::le;
+use fb_core_gpu::budget::DeviceScratch;
+use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_integrals::df_eri::{Density, JkSum};
+
+use super::{Diagonal, OrbitalHessian};
+use crate::{GPU0, OP_N, OP_T};
+
+/// `of` from element `at` on: a block of a column-major matrix whose
+/// first element is `at`, as far as `of` goes.
+fn tail<'b>(of: &'b Part<'_, f64>, at: usize) -> Part<'b, f64> {
+    part(of, at, of.len() - at)
+}
+
+impl<'a> OrbitalHessian<'a> {
+    /// ROHF's orbital Hessian `M_RO` at orbitals C, `n` AOs, its first
+    /// `n_beta` columns doubly occupied (`C_c`), the next `n_alpha −
+    /// n_beta` singly (`C_s`) and the rest virtual (`C_v`): the UHF
+    /// Hessian restricted to the rotations both spins share, closed →
+    /// open `κ_ti` (beta's alone), closed → virtual `κ_ai` (both spins',
+    /// summed) and open → virtual `κ_at` (alpha's alone). Alpha's
+    /// rotations are `x^α = [κ_ai κ_at]`, `n_vir × n_alpha`, from its
+    /// virtual orbitals to its occupied ones `C_α = [C_c C_s]`; beta's
+    /// `x^β = [κ_ti; κ_ai]`, `(n − n_beta) × n_beta`, from `C_sv = [C_s C_v]`
+    /// to `C_c`; and
+    ///
+    /// ```text
+    /// (H_σ x^σ)  = F^σ_vv x^σ − x^σ F^σ_oo + C_vσᵀ (J(D_α + D_β) − K(D_σ)) C_oσ,
+    /// D_σ       = C_vσ x^σ C_oσᵀ + C_oσ x^σᵀ C_vσᵀ,
+    /// M_RO κ    = [H_β x^β ; H_α x^α's κ_at block], H_α x^α's κ_ai block added to H_β x^β's,
+    /// ```
+    ///
+    /// `F^σ` the spin Fock matrices `H + J − K(D_σ)` in the MO basis
+    /// ([`OrbitalHessian::spin_fock`]), over the blocks of each spin's
+    /// occupied and virtual orbitals. PySCF's `newton_ah.gen_g_hop_rohf`
+    /// product, the gradient's terms left out as there;
+    /// `stability.rohf_internal`, which `stability(internal=True)` calls
+    /// at an ROHF solution, diagonalizes `2 M_RO`.
+    ///
+    /// **Its layout.** A rotation is `x^β` column-major, then `κ_at`,
+    /// `n_vir × (n_alpha − n_beta)` column-major,
+    /// [`OrbitalHessian::rotations`] in all: `x^α`'s closed columns are
+    /// `x^β`'s rows from `n_alpha − n_beta` on.
+    ///
+    /// **Two densities a column**, each a left factor against `C_α`
+    /// ([`Density::Shared`], whose densities of a pass share their right
+    /// factor): `L_α = C_v x^α`, and `L_β = C_sv x^β` with zero columns on
+    /// the open ones. A pass of `m` columns is `2 m` densities, alpha's
+    /// and beta's in turn, into as many sums at
+    /// [`OrbitalHessian::open_weights`]; the left factors and the `G C_o`
+    /// blocks [`OrbitalHessian::apply`] is lent are `n n_alpha` a density.
+    /// `c_o`, `c_v` and `c_sv` are C's first `n_alpha`, last `n − n_alpha`
+    /// and last `n − n_beta` columns, `fock` `(F^α, F^β)` in the MO basis,
+    /// all on gpu0; `weights` a pass's of `w` densities.
+    #[debug_requires(
+        le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
+            && le!(n * n_alpha, c_o.len())
+            && le!(n * (n - n_alpha), c_v.len())
+            && le!(n * (n - n_beta), c_sv.len())
+            && le!(n * n, fock.0.len())
+            && le!(n * n, fock.1.len()),
+        "a doubly and a singly occupied and a virtual orbital, and C's blocks and F hold them"
+    )]
+    #[must_use]
+    pub fn open(
+        (n, n_alpha, n_beta): (usize, usize, usize),
+        (c_o, c_v, c_sv): (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+        fock: (Part<'a, f64>, Part<'a, f64>),
+        weights: &'a [f64],
+    ) -> Self {
+        OrbitalHessian {
+            n,
+            o: n_alpha,
+            c_o,
+            c_v,
+            diagonal: Diagonal::Open {
+                beta: n_beta,
+                c_sv,
+                fock,
+            },
+            weights,
+            fp32: false,
+        }
+    }
+
+    /// The rotations of the Hessian at `n` orbitals, `n_alpha` alpha and
+    /// `n_beta` beta electrons: `n_vir n_occ` for a closed shell, and for
+    /// an open one ([`OrbitalHessian::open`]) closed → open, closed →
+    /// virtual and open → virtual.
+    ///
+    /// ```
+    /// use fb_scf::OrbitalHessian;
+    ///
+    /// assert_eq!(OrbitalHessian::rotations((24, 5, 5)), 19 * 5);
+    /// // The water cation: 4 doubly occupied, 1 singly, 19 virtual.
+    /// assert_eq!(OrbitalHessian::rotations((24, 5, 4)), 4 * 1 + 4 * 19 + 1 * 19);
+    /// ```
+    #[debug_requires(le!(n_beta, n_alpha) && le!(n_alpha, n), "the occupations fit")]
+    #[must_use]
+    pub fn rotations((n, n_alpha, n_beta): (usize, usize, usize)) -> usize {
+        (n - n_beta) * n_beta + (n - n_alpha) * (n_alpha - n_beta)
+    }
+
+    /// The open mode's J/K weights of a pass of `w` densities, alpha's and
+    /// beta's of each column in turn, each its own sum, into `into`, `2
+    /// w²`: J's block a column's two densities in each of its sums, K's
+    /// −1 on each sum's own density, so the sums are `J(D_α + D_β) −
+    /// K(D_σ)`.
+    ///
+    /// ```
+    /// use fb_scf::OrbitalHessian;
+    ///
+    /// let mut weights = [0.0; 8];
+    /// OrbitalHessian::open_weights(&mut weights, 2);
+    /// assert_eq!(weights, [1.0, 1.0, 1.0, 1.0, -1.0, 0.0, 0.0, -1.0]);
+    /// ```
+    #[debug_requires(le!(2 * w * w, into.len()), "into holds the two w × w blocks")]
+    pub fn open_weights(into: &mut [f64], w: usize) {
+        for (j, row) in into.chunks_exact_mut(w).take(2 * w).enumerate() {
+            let sum = j % w;
+            for (i, value) in row.iter_mut().enumerate() {
+                *value = match (j < w, i / 2 == sum / 2, i == sum) {
+                    (true, true, _) => 1.0,
+                    (false, _, true) => -1.0,
+                    _ => 0.0,
+                };
+            }
+        }
+    }
+
+    /// The spin Fock matrices `F^α` and `F^β` in the MO basis into `fa`
+    /// and `fb`, `n²` each, the blocks [`OrbitalHessian::open`] reads
+    /// exact, from C and the loop's Roothaan matrix `roothaan` (PySCF's,
+    /// `fb_scf`'s crate doc), all on gpu0: that matrix is `F_c = (F^α +
+    /// F^β)/2` but on its closed–open block, `F^β`'s, and its open–virtual
+    /// one, `F^α`'s, so with `δ = (F^α − F^β)/2 = −½ K(C_s C_sᵀ)`, one J/K
+    /// pass by `jk` into `delta`,
+    ///
+    /// ```text
+    /// F^α = Cᵀ (F_R + δ) C, its closed–open blocks plus δ's again,
+    /// F^β = Cᵀ (F_R − δ) C, its open–virtual blocks less δ's again;
+    /// ```
+    ///
+    /// each other block of either is off, and unread. `delta` and `t`,
+    /// `n²` each, are the caller's scratch.
+    ///
+    /// # Errors
+    /// `jk`'s or an enqueue's failure.
+    #[debug_requires(
+        le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
+            && le!(n * n, c.len()) && le!(n * n, roothaan.len())
+            && le!(n * n, fa.len()) && le!(n * n, fb.len())
+            && le!(n * n, delta.len()) && le!(n * n, t.len()),
+        "the occupations fit, and every matrix holds n²"
+    )]
+    pub fn spin_fock<F>(
+        held: &mut Held<'_>,
+        jk: &mut F,
+        (n, n_alpha, n_beta): (usize, usize, usize),
+        (c, roothaan): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (fa, fb): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+        (delta, t): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    ) -> Status
+    where
+        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
+    {
+        let (s, v, n2) = (n_alpha - n_beta, n - n_alpha, n * n);
+        let c_s = part(c, n * n_beta, n * s);
+        // D = 2 C_s C_sᵀ as a left factor against itself, so δ is K's −¼.
+        let mut into = [JkSum {
+            j: &[0.0],
+            k: &[-0.25],
+            into: part_mut(delta, 0, n2),
+        }];
+        jk(held, (&[Density::Shared(c_s, c_s, s)], false), &mut into)?;
+        // In range: the caller's layout held n² to i32.
+        let (ni, ci, si, vi) = (n as i32, n_beta as i32, s as i32, v as i32);
+        let gpu = held.gpu(GPU0);
+        // t = δ C, then delta = F_R C, δ read.
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, delta, ni, c, ni, 0.0, t, ni)?;
+        gpu.gemm(
+            OP_N, OP_N, ni, ni, ni, 1.0, roothaan, ni, c, ni, 0.0, delta, ni,
+        )?;
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, delta, ni, 0.0, fa, ni)?;
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, t, ni, 1.0, fa, ni)?;
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, delta, ni, 0.0, fb, ni)?;
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, -1.0, c, ni, t, ni, 1.0, fb, ni)?;
+        // Each block's first element at row r, column k: r + n k.
+        let (c_c, c_v) = (part(c, 0, n * n_beta), part(c, n * n_alpha, n * v));
+        let t_c = part(&*t, 0, n * n_beta);
+        let t_s = part(&*t, n * n_beta, n * s);
+        let t_v = part(&*t, n * n_alpha, n * v);
+        let at = |r: usize, k: usize| (r + n * k, n2 - r - n * k);
+        let (r, len) = at(0, n_beta);
+        let fa_cs = &mut part_mut(fa, r, len);
+        gpu.gemm(
+            OP_T, OP_N, ci, si, ni, 1.0, &c_c, ni, &t_s, ni, 1.0, fa_cs, ni,
+        )?;
+        let (r, len) = at(n_beta, 0);
+        let fa_sc = &mut part_mut(fa, r, len);
+        gpu.gemm(
+            OP_T, OP_N, si, ci, ni, 1.0, &c_s, ni, &t_c, ni, 1.0, fa_sc, ni,
+        )?;
+        let (r, len) = at(n_beta, n_alpha);
+        let fb_sv = &mut part_mut(fb, r, len);
+        gpu.gemm(
+            OP_T, OP_N, si, vi, ni, -1.0, &c_s, ni, &t_v, ni, 1.0, fb_sv, ni,
+        )?;
+        let (r, len) = at(n_alpha, n_beta);
+        let fb_vs = &mut part_mut(fb, r, len);
+        gpu.gemm(
+            OP_T, OP_N, vi, si, ni, -1.0, &c_v, ni, &t_s, ni, 1.0, fb_vs, ni,
+        )
+    }
+
+    /// The operator's order: its rotations.
+    pub(super) fn order(&self) -> usize {
+        match self.diagonal {
+            Diagonal::Gaps(_) => (self.n - self.o) * self.o,
+            Diagonal::Open { beta, .. } => Self::rotations((self.n, self.o, beta)),
+        }
+    }
+
+    /// The densities of a pass of `m` columns: one a column, two in the
+    /// open mode.
+    pub(super) fn densities(&self, m: usize) -> usize {
+        match self.diagonal {
+            Diagonal::Gaps(_) => m,
+            Diagonal::Open { .. } => 2 * m,
+        }
+    }
+
+    /// [`OrbitalHessian::apply`] in the open mode, at its `c` doubly
+    /// occupied orbitals, `C_sv` and the spin Fock matrices: each column's two
+    /// left factors, one J/K pass over the `2 m`, then each column's
+    /// blocks.
+    pub(super) fn apply_open<F>(
+        &self,
+        held: &mut Held<'_>,
+        jk: &mut F,
+        (left, half, sums): (
+            &mut DeviceScratch<'_, f64>,
+            &mut DeviceScratch<'_, f64>,
+            &mut [DeviceScratch<'_, f64>],
+        ),
+        (input, m): (&Part<'_, f64>, usize),
+        output: &mut PartMut<'_, f64>,
+        (c, c_sv, (fa, fb)): (usize, Part<'_, f64>, (Part<'_, f64>, Part<'_, f64>)),
+    ) -> Status
+    where
+        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
+    {
+        let (n, a) = (self.n, self.o);
+        let (s, v, u) = (a - c, n - a, n - c);
+        let (na, size) = (n * a, self.order());
+        // In range: the caller's layout held each block of m columns to i32.
+        let (ni, ai, ci, si, vi, ui) = (n as i32, a as i32, c as i32, s as i32, v as i32, u as i32);
+        let c_c = part(&self.c_o, 0, n * c);
+        // A column's x^β, x^α's closed columns (x^β's rows from s on), κ_at.
+        let x = |col: usize| {
+            let at = col * size;
+            (
+                part(input, at, u * c),
+                part(input, at + s, u * c - s),
+                part(input, at + u * c, v * s),
+            )
+        };
+        for col in 0..m {
+            let (xb, xa_c, xvo) = x(col);
+            let gpu = held.gpu(GPU0);
+            let mut la = part_mut(left, 2 * col * na, na);
+            let to = &mut part_mut(&mut la, 0, n * c);
+            gpu.gemm(
+                OP_N, OP_N, ni, ci, vi, 1.0, &self.c_v, ni, &xa_c, ui, 0.0, to, ni,
+            )?;
+            let to = &mut part_mut(&mut la, n * c, n * s);
+            gpu.gemm(
+                OP_N, OP_N, ni, si, vi, 1.0, &self.c_v, ni, &xvo, vi, 0.0, to, ni,
+            )?;
+            let mut lb = part_mut(left, (2 * col + 1) * na, na);
+            let to = &mut part_mut(&mut lb, 0, n * c);
+            gpu.gemm(OP_N, OP_N, ni, ci, ui, 1.0, &c_sv, ni, &xb, ui, 0.0, to, ni)?;
+            gpu.stream().zero(&mut part_mut(&mut lb, n * c, n * s))?;
+        }
+        self.two_electron(held, jk, (&*left, 2 * m), sums)?;
+        let gpu = held.gpu(GPU0);
+        for col in 0..m {
+            let (xb, xa_c, xvo) = x(col);
+            let (g_a, g_b) = (&sums[2 * col], &sums[2 * col + 1]);
+            let to = &mut part_mut(half, 2 * col * na, na);
+            gpu.gemm(
+                OP_N, OP_N, ni, ai, ni, 1.0, g_a, ni, &self.c_o, ni, 0.0, to, ni,
+            )?;
+            let to = &mut part_mut(half, (2 * col + 1) * na, n * c);
+            gpu.gemm(OP_N, OP_N, ni, ci, ni, 1.0, g_b, ni, &c_c, ni, 0.0, to, ni)?;
+            let h_a = part(&*half, 2 * col * na, na);
+            let h_b = part(&*half, (2 * col + 1) * na, n * c);
+            let mut out = part_mut(output, col * size, size);
+            // Beta's block: C_svᵀ G_β C_c + F^β_vv x^β − x^β F^β_cc.
+            let to = &mut part_mut(&mut out, 0, u * c);
+            gpu.gemm(
+                OP_T, OP_N, ui, ci, ni, 1.0, &c_sv, ni, &h_b, ni, 0.0, to, ui,
+            )?;
+            let fb_vv = tail(&fb, c + n * c);
+            gpu.gemm(
+                OP_N, OP_N, ui, ci, ui, 1.0, &fb_vv, ni, &xb, ui, 1.0, to, ui,
+            )?;
+            gpu.gemm(OP_N, OP_N, ui, ci, ci, -1.0, &xb, ui, &fb, ni, 1.0, to, ui)?;
+            // Alpha's closed columns, added to beta's rows from s on:
+            // C_vᵀ G_α C_c + F^α_vv x^α_c − x^α_c F^α_cc − κ_at F^α_sc.
+            let fa_vv = tail(&fa, a + n * a);
+            let to = &mut part_mut(&mut out, s, u * c - s);
+            gpu.gemm(
+                OP_T, OP_N, vi, ci, ni, 1.0, &self.c_v, ni, &h_a, ni, 1.0, to, ui,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, vi, ci, vi, 1.0, &fa_vv, ni, &xa_c, ui, 1.0, to, ui,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, vi, ci, ci, -1.0, &xa_c, ui, &fa, ni, 1.0, to, ui,
+            )?;
+            let fa_sc = tail(&fa, c);
+            gpu.gemm(
+                OP_N, OP_N, vi, ci, si, -1.0, &xvo, vi, &fa_sc, ni, 1.0, to, ui,
+            )?;
+            // Alpha's open columns, κ_at's block:
+            // C_vᵀ G_α C_s + F^α_vv κ_at − x^α_c F^α_cs − κ_at F^α_ss.
+            let to = &mut part_mut(&mut out, u * c, v * s);
+            let h_s = tail(&h_a, n * c);
+            gpu.gemm(
+                OP_T, OP_N, vi, si, ni, 1.0, &self.c_v, ni, &h_s, ni, 0.0, to, vi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, vi, si, vi, 1.0, &fa_vv, ni, &xvo, vi, 1.0, to, vi,
+            )?;
+            let fa_cs = tail(&fa, n * c);
+            gpu.gemm(
+                OP_N, OP_N, vi, si, ci, -1.0, &xa_c, ui, &fa_cs, ni, 1.0, to, vi,
+            )?;
+            let fa_ss = tail(&fa, c + n * c);
+            gpu.gemm(
+                OP_N, OP_N, vi, si, si, -1.0, &xvo, vi, &fa_ss, ni, 1.0, to, vi,
+            )?;
+        }
+        Ok(())
+    }
+}
