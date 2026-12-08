@@ -303,7 +303,7 @@ pub fn fresh_output(name: &str) -> PathBuf {
 /// The round trip of step `S` through its `files` (`docs/step_files.md`,
 /// "The round-trip tests"), the helper every step's round-trip test calls.
 /// `text` is a config over `tests/data`'s geometries whose last table is
-/// `[<S>]`, a bound step's dotted, `[scf.<S>]`, spelling neither `load`
+/// `[<S>]`, a bound step's dotted, `[scf.<S>]` (`hessian_response`'s `[scf.response]`), spelling neither `load`
 /// nor `write`.
 ///
 /// 1. **Run** `text` on `backing` with `write = true` in `[<S>]` into a
@@ -342,7 +342,12 @@ pub fn round_trip_reporting<S: Step<MainBus>>(
 ) -> (Run, Run) {
     let step = S::NAME;
     let last = text.rfind("\n[").map_or(0, |i| i + 1);
-    let dotted = format!("[scf.{step}]");
+    // A step bound to the SCF's solution has its table under `[scf]`,
+    // `hessian_response`'s as `[scf.response]`.
+    let dotted = match step {
+        "hessian_response" => "[scf.response]".to_owned(),
+        _ => format!("[scf.{step}]"),
+    };
     let header = if text[last..].starts_with(&dotted) {
         dotted
     } else {
