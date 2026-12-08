@@ -32,9 +32,10 @@ log.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
-# EDIIS's model energy over real J/K passes (`ediis_device.rs`): the
-# water's geometry and bases, its basis sets by name, and the fit's
-# metric on the host.
+# EDIIS's model energy and the CPHF's system over real J/K passes
+# (`ediis_device.rs`, `cphf_device.rs`): the water's geometry and
+# bases, its basis sets by name and its committed orbitals, the fit's
+# metric and the core Hamiltonian and overlap on the host.
 fb-io.workspace = true
 fb-integrals-host.workspace = true
 # The card held by one case at a time (`scf_model_device.rs`).
