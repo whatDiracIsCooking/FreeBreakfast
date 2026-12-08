@@ -11,23 +11,46 @@ use fb_core::{le, lt};
 use crate::budget::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, ScratchRow, locked};
 use crate::budget::raw::{give_back, huge_pages};
-use crate::budget::{ALIGN, Kind, LockId};
+use crate::budget::{ALIGN, Demand, Kind, LockId};
 
 /// What a step's `mem_budget` allocates through.
 pub struct Budget<'a> {
     ledger: &'a Ledger,
     step: &'static str,
+    demand: Demand,
 }
 
 impl Ledger {
-    /// The handle `step`'s `mem_budget` allocates through.
+    /// The handle `step`'s `mem_budget` allocates through, with no
+    /// reader's demand on it ([`Budget::with_demand`] adds the planner's
+    /// fold).
     #[must_use]
     pub fn budget(&self, step: &'static str) -> Budget<'_> {
-        Budget { ledger: self, step }
+        Budget {
+            ledger: self,
+            step,
+            demand: Demand::default(),
+        }
     }
 }
 
 impl Budget<'_> {
+    /// The handle with `demand` on it, the planner's fold of the planned
+    /// readers' demands on the step ([`crate::flow::Plan::budget`]), or a
+    /// test's by hand.
+    #[must_use]
+    pub fn with_demand(self, demand: Demand) -> Self {
+        Budget { demand, ..self }
+    }
+
+    /// The least bytes the planned readers need of the step, folded by
+    /// the planner, each with the reader that set it: zero and no name
+    /// where no reader declared (`docs/memory.md`, "Demands").
+    #[must_use]
+    pub fn demand(&self) -> Demand {
+        self.demand
+    }
+
     /// The gpus of the run.
     #[must_use]
     pub fn gpus(&self) -> usize {

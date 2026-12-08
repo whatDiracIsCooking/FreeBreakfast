@@ -125,7 +125,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::lt;
 
-use crate::budget::{Budget, Ledger, ManagerId, locked};
+use crate::budget::{Budget, Demand, Ledger, ManagerId, locked};
 use crate::device::GpuResources;
 
 pub use dag::{Dag, Plan, StepTime};
@@ -375,6 +375,16 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// A size it cannot ask for: a limit too small for one batch.
     fn mem_budget(shared: &B::Shared, budget: &Budget<'_>) -> Result<Self::Output>;
 
+    /// State the least bytes, device and pinned, the step needs of each
+    /// step it reads and calls into, once per producer with the largest
+    /// over the calls it makes ([`Demands::bytes`]): a function of what
+    /// setup filled and the run's `gpus`, never of the planned set.
+    /// Budget mode calls it for every planned step before any
+    /// `mem_budget`, and the producer reads the fold from its
+    /// [`Budget::demand`] (`docs/memory.md`, "Demands"). Nothing by
+    /// default.
+    fn demands(_shared: &B::Shared, _gpus: usize, _on: &mut Demands<'_, B, Self>) {}
+
     /// The step's work, into the buffers `mem_budget` made and the scratch
     /// it declared, on its `streams`'s streams and its held GPUs' streams. It
     /// has no `Budget`, so it allocates nothing budgeted; `scratch` is a
@@ -484,6 +494,76 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4);
 tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5);
 tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6);
 tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
+
+/// Where a step's [`Step::demands`] states its demands, and nothing else:
+/// the planner's fold of every planned reader's, one [`Demand`] a
+/// producer. A demand on a step the reader's `Reads` does not name does
+/// not compile, by the bound [`View::read`] puts on it:
+///
+/// ```compile_fail,E0277
+/// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
+/// # use fb_core::error_handling::{Result, Status};
+/// # use fb_core_gpu::flow::{Bus, Demands, Held, Locks, Slot, Step, StepStreams, View};
+/// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
+/// # impl Bus for Run {
+/// #     type Shared = ();
+/// #     fn shared(&self) -> &() { &() }
+/// #     fn ledger(&self) -> &Ledger { &self.ledger }
+/// #     fn locks(&self) -> &Locks { &self.locks }
+/// # }
+/// # #[derive(Clone, Copy)]
+/// # struct A;
+/// # impl Step<Run> for A {
+/// #     const NAME: &'static str = "a";
+/// #     type Output = f64;
+/// #     type Reads = ();
+/// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
+/// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
+/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// # }
+/// #[derive(Clone, Copy)]
+/// struct B;
+/// impl Step<Run> for B {
+///     const NAME: &'static str = "b";
+///     type Output = f64;
+///     type Reads = (); // A is not named
+///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
+///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
+///     fn demands(_: &(), _: usize, on: &mut Demands<'_, Run, Self>) {
+///         on.bytes(A, 1 << 20, 0);
+///     }
+///     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///         Ok(())
+///     }
+/// }
+/// ```
+pub struct Demands<'a, B: Bus, S: Step<B>> {
+    /// Each producer's name and the fold of the demands on it so far.
+    fold: &'a mut Vec<(&'static str, Demand)>,
+    step: PhantomData<(fn() -> B, S)>,
+}
+
+impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
+    /// `device` and `pinned` bytes, per GPU, the least this step needs of
+    /// `step`, which its `Reads` names: `step` itself for a required read,
+    /// `Some(step)` for an optional one (`Option<T>`). The planner keeps
+    /// the largest over the readers of `step`, each kind apart, with the
+    /// reader's name ([`Demand::fold`]).
+    pub fn bytes<R: Reading<B>, I>(&mut self, _step: R, device: usize, pinned: usize)
+    where
+        S::Reads: Has<R, I>,
+    {
+        let name = <R::Step as Step<B>>::NAME;
+        let at = match self.fold.iter().position(|&(n, _)| n == name) {
+            Some(at) => at,
+            None => {
+                self.fold.push((name, Demand::default()));
+                self.fold.len() - 1
+            }
+        };
+        self.fold[at].1.fold(S::NAME, device, pinned);
+    }
+}
 
 /// What a step's `run` is handed: what setup filled, and the `Output`s of
 /// the steps it declared. Not the bus.

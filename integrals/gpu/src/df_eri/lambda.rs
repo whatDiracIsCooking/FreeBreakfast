@@ -253,6 +253,11 @@ impl EriManager {
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
+    #[debug_requires(
+        le!(Self::lambda_least(dims, (n_r, n_l)).0, self.least.0)
+            && le!(Self::lambda_least(dims, (n_r, n_l)).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn lambda(
         &self,

@@ -11,12 +11,15 @@ use fb_core::error_handling::{Error, Result, Status};
 use rustflow::Semaphore;
 use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
 
-use crate::budget::{AllocationRecord, LockId, RECORD_THRESHOLD, bytes};
+use crate::budget::{AllocationRecord, Demand, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::scope::collect;
 use crate::flow::wrapper::{acquire, make_streams, release};
-use crate::flow::{Bus, MANAGERS, Read, ReadSet, ScopeTime, Step, View, locked, manager_index};
+use crate::flow::{
+    Bus, Demands, MANAGERS, Read, ReadSet, ScopeTime, Step, View, locked, manager_index,
+};
 
-type BudgetFn<B> = Arc<dyn Fn(&B) -> Status + Send + Sync>;
+type BudgetFn<B> = Arc<dyn Fn(&B, Demand) -> Status + Send + Sync>;
+type DemandsFn<B> = fn(&B, &mut Vec<(&'static str, Demand)>);
 type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
 
 /// What one `run` inside the wrapper leaves for the execute's record.
@@ -39,6 +42,7 @@ struct Node<B> {
     name: &'static str,
     /// Each step read, and whether the read is optional.
     reads: Vec<(&'static str, bool)>,
+    demands: DemandsFn<B>,
     budget: BudgetFn<B>,
     run: RunFn<B>,
 }
@@ -54,10 +58,19 @@ impl<B: Bus> Default for Dag<B> {
     }
 }
 
-/// Budget mode's body of `S`: its `mem_budget`, then its streams, both into
-/// its slot.
-fn budget_body<B: Bus, S: Step<B>>(bus: &B) -> Status {
-    let budget = bus.ledger().budget(S::NAME);
+/// `S`'s demands, folded into `fold`.
+fn demands_body<B: Bus, S: Step<B>>(bus: &B, fold: &mut Vec<(&'static str, Demand)>) {
+    let mut on = Demands {
+        fold,
+        step: PhantomData::<(fn() -> B, S)>,
+    };
+    S::demands(bus.shared(), bus.ledger().gpus(), &mut on);
+}
+
+/// Budget mode's body of `S`: its `mem_budget` over a budget carrying the
+/// planned readers' `demand` on it, then its streams, both into its slot.
+fn budget_body<B: Bus, S: Step<B>>(bus: &B, demand: Demand) -> Status {
+    let budget = bus.ledger().budget(S::NAME).with_demand(demand);
     let output = S::mem_budget(bus.shared(), &budget)?;
     let streams = make_streams(bus, S::NAME, S::placement(bus.shared()), S::STREAMS)?;
     S::slot(bus).fill(output, streams);
@@ -144,6 +157,7 @@ impl<B: Bus> Dag<B> {
         self.nodes.push(Node {
             name: S::NAME,
             reads: S::Reads::names(),
+            demands: demands_body::<B, S>,
             budget: Arc::new(budget_body::<B, S>),
             run: Arc::new(run_body::<B, S>),
         });
@@ -390,7 +404,30 @@ impl<B: Bus> Plan<B> {
         (flow, tasks)
     }
 
-    /// Budget mode: every step's `mem_budget` over the same edges, then
+    /// The planner's fold: every step's [`Step::demands`], in the one
+    /// topological order, folded per producer ([`Demand::fold`]); a
+    /// producer no reader declared on has `Demand::default()`.
+    #[must_use]
+    pub fn demands(&self) -> Vec<(&'static str, Demand)> {
+        let mut order: Vec<usize> = (0..self.nodes.len()).collect();
+        order.sort_by_key(|&i| self.rank[i]);
+        let mut fold = Vec::new();
+        for i in order {
+            (self.nodes[i].demands)(&self.bus, &mut fold);
+        }
+        self.nodes
+            .iter()
+            .map(|n| {
+                let demand = fold.iter().find(|&&(p, _)| p == n.name);
+                (n.name, demand.map_or_else(Demand::default, |&(_, d)| d))
+            })
+            .collect()
+    }
+
+    /// Budget mode: first the planner's fold of the demands
+    /// ([`Self::demands`]), each step's handed to its `mem_budget` on its
+    /// [`Budget::demand`](crate::budget::Budget::demand); then every
+    /// step's `mem_budget` over the same edges, then
     /// the final node, [`Ledger::finish`](crate::budget::Ledger::finish):
     /// the closure, the scratch packing and the handle workspace, accept
     /// or refuse. The totals are order-independent, so accept or refuse is
@@ -400,15 +437,17 @@ impl<B: Bus> Plan<B> {
     /// The first failing `mem_budget`'s error in topological order; or the
     /// refusal, carrying the table.
     pub fn budget(&self, executor: &Executor) -> Status {
+        let demands = Arc::new(self.demands());
         let state = RunState::new(self.nodes.iter().map(|n| n.name));
         let (mut flow, tasks) = self.flow("budget", |i| {
-            let (bus, nodes, state) = (
+            let (bus, nodes, state, demands) = (
                 Arc::clone(&self.bus),
                 Arc::clone(&self.nodes),
                 Arc::clone(&state),
+                Arc::clone(&demands),
             );
             Box::new(move || {
-                if let Err(e) = (nodes[i].budget)(&bus) {
+                if let Err(e) = (nodes[i].budget)(&bus, demands[i].1) {
                     let name = nodes[i].name;
                     state.fail(i, e.with_context(format!("step '{name}', mem_budget")));
                 }

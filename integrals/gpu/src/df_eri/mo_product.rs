@@ -212,6 +212,11 @@ impl EriManager {
         clippy::too_many_arguments,
         reason = "the store, the columns and the product"
     )]
+    #[debug_requires(
+        le!(Self::mo_product_least((o, v)).0, self.least.0)
+            && le!(Self::mo_product_least((o, v)).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn mo_rotation_product(
         &self,
@@ -277,6 +282,11 @@ impl EriManager {
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        le!(Self::mo_product_least((o, v)).0, self.least.0)
+            && le!(Self::mo_product_least((o, v)).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
     pub fn mo_occupied_product(

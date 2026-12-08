@@ -274,6 +274,11 @@ impl EriManager {
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
+    #[debug_requires(
+        le!(Self::mo_store_least(dims, (n_occ, n_vir)).0, self.least.0)
+            && le!(Self::mo_store_least(dims, (n_occ, n_vir)).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn mo_store(
         &self,

@@ -241,6 +241,47 @@ impl Caps {
     }
 }
 
+/// The least bytes the planned readers of a step need of it, the
+/// planner's fold of their [`Step::demands`](crate::flow::Step::demands):
+/// the largest device bytes and the largest pinned bytes over the readers,
+/// each with the name of the reader that set it, `None` where no reader
+/// declared any. The producer reads it from its [`Budget::demand`].
+///
+/// ```
+/// use fb_core_gpu::budget::Demand;
+///
+/// let mut demand = Demand::default();
+/// demand.fold("a", 10, 4);
+/// demand.fold("b", 8, 6);
+/// assert_eq!((demand.device, demand.device_by), (10, Some("a")));
+/// assert_eq!((demand.pinned, demand.pinned_by), (6, Some("b")));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Demand {
+    /// Device bytes, per GPU.
+    pub device: usize,
+    /// Page-locked host bytes, per GPU.
+    pub pinned: usize,
+    /// The reader whose device bytes are the largest.
+    pub device_by: Option<&'static str>,
+    /// The reader whose pinned bytes are the largest.
+    pub pinned_by: Option<&'static str>,
+}
+
+impl Demand {
+    /// Fold `reader`'s `device` and `pinned` bytes in: each kept where it
+    /// is larger than the fold's, with `reader`'s name; the first reader
+    /// keeps a tie.
+    pub fn fold(&mut self, reader: &'static str, device: usize, pinned: usize) {
+        if device > self.device || self.device_by.is_none() {
+            (self.device, self.device_by) = (device, Some(reader));
+        }
+        if pinned > self.pinned || self.pinned_by.is_none() {
+            (self.pinned, self.pinned_by) = (pinned, Some(reader));
+        }
+    }
+}
+
 /// A manager: a shared product with mutable state of its own, reached by
 /// its readers under its lock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

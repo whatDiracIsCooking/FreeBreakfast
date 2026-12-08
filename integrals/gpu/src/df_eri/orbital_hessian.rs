@@ -190,6 +190,11 @@ impl EriManager {
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
+    #[debug_requires(
+        le!(Self::orbital_hessian_least((o, v), self.depth).0, self.least.0)
+            && le!(Self::orbital_hessian_least((o, v), self.depth).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn orbital_hessian(
         &self,
@@ -248,6 +253,11 @@ impl EriManager {
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        le!(Self::orbital_hessian_least((o, v), self.depth).0, self.least.0)
+            && le!(Self::orbital_hessian_least((o, v), self.depth).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
     pub fn orbital_hessian_product(
