@@ -550,7 +550,13 @@ in the xyz file's atom order; and `cubic.json`:
   analysis returns, in its order, L the mass-weighted modes, in
   hartree/(bohr³ Da^{3/2}); `phi_cm`, the same in the reduced normal
   coordinates `q_i = √ω_i Q_i`, `Φ_ijk / √|ω_i ω_j ω_k|` in atomic units,
-  cm⁻¹, an imaginary mode by its modulus; and `units`;
+  cm⁻¹, an imaginary mode by its modulus; and `units`. Each mode's sign
+  is the harmonic analysis's convention, `fb_recipes::orient_columns`'
+  on its column of V (the first element within `10⁻⁶` of the largest
+  magnitude positive), not the eigensolver's, so `phi` and `phi_cm`,
+  which change sign with any one mode, are signed alike on every run
+  (#2994); a degenerate frequency's modes are any orthonormal basis of
+  their space, which no sign convention fixes;
 - under `terms = true`, `terms`: `e3`, `e2`, `e1`, `e0`, each group's
   Frobenius norm `norm`, and for `e3`, `e2` and `e1` the norms of
   `df_cubic`'s `coulomb` and `exchange` parts, the groups' parts that
