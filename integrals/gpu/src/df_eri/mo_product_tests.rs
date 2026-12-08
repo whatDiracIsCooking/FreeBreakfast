@@ -14,6 +14,13 @@
 //! 2nd ed., Eq. 3.5): `2 (q + m + 4) ε Σ |term|`, the diagonal's one
 //! rounding and the reduce's inside it.
 //!
+//! **The rotation's fp32 form** (`Kind::Rotation { fp32: true }`) at the
+//! same bar in `f32`'s ε: each term's three factors are rounded to `f32`
+//! (the integrals as they are staged, the column once), three more
+//! roundings, and its product two, so `2 (q + m + 9) ε_f32 Σ |term|`,
+//! the diagonal's fp64 term and the fold's fp64 rounding far inside it.
+//! It must also leave the fp64 bar somewhere, or it did not run in fp32.
+//!
 //! [`EriManager::mo_product_least`]: super::EriManager::mo_product_least
 
 #![allow(
@@ -111,48 +118,63 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let gap: Vec<f64> = (0..n_vo).map(|i| 0.5 + (i % 5) as f64).collect();
     let (d_x, d_gap) = (up(&refs, &x), up(&refs, &gap));
     let mut d_y = budget.device::<f64>(GPU0, COLUMNS * n_vo);
-    product(
-        (&mut refs, &mut state),
-        Kind::Rotation,
-        (o, v, AUX),
-        (&oo, &vo, &vv),
-        Some(&part(&d_gap, 0, n_vo)),
-        (&part(&d_x, 0, COLUMNS * n_vo), COLUMNS),
-        &mut [part_mut(&mut d_y, 0, COLUMNS * n_vo)],
-    )
-    .unwrap();
-    let y = down(&refs, &d_y);
     let mut worst = 0.0_f64;
-    for c in 0..COLUMNS {
-        let u = &x[c * n_vo..][..n_vo];
-        for i in 0..o {
-            for a in 0..v {
-                let ai = a + v * i;
-                let (mut want, mut mag) = (gap[ai] * u[ai], (gap[ai] * u[ai]).abs());
-                for q in 0..AUX {
-                    for j in 0..o {
-                        for b in 0..v {
-                            let t = [
-                                4.0 * mo(o + a, i, q) * mo(o + b, j, q),
-                                -mo(o + a, o + b, q) * mo(i, j, q),
-                                -mo(o + a, j, q) * mo(o + b, i, q),
-                            ];
-                            for t in t {
-                                want += t * u[b + v * j];
-                                mag += (t * u[b + v * j]).abs();
+    for fp32 in [false, true] {
+        product(
+            (&mut refs, &mut state),
+            Kind::Rotation { fp32 },
+            (o, v, AUX),
+            (&oo, &vo, &vv),
+            Some(&part(&d_gap, 0, n_vo)),
+            (&part(&d_x, 0, COLUMNS * n_vo), COLUMNS),
+            &mut [part_mut(&mut d_y, 0, COLUMNS * n_vo)],
+        )
+        .unwrap();
+        let y = down(&refs, &d_y);
+        let (eps, extra) = if fp32 {
+            (f64::from(f32::EPSILON), 9)
+        } else {
+            (f64::EPSILON, 4)
+        };
+        let mut past_fp64 = false;
+        for c in 0..COLUMNS {
+            let u = &x[c * n_vo..][..n_vo];
+            for i in 0..o {
+                for a in 0..v {
+                    let ai = a + v * i;
+                    let (mut want, mut mag) = (gap[ai] * u[ai], (gap[ai] * u[ai]).abs());
+                    for q in 0..AUX {
+                        for j in 0..o {
+                            for b in 0..v {
+                                let t = [
+                                    4.0 * mo(o + a, i, q) * mo(o + b, j, q),
+                                    -mo(o + a, o + b, q) * mo(i, j, q),
+                                    -mo(o + a, j, q) * mo(o + b, i, q),
+                                ];
+                                for t in t {
+                                    want += t * u[b + v * j];
+                                    mag += (t * u[b + v * j]).abs();
+                                }
                             }
                         }
                     }
+                    let bar = 2.0 * (AUX + n_vo + extra) as f64 * eps * mag;
+                    let got = y[c * n_vo + ai];
+                    assert!(
+                        (got - want).abs() <= bar,
+                        "{n_gpus} GPU(s), fp32 {fp32}: (M x)[{a}, {i}] of column {c} = {got:e}, \
+                     host {want:e}"
+                    );
+                    worst = worst.max((got - want).abs() / bar);
+                    let fp64_bar = 2.0 * (AUX + n_vo + 4) as f64 * f64::EPSILON * mag;
+                    past_fp64 |= (got - want).abs() > fp64_bar;
                 }
-                let bar = 2.0 * (AUX + n_vo + 4) as f64 * f64::EPSILON * mag;
-                let got = y[c * n_vo + ai];
-                assert!(
-                    (got - want).abs() <= bar,
-                    "{n_gpus} GPU(s): (M x)[{a}, {i}] of column {c} = {got:e}, host {want:e}"
-                );
-                worst = worst.max((got - want).abs() / bar);
             }
         }
+        assert!(
+            past_fp64 == fp32,
+            "{n_gpus} GPU(s): fp32 {fp32} but past the fp64 bar {past_fp64}"
+        );
     }
 
     // G of three symmetric occupied blocks.
