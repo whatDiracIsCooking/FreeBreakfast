@@ -502,7 +502,7 @@ unsafe extern "C" {
     /// Gathers the packed batch packed, b x n_columns doubles, into the square
     /// slab, b x n_ao x n_ao doubles, on stream: for each column c and aux
     /// function q, (m, n) and (n, m) of matrix q both set to element (c, q),
-    /// (m, n) column c's entries of rows and cols, one thread per column looping over q, except a column of
+    /// (m, n) column c's entries of rows and cols, one thread per (c, q), except a column of
     /// weight 1 (a diagonal block's) with m < n, which is not read: a diagonal
     /// block is read from its lower triangle, so (m, n) and (n, m) are the same
     /// bits. With b = 1 it unpacks one packed vector. The elements no column
