@@ -1,4 +1,4 @@
-//! The `stability` step with no device: `[stability]`'s keys refused out
+//! The `stability` step with no device: `[scf.stability]`'s keys refused out
 //! of range and at a triplet, the table read beside `calculation =
 //! "rhf"`, `"localization"`, `"gradient"` and `"hessian"`, which plan the
 //! step after the SCF only when it is set, and its scratch budgeted
@@ -50,16 +50,16 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
         ("tolerance", "inf"),
         ("max_iterations", "0"),
     ] {
-        let text = format!("{}[stability]\n{key} = {value}\n", water(""));
+        let text = format!("{}[scf.stability]\n{key} = {value}\n", water(""));
         let error = refused(&text);
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{key} = {value}");
         assert!(
-            error.message.starts_with("config:8: [stability] ") && error.message.contains(key),
+            error.message.starts_with("config:8: [scf.stability] ") && error.message.contains(key),
             "{key} = {value}: {}",
             error.message
         );
     }
-    let accepted = format!("{}[stability]\nroots = 95\n", water(""));
+    let accepted = format!("{}[scf.stability]\nroots = 95\n", water(""));
     let config = Config::parse(&accepted, &common::geometry("")).unwrap();
     assert!(
         MainBus::setup(config, Backing::Dry).is_ok(),
@@ -67,12 +67,12 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
     );
 
     for kind in ["singlet", "triplet", "both"] {
-        let text = format!("{}[stability]\nkind = \"{kind}\"\n", water(""));
+        let text = format!("{}[scf.stability]\nkind = \"{kind}\"\n", water(""));
         let config = Config::parse(&text, &common::geometry("")).unwrap();
         assert!(MainBus::setup(config, Backing::Dry).is_ok(), "{kind}");
     }
     for kind in ["quintet", "Singlet", "rhf"] {
-        let text = format!("{}[stability]\nkind = \"{kind}\"\n", water(""));
+        let text = format!("{}[scf.stability]\nkind = \"{kind}\"\n", water(""));
         let error = Config::parse(&text, &common::geometry("")).unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{kind}");
         assert!(
@@ -84,7 +84,7 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
 
     for kind in ["singlet", "triplet", "both"] {
         let triplet = format!(
-            "{}[stability]\nkind = \"{kind}\"\n",
+            "{}[scf.stability]\nkind = \"{kind}\"\n",
             water("multiplicity = 3\n")
         );
         let error = refused(&triplet);
@@ -92,14 +92,14 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
         assert!(
             error
                 .message
-                .starts_with("config:4: [molecule] multiplicity = 3: [stability]"),
+                .starts_with("config:4: [molecule] multiplicity = 3: [scf.stability]"),
             "{}",
             error.message
         );
     }
 }
 
-/// `[stability]` is read beside `calculation = "localization"`,
+/// `[scf.stability]` is read beside `calculation = "localization"`,
 /// `"gradient"` and `"hessian"` as beside `"rhf"`: each plans the step
 /// when the table is set, after the SCF (it reads `scf` and `eri`), and
 /// not without it.
@@ -113,9 +113,9 @@ fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
                 .unwrap();
         assert!(
             plain.edges().iter().all(|(name, _)| *name != "stability"),
-            "{calculation}: no [stability], no step"
+            "{calculation}: no [scf.stability], no step"
         );
-        let text = format!("{base}[stability]\nkind = \"both\"\n");
+        let text = format!("{base}[scf.stability]\nkind = \"both\"\n");
         let config = Config::parse(&text, &dir).unwrap();
         let planned = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         let edges = planned.edges();
@@ -123,7 +123,8 @@ fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
             .iter()
             .find(|(name, _)| *name == "stability")
             .map(|(_, reads)| reads.clone());
-        let reads = reads.unwrap_or_else(|| panic!("{calculation}: [stability] plans the step"));
+        let reads =
+            reads.unwrap_or_else(|| panic!("{calculation}: [scf.stability] plans the step"));
         assert!(
             reads.contains(&"scf") && reads.contains(&"eri"),
             "{calculation}: the check reads the SCF and the ERI: {reads:?}"
@@ -132,7 +133,7 @@ fn the_check_is_planned_after_the_scf_beside_the_later_calculations() {
     }
 }
 
-/// `calculation = "rhf"` plans the step only with `[stability]`, and its
+/// `calculation = "rhf"` plans the step only with `[scf.stability]`, and its
 /// dry budget holds the step's scratch on gpu0 exactly: the gaps and the
 /// preconditioner, the product's left factors, `G C_o` blocks and sums at
 /// the pass's width, the Ritz vectors and the Davidson's tenants at a
@@ -145,7 +146,7 @@ fn the_steps_scratch_is_budgeted_exactly() {
     let plain = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     assert!(
         plain.edges().iter().all(|(name, _)| *name != "stability"),
-        "no [stability], no step"
+        "no [scf.stability], no step"
     );
 
     for roots in [4, 9] {
@@ -157,8 +158,11 @@ fn the_steps_scratch_is_budgeted_exactly() {
 /// the Jacobi kernel's; 9, a subspace of 72, syevd's, whose work a dry
 /// budget's query sizes 0 and whose flag has a device and a pinned end.
 fn the_scratch_is_exact_at(dir: &std::path::Path, roots: usize) {
-    let config =
-        Config::parse(&format!("{}[stability]\nroots = {roots}\n", water("")), dir).unwrap();
+    let config = Config::parse(
+        &format!("{}[scf.stability]\nroots = {roots}\n", water("")),
+        dir,
+    )
+    .unwrap();
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     plan.budget(&Executor::new(2)).unwrap();
     let shared = plan.bus().shared();

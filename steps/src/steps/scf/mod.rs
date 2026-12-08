@@ -628,7 +628,7 @@ fn has_files(shared: &Shared) -> bool {
 }
 
 /// `[scf] follow_instability`'s Davidson ([`Follow`]): one root, the
-/// lowest, whose eigenvector the follow rotates along, `[stability]`'s
+/// lowest, whose eigenvector the follow rotates along, `[scf.stability]`'s
 /// `tolerance` and `max_iterations`, their defaults with no table, and the
 /// product's pass width, one left factor of `n_occ` columns, which the ERI
 /// buffer `[eri] mem_per_gpu` gives must hold at one aux row on `n_gpus`

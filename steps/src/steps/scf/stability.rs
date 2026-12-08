@@ -31,9 +31,9 @@ use crate::write::write_json;
 pub mod options;
 use options::StabilityKind;
 
-/// The RHF solution's stability check (`[stability]`): `stability`, after
+/// The RHF solution's stability check (`[scf.stability]`): `stability`, after
 /// the SCF, closed shell only, on gpu0 under the [`EriManager`]'s lock
-/// and every GPU's. The lowest `[stability] roots` eigenvalues of the real
+/// and every GPU's. The lowest `[scf.stability] roots` eigenvalues of the real
 /// singlet orbital Hessian `A + B` at the converged orbitals (RHF → RHF,
 /// `kind = "singlet"`, the default), [`fb_scf::OrbitalHessian`]'s M, the
 /// CPHF's operator, of the real triplet one `M_T` (RHF → UHF, `kind =
@@ -50,7 +50,7 @@ use options::StabilityKind;
 /// [`fb_orbital_opt::follow::davidson_start`]'s block (the smallest gaps' unit vectors and
 /// one all-pairs vector, which no symmetry block misses; its extra pairs
 /// carried in the subspace, never reported), until each residual `‖M x − λ x‖` is at or
-/// under `[stability] tolerance`, or until the lowest Ritz value is under
+/// under `[scf.stability] tolerance`, or until the lowest Ritz value is under
 /// `−tolerance`: a Ritz value bounds the lowest eigenvalue from above
 /// (Cauchy interlacing), so that decides the verdict at once. The solution
 /// is **stable** when each kind's lowest eigenvalue is above
@@ -72,14 +72,13 @@ use options::StabilityKind;
 /// the pass's width, the Ritz vectors, and the Davidson's vectors at a
 /// subspace of `8 roots`, at least 24 (at most `n_vir n_occ`), with its
 /// projected problem and that problem's eigenvectors, and above a subspace
-/// of 64 syevd's work buffer and flag; and their pinned ends: the kinds' solves run one after the other in the same
-/// scratch.
-/// On the heap, each kind's eigenvalues and residuals, and the pass's J/K
+/// of 64 syevd's work buffer and flag; and their pinned ends: the kinds'
+/// solves run one after the other in the same scratch. On the heap, each kind's eigenvalues and residuals, and the pass's J/K
 /// weights.
 #[derive(Clone, Copy)]
 pub struct StabilityStep;
 
-/// Each kind's check ([`StabilityCheck`]) the `[stability] kind` asks
+/// Each kind's check ([`StabilityCheck`]) the `[scf.stability] kind` asks
 /// for, on the host.
 pub struct StabilityOutput {
     singlet: Option<StabilityCheck>,
@@ -128,14 +127,14 @@ pub struct StabilityCheck {
 }
 
 impl StabilityCheck {
-    /// The lowest `[stability] roots` eigenvalues of the kind's Hessian,
+    /// The lowest `[scf.stability] roots` eigenvalues of the kind's Hessian,
     /// M or `M_T`, hartree, ascending.
     #[must_use]
     pub fn eigenvalues(&self) -> &[f64] {
         &self.eigenvalues
     }
 
-    /// Each eigenpair's residual norm `‖M x − λ x‖`, at or under `[stability]
+    /// Each eigenpair's residual norm `‖M x − λ x‖`, at or under `[scf.stability]
     /// tolerance`, unless a Ritz value under `−tolerance` stopped the
     /// Davidson first (the solution unstable).
     #[must_use]
@@ -143,7 +142,7 @@ impl StabilityCheck {
         &self.residuals
     }
 
-    /// Whether the lowest eigenvalue is above `−[stability] tolerance`:
+    /// Whether the lowest eigenvalue is above `−[scf.stability] tolerance`:
     /// no rotation of the kind lowers the energy.
     #[must_use]
     pub fn stable(&self) -> bool {
@@ -345,7 +344,7 @@ impl Step<MainBus> for StabilityStep {
     ///
     /// # Errors
     /// The manager's calls' and the copies' failures; the Davidson's
-    /// `MaxIterationsExceeded` after `[stability] max_iterations`
+    /// `MaxIterationsExceeded` after `[scf.stability] max_iterations`
     /// iterations and its `Numerical` when it stagnates or its syevd
     /// reports a flag, each naming the step. A file's `Io`.
     fn compute(
@@ -534,12 +533,12 @@ struct Record {
 ///
 /// # Errors
 /// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[stability]` and the file, for one that does not parse as the record,
+/// `[scf.stability]` and the file, for one that does not parse as the record,
 /// is of another kind, or holds other than `roots` eigenvalues and
 /// residuals a kind.
 fn read_record(shared: &Shared, kind: StabilityKind, roots: usize) -> Result<Record> {
     let record = crate::steps::read_record::<StabilityStep, Record>(shared, RECORD)?;
-    let refused = |why: String| Error::config(format!("[stability] load = true: {why}"));
+    let refused = |why: String| Error::config(format!("[scf.stability] load = true: {why}"));
     let path = crate::steps::input::<StabilityStep>(shared)?.join(RECORD);
     let (singlet, triplet) = kinds(kind);
     if record.kind != kind
@@ -626,6 +625,7 @@ fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
 impl Entry for StabilityStep {
     type Options = options::StabilityTable;
     const KIND: StepKind = StepKind::Bound;
+    const TABLE: &'static str = "scf.stability";
 
     fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
         crate::files::own(Vec::from([(RECORD, Vec::new())]))

@@ -204,14 +204,20 @@ load = true
 - **A dotted table is a key of its method's table.** In TOML,
   `[scf.stability]` is the key `stability` inside `[scf]`, so it reads as
   an SCF option and is still the step's own table. `[stability]` and
-  `[localization]` become `[scf.stability]` and `[scf.localization]`.
+  `[localization]` become `[scf.stability]` and `[scf.localization]`
+  (built, #2920), and a top-level `[stability]` or `[localization]` is
+  refused by name, the message giving the new spelling.
 - **A step's table name is `TABLE`, equal to `NAME` unless the step sets
   a dotted one.** `NAME` stays the step's node and its row of the budget
   table and of `timing.json`; the step named `stability` sets `TABLE` to
   `scf.stability`, and `hessian_response`, an intermediate, to
   `scf.response`. The registry of steps ("The registry") lifts each
   dotted sub-table out before its method's table is parsed, since the
-  method's table refuses unknown fields.
+  method's table refuses unknown fields: a `TABLE` is at most one dot
+  deep, its head a table the registry parses, and the lift is by
+  `TABLE` alone, whatever the step's kind. A dotted table written makes
+  its method's table, at its defaults where the document writes no
+  key of it.
 - **A flat property reports the run's method, no more and no less.**
   `[multipoles]` in an MP2 run writes the MP2 relaxed density's moments
   alone; the SCF's beside them, which `Mp2MultipolesStep` writes today,
@@ -367,7 +373,7 @@ the folded bytes on `Budget` are settled ("Demands and requests").
 | `write` | `flow::Step` | Its files written from its `Output` | today (#2907); a step not yet converted takes the default, nothing, and writes inside its `compute` |
 | The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | today (#2907), `Entry::files`, a `File` each, with no default; a step not yet converted declares its files as its own (`files::own`) |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | today `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning and the write default read it in milestone 2, and until then `calculation`'s rows and `Config::writes`' list decide |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps; the bound steps set the dotted name in milestone 2 |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920) |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today |
 
 ### The unchanged items
@@ -390,7 +396,7 @@ keep today's meaning ([`programming_model.md`](programming_model.md),
 State: built (#2906) for the tables of `load` and `write` alone, the
 three cubic part steps' among them, (#2912) for `[gradient]`,
 `[hessian]` and `[cubic]`, and (#2911) for `[guess]`, `[eri]`, `[scf]`,
-`[stability]`, `[localization]` and `[multipoles]`; `[mp2]` milestone 2,
+`[scf.stability]`, `[scf.localization]` and `[multipoles]`; `[mp2]` milestone 2,
 still a field of `Config` with its row of the optional tables, and `()`
 its step's `Options` until it converts.
 
@@ -442,7 +448,7 @@ What #2906 settled:
   `[cubic]` in `cubes.rs`; or, where the step's file has no such module
   beside it, in an `options` module of its own under the step's
   directory: `[eri]` in `eri/options.rs`, `[scf]` in `scf/options.rs`,
-  `[localization]` in `scf/localization/options.rs`, `[stability]` in
+  `[scf.localization]` in `scf/localization/options.rs`, `[scf.stability]` in
   `scf/stability/options.rs` and `[multipoles]`, both multipoles types'
   `Options`, in `multipoles/options.rs`. `[guess]` is in `guess.rs`.
 

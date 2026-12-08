@@ -303,7 +303,8 @@ pub fn fresh_output(name: &str) -> PathBuf {
 /// The round trip of step `S` through its `files` (`docs/step_files.md`,
 /// "The round-trip tests"), the helper every step's round-trip test calls.
 /// `text` is a config over `tests/data`'s geometries whose last table is
-/// `[<S>]`, spelling neither `load` nor `write`.
+/// `[<S>]`, a bound step's dotted, `[scf.<S>]`, spelling neither `load`
+/// nor `write`.
 ///
 /// 1. **Run** `text` on `backing` with `write = true` in `[<S>]` into a
 ///    fresh `<name>_ran` ([`fresh_output`]): each of `files` is there.
@@ -340,8 +341,13 @@ pub fn round_trip_reporting<S: Step<MainBus>>(
     reports: &[&str],
 ) -> (Run, Run) {
     let step = S::NAME;
-    let header = format!("[{step}]");
     let last = text.rfind("\n[").map_or(0, |i| i + 1);
+    let dotted = format!("[scf.{step}]");
+    let header = if text[last..].starts_with(&dotted) {
+        dotted
+    } else {
+        format!("[{step}]")
+    };
     assert!(
         text[last..].starts_with(&header),
         "the round trip's config ends in {header}: {text}"

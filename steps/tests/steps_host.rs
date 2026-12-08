@@ -514,7 +514,7 @@ fn an_impossible_multiplicity_and_an_unknown_key_name_the_file_and_line() {
     assert!(error.message.starts_with(&at), "{}", error.message);
 }
 
-/// Setup refuses a value of `[eri]`, `[scf]`, `[localization]` or
+/// Setup refuses a value of `[eri]`, `[scf]`, `[scf.localization]` or
 /// `[hessian]` out of range, each refusal naming the file and its table's
 /// line, whatever line the key is on; and `[metric] write` beside the
 /// conventional mode, whose metric holds nothing, naming `[eri]`'s line.
@@ -543,31 +543,31 @@ fn an_optional_tables_refusal_names_the_file_and_the_tables_line() {
         ),
         (
             "localization_exponent.toml",
-            format!("{eri}[scf]\n[localization]\nmax_sweeps = 9\nexponent = 3\n"),
+            format!("{eri}[scf]\n[scf.localization]\nmax_sweeps = 9\nexponent = 3\n"),
             8,
             ErrorKind::InvalidConfig,
-            "[localization] exponent is 3",
+            "[scf.localization] exponent is 3",
         ),
         (
             "localization_ibo.toml",
-            format!("{eri}[scf]\n[localization]\nmode = \"ibo\"\n"),
+            format!("{eri}[scf]\n[scf.localization]\nmode = \"ibo\"\n"),
             8,
             ErrorKind::Unsupported,
-            "[localization] mode = \"ibo\"",
+            "[scf.localization] mode = \"ibo\"",
         ),
         (
             "localization_sweeps.toml",
-            format!("{eri}[scf]\n[localization]\nmax_sweeps = 0\n"),
+            format!("{eri}[scf]\n[scf.localization]\nmax_sweeps = 0\n"),
             8,
             ErrorKind::InvalidConfig,
-            "[localization] max_sweeps is at least 1",
+            "[scf.localization] max_sweeps is at least 1",
         ),
         (
             "localization_tolerance.toml",
-            format!("{eri}[scf]\n[localization]\nfunctional_tolerance = -1e-8\n"),
+            format!("{eri}[scf]\n[scf.localization]\nfunctional_tolerance = -1e-8\n"),
             8,
             ErrorKind::InvalidConfig,
-            "[localization] functional_tolerance and rotation_gain_threshold",
+            "[scf.localization] functional_tolerance and rotation_gain_threshold",
         ),
         (
             "hessian_iterations.toml",
@@ -966,7 +966,7 @@ fn a_localizations_dry_budget_is_exact_in_the_occupied_block() {
         let text = format!(
             "[molecule]\nxyz = \"h2o.xyz\"\ncharge = {charge}\nmultiplicity = {multiplicity}\n\
              [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n\
-             [localization]\n"
+             [scf.localization]\n"
         );
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let config = fb_steps::Config::parse(&text, &dir).unwrap();
@@ -1907,14 +1907,14 @@ fn refused_naming(what: &str, config: fb_steps::Config, kind: ErrorKind, names: 
 /// The stability check's refusals, each when its plan is budgeted:
 /// beside `[eri] mode = "conventional"`, whose ERI fits nothing,
 /// `Unsupported`; and a loaded `stability.json` of another kind than
-/// `[stability] kind`, or holding other than `roots` eigenvalues,
-/// `InvalidConfig` naming `[stability]`, the file and what differs.
+/// `[scf.stability] kind`, or holding other than `roots` eigenvalues,
+/// `InvalidConfig` naming `[scf.stability]`, the file and what differs.
 #[test]
 fn the_stability_checks_refusals_when_planned() {
     let (_, config) = read_config(
         "h2o_stability_conventional.toml",
         "calculation = \"rhf\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
-         name = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n[stability]\n",
+         name = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n[scf.stability]\n",
     );
     refused_naming(
         "conventional",
@@ -1956,13 +1956,13 @@ fn the_stability_checks_refusals_when_planned() {
             "h2o_stability_load.toml",
             "rhf",
             Some(&input),
-            "[stability]\nload = true\n",
+            "[scf.stability]\nload = true\n",
         );
         refused_naming(
             what,
             config,
             ErrorKind::InvalidConfig,
-            &["[stability] load = true", "stability.json", differs],
+            &["[scf.stability] load = true", "stability.json", differs],
         );
     }
 }

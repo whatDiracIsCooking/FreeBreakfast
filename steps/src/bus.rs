@@ -168,7 +168,7 @@ pub struct Config {
     /// `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`, the
     /// gradient's, the Hessian's, the cubic's, `[mo_store]` and the MP2
     /// steps' own, [`StepTable`] where the step has no key of its own, and
-    /// `[guess]`, `[eri]`, `[scf]`, `[localization]`, `[stability]`,
+    /// `[guess]`, `[eri]`, `[scf]`, `[scf.localization]`, `[scf.stability]`,
     /// `[multipoles]`, `[gradient]`, `[hessian]` and `[cubic]`. Set in code
     /// by [`Config::set_table`]; read by [`Config::options`].
     #[serde(skip)]
@@ -291,14 +291,14 @@ impl MoleculeTable {
 /// |---|---|---|---|
 /// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
 /// | `"guess"` | guess | `[guess]` | `guess.npy` |
-/// | `"rhf"` | the chain to the SCF, and with `[stability]` its stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[stability]`, `[multipoles]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"localization"` | the chain to the SCF, and the localization; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[localization]`, `[stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"gradient"` | the chain to the SCF, and the gradient; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[hessian] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"cubic"` | `"hessian"`'s chain with `[hessian] first_order_fock` set, then `one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `"hessian"`'s, and `[cubic]` | the Hessian's, `cubic.npy`, `cubic.json`; under `[cubic] terms` `cubic_e3.npy`, `cubic_e2.npy`, `cubic_e1.npy`, `cubic_e0.npy` |
-/// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
-/// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
-/// | `"mp2_hessian"` | `"mp2_gradient"`'s chain, `hessian_shell`, `mo_store`, `hessian_response` with its whole stacks, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`; with `[stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[hessian]` (its `terms`, `tolerance`, `max_iterations`, `mo_store_product`, `explicit_orbital_hessian` and `one_electron_bytes`), `[stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[stability]`, `stability.json` |
+/// | `"rhf"` | the chain to the SCF, and with `[scf.stability]` its stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[scf.stability]`, `[multipoles]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"localization"` | the chain to the SCF, and the localization; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[scf.localization]`, `[scf.stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"gradient"` | the chain to the SCF, and the gradient; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[scf.stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[scf.stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[hessian] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
+/// | `"cubic"` | `"hessian"`'s chain with `[hessian] first_order_fock` set, then `one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `"hessian"`'s, and `[cubic]` | the Hessian's, `cubic.npy`, `cubic.json`; under `[cubic] terms` `cubic_e3.npy`, `cubic_e2.npy`, `cubic_e1.npy`, `cubic_e0.npy` |
+/// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[scf.stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
+/// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[scf.stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
+/// | `"mp2_hessian"` | `"mp2_gradient"`'s chain, `hessian_shell`, `mo_store`, `hessian_response` with its whole stacks, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`; with `[scf.stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[hessian]` (its `terms`, `tolerance`, `max_iterations`, `mo_store_product`, `explicit_orbital_hessian` and `one_electron_bytes`), `[scf.stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[scf.stability]`, `stability.json` |
 ///
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
@@ -399,7 +399,7 @@ impl Calculation {
                     "metric",
                     "eri",
                     "scf",
-                    "stability",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -413,8 +413,8 @@ impl Calculation {
                     "metric",
                     "eri",
                     "scf",
-                    "localization",
-                    "stability",
+                    "scf.localization",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -431,7 +431,7 @@ impl Calculation {
                     "one_electron_gradient",
                     "df_gradient",
                     "gradient",
-                    "stability",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -454,7 +454,7 @@ impl Calculation {
                     "hessian_response",
                     "hessian",
                     "mo_store",
-                    "stability",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -481,7 +481,7 @@ impl Calculation {
                     "df_cubic",
                     "cubic_response",
                     "cubic",
-                    "stability",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -497,7 +497,7 @@ impl Calculation {
                     "scf",
                     "mp2_pairs",
                     "mp2",
-                    "stability",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -519,7 +519,7 @@ impl Calculation {
                     "mp2_df_gradient",
                     "mp2_gradient",
                     "gradient",
-                    "stability",
+                    "scf.stability",
                     "multipoles",
                 ],
             ),
@@ -548,7 +548,7 @@ impl Calculation {
                     "mp2_hessian_amplitudes",
                     "mp2_hessian_response",
                     "mp2_hessian",
-                    "stability",
+                    "scf.stability",
                 ],
             ),
         }
@@ -1038,7 +1038,7 @@ impl Config {
     /// none (`docs/step_files.md`, "Config").
     #[must_use]
     pub fn loads(&self, step: &str) -> bool {
-        if let Some(row) = registry::parsed(step) {
+        if let Some(row) = registry::named(step) {
             return (row.load)(self);
         }
         OPTIONAL_TABLES
@@ -1119,9 +1119,12 @@ impl Config {
             .ok_or_else(|| refused("no step's table the registry parses".to_owned()))?;
         let value = toml::de::DeTable::parse(keys).map_err(|e| refused(e.to_string()))?;
         let (span, value) = (value.span(), toml::de::DeValue::Table(value.into_inner()));
-        let value = toml::de::ValueDeserializer::from(toml::Spanned::new(span, value));
-        (self.tables.parse(row, value, "set in code".to_owned()))
-            .map_err(|e| refused(e.message().to_owned()))
+        (self
+            .tables
+            .parse(row, toml::Spanned::new(span, value), &|_| {
+                "set in code".to_owned()
+            }))
+        .map_err(|e| refused(e.message().to_owned()))
     }
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
@@ -1146,10 +1149,10 @@ impl Config {
     /// ```
     #[must_use]
     pub fn writes(&self, step: &str) -> bool {
-        let (writes, write) = match registry::parsed(step) {
+        let (writes, write) = match registry::named(step) {
             Some(row) => (
                 matches!(
-                    row.table,
+                    row.name,
                     "scf"
                         | "localization"
                         | "stability"
@@ -1206,11 +1209,21 @@ impl Config {
         let (span, mut rest) = (document.span(), toml::de::DeTable::new());
         let mut tables = Tables::default();
         for (key, value) in document.into_inner() {
+            // A bound step's table is dotted under its method's, and its
+            // name at the top is refused by name (`docs/step.tmp.md`, "The
+            // spelling").
+            if let Some(row) = registry::named(key.get_ref()).filter(|r| r.table != r.name) {
+                return Err(Error::config(format!(
+                    "{file}:{}: [{}] is spelled [{}]",
+                    line(key.span().start),
+                    row.name,
+                    row.table
+                )));
+            }
             match registry::parsed(key.get_ref()) {
                 Some(row) => {
-                    let at = format!("{file}:{}", line(value.span().start));
-                    let value = toml::de::ValueDeserializer::from(value);
-                    tables.parse(row, value, at).map_err(located)?;
+                    let at = |span: std::ops::Range<usize>| format!("{file}:{}", line(span.start));
+                    tables.parse(row, value, &at).map_err(located)?;
                 }
                 None => {
                     rest.insert(key, value);
@@ -1578,7 +1591,7 @@ impl MainBus {
     /// optional table's, [`Mp2Table`]'s, and a step's table's the registry
     /// parses, [`GuessTable`](crate::GuessTable)'s and
     /// [`GradientTable`](crate::GradientTable)'s among them, and a
-    /// value of `[eri]`, `[scf]` or `[localization]` out of range, each at
+    /// value of `[eri]`, `[scf]` or `[scf.localization]` out of range, each at
     /// its table's line, before
     /// anything is allocated; a config
     /// with no GPU, no thread or no

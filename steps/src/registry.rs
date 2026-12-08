@@ -24,11 +24,11 @@
 //! its [`Entry::Options`], a [`Table`]; the config parses a document's
 //! top-level table through the row whose `TABLE` names it, into
 //! [`Tables`], and a table no row and no field of [`Config`] names is
-//! refused at its line. A step whose table still has options of its own
-//! on [`Config`] (`[guess]`, `[eri]`, `[scf]`, `[localization]`,
-//! `[stability]`, `[multipoles]`, `[mp2]`) has `()` for its `Options`
-//! until its issue converts it, and its row of `bus`'s optional tables
-//! keeps it.
+//! refused at its line. A dotted `TABLE` (`scf.stability`) is a key of
+//! its head's table, lifted out of it before it is parsed
+//! ([`Tables::parse`]). `[mp2]`, whose options are still a field of
+//! [`Config`], has `()` for its `Options` until its issue converts it,
+//! and its row of `bus`'s optional tables keeps it.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -222,18 +222,33 @@ impl Tables {
         (self.0.iter()).filter_map(|(table, (_, at))| Some((*table, at.as_deref()?)))
     }
 
-    /// The table `table` from `value`, through its row, written at `at`.
+    /// The table of `row` from `value`, written where `at` says of its
+    /// span. Each table whose `TABLE` is `row`'s dotted once
+    /// (`[scf.stability]` under `[scf]`) is a key of `value`, which `row`'s
+    /// `Options` would refuse: it is lifted out first and parsed as its own
+    /// step's, at its own span (`docs/step.tmp.md`, "The spelling").
     ///
     /// # Errors
-    /// The row's parse refusal, serde's, its span within `value`; none
-    /// for a table no row parses, which the caller does not hand here.
+    /// The row's parse refusal, serde's, its span within `value`, a
+    /// dotted table's first.
     pub(crate) fn parse(
         &mut self,
         row: &Row,
-        value: toml::de::ValueDeserializer<'_>,
-        at: String,
+        mut value: toml::Spanned<toml::de::DeValue<'_>>,
+        at: &dyn Fn(std::ops::Range<usize>) -> String,
     ) -> std::result::Result<(), toml::de::Error> {
-        self.0.insert(row.table, ((row.parse)(value)?, Some(at)));
+        if let toml::de::DeValue::Table(keys) = value.get_mut() {
+            for dotted in STEPS.iter().filter(|r| r.parsed) {
+                let leaf = (dotted.table.strip_prefix(row.table)).and_then(|t| t.strip_prefix('.'));
+                if let Some(sub) = leaf.and_then(|leaf| keys.remove(leaf)) {
+                    self.parse(dotted, sub, at)?;
+                }
+            }
+        }
+        let written = at(value.span());
+        let value = toml::de::ValueDeserializer::from(value);
+        self.0
+            .insert(row.table, ((row.parse)(value)?, Some(written)));
         Ok(())
     }
 }
@@ -245,10 +260,17 @@ fn parse_of<S: Entry>(
     Ok(Arc::new(S::Options::deserialize(value)?))
 }
 
-/// The row parsing the table `table`, a document's top-level key; `None`
-/// for a key no parsed row names.
+/// The row parsing the table `table`, its `TABLE`; `None` for a table no
+/// parsed row names.
 pub(crate) fn parsed(table: &str) -> Option<&'static Row> {
     STEPS.iter().find(|r| r.parsed && r.table == table)
+}
+
+/// The row parsing the table of the step named `name`, its `NAME`, which
+/// is its `TABLE` but where the step sets a dotted one; `None` for a name
+/// no parsed row has.
+pub(crate) fn named(name: &str) -> Option<&'static Row> {
+    STEPS.iter().find(|r| r.parsed && r.name == name)
 }
 
 /// A step's row of [`STEPS`], its [`Entry`] by name.
@@ -384,7 +406,10 @@ mod tests {
     use fb_core_gpu::flow::{Bus, Executor};
 
     use super::{STEPS, StepKind, reporters, row};
-    use crate::{Config, MainBus, MetricStep, OverlapStep, plan};
+    use crate::steps::scf::options::ScfTable;
+    use crate::{
+        Config, LocalizationStep, MainBus, MetricStep, OverlapStep, ScfStep, StabilityStep, plan,
+    };
 
     /// The examples' directory, `examples/`.
     fn examples() -> std::path::PathBuf {
@@ -495,13 +520,15 @@ mod tests {
                 let text = format!("{base}[{table}]\n{keys}");
                 let mut tables = super::Tables::default();
                 let document = toml::de::DeTable::parse(&text).expect("TOML");
+                // A dotted table is parsed through its head's, which lifts it.
+                let head = table.split('.').next().expect("a head");
                 let value = (document.into_inner().into_iter())
-                    .find(|(k, _)| k.get_ref() == table)
+                    .find(|(k, _)| k.get_ref() == head)
                     .expect("the table")
                     .1;
-                let value = toml::de::ValueDeserializer::from(value);
+                let head = super::parsed(head).expect("the head's row");
                 tables
-                    .parse(row, value, "here".to_owned())
+                    .parse(head, value, &|_| "here".to_owned())
                     .expect("the options");
                 assert_eq!(tables.at(table), Some("here"), "[{table}]");
                 let mut config = Config::parse(base, Path::new(".")).expect("the base");
@@ -547,7 +574,78 @@ mod tests {
                 _ => StepKind::Intermediate,
             };
             assert_eq!(r.kind, kind, "{}", r.name);
-            assert_eq!(r.table, r.name, "{}: no dotted table yet", r.name);
+            let table = match kind {
+                StepKind::Bound => format!("scf.{}", r.name),
+                _ => r.name.to_owned(),
+            };
+            assert_eq!(r.table, table, "{}", r.name);
+        }
+    }
+
+    /// A dotted table is a key of its head's table, lifted out of it
+    /// before the head is parsed (`docs/rules.md`, "The step contract",
+    /// the dotted tables' row): every dotted `TABLE` is one dot deep under
+    /// a table the registry parses; `[scf.stability]` beside a key of
+    /// `[scf]` parses both, alone it makes `[scf]` at its defaults at its
+    /// own line, an unknown key of `[scf]` is still refused at its line,
+    /// and `[stability]` and `[localization]` at the top are refused by
+    /// name, giving the dotted spelling.
+    #[test]
+    fn a_dotted_table_is_lifted_out_of_its_methods() {
+        for r in STEPS.iter().filter(|r| r.table.contains('.')) {
+            let (head, leaf) = r.table.split_once('.').expect("dotted");
+            assert!(!leaf.contains('.'), "[{}] is one dot deep", r.table);
+            assert!(
+                super::parsed(head).is_some(),
+                "[{}]'s head is a table",
+                r.table
+            );
+        }
+        let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                    [eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+        let config = Config::parse(
+            &format!("{base}[scf]\nmax_iterations = 7\n[scf.stability]\nroots = 3\n"),
+            Path::new("."),
+        )
+        .expect("the config");
+        assert_eq!(config.options::<ScfStep>().max_iterations, 7);
+        assert_eq!(config.options::<StabilityStep>().roots, 3);
+        assert!(config.requests::<ScfStep>() && config.requests::<StabilityStep>());
+        assert_eq!(config.tables.at("scf.stability"), Some("config:9"));
+
+        let config = Config::parse(
+            &format!("{base}[scf.localization]\nexponent = 4\n"),
+            Path::new("."),
+        )
+        .expect("the config");
+        assert_eq!(config.options::<LocalizationStep>().exponent, 4);
+        assert_eq!(
+            config.options::<ScfStep>().max_iterations,
+            ScfTable::default().max_iterations
+        );
+        assert!(config.requests::<ScfStep>() && config.requests::<LocalizationStep>());
+        assert_eq!(config.tables.at("scf"), Some("config:7"));
+        assert!(!config.requests::<StabilityStep>());
+
+        let text = format!("{base}[scf.stability]\n[scf]\nzz_unknown = 1\n");
+        let error = Config::parse(&text, Path::new(".")).expect_err("refused");
+        assert!(
+            error
+                .message
+                .starts_with("config:9: unknown field `zz_unknown`"),
+            "{}",
+            error.message
+        );
+        for (old, new) in [
+            ("stability", "scf.stability"),
+            ("localization", "scf.localization"),
+        ] {
+            let text = format!("{base}[scf]\n[{old}]\n");
+            let error = Config::parse(&text, Path::new(".")).expect_err("refused");
+            assert_eq!(
+                error.message,
+                format!("config:8: [{old}] is spelled [{new}]")
+            );
         }
     }
 

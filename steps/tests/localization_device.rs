@@ -68,7 +68,7 @@ fn water_at(exponent: i32) {
     // chain from the SAD guess.
     let mut config = common::chain("h2o.xyz");
     let exponent_key = format!("exponent = {exponent}");
-    config.set_table("localization", &exponent_key).unwrap();
+    config.set_table("scf.localization", &exponent_key).unwrap();
     config.resources.nan_fill = true;
     let dir = common::fresh_output(&format!("localization_device_{exponent}"));
     config.output = Some(dir.clone());

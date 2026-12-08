@@ -42,10 +42,10 @@ use fb_steps::{Config, ScfStep, StabilityCheck, StabilityStep};
 
 use common::converged;
 
-/// The chain's config of `xyz` with `[stability]` at its defaults but
+/// The chain's config of `xyz` with `[scf.stability]` at its defaults but
 /// `extra`, and the SCF's tolerances `scf`.
 fn with_stability(xyz: &str, extra: &str, scf: &str) -> Config {
-    common::chain_with(xyz, &format!("[scf]\n{scf}[stability]\n{extra}"))
+    common::chain_with(xyz, &format!("[scf]\n{scf}[scf.stability]\n{extra}"))
 }
 
 /// `orbital_hessian.json`'s case `name`
@@ -305,7 +305,7 @@ fn stretched_f2s_higher_solution_is_unstable() {
     assert!(ediis > -tolerance && ediis_stable, "EDIIS's: {ediis}");
 }
 
-/// gly10 (`tests/data/gly10.xyz`) at the `[stability]` defaults, one
+/// gly10 (`tests/data/gly10.xyz`) at the `[scf.stability]` defaults, one
 /// root: the Davidson converges its lowest eigenvalue within the default
 /// `max_iterations` (63 iterations on the GH200 from the block of four at
 /// a subspace of 24, #2502; its next roots are a band within 0.9 mEh that
@@ -347,7 +347,7 @@ fn gly10s_check_converges_at_the_defaults() {
 fn the_stability_files_round_trip() {
     let _card = common::hold_the_card();
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[stability]\nkind = \"both\"\n";
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[scf.stability]\nkind = \"both\"\n";
     let (ran, loaded) =
         common::round_trip::<StabilityStep>(text, Backing::Real, "stability", &["stability.json"]);
     let (a, b) = (

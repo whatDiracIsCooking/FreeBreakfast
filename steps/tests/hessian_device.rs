@@ -981,7 +981,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     table.tolerance = tolerance;
     table.moment_derivatives = highest;
     if stability {
-        config.set_table("stability", "").unwrap();
+        config.set_table("scf.stability", "").unwrap();
     }
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     let response = run.plan.output(HessianResponseStep);

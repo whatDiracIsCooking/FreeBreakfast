@@ -21,7 +21,7 @@
 //! config's text with `calculation = "localization"`, `"gradient"`,
 //! `"hessian"`, `"mp2"`, `"mp2_gradient"`, `"mp2_hessian"` or `"cubic"`; one of
 //! those calculations' tables built (`GradientTable::default()`, `…Table {`)
-//! or `[localization]` set in code (`set_table("localization", …)`);
+//! or `[scf.localization]` set in code (`set_table("scf.localization", …)`);
 //! or a downstream step added to a `Dag` (`.add(GradientStep)`). It is a
 //! text scan, and sees only those spellings: a config built by a helper of
 //! another file, a table parsed from a string that names no
@@ -48,7 +48,7 @@ const MARKERS: [&str; 44] = [
     "calculation = \\\"gradient\\\"",
     "calculation = \\\"hessian\\\"",
     "calculation = \\\"mp2\\\"",
-    "set_table(\"localization\"",
+    "set_table(\"scf.localization\"",
     "GradientTable::",
     "HessianTable::",
     "Mp2Table::",

@@ -40,7 +40,7 @@ fn each_read_of_several_copies_is_one_host_wait() {
     };
     let eri = config.options_mut::<EriStep>();
     (eri.mem_per_gpu, eri.ring) = (Some(at), ring);
-    config.set_table("localization", "").unwrap();
+    config.set_table("scf.localization", "").unwrap();
     let (before, _) = sync_meter();
     {
         let one = run(config, Backing::Real).expect("the chain runs");
