@@ -542,7 +542,7 @@ impl Step<MainBus> for LocalizationStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut LocalizationOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
@@ -722,7 +722,7 @@ pub(crate) mod tests {
             })
         }
 
-        fn run(
+        fn compute(
             out: &mut ProbeOutput,
             view: &View<'_, MainBus, Self>,
             held: &mut Held<'_>,

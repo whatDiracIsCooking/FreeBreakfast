@@ -201,7 +201,7 @@ impl Step<MainBus> for DfGradientStep {
     /// The pass's ([`EriManager::gradient`]), its `Unsupported` for a
     /// buffer that holds no batch refused already by `mem_budget`; the
     /// wrapper names the step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

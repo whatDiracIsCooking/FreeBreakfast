@@ -1064,7 +1064,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
         clippy::disallowed_macros,
         reason = "the record's own test: a run that allocates on the plain heap"
     )]
-    fn run(
+    fn compute(
         out: &mut usize,
         _: &View<'_, HeapBus, Self>,
         _: &mut Held<'_>,

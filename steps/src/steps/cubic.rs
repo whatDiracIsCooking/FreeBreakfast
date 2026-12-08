@@ -242,7 +242,7 @@ impl Step<MainBus> for CubicStep {
     /// # Errors
     /// The analysis's failures, its eigensolve's `Numerical`; an
     /// enqueue's or the read's; the wrapper names the step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut CubicOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

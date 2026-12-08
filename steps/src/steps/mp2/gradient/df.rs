@@ -369,7 +369,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// # Errors
     /// The manager's, a gemm's or a copy's failure; the wrapper names the
     /// step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut Mp2DfGradientOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

@@ -281,7 +281,7 @@ impl Step<ModelBus> for ModelProbe {
         clippy::disallowed_methods,
         reason = "the model's matrices uploaded before the loop it tests"
     )]
-    fn run(
+    fn compute(
         out: &mut ModelOutput,
         view: &View<'_, ModelBus, Self>,
         held: &mut Held<'_>,

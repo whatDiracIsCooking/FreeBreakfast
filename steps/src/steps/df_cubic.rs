@@ -408,7 +408,7 @@ impl Step<MainBus> for DfCubicStep {
     /// # Errors
     /// The manager's calls', a copy's or a gemm's failure.
     #[allow(clippy::too_many_lines, reason = "the groups, in order")]
-    fn run(
+    fn compute(
         out: &mut DfCubicOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

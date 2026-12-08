@@ -209,7 +209,7 @@ impl Step<Planted> for Leak {
         std::mem::forget(budget.heap::<u8>(PLANTED_HOST));
         Ok(())
     }
-    fn run(
+    fn compute(
         _: &mut (),
         _: &View<'_, Planted, Self>,
         _: &mut Held<'_>,

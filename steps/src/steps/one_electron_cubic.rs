@@ -198,7 +198,7 @@ impl Step<MainBus> for OneElectronCubicStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut OneElectronCubicOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

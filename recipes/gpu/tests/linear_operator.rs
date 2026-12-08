@@ -140,7 +140,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut Applied,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,

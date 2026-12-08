@@ -91,7 +91,7 @@ impl Step<MainBus> for MetricStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut MetricOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

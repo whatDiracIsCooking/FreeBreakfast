@@ -133,7 +133,7 @@ impl Step<Run> for Eri {
         Ok(manager)
     }
 
-    fn run(
+    fn compute(
         out: &mut ConventionalManager,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -210,7 +210,7 @@ impl Step<Run> for Jk {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut Products,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,

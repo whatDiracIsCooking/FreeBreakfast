@@ -112,7 +112,7 @@ impl Step<MainBus> for OrthogonalizerStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut OrthogonalizerOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

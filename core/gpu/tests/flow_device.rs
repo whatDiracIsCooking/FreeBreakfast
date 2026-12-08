@@ -92,7 +92,7 @@ impl Step<Card> for X {
         budget.locks([LockId::Gpu(0), LockId::Manager(ManagerId::Eri)]);
         Ok(Out::default())
     }
-    fn run(
+    fn compute(
         out: &mut Out,
         _: &View<'_, Card, Self>,
         held: &mut Held<'_>,
@@ -139,7 +139,7 @@ impl Step<Card> for Y {
         budget.locks([LockId::Gpu(0)]);
         Ok(Out::default())
     }
-    fn run(
+    fn compute(
         out: &mut Out,
         _: &View<'_, Card, Self>,
         _: &mut Held<'_>,

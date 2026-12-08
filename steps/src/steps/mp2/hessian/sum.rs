@@ -283,7 +283,7 @@ impl Step<MainBus> for Mp2HessianStep {
     /// # Errors
     /// The analysis's failures, its eigensolve's `Numerical`; the wrapper
     /// names the step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut Mp2HessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

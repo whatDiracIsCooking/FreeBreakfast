@@ -72,7 +72,7 @@ impl Step<MainBus> for OverlapStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut OverlapOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

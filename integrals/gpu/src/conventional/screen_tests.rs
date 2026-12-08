@@ -115,7 +115,7 @@ impl Step<Run> for Eri {
         Ok(manager)
     }
 
-    fn run(
+    fn compute(
         out: &mut ConventionalManager,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,

@@ -216,7 +216,7 @@ macro_rules! fake {
             fn mem_budget(bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
                 budget_of($index, bus, budget)
             }
-            fn run(
+            fn compute(
                 out: &mut Out,
                 view: &View<'_, TestBus, Self>,
                 held: &mut Held<'_>,
@@ -264,7 +264,7 @@ impl Step<TestBus> for Maybe {
     fn demands(_: &TestBus, _: usize, on: &mut Demands<'_, TestBus, Self>) {
         on.bytes(Some(A), 3 * MIB as usize, MIB as usize);
     }
-    fn run(
+    fn compute(
         out: &mut Out,
         view: &View<'_, TestBus, Self>,
         held: &mut Held<'_>,
@@ -294,7 +294,7 @@ impl Step<TestBus> for Wants {
         assert_eq!(gpus, 1, "the run's GPU count");
         on.bytes(A, 2 * MIB as usize, 4 * MIB as usize);
     }
-    fn run(
+    fn compute(
         out: &mut Out,
         view: &View<'_, TestBus, Self>,
         held: &mut Held<'_>,
@@ -694,7 +694,7 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
         budget.locks([LockId::Gpu(0)]);
         Ok(())
     }
-    fn run(
+    fn compute(
         (): &mut (),
         view: &View<'_, Pair, Self>,
         _: &mut Held<'_>,

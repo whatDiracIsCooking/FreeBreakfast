@@ -346,7 +346,7 @@ impl Step<MainBus> for StabilityStep {
     /// `MaxIterationsExceeded` after `[stability] max_iterations`
     /// iterations and its `Numerical` when it stagnates or its syevd
     /// reports a flag, each naming the step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut StabilityOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

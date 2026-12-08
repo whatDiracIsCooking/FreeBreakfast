@@ -276,7 +276,7 @@ impl Step<MainBus> for MoStoreStep {
     /// # Errors
     /// [`EriManager::mo_store`]'s; the wrapper names the step. A file's
     /// `Io`.
-    fn run(
+    fn compute(
         out: &mut MoStoreOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

@@ -275,7 +275,7 @@ impl Step<Run> for EriStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut Eri,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -358,7 +358,7 @@ impl Step<Run> for PassStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut PassOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -493,7 +493,7 @@ impl Step<Run> for TransformStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut TransformOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,

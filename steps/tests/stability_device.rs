@@ -476,7 +476,7 @@ impl Step<Waits> for WaitsProbe {
         clippy::disallowed_methods,
         reason = "a probe's own host arrays and its operator's upload, before what it counts"
     )]
-    fn run(
+    fn compute(
         out: &mut WaitsOutput,
         _: &View<'_, Waits, Self>,
         held: &mut Held<'_>,
