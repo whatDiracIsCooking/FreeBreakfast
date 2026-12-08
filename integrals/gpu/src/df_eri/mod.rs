@@ -178,11 +178,13 @@ pub use pass::pair_columns;
 pub(crate) const GPU0: usize = 0;
 
 /// The negative control of the event before the fit, for a dependent's
-/// tests alone (feature `test-support`): set, the build's fit no longer
-/// waits for its batch's kernels on the ring buffer's stream, so under the
-/// NaN fill B is wrong, which is what shows the event is load-bearing
-/// (`docs/testing.md`, "The steps' tests"). Without the feature it does
-/// not exist and the fit always waits.
+/// tests alone (feature `test-support`): set, the build drops the event
+/// before each batch's fit and enqueues the fit ahead of the batch's
+/// kernels, which the fit's fork of the ring buffer's stream then holds
+/// behind it. The fit reads its tensor before the kernels write it, on
+/// every run, so B is wrong, which is what shows the event is
+/// load-bearing (`docs/testing.md`, "The steps' tests"). Without the
+/// feature it does not exist and the fit always waits.
 #[cfg(feature = "test-support")]
 pub static DROP_THE_FIT_EVENT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

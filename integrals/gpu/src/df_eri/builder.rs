@@ -469,6 +469,31 @@ fn ring<'l>(
             let cols = batch.cols(d);
             let (cells, tensor) = &mut buffer_dev[s];
             let h_cells = (&ring.p, &ring.buffers[s].h_cells[..]);
+            let (wide, narrow) = &mut staged[s];
+            // A dependent's negative control alone (feature
+            // `test-support`) drops the event before the fit and enqueues
+            // the fit ahead of the batch's kernels: the fit's closing fork
+            // holds them behind it on the ring buffer's stream, so it
+            // reads the tensor before they write it, on every run.
+            #[cfg(feature = "test-support")]
+            let dropped = super::DROP_THE_FIT_EVENT.load(std::sync::atomic::Ordering::SeqCst);
+            #[cfg(not(feature = "test-support"))]
+            let dropped = false;
+            // The resident rows span every column of B: the batch's place
+            // among them is its own column.
+            if dropped {
+                let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
+                let staging = (&mut *wide, narrow.as_mut());
+                fit(
+                    (&mut *gpu, l),
+                    fork,
+                    tensor,
+                    place,
+                    staging,
+                    (q, cols),
+                    false,
+                )?;
+            }
             let uploads = launch(
                 records,
                 batch,
@@ -477,18 +502,19 @@ fn ring<'l>(
                 h_cells,
                 (cells, tensor),
             )?;
-            let (wide, narrow) = &mut staged[s];
-            // The resident rows span every column of B: the batch's place
-            // among them is its own column.
-            let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
-            fit(
-                (&mut *gpu, l),
-                fork,
-                tensor,
-                place,
-                (wide, narrow.as_mut()),
-                (q, cols),
-            )?;
+            if !dropped {
+                let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
+                let staging = (&mut *wide, narrow.as_mut());
+                fit(
+                    (&mut *gpu, l),
+                    fork,
+                    tensor,
+                    place,
+                    staging,
+                    (q, cols),
+                    true,
+                )?;
+            }
             // The streamed rows' download, and the fp32 copy's behind it on
             // the same stream; none with every row resident.
             let len = streamed * cols;
@@ -638,8 +664,9 @@ fn launch<'s>(
 /// One batch's fit, in place, on the GPU's stream: B ← L⁻¹ B over its
 /// `cols` columns of `tensor`, `q` rows each, the tree's own blocked solve,
 /// after its ring buffer's `fork` is joined into the GPU's stream behind
-/// its kernels. Then its placing, behind the fit: its rows `placed`
-/// transposed into `resident`, the GPU's resident rows, row-major at
+/// its kernels when `join`, as it is but under a dependent's negative
+/// control (`DROP_THE_FIT_EVENT`). Then its placing, behind the fit: its
+/// rows `placed` transposed into `resident`, the GPU's resident rows, row-major at
 /// `n_col` a row, at the batch's column `at`; the rest, those before and
 /// those after, transposed into `wide`, its ring buffer's staging,
 /// row-major at `cols` a row in B's order, and cast into `narrow`, the
@@ -660,15 +687,10 @@ fn fit(
         Option<&mut DeviceScratch<'_, f32>>,
     ),
     (q, cols): (usize, usize),
+    join: bool,
 ) -> Result<()> {
-    fork.record_join()?;
-    // A dependent's negative control alone removes the wait (feature
-    // `test-support`).
-    #[cfg(feature = "test-support")]
-    let keep = !super::DROP_THE_FIT_EVENT.load(std::sync::atomic::Ordering::SeqCst);
-    #[cfg(not(feature = "test-support"))]
-    let keep = true;
-    if keep {
+    if join {
+        fork.record_join()?;
         fork.join_into(gpu.stream())?;
     }
     let mut fitted = part_mut(tensor, 0, q * cols);
