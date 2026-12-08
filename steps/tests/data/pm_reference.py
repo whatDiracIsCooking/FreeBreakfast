@@ -1,4 +1,4 @@
-"""The fixtures of fb-steps' localization tests (`src/steps/localization.rs`,
+"""The fixtures of fb-steps' localization tests (`src/steps/scf/localization.rs`,
 its `tests` module), first written for the old localization/pipek_mezey
 crate's `tests/pipek_mezey.rs`: PySCF's closed-shell RHF of two molecules,
 localized by PySCF's Pipek-Mezey with Mulliken populations at both

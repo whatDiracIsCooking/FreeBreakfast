@@ -36,11 +36,12 @@ use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
 use crate::steps::df_cubic::DfCubicOutput;
-use crate::steps::gradient::{DfGradientOutput, GradientOutput};
+use crate::steps::gradient::df::DfGradientOutput;
+use crate::steps::gradient::sum::GradientOutput;
 use crate::steps::guess::GuessOutput;
-use crate::steps::hessian::{DfHessianOutput, HessianOutput};
+use crate::steps::hessian::df::DfHessianOutput;
+use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
-use crate::steps::localization::LocalizationOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
 use crate::steps::mp2_gradient::{
@@ -54,7 +55,8 @@ use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
 use crate::steps::overlap::OverlapOutput;
 use crate::steps::scf::ScfOutput;
-use crate::steps::stability::StabilityOutput;
+use crate::steps::scf::localization::LocalizationOutput;
+use crate::steps::scf::stability::StabilityOutput;
 
 /// The config file: the calculation, one table per step family, plus the
 /// run's resources. With no `calculation`, a step whose table is absent is
@@ -3018,7 +3020,7 @@ pub struct MainBus {
     pub(crate) mp2_hessian: Slot<crate::steps::mp2::hessian::sum::Mp2HessianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
-    pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
+    pub(crate) localization_probe: Slot<crate::steps::scf::localization::tests::ProbeOutput>,
 }
 
 impl MainBus {

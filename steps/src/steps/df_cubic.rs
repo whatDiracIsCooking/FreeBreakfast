@@ -96,7 +96,7 @@ use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_in
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::DfGradientStep;
+use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::HessianShellStep;

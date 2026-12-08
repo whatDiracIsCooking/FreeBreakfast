@@ -46,7 +46,7 @@ use serde_json::{Value, json};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
-use crate::steps::hessian::HessianStep;
+use crate::steps::hessian::sum::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
 use crate::steps::{Files, GPU0, OP_N, OP_T, Report, read_file, read_record, table, write_file};
 use crate::write::write_json;

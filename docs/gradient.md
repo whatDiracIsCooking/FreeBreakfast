@@ -820,7 +820,7 @@ Three steps of `fb-steps`, after the SCF:
   beside them in either form.
 - **`gradient`**, a host step with no lock and no scratch:
   `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
-  their sum. Both are `steps/src/steps/gradient.rs`.
+  their sum. They are `steps/src/steps/gradient/df.rs` and `gradient/sum.rs`.
 
 The one-electron and metric derivatives are contracted after the SCF, at
 the converged D and W and at the pass's W, never stored: no skeleton of
@@ -956,7 +956,7 @@ atoms (`sum_over_atoms`), the largest and RMS components (`max_abs`,
 | The `ssgeri3<la, lb, lP>` units, `la <= lb <= 3`, `lP <= 6`, 70 classes in the low-stack forms `tools/emit/lowstack.py` picks, emitted by `tools/emit/df_gradient_kernels.py` and committed | `integrals/kernels/`, built into the kernel library for CUDA and HIP |
 | One C entry point launching a class over its cells, its declaration, and the safe binding with the lengths the call trusts as `#[requires]`; the bra records are `mmd_records`' | `integrals/kernels/` and `fb-integrals-sys` (its device cases in `fb-integrals`' `tests/three_center_gradient.rs`) |
 | The gradient pass | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs`; its device cases `integrals/gpu/tests/df_gradient_device.rs`, and its two runs through the steps `steps/tests/df_gradient_device.rs` |
-| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient.rs`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` |
+| The three steps, the config, the products, the example | `fb-steps` (`steps/src/steps/one_electron_gradient.rs` and `gradient/`, `bus.rs`), `examples/gradient.toml`; its device cases `steps/tests/one_electron_gradient_device.rs` and `gradient_device.rs` |
 
 The multipole gradient of `experimental/one_electron_gradients`,
 `moments_gradient`, is ported to `fb-integrals-host` as

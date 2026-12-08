@@ -1,8 +1,8 @@
-//! `multipoles`, the multipole moments of the SCF's density, and beside
-//! `calculation = "mp2_gradient"` of the MP2 relaxed density too
-//! (`[multipoles]`). This module is private, so rustdoc publishes no page
-//! for this header; the spec is on [`MultipolesStep`]'s page and
-//! [`Mp2MultipolesStep`]'s.
+//! `multipoles`, the multipole moments of the SCF's density
+//! (`[multipoles]`), and what the step of the MP2 relaxed density's
+//! moments, `mp2/multipoles.rs`, shares with it. This module is private,
+//! so rustdoc publishes no page for this header; the spec is on
+//! [`MultipolesStep`]'s page.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), written at the step's end
 //! by default, under a temporary name then renamed, and read in place of
@@ -12,9 +12,7 @@
 //! order through `max_order`, `dipole`, `quadrupole` and `octupole`, each
 //! with its `components` (`"x"`, `"xy"`, `"xyz"`, …) and its
 //! `electronic`, `nuclear` and `total` parts, one number a component,
-//! which a load reads; and `traceless_quadrupole`, a report's. Planned as
-//! [`Mp2MultipolesStep`] the file holds `mp2` too, the MP2 relaxed
-//! density's record in the same form, which its load reads as well.
+//! which a load reads; and `traceless_quadrupole`, a report's.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -28,7 +26,6 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, MultipolesTable, Shared};
-use crate::steps::mp2_gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, Report, table};
 use crate::write::write_json;
@@ -62,34 +59,13 @@ use crate::write::write_json;
 /// kind. No GPU, no lock.
 ///
 /// The plan holds it beside every calculation that runs the SCF but
-/// `"mp2_gradient"`, which plans [`Mp2MultipolesStep`] in its place: the
+/// `"mp2_gradient"`, which plans [`Mp2MultipolesStep`](crate::Mp2MultipolesStep) in its place: the
 /// same step, table, file and slot, reading the MP2 response as well.
 #[derive(Clone, Copy)]
 pub struct MultipolesStep;
 
-/// `multipoles` beside `calculation = "mp2_gradient"`: [`MultipolesStep`]'s
-/// moments of the SCF's density, and from the same moment matrices those
-/// of the MP2 relaxed density ([`MultipolesOutput::mp2`]),
-///
-/// ```text
-/// electronic_e = −Σ_μν (D + P_AO)_μν ⟨μ| (r − O)^e |ν⟩
-/// ```
-///
-/// D the SCF's and `P_AO` the relaxed correction
-/// ([`Mp2ResponseOutput::p_ao`](crate::Mp2ResponseOutput::p_ao),
-/// `docs/mp2_gradient.md`, "The Z-vector"), the nuclear part the SCF
-/// record's. It is `multipoles` by name, table, file and `Output`, and
-/// differs from [`MultipolesStep`] in its reads alone, `scf` and
-/// `mp2_response`: a step's reads are its type's
-/// (`docs/programming_model.md`, "Steps on rustflow"), and
-/// `calculation = "mp2"` plans no `mp2_response`, so the calculation picks
-/// the type. What it holds is [`MultipolesStep`]'s and a second record's
-/// three parts.
-#[derive(Clone, Copy)]
-pub struct Mp2MultipolesStep;
-
 /// The moments of the SCF's density ([`MultipolesOutput::scf`]), and under
-/// [`Mp2MultipolesStep`] of the MP2 relaxed density
+/// [`Mp2MultipolesStep`](crate::Mp2MultipolesStep) of the MP2 relaxed density
 /// ([`MultipolesOutput::mp2`]).
 pub struct MultipolesOutput {
     scf: Moments,
@@ -104,7 +80,7 @@ impl MultipolesOutput {
     }
 
     /// The moments of the MP2 relaxed density, `D + P_AO`; `None` unless
-    /// the plan holds [`Mp2MultipolesStep`].
+    /// the plan holds [`Mp2MultipolesStep`](crate::Mp2MultipolesStep).
     #[must_use]
     pub fn mp2(&self) -> Option<&Moments> {
         self.mp2.as_ref()
@@ -229,53 +205,13 @@ impl Step<MainBus> for MultipolesStep {
     }
 }
 
-impl Step<MainBus> for Mp2MultipolesStep {
-    const NAME: &'static str = MultipolesStep::NAME;
-    type Output = MultipolesOutput;
-    type Reads = (ScfStep, Mp2ResponseStep);
-
-    fn slot(bus: &MainBus) -> &Slot<MultipolesOutput> {
-        &bus.multipoles
-    }
-
-    /// [`MultipolesStep`]'s, and the MP2 record's three parts on the heap.
-    ///
-    /// # Errors
-    /// [`MultipolesStep`]'s, and, loading, for a `multipoles.json` with no
-    /// `mp2` record of the same shape.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MultipolesOutput> {
-        output(shared, budget, true)
-    }
-
-    /// The moments of the SCF's density and of the MP2 relaxed density from
-    /// the same moment matrices, or, loading, the file in their place; then
-    /// the file when it writes.
-    ///
-    /// # Errors
-    /// `InvalidConfig` with no `[multipoles]`; a file's `Io`.
-    fn run(
-        out: &mut MultipolesOutput,
-        view: &View<'_, MainBus, Self>,
-        _: &mut Held<'_>,
-        _: &StepStreams,
-        scratch: &Lease<'_>,
-    ) -> Status {
-        let shared = view.shared();
-        if shared.loads(Self::NAME) {
-            return load(out, shared);
-        }
-        let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
-        compute(out, shared, scratch, scf.d(), Some(response.p_ao()))
-    }
-}
-
 /// Either type's `Output`, the MP2 record's with `mp2`, and the largest
 /// order's moment matrices in the pinned scratch; a load's record read
 /// for its refusals.
 ///
 /// # Errors
 /// [`MultipolesStep::mem_budget`]'s.
-fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesOutput> {
+pub(super) fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesOutput> {
     let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
     if shared.config.loads(MultipolesStep::NAME) {
         read_record(shared, options, mp2)?;
@@ -292,7 +228,7 @@ fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesO
 ///
 /// # Errors
 /// [`read_record`]'s; [`write_file`]'s.
-fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
+pub(super) fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
     let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
     let record = read_record(shared, options, out.mp2.is_some())?;
     let pairs = [
@@ -317,7 +253,7 @@ fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
 ///
 /// # Errors
 /// `InvalidConfig` with no `[multipoles]`; [`write_file`]'s.
-fn compute(
+pub(super) fn compute(
     out: &mut MultipolesOutput,
     shared: &Shared,
     scratch: &Lease<'_>,
@@ -387,7 +323,7 @@ struct OrderRecord {
 
 /// The fields of `multipoles.json` a load reads beside the origin and
 /// `max_order` it holds to the config's: the SCF's record and, read for
-/// [`Mp2MultipolesStep`], the MP2 one, an order each from the first.
+/// [`Mp2MultipolesStep`](crate::Mp2MultipolesStep), the MP2 one, an order each from the first.
 struct Record {
     scf: Vec<OrderRecord>,
     mp2: Option<Vec<OrderRecord>>,
@@ -498,19 +434,12 @@ impl Files for MultipolesStep {
     }
 }
 
-/// [`MultipolesStep`]'s file, the `mp2` record in it.
-impl Files for Mp2MultipolesStep {
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        MultipolesStep::files(config, dims)
-    }
-}
-
 impl Report for MultipolesStep {
     const STEP: Self = MultipolesStep;
 
     /// A line an order and record: its components' totals, atomic units,
     /// about the origin, the MP2 record's after the SCF's. It reports for
-    /// [`Mp2MultipolesStep`] too, whose `Output` is this one's.
+    /// [`Mp2MultipolesStep`](crate::Mp2MultipolesStep) too, whose `Output` is this one's.
     fn lines(out: &MultipolesOutput, shared: &Shared) -> Vec<String> {
         let origin = shared
             .config
