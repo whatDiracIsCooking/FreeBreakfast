@@ -598,15 +598,17 @@ own options.
 
 ### compute, load and write
 
-State: today (#2907), with two transitional defaults the milestone's
-last conversion issue removes: `load` calls `compute` and `write` does
-nothing, so a step not yet converted still branches on its load and
-writes its files inside `compute`. Converted: `overlap`, `metric`,
-`core_hamiltonian`, `orthogonalizer`, `guess`, `hessian_shell`,
-`one_electron_gradient`, `one_electron_hessian`, the cubic's four,
-`one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic` (#2917),
-the last with its record still its own; and MP2's eleven, `mp2_pairs`,
-`mp2`, the gradient's five and the Hessian's four (#2918). The bus says which
+State: today (#2907, #2915, #2917, #2918), with two transitional
+defaults the milestone's last conversion issue removes: `load` calls
+`compute` and `write` does nothing, so a step not yet converted still
+branches on its load and writes its files inside `compute`. Converted:
+`overlap`, `metric`, `core_hamiltonian`, `orthogonalizer`, `guess`,
+`hessian_shell`, `one_electron_gradient`, `one_electron_hessian`
+(#2907); `eri`, `scf`, `stability`, `localization`, both `multipoles`
+types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
+`df_cubic`, `cubic_response` and `cubic` (#2917), the last with its
+record still its own; and MP2's eleven, `mp2_pairs`, `mp2`, the
+gradient's five and the Hessian's four (#2918). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.
@@ -667,7 +669,12 @@ State: today (#2907) for the list, `Entry::files` returning a
 `steps::files::File` each, and the generic `files::load` and
 `files::write`, which the converted steps use; the other steps
 declare their files as their own (`files::own`), name and shape alone,
-which the generic load and write pass by, until each converts.
+which the generic load and write pass by, until each converts. The
+`eri` step's files are its manager's slabs behind their lock, so it
+declares them by name and shape too and keeps a `load` and a `write` of
+its own over that list: its load is the manager's, which does the rest
+of the build beside the file, and its write writes each slab whole as
+it lies.
 A `File` is one of: a host array of the `Output` (`File::host`, its two
 accessors and its order, C or Fortran), written as held and read in
 place; a device array (`File::device`, each GPU's copy from gpu0),
@@ -676,15 +683,20 @@ uploaded to every copy when loaded, the staging declared by
 `files::declare_staging` in the step's `mem_budget`; and a JSON record
 (`File::record`, a function building the record from the `Output` and
 the shared setup and one reading the parsed record back into the
-`Output`), checked at setup for its presence alone, a field it lacks an
-`InvalidConfig` of the load naming the step's table and the file; the
-MP2 steps' records are such, while `cubic` declares `cubic.json` as its
+`Output`), checked at setup for its presence alone, a field it lacks or
+a record not the config's an `InvalidConfig` of the load naming the
+step's table and the file; the MP2 steps' records are such, and the
+SCF's, the stability check's, the localization's and the multipoles', while `cubic` declares `cubic.json` as its
 own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
 (`mp2_response`'s relaxed density in the MO basis, the MP2 Hessian's
 parts' sums) or runs the rest of its work on it (`mp2_hessian`'s
 harmonic analysis) keeps a `load` body that calls the generic one
-first. A host-built step (`overlap`, `metric`, `core_hamiltonian`,
+first. A step that loads its files beside other pinned tenants of its own
+lays them out after the staging (`files::staging_bytes`): the SCF's
+loop layout opens with the Fock matrix's staging, which its load
+carves beside the loop's C, ε and D before the loop rebuilds D from C.
+A host-built step (`overlap`, `metric`, `core_hamiltonian`,
 the SAD `guess`) declares its file as its host copy, kept when it
 writes, and keeps a `load` body of its own, which packs the file's
 triangle into its staging and uploads it: the rebuilt part. So does

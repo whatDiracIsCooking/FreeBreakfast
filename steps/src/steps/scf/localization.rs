@@ -66,13 +66,11 @@
 //! `mode` and `exponent`, which are a report's, and `functional_before`,
 //! `functional_after` and `sweeps` ([`Record`]), each double in its
 //! shortest round-trip form; and `localized_orbitals.npy`, `C_local`,
-//! `n_ao × n_alpha`, the host copy's bytes. They are written at the
-//! step's end when it writes (by default), each under a temporary name
-//! then renamed. A load (`[scf.localization] load = true`) reads them in place
-//! of the sweeps: `C_local` into the host copy and the record's three
-//! fields into the `Output`, the report's never read back; it writes the
-//! bytes it read. `mem_budget` refuses a `localization.json` that is not
-//! the record, so a dry budget does too.
+//! `n_ao × n_alpha`, the host copy's bytes: one list, which the generic
+//! write writes at the step's end when it writes (by default), and the
+//! generic load reads in place of the sweeps, the report's fields never
+//! read back. `mem_budget` refuses a `localization.json` that is not the
+//! record, so a dry budget does too.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -93,10 +91,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_file, read_record, write_file};
-use crate::write::write_json;
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_record};
 
 pub mod options;
 
@@ -161,34 +159,30 @@ struct Record {
     sweeps: usize,
 }
 
-/// The step's files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"): `localized_orbitals.npy` from the
-/// host copy and `localization.json` from the `Output`'s scalars, each
-/// under a temporary name, then renamed. Nothing with `output` unset.
+/// `localization.json` built from the `Output`'s scalars and the table.
+fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::Value {
+    json!({
+        "mode": "pipek_mezey",
+        "exponent": shared.options::<LocalizationStep>().exponent,
+        "functional_before": out.functional_before(),
+        "functional_after": out.functional_after(),
+        "sweeps": out.sweeps(),
+    })
+}
+
+/// `localization.json`'s three fields read back into `out`.
 ///
 /// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_files(out: &LocalizationOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(LocalizationStep::NAME))
-    else {
-        return Ok(());
-    };
-    let table = shared.options::<LocalizationStep>();
-    write_file::<LocalizationStep>(shared, ORBITALS, &[shared.dims.n_ao, out.n_cols()], out.c())?;
-    write_json(
-        &dir.join(RECORD),
-        &json!({
-            "mode": "pipek_mezey",
-            "exponent": table.exponent,
-            "functional_before": out.functional_before(),
-            "functional_after": out.functional_after(),
-            "sweeps": out.sweeps(),
-        }),
-    )
+/// `InvalidConfig` for a record that does not parse.
+fn set_record(out: &mut LocalizationOutput, _: &Shared, record: serde_json::Value) -> Status {
+    let record: Record = serde_json::from_value(record)
+        .map_err(|e| Error::config(format!("[scf.localization] load = true: '{RECORD}' {e}")))?;
+    (out.before, out.after, out.sweeps) = (
+        record.functional_before,
+        record.functional_after,
+        record.sweeps,
+    );
+    Ok(())
 }
 
 /// One block's layout at `n` AOs, `n_atom` atoms and width `m`: the
@@ -553,17 +547,6 @@ impl Step<MainBus> for LocalizationStep {
         let options = shared.options::<Self>();
         let dims = &shared.dims;
         let n = dims.n_ao;
-        if shared.loads(Self::NAME) {
-            // The step's files in place of the sweeps.
-            read_file::<Self>(shared, ORBITALS, &[n, out.n_cols], &mut out.c_host)?;
-            let record: Record = read_record::<Self, _>(shared, RECORD)?;
-            (out.before, out.after, out.sweeps) = (
-                record.functional_before,
-                record.functional_after,
-                record.sweeps,
-            );
-            return write_files(out, shared);
-        }
         let overlap = view.read(OverlapStep);
         let scf = view.read(ScfStep);
         let gpu = held.gpu(GPU0);
@@ -602,24 +585,42 @@ impl Step<MainBus> for LocalizationStep {
             out.after += info.after;
             out.sweeps += info.sweeps;
         }
-        write_files(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut LocalizationOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &LocalizationOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// `localization.json` and `localized_orbitals.npy` (module doc, "Its files").
-///
-/// One line, L after and before and the sweeps; the step writes its files
-/// itself, at its end.
+/// The module doc's "Its files"; one line, L after and before and the
+/// sweeps.
 impl Entry for LocalizationStep {
     type Options = options::LocalizationTable;
     const KIND: StepKind = StepKind::Bound;
     const TABLE: &'static str = "scf.localization";
 
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from([
-            (RECORD, Vec::new()),
-            (ORBITALS, Vec::from([dims.n_ao, dims.n_alpha])),
-        ]))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<LocalizationOutput>> {
+        let shape = Vec::from([dims.n_ao, dims.n_alpha]);
+        let get: HostArray<LocalizationOutput> = (|o| &o.c_host, |o| &mut o.c_host);
+        let c = File::host(ORBITALS, shape, false, get);
+        Vec::from([File::record(RECORD, record, set_record), c])
     }
 
     fn lines(out: &LocalizationOutput, _: &Shared) -> Vec<String> {

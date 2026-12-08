@@ -96,7 +96,7 @@ pub(crate) struct EnergySpans {
 /// with `[scf] algorithm` other than `"diis"`, GDM's tenants, its
 /// eigensolves' orders in the work buffer's; with `[scf]
 /// follow_instability`, GDM's tenants too and the follow's, the Davidson's
-/// vectors at `[stability] roots` (above a subspace of 64 its own syevd
+/// vectors at `[scf.stability] roots` (above a subspace of 64 its own syevd
 /// work buffer, asked of `lwork` too) and the Hessian product's at its
 /// pass width, with its diagonal and the diagonal's host ends; with
 /// `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them) and TRAH's, the

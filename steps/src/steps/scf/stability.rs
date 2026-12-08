@@ -23,10 +23,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu};
-use crate::write::write_json;
+use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_record};
 
 pub mod options;
 use options::StabilityKind;
@@ -279,7 +279,8 @@ impl Step<MainBus> for StabilityStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<StabilityOutput> {
         let options = shared.options::<Self>();
         if shared.config.loads(Self::NAME) {
-            read_record(shared, options.kind, options.roots)?;
+            // The record against the config, at setup.
+            check_record(&read_record::<Self, Record>(shared, RECORD)?, shared)?;
         }
         let eri = shared.options::<EriStep>();
         if shared.config.conventional() {
@@ -340,14 +341,13 @@ impl Step<MainBus> for StabilityStep {
     }
 
     /// Each kind's lowest eigenvalues by the Davidson over the orbital
-    /// Hessian's product in that mode, the singlet's first, then the step's
-    /// file; or, loading, the file in their place.
+    /// Hessian's product in that mode, the singlet's first.
     ///
     /// # Errors
     /// The manager's calls' and the copies' failures; the Davidson's
     /// `MaxIterationsExceeded` after `[scf.stability] max_iterations`
     /// iterations and its `Numerical` when it stagnates or its syevd
-    /// reports a flag, each naming the step. A file's `Io`.
+    /// reports a flag, each naming the step.
     fn compute(
         out: &mut StabilityOutput,
         view: &View<'_, MainBus, Self>,
@@ -356,9 +356,6 @@ impl Step<MainBus> for StabilityStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if shared.loads(Self::NAME) {
-            return load(out, shared);
-        }
         let options = shared.options::<Self>();
         let dims = &shared.dims;
         let basis = &shared.basis;
@@ -447,7 +444,27 @@ impl Step<MainBus> for StabilityStep {
             check.passes = manager.passes() - passes;
         }
         say(out);
-        write_file(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut StabilityOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &StabilityOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -529,26 +546,25 @@ struct Record {
     triplet: Option<CheckRecord>,
 }
 
-/// `stability.json` from `input`, read as [`Record`] of `kind` at `roots`
-/// roots.
+/// `[scf.stability] load`'s refusal of `why`, naming the file.
+fn refused(why: &str) -> Error {
+    Error::config(format!("[scf.stability] load = true: '{RECORD}' {why}"))
+}
+
+/// Refuse a `record` not of the config's `kind` and `roots`.
 ///
 /// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[scf.stability]` and the file, for one that does not parse as the record,
-/// is of another kind, or holds other than `roots` eigenvalues and
-/// residuals a kind.
-fn read_record(shared: &Shared, kind: StabilityKind, roots: usize) -> Result<Record> {
-    let record = crate::steps::read_record::<StabilityStep, Record>(shared, RECORD)?;
-    let refused = |why: String| Error::config(format!("[scf.stability] load = true: {why}"));
-    let path = crate::steps::input::<StabilityStep>(shared)?.join(RECORD);
+/// Those refusals, `InvalidConfig` naming `[scf.stability]` and the file.
+fn check_record(record: &Record, shared: &Shared) -> Status {
+    let options = shared.options::<StabilityStep>();
+    let (kind, roots) = (options.kind, options.roots);
     let (singlet, triplet) = kinds(kind);
     if record.kind != kind
         || record.singlet.is_some() != singlet
         || record.triplet.is_some() != triplet
     {
-        return Err(refused(format!(
-            "'{}' is the record of kind = \"{}\", not \"{}\"",
-            path.display(),
+        return Err(refused(&format!(
+            "is the record of kind = \"{}\", not \"{}\"",
             kind_name(record.kind),
             kind_name(kind)
         )));
@@ -556,25 +572,23 @@ fn read_record(shared: &Shared, kind: StabilityKind, roots: usize) -> Result<Rec
     for (name, check) in [("singlet", &record.singlet), ("triplet", &record.triplet)] {
         let Some(check) = check else { continue };
         if check.eigenvalues.len() != roots || check.residuals.len() != roots {
-            return Err(refused(format!(
-                "'{}' holds {} {name} eigenvalues and {} residuals, not roots = {roots}",
-                path.display(),
+            return Err(refused(&format!(
+                "holds {} {name} eigenvalues and {} residuals, not roots = {roots}",
                 check.eigenvalues.len(),
                 check.residuals.len()
             )));
         }
     }
-    Ok(record)
+    Ok(())
 }
 
-/// The step's load: `stability.json` from `input`, then the file written
-/// again from what was read; setup checked the record.
+/// `stability.json` read back into `out`, checked against the config.
 ///
 /// # Errors
-/// `Io` for a file gone since setup, or one that cannot be written.
-fn load(out: &mut StabilityOutput, shared: &Shared) -> Status {
-    let options = shared.options::<StabilityStep>();
-    let record = read_record(shared, options.kind, options.roots)?;
+/// [`check_record`]'s, and for a record that does not parse.
+fn set_record(out: &mut StabilityOutput, shared: &Shared, record: serde_json::Value) -> Status {
+    let record: Record = serde_json::from_value(record).map_err(|e| refused(&e.to_string()))?;
+    check_record(&record, shared)?;
     let pairs = [
         (out.singlet.as_mut(), record.singlet),
         (out.triplet.as_mut(), record.triplet),
@@ -586,24 +600,11 @@ fn load(out: &mut StabilityOutput, shared: &Shared) -> Status {
             (check.iterations, check.passes) = (read.iterations, read.passes);
         }
     }
-    write_file(out, shared)
+    Ok(())
 }
 
-/// `stability.json` into `output` when the step writes, at its end
-/// (`docs/step_files.md`, "Writing"). Nothing with `output` unset (a
-/// test's).
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(StabilityStep::NAME))
-    else {
-        return Ok(());
-    };
+/// `stability.json` built from `out` and the table.
+fn record(out: &StabilityOutput, shared: &Shared) -> serde_json::Value {
     let options = shared.options::<StabilityStep>();
     let mut record = json!({
         "kind": kind_name(options.kind),
@@ -619,7 +620,7 @@ fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
             "stable": check.stable(),
         });
     }
-    write_json(&dir.join(RECORD), &record)
+    record
 }
 
 /// `stability.json` (the module doc's "Its file").
@@ -628,8 +629,8 @@ impl Entry for StabilityStep {
     const KIND: StepKind = StepKind::Bound;
     const TABLE: &'static str = "scf.stability";
 
-    fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from([(RECORD, Vec::new())]))
+    fn files(_: &Config, _: &Dims) -> Vec<File<StabilityOutput>> {
+        Vec::from([File::record(RECORD, record, set_record)])
     }
 
     fn lines(out: &StabilityOutput, _: &Shared) -> Vec<String> {

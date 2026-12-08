@@ -349,3 +349,71 @@ fn end_stream<'a, S: Entry>(
     }
     Ok(end)
 }
+
+#[cfg(test)]
+mod tests {
+    //! The record variant's round trip (tier 3): `multipoles.json`, built
+    //! from one `Output`, written, read and set into another, builds the
+    //! same record, and the two `Output`s hold the same moments, bitwise.
+
+    use super::*;
+    use fb_core_gpu::budget::{Backing, Caps, Ledger};
+    use fb_core_gpu::flow::{Bus, Step};
+
+    use crate::steps::multipoles::MultipolesStep;
+
+    #[test]
+    fn a_record_round_trips_through_its_file() {
+        let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                    [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[multipoles]\nmax_order = 3\n";
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let bus = MainBus::setup(Config::parse(text, &data).unwrap(), Backing::Dry).unwrap();
+        let shared = bus.shared();
+        let caps = Caps::read(&[0], &[None], None, Backing::Host).unwrap();
+        let ledger = Ledger::new(caps, Backing::Host, Vec::from([0]), false);
+        let budget = ledger.budget("multipoles");
+        let mut ran = MultipolesStep::mem_budget(shared, &budget).unwrap();
+        let mut loaded = MultipolesStep::mem_budget(shared, &budget).unwrap();
+        let files = MultipolesStep::files(&shared.config, &shared.dims);
+        let Part::Record { get, set } = &files[0].part else {
+            panic!("multipoles.json is a record");
+        };
+        // Distinct moments, set into the first `Output`.
+        let mut value = get(&ran, shared);
+        for (k, name) in ["dipole", "quadrupole", "octupole"].into_iter().enumerate() {
+            for (p, part) in ["electronic", "nuclear", "total"].into_iter().enumerate() {
+                let len = (k + 2) * (k + 3) / 2;
+                let moments: Vec<f64> = (0..len)
+                    .map(|i| 0.1 * (i + 7 * p) as f64 - 1.3 * k as f64)
+                    .collect();
+                value["scf"][name][part] = serde_json::json!(moments);
+            }
+        }
+        set(&mut ran, shared, value.clone()).unwrap();
+        let written = get(&ran, shared);
+        assert_eq!(written["scf"]["octupole"], value["scf"]["octupole"]);
+        let path = std::env::temp_dir().join(format!(
+            "fb-steps-record-round-trip-{}.json",
+            std::process::id()
+        ));
+        write_json(&path, &written).unwrap();
+        let read = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        set(&mut loaded, shared, read).unwrap();
+        assert_eq!(get(&loaded, shared), written);
+        for order in 1..=3 {
+            let bits = |m: &[f64]| m.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            for part in [
+                crate::steps::multipoles::Moments::electronic,
+                crate::steps::multipoles::Moments::nuclear,
+                crate::steps::multipoles::Moments::total,
+            ] {
+                assert_eq!(
+                    bits(part(loaded.scf(), order)),
+                    bits(part(ran.scf(), order)),
+                    "order {order}"
+                );
+            }
+        }
+    }
+}

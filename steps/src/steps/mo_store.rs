@@ -26,9 +26,10 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, write_file};
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// The blocks' files, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`.
 const FILES: [&str; 3] = ["mo_store_oo.npy", "mo_store_vo.npy", "mo_store_vv.npy"];
@@ -247,13 +248,10 @@ impl Step<MainBus> for MoStoreStep {
         })
     }
 
-    /// The store at the SCF's C, or, loading, the step's files in its
-    /// place; then its files when it writes. Nothing where the store is
-    /// not wanted.
+    /// The store at the SCF's C. Nothing where the store is not wanted.
     ///
     /// # Errors
-    /// [`EriManager::mo_store`]'s; the wrapper names the step. A file's
-    /// `Io`.
+    /// [`EriManager::mo_store`]'s; the wrapper names the step.
     fn compute(
         out: &mut MoStoreOutput,
         view: &View<'_, MainBus, Self>,
@@ -267,34 +265,46 @@ impl Step<MainBus> for MoStoreStep {
             return Ok(());
         }
         let (o, v) = orbitals(shared)?;
-        let shapes = shapes(&shared.dims);
-        if shared.loads(Self::NAME) {
-            for ((file, shape), block) in
-                FILES
-                    .iter()
-                    .zip(&shapes)
-                    .zip([&mut out.oo, &mut out.vo, &mut out.vv])
-            {
-                read_file::<Self>(shared, file, shape, block)?;
-            }
-        } else {
-            build(out, view, held, (o, v))?;
-        }
-        for ((file, shape), block) in FILES.iter().zip(&shapes).zip([&out.oo, &out.vo, &out.vv]) {
-            write_file::<Self>(shared, file, shape, block)?;
-        }
-        Ok(())
+        build(out, view, held, (o, v))
+    }
+
+    /// The step's files in the store's place: the generic load's.
+    fn load(
+        out: &mut MoStoreOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &MoStoreOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
 /// The blocks' files (the module doc's "Its files").
 impl Entry for MoStoreStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<File<MoStoreOutput>> {
         if !wanted(config) {
-            return crate::files::own(Vec::new());
+            return Vec::new();
         }
-        crate::files::own(FILES.into_iter().zip(shapes(dims)))
+        let blocks: [HostArray<MoStoreOutput>; 3] = [
+            (|o| &o.oo, |o| &mut o.oo),
+            (|o| &o.vo, |o| &mut o.vo),
+            (|o| &o.vv, |o| &mut o.vv),
+        ];
+        (FILES.into_iter().zip(shapes(dims)).zip(blocks))
+            .map(|((name, shape), block)| File::host(name, shape, false, block))
+            .collect()
     }
 
     /// The store's bytes and the build's narrowest aux batch, where it
