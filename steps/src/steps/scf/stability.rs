@@ -278,7 +278,7 @@ impl Step<MainBus> for StabilityStep {
     /// factor, so `--budget-only` and the plan refuse what the run would.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<StabilityOutput> {
         let options = shared.options::<Self>();
-        if shared.config.loads(Self::NAME) {
+        if options.load {
             // The record against the config, at setup.
             check_record(&read_record::<Self, Record>(shared, RECORD)?, shared)?;
         }

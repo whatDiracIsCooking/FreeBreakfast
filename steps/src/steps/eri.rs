@@ -163,7 +163,7 @@ impl Step<MainBus> for EriStep {
                 (
                     table.schwarz_threshold,
                     table.fp32_copy,
-                    shared.config.writes(Self::NAME) || shared.config.loads(Self::NAME),
+                    shared.config.writes(Self::NAME) || table.load,
                 ),
                 (d.n_alpha > d.n_beta, densities(d)),
                 budget,
@@ -196,7 +196,7 @@ impl Step<MainBus> for EriStep {
             (
                 table.schwarz_threshold,
                 table.fp32_copy,
-                shared.config.writes(Self::NAME) || shared.config.loads(Self::NAME),
+                shared.config.writes(Self::NAME) || table.load,
             ),
             least,
             budget,

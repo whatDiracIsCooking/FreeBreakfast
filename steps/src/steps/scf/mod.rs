@@ -483,7 +483,7 @@ impl Step<MainBus> for ScfStep {
             files::staging_bytes::<Self>(shared),
             |n| shared.syevd_lwork(budget, n),
         )?;
-        if shared.config.loads(Self::NAME) {
+        if options.load {
             // The record against the config, at setup.
             let record = read_record::<Self, serde_json::Value>(shared, RECORD)?;
             set_record(&mut fb_scf::Outcome::default(), shared, record)?;

@@ -515,7 +515,7 @@ impl Step<MainBus> for LocalizationStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<LocalizationOutput> {
         let dims = &shared.dims;
         check_dims(dims)?;
-        if shared.config.loads(Self::NAME) {
+        if shared.options::<Self>().load {
             // The record parses, at setup.
             read_record::<Self, Record>(shared, RECORD)?;
         }
