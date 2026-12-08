@@ -1,6 +1,8 @@
 //! The localization step on a card (tier 4): water's DF-RHF in cc-pVDZ
 //! over cc-pVDZ-JKFIT, its occupied orbitals localized at both exponents
-//! under the NaN fill and the allocation record, written and read back.
+//! over Mulliken populations and at Knizia's over the IAOs (`mode =
+//! "ibo"`), under the NaN fill and the allocation record, written and
+//! read back.
 //! The sweep body against PySCF's maximum is the fixture case in
 //! `src/steps/scf/localization.rs`; this is the step on the chain: its order,
 //! its products, and that what it wrote is orthonormal localized orbitals.
@@ -61,16 +63,16 @@ fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {
     out
 }
 
-/// Water localized at `exponent`, written into a directory of its own,
-/// and its products checked against the module's bars.
-fn water_at(exponent: i32) {
+/// Water localized at `exponent` in `mode`, written into a directory of
+/// its own, and its products checked against the module's bars.
+fn water_at(exponent: i32, mode: &str) {
     // FULL CHAIN: the family's representative, the localization on the
     // chain from the SAD guess.
     let mut config = common::chain("h2o.xyz");
-    let exponent_key = format!("exponent = {exponent}");
+    let exponent_key = format!("exponent = {exponent}\nmode = \"{mode}\"");
     config.set_table("scf.localization", &exponent_key).unwrap();
     config.resources.nan_fill = true;
-    let dir = common::fresh_output(&format!("localization_device_{exponent}"));
+    let dir = common::fresh_output(&format!("localization_device_{mode}_{exponent}"));
     config.output = Some(dir.clone());
     let run = run(config, Backing::Real).expect("the chain runs");
     run.write().unwrap();
@@ -145,6 +147,7 @@ fn water_at(exponent: i32) {
     assert_eq!(after.to_bits(), local.functional_after().to_bits());
     assert_eq!(json["sweeps"], local.sweeps());
     assert_eq!(json["exponent"], exponent);
+    assert_eq!(json["mode"], mode);
     assert!(
         after >= before && local.sweeps() >= 1,
         "p={exponent}: L {before} -> {after} in {} sweeps",
@@ -158,11 +161,13 @@ fn water_at(exponent: i32) {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Water at `L_2` and `L_4`: the family's representative, the chain once
-/// per exponent. Needs a GPU.
+/// Water at `L_2` and `L_4` over Mulliken populations and at `L_4` over
+/// the IAOs: the family's representative, the chain once per run. Needs
+/// a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_localized_orbitals_are_written_in_fock_order() {
-    water_at(2);
-    water_at(4);
+    water_at(2, "pipek_mezey");
+    water_at(4, "pipek_mezey");
+    water_at(4, "ibo");
 }

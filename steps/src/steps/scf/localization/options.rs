@@ -10,7 +10,9 @@ use crate::registry::{Entry, Table};
 use crate::steps::scf::localization::LocalizationStep;
 
 /// `[scf.localization]`: Pipek-Mezey localization of the SCF's occupied
-/// orbitals, every key at its default when absent.
+/// orbitals, over Mulliken populations or, as intrinsic bond orbitals,
+/// over the intrinsic atomic orbitals', every key at its default when
+/// absent.
 ///
 /// ```
 /// use std::path::Path;
@@ -26,7 +28,10 @@ use crate::steps::scf::localization::LocalizationStep;
 #[serde(deny_unknown_fields, default)]
 pub struct LocalizationTable {
     /// The localization: `"pipek_mezey"`, the default, over Mulliken
-    /// populations; `"ibo"` is read and refused `Unsupported` at setup.
+    /// populations, or `"ibo"`, over the populations of the intrinsic
+    /// atomic orbitals over MINAO, which `mem_budget` refuses
+    /// `Unsupported` for an element MINAO does not carry (potassium, and
+    /// past krypton). Knizia's IBOs are `"ibo"` at `exponent = 4`.
     pub mode: LocalizationMode,
     /// The power `p` of `L_p = Σ_i Σ_A (Q^A_ii)^p`: 2, Pipek and Mezey's,
     /// or 4, Knizia's IBO exponent. Default 2.
@@ -73,9 +78,8 @@ impl Table for LocalizationTable {
     }
 
     /// Where the config asks for the localization, refuse a value out of
-    /// range: `Unsupported` for `mode = "ibo"`; `InvalidConfig`, naming
-    /// the key, for an exponent other than 2 or 4, a `max_sweeps` of 0, or
-    /// a tolerance that is negative or NaN.
+    /// range, `InvalidConfig` naming the key: an exponent other than 2 or
+    /// 4, a `max_sweeps` of 0, or a tolerance that is negative or NaN.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         if !config.written::<LocalizationStep>() {
             return Ok(());
@@ -84,12 +88,6 @@ impl Table for LocalizationTable {
             .tables
             .at(LocalizationStep::TABLE)
             .unwrap_or_default();
-        if self.mode == LocalizationMode::Ibo {
-            return Err(Error::unsupported(format!(
-                "{at}: [scf.localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, \
-                 not ported; \"pipek_mezey\" is the mode there is"
-            )));
-        }
         if self.exponent != 2 && self.exponent != 4 {
             return Err(Error::config(format!(
                 "{at}: [scf.localization] exponent is {}, not 2 or 4",
@@ -118,6 +116,8 @@ pub enum LocalizationMode {
     /// `"pipek_mezey"`: Pipek-Mezey over Mulliken populations.
     #[default]
     PipekMezey,
-    /// `"ibo"`: intrinsic bond orbitals. Not ported, refused.
+    /// `"ibo"`: intrinsic bond orbitals, Pipek-Mezey over the populations
+    /// of the intrinsic atomic orbitals over MINAO (Knizia, J. Chem.
+    /// Theory Comput. 9, 4834 (2013)).
     Ibo,
 }
