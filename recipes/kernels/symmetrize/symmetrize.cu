@@ -81,12 +81,11 @@ __global__ void mirror_triangle_kernel(const int32_t n, double *__restrict__ a, 
 }
 
 // The side T of the T x T tile grid over an n x n matrix, n positive, or 0
-// when T passes the grid's y limit (2^16 - 1, the tighter of the two on both
-// backends): a matrix of order 2,097,121 or more, 35 TB of doubles.
+// when T passes kMaxBlocks, the grid's y limit: a matrix of order 2,097,121
+// or more, 35 TB of doubles.
 uint32_t tiles(const int32_t n) {
-  constexpr int32_t kMaxGridY = 65535;
-  const int32_t t = math::idivup(n, kTile);
-  return t > kMaxGridY ? 0 : static_cast<uint32_t>(t);
+  const auto t = static_cast<uint32_t>(math::idivup(n, kTile));
+  return t > kMaxBlocks ? 0 : t;
 }
 
 // The wrapper's refusals: 0 tiles, after which nothing may launch, for an

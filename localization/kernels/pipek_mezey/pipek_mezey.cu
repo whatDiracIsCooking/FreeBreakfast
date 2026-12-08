@@ -467,6 +467,9 @@ __global__ void identity_kernel(const int32_t n, double *const matrix) {
 }
 
 // The population build's and the rotation's grid: atom tiles by n_occ by n_occ.
+// The C ABI spells its n_occ cap as a literal; it is the grid's y and z limit.
+static_assert(static_cast<uint32_t>(FB_PM_MAX_OCCUPIED) == kMaxBlocks,
+              "FB_PM_MAX_OCCUPIED is the grid-axis limit kMaxBlocks");
 dim3 triangle_grid(const int32_t n_atoms, const int32_t n_occ) {
   return {math::idivup(static_cast<uint32_t>(n_atoms), kFourWarps), static_cast<uint32_t>(n_occ),
           static_cast<uint32_t>(n_occ)};
