@@ -315,18 +315,18 @@ and `write` the same region again, nothing carved
 ([`step.tmp.md`](step.tmp.md), "compute, load and write").
 
 **Two steps share scratch bytes only if they never run at once**: the
-DAG orders them, one reaching the other, or both declare one manager's
-lock (`fb_core::pack`). A finished node is finished device work, so a
-path is a happens-before on the device as on the host, under any
-schedule. A manager's lock is the same promise without the order: the
+DAG orders them, one reaching the other, or both declare one lock, a
+manager's or a GPU's (`fb_core::pack`). A finished node is finished
+device work, so a path is a happens-before on the device as on the host,
+under any schedule. A lock is the same promise without the order: the
 wrapper takes it before the NaN fill and the body and releases it only
-after the step-end sync, failed or not
-([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"),
-so whichever holder goes first, its device work is finished before the
-next one's begins. The lock orders its holders and nothing they reach,
-so a step that follows one holder still keeps apart from the other. A
-GPU's lock is held over the same span, and the packer does not count it
-yet (#2845). Every other pair is unordered here. The packer is first
+after the step-end sync, on every GPU the step has streams on, failed or
+not ([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"), so
+whichever holder goes first, its device work is finished before the
+next one's begins, and the two may share bytes on every slab, not only
+the locked GPU's. The lock orders its holders and nothing they reach, so
+a step that follows one holder still keeps apart from the other. Every
+other pair is unordered here. The packer is first
 fit, largest first and then by step name, each region at the lowest
 offset clear of every unordered region already placed, so the offsets
 are the same every run. Its quality is not its safety: any placement
