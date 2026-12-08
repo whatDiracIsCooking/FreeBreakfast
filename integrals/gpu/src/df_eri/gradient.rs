@@ -7,8 +7,9 @@
 //! Hessian's explicit pass in `hessian.rs`. Γ is a list of stores, each
 //! against a left and a right factor, and of Coulomb pairs: the DF-RHF
 //! pass's are its exchange factors' fitted pairs and its one `(d, D)`,
-//! and [`EriManager::three_center`] runs the second pass alone over a
-//! caller's.
+//! [`EriManager::three_center`] runs the second pass alone over a
+//! caller's, and [`EriManager::gradient_stores`] fits a caller's store
+//! and runs it.
 
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -18,7 +19,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_core::error_handling::{Error, Status};
-use fb_core::{eq, lt};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf,
     PinnedScratch, PinnedTenant, Span,
@@ -1906,6 +1907,186 @@ impl EriManager {
             }
         }
         Ok(())
+    }
+
+    /// [`Self::gradient`]'s twin over a caller's unfitted store
+    /// (`docs/mp2_gradient.md`, "The store"): the fit ([`Self::fit`]), the
+    /// metric's weight, then pass two ([`Self::three_center`]), the
+    /// sequence a caller would otherwise write by hand. `store` is `(S⁰,
+    /// B, L, R, s)`: the unfitted store S⁰, `n_aux × m` column-major on
+    /// the host, left fitted, `S = L⁻ᵀ S⁰`; its partner B in the fit, of
+    /// the same shape, left as it was; the left and right factors on gpu0
+    /// and the scale, as [`Self::three_center`] takes them. Each of
+    /// `coulomb` is a pair `(d_i, D_i)` ([`CoulombPair`]) beside `e_i`,
+    /// `n_aux` on the host, the fitted vector of `D_i` itself, which the
+    /// caller holds: the call forms no Coulomb vector. Its terms land in
+    /// `into` as [`Self::gradient`] leaves them,
+    ///
+    /// ```text
+    /// Wᴷ = W[S⁰, B]       Wᴶ = −½ Σ_i sym(d_i ⊗ e_i),   sym(a ⊗ b) = ½ (a bᵀ + b aᵀ)
+    /// Σ (Γᴷ + Γᴶ) d(mn|P)/dR   at   Γ_P,mn = 2 s Σ_ip S_P,ip L_mi R_np + Σ_i d_P D_mn
+    /// ```
+    ///
+    /// `Wᴶ + Wᴷ` in `w`, or with `exchange` `Wᴶ` there and `Wᴷ` apart,
+    /// beside the pairs' three-center term and the store's. The DF-RHF
+    /// gradient's one pair `(d, D)` beside `d` gives its `Wᴶ = −½ d dᵀ`;
+    /// the MP2 gradient's `(d, D_rel)` beside `d_rel` and `(d_rel − d, D)`
+    /// beside `d` give `½ d dᵀ − ½ (d_rel dᵀ + d d_relᵀ)`.
+    ///
+    /// **Densities and the store's tail.** `three_center`, `n_atom × 3` a
+    /// density, counts the densities, each a slab `n_aux × n_occ × k` of
+    /// the store in order as [`Self::three_center`] takes several, and `w`
+    /// holds as many weights, `n_aux²` each in their order. Each density's
+    /// columns are fitted in a call of their own against the partner's same
+    /// columns, its `Wᴷ` its own, and the Coulomb pairs' `Wᴶ` is added to
+    /// every one, as every density's Γ carries every pair's Γᴶ. The store
+    /// may run past the densities' slabs: the tail is fitted in the last
+    /// density's call and read by no pass, so a tail against zeros in the
+    /// partner adds nothing to its weight (the MP2 Hessian's T and Γ,
+    /// fitted beside S⁰). The list of pairs may be empty: `Wᴶ` is then
+    /// zero. `exchange` takes one density alone.
+    ///
+    /// `scratch` holds the call's tenants at the start of the step's
+    /// regions on every GPU, the fit's then the pass's: the step declares
+    /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count past
+    /// [`Self::fit_scratch`]'s at `(0, 0)`, and calls this once a run, as
+    /// it calls [`Self::gradient`]. The ERI buffer holds the fit's chunk of
+    /// one column of the store and of its partner, `2 n_aux` doubles, and
+    /// pass two's least ([`Self::three_center_fits`]). The locks, `dims`
+    /// and `bases` are as for [`Self::gradient`].
+    ///
+    /// **Its stages** are [`Self::fit`]'s, a `fit` scope a density, then
+    /// [`Self::three_center`]'s `pass two`.
+    ///
+    /// # Errors
+    /// [`Self::fit`]'s and [`Self::three_center`]'s. `Unsupported`, before
+    /// anything is launched, for an orbital shell past g or an aux shell
+    /// past l = 8 ([`Self::derivatives_reach`]).
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        coulomb.iter().all(|((d, density), e)| {
+            d.len() == dims.n_aux
+                && density.len() == dims.n_ao * dims.n_ao
+                && e.len() == dims.n_aux
+        }),
+        "each pair is n_aux against n_ao × n_ao, beside its density's n_aux"
+    )]
+    #[debug_requires(
+        [store.2.len(), store.3.len()].iter().all(|len| {
+            len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
+        }),
+        "each factor is whole columns of n_ao rows, one to n_ao of them"
+    )]
+    #[debug_requires(
+        eq!(store.0.len() % dims.n_aux, 0) && eq!(store.1.len(), store.0.len()),
+        "the store is whole columns of n_aux rows, and the partner has its shape"
+    )]
+    #[debug_requires(
+        lt!(0, into.three_center.len())
+            && eq!(into.three_center.len() % (3 * bases.0.natoms() as usize), 0),
+        "the term is n_atom × 3 a density, of one or more densities"
+    )]
+    #[debug_requires(
+        eq!(
+            into.w.len() * 3 * bases.0.natoms() as usize,
+            dims.n_aux * dims.n_aux * into.three_center.len()
+        ),
+        "W is n_aux × n_aux a density"
+    )]
+    #[debug_requires(
+        le!(
+            dims.n_aux * store.2.len() * store.3.len() * into.three_center.len(),
+            store.0.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize
+        ),
+        "the store holds n_aux × n_occ × k a density"
+    )]
+    #[debug_requires(
+        into.exchange.as_ref().is_none_or(|(g, w)| {
+            g.len() == 3 * bases.0.natoms() as usize
+                && into.three_center.len() == g.len()
+                && w.len() == dims.n_aux * dims.n_aux
+        }),
+        "exchange's terms apart are one density's n_atom × 3 and n_aux × n_aux"
+    )]
+    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[track_caller]
+    pub fn gradient_stores(
+        &self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: &Lease<'_>,
+        coulomb: &[(CoulombPair<'_>, &[f64])],
+        store: (&mut [f64], &[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        into: GradientInto<'_>,
+    ) -> Status {
+        let d = dims;
+        Self::derivatives_reach(d)?;
+        let q = d.n_aux;
+        let (slab, partner, left, right, scale) = store;
+        let per = q * (left.len() / d.n_ao) * (right.len() / d.n_ao);
+        let GradientInto {
+            three_center,
+            w,
+            exchange,
+        } = into;
+        let n_dens = w.len() / (q * q);
+        let (g_k, mut w_k) = exchange.map_or((None, None), |(g, w)| (Some(g), Some(w)));
+
+        // The fit, a call a density over its own columns and the last's
+        // with the store's tail: S = L⁻ᵀ S⁰ in place, and each Wᴷ.
+        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let mut rest: (&mut [f64], &[f64]) = (&mut *slab, partner);
+        for (k, w) in w.chunks_mut(q * q).enumerate() {
+            let len = if k + 1 == n_dens { rest.0.len() } else { per };
+            let (here, after) = std::mem::take(&mut rest.0).split_at_mut(len);
+            let (its, after_of) = rest.1.split_at(len);
+            let w = match w_k.as_deref_mut() {
+                Some(w_k) => w_k,
+                None => w,
+            };
+            self.fit(d, held, &mut fit, usize::MAX, here, its, w)?;
+            rest = (after, after_of);
+        }
+
+        // Wᴶ = −½ Σ_i sym(d_i ⊗ e_i), onto each density's Wᴷ, or alone
+        // with Wᴷ apart.
+        let apart = w_k.is_some();
+        for w in w.chunks_mut(q * q) {
+            for (col, out) in w.chunks_mut(q).enumerate() {
+                for (row, v) in out.iter_mut().enumerate() {
+                    let w_j: f64 = (coulomb.iter())
+                        .map(|((d, _), e)| -0.25 * (d[row] * e[col] + e[row] * d[col]))
+                        .sum();
+                    *v = if apart { w_j } else { *v + w_j };
+                }
+            }
+        }
+
+        // Pass two over the densities' slabs of the fitted store, its
+        // scratch past the fit's.
+        let pairs: Vec<CoulombPair<'_>> = coulomb.iter().map(|&(pair, _)| pair).collect();
+        self.three_center(
+            d,
+            bases,
+            held,
+            &mut ResidentScratch::new(scratch, Self::fit_scratch(d, (0, 0))),
+            &pairs,
+            (&slab[..per * n_dens], left, right, scale),
+            three_center,
+            g_k,
+        )
     }
 }
 

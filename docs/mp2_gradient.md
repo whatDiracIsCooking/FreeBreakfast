@@ -263,6 +263,11 @@ Wᴶ = ½ d dᵀ − ½ (d_rel dᵀ + d d_relᵀ)
 Γ = Γᴷ + Γᴶ          W_PQ = Wᴷ + Wᴶ
 ```
 
+`EriManager::gradient_stores` is the sequence from S⁰ on: the fit,
+`Wᴶ = −½ Σ_i sym(d_i ⊗ e_i)` over the pairs, each pair's d_i beside
+the fitted vector e_i of its own density (`d_rel` beside `(d, D_rel)`,
+`d` beside `(d_rel − d, D)`), sym the two orders' average, and pass two.
+
 `u = B vec D_rel` needs AO B, since D_rel has a virtual-virtual block:
 it is pass one's gemv at a second Coulomb density. `d` is also
 `2 Σ_o c_Q,oo`.
