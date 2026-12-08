@@ -382,9 +382,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
         // chemical core frozen.
         config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
         config.output = Some(dir.clone());
-        config
-            .set_table("hessian_response", "write = true")
-            .unwrap();
+        config.set_table("scf.response", "write = true").unwrap();
     });
     let shared = plan.bus().shared();
     let dims = &shared.dims;
