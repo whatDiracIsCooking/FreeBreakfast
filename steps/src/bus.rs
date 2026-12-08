@@ -2582,8 +2582,10 @@ pub struct ResourcesTable {
     /// gpu0, and the run's GPU count is the list's length. A device named
     /// twice is two logical GPUs on one physical device, a test facility.
     pub devices: Vec<i32>,
-    /// The executor's width: the threads that run the step DAG's tasks,
-    /// mostly blocked driving a GPU or waiting on the pool. 0 is refused.
+    /// The executor's host tasks' threads: the executor is this many
+    /// workers wide plus one per GPU of the run, the threads that run the
+    /// step DAG's tasks, mostly blocked driving a GPU or waiting on the
+    /// pool. 0 is refused.
     pub host_task_threads: usize,
     /// The host integrals' pool, the threads that do a task's CPU work,
     /// beside the executor's; absent, the host's `available_parallelism`
