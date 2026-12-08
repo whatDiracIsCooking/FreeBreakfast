@@ -43,11 +43,11 @@ use crate::steps::hessian::df::DfHessianOutput;
 use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::metric::MetricOutput;
-use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
-use crate::steps::mp2_gradient::{
+use crate::steps::mp2::gradient::{
     Mp2DensityOutput, Mp2DfGradientOutput, Mp2GradientOutput, Mp2LagrangianOutput,
     Mp2ResponseOutput,
 };
+use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
 use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::one_electron_cubic::OneElectronCubicOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;

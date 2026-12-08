@@ -36,8 +36,8 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use super::planned;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
+use crate::steps::mp2::gradient::{Mp2DfGradientStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
-use crate::steps::mp2_gradient::{Mp2DfGradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, table};
 
@@ -50,7 +50,7 @@ const CROSS_COLUMNS: usize = 2;
 /// ([`EriManager::hessian_least`] at two) when the plan has the step
 /// ([`planned`]) and the derivatives reach its basis; `least` as it is
 /// otherwise. The explicit pass's least is pass two's, which
-/// `mp2_gradient::least` folds in already.
+/// `mp2::gradient::least` folds in already.
 pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let d = &shared.dims;
     match shared.aux.as_ref() {
