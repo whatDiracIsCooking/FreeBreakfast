@@ -316,6 +316,24 @@ impl Step<Run> for EriS {
             scratch,
         )
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The probe's buffers and what it leaves on the host.
@@ -607,6 +625,24 @@ impl Step<Run> for Probe {
                 )
             }
         }
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 
@@ -1588,6 +1624,24 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
                 localized: None,
             },
         )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 

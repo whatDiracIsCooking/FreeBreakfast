@@ -257,6 +257,24 @@ macro_rules! fake {
             ) -> Status {
                 run_of($index, out, view.shared(), held, scratch)
             }
+            fn load(
+                _: &mut Self::Output,
+                _: &View<'_, TestBus, Self>,
+                _: &mut Held<'_>,
+                _: &StepStreams,
+                _: &Lease<'_>,
+            ) -> Status {
+                unreachable!("the bus never loads {}", Self::NAME)
+            }
+            fn write(
+                _: &Self::Output,
+                _: &View<'_, TestBus, Self>,
+                _: &mut Held<'_>,
+                _: &StepStreams,
+                _: &Lease<'_>,
+            ) -> Status {
+                Ok(())
+            }
         }
     };
 }
@@ -315,6 +333,24 @@ impl Step<TestBus> for Maybe {
         out.seen_a = view.read_optional(A).map(|a| a.runs);
         run_of(4, out, view.shared(), held, scratch)
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, TestBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, TestBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// A step in `b`'s slot that reads `a` and demands two MiB of device
@@ -352,6 +388,24 @@ impl Step<TestBus> for Wants {
         scratch: &Lease<'_>,
     ) -> Status {
         run_of(1, out, view.shared(), held, scratch)
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, TestBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, TestBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 
@@ -802,6 +856,24 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
         while view.shared().locks.contended_takes() == 0 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
         Ok(())
     }
 }

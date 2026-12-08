@@ -308,6 +308,24 @@ impl Step<Run> for EriS {
             scratch,
         )
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// `n × n` matrices on gpu0 and the one staging they go up through.
@@ -394,6 +412,24 @@ impl Step<Run> for VectorProbe {
         }
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The DF-RHF gradient pass's probe: C and D on gpu0 and, on the host,
@@ -468,6 +504,24 @@ impl Step<Run> for HfProbe {
                 exchange: Some((g_k.as_mut_slice(), w_k.as_mut_slice())),
             },
         )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 
@@ -942,6 +996,24 @@ impl Step<Run> for FitStep {
         let mut fit = ResidentScratch::new(scratch, (0, 0));
         fit_into(out, manager, view.shared(), held, &mut fit)
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// Pass two alone, in a step of its own, over the store [`FitStep`]
@@ -989,6 +1061,24 @@ impl Step<Run> for ThreeCenterStep {
         let manager = &view.read(EriS).manager;
         let mut pass = ResidentScratch::new(scratch, (0, 0));
         three_center_into(out, fitted, manager, view.shared(), held, &mut pass)
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 
@@ -1054,6 +1144,24 @@ impl Step<Run> for BothStep {
         out.store = fitted;
         out.first = Some([first_store, first_w, first_term]);
         done
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 

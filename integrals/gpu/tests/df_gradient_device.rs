@@ -323,6 +323,24 @@ impl Step<Run> for EriS {
             scratch,
         )
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The probe's buffers and what it leaves on the host.
@@ -495,6 +513,24 @@ impl Step<Run> for Probe {
                 out.store[0] = oo;
             }
         }
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
         Ok(())
     }
 }
@@ -1267,6 +1303,24 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
             &mut out.w,
         )
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The fit's probe on a GPU on each device of `devices`, on water: the
@@ -1575,6 +1629,24 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         out.width = manager.gradient_width();
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// What a plan of the store probes left.
@@ -1867,6 +1939,24 @@ impl Step<Run> for DensityProbe {
         }
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The several-density probe on water, on a GPU on each device of
@@ -2038,6 +2128,24 @@ impl Step<Run> for NoPairProbe {
                 Some(apart.as_mut_slice()),
             )?;
         }
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
         Ok(())
     }
 }
@@ -2287,6 +2395,24 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
             &mut out.three_center,
             g_k,
         )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
     }
 }
 

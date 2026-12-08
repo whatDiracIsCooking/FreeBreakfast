@@ -79,6 +79,8 @@
 //!         *n = 21;
 //!         Ok(())
 //!     }
+//! #     fn load(_: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+//! #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 //! }
 //!
 //! #[derive(Clone, Copy)]
@@ -94,6 +96,8 @@
 //!         *out = 2 * *view.read(N);
 //!         Ok(())
 //!     }
+//! #     fn load(_: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+//! #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 //! }
 //!
 //! let cap = Cap { written: None, used: 1 << 30, reading: None };
@@ -408,6 +412,8 @@ impl<O> Deref for Read<'_, O> {
 ///     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         Ok(())
 ///     }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 pub trait Request: Default + Clone + Send + Sync + 'static {
@@ -420,8 +426,37 @@ impl Request for () {
 }
 
 /// A step: one config table, one slot, one function that counts and
-/// allocates and one that runs. A unit struct, named by value:
-/// `view.read(EriStep)`.
+/// allocates and one that runs, loads or writes. A unit struct, named by
+/// value: `view.read(EriStep)`.
+///
+/// Its load and its write are items with no default, so a step without
+/// them does not compile (`docs/step.tmp.md`, "compute, load and write"):
+///
+/// ```compile_fail,E0046
+/// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
+/// # use fb_core::error_handling::{Result, Status};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
+/// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64> }
+/// # impl Bus for Run {
+/// #     type Shared = ();
+/// #     fn shared(&self) -> &() { &() }
+/// #     fn ledger(&self) -> &Ledger { &self.ledger }
+/// #     fn locks(&self) -> &Locks { &self.locks }
+/// # }
+/// #[derive(Clone, Copy)]
+/// struct A;
+/// impl Step<Run> for A { // no `fn load` and no `fn write`
+///     const NAME: &'static str = "a";
+///     type Output = f64;
+///     type Reads = ();
+///     type Request = ();
+///     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
+///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
+///     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///         Ok(())
+///     }
+/// }
+/// ```
 pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// The step's name: its row of the budget table and its node.
     const NAME: &'static str;
@@ -492,21 +527,18 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// The step's files read in place of its work, into the buffers
     /// [`Step::compute`] fills, so a loaded `Output` equals a computed
     /// one: called where [`Bus::loads`] says so, on a plan's first execute
-    /// alone. Until a step's files are declared it is the work itself, a
-    /// step that has not moved its load out of `compute` branching there
-    /// (the milestone's transitional default).
+    /// alone. Required, as [`Step::write`] is: a step without its load
+    /// does not compile.
     ///
     /// # Errors
-    /// A file's failure, or the work's.
+    /// A file's failure, or that of the work a load rebuilds.
     fn load(
         out: &mut Self::Output,
         view: &View<'_, B, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
         scratch: &crate::budget::Lease<'_>,
-    ) -> Status {
-        Self::compute(out, view, held, streams, scratch)
-    }
+    ) -> Status;
 
     /// The step's files written from what its `Output` holds, after
     /// [`Step::compute`] or [`Step::load`] returned without error, where
@@ -515,20 +547,18 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// a lease of the step's region taken again, nothing carved in it, so
     /// the write relies on nothing the body left there; what the body
     /// enqueued is still in flight, and a write's device read joins the
-    /// step's streams before it. Nothing by default, a step that has not
-    /// moved its write out of `compute` writing there.
+    /// step's streams before it. Required: a step with no file writes
+    /// nothing in it.
     ///
     /// # Errors
     /// A file that cannot be written, or a download's failure.
     fn write(
-        _out: &Self::Output,
-        _view: &View<'_, B, Self>,
-        _held: &mut Held<'_>,
-        _streams: &StepStreams,
-        _scratch: &crate::budget::Lease<'_>,
-    ) -> Status {
-        Ok(())
-    }
+        out: &Self::Output,
+        view: &View<'_, B, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &crate::budget::Lease<'_>,
+    ) -> Status;
 }
 
 /// A tuple of [`Reading`]s: what a step declares it reads.
@@ -650,6 +680,8 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -657,15 +689,17 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///     const NAME: &'static str = "b";
 ///     type Output = f64;
 ///     type Reads = (); // A is not named
+///     type Request = ();
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 ///     fn demands(_: &(), _: usize, on: &mut Demands<'_, Run, Self>) {
 ///         on.bytes(A, 1 << 20, 0);
-///     type Request = ();
 ///     }
 ///     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         Ok(())
 ///     }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 pub struct Demands<'a, B: Bus, S: Step<B>> {
@@ -783,6 +817,8 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -790,13 +826,15 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 ///     const NAME: &'static str = "b";
 ///     type Output = f64;
 ///     type Reads = (); // A is not named
+///     type Request = ();
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 ///     fn compute(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         *out = *view.read(A);
-///     type Request = ();
 ///         Ok(())
 ///     }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 ///
@@ -828,6 +866,8 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -842,6 +882,8 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 ///         *out = *view.read(A); // view.read_optional(A) compiles
 ///         Ok(())
 ///     }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 ///
@@ -872,6 +914,8 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 ///         let _gpu0 = view.bus.locks().gpus[0].lock();
 ///         Ok(())
 ///     }
+/// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 pub struct View<'a, B: Bus, S: Step<B>> {

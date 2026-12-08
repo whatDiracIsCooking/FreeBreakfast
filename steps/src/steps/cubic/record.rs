@@ -3,12 +3,12 @@
 //! `cubic.rs` stays within its length's ceiling.
 
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::Status;
 use serde_json::{Value, json};
 
 use super::{CubicOutput, CubicStep, GROUPS, RECORD, Record};
 use crate::bus::Shared;
-use crate::steps::Entry;
+use crate::files;
 
 /// `Φ_ijk` of hartree/(bohr³ Da^(3/2)) in the reduced coordinates, cm⁻¹,
 /// at the modes' wavenumbers `w` in cm⁻¹: `Φ / (m_u/m_e)^(3/2) / √|ω_i ω_j
@@ -108,12 +108,7 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
 /// `InvalidConfig`, naming `[cubic]` and the file, for a record that is
 /// not the record.
 pub(super) fn set(out: &mut CubicOutput, _: &Shared, record: Value) -> Status {
-    let record: Record = serde_json::from_value(record).map_err(|e| {
-        Error::config(format!(
-            "[{}] load = true: '{RECORD}': {e}",
-            CubicStep::TABLE
-        ))
-    })?;
+    let record: Record = files::read_back::<CubicStep, _>(RECORD, record)?;
     (out.asymmetry, out.sum_rule) = (record.asymmetry, record.sum_rule);
     Ok(())
 }

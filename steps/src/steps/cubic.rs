@@ -48,7 +48,6 @@ use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_record};
-use crate::write::write_json;
 
 mod record;
 
@@ -265,8 +264,6 @@ impl Step<MainBus> for CubicStep {
         scratch: &Lease<'_>,
     ) -> Status {
         files::load(out, view, held, streams, scratch)?;
-        let shared = view.shared();
-        record::set(out, shared, read_record::<Self, _>(shared, RECORD)?)?;
         let _modes = scope!(info, "normal modes");
         normal_modes(out, view, held, scratch)
     }
@@ -278,12 +275,7 @@ impl Step<MainBus> for CubicStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        files::write(out, view, held, streams, scratch)?;
-        let shared = view.shared();
-        match &shared.config.output {
-            Some(dir) => write_json(&dir.join(RECORD), &record::build(out, shared)),
-            None => Ok(()),
-        }
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -501,9 +493,7 @@ impl Entry for CubicStep {
             let shape = Vec::from([x, x, x]);
             files.extend(groups.map(|(name, g)| File::host(name, shape.clone(), true, g)));
         }
-        // The record is the step's own until the generic one's `File::record`
-        // lands (#2915): `load` and `write` read and write it beside the list.
-        files.extend(files::own([(RECORD, Vec::new())]));
+        files.push(File::record(RECORD, record::build, record::set));
         files
     }
 

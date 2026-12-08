@@ -608,6 +608,24 @@ pub(crate) mod tests {
                 ],
             )
         }
+        fn load(
+            _: &mut Self::Output,
+            _: &View<'_, MainBus, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            unreachable!("the bus never loads {}", Self::NAME)
+        }
+        fn write(
+            _: &Self::Output,
+            _: &View<'_, MainBus, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            Ok(())
+        }
     }
 
     /// Water's dimensions.

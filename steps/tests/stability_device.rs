@@ -524,6 +524,24 @@ impl Step<Waits> for WaitsProbe {
         }
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Waits, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Waits, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The Davidson's host waits are one an iteration, by construction: the
