@@ -1791,7 +1791,6 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
         let mut config = config.unwrap();
         if mp2 {
             config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
-            config.mp2 = Some(fb_steps::Mp2Table::default());
             // The stacks alone: unset, the chain takes the explicit
             // orbital Hessian's triangle too (`docs/mp2_hessian.md`,
             // "Config").

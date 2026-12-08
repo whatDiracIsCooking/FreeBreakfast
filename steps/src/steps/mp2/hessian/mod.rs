@@ -27,7 +27,6 @@ use fb_mp2::{DensityPhase, PairPhase, ResponsePhase};
 use crate::bus::{Calculation, Config, Shared};
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::mp2::{Mp2Step, orbitals};
-use crate::steps::table;
 
 /// Whether `config` plans the DF-MP2 Hessian's steps: `calculation =
 /// "mp2_hessian"`, the one calculation that does.
@@ -90,7 +89,7 @@ fn shares_len(phase: &ResponsePhase, n_pert: usize) -> usize {
 /// `Unsupported` for a batch of one atom past the 32-bit extents.
 fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
     let (q, n_atom) = (shared.dims.eri.n_aux, shared.dims.n_atom);
-    let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+    let options = shared.options::<Mp2Step>();
     let slab = |s: usize| 3 * s * q * a * v * size_of::<f64>();
     let phase = ResponsePhase::least_bytes(q, a, v);
     let least = slab(1).saturating_add(phase);
@@ -151,7 +150,10 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
 /// [`run`]: crate::run
 pub(crate) fn fitting_mem_per_gpu(shared: &Shared, ledger: &Ledger) -> Option<u64> {
     let (config, dims) = (&shared.config, &shared.dims);
-    let options = config.mp2.as_ref().filter(|m| m.mem_per_gpu.is_none())?;
+    let options = config.options::<Mp2Step>();
+    if options.mem_per_gpu.is_some() {
+        return None;
+    }
     let over = (0..ledger.gpus())
         .map(|gpu| {
             ledger

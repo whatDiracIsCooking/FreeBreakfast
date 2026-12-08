@@ -28,6 +28,7 @@ mod energy;
 pub mod gradient;
 pub mod hessian;
 pub mod multipoles;
+pub mod options;
 mod pairs;
 
 pub use energy::{Mp2Output, Mp2Step};
@@ -37,9 +38,12 @@ pub use pairs::{Mp2PairsOutput, Mp2PairsStep};
 /// ones, the active occupied ones and the virtuals, `(frozen, n_occ,
 /// n_vir)`. Setup refused a frozen count that leaves no occupied orbital
 /// and a basis with no virtual ([`Mp2Table`](crate::Mp2Table)); `None`
-/// with no `[mp2]`.
+/// where the config does not ask for `[mp2]`.
 pub(crate) fn orbitals(config: &Config, dims: &Dims) -> Option<(usize, usize, usize)> {
-    let frozen = config.mp2.as_ref()?.frozen(dims);
+    if !config.requests::<Mp2Step>() {
+        return None;
+    }
+    let frozen = config.options::<Mp2Step>().frozen(dims);
     Some((
         frozen,
         dims.n_beta.saturating_sub(frozen),

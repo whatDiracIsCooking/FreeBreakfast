@@ -23,9 +23,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, read_file, read_record, table,
-};
+use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, read_file, read_record};
 use crate::write::write_json;
 
 /// The `mp2_response` step: all-GPU under the manager's lock, its work on
@@ -356,7 +354,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
             return write_response(out, shared);
         }
-        let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+        let options = shared.options::<Mp2Step>();
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;

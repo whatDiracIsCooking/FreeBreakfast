@@ -137,9 +137,9 @@ fn waters_steps_budget_with_the_core_frozen() {
 #[test]
 fn the_response_tolerance_is_parsed_and_a_non_positive_one_refused() {
     let default = config("h2o.xyz", "", "[mp2]\n");
-    assert_eq!(default.mp2.unwrap().response_tolerance, 1e-10);
+    assert_eq!(default.options::<Mp2Step>().response_tolerance, 1e-10);
     let set = config("h2o.xyz", "", "[mp2]\nresponse_tolerance = 1e-8\n");
-    assert_eq!(set.mp2.as_ref().unwrap().response_tolerance, 1e-8);
+    assert_eq!(set.options::<Mp2Step>().response_tolerance, 1e-8);
     dry(set).expect("a positive tolerance plans");
     for value in ["0.0", "-1e-10", "nan", "inf"] {
         let tables = format!("[mp2]\nresponse_tolerance = {value}\n");

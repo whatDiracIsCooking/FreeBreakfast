@@ -37,7 +37,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
-use fb_steps::{Calculation, Config, MultipolesStep, ScfStep, run};
+use fb_steps::{Calculation, Config, Mp2Step, MultipolesStep, ScfStep, run};
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_skew_ccpvdz";
@@ -68,7 +68,7 @@ fn numbers(value: &serde_json::Value) -> Vec<f64> {
 fn config(origin: [f64; 3], name: &str) -> Config {
     let mut config = common::loaded(CASE, Calculation::Mp2);
     // Every electron correlated, as the reference's case.
-    config.mp2.as_mut().expect("[mp2] is filled in").frozen_core = Some(0);
+    config.options_mut::<Mp2Step>().frozen_core = Some(0);
     config.calculation = Some(Calculation::Mp2Gradient);
     config.set_table("multipoles", "").unwrap();
     config.options_mut::<MultipolesStep>().origin = origin;

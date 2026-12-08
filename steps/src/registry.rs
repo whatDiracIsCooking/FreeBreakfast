@@ -26,9 +26,7 @@
 //! [`Tables`], and a table no row and no field of [`Config`] names is
 //! refused at its line. A dotted `TABLE` (`scf.stability`) is a key of
 //! its head's table, lifted out of it before it is parsed
-//! ([`Tables::parse`]). `[mp2]`, whose options are still a field of
-//! [`Config`], has `()` for its `Options` until its issue converts it,
-//! and its row of `bus`'s optional tables keeps it.
+//! ([`Tables::parse`]).
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -74,7 +72,7 @@ pub trait Entry: Step<MainBus> {
     /// The step's table as a type (`docs/step.tmp.md`, "Options"): its
     /// fields the table's keys, its `Default` the absent table;
     /// [`StepTable`] for a step whose table holds `load` and `write`
-    /// alone, `()` for one whose table is still a field of [`Config`].
+    /// alone.
     type Options: Table;
 
     /// What the step is to a run, an intermediate unless it sets
@@ -115,11 +113,6 @@ pub trait Entry: Step<MainBus> {
 /// [`Entry::Options`] (`docs/step.tmp.md`, "Options"): a serde type
 /// refusing an unknown key, whose `Default` is the absent table.
 pub trait Table: DeserializeOwned + Default + Clone + std::fmt::Debug + Send + Sync {
-    /// Whether the config parses the table through the registry: false
-    /// for `()` alone, the `Options` of a step whose table is still a
-    /// field of [`Config`].
-    const PARSED: bool = true;
-
     /// `load`: whether the step reads its files from `input` in place of
     /// its work (`docs/step_files.md`, "Config").
     fn load(&self) -> bool;
@@ -148,31 +141,21 @@ impl Table for StepTable {
     }
 }
 
-/// The `Options` of a step whose table is still a field of [`Config`],
-/// which the registry does not parse.
-impl Table for () {
-    const PARSED: bool = false;
-
-    fn load(&self) -> bool {
-        false
-    }
-
-    fn write(&self) -> Option<bool> {
-        None
-    }
-}
-
-/// The config's tables the registry parses, each its step's
+/// The config's tables, each its step's
 /// [`Entry::Options`] by `TABLE` and its `<file>:<line>`, `None` where
 /// the document has no such table and the options are the defaults.
-/// Every parsed row has its entry from the start, at its defaults.
+/// Every row has its entry from the start, at its defaults.
 #[derive(Clone)]
 pub(crate) struct Tables(BTreeMap<&'static str, (Arc<dyn Any + Send + Sync>, Option<String>)>);
 
 impl Default for Tables {
     fn default() -> Tables {
-        let rows = STEPS.iter().filter(|r| r.parsed);
-        Tables(rows.map(|r| (r.table, ((r.default)(), None))).collect())
+        Tables(
+            STEPS
+                .iter()
+                .map(|r| (r.table, ((r.default)(), None)))
+                .collect(),
+        )
     }
 }
 
@@ -188,8 +171,7 @@ impl Tables {
     /// Step `S`'s options: the table as parsed, or its defaults.
     ///
     /// # Panics
-    /// For a step whose `Options` the registry does not parse (`()`),
-    /// which has no entry.
+    /// For a step type outside the list, which has no entry.
     pub(crate) fn get<S: Entry>(&self) -> &S::Options {
         let entry = self.0.get(S::TABLE).and_then(|(o, _)| o.downcast_ref());
         entry.unwrap_or_else(|| panic!("[{}] is no table the registry parses", S::TABLE))
@@ -238,7 +220,7 @@ impl Tables {
         at: &dyn Fn(std::ops::Range<usize>) -> String,
     ) -> std::result::Result<(), toml::de::Error> {
         if let toml::de::DeValue::Table(keys) = value.get_mut() {
-            for dotted in STEPS.iter().filter(|r| r.parsed) {
+            for dotted in STEPS {
                 let leaf = (dotted.table.strip_prefix(row.table)).and_then(|t| t.strip_prefix('.'));
                 if let Some(sub) = leaf.and_then(|leaf| keys.remove(leaf)) {
                     self.parse(dotted, sub, at)?;
@@ -261,16 +243,16 @@ fn parse_of<S: Entry>(
 }
 
 /// The row parsing the table `table`, its `TABLE`; `None` for a table no
-/// parsed row names.
+/// row names.
 pub(crate) fn parsed(table: &str) -> Option<&'static Row> {
-    STEPS.iter().find(|r| r.parsed && r.table == table)
+    STEPS.iter().find(|r| r.table == table)
 }
 
 /// The row parsing the table of the step named `name`, its `NAME`, which
 /// is its `TABLE` but where the step sets a dotted one; `None` for a name
-/// no parsed row has.
+/// no row has.
 pub(crate) fn named(name: &str) -> Option<&'static Row> {
-    STEPS.iter().find(|r| r.parsed && r.name == name)
+    STEPS.iter().find(|r| r.name == name)
 }
 
 /// A step's row of [`STEPS`], its [`Entry`] by name.
@@ -279,10 +261,6 @@ pub(crate) struct Row {
     pub(crate) name: &'static str,
     /// Its [`Entry::TABLE`].
     pub(crate) table: &'static str,
-    /// Whether the config parses its table through the registry, its
-    /// [`Table::PARSED`]; the rest of a row's table items are read only
-    /// where it does.
-    pub(crate) parsed: bool,
     /// Its `Options` from a table's value.
     parse: fn(
         toml::de::ValueDeserializer<'_>,
@@ -327,7 +305,6 @@ macro_rules! steps {
         pub(crate) static STEPS: &[Row] = &[$(Row {
             name: <$step as Step<MainBus>>::NAME,
             table: <$step as Entry>::TABLE,
-            parsed: <<$step as Entry>::Options as Table>::PARSED,
             parse: parse_of::<$step>,
             default: || Arc::new(<<$step as Entry>::Options>::default()),
             load: |c| c.tables.get::<$step>().load(),
@@ -510,7 +487,7 @@ mod tests {
     fn every_rows_table_parses_to_its_options() {
         let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
         let mut parsed = 0;
-        for row in STEPS.iter().filter(|r| r.parsed) {
+        for row in STEPS {
             let table = row.table;
             for (keys, load, write) in [
                 ("", false, None),
@@ -547,7 +524,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 34, "the step tables the registry parses");
+        assert_eq!(parsed, 35, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
