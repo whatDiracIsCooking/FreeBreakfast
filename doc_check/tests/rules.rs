@@ -2,8 +2,12 @@
 //! the register"). The register is the tables of `docs/rules.md` whose
 //! header is `| Rule | Stated | Checked by |`; each row's last cell is a
 //! list joined by `;` of: ``lint `name` ``, configured in
-//! `[workspace.lints]` of `Cargo.toml` or in `clippy.toml`; ``type `Name` ``,
-//! defined by a workspace source; a path in backticks, a file in the workspace
+//! `[workspace.lints]` of `Cargo.toml` or in `clippy.toml`;
+//! ``type `krate::path::Name` ``, a type its path names: a workspace
+//! member's crate, then modules (private ones too) to one that defines it or
+//! re-exports it, as [`items::resolves`] walks them, and defined in that
+//! crate's sources, so a same-named type elsewhere does not satisfy it; a
+//! path in backticks, a file in the workspace
 //! or else the repository root, with `::name` for a test or function the
 //! file must define; or `**unenforced**`, alone. An item may end in a
 //! parenthesised note. The `Stated` cell must cite a document beside the
@@ -18,7 +22,8 @@
 
 use std::collections::BTreeSet;
 
-use fb_doc_check::{files_under, is_ident, workspace_members, workspace_root};
+use fb_doc_check::items::{self, Crates};
+use fb_doc_check::{files_under, is_ident, workspace_root};
 
 /// The register, relative to the workspace root.
 const REGISTER: &str = "docs/rules.md";
@@ -40,8 +45,9 @@ enum Check {
 struct Tree<'a> {
     /// The lints `Cargo.toml` and `clippy.toml` configure, as lint names.
     lints: BTreeSet<String>,
-    /// Whether a struct, enum, trait or type alias of this name is defined.
-    has_type: &'a dyn Fn(&str) -> bool,
+    /// Whether a struct, enum, trait or type alias is defined at this path,
+    /// its segments split at `::`.
+    has_type: &'a dyn Fn(&[&str]) -> bool,
     /// A file's text, by its path as written in the register.
     read: &'a dyn Fn(&str) -> Option<String>,
     /// The documents beside the register, by file name.
@@ -125,8 +131,18 @@ fn parse(item: &str) -> Result<Check, String> {
     if let Some(name) = head.strip_prefix("lint ").and_then(quoted) {
         return Ok(Check::Lint(name));
     }
-    if let Some(name) = head.strip_prefix("type ").and_then(quoted) {
-        return Ok(Check::Type(name));
+    if let Some(path) = head.strip_prefix("type ").and_then(quoted) {
+        let segs: Vec<&str> = path.split("::").collect();
+        if segs.len() > 1
+            && segs
+                .iter()
+                .all(|s| !s.is_empty() && s.bytes().all(is_ident))
+        {
+            return Ok(Check::Type(path));
+        }
+        return Err(format!(
+            "\"{item}\" names no crate: a type is written `krate::path::Name`"
+        ));
     }
     if let Some(p) = quoted(head) {
         let (path, item) = match p.split_once("::") {
@@ -204,10 +220,10 @@ fn check(text: &str, tree: &Tree<'_>) -> (Vec<String>, Counts) {
                         ));
                     }
                 }
-                Ok(Check::Type(name)) => {
+                Ok(Check::Type(path)) => {
                     counts.ty += 1;
-                    if !(tree.has_type)(&name) {
-                        fail(format!("type `{name}` is defined by no workspace source"));
+                    if !(tree.has_type)(&path.split("::").collect::<Vec<_>>()) {
+                        fail(format!("type `{path}` is defined at no such path"));
                     }
                 }
                 Ok(Check::File { path, item }) => {
@@ -268,18 +284,23 @@ fn defines_type(text: &str, name: &str) -> bool {
     })
 }
 
-/// Every `.rs` under the workspace's members' `src/` and `tests/`.
-fn workspace_rust() -> Vec<String> {
-    let mut paths = BTreeSet::new();
-    for m in workspace_members() {
-        for top in ["src", "tests"] {
-            files_under(&m.join(top), &["rs"], &mut paths);
-        }
-    }
-    paths
-        .iter()
-        .map(|p| std::fs::read_to_string(p).unwrap())
-        .collect()
+/// Whether `path` (a crate of `crates`, then modules, then a name) names a
+/// struct, enum, trait or type alias: [`items::resolves`] finds it, and a
+/// source of that crate, beside its root or below, defines a type by that
+/// name.
+fn defines_type_at(path: &[&str], crates: &Crates) -> bool {
+    let (Some(krate), Some(name)) = (path.first(), path.last()) else {
+        return false;
+    };
+    let Some(dir) = crates.get(*krate).and_then(|root| root.parent()) else {
+        return false;
+    };
+    let mut files = BTreeSet::new();
+    files_under(dir, &["rs"], &mut files);
+    items::resolves(path, crates)
+        && files
+            .iter()
+            .any(|f| defines_type(&std::fs::read_to_string(f).unwrap(), name))
 }
 
 #[test]
@@ -291,7 +312,7 @@ fn every_check_the_register_names_exists() {
     let root = workspace_root();
     let text = std::fs::read_to_string(root.join(REGISTER)).unwrap();
     let read_root = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
-    let sources = workspace_rust();
+    let crates = items::crates();
     let docs = std::fs::read_dir(root.join("docs"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -299,7 +320,7 @@ fn every_check_the_register_names_exists() {
         .collect();
     let tree = Tree {
         lints: configured_lints(&read_root("Cargo.toml"), &read_root("clippy.toml")),
-        has_type: &|name| sources.iter().any(|s| defines_type(s, name)),
+        has_type: &|path| defines_type_at(path, &crates),
         read: &|p| std::fs::read_to_string(root.join(p)).ok(),
         docs,
     };
@@ -320,7 +341,7 @@ fn every_check_the_register_names_exists() {
     );
 }
 
-/// A tree of in-memory files: lints `disallowed_methods`, type `Block`,
+/// A tree of in-memory files: lints `disallowed_methods`, type `fake::Block`,
 /// files `t/a.rs` (defining `fn real`) and `t/b.py` (`def real`), and the
 /// documents `a.md` and `b.md`.
 fn check_fake(rows: &str) -> Vec<String> {
@@ -333,7 +354,9 @@ fn check_fake(rows: &str) -> Vec<String> {
             "[workspace.lints.clippy]\ndisallowed_methods = \"deny\"\n[profile.dev]\nopt-level = 3\n",
             "disallowed-methods = []\n",
         ),
-        has_type: &|name| defines_type("pub struct Block<K: Kind> {", name),
+        has_type: &|path| {
+            path == ["fake", "Block"] && defines_type("pub struct Block<K: Kind> {", "Block")
+        },
         read: &|p| {
             files
                 .iter()
@@ -356,7 +379,7 @@ fn row(checked: &str) -> String {
 #[test]
 fn every_form_of_check_resolves() {
     let f = check_fake(&row(
-        "lint `disallowed_methods`; type `Block`; `t/a.rs`; `t/a.rs::real` (a note; with a semicolon); `t/b.py::real`",
+        "lint `disallowed_methods`; type `fake::Block`; `t/a.rs`; `t/a.rs::real` (a note; with a semicolon); `t/b.py::real`",
     ));
     assert!(f.is_empty(), "{f:?}");
 }
@@ -377,7 +400,7 @@ fn a_missing_file_or_test_is_reported() {
 #[test]
 fn an_unconfigured_lint_or_unknown_type_is_reported() {
     let f = check_fake(&row(
-        "lint `undocumented_unsafe_blocks`; lint `opt_level`; type `Blo`",
+        "lint `undocumented_unsafe_blocks`; lint `opt_level`; type `fake::Blo`",
     ));
     assert_eq!(f.len(), 3, "{f:?}");
     assert!(f[0].contains("lint `undocumented_unsafe_blocks` is configured in neither"));
@@ -385,7 +408,7 @@ fn an_unconfigured_lint_or_unknown_type_is_reported() {
         f[1].contains("lint `opt_level`"),
         "a [profile] key is no lint"
     );
-    assert!(f[2].contains("type `Blo` is defined by no workspace source"));
+    assert!(f[2].contains("type `fake::Blo` is defined at no such path"));
 }
 
 #[test]
@@ -396,10 +419,15 @@ fn a_cell_in_no_form_is_reported() {
         "a test somewhere",
         "`nodot`",
         "lint disallowed_methods",
+        "type `Block`",
+        "type `fake::`",
     ] {
         let f = check_fake(&row(bad));
         assert_eq!(f.len(), 1, "{bad:?}: {f:?}");
-        assert!(f[0].contains("is not lint"), "{bad:?}: {f:?}");
+        assert!(
+            f[0].contains("is not lint") || f[0].contains("names no crate"),
+            "{bad:?}: {f:?}"
+        );
     }
     let f = check_fake(&row("**unenforced**; `t/a.rs`"));
     assert_eq!(f.len(), 1, "{f:?}");
@@ -426,4 +454,36 @@ fn only_register_tables_are_read() {
         row("`t/gone.rs`")
     ));
     assert!(f.is_empty(), "{f:?}");
+}
+
+/// A type's row is satisfied at its own path alone: the two crates whose
+/// sealed modules each define a `Launch` (#1900: a row once passed on a
+/// same-named type of another crate), read from the tree.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
+)]
+fn a_same_named_type_elsewhere_does_not_satisfy_a_row() {
+    let crates = items::crates();
+    let at = |p: &str| defines_type_at(&p.split("::").collect::<Vec<_>>(), &crates);
+    for here in [
+        "fb_recipes::launch::sealed::Launch",
+        "fb_integrals_sys::packed_gather::sealed::Launch",
+        "fb_core_gpu::device::Stream",
+        "fb_core_gpu::device::stream::Stream",
+    ] {
+        assert!(at(here), "{here} is defined there");
+    }
+    for elsewhere in [
+        "fb_steps::Launch",
+        "fb_recipes::Launch",
+        "fb_scf::Stream",
+        "fb_core_gpu::Stream",
+        "fb_core_gpu::budget::Stream",
+        "fb_core_gpu::flow::fan_out",
+        "fb_nowhere::Stream",
+    ] {
+        assert!(!at(elsewhere), "{elsewhere} is not defined there");
+    }
 }
