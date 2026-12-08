@@ -31,7 +31,7 @@ use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
-use crate::steps::mp2_gradient::{Mp2GradientStep, Mp2ResponseStep};
+use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, Report, read_file, read_record, table, write_file};
 use crate::write::write_json;

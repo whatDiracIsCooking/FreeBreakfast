@@ -102,14 +102,17 @@ const COPIES: &[(&str, &[&str])] = &[
         "least",
         &[
             "steps/src/steps/mo_store.rs",
+            "steps/src/steps/mp2/gradient/mod.rs",
             "steps/src/steps/mp2/hessian/df.rs",
             "steps/src/steps/mp2/hessian/mod.rs",
-            "steps/src/steps/mp2_gradient.rs",
         ],
     ),
     (
         "orbitals_of",
-        &["steps/src/steps/mp2.rs", "steps/src/steps/mp2_gradient.rs"],
+        &[
+            "steps/src/steps/mp2/gradient/mod.rs",
+            "steps/src/steps/mp2/mod.rs",
+        ],
     ),
     (
         "order",
@@ -125,8 +128,8 @@ const COPIES: &[(&str, &[&str])] = &[
     (
         "planned",
         &[
+            "steps/src/steps/mp2/gradient/mod.rs",
             "steps/src/steps/mp2/hessian/mod.rs",
-            "steps/src/steps/mp2_gradient.rs",
         ],
     ),
     (

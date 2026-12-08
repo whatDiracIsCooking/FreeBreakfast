@@ -39,8 +39,8 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
+use crate::steps::mp2::gradient;
 use crate::steps::mp2::orbitals;
-use crate::steps::mp2_gradient;
 use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
@@ -219,7 +219,7 @@ impl Step<MainBus> for EriStep {
             _ => least,
         };
         // With the DF-MP2 gradient planned, its calls' least batches too.
-        let least = mp2_gradient::least(shared, budget.gpus(), least);
+        let least = gradient::least(shared, budget.gpus(), least);
         // With the DF-MP2 Hessian's explicit part planned, its cross terms'.
         let least = crate::steps::mp2::hessian::df::least(shared, least);
         // With the DF-MP2 Hessian's amplitudes' loop planned, its calls'.

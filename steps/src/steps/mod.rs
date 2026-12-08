@@ -30,7 +30,6 @@ pub mod hessian_shell;
 pub mod metric;
 pub mod mo_store;
 pub mod mp2;
-pub mod mp2_gradient;
 pub mod multipoles;
 pub mod one_electron_cubic;
 pub mod one_electron_gradient;
@@ -160,11 +159,11 @@ static REPORTS: [Reporter; 22] = [
     Reporter::of::<cubic::CubicStep>(),
     Reporter::of::<mp2::Mp2PairsStep>(),
     Reporter::of::<mp2::Mp2Step>(),
-    Reporter::of::<mp2_gradient::Mp2DensityStep>(),
-    Reporter::of::<mp2_gradient::Mp2LagrangianStep>(),
-    Reporter::of::<mp2_gradient::Mp2ResponseStep>(),
-    Reporter::of::<mp2_gradient::Mp2DfGradientStep>(),
-    Reporter::of::<mp2_gradient::Mp2GradientStep>(),
+    Reporter::of::<mp2::gradient::Mp2DensityStep>(),
+    Reporter::of::<mp2::gradient::Mp2LagrangianStep>(),
+    Reporter::of::<mp2::gradient::Mp2ResponseStep>(),
+    Reporter::of::<mp2::gradient::Mp2DfGradientStep>(),
+    Reporter::of::<mp2::gradient::Mp2GradientStep>(),
     Reporter::of::<mo_store::MoStoreStep>(),
     Reporter::of::<multipoles::MultipolesStep>(),
     Reporter::of::<mp2::hessian::df::Mp2DfHessianStep>(),

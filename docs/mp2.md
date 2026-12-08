@@ -71,7 +71,8 @@ no block pair, on a run of more GPUs than block pairs, enqueues nothing.
 
 ## Steps
 
-Two steps of `fb-steps` after the SCF, both `steps/src/steps/mp2.rs`:
+Two steps of `fb-steps` after the SCF, one to a file under
+`steps/src/steps/mp2/`, `pairs.rs` and `energy.rs`:
 
 - **`mp2_pairs`**: the manager's transform at the converged C, under the
   manager's lock and every GPU's. Its `Output` holds `B_ia`, a heap slab
@@ -634,4 +635,4 @@ carried by decision ("The energy").
 | The frozen-core count by element | `fb-basis`, `basis/src/molecule/atom.rs` |
 | The orbital-block transform of B | `fb-integrals`, `integrals/gpu/src/df_eri/transform.rs`; its device cases `integrals/gpu/tests/transform_device.rs` |
 | The pair phase: the pair energies' kernel, its launch, the block walk and the host's sum | `fb-mp2` (`mp2/gpu`, over `mp2/kernels/`) |
-| The two steps, the config, the files, the example | `fb-steps` (`steps/src/steps/mp2.rs`, `bus.rs`), `examples/mp2.toml`; the device cases `steps/tests/mp2_device.rs`, the host ones `steps/tests/mp2_host.rs` |
+| The two steps, the config, the files, the example | `fb-steps` (`steps/src/steps/mp2/`: `pairs.rs`, `energy.rs` and their shared `mod.rs`; `bus.rs`), `examples/mp2.toml`; the device cases `steps/tests/mp2_device.rs`, the host ones `steps/tests/mp2_host.rs` |

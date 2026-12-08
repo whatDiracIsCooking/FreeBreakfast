@@ -14,7 +14,7 @@ use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::Files;
-use crate::steps::mp2_gradient::Mp2ResponseStep;
+use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
 
 use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, output};
