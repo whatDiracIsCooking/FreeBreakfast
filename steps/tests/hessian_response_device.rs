@@ -145,7 +145,7 @@ fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
         config.eri.as_mut().unwrap().mem_per_gpu = mem;
-        config.hessian.as_mut().unwrap().mo_store_product = Some(mo_store_product);
+        config.hessian.as_mut().unwrap().mo_store_product = mo_store_product;
     });
     let scf = plan.output(ScfStep);
     let out = plan.output(HessianResponseStep);
@@ -473,7 +473,7 @@ fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
     let case = case("h2o");
     let plan = executed("h2o_skew_ccpvdz", |config| {
         config.eri.as_mut().unwrap().fp32_copy = true;
-        config.hessian.as_mut().unwrap().mo_store_product = Some(false);
+        config.hessian.as_mut().unwrap().mo_store_product = false;
     });
     let out = plan.output(HessianResponseStep);
     let found = Found {

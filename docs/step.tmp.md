@@ -402,13 +402,21 @@ step.
 
 ### Reads and the optional read
 
-State: `Reads` today; the optional read milestone 2.
+State: built (#2905) for `mo_store`; `mp2`'s read of `mp2_density`
+milestone 2, and the refusal of an unrequested table with the registry.
 
-**An optional read is `Option<S>` in `Reads`.** `view.read` of it returns
-an `Option`: the `Output` where `S` is planned, `None` where it is not.
-It replaces the planned-but-idle step, which `mo_store` is today: planned
-wherever `df_gradient` or the Hessian is, empty and unlocked where
-nothing wants it, its readers testing for an empty `Output`.
+**An optional read is `Option<S>` in `Reads`.** `view.read_optional(S)`
+reads it and returns an `Option`: the `Output` where `S` is planned,
+`None` where it is not, its slot never budgeted; `view.read(S)` does not
+compile for it, nor `read_optional` for a required read. `Dag::build`
+makes its edge where `S` is planned and neither an edge nor an error
+where it is not. Each element of `Reads` is a `Reading`, a step by a
+blanket impl and `Option<S>` by one impl beside each bus, since
+coherence refuses the second blanket impl in `fb_core_gpu::flow`, and
+`ReadSet::names` reports each name with whether it is optional. It
+replaces the planned-but-idle step `mo_store` was: planned wherever
+`df_gradient` or the Hessian was, empty and unlocked where nothing
+wanted it, its readers testing for an empty `Output`.
 
 - **An optional read alone plans nothing.** `df_gradient` reads
   `Option<MoStoreStep>`: it takes the store's occupied block where another
@@ -416,7 +424,8 @@ nothing wants it, its readers testing for an empty `Output`.
 - **A reader requests the step from its own options, yes or no.**
   `hessian_response` requests the MO store from `mo_store_product` and
   `explicit_orbital_hessian`, so it knows whether the store is planned
-  without asking the plan.
+  without asking the plan. Until the registry refuses a table no reader
+  requested, `[mo_store]` writing or loading the store requests it too.
 - **A table for an optional step no reader requested is refused**, by
   rule 4: `[mo_store]` with no requesting reader.
 - **A reader budgets for the case without.** `mem_budget` does not learn
@@ -584,9 +593,8 @@ outside the directory the 400-line cap scans.
 
 ## Planning is one pass
 
-State: milestone 2. Today `fb_steps::run` plans up to three times: a
-host cap's refusal with `[hessian] mo_store_product` unset is planned
-again without the MO store, and under the MP2 Hessian a device cap's
+State: milestone 2; the MO store's replan is gone (#2905). Today
+`fb_steps::run` plans again only under the MP2 Hessian: a device cap's
 refusal with `[mp2] mem_per_gpu` unset is planned again with the MP2
 phases' grant lowered, until it fits.
 

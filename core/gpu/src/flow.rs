@@ -24,7 +24,10 @@
 //! **The declaration is the edge.** The builder makes the DAG's edges from
 //! each step's `Reads` and from nothing else, and [`View::read`] compiles
 //! only for a step in it, so a read with no edge behind it cannot be
-//! written.
+//! written. An optional read, `Option<S>` in `Reads` ([`Reading`]), is an
+//! edge where `S` is planned and nothing where it is not, and
+//! [`View::read_optional`] says which (`docs/step.tmp.md`, "Reads and the
+//! optional read").
 //!
 //! **The locks are semaphores on the step's task.** Each lock a step's
 //! `mem_budget` declared is a rustflow semaphore of one, which the step's
@@ -314,12 +317,14 @@ impl<O> Slot<O> {
     /// # Panics
     /// If budget mode has not filled the slot.
     fn read(&self, step: &'static str) -> Read<'_, O> {
+        self.read_optional()
+            .unwrap_or_else(|| panic!("step '{step}' is read before it was budgeted"))
+    }
+
+    /// The `Output`, or `None` where budget mode never filled the slot.
+    fn read_optional(&self) -> Option<Read<'_, O>> {
         let guard = self.output.read().unwrap_or_else(PoisonError::into_inner);
-        assert!(
-            guard.is_some(),
-            "step '{step}' is read before it was budgeted"
-        );
-        Read(guard)
+        guard.is_some().then(|| Read(guard))
     }
 }
 
@@ -344,8 +349,9 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// What outlives the step's `run`: what other steps read, or what
     /// carries over a replay. `'static`, so it cannot hold a lease.
     type Output: Send + Sync + 'static;
-    /// The steps whose `Output`s `run` reads: a tuple of steps, `()` for
-    /// none. The DAG's edges are exactly these.
+    /// The steps whose `Output`s `run` reads: a tuple of steps, each `S`
+    /// or `Option<S>` ([`Reading`]), `()` for none. The DAG's edges are
+    /// exactly these, an optional one's where its step is planned.
     type Reads: ReadSet<B>;
 
     /// The streams of its own the step has on each GPU it spans.
@@ -386,20 +392,62 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     ) -> Status;
 }
 
-/// A tuple of steps: what a step declares it reads.
+/// A tuple of [`Reading`]s: what a step declares it reads.
 pub trait ReadSet<B: Bus> {
-    /// The names of the steps in the tuple.
-    fn names() -> Vec<&'static str>;
+    /// The name of each step in the tuple, and whether its read is
+    /// optional.
+    fn names() -> Vec<(&'static str, bool)>;
 }
 
 impl<B: Bus> ReadSet<B> for () {
-    fn names() -> Vec<&'static str> {
+    fn names() -> Vec<(&'static str, bool)> {
         Vec::new()
     }
 }
 
+/// One element of a step's `Reads`: a step `S`, a required read, which
+/// [`View::read`] reads and the plan refuses without `S`; or `Option<S>`,
+/// an optional one, which [`View::read_optional`] reads, an edge where
+/// `S` is planned and nothing where it is not (`docs/step.tmp.md`, "Reads
+/// and the optional read").
+///
+/// A step is a required read by the blanket impl here. `Option<S>` is an
+/// optional one by one impl beside each bus that has an optional read,
+/// over every step of that bus: coherence refuses the two blanket impls
+/// side by side here, since a crate may make `Option<X>` a step of a bus
+/// of its own, and refuses nothing in the bus's crate:
+///
+/// ```
+/// # use fb_core_gpu::budget::Ledger;
+/// # use fb_core_gpu::flow::{Bus, Locks};
+/// use fb_core_gpu::flow::{Reading, Step};
+/// # struct Run { ledger: Ledger, locks: Locks }
+/// # impl Bus for Run {
+/// #     type Shared = ();
+/// #     fn shared(&self) -> &() { &() }
+/// #     fn ledger(&self) -> &Ledger { &self.ledger }
+/// #     fn locks(&self) -> &Locks { &self.locks }
+/// # }
+/// impl<S: Step<Run>> Reading<Run> for Option<S> {
+///     type Step = S;
+///     const OPTIONAL: bool = true;
+/// }
+/// ```
+pub trait Reading<B: Bus> {
+    /// The step read.
+    type Step: Step<B>;
+    /// Whether the plan may leave the step out.
+    const OPTIONAL: bool;
+}
+
+impl<B: Bus, S: Step<B>> Reading<B> for S {
+    type Step = S;
+    const OPTIONAL: bool = false;
+}
+
 /// `S` is in this tuple, at position `I`: the bound [`View::read`] puts on
-/// a step's `Reads`. `I` is inferred and never written.
+/// a step's `Reads`, and [`View::read_optional`] at `Option<S>`. `I` is
+/// inferred and never written.
 #[diagnostic::on_unimplemented(
     message = "this step reads a step its `Reads` does not name",
     label = "not in the reading step's `Reads`",
@@ -410,13 +458,13 @@ pub trait Has<S, I> {}
 /// A position in a tuple, for [`Has`].
 pub struct At<const N: usize>;
 
-/// `Has` at each position, and `ReadSet`, for one tuple of steps.
+/// `Has` at each position, and `ReadSet`, for one tuple of readings.
 macro_rules! tuple {
     ($($t:ident $i:tt),+) => {
         tuple!(@has [$($t),+] $($t $i),+);
-        impl<B: Bus, $($t: Step<B>),+> ReadSet<B> for ($($t,)+) {
-            fn names() -> Vec<&'static str> {
-                vec![$($t::NAME),+]
+        impl<B: Bus, $($t: Reading<B>),+> ReadSet<B> for ($($t,)+) {
+            fn names() -> Vec<(&'static str, bool)> {
+                vec![$((<$t::Step as Step<B>>::NAME, $t::OPTIONAL)),+]
             }
         }
     };
@@ -478,6 +526,49 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// }
 /// ```
 ///
+/// Nor does a required read of a step its `Reads` names as optional,
+/// `Option<A>`, which [`View::read_optional`] reads:
+///
+/// ```compile_fail,E0277
+/// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
+/// # use fb_core::error_handling::{Result, Status};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Reading, Slot, Step, StepStreams, View};
+/// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
+/// # impl Bus for Run {
+/// #     type Shared = ();
+/// #     fn shared(&self) -> &() { &() }
+/// #     fn ledger(&self) -> &Ledger { &self.ledger }
+/// #     fn locks(&self) -> &Locks { &self.locks }
+/// # }
+/// # impl<S: Step<Run>> Reading<Run> for Option<S> {
+/// #     type Step = S;
+/// #     const OPTIONAL: bool = true;
+/// # }
+/// # #[derive(Clone, Copy)]
+/// # struct A;
+/// # impl Step<Run> for A {
+/// #     const NAME: &'static str = "a";
+/// #     type Output = f64;
+/// #     type Reads = ();
+/// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
+/// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
+/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// # }
+/// #[derive(Clone, Copy)]
+/// struct B;
+/// impl Step<Run> for B {
+///     const NAME: &'static str = "b";
+///     type Output = f64;
+///     type Reads = (Option<A>,);
+///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
+///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
+///     fn run(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///         *out = *view.read(A); // view.read_optional(A) compiles
+///         Ok(())
+///     }
+/// }
+/// ```
+///
 /// Nor does a `run` that reaches through its View for the bus, and so for
 /// a GPU's `Mutex`:
 ///
@@ -517,7 +608,8 @@ impl<'a, B: Bus, S: Step<B>> View<'a, B, S> {
         self.bus.shared()
     }
 
-    /// The `Output` of `step`, which this step's `Reads` names.
+    /// The `Output` of `step`, which this step's `Reads` names, a
+    /// required read.
     ///
     /// # Panics
     /// If `step`'s slot is empty, which the builder's refusal of a read
@@ -527,5 +619,16 @@ impl<'a, B: Bus, S: Step<B>> View<'a, B, S> {
         S::Reads: Has<T, I>,
     {
         T::slot(self.bus).read(T::NAME)
+    }
+
+    /// The `Output` of `step`, which this step's `Reads` names as
+    /// `Option<T>`, an optional read: `None` where `step`'s slot was never
+    /// budgeted, which is where the plan does not hold it. Where it does,
+    /// the edge orders `step` first.
+    pub fn read_optional<T: Step<B>, I>(&self, _step: T) -> Option<Read<'a, T::Output>>
+    where
+        S::Reads: Has<Option<T>, I>,
+    {
+        T::slot(self.bus).read_optional()
     }
 }

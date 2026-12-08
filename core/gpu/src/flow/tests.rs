@@ -14,7 +14,8 @@ use crate::budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
 use crate::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View, locked,
+    Bus, Dag, Executor, Held, Locks, Placement, Plan, Reading, Slot, Step, StepStreams, View,
+    locked,
 };
 
 /// The allocation record: every `run` the wrapper calls in this binary is
@@ -54,6 +55,9 @@ struct Out {
     address: Vec<usize>,
     /// The locks `run` was handed, as the wrapper took them.
     taken: Vec<LockId>,
+    /// `a`'s runs as [`Maybe`]'s optional read found them: `None` where
+    /// `a` is not planned, or for any other step.
+    seen_a: Option<usize>,
 }
 
 struct TestBus {
@@ -107,6 +111,7 @@ fn budget_of(i: usize, bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
         found: Vec::new(),
         address: Vec::new(),
         taken: Vec::new(),
+        seen_a: None,
     })
 }
 
@@ -231,6 +236,38 @@ fake!(G, 1, (F,));
 
 const PREDS: [&[usize]; N] = [&[], &[0], &[0], &[1, 2], &[]];
 
+/// `Option<S>` an optional read of the test bus's steps.
+impl<S: Step<TestBus>> Reading<TestBus> for Option<S> {
+    type Step = S;
+    const OPTIONAL: bool = true;
+}
+
+/// A step in `e`'s slot that reads `a` optionally, and keeps what it found
+/// in [`Out::seen_a`].
+#[derive(Clone, Copy)]
+struct Maybe;
+impl Step<TestBus> for Maybe {
+    const NAME: &'static str = "maybe";
+    type Output = Out;
+    type Reads = (Option<A>,);
+    fn slot(bus: &TestBus) -> &Slot<Out> {
+        &bus.slots[4]
+    }
+    fn mem_budget(bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
+        budget_of(4, bus, budget)
+    }
+    fn run(
+        out: &mut Out,
+        view: &View<'_, TestBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        out.seen_a = view.read_optional(A).map(|a| a.runs);
+        run_of(4, out, view.shared(), held, scratch)
+    }
+}
+
 fn bus_with(spec: Spec, backing: Backing, nan_fill: bool) -> Arc<TestBus> {
     let cap = Cap {
         written: Some(ROOMY),
@@ -313,6 +350,31 @@ fn a_missing_declared_read_is_refused_when_the_dag_is_built() {
         error.message,
         "step 'c' reads step 'a', which the config does not ask for"
     );
+}
+
+/// The check of `docs/rules.md`'s optional-read row, the flow's part: an
+/// optional read is an edge where its step is planned, run after it and
+/// read; and alone it plans nothing, no edge and no refusal, the read
+/// `None`.
+#[test]
+fn an_optional_read_is_an_edge_where_its_step_is_planned_and_nothing_elsewhere() {
+    let executor = Executor::new(2);
+    let mut dag = Dag::new();
+    dag.add(Maybe).add(A);
+    let plan = dag.build(bus(Spec::default())).expect("the steps close");
+    assert_eq!(plan.edges(), [("maybe", vec!["a"]), ("a", Vec::new())]);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    assert_eq!(plan.output(Maybe).seen_a, Some(1), "a ran first");
+
+    let mut dag = Dag::new();
+    dag.add(Maybe);
+    let plan = dag.build(bus(Spec::default())).expect("nothing is refused");
+    assert_eq!(plan.edges(), [("maybe", Vec::new())]);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    assert_eq!(plan.output(Maybe).seen_a, None, "a is not planned");
+    assert_eq!(plan.output(Maybe).runs, 1);
 }
 
 #[test]

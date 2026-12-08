@@ -21,7 +21,7 @@ use fb_basis::{BasisSet, BasisStamp, ShellStamp};
 use fb_core::error_handling::{Error, Result};
 use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
-use fb_core_gpu::flow::{Bus, Locks, Slot};
+use fb_core_gpu::flow::{Bus, Locks, Reading, Slot, Step};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
@@ -230,10 +230,10 @@ pub struct Config {
     /// "mp2_hessian"`.
     pub mp2_hessian: Option<StepTable>,
     /// The `mo_store` step's files ([`StepTable`]): its three blocks,
-    /// under `calculation = "gradient"` or `"hessian"`, where the store is
-    /// built when `[hessian] mo_store_product` or `explicit_orbital_hessian`
-    /// is on or this table writes or loads it; `df_gradient` then takes its
-    /// A from the occupied block.
+    /// under the Hessians' calculations, where the store is planned when
+    /// `[hessian] mo_store_product` or `explicit_orbital_hessian` is on,
+    /// and refused where neither is; `df_gradient` then takes its A from
+    /// the occupied block.
     pub mo_store: Option<StepTable>,
     /// The SCF density's multipole moments; absent, no `multipoles` step.
     pub multipoles: Option<MultipolesTable>,
@@ -367,9 +367,10 @@ impl MoleculeTable {
 /// Each also reads the table of every other step it plans, which holds
 /// only that step's `load` and `write` ([`StepTable`]): the chain to the
 /// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
-/// `[metric]`, the gradient's `[one_electron_gradient]`, `[mo_store]` and
+/// `[metric]`, the gradient's `[one_electron_gradient]` and
 /// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
-/// `[df_hessian]`, `[hessian_response]` and `[hessian_shell]`, and the MP2's `[mp2_pairs]`.
+/// `[df_hessian]`, `[hessian_response]`, `[hessian_shell]` and
+/// `[mo_store]` (refused where nothing requests the store), and the MP2's `[mp2_pairs]`.
 /// None plans a step by being present.
 /// `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`
 /// and `[mp2_gradient]` are the DF-MP2 gradient's (`docs/mp2_gradient.md`,
@@ -489,7 +490,6 @@ impl Calculation {
                     "eri",
                     "scf",
                     "one_electron_gradient",
-                    "mo_store",
                     "df_gradient",
                     "gradient",
                     "stability",
@@ -946,7 +946,7 @@ const OPTIONAL_TABLES: [OptionalTable; 31] = [
         load: |c| c.mo_store.as_ref().is_some_and(|t| t.load),
         write: |c| c.mo_store.as_ref().and_then(|t| t.write),
         writes: false,
-        planned_with: Some("gradient"),
+        planned_with: Some("hessian"),
         span: |s| s.mo_store.as_ref().map(toml::Spanned::span),
         at: |_| None,
         absent: Absent::Allowed,
@@ -2055,7 +2055,7 @@ impl GradientTable {
 /// let table = config.hessian.unwrap();
 /// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
 /// assert_eq!(table.explicit_orbital_hessian, None);
-/// assert_eq!(table.mo_store_product, None);
+/// assert!(table.mo_store_product);
 /// assert_eq!(table.moment_derivatives, 1);
 /// assert_eq!(table.cross_pair_threshold, None);
 /// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
@@ -2102,13 +2102,13 @@ pub struct HessianTable {
     /// the vir-occ and occ-occ blocks alone, in place of a J/K pass over
     /// the fitted tensor that forms each density's whole `n_ao²` J and K
     /// (`docs/hessian.md`, "The CPHF's product from the MO store"). The
-    /// `mo_store` step builds the store for it, about one more packed B
-    /// on the host heap. `explicit_orbital_hessian` takes the sweeps'
-    /// products before it. Absent, the default: on, and a plan the budget
-    /// refuses with the store is planned once more with it off, the fitted
-    /// passes, which `run` logs; `true` keeps that refusal, naming the key;
-    /// `false` the fitted passes.
-    pub mo_store_product: Option<bool>,
+    /// `mo_store` step, which `hessian_response` asks the plan for, builds
+    /// the store for it, about one more packed B on the host heap.
+    /// `explicit_orbital_hessian` takes the sweeps' products before it.
+    /// Default true: a plan the host cap refuses with the store is refused,
+    /// `Allocation` naming the key, the store's bytes and the cap; false,
+    /// the fitted passes.
+    pub mo_store_product: bool,
     /// The highest order of the moments whose derivatives by the nuclei
     /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
     /// intensities; 2 the quadrupole's too and 3 the octupole's, written
@@ -2170,7 +2170,7 @@ impl Default for HessianTable {
             tolerance: 1e-6,
             max_iterations: 100,
             explicit_orbital_hessian: None,
-            mo_store_product: None,
+            mo_store_product: true,
             moment_derivatives: 1,
             one_electron_bytes: None,
             cross_pair_threshold: None,
@@ -3258,6 +3258,14 @@ impl Bus for MainBus {
     fn sync_stages(&self) -> bool {
         self.shared.config.sync_stages
     }
+}
+
+/// `Option<S>` in a step's `Reads` is an optional read of `S`: an edge
+/// where the plan holds `S`, nothing where it does not
+/// (`docs/step.tmp.md`, "Reads and the optional read").
+impl<S: Step<MainBus>> Reading<MainBus> for Option<S> {
+    type Step = S;
+    const OPTIONAL: bool = true;
 }
 
 #[cfg(test)]

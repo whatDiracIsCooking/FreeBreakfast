@@ -37,7 +37,8 @@ struct Ran {
 
 struct Node<B> {
     name: &'static str,
-    reads: Vec<&'static str>,
+    /// Each step read, and whether the read is optional.
+    reads: Vec<(&'static str, bool)>,
     budget: BudgetFn<B>,
     run: RunFn<B>,
 }
@@ -151,10 +152,13 @@ impl<B: Bus> Dag<B> {
 
     /// Check the steps close and make the plan over `bus`.
     ///
+    /// An optional read (`Option<S>` in `Reads`) is an edge where `S` is
+    /// added and nothing where it is not.
+    ///
     /// # Errors
     /// `InvalidConfig` for a step added twice, a step that reads itself, a
-    /// step that reads one the config does not ask for (naming both), or a
-    /// cycle.
+    /// step whose required read the config does not ask for (naming both),
+    /// or a cycle.
     pub fn build(self, bus: Arc<B>) -> Result<Plan<B>> {
         let names: Vec<&'static str> = self.nodes.iter().map(|n| n.name).collect();
         for (i, name) in names.iter().enumerate() {
@@ -165,12 +169,13 @@ impl<B: Bus> Dag<B> {
         let mut preds = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             let mut of_node = Vec::with_capacity(node.reads.len());
-            for read in &node.reads {
-                if *read == node.name {
+            for &(read, optional) in &node.reads {
+                if read == node.name {
                     return Err(Error::config(format!("step '{read}' reads itself")));
                 }
-                match names.iter().position(|n| n == read) {
+                match names.iter().position(|&n| n == read) {
                     Some(p) => of_node.push(p),
+                    None if optional => {}
                     None => {
                         return Err(Error::config(format!(
                             "step '{}' reads step '{read}', which the config does not ask for",
