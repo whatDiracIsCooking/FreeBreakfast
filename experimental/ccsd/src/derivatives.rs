@@ -258,6 +258,10 @@ impl Step<Run> for EriStep {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> FbResult<Eri> {
         let q = s.dims.n_aux;
         let n_mo = s.c.len() / s.dims.n_ao;
+        // The fold of the calls' least, each checked against it in a debug
+        // build: `three_center` at the n_mo × n_mo store and its one zero
+        // pair, and with the Hessian `transform_derivative` at both factors
+        // C. `hessian`'s explicit pass, asked for no cross terms, has none.
         let mut least = EriManager::three_center_least(&s.dims, &s.aux, (n_mo, n_mo), 1, 1);
         if s.hessian {
             least = larger(
