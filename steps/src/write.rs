@@ -249,18 +249,25 @@ mod tests {
             .filter(|l| l.starts_with("//! | "))
             .collect();
         let mut missing = Vec::new();
-        for entry in std::fs::read_dir(src.join("steps")).unwrap() {
-            let path = entry.unwrap().path();
-            let text = std::fs::read_to_string(&path).unwrap();
-            for name in text.split('"').skip(1).step_by(2) {
-                let file = name.strip_suffix(".npy").or(name.strip_suffix(".json"));
-                let named = file.is_some_and(|f| {
-                    !f.is_empty()
-                        && f.bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                });
-                if named && !table.contains(&format!("`{name}`")) {
-                    missing.push(format!("{name} ({})", path.display()));
+        let mut dirs = Vec::from([src.join("steps")]);
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for name in text.split('"').skip(1).step_by(2) {
+                    let file = name.strip_suffix(".npy").or(name.strip_suffix(".json"));
+                    let named = file.is_some_and(|f| {
+                        !f.is_empty()
+                            && f.bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    });
+                    if named && !table.contains(&format!("`{name}`")) {
+                        missing.push(format!("{name} ({})", path.display()));
+                    }
                 }
             }
         }
