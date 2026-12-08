@@ -419,8 +419,10 @@ pub(crate) mod tests {
         );
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&text, &dir).unwrap();
-        // A test's run writes nothing (`docs/step_files.md`, "Config").
+        // A test's run writes nothing (`docs/step_files.md`, "Config"); with
+        // no method table `[eri]` is the request and would write B by default.
         config.output = None;
+        config.options_mut::<EriStep>().write = Some(false);
         config
     }
 
