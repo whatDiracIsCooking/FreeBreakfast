@@ -196,8 +196,9 @@ fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
 
 /// The water cation on the GPUs `devices`, then replayed: each at the
 /// energy bar against the one-GPU run, the replay from the carried
-/// orbitals in fewer iterations, one J/K pass per iteration, and
-/// allocating nothing.
+/// orbitals in fewer iterations, one J/K pass per iteration,
+/// allocating nothing, and no take of a lock contended while the step's
+/// fan-outs wait by corun.
 fn on_gpus_and_replayed(devices: &[i32]) {
     let name = "h2o_cation_ccpvdz";
     let case = case("df_rohf.json", name);
@@ -227,6 +228,13 @@ fn on_gpus_and_replayed(devices: &[i32]) {
     );
     assert_eq!(run.plan.output(EriStep).fitted().unwrap().passes(), n_again);
     assert_eq!(run.plan.bus().ledger().allocations(), allocations);
+    // Every fan-out's wait a corun on two GPUs or more: no take of a lock
+    // of the run's `Locks` found it held.
+    assert_eq!(
+        run.plan.bus().locks().contended_takes(),
+        0,
+        "a contended take"
+    );
 }
 
 /// The water cation on two logical GPUs of one card (both spins' factors

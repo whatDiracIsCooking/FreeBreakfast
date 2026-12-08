@@ -9,19 +9,19 @@ use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, Result, Status};
 use rustflow::Semaphore;
-use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
+use rustflow::prelude::{FlowBuilder, RunError, Task, Taskflow};
 
 use crate::budget::{AllocationRecord, Demand, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::scope::collect;
 use crate::flow::wrapper::{acquire, make_streams, release};
 use crate::flow::{
-    Bus, Demands, Folded, MANAGERS, Read, ReadSet, ScopeTime, Step, View, fold_request, locked,
-    manager_index, request_of,
+    Bus, Demands, Executor, Folded, MANAGERS, Read, ReadSet, ScopeTime, Step, View, fold_request,
+    locked, manager_index, request_of,
 };
 
 type BudgetFn<B> = Arc<dyn Fn(&B, Option<&Folded>) -> Status + Send + Sync>;
 type DemandsFn<B> = fn(&B, &mut Vec<Folded>);
-type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
+type RunFn<B> = Arc<dyn Fn(&B, &Arc<rustflow::Executor>) -> Result<Ran> + Send + Sync>;
 
 /// What one body inside the wrapper leaves for the execute's record.
 struct Ran {
@@ -92,7 +92,8 @@ fn budget_body<B: Bus, S: Step<B>>(bus: &B, folded: Option<&Folded>) -> Status {
     Ok(())
 }
 
-/// Execute mode's body of `S`: inside the wrapper, its `load` where the
+/// Execute mode's body of `S`, its step context on `executor`, the run's:
+/// inside the wrapper, its `load` where the
 /// bus says it loads, else its `compute`, then, where that returned
 /// without error and the bus says it writes, its `write` on a lease taken
 /// again; the time inside the body, inside `write` and inside the
@@ -101,7 +102,7 @@ fn budget_body<B: Bus, S: Step<B>>(bus: &B, folded: Option<&Folded>) -> Status {
 /// # Panics
 /// If the step was not budgeted, which [`Plan::execute`]'s check of an
 /// accepted budget rules out.
-fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
+fn run_body<B: Bus, S: Step<B>>(bus: &B, executor: &Arc<rustflow::Executor>) -> Result<Ran> {
     let slot = S::slot(bus);
     let streams = locked(&slot.streams);
     let streams = streams
@@ -128,7 +129,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // test tiers): one allocation past its threshold on the plain heap is
     // large host data, which belongs in a `HeapSlab`.
     // Inside a step context, so its scopes record into its rows.
-    let ((ran, largest), scopes) = collect(S::NAME, bus.sync_stages(), || {
+    let ((ran, largest), scopes) = collect(S::NAME, executor, bus.sync_stages(), || {
         AllocationRecord::watch(|| {
             let start = Instant::now();
             let body = if loads {
@@ -593,11 +594,12 @@ impl<B: Bus> Plan<B> {
         }
         let state = RunState::new(self.nodes.iter().map(|n| n.name));
         let (mut flow, tasks) = self.flow("execute", |i| {
-            let (bus, nodes, preds, state) = (
+            let (bus, nodes, preds, state, executor) = (
                 Arc::clone(&self.bus),
                 Arc::clone(&self.nodes),
                 Arc::clone(&self.preds),
                 Arc::clone(&state),
+                Arc::clone(&executor.0),
             );
             Box::new(move || {
                 let name = nodes[i].name;
@@ -610,7 +612,7 @@ impl<B: Bus> Plan<B> {
                     return;
                 }
                 let began = state.start.elapsed();
-                match (nodes[i].run)(&bus) {
+                match (nodes[i].run)(&bus, &executor) {
                     Ok(ran) => {
                         let ended = state.start.elapsed();
                         let since = |at: Instant| at.saturating_duration_since(state.start);

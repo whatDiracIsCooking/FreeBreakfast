@@ -1,6 +1,6 @@
-//! An all-GPU step's inner work: one scoped thread per GPU, joined before
-//! it returns. The one place the step layer spawns
-//! (`docs/programming_model.md`, "CPU workers").
+//! An all-GPU step's inner work: one named child of the run's executor per
+//! GPU, joined before it returns (`docs/programming_model.md`, "CPU
+//! workers").
 
 use fb_core::error_handling::Result;
 
@@ -8,11 +8,18 @@ use crate::flow::scope::{current, on_gpu};
 
 /// Run `per_gpu` once per item of `gpus` (one per GPU of the step, gpu0
 /// first: its guards from [`Held::all_gpus`](crate::flow::Held::all_gpus), or
-/// what the step pairs with them), each on a scoped thread of its own when
-/// there is more than one, and join: whoever fans out, joins. Each thread
-/// makes its own device current, as every `GpuResources` and `Stream`
-/// call does for itself. The results in GPU order, or the first error in
-/// GPU order; a thread's panic is resumed on the caller's.
+/// what the step pairs with them), each a child of a scope opened on the
+/// step's executor when there is more than one, named `<step>: gpu<i>` in
+/// its observers and its trace, and join: whoever fans out, joins. While
+/// it waits the caller's worker coruns, so it may run another ready task
+/// on its own stack. Each child makes its own device current, as every
+/// `GpuResources` and `Stream` call does for itself. The results in GPU
+/// order, or the first error in GPU order; a child's panic is resumed on
+/// the caller's thread once every child is joined.
+///
+/// Off a worker of the step's executor, or on a thread with no step context
+/// (a test calling it directly), there is no scope to open: the GPUs run
+/// one after another on the caller, in GPU order.
 ///
 /// Each call of `per_gpu` runs under the caller's step context, its scopes
 /// children of the scope open at the call, each tagged with its item's
@@ -32,31 +39,26 @@ pub fn fan_out<C: Send, R: Send>(
 ) -> Result<Vec<R>> {
     let context = current();
     let context = context.as_ref();
-    if gpus.len() <= 1 {
-        return gpus
-            .into_iter()
-            .enumerate()
-            .map(|(i, gpu)| on_gpu(context, i, || per_gpu(gpu)))
-            .collect();
+    let n = gpus.len();
+    let per_gpu = &per_gpu;
+    let run = move |(i, gpu): (usize, C)| on_gpu(context, i, || per_gpu(gpu));
+    let mut items = gpus.into_iter().enumerate();
+    if let Some(context) = context.filter(|_| n > 1) {
+        let mut results: Vec<Option<Result<R>>> = (0..n).map(|_| None).collect();
+        let step = context.step();
+        let spawned = context.executor().scope(|scope| {
+            for (item, result) in items.by_ref().zip(results.iter_mut()) {
+                let name = format!("{step}: gpu{}", item.0);
+                scope.spawn_named(name, move || *result = Some(run(item)));
+            }
+        });
+        // Off a worker the scope declines before its closure runs, so
+        // every item is left for the caller below.
+        if spawned.is_ok() {
+            // INVARIANT: the scope returned, so every child ran to its end:
+            // a child's panic would have been resumed above.
+            return results.into_iter().flatten().collect();
+        }
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "an all-GPU step's fan-out: one scoped thread per GPU, joined before it returns (docs/programming_model.md, \"CPU workers\")"
-    )]
-    std::thread::scope(|scope| {
-        let per_gpu = &per_gpu;
-        let threads: Vec<_> = gpus
-            .into_iter()
-            .enumerate()
-            .map(|(i, gpu)| scope.spawn(move || on_gpu(context, i, || per_gpu(gpu))))
-            .collect();
-        let joined: Vec<Result<R>> = threads
-            .into_iter()
-            .map(|t| {
-                t.join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .collect();
-        joined.into_iter().collect()
-    })
+    items.map(run).collect()
 }

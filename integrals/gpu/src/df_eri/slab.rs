@@ -9,6 +9,7 @@
 //! the reduction are each GPU's state ([`GpuState`]) and
 //! `fragments.rs`'s.
 
+use std::borrow::BorrowMut;
 use std::ops::Range;
 #[cfg(feature = "test-support")]
 use std::sync::Mutex;
@@ -456,7 +457,7 @@ impl Slab {
     ///
     /// # Panics
     /// If a guard of the host copy is held across it.
-    pub(super) fn fill(&self, state: &mut [GpuState]) -> Status {
+    pub(super) fn fill<S: BorrowMut<GpuState> + Send>(&self, state: &mut [S]) -> Status {
         if self.placed.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -477,6 +478,7 @@ impl Slab {
                 .zip(rows.iter().zip(&self.columns))
                 .collect();
             let bytes = fan_out(work, |(st, (rows, own))| {
+                let st: &mut GpuState = st.borrow_mut();
                 let up = st.ring[GPU0].stream();
                 let mut bytes =
                     fill_rows(up, &mut st.pinned, b, &mut st.resident, rows, own, n_col)?;

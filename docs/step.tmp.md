@@ -891,14 +891,36 @@ is refused in budget mode.
   task blocked on a mutex held further down the same stack, the thread
   would never return. With the locks as semaphores no task blocks on
   one. A graph's tasks, a manager's per-GPU work among them, take no
-  lock: the step holds them for the whole step.
+  lock of the run's `Locks`: the step holds them for the whole step.
+  A mutex a graph makes for its own call (the graph spike's staged
+  pass, `fan_out_staged`: each GPU's guard and state behind a mutex of
+  that GPU's) is not such a lock: nothing outside the call reaches it,
+  and its tasks are ordered by the graph's edges, the first stage before
+  every GPU's task and every one before the last, so no two ready tasks
+  want it and a task corunning while it holds them (the first stage's
+  fill fans out) can pick up none that does.
 
-**`fan_out` stays on scoped threads** until the fourth milestone: one
-scoped thread per GPU, joined before it returns, the one place the layer
-spawns. It is safe under the semaphores, since it blocks its worker
-without corunning. Its body moves onto a scoped task group of the
-executor in the fourth milestone, with rustflow issue 474's borrowing
-form; its name and signature stay, so no call site changes.
+**`fan_out` is a scope on the executor**: rustflow's `Executor::scope`
+(issue 474's borrowing form), its executor the one the step's context
+carries (`Plan::execute` hands it there), one child per GPU named
+`<step>: gpu<i>`, joined before it returns; the layer spawns nothing.
+Its caller's worker coruns while it waits, which is safe under the
+semaphores: what it runs on its own stack is a ready step, never one
+that wants a lock the caller holds. Off a worker of that executor (a
+test's own call) the GPUs run one after another on the caller. Its name
+and signature are the scoped threads', so no call site changed.
+
+**The graph spike's staged pass** (draft, `fb_core_gpu::flow::fan_out_staged`,
+`EriManager::build_jk` its one caller): a pass of three stages, the
+first over every GPU, one task a GPU, the last over every GPU, built
+each call as a rustflow scoped graph (`Executor::scope_graph`) on the
+executor the step's context carries, its tasks named `<step>: <stage>`
+and `<step>: gpu<i>`, borrowing the caller's frame; each GPU's item
+behind a mutex of that GPU's. Its stages keep the scope rows of the
+pass they replace, the middle one a row held open across tasks
+(`Stage`). A panic in a GPU's task surfaces as that panic, after the
+graph is dropped; off a worker, or on one GPU, the stages run in order
+on the caller.
 
 ## The step's side and the method crate's
 
