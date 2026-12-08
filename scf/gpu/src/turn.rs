@@ -260,8 +260,9 @@ impl Tenants<'_> {
     }
 
     /// The converged turn's last work, on gpu0's stream: the orbitals of F
-    /// as built, not of the extrapolation, their density, and an open
-    /// shell's published open block and PySCF's Fock matrix.
+    /// as built, not of the extrapolation, their density, an open
+    /// shell's published open block and PySCF's Fock matrix, and each
+    /// orbital's sign by [`fb_recipes::orient_columns`].
     pub(crate) fn publish(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
         let n = t.n;
         if let (Some(o), Some(fock)) = (self.open.as_ref(), self.fock.as_mut()) {
@@ -307,6 +308,11 @@ impl Tenants<'_> {
                 )
             }
             None => closed_density(gpu, n, t.n_beta, &*self.c, &mut *self.d),
-        }
+        }?;
+        // Each orbital's sign by the recipes' convention, not syevd's,
+        // which follows round-off from run to run (#1144); D, formed
+        // above, has no sign to take. In range: n² fits an i32.
+        let ni = n as i32;
+        fb_recipes::orient_columns(gpu, ni, ni, &mut *self.c, ni)
     }
 }

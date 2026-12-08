@@ -3,7 +3,7 @@
 //! FFI (`docs/gpu_layer.md`, "Layering"), the library's load check, and
 //! the safe calls over them on a GPU's guard ([`fb_core_gpu::device::GpuResources`]):
 //! the kernel launches [`inverse_sqrt`], [`mirror_triangle`], [`cast`],
-//! [`axpy`] and [`jacobi`], and the tree's blocked [`trsm`] and [`cholesky`] over its
+//! [`axpy`], [`jacobi`] and [`orient_columns`], and the tree's blocked [`trsm`] and [`cholesky`] over its
 //! diagonal kernels and the guard's BLAS (`docs/gpu_layer.md`, "The
 //! runtime"). Beside them, [`davidson`]: the block Davidson on gpu0, the
 //! lowest eigenpairs of a symmetric operator known only as the caller's
@@ -42,6 +42,7 @@
 //! | `trsm_diagonal_block(stream, jb, ncols, s, a, lda, a_trans, upper, unit, b, ldb, b_trans)` (`cpp-final:src/recipes/trsm`), overloaded on `float` and `double`, `lda` and `ldb` `int64_t`s, `kTrsmBlock` | [`fb_trsm_diagonal_f64`], `double` alone, the one element type a caller solves in, `lda` and `ldb` the module's `int32_t`, a leading dimension under its column and null pointers refused too; [`FB_TRSM_TILE`]; the blocked driver over it is [`trsm`] |
 //! | nothing: the C++ tree has no precision cast (its `complex_cast` splits and joins complex planes) | [`fb_cast_f64_f32`], [`fb_cast_f32_f64`], [`fb_cast_f64_f16`] and [`fb_cast_f16_f64`], one kernel template's four instantiations, a half `wwr-sys`'s [`wwr_half`]; the safe call is [`cast`], over the pairs of [`Cast`] |
 //! | nothing: the C++ tree diagonalizes a small matrix on the host or with the vendor's solver | [`fb_jacobi`], the eigenpairs of a symmetric matrix of order at most [`FB_JACOBI_MAX_ORDER`] by cyclic Jacobi in one block of one warp, the matrix in shared memory; the safe call is [`jacobi`], with [`JACOBI_MAX_ORDER`] |
+//! | nothing: the C++ tree's eigenvectors take the solver's signs | [`fb_orient_columns`], each column negated where its first element within `10⁻⁶` of its largest magnitude is negative, so an SCF's orbitals take one sign on every run (#1144); the safe call is [`orient_columns`] |
 //! | nothing: the C++ tree has no mixed-precision axpy | [`fb_axpy_f32_f64`], `y ← alpha x + y` with `x` a `float`, one fma an element, from `experimental/mixed_precision_axpy`; the safe call is [`axpy`] |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_recipes_abi_version`] and [`fb_recipes_backend`] against the bindings' |
@@ -62,7 +63,7 @@ pub mod pcg;
 pub use bindings::*;
 pub use launch::{
     CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpy, cast, cholesky, inverse_sqrt, jacobi,
-    mirror_triangle, trsm,
+    mirror_triangle, orient_columns, trsm,
 };
 pub use operator::LinearOperator;
 
