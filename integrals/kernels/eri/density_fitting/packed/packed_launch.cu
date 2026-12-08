@@ -59,15 +59,14 @@ __global__ void packed_gather_kernel(const int32_t n_ao, const int32_t n_columns
   }
 }
 
-// The most blocks both backends take on any axis of a grid.
-constexpr int32_t kMaxBlocks = 65535;
-
 // One thread per column on x, kFourWarps to a block, and one block row per
 // aux function on y, up to kMaxBlocks.
 dim3 grid_for(const int32_t n_columns, const int32_t b) {
   return {
       free_breakfast::math::idivup(static_cast<uint32_t>(n_columns), free_breakfast::kFourWarps),
-      static_cast<uint32_t>(b < kMaxBlocks ? b : kMaxBlocks), 1};
+      static_cast<uint32_t>(b) < free_breakfast::kMaxBlocks ? static_cast<uint32_t>(b)
+                                                            : free_breakfast::kMaxBlocks,
+      1};
 }
 
 // The launch of either element: the refusal, then one thread per (column,

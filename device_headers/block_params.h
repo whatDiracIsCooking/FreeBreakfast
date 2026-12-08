@@ -1,13 +1,13 @@
 /// @file
 /// @brief The build target's warp width, kWarpSize, the block kFourWarps,
-/// the block limit kMaxThreads and the warps-per-block concept NumWarps, for
-/// device code.
+/// the block limit kMaxThreads, the grid-axis limit kMaxBlocks and the
+/// warps-per-block concept NumWarps, for device code.
 ///
 /// Forked from cpp-final:src/core/kernel/block_params.h and trimmed to what
 /// the workspace's launch wrappers use: kWarpSize, kFourWarps, kMaxThreads and
-/// NumWarps, their definitions unchanged. Rust never sees any of it: the launch
-/// shape stays with the kernel (docs/gpu_layer.md, "Launch shape and
-/// dispatch").
+/// NumWarps, their definitions unchanged, and kMaxBlocks, the workspace's own.
+/// Rust never sees any of it: the launch shape stays with the kernel
+/// (docs/gpu_layer.md, "Launch shape and dispatch").
 ///
 /// WWR_WARP_SIZE is the configure-time constant wwr::device puts on the
 /// command line (-DWWR_WARP_SIZE=32, or 64 for a CDNA build).
@@ -38,6 +38,12 @@ inline constexpr uint32_t kFourWarps = 4 * kWarpSize;
 /// @brief The most threads a block may hold: 1024, on every target either
 /// backend builds for
 inline constexpr uint32_t kMaxThreads = 1024;
+
+/// @brief The most blocks a grid may hold on any one axis: 65535, the y and z
+/// limit, which both backends take on x too
+///
+/// A launch that could pass it caps its grid here and strides the rest.
+inline constexpr uint32_t kMaxBlocks = 65535;
 
 static_assert(kWarpSize == 32 || kWarpSize == 64,
               "WWR_WARP_SIZE must be 32 (NVIDIA, RDNA) or 64 (CDNA)");
