@@ -18,9 +18,9 @@ use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{orbitals, orbitals_of, read_back};
+use super::{orbitals, orbitals_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray};
+use crate::files::{self, File, HostArray, read_back};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};

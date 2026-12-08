@@ -21,6 +21,7 @@ use fb_integrals::df_eri::{EriManager, HessianInto, Localized, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian_shell::HessianShellStep;
@@ -31,7 +32,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 use super::pieces::{Localizing, localize};
 use super::sum::HessianStep;
-use super::{cross_columns, eri_limit, read_square, write_square};
+use super::{cross_columns, eri_limit};
 
 /// The three-center term's file.
 const THREE_CENTER: &str = "three_center_hessian.npy";
@@ -192,13 +193,12 @@ impl Step<MainBus> for DfHessianStep {
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
-        let (terms, config) = (budget.request::<crate::Terms>().0, &shared.config);
-        if terms && (config.writes(Self::NAME) || config.loads(Self::NAME)) {
-            let key = if config.loads(Self::NAME) {
-                "load"
-            } else {
-                "write"
-            };
+        let (terms, load) = (
+            budget.request::<crate::Terms>().0,
+            shared.options::<Self>().load,
+        );
+        if terms && (shared.config.writes(Self::NAME) || load) {
+            let key = if load { "load" } else { "write" };
             return Err(Error::config(format!(
                 "[{}] {key} = true: [hessian] terms = true splits the three-center term, and \
                  its file holds the fused one",
@@ -237,12 +237,12 @@ impl Step<MainBus> for DfHessianStep {
     /// pass's pairs, then the pass with the cross terms over the DF-RHF
     /// store: the pairs against C on both sides at s = −1, `k = n_occ`,
     /// and the one pair `(d, D)`, D the SCF's, the cross terms' store its
-    /// own partner; or, loading, the step's files in their place.
+    /// own partner.
     ///
     /// # Errors
     /// The upload's and the pass's ([`EriManager::hessian`]), its
     /// `Unsupported`s refused already by `mem_budget`; the wrapper names the
-    /// step. A file's `Io`.
+    /// step.
     ///
     /// [`EriManager::hessian`]: crate::EriManager::hessian
     fn compute(
@@ -253,13 +253,6 @@ impl Step<MainBus> for DfHessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if shared.loads(Self::NAME) {
-            read_square::<Self>(shared, THREE_CENTER, &mut out.three_center)?;
-            for (file, term) in CROSS.into_iter().zip(&mut out.cross) {
-                read_square::<Self>(shared, file, term)?;
-            }
-            return write_df_files(out, shared);
-        }
         let dims = &shared.dims;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let aux = aux_basis::<Self>(shared)?;
@@ -346,30 +339,43 @@ impl Step<MainBus> for DfHessianStep {
                 o * o
             );
         }
-        write_df_files(out, shared)
+        Ok(())
     }
-}
 
-/// `df_hessian`'s files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"); setup refused a write beside
-/// `[hessian] terms`.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_df_files(out: &DfHessianOutput, shared: &Shared) -> Status {
-    write_square::<DfHessianStep>(shared, THREE_CENTER, &out.three_center)?;
-    for (file, term) in CROSS.into_iter().zip(&out.cross) {
-        write_square::<DfHessianStep>(shared, file, term)?;
+    fn load(
+        out: &mut DfHessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
     }
-    Ok(())
+
+    fn write(
+        out: &DfHessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
+    }
 }
 
 /// Its three terms' files (the module doc's "Its files").
 impl Entry for DfHessianStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+    fn files(_: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
         let x = 3 * dims.n_atom;
-        let files = std::iter::once(THREE_CENTER).chain(CROSS);
-        crate::files::own(files.map(|file| (file, Vec::from([x, x]))))
+        let terms: [HostArray<DfHessianOutput>; 3] = [
+            (|out| &out.three_center, |out| &mut out.three_center),
+            (|out| &out.cross[0], |out| &mut out.cross[0]),
+            (|out| &out.cross[1], |out| &mut out.cross[1]),
+        ];
+        let names = std::iter::once(THREE_CENTER).chain(CROSS);
+        (names.zip(terms))
+            .map(|(name, term)| File::host(name, Vec::from([x, x]), true, term))
+            .collect()
     }
 }

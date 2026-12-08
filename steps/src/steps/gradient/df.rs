@@ -21,15 +21,13 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray, read_back};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, write_file,
-};
-use crate::write::write_json;
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
-use super::{check_record, read_rows, write_rows};
+use super::check_record;
 
 /// The `df_gradient` step.
 #[derive(Clone, Copy)]
@@ -89,30 +87,6 @@ const PAIRS: &str = "fitted_pairs.npy";
 #[derive(Deserialize)]
 struct DfRecord {
     aux_batch_width: usize,
-}
-
-/// `df_gradient`'s files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"). Nothing with `output` unset.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_df_files(out: &DfGradientOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(DfGradientStep::NAME))
-    else {
-        return Ok(());
-    };
-    let (q, n_occ) = (shared.dims.eri.n_aux, shared.dims.n_beta);
-    write_rows::<DfGradientStep>(shared, THREE_CENTER, &out.three_center)?;
-    write_file::<DfGradientStep>(shared, METRIC_WEIGHT, &[q, q], &out.w)?;
-    write_file::<DfGradientStep>(shared, PAIRS, &[q, n_occ, n_occ], &out.pairs)?;
-    write_json(
-        &dir.join(DF_RECORD),
-        &json!({ "aux_batch_width": out.width }),
-    )
 }
 
 impl Step<MainBus> for DfGradientStep {
@@ -196,13 +170,12 @@ impl Step<MainBus> for DfGradientStep {
     /// The pass at the SCF's D and its occupied C, one exchange factor of
     /// scale −1, for `½ tr(D J) − ¼ tr(D K)`, with A and u from the MO
     /// store's occupied block where the plan holds `mo_store`, an optional
-    /// read, and pass one where it does not (`docs/gradient.md`, "Steps");
-    /// or, loading, the step's files in its place.
+    /// read, and pass one where it does not (`docs/gradient.md`, "Steps").
     ///
     /// # Errors
     /// The pass's ([`EriManager::gradient`]), its `Unsupported` for a
     /// buffer that holds no batch refused already by `mem_budget`; the
-    /// wrapper names the step. A file's `Io`.
+    /// wrapper names the step.
     fn compute(
         out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -214,14 +187,6 @@ impl Step<MainBus> for DfGradientStep {
         let dims = &shared.dims;
         let (n, n_occ) = (dims.n_ao, dims.n_beta);
         let aux = aux_basis::<Self>(shared)?;
-        if shared.loads(Self::NAME) {
-            let q = dims.eri.n_aux;
-            read_rows::<Self>(shared, THREE_CENTER, &mut out.three_center)?;
-            read_file::<Self>(shared, METRIC_WEIGHT, &[q, q], &mut out.w)?;
-            read_file::<Self>(shared, PAIRS, &[q, n_occ, n_occ], &mut out.pairs)?;
-            out.width = read_record::<Self, DfRecord>(shared, DF_RECORD)?.aux_batch_width;
-            return write_df_files(out, shared);
-        }
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
@@ -252,7 +217,27 @@ impl Step<MainBus> for DfGradientStep {
             format_args!("one pass, its aux batches of at most {w} of the {q} rows"),
             w == 1 && w < q,
         );
-        write_df_files(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut DfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &DfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -260,14 +245,30 @@ impl Step<MainBus> for DfGradientStep {
 /// and `fitted_pairs.npy` (the module doc's "Its files").
 impl Entry for DfGradientStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+    fn files(_: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
-        crate::files::own(Vec::from([
-            (DF_RECORD, Vec::new()),
-            (THREE_CENTER, Vec::from([dims.n_atom, 3])),
-            (METRIC_WEIGHT, Vec::from([q, q])),
-            (PAIRS, Vec::from([q, n_occ, n_occ])),
-        ]))
+        let three_center: HostArray<DfGradientOutput> =
+            (|out| &out.three_center, |out| &mut out.three_center);
+        let w: HostArray<DfGradientOutput> = (|out| &out.w, |out| &mut out.w);
+        let pairs: HostArray<DfGradientOutput> = (|out| &out.pairs, |out| &mut out.pairs);
+        Vec::from([
+            File::<DfGradientOutput>::record(
+                DF_RECORD,
+                |out, _| json!({ "aux_batch_width": out.width }),
+                |out, _, record| {
+                    out.width = read_back::<Self, DfRecord>(DF_RECORD, record)?.aux_batch_width;
+                    Ok(())
+                },
+            ),
+            File::host(
+                THREE_CENTER,
+                Vec::from([dims.n_atom, 3]),
+                true,
+                three_center,
+            ),
+            File::host(METRIC_WEIGHT, Vec::from([q, q]), false, w),
+            File::host(PAIRS, Vec::from([q, n_occ, n_occ]), false, pairs),
+        ])
     }
 
     fn lines(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {

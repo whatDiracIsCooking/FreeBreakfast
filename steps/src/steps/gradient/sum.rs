@@ -3,9 +3,9 @@
 //! `one_electron_gradient`'s, and the products.
 //!
 //! **Its files** (the parent module's "Their files"), on by default:
-//! `gradient.npy`, the total, and `gradient.json`, whose `residual` a
-//! load reads and whose `sum_over_atoms`, `max_abs`, `rms` and `terms`
-//! are a report's, never read back.
+//! `gradient.npy`, the total, and `gradient.json` ([`record`](super::record)),
+//! whose `residual` a load reads and whose `sum_over_atoms`, `max_abs`,
+//! `rms` and `terms` are a report's, never read back.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
@@ -14,13 +14,14 @@ use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde::Deserialize;
 
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, StepKind, aux_basis, read_record};
+use crate::steps::{Entry, StepKind, aux_basis};
 
 use super::df::DfGradientStep;
-use super::{FILE, RECORD, TERMS, Terms, check_record, largest_and_rms, read_rows, write_record};
+use super::{FILE, RECORD, TERMS, Terms, check_record, largest_and_rms, record};
 
 /// The `gradient` step.
 #[derive(Clone, Copy)]
@@ -177,11 +178,10 @@ impl Step<MainBus> for GradientStep {
     }
 
     /// `Σ W d(P|Q)/dR` at each W of the pass inside the host pool, then
-    /// each term and their sum; or, loading, the step's files in their
-    /// place.
+    /// each term and their sum.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[eri]`. A file's `Io`.
+    /// `InvalidConfig` with no `[eri]`.
     fn compute(
         out: &mut GradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -191,11 +191,6 @@ impl Step<MainBus> for GradientStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
-        if shared.loads(Self::NAME) {
-            read_rows::<Self>(shared, FILE, &mut out.total)?;
-            out.residual = read_record::<Self, Record>(shared, RECORD)?.residual;
-            return write_gradient_files(out, shared);
-        }
         let one = view.read(OneElectronGradientStep);
         let pass = view.read(DfGradientStep);
         let (metric, metric_k) = shared.host_pool().install(|| {
@@ -230,7 +225,27 @@ impl Step<MainBus> for GradientStep {
             }
         }
         out.residual = view.read(ScfStep).residual();
-        write_gradient_files(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut GradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &GradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -239,11 +254,19 @@ impl Entry for GradientStep {
     type Options = GradientTable;
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from([
-            (RECORD, Vec::new()),
-            (FILE, Vec::from([dims.n_atom, 3])),
-        ]))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<GradientOutput>> {
+        let total: HostArray<GradientOutput> = (|out| &out.total, |out| &mut out.total);
+        Vec::from([
+            File::<GradientOutput>::record(
+                RECORD,
+                |out, _| record(out.total(), &[("residual", out.residual)], out.terms()),
+                |out, _, record| {
+                    out.residual = read_back::<Self, Record>(RECORD, record)?.residual;
+                    Ok(())
+                },
+            ),
+            File::host(FILE, Vec::from([dims.n_atom, 3]), true, total),
+        ])
     }
 
     fn lines(out: &GradientOutput, _: &Shared) -> Vec<String> {
@@ -252,18 +275,4 @@ impl Entry for GradientStep {
             "gradient: max |dE/dR| = {largest:.6e}, rms {rms:.6e} hartree/bohr"
         )])
     }
-}
-
-/// `gradient`'s files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"), through [`write_record`].
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_gradient_files(out: &GradientOutput, shared: &Shared) -> Status {
-    write_record::<GradientStep>(
-        shared,
-        out.total(),
-        out.terms.as_deref(),
-        &[("residual", out.residual)],
-    )
 }

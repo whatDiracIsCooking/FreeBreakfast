@@ -4,16 +4,17 @@
 //! terms and the products. Every term and the sum are
 //! `3 n_atom × 3 n_atom`, element `(x, y)` at `x 3 n_atom + y` with
 //! `x = 3 A + k`, in hartree/bohr², in the atoms' order. What the two
-//! share is here: the squares' write and read, the bytes the Hessian's
+//! share is here: the bytes the Hessian's
 //! batches are sized within and the cross terms' columns, which the `eri`
 //! step reads too, the origin the moments are taken about, and `[hessian]`
 //! ([`HessianTable`]), the `hessian` step's options, which
 //! `hessian_shell`, `hessian_response` and `df_hessian` read too.
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), listed in each step's
-//! module, are each written at the step's end when it writes, under a
-//! temporary name then renamed, and read in place of the work by its
-//! load, which writes the bytes it read.
+//! module, are each step's one declared list (`Entry::files`), written
+//! from its `Output` by the generic write at the step's end when it
+//! writes, under a temporary name then renamed, and read into the same
+//! `Output` by the generic load in place of the work.
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -22,12 +23,11 @@ pub(crate) mod pieces;
 mod request;
 pub mod sum;
 
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::flow::Step;
+use fb_core::error_handling::{Error, Result};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use serde::Deserialize;
 
-use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
+use crate::bus::{Calculation, Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::cubic::CubicStep;
 use crate::steps::df_cubic::DfCubicStep;
@@ -253,38 +253,6 @@ impl Table for HessianTable {
         }
         Ok(())
     }
-}
-
-/// Step `S`'s file `file`, a `3 n_atom × 3 n_atom` at `x 3 n_atom + y`,
-/// written in C order as it is held when the step writes, at its end,
-/// under a temporary name then renamed ([`fb_io::npy::write_npy_c`]).
-/// Nothing with `output` unset (a test's).
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-pub(crate) fn write_square<S: Step<MainBus>>(shared: &Shared, file: &str, h: &[f64]) -> Status {
-    let config = &shared.config;
-    let x = 3 * shared.dims.n_atom;
-    match &config.output {
-        Some(dir) if config.writes(S::NAME) => fb_io::npy::write_npy_c(&dir.join(file), &[x, x], h),
-        _ => Ok(()),
-    }
-}
-
-/// Step `S`'s file `file` from `input`, a `3 n_atom × 3 n_atom`, into `h`
-/// at `x 3 n_atom + y`, for its load; setup checked its shape.
-///
-/// # Errors
-/// [`fb_io::npy::read_npy_c_into`]'s: `Io` for a file gone or cut short
-/// since setup.
-pub(crate) fn read_square<S: Step<MainBus>>(shared: &Shared, file: &str, h: &mut [f64]) -> Status {
-    let input = shared
-        .config
-        .input
-        .as_ref()
-        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))?;
-    let x = 3 * shared.dims.n_atom;
-    fb_io::npy::read_npy_c_into(&input.join(file), &[x, x], h)
 }
 
 /// The bytes the Hessian's batches are sized within, a GPU's: `[eri]
