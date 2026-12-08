@@ -22,7 +22,7 @@ use crate::steps::scf::localization::LocalizationStep;
 ///             [scf.localization]\nexponent = 4\n";
 /// let config = Config::parse(text, Path::new(".")).unwrap();
 /// let table = config.options::<LocalizationStep>();
-/// assert_eq!((table.mode, table.exponent, table.max_sweeps), (LocalizationMode::PipekMezey, 4, 64));
+/// assert_eq!((table.mode, table.exponent(), table.max_sweeps), (LocalizationMode::PipekMezey, 4, 64));
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -31,11 +31,12 @@ pub struct LocalizationTable {
     /// populations, or `"ibo"`, over the populations of the intrinsic
     /// atomic orbitals over MINAO, which `mem_budget` refuses
     /// `Unsupported` for an element MINAO does not carry (potassium, and
-    /// past krypton). Knizia's IBOs are `"ibo"` at `exponent = 4`.
+    /// past krypton).
     pub mode: LocalizationMode,
     /// The power `p` of `L_p = Σ_i Σ_A (Q^A_ii)^p`: 2, Pipek and Mezey's,
-    /// or 4, Knizia's IBO exponent. Default 2.
-    pub exponent: i32,
+    /// or 4, Knizia's IBO exponent. Absent, the mode's: 2 under
+    /// `"pipek_mezey"`, 4 under `"ibo"` ([`LocalizationTable::exponent`]).
+    pub exponent: Option<i32>,
     /// Sweeps before the step fails with `MaxIterationsExceeded`, each
     /// visiting every orbital pair once; at least 1. Default 64.
     pub max_sweeps: usize,
@@ -58,13 +59,25 @@ impl Default for LocalizationTable {
     fn default() -> Self {
         LocalizationTable {
             mode: LocalizationMode::PipekMezey,
-            exponent: 2,
+            exponent: None,
             max_sweeps: 64,
             functional_tolerance: 1e-10,
             rotation_gain_threshold: 1e-14,
             load: false,
             write: None,
         }
+    }
+}
+
+impl LocalizationTable {
+    /// The exponent the sweeps take: the one written, else the mode's,
+    /// 2 under `"pipek_mezey"` and 4, Knizia's, under `"ibo"`.
+    #[must_use]
+    pub fn exponent(&self) -> i32 {
+        self.exponent.unwrap_or(match self.mode {
+            LocalizationMode::PipekMezey => 2,
+            LocalizationMode::Ibo => 4,
+        })
     }
 }
 
@@ -88,10 +101,10 @@ impl Table for LocalizationTable {
             .tables
             .at(LocalizationStep::TABLE)
             .unwrap_or_default();
-        if self.exponent != 2 && self.exponent != 4 {
+        if self.exponent() != 2 && self.exponent() != 4 {
             return Err(Error::config(format!(
                 "{at}: [scf.localization] exponent is {}, not 2 or 4",
-                self.exponent
+                self.exponent()
             )));
         }
         if self.max_sweeps == 0 {

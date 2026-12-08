@@ -38,7 +38,7 @@ pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::V
             LocalizationMode::PipekMezey => "pipek_mezey",
             LocalizationMode::Ibo => "ibo",
         },
-        "exponent": options.exponent,
+        "exponent": options.exponent(),
         "functional_before": out.functional_before(),
         "functional_after": out.functional_after(),
         "sweeps": out.sweeps(),

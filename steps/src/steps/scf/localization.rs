@@ -253,7 +253,7 @@ where
 {
     let (n, m, n_atom) = (block.n, block.m, shared.dims.n_atom);
     let options = block.options;
-    let exponent = options.exponent;
+    let exponent = options.exponent();
     // In range: check_dims refused an n m, an m² n_atom past i32.
     let (ni, mi) = (n as i32, m as i32);
     let dev = |span| scratch.device(GPU0, span);
@@ -1074,6 +1074,33 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    /// The exponent each mode takes when the table writes none, 2 under
+    /// `"pipek_mezey"` and Knizia's 4 under `"ibo"`, and one written kept
+    /// under either: catches IBO silently run at Pipek-Mezey's default.
+    #[test]
+    fn an_unwritten_exponent_is_the_modes() {
+        let exponent = |table: &str| {
+            let text = format!(
+                "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                 [scf.localization]\n{table}"
+            );
+            let config = Config::parse(&text, Path::new(".")).unwrap();
+            config.options::<LocalizationStep>().exponent()
+        };
+        assert_eq!(exponent(""), 2, "pipek_mezey's default");
+        assert_eq!(exponent("mode = \"ibo\"\n"), 4, "ibo's default");
+        assert_eq!(
+            exponent("mode = \"ibo\"\nexponent = 2\n"),
+            2,
+            "ibo at 2, as written"
+        );
+        assert_eq!(
+            exponent("exponent = 4\n"),
+            4,
+            "pipek_mezey at 4, as written"
+        );
     }
 
     /// MINAO carries no potassium: `mode = "ibo"` over KH is refused at its
