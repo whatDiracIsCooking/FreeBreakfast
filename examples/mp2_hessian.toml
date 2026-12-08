@@ -25,7 +25,7 @@ frozen_core = true     # default true: the chemical core by element
 
 [hessian]              # optional; the CPHF's keys and terms alone, the Hessian's files being [mp2_hessian]'s
 terms = true           # default false: hessian.json holds the explicit, amplitudes' and response parts too
-tolerance = 1e-10      # default 1e-10 here (1e-6 under "hessian"): the MP2 Hessian is first order in the CPHF's residual
+tolerance = 1e-10      # unset, 1e-10 here (1e-6 under "hessian"): the MP2 Hessian's steps request it, first order in the CPHF's residual
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 
 [mp2_df_hessian]       # load: read the explicit Hessian part's eight terms; write: them, off by default

@@ -435,6 +435,7 @@ impl Step<Waits> for WaitsProbe {
     const NAME: &'static str = "waits";
     type Output = WaitsOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Waits) -> &Slot<WaitsOutput> {
         &bus.probe

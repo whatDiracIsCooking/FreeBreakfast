@@ -255,6 +255,7 @@ impl Step<MainBus> for StabilityStep {
     const NAME: &'static str = "stability";
     type Output = StabilityOutput;
     type Reads = (EriStep, ScfStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<StabilityOutput> {
         &bus.stability

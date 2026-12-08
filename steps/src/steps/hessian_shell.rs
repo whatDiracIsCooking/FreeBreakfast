@@ -205,6 +205,7 @@ impl Step<MainBus> for HessianShellStep {
     const NAME: &'static str = "hessian_shell";
     type Output = HessianShellOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<HessianShellOutput> {
         &bus.hessian_shell

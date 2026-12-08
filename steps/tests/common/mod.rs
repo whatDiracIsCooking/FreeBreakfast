@@ -244,7 +244,7 @@ pub fn loaded(case: &str, calculation: Calculation) -> Config {
     );
     config.options_mut::<ScfStep>().load = true;
     if calculation == Calculation::Hessian {
-        config.options_mut::<HessianStep>().tolerance = TIGHT_CPHF;
+        config.options_mut::<HessianStep>().tolerance = Some(TIGHT_CPHF);
     }
     config
 }
@@ -592,7 +592,7 @@ pub fn bytes_of(value: &str) -> u64 {
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) or a reference's.
 pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
     config.calculation = Some(Calculation::Mp2Hessian);
-    config.options_mut::<HessianStep>().tolerance = TIGHT_CPHF;
+    config.options_mut::<HessianStep>().tolerance = Some(TIGHT_CPHF);
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }

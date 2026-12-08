@@ -200,6 +200,7 @@ impl Step<Planted> for Leak {
     const NAME: &'static str = "leak";
     type Output = ();
     type Reads = ();
+    type Request = ();
     fn slot(bus: &Planted) -> &Slot<()> {
         &bus.leak
     }

@@ -110,7 +110,7 @@
 //! each at a bar derived in the case from the runs' own quantities.
 //!
 //! **The first-order Fock matrix** (`docs/hessian.md`, "What it holds"):
-//! under `[hessian] first_order_fock` the skew water's kept F^[x] and S^x,
+//! where the cubic requests them, the skew water's kept F^[x] and S^x,
 //! the vir-occ block against the CPHF's residual and every block's
 //! translational sum, at the bars the case derives.
 
@@ -976,9 +976,10 @@ struct Solved {
 fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved {
     let case = case("h2o");
     let mut config = common::loaded(fixture(&case), Calculation::Hessian);
-    let tolerance = tolerance.unwrap_or(HessianTable::default().tolerance);
+    // A Hessian alone requests no ceiling: the default, 1e-6, where unset.
+    let tolerance = fb_steps::ResponseRequest::default().tolerance(tolerance);
     let table = config.options_mut::<fb_steps::HessianStep>();
-    table.tolerance = tolerance;
+    table.tolerance = Some(tolerance);
     table.moment_derivatives = highest;
     if stability {
         config.set_table("scf.stability", "").unwrap();
@@ -1277,7 +1278,8 @@ const CARRY_BAR: f64 = 1e-10;
 
 /// **The first-order Fock matrix kept** (#2797, `docs/hessian.md`, "What
 /// it holds"): the skew water, its SCF loaded and the CPHF at
-/// [`common::TIGHT_CPHF`], under `[hessian] first_order_fock`, one run.
+/// [`common::TIGHT_CPHF`], the response's chain with the first-order
+/// stacks asked of it by hand as the cubic asks them, one run.
 ///
 /// - **The vir-occ block meets the CPHF.** `F^[x]_ai − ε_i S^x_ai +
 ///   (ε_a − ε_i) U^x_ai` is `M U^x − B^x`, the solve's residual `−r^x_ai`,
@@ -1302,20 +1304,41 @@ const CARRY_BAR: f64 = 1e-10;
 fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() {
     let dir = common::fresh_output("hessian_device_first_order");
     let mut config = common::loaded(fixture(&case("h2o")), Calculation::Hessian);
-    config
-        .options_mut::<fb_steps::HessianStep>()
-        .first_order_fock = true;
     config.output = Some(dir.clone());
     config
         .set_table("hessian_response", "write = true")
         .unwrap();
-    let run = run(config, Backing::Real).expect("the Hessian calculation runs");
-    let shared = run.plan.bus().shared();
+    let mut dag = fb_core_gpu::flow::Dag::new();
+    dag.add(fb_steps::OverlapStep)
+        .add(fb_steps::CoreHamiltonianStep)
+        .add(fb_steps::GuessStep)
+        .add(fb_steps::OrthogonalizerStep)
+        .add(fb_steps::MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(fb_steps::MoStoreStep)
+        .add(fb_steps::HessianShellStep)
+        .add(HessianResponseStep)
+        .request(
+            HessianResponseStep,
+            fb_steps::ResponseRequest {
+                first_order: true,
+                ..Default::default()
+            },
+        );
+    let executor = fb_core_gpu::flow::Executor::new(config.resources.host_task_threads);
+    let plan = dag
+        .build(MainBus::setup(config, Backing::Real).unwrap())
+        .unwrap();
+    plan.budget(&executor).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    plan.execute(&executor).expect("the response's chain runs");
+    let shared = plan.bus().shared();
     let dims = &shared.dims;
     let (n, o, x, n_atom) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom, dims.n_atom);
     let (v, n2) = (n - o, n * n);
-    let eps = run.plan.output(ScfStep).epsilon().to_vec();
-    let response = run.plan.output(HessianResponseStep);
+    let eps = plan.output(ScfStep).epsilon().to_vec();
+    let response = plan.output(HessianResponseStep);
     let [s, f] = response.first_order();
     assert_eq!((s.len(), f.len()), (n2 * x, n2 * x));
     let (u, residuals) = (response.u(), response.residuals());

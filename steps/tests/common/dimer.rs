@@ -139,7 +139,7 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     if hessian {
         *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
             terms: true,
-            tolerance: super::TIGHT_CPHF,
+            tolerance: Some(super::TIGHT_CPHF),
             ..HessianTable::default()
         };
     }

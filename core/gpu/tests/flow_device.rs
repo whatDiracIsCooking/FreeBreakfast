@@ -78,6 +78,7 @@ impl Step<Card> for X {
     const NAME: &'static str = "x";
     type Output = Out;
     type Reads = ();
+    type Request = ();
     fn slot(bus: &Card) -> &Slot<Out> {
         &bus.x
     }
@@ -126,6 +127,7 @@ impl Step<Card> for Y {
     const STREAMS: usize = 3;
     type Output = Out;
     type Reads = ();
+    type Request = ();
     fn slot(bus: &Card) -> &Slot<Out> {
         &bus.y
     }

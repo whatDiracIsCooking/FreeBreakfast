@@ -169,6 +169,7 @@ impl Step<MainBus> for MoStoreStep {
     const NAME: &'static str = "mo_store";
     type Output = MoStoreOutput;
     type Reads = (EriStep, ScfStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<MoStoreOutput> {
         &bus.mo_store

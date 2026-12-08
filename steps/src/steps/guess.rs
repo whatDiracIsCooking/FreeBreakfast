@@ -277,6 +277,7 @@ impl Step<MainBus> for GuessStep {
     const NAME: &'static str = "guess";
     type Output = GuessOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<GuessOutput> {
         &bus.guess

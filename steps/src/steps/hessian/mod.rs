@@ -19,6 +19,7 @@
 
 pub mod df;
 pub(crate) mod pieces;
+mod request;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -33,6 +34,7 @@ use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
 
+pub use request::ResponseRequest;
 use sum::HessianStep;
 
 /// `[hessian]`: the analytic nuclear Hessian of the closed-shell DF-RHF,
@@ -52,7 +54,7 @@ use sum::HessianStep;
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.options::<HessianStep>();
-/// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
+/// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, None, 100));
 /// assert_eq!(table.explicit_orbital_hessian, None);
 /// assert!(table.mo_store_product);
 /// assert_eq!(table.moment_derivatives, 1);
@@ -60,7 +62,7 @@ use sum::HessianStep;
 /// assert!(!config.options::<GradientStep>().terms && config.requests::<ScfStep>());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
-/// assert!(config.options::<HessianStep>().terms && config.options::<GradientStep>().terms);
+/// assert!(config.options::<HessianStep>().terms && !config.options::<GradientStep>().terms);
 /// let error = Config::parse(&format!("{base}[hessian]\ncphf = 1\n"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:9: unknown field `cphf`"), "{}", error.message);
@@ -70,16 +72,19 @@ use sum::HessianStep;
 pub struct HessianTable {
     /// The terms apart: `hessian.json` holding each of the five terms
     /// beside their sum, the explicit pass split into its Coulomb and
-    /// exchange parts; it turns on `[gradient] terms`, whose split W the
-    /// explicit part reads. Default false: the sum alone.
+    /// exchange parts, which the `hessian` step requests of `df_hessian`
+    /// and of `df_gradient`, whose split W the explicit part reads
+    /// ([`Terms`](crate::Terms)). Default false: the sum
+    /// alone.
     pub terms: bool,
     /// The CPHF's absolute tolerance on each column's residual norm,
-    /// positive. Default 1e-6: the Hessian's response term and the dipole
-    /// derivative read U in forms stationary in the solves, off by at most
-    /// `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, 4e-11 at 1e-6 and a gap of 0.1
-    /// hartree, against the 1e-7 and 1e-8 bars (`docs/hessian.md`, "The
-    /// bars").
-    pub tolerance: f64,
+    /// positive, kept as set. Absent, 1e-6, or a reader's
+    /// tighter ceiling ([`ResponseRequest::tolerance`]): the Hessian's
+    /// response term and the dipole derivative read U in forms stationary
+    /// in the solves, off by at most `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, 4e-11 at
+    /// 1e-6 and a gap of 0.1 hartree, against the 1e-7 and 1e-8 bars
+    /// (`docs/hessian.md`, "The bars").
+    pub tolerance: Option<f64>,
     /// The most sweeps a batch of the CPHF takes, at least 1; a column
     /// still above the tolerance after them fails the run with
     /// `MaxIterationsExceeded`, naming the step. Default 100.
@@ -141,16 +146,6 @@ pub struct HessianTable {
     /// pairs' sum grows with its length and the pair norms do not bound
     /// it (`docs/hessian.md`, "The bars").
     pub cross_pair_threshold: Option<f64>,
-    /// Whether `hessian_response` keeps the first-order Fock matrix
-    /// `F^[x] = F^(x) + G(D^x)` and S^x whole in the MO basis, every block,
-    /// `D^x` the total first-order density, among its `Output` and files
-    /// (`docs/hessian.md`, "What it holds"): one more fitted J/K pass a
-    /// batch, and two `n_mo² × 3 n_atom` stacks on the host heap. A
-    /// calculation whose later step reads them sets it; set by hand, a
-    /// Hessian's run exports them. Refused beside `calculation =
-    /// "mp2_hessian"`, whose chain keeps F^(x) and G(D^x) apart. Default
-    /// false.
-    pub first_order_fock: bool,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -163,14 +158,13 @@ impl Default for HessianTable {
     fn default() -> Self {
         HessianTable {
             terms: false,
-            tolerance: 1e-6,
+            tolerance: None,
             max_iterations: 100,
             explicit_orbital_hessian: None,
             mo_store_product: true,
             moment_derivatives: 1,
             one_electron_bytes: None,
             cross_pair_threshold: None,
-            first_order_fock: false,
             load: false,
             write: None,
         }
@@ -206,10 +200,11 @@ impl Table for HessianTable {
             )));
         }
         let at = config.tables.at(HessianStep::TABLE).unwrap_or_default();
-        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
+        if let Some(tolerance) = self.tolerance
+            && !(tolerance > 0.0 && tolerance.is_finite())
+        {
             return Err(Error::config(format!(
-                "{at}: [hessian] tolerance = {}, which is not a positive finite number",
-                self.tolerance
+                "{at}: [hessian] tolerance = {tolerance}, which is not a positive finite number"
             )));
         }
         if self.max_iterations == 0 {
@@ -296,7 +291,9 @@ pub(crate) fn read_square<S: Step<MainBus>>(shared: &Shared, file: &str, h: &mut
 /// mem_per_gpu` when it is set; unset, the larger of
 /// [`DEFAULT_MEM_PER_GPU`] and the least its steps run at, a response
 /// batch of one atom, its derivative J/K run and its pass, device or
-/// pinned ([`batch_least`]), a cross terms' batch of one occupied
+/// pinned ([`batch_least`]), at the most any request makes it
+/// ([`ResponseRequest::FITTED`]), so no step needs the response's
+/// request to size within it, a cross terms' batch of one occupied
 /// column ([`EriManager::hessian_least`]), and with `[cubic]` within the
 /// cubic kernels' reach `df_cubic`'s run of one coordinate beside its
 /// first-order call's least, at one GPU or several
@@ -316,7 +313,7 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
     match (set, shared.aux.as_ref()) {
         (Some(limit), _) => limit,
         (None, Some(aux)) if EriManager::derivatives_reach(&dims.eri).is_ok() => {
-            let run = batch_least(shared, aux, 1);
+            let run = batch_least(shared, &ResponseRequest::FITTED, aux, 1);
             let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1).0;
             // The several GPUs' copies are the same at any count past one.
             let cubic = (shared.config.requests::<CubicStep>()
@@ -356,3 +353,15 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
 /// `hessian_response`'s dipole columns share. A neutral molecule's
 /// derivative does not depend on it.
 pub(crate) const ORIGIN: [f64; 3] = [0.0; 3];
+
+/// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
+pub(crate) fn sum_rule(h: &[f64], x: usize) -> f64 {
+    let mut largest = 0.0_f64;
+    for k in 0..3 {
+        for y in 0..x {
+            let sum: f64 = (k..x).step_by(3).map(|r| h[r * x + y]).sum();
+            largest = largest.max(sum.abs());
+        }
+    }
+    largest
+}

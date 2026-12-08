@@ -571,6 +571,7 @@ mod tests {
         const NAME: &'static str = "harmonic probe";
         type Output = Analysed;
         type Reads = ();
+        type Request = ();
 
         fn slot(bus: &Run) -> &Slot<Analysed> {
             &bus.probe

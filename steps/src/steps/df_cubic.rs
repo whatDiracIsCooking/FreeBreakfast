@@ -100,7 +100,7 @@ use crate::steps::cubes::{DF, cube_files, cubes, first_order_orbitals, row_dots,
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian::eri_limit;
-use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
+use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths};
@@ -329,6 +329,7 @@ impl Step<MainBus> for DfCubicStep {
         HessianShellStep,
         HessianResponseStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<DfCubicOutput> {
         &bus.df_cubic
@@ -336,6 +337,8 @@ impl Step<MainBus> for DfCubicStep {
 
     /// Its calls' least of the ERI buffer: the cubic pass's at one Coulomb
     /// pair, the first-order call's and E1's three-centre walk's.
+    /// And of `hessian_response`, S^x and `F^[x]` kept and the CPHF's
+    /// tolerance tightened ([`ResponseRequest`](crate::ResponseRequest)).
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some(aux), Ok(())) = (&shared.aux, EriManager::cubic_reach(&d.eri)) else {
@@ -350,6 +353,7 @@ impl Step<MainBus> for DfCubicStep {
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
         on.bytes(EriStep, device, pinned);
+        on.request(HessianResponseStep, crate::steps::cubes::REQUEST);
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -367,8 +371,7 @@ impl Step<MainBus> for DfCubicStep {
     /// kernels' reach ([`EriManager::cubic_reach`]), and, naming `[eri]
     /// mem_per_gpu`, when it holds no batch of the cubic pass or of the
     /// first-order call ([`EriManager::cubic_first_order_fits`]), or no
-    /// run of one coordinate beside it. `InvalidConfig` without `[eri]` or
-    /// `[hessian] first_order_fock`, whose stacks give `C^z`.
+    /// run of one coordinate beside it. `InvalidConfig` without `[eri]`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfCubicOutput> {
         let dims = &shared.dims;
         if dims.n_alpha != dims.n_beta {
@@ -377,12 +380,6 @@ impl Step<MainBus> for DfCubicStep {
                 Self::NAME,
                 dims.n_alpha,
                 dims.n_beta
-            )));
-        }
-        if !keeps_first_order(&shared.config) {
-            return Err(Error::config(format!(
-                "the {} step reads S^x whole: it runs with [hessian] first_order_fock = true",
-                Self::NAME
             )));
         }
         let aux = aux_basis::<Self>(shared)?;

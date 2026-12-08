@@ -72,6 +72,7 @@ impl Step<MainBus> for OrthogonalizerStep {
     const NAME: &'static str = "orthogonalizer";
     type Output = OrthogonalizerOutput;
     type Reads = (OverlapStep,);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OrthogonalizerOutput> {
         &bus.orthogonalizer

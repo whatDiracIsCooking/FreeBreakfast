@@ -272,6 +272,7 @@ impl Step<MainBus> for Mp2ResponseStep {
     const NAME: &'static str = "mp2_response";
     type Output = Mp2ResponseOutput;
     type Reads = (EriStep, ScfStep, Mp2DensityStep, Mp2LagrangianStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2ResponseOutput> {
         &bus.mp2_response

@@ -139,6 +139,7 @@ impl Step<MainBus> for EriStep {
     const STREAMS: usize = 2;
     type Output = Eri;
     type Reads = (MetricStep,);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Eri> {
         &bus.eri
@@ -466,6 +467,7 @@ pub(crate) mod tests {
         const NAME: &'static str = "probe";
         type Output = ProbeOutput;
         type Reads = (EriStep,);
+        type Request = ();
 
         fn slot(bus: &MainBus) -> &Slot<ProbeOutput> {
             &bus.probe

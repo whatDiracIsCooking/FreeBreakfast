@@ -18,8 +18,7 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 
 [hessian]              # optional
-tolerance = 1e-10      # default 1e-10 here (1e-6 under "hessian"): the cubic is first order in the CPHF's residual
-first_order_fock = true  # set by "cubic", whose steps read hessian_response's first-order stacks; false is refused
+tolerance = 1e-10      # unset, 1e-10 here (1e-6 under "hessian"): the cubic's steps request it, first order in the CPHF's residual
 
 [one_electron_cubic]   # load: read E3's and E2's one-electron terms from the input's files; write: them, off by default
 load = false

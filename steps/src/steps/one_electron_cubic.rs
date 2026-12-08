@@ -50,7 +50,7 @@ use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
-use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::s_overlap_cubic::overlap_cubic_into;
@@ -62,7 +62,7 @@ use fb_basis::molecule::nuclear_repulsion_cubic_into;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cubes::{ONE_ELECTRON, cube_files, cubes, sum_splits};
-use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
+use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::{HessianShellStep, RUN_BYTES, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
@@ -148,9 +148,15 @@ impl Step<MainBus> for OneElectronCubicStep {
     const NAME: &'static str = "one_electron_cubic";
     type Output = OneElectronCubicOutput;
     type Reads = (ScfStep, HessianShellStep, HessianResponseStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronCubicOutput> {
         &bus.one_electron_cubic
+    }
+
+    /// S^x and `F^[x]` kept, and the CPHF's tolerance tightened.
+    fn demands(_: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        on.request(HessianResponseStep, crate::steps::cubes::REQUEST);
     }
 
     /// The seven terms on the heap, `(3 n_atom)³` doubles each, and the
@@ -161,8 +167,7 @@ impl Step<MainBus> for OneElectronCubicStep {
     ///
     /// # Errors
     /// `Unsupported` for an open shell: the weights are the closed
-    /// shell's. `InvalidConfig` without `[hessian] first_order_fock`,
-    /// whose stacks the weights are formed from.
+    /// shell's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<OneElectronCubicOutput> {
         let dims = &shared.dims;
         if dims.n_alpha != dims.n_beta {
@@ -171,13 +176,6 @@ impl Step<MainBus> for OneElectronCubicStep {
                 Self::NAME,
                 dims.n_alpha,
                 dims.n_beta
-            )));
-        }
-        if !keeps_first_order(&shared.config) {
-            return Err(Error::config(format!(
-                "the {} step reads S^x and F^[x] whole: it runs with [hessian] first_order_fock = \
-                 true",
-                Self::NAME
             )));
         }
         let layout = HessianLayout::new(

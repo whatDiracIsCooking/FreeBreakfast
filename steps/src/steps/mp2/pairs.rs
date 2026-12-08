@@ -98,6 +98,7 @@ impl Step<MainBus> for Mp2PairsStep {
     const NAME: &'static str = "mp2_pairs";
     type Output = Mp2PairsOutput;
     type Reads = (EriStep, ScfStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2PairsOutput> {
         &bus.mp2_pairs

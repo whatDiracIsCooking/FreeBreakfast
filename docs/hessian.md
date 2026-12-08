@@ -341,8 +341,8 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | The cross terms' U = X C_o, and one atom's T^x on B's rows | `n_ao n_blk n_occ`, or held over the walks `3 n_ao n_aux n_occ` a side; `n_blk n_occ j` | The ERI buffer; U held only where that costs no walk |
 | A batch's AO stacks: J^(x), K^(x); S^x, h^x | `4 × 3 s n_ao²` | J^(x) and K^(x) in the ERI buffer, the derivative J/K's; S^x and h^x in device scratch on gpu0, with three stacks of pinned staging |
 | The MO stacks S_po, F_po, G_po | `3 × n_mo n_occ 3 n_atom` | Host heap, whole; a batch on the device |
-| Under `calculation = "mp2_hessian"`, the DF-MP2 Hessian's chain: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
-| Under `[hessian] first_order_fock`: S^x and `F^[x] = F^(x) + G(D^x)` whole, `Cᵀ X C` | `2 × n_mo² 3 n_atom` | Host heap, whole, `HessianResponseOutput::first_order`; carried as the DF-MP2 chain's stacks are, no device or pinned byte added |
+| Where the DF-MP2 Hessian's chain requests them: S^x, F^(x) and G(D^x) whole, `Cᵀ X C`, and U's frozen-active block | `3 × n_mo² 3 n_atom`, `n_frozen n_act 3 n_atom` | Host heap, whole, `HessianResponseOutput::stacks` and `frozen_active`; a batch carried in the AO stacks' space, no device or pinned byte added; none charged without `[mp2]` |
+| Where the cubic's steps request them: S^x and `F^[x] = F^(x) + G(D^x)` whole, `Cᵀ X C` | `2 × n_mo² 3 n_atom` | Host heap, whole, `HessianResponseOutput::first_order`; carried as the DF-MP2 chain's stacks are, no device or pinned byte added |
 | B and U | `2 × n_vir n_occ 3 n_atom` | Host heap, whole; U an `Output` |
 | The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
 | A response pass's left factors and sums, `k = 3 s + 3` | `k (n_ao n_occ + n_ao²)`; one sum, not k, with the products from the MO store and no whole stacks | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
@@ -354,22 +354,23 @@ in cc-pVDZ about 1.4 GB. So they follow the rule for such tensors
 batch on the device, and no size refused for them.
 
 The DF-MP2 Hessian reads the first-order matrices whole
-([`mp2_hessian.md`](mp2_hessian.md), "The first-order response"), so a
-plan of `calculation = "mp2_hessian"` has `hessian_response` keep
-them too: S^x and F^(x) carried a second time, against C, from the
+([`mp2_hessian.md`](mp2_hessian.md), "The first-order response"), so its
+steps that read `hessian_response` request them of it, kept parts of its
+request type ([`step.tmp.md`](step.tmp.md), "Demands and requests"), and
+it keeps them too: S^x and F^(x) carried a second time, against C, from the
 derivative J/K's AO stacks; G(D^x) at the total first-order density
 `D^x = D_U^x − D_S^x`, one more `build_jk` a batch over the left factors
 `2 C_v U − C_o S^x_oo` after its CPHF; and the frozen-active block of U
-from them on the host. Any other plan, `calculation = "hessian"`'s among
-them, holds and computes what it did. Under `"mp2_hessian"` the stacks
-are among the step's files, and its load reads them
+from them on the host. A plan with no such reader, `calculation =
+"hessian"`'s among them, holds and computes what it did. Where they are
+requested the stacks are among the step's files, and its load reads them
 ([`step_files.md`](step_files.md), "Files").
 
 The cubic force constants' 2n + 1 form reads, for every coordinate, the
 first-order Fock matrix `F^[x] = F^(x) + G(D^x)` and S^x in every MO
-block, occ-occ, vir-occ and vir-vir. `[hessian] first_order_fock`, which
-the calculation that reads them sets, has `hessian_response` keep the
-two by the same carries: S^x and F^(x) against C from the derivative
+block, occ-occ, vir-occ and vir-vir. The cubic's steps that read them
+request them of `hessian_response`, which keeps the two by the same
+carries: S^x and F^(x) against C from the derivative
 J/K's AO stacks, and G(D^x) from the same `build_jk` a batch after its
 CPHF, added to F^(x) on the host, `HessianResponseOutput::first_order`.
 No canonical condition is imposed, so F^[x]'s occupied and virtual
@@ -577,8 +578,8 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   whose tenants at one aux row fit half the buffer and its staging, then
   the widest aux batch beside them; `eri` makes the manager at least at
   `EriManager::mo_product_least`, one column at one row.
-- **What keeps the fitted pass.** The key off; the whole stacks
-  `calculation = "mp2_hessian"` keeps ("What it holds": G(D^x) whole needs the vir-vir
+- **What keeps the fitted pass.** The key off; the whole stacks or the
+  first-order Fock matrix a reader requests ("What it holds": G(D^x) whole needs the vir-vir
   block of G, which the store's products do not form); `Cphf`'s Z-vector
   callers, which have no store; and the SCF's own passes. So `build_jk`'s
   `Density::Shared` form stays. With `explicit_orbital_hessian` the
@@ -615,14 +616,14 @@ refuses it. An optional `[hessian]` table:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart. It turns on `[gradient] terms`, whose split W the explicit part then reads |
-| `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars") |
+| `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart: the `hessian` step requests the terms apart of `df_hessian` and of `df_gradient`, whose split W the explicit part then reads; `[gradient] terms` keeps its own value |
+| `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars"). A reader of the response may request a tighter ceiling, which lowers the default to it, a set value kept: 1e-10 under the cubic and the DF-MP2 Hessian ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `"mp2_hessian"` on where the triangle and the store fit the host cap |
 | `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `"mp2_hessian"` |
-| `first_order_fock` | `false` | Keep S^x and the first-order Fock matrix `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, among `hessian_response`'s `Output` and files ("What it holds"): one more fitted J/K pass a batch. A calculation whose later step reads them sets it; set by hand, a Hessian's run exports them. Refused beside `"mp2_hessian"`, whose chain keeps F^(x) and G(D^x) apart |
+| `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K pass a batch, and no other plan keeps them |
 | `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.

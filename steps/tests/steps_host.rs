@@ -1054,6 +1054,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
     const NAME: &'static str = "heap_in_run";
     type Output = usize;
     type Reads = ();
+    type Request = ();
     fn slot(bus: &HeapBus) -> &Slot<usize> {
         &bus.out
     }
@@ -1567,7 +1568,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let table = config.options::<fb_steps::HessianStep>();
     assert_eq!(
         (table.terms, table.tolerance, table.max_iterations),
-        (false, 1e-6, 100)
+        (false, None, 100)
     );
     assert!(!config.options::<fb_steps::GradientStep>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
@@ -1663,11 +1664,12 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     assert_eq!(with - without, 8 * heap as u64);
 }
 
-/// `[hessian] terms`, dry: it turns on `[gradient] terms`, and the
-/// explicit pass's exchange term and the Hessian's five terms join the
-/// heap, `6 (3 n_atom)²` doubles over the plain run's and the gradient's
-/// split, `n_atom × 3` and `n_aux²` of exchange's and six terms of
-/// `n_atom × 3`. Without a calculation, `[hessian]` beside `[scf]` and no
+/// `[hessian] terms`, dry: the `hessian` step requests both passes'
+/// terms apart, so the explicit pass's exchange term and the Hessian's
+/// five terms join the heap, `6 (3 n_atom)²` doubles over the plain run's,
+/// and the gradient pass's split, `n_atom × 3` and `n_aux²` of
+/// exchange's; `[gradient] terms` stays off, the gradient's own six terms
+/// not formed. Without a calculation, `[hessian]` beside `[scf]` and no
 /// `[gradient]` is refused when the DAG is built, naming `df_hessian` and
 /// the `df_gradient` it reads.
 #[test]
@@ -1681,11 +1683,11 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
         (plan.bus().ledger().heap_total(), dims)
     };
     let (_, config) = hessian_config("h2o_hessian_terms.toml", 1, "[hessian]\nterms = true\n");
-    assert!(config.unwrap().options::<fb_steps::GradientStep>().terms);
+    assert!(!config.unwrap().options::<fb_steps::GradientStep>().terms);
     let (plain, dims) = heap("h2o_hessian_plain.toml", "");
     let (split, _) = heap("h2o_hessian_split.toml", "[hessian]\nterms = true\n");
     let (x, q) = (3 * dims.n_atom, dims.eri.n_aux);
-    let gradient = x + q * q + 6 * x;
+    let gradient = x + q * q;
     assert_eq!(split - plain, 8 * (6 * x * x + gradient) as u64);
 
     let (_, config) = read_config(
@@ -1809,6 +1811,14 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
             .add(fb_steps::MoStoreStep)
             .add(HessianShellStep)
             .add(HessianResponseStep);
+        if mp2 {
+            // What the chain's amplitudes and response ask of it.
+            let stacks = fb_steps::ResponseRequest {
+                stacks: true,
+                ..Default::default()
+            };
+            dag.request(HessianResponseStep, stacks);
+        }
         let plan = dag
             .build(MainBus::setup(config, Backing::Dry).unwrap())
             .unwrap();

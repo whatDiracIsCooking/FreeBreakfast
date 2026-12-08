@@ -57,6 +57,7 @@ impl Step<MainBus> for OverlapStep {
     const NAME: &'static str = "overlap";
     type Output = OverlapOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OverlapOutput> {
         &bus.overlap

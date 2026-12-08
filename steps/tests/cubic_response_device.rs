@@ -1,8 +1,8 @@
 //! The `cubic_response` step on a card (tier 4): the skew water in
 //! cc-pVDZ over cc-pVDZ-JKFIT, the SCF loaded from the case's run
 //! directory (`common::loaded`), then `hessian_shell`, `hessian_response`
-//! under `[hessian] first_order_fock` at the CPHF tolerance of the
-//! reference cases (`common::TIGHT_CPHF`, 1e-10), and the step.
+//! with the first-order stacks the step requests, at the CPHF tolerance of
+//! the reference cases (`common::TIGHT_CPHF`, 1e-10), and the step.
 //!
 //! **The bars, one run, by analysis.**
 //!
@@ -58,13 +58,9 @@ const REFERENCE_BAR: f64 = 1e-8;
 /// The narrowest widths against the widest, of each group's largest.
 const WIDTHS_BAR: f64 = 1e-10;
 
-/// The skew water's config: its SCF loaded, `[hessian] first_order_fock`,
-/// `[eri] mem_per_gpu` `mem`.
+/// The skew water's config: its SCF loaded, `[eri] mem_per_gpu` `mem`.
 fn water(mem: Option<u64>) -> Config {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config
-        .options_mut::<fb_steps::HessianStep>()
-        .first_order_fock = true;
     config.options_mut::<EriStep>().mem_per_gpu = mem;
     config
 }
@@ -230,7 +226,7 @@ fn narrow_mem_per_gpu(least: u64, n_atom: usize) -> u64 {
 fn gly5s_run_is_sized_within_the_key() {
     let config = |mem: Option<u64>| {
         let text = "[molecule]\nxyz = \"gly5.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
-                    aux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\nfirst_order_fock = true\n";
+                    aux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\n";
         let mut config = Config::parse(text, &common::geometry("")).unwrap();
         config.output = None;
         config.options_mut::<EriStep>().mem_per_gpu = mem;

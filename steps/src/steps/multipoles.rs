@@ -170,6 +170,7 @@ impl Step<MainBus> for MultipolesStep {
     const NAME: &'static str = "multipoles";
     type Output = MultipolesOutput;
     type Reads = (ScfStep,);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<MultipolesOutput> {
         &bus.multipoles

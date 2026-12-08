@@ -89,6 +89,7 @@ impl Step<Run> for Eri {
     const STREAMS: usize = 2;
     type Output = ConventionalManager;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<ConventionalManager> {
         &bus.eri

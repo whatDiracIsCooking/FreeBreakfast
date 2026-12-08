@@ -15,8 +15,8 @@ use crate::budget::{
     Span,
 };
 use crate::flow::{
-    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Reading, Slot, Step, StepStreams,
-    View, locked,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Reading, Request, Slot, Step,
+    StepStreams, View, locked,
 };
 
 /// The allocation record: every `run` the wrapper calls in this binary is
@@ -61,6 +61,31 @@ struct Out {
     seen_a: Option<usize>,
     /// The demand `mem_budget` found on its `Budget`.
     demand: Demand,
+    /// The request `mem_budget` found on its `Budget`.
+    request: Parts,
+}
+
+/// The fake steps' request type: the readers that asked, kept by union,
+/// and the tightest of their ceilings.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Parts {
+    kept: Vec<&'static str>,
+    ceiling: Option<u32>,
+}
+
+impl Request for Parts {
+    fn fold(&mut self, other: Self) {
+        for k in other.kept {
+            if !self.kept.contains(&k) {
+                self.kept.push(k);
+            }
+        }
+        self.kept.sort_unstable();
+        self.ceiling = match (self.ceiling, other.ceiling) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
 }
 
 struct TestBus {
@@ -70,6 +95,8 @@ struct TestBus {
     slots: [Slot<Out>; N],
     /// The steps in the order their `run`s began.
     order: Mutex<Vec<usize>>,
+    /// Each fake step's own folded request as its `demands` found it.
+    requested: Mutex<Vec<(&'static str, Parts)>>,
     /// Steps inside `run` now, and the most there ever were; the same for
     /// the holders of the manager's lock.
     running: AtomicUsize,
@@ -116,6 +143,7 @@ fn budget_of(i: usize, bus: &TestBus, budget: &Budget<'_>) -> Result<Out> {
         taken: Vec::new(),
         seen_a: None,
         demand: budget.demand(),
+        request: budget.request::<Parts>(),
     })
 }
 
@@ -203,8 +231,12 @@ macro_rules! fake {
             const NAME: &'static str = NAMES[$index];
             type Output = Out;
             type Reads = $reads;
+            type Request = Parts;
             fn slot(bus: &TestBus) -> &Slot<Out> {
                 &bus.slots[$index]
+            }
+            fn demands(bus: &TestBus, _: usize, on: &mut Demands<'_, TestBus, Self>) {
+                locked(&bus.requested).push((Self::NAME, on.requested()));
             }
             fn placement(bus: &TestBus) -> Placement {
                 if bus.spec.on_gpu0.contains(&$index) {
@@ -254,6 +286,7 @@ impl Step<TestBus> for Maybe {
     const NAME: &'static str = "maybe";
     type Output = Out;
     type Reads = (Option<A>,);
+    type Request = ();
     fn slot(bus: &TestBus) -> &Slot<Out> {
         &bus.slots[4]
     }
@@ -263,6 +296,14 @@ impl Step<TestBus> for Maybe {
     /// Three MiB of device memory and one pinned of `a`, an optional read.
     fn demands(_: &TestBus, _: usize, on: &mut Demands<'_, TestBus, Self>) {
         on.bytes(Some(A), 3 * MIB as usize, MIB as usize);
+        let kept = Vec::from(["maybe"]);
+        on.request(
+            Some(A),
+            Parts {
+                kept,
+                ceiling: Some(7),
+            },
+        );
     }
     fn compute(
         out: &mut Out,
@@ -284,6 +325,7 @@ impl Step<TestBus> for Wants {
     const NAME: &'static str = "wants";
     type Output = Out;
     type Reads = (A,);
+    type Request = ();
     fn slot(bus: &TestBus) -> &Slot<Out> {
         &bus.slots[1]
     }
@@ -293,6 +335,14 @@ impl Step<TestBus> for Wants {
     fn demands(_: &TestBus, gpus: usize, on: &mut Demands<'_, TestBus, Self>) {
         assert_eq!(gpus, 1, "the run's GPU count");
         on.bytes(A, 2 * MIB as usize, 4 * MIB as usize);
+        let kept = Vec::from(["wants"]);
+        on.request(
+            A,
+            Parts {
+                kept,
+                ceiling: Some(3),
+            },
+        );
     }
     fn compute(
         out: &mut Out,
@@ -325,6 +375,7 @@ fn bus_with(spec: Spec, backing: Backing, nan_fill: bool) -> Arc<TestBus> {
         locks: Locks::new(&[]),
         slots: std::array::from_fn(|_| Slot::new()),
         order: Mutex::new(Vec::new()),
+        requested: Mutex::new(Vec::new()),
         running: AtomicUsize::new(0),
         most: AtomicUsize::new(0),
         holding: AtomicUsize::new(0),
@@ -428,6 +479,51 @@ fn the_planner_folds_each_producers_demands_into_its_budget() {
     dag.add(Maybe);
     let plan = dag.build(bus(Spec::default())).expect("nothing is refused");
     assert_eq!(plan.demands(), [("maybe", Demand::default())]);
+}
+
+/// The check of `docs/rules.md`'s request row, the planner's part: two
+/// readers' requests of `a`, a required and an optional read, folded by
+/// the type's own fold, the kept parts' union and the tightest ceiling,
+/// into `a`'s `Budget` and `Plan::request`; `a`'s own `demands` finds the
+/// fold whole, the readers visited first; a request made by hand
+/// (`Dag::request`) joins the fold; a step no reader asked of has the
+/// `Default`.
+#[test]
+fn the_planner_folds_each_producers_requests_into_its_budget() {
+    let executor = Executor::new(2);
+    let mut dag = Dag::new();
+    dag.add(A).add(Maybe).add(Wants);
+    let test_bus = bus(Spec::default());
+    let plan = dag.build(Arc::clone(&test_bus)).expect("the steps close");
+    plan.budget(&executor).unwrap();
+    let folded = Parts {
+        kept: Vec::from(["maybe", "wants"]),
+        ceiling: Some(3),
+    };
+    assert_eq!(plan.output(A).request, folded);
+    assert_eq!(plan.request(A), folded);
+    let requested = locked(&test_bus.requested).clone();
+    // Once a fold: the budget's and `Plan::request`'s.
+    let whole = ("a", folded.clone());
+    assert_eq!(
+        requested,
+        [whole.clone(), whole],
+        "a's demands saw the fold"
+    );
+    assert_eq!(plan.output(Wants).request, Parts::default());
+
+    let mut dag = Dag::new();
+    let by_hand = Parts {
+        kept: Vec::from(["hand"]),
+        ceiling: Some(1),
+    };
+    dag.add(A).add(Wants).request(A, by_hand);
+    let plan = dag.build(bus(Spec::default())).expect("the steps close");
+    let joined = Parts {
+        kept: Vec::from(["hand", "wants"]),
+        ceiling: Some(1),
+    };
+    assert_eq!(plan.request(A), joined);
 }
 
 #[test]
@@ -684,6 +780,7 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
     const NAME: &'static str = ["x", "y"][I];
     type Output = ();
     type Reads = ();
+    type Request = ();
     fn slot(bus: &Pair) -> &Slot<()> {
         &bus.slots[I]
     }
@@ -997,6 +1094,7 @@ impl Step<Calls> for Called {
     const NAME: &'static str = "called";
     type Output = Mutex<Vec<&'static str>>;
     type Reads = ();
+    type Request = ();
     fn slot(bus: &Calls) -> &Slot<Mutex<Vec<&'static str>>> {
         &bus.slot
     }

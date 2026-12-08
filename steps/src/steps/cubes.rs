@@ -22,6 +22,7 @@ use crate::registry::Table;
 use crate::steps::cubic::CubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
+use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::{Entry, OP_N, OP_T, input};
 
@@ -148,31 +149,41 @@ pub(crate) fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
     .all(|e| e.is_some_and(|e| i32::try_from(e).is_ok()))
 }
 
+/// What each of the cubic's steps that reads `hessian_response`'s
+/// first-order stacks requests of it (`docs/cubic.md`, "Config"): S^x and
+/// `F^[x]` kept, and the CPHF's tolerance at most 1e-10 where `[hessian]
+/// tolerance` is not set (`docs/cubic.md`, "The CPHF's residual"): the
+/// 2n + 1 cubic moves at first order in the residual, by at most
+/// `12 τ ‖B^yz‖ / λ_min(M)`, about `600 τ` on a molecule: 6e-8 of an
+/// element at 1e-10, where the Hessian's 1e-6 leaves 6e-4. The device
+/// tests set their own tighter tolerance and carry this term at it
+/// (`docs/cubic.md`, "The bars").
+pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
+    stacks: false,
+    first_order: true,
+    tolerance: Some(1e-10),
+};
+
 /// `[cubic]`: the analytic cubic force constants of the closed-shell
 /// DF-RHF, after the Hessian (`docs/cubic.md`, "Config"), every key at its
 /// default when absent. `calculation = "cubic"` reads it beside
-/// `[hessian]`, whose `first_order_fock` it sets and whose `tolerance`
-/// defaults to 1e-10 beside it, a set value kept: the 2n + 1 cubic is first
-/// order in the CPHF's residual (`docs/cubic.md`, "The CPHF's residual").
-/// Setup refuses, `Unsupported`: an open shell, at `[molecule]`'s spin
-/// line; a basis past the cubic kernels' reach
+/// `[hessian]`, of whose response its steps request the first-order stacks
+/// and a tighter tolerance ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
+/// open shell, at `[molecule]`'s spin line; a basis past the cubic
+/// kernels' reach
 /// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[hessian] cross_pair_threshold`,
-/// whose localized pairs the first-order stores do not take. `[hessian]
-/// first_order_fock = false` beside it is refused, `InvalidConfig`.
+/// whose localized pairs the first-order stores do not take.
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, CubicStep, HessianStep};
+/// use fb_steps::{Config, CubicStep};
 ///
 /// let base = "calculation = \"cubic\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// assert!(!config.options::<CubicStep>().terms);
-/// let hessian = config.options::<HessianStep>();
-/// assert_eq!((hessian.tolerance, hessian.first_order_fock), (1e-10, true));
-/// let set = format!("{base}[hessian]\ntolerance = 1e-8\n[cubic]\nterms = true\n");
+/// let set = format!("{base}[cubic]\nterms = true\n");
 /// let config = Config::parse(&set, Path::new(".")).unwrap();
-/// assert_eq!(config.options::<HessianStep>().tolerance, 1e-8);
 /// assert!(config.options::<CubicStep>().terms);
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -201,9 +212,8 @@ impl Table for CubicTable {
     }
 
     /// Where the config asks for the cubic: refuse an open shell and
-    /// `[hessian] cross_pair_threshold`, `Unsupported`, a basis past
-    /// [`EriManager::cubic_reach`], and `[hessian] first_order_fock =
-    /// false`, `InvalidConfig`.
+    /// `[hessian] cross_pair_threshold`, `Unsupported`, and a basis past
+    /// [`EriManager::cubic_reach`].
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.requests::<CubicStep>() {
             return Ok(());
@@ -222,12 +232,6 @@ impl Table for CubicTable {
                 return Err(Error::unsupported(format!(
                     "{at}: [hessian] cross_pair_threshold beside [cubic], whose first-order \
                      stores take every occupied pair"
-                )));
-            }
-            if !hessian.first_order_fock {
-                return Err(Error::config(format!(
-                    "{at}: [hessian] first_order_fock = false beside [cubic], whose steps read \
-                     its stacks"
                 )));
             }
         }

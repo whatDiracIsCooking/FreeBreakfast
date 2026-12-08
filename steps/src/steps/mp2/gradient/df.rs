@@ -206,6 +206,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
     const NAME: &'static str = "mp2_df_gradient";
     type Output = Mp2DfGradientOutput;
     type Reads = (EriStep, ScfStep, Mp2DensityStep, Mp2ResponseStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2DfGradientOutput> {
         &bus.mp2_df_gradient

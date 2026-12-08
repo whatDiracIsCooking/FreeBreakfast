@@ -18,7 +18,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::r_moment::{components, moment_into};
@@ -38,8 +38,8 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_file, read_record, write_file};
 use crate::write::write_json;
 
-use super::ORIGIN;
 use super::df::DfHessianStep;
+use super::{ORIGIN, sum_rule};
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -185,18 +185,6 @@ struct Record {
     asymmetry: f64,
     sum_rule: f64,
     gradient_max_abs: f64,
-}
-
-/// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
-fn sum_rule(h: &[f64], x: usize) -> f64 {
-    let mut largest = 0.0_f64;
-    for k in 0..3 {
-        for y in 0..x {
-            let sum: f64 = (k..x).step_by(3).map(|r| h[r * x + y]).sum();
-            largest = largest.max(sum.abs());
-        }
-    }
-    largest
 }
 
 /// The moments' derivatives' tenants of gpu0's pinned scratch, their host
@@ -352,9 +340,17 @@ impl Step<MainBus> for HessianStep {
         DfHessianStep,
         HessianResponseStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<HessianOutput> {
         &bus.hessian
+    }
+
+    /// Both passes' terms apart under `[hessian] terms`.
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let terms = crate::Terms(shared.options::<Self>().terms);
+        on.request(DfGradientStep, terms);
+        on.request(DfHessianStep, terms);
     }
 
     fn placement(_: &Shared) -> Placement {

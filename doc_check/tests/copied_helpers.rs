@@ -135,13 +135,6 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "sum_rule",
-        &[
-            "steps/src/steps/hessian/sum.rs",
-            "steps/src/steps/mp2/hessian/sum.rs",
-        ],
-    ),
-    (
         "terms",
         &[
             "integrals/host/src/v_potential_en_cubic.rs",

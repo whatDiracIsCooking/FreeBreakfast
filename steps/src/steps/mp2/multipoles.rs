@@ -44,6 +44,7 @@ impl Step<MainBus> for Mp2MultipolesStep {
     const NAME: &'static str = MultipolesStep::NAME;
     type Output = MultipolesOutput;
     type Reads = (ScfStep, Mp2ResponseStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<MultipolesOutput> {
         &bus.multipoles
