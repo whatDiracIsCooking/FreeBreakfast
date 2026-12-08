@@ -765,6 +765,24 @@ mod tests {
             out.staging = Some(staging);
             Ok(())
         }
+        fn load(
+            _: &mut Self::Output,
+            _: &View<'_, Run, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            unreachable!("the bus never loads {}", Self::NAME)
+        }
+        fn write(
+            _: &Self::Output,
+            _: &View<'_, Run, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            Ok(())
+        }
     }
 
     /// What a solve left: its sweeps and fp32 sweeps or error, X, the true

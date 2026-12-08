@@ -1075,6 +1075,24 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
         *out = std::hint::black_box(vec![1u8; BYTES]).len();
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, HeapBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, HeapBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// `Heap<BYTES>` budgeted and executed once on a host-backed plan.

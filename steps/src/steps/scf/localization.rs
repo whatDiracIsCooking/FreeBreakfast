@@ -771,6 +771,24 @@ pub(crate) mod tests {
             out.info = Some(info);
             Ok(())
         }
+        fn load(
+            _: &mut Self::Output,
+            _: &View<'_, MainBus, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            unreachable!("the bus never loads {}", Self::NAME)
+        }
+        fn write(
+            _: &Self::Output,
+            _: &View<'_, MainBus, Self>,
+            _: &mut Held<'_>,
+            _: &StepStreams,
+            _: &Lease<'_>,
+        ) -> Status {
+            Ok(())
+        }
     }
 
     /// L before and after of the case's fixture at `exponent`.

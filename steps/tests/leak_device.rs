@@ -219,6 +219,24 @@ impl Step<Planted> for Leak {
     ) -> Status {
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Planted, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Planted, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// A step that forgets a buffer of each kind fails the leak check: on the

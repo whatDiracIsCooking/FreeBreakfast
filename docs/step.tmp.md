@@ -378,10 +378,10 @@ on `Demands` and on `Budget` are settled ("Demands and requests").
 | `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand (#2908) and the folded request (#2919) from its `Budget` |
 | `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), every reader of `eri` declaring its own (#2914); the request built (#2919) |
 | The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | built (#2919): `hessian_response`'s `ResponseRequest`, `df_gradient`'s and `df_hessian`'s `Terms`, `()` every other step's |
-| `compute` | `flow::Step` | The step's work | today (#2907) |
-| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | today (#2907); a step not yet converted takes the default, its `compute`, which branches on its load |
-| `write` | `flow::Step` | Its files written from its `Output` | today (#2907); a step not yet converted takes the default, nothing, and writes inside its `compute` |
-| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | today (#2907), `Entry::files`, a `File` each, with no default; a step not yet converted declares its files as its own (`files::own`) |
+| `compute` | `flow::Step` | The step's work | built (#2907) |
+| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | built (#2907), with no default (#2921) |
+| `write` | `flow::Step` | Its files written from its `Output` | built (#2907), with no default (#2921) |
+| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | today (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | today `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning and the write default read it in milestone 2, and until then `calculation`'s rows and `Config::writes`' list decide |
 | `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920) |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today |
@@ -598,16 +598,17 @@ own options.
 
 ### compute, load and write
 
-State: today (#2907, #2915, #2916, #2917, #2918), with two transitional
-defaults the milestone's last conversion issue removes: `load` calls
-`compute` and `write` does nothing, so a step not yet converted still
-branches on its load and writes its files inside `compute`. Converted:
+State: today (#2907, #2915, #2916, #2917, #2918, #2921). `load` and
+`write` are items with no default (#2921), so a step without them does
+not compile, as one without its file list does not; a step that never
+loads or writes, a test's probe, says so in its own two items.
+Converted:
 `overlap`, `metric`, `core_hamiltonian`, `orthogonalizer`, `guess`,
 `hessian_shell`, `one_electron_gradient`, `one_electron_hessian`
 (#2907); `eri`, `scf`, `stability`, `localization`, both `multipoles`
 types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
-`df_cubic`, `cubic_response` and `cubic` (#2917), the last with its
-record still its own; MP2's eleven, `mp2_pairs`, `mp2`, the
+`df_cubic`, `cubic_response` and `cubic` (#2917), the last's record a
+`File::record` (#2921); MP2's eleven, `mp2_pairs`, `mp2`, the
 gradient's five and the Hessian's four (#2918); and the DF-RHF
 gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 `hessian` and `hessian_response` (#2916). The bus says which
@@ -669,9 +670,7 @@ a file the blocking write would have saved.
 
 State: today (#2907) for the list, `Entry::files` returning a
 `steps::files::File` each, and the generic `files::load` and
-`files::write`, which the converted steps use; the other steps
-declare their files as their own (`files::own`), name and shape alone,
-which the generic load and write pass by, until each converts. The
+`files::write`, which every step uses (#2921). The
 `eri` step's files are its manager's slabs behind their lock, so it
 declares them by name and shape too and keeps a `load` and a `write` of
 its own over that list: its load is the manager's, which does the rest

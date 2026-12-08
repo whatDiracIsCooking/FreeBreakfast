@@ -347,6 +347,24 @@ impl Step<ModelBus> for ModelProbe {
         *first_solve = pass.first_solve;
         Ok(())
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, ModelBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, ModelBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// The model pass's state: the energy passes so far, those since the

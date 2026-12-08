@@ -115,6 +115,24 @@ impl Step<Card> for X {
         held.gpu(0).stream().fill(&mut device, 0)?;
         stage.end([held.gpu(0).stream()])
     }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Card, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Card, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// X on three streams of its own: its scratch read back on its last
@@ -158,6 +176,24 @@ impl Step<Card> for Y {
         out.found.push(host[N - 1]);
         // Left in flight on a stream the wrapper must join.
         streams[1].stream().fill(&mut device, 0)?;
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Card, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Card, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
         Ok(())
     }
 }
