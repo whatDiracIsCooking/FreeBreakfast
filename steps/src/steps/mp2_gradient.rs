@@ -60,7 +60,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out}
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
-use fb_mp2::{DensityPhase, Lagrangian};
+use fb_mp2::{DensityPhase, Lagrangian, relaxed_densities, x_without_z};
 use fb_scf::{Cphf, OrbitalHessian};
 use serde::Deserialize;
 use serde_json::json;
@@ -72,7 +72,7 @@ use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
+    Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
     read_record, table, write_file,
 };
 use crate::write::write_json;
@@ -1178,25 +1178,19 @@ impl Step<MainBus> for Mp2ResponseStep {
         })
     }
 
-    /// `M z = ℓ` from zero through the CPHF's system (`Cphf`), to
-    /// `[mp2] response_tolerance` within 100 sweeps, `[hessian] max_iterations`' default; one more
-    /// J/K pass over z's block, the left factor `C_vir z` against C_occ;
-    /// then on gpu0, with no read between, `P_AO = P⁰_AO + (C_vir z)
-    /// C_occᵀ + C_occ (C_vir z)ᵀ` and W, X's part that holds no z carried
-    /// to the AO basis, `ε_i z_ai` as `(C_vir z) (C_occ diag ε)ᵀ` and its
-    /// transpose, and `2 C_occ [C_occᵀ G(P_AO) C_occ] C_occᵀ` with G the
-    /// Lagrangian's plus z's block's. z, P_AO and W are read once after
-    /// the last enqueue. Or, loading, the step's files in its place.
+    /// [`x_without_z`] on the host; `M z = ℓ` from zero through the CPHF's
+    /// system (`Cphf`), to `[mp2] response_tolerance` within 100 sweeps,
+    /// `[hessian] max_iterations`' default; one more J/K pass over z's
+    /// block, the left factor `C_vir z` against C_occ; then
+    /// [`relaxed_densities`] on gpu0 with no read between. z, P_AO and W
+    /// are read once after the last enqueue. Or, loading, the step's
+    /// files in its place.
     ///
     /// # Errors
     /// The solve's (`Cphf`'s system's):
     /// `MaxIterationsExceeded`, and `Divergence` for an unstable
-    /// reference; the manager's, a gemm's or a copy's failure; the wrapper
-    /// names the step. A file's `Io`.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the solve, then the two densities' products, in order"
-    )]
+    /// reference; the manager's, [`relaxed_densities`]', a gemm's or a
+    /// copy's failure; the wrapper names the step. A file's `Io`.
     fn run(
         out: &mut Mp2ResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -1238,45 +1232,17 @@ impl Step<MainBus> for Mp2ResponseStep {
         h_p0.copy_from_slice(lagrangian.p_ao());
         let mut h_g_ao = scratch.pinned(GPU0, t.h_g_ao);
         h_g_ao.copy_from_slice(lagrangian.g_ao());
-        // X's part that holds no z, in the MO basis, the SCF's
-        // `2 diag(ε_occ)` on its occupied diagonal: Y^oo's frozen columns
-        // are zero.
+        // X's part that holds no z, and C_occ diag(ε_occ).
         let mut h_x_mo = scratch.pinned(GPU0, t.h_x_mo);
-        h_x_mo.fill(0.0);
-        let y = |row: usize, column: usize| {
-            if column < frozen {
-                0.0
-            } else {
-                y_oo[row + o * (column - frozen)]
-            }
-        };
-        for p in 0..o {
-            for r in 0..o {
-                h_x_mo[r + n * p] =
-                    y(r, p) + y(p, r) + 0.5 * (eps[r] + eps[p]) * p_occupied[r + o * p];
-            }
-            h_x_mo[p + n * p] += 2.0 * eps[p];
-            for b in 0..v {
-                let element = 2.0 * y_ov[p + o * b];
-                h_x_mo[o + b + n * p] = element;
-                h_x_mo[p + n * (o + b)] = element;
-            }
-        }
-        for b in 0..v {
-            for d in 0..v {
-                h_x_mo[o + d + n * (o + b)] = y_vv[d + v * b]
-                    + y_vv[b + v * d]
-                    + 0.5 * (eps[o + d] + eps[o + b]) * p_ab[d + v * b];
-            }
-        }
-        // C_occ diag(ε_occ), from the SCF's host copy of C.
         let mut h_c_eps = scratch.pinned(GPU0, t.h_c_eps);
-        for (i, column) in h_c_eps.chunks_exact_mut(n).enumerate() {
-            for (scaled, value) in column.iter_mut().zip(&c[n * i..n * (i + 1)]) {
-                *scaled = eps[i] * value;
-            }
-        }
-
+        x_without_z(
+            (n, o, frozen),
+            (c, eps),
+            (p_occupied, p_ab),
+            (y_oo, y_ov, y_vv),
+            &mut h_x_mo,
+            &mut h_c_eps,
+        );
         let (dn, d_occ, d_vir) = (dim::<Self>(n)?, dim::<Self>(o)?, dim::<Self>(v)?);
         let mut l = scratch.device(GPU0, t.l);
         let mut z = scratch.device(GPU0, t.z);
@@ -1337,79 +1303,15 @@ impl Step<MainBus> for Mp2ResponseStep {
         )?;
         system.two_electron(held, (manager, &dims.eri, &shared.basis), orbitals, 1)?;
         let gpu = held.gpu(GPU0);
-        let left = &system.left;
-        // P_AO = P⁰_AO + (C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ.
-        gpu.gemm(
-            OP_N, OP_T, dn, dn, d_occ, 1.0, left, dn, &c_o, dn, 1.0, &mut p_ao, dn,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, dn, dn, d_occ, 1.0, &c_o, dn, left, dn, 1.0, &mut p_ao, dn,
-        )?;
-        // W: (C X) Cᵀ of the part that holds no z, then ε_i z_ai's.
-        gpu.gemm(
-            OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &x_mo, dn, 0.0, &mut half, dn,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, dn, dn, dn, 1.0, &half, dn, c_device, dn, 0.0, &mut w_ao, dn,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, dn, dn, d_occ, 1.0, left, dn, &c_eps, dn, 1.0, &mut w_ao, dn,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, dn, dn, d_occ, 1.0, &c_eps, dn, left, dn, 1.0, &mut w_ao, dn,
-        )?;
-        // 2 C_occ [C_occᵀ G(P_AO) C_occ] C_occᵀ, G the Lagrangian's plus
-        // z's block's.
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            dn,
-            d_occ,
-            dn,
-            1.0,
-            &g_ao,
-            dn,
-            &c_o,
-            dn,
-            0.0,
-            &mut system.half,
-            dn,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            dn,
-            d_occ,
-            dn,
-            1.0,
-            &system.sums[0],
-            dn,
-            &c_o,
-            dn,
-            1.0,
-            &mut system.half,
-            dn,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            d_occ,
-            d_occ,
-            dn,
-            1.0,
-            &c_o,
-            dn,
-            &system.half,
-            dn,
-            0.0,
-            &mut g_oo,
-            d_occ,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, dn, d_occ, d_occ, 1.0, &c_o, dn, &g_oo, d_occ, 0.0, &mut c_g, dn,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, dn, dn, d_occ, 2.0, &c_g, dn, &c_o, dn, 1.0, &mut w_ao, dn,
+        relaxed_densities(
+            gpu,
+            Self::NAME,
+            (n, o),
+            c_device,
+            (&system.left, &system.sums[0]),
+            (&x_mo, &c_eps, &g_ao),
+            (&mut p_ao, &mut w_ao),
+            (&mut half, &mut system.half, &mut g_oo, &mut c_g),
         )?;
         let stream = gpu.stream();
         let read = stream
