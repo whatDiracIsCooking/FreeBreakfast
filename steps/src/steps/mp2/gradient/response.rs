@@ -166,7 +166,7 @@ fn relaxed_mo(n: usize, o: usize, p_occupied: &[f64], p_ab: &[f64], z: &[f64], i
 }
 
 /// `mp2_response`'s scratch on gpu0, one layout for `mem_budget`'s
-/// declaration and `run`'s carving: the CPHF's system at one column
+/// declaration and the body's carving: the CPHF's system at one column
 /// ([`Cphf::new`]); then ℓ and z, P_AO, `G(P⁰_AO)`, X's part that holds no
 /// z, `C X`, W, `C_occ diag(ε)`, `C_occᵀ G C_occ` and `C_occ` times it on
 /// the device; pinned, the host ends of the five that go up and the three

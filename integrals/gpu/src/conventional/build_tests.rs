@@ -34,7 +34,7 @@
 )]
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's small host arrays, outside any step's run"
+    reason = "a test's small host arrays, outside any step's body"
 )]
 
 use std::path::Path;
@@ -195,7 +195,7 @@ struct Products {
 }
 
 /// The step after `eri`: every product a plan of its slabs serves through
-/// [`ConventionalManager::build_jk`], in one `run`, each read back.
+/// [`ConventionalManager::build_jk`], in one body, each read back.
 #[derive(Clone, Copy)]
 struct Jk;
 

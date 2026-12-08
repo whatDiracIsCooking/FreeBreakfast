@@ -823,13 +823,13 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
     for claim_first in [false, true] {
         let (given, heap, table) = plan(claim_first, 8);
         assert_eq!((given, heap), (8 * MIB, 8 * MIB));
-        assert!(table.contains("heap of a: 8388608 bytes, 8.00 MiB, given back by its run"));
+        assert!(table.contains("heap of a: 8388608 bytes, 8.00 MiB, given back by its body"));
         let (given, heap, kept) = plan(claim_first, 7);
         assert_eq!((given, heap), (7 * MIB, 8 * MIB));
         assert!(
             kept.contains(
                 "heap of a: 8388608 bytes, 8.00 MiB, 7340032 bytes, 7.00 MiB, given back by its \
-                 run, the rest kept: device 0's remainder holds 7 of 8 units"
+                 body, the rest kept: device 0's remainder holds 7 of 8 units"
             ),
             "{kept}"
         );

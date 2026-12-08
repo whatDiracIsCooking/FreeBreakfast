@@ -1030,7 +1030,7 @@ fn a_localizations_dry_budget_is_exact_in_the_occupied_block() {
     assert_eq!(local.n_cols(), 5);
 }
 
-/// A bus of one step that allocates `BYTES` on the plain heap in its `run`.
+/// A bus of one step that allocates `BYTES` on the plain heap in its body.
 struct HeapBus {
     ledger: Ledger,
     locks: Locks,
@@ -1130,7 +1130,7 @@ fn execute_heap<const BYTES: usize>() -> (Result<()>, Arc<HeapBus>) {
     (plan.execute(&executor).map(drop), bus)
 }
 
-/// A step whose `run` makes one 2 MiB allocation on the plain heap fails
+/// A step whose body makes one 2 MiB allocation on the plain heap fails
 /// the execute, named; one at the threshold itself, 1 MiB, runs, and the
 /// table's unbudgeted row then has the execute's peak heap growth, at
 /// least that allocation. The bar is exact, not a margin: the growth is
@@ -1145,8 +1145,8 @@ fn a_step_allocating_2_mib_on_the_heap_in_run_fails_named() {
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
     assert!(
         error.message.starts_with(
-            "step 'heap_in_run' made one allocation of 2.00 MiB on the plain heap in its run, \
-             past the allocation record's 1.00 MiB"
+            "step 'heap_in_run' made one allocation of 2.00 MiB on the plain heap in its body \
+             or its write, past the allocation record's 1.00 MiB"
         ),
         "{}",
         error.message

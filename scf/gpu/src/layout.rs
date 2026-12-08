@@ -1,5 +1,5 @@
 //! The loop's one layout on gpu0, and its pinned ends, at its dims and
-//! options: the step's `mem_budget` declares its bytes, and its `run`
+//! options: the step's `mem_budget` declares its bytes, and its body
 //! carves the loop from it ([`Loop::carve`](crate::Loop::carve)).
 
 use fb_core::error_handling::{Error, Result};

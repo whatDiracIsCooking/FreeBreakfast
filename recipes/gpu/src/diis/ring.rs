@@ -31,9 +31,9 @@ use super::{FB_DIIS_SOLVE_MAX_DIM, diis_solve, ediis_solve};
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
-/// The DIIS cursor: host state of one `run`. The history itself is a
+/// The DIIS cursor: host state of one body. The history itself is a
 /// [`DiisRing`] of the step's scratch and lives exactly as long as the
-/// `run`.
+/// body.
 pub struct Diis {
     cap: usize,
     size: usize,

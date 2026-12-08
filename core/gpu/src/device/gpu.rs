@@ -93,8 +93,8 @@ fn check_matrix(routine: &str, name: &str, len: usize, rows: i32, cols: i32, ld:
 /// One GPU's library resources: its stream, a BLAS and a dense-solver
 /// handle made on that stream, and the handle workspace. Made inside a
 /// [`Mutex`], and reached only through its guard, which a step holds for
-/// its whole `run`; the step wrapper syncs the stream before the guard
-/// drops, so no handle is ever handed on with work in flight
+/// its whole body and `write`; the step wrapper syncs the stream before
+/// the guard drops, so no handle is ever handed on with work in flight
 /// (`docs/gpu_layer.md`, "The runtime").
 ///
 /// - **A handle keeps its stream.** `SetStream` is called once, in

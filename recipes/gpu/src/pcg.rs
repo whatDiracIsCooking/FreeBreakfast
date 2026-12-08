@@ -47,10 +47,10 @@
 //! a device `1.0`: every scalar a BLAS call takes is a host value.
 //!
 //! **Its vectors are the caller's step scratch**, laid out by [`Pcg::new`]
-//! in `mem_budget` and again in `run`: on gpu0, `r` and `p`, `n × k` each,
+//! in `mem_budget` and again in the body: on gpu0, `r` and `p`, `n × k` each,
 //! the operator's gathered input and its output, `n × k` each at most, the
 //! `2k` scalars and the `1.0`; pinned, the scalars' host end and the
-//! `1.0`'s. A lease's spans are carved once a run, so `run` carves them
+//! `1.0`'s. A lease's spans are carved once a body, so the body carves them
 //! once ([`Pcg::carve`]) and the [`Solver`] it gets solves as many blocks
 //! of at most `k` columns as the caller has, one after another, in them.
 
@@ -88,7 +88,7 @@ const FP32_UNTIL: f64 = 1e-7;
 
 /// A lockstep solve's tenants of the caller's scratch, for blocks of at
 /// most `k` columns of order `n`: the one layout `mem_budget` declares and
-/// `run` carves.
+/// the body carves.
 pub struct Pcg {
     n: usize,
     k: usize,
@@ -102,7 +102,7 @@ pub struct Pcg {
     h_one: Span<f64>,
 }
 
-/// The solve's tenants carved from a lease for one `run`
+/// The solve's tenants carved from a lease for one body
 /// ([`Pcg::carve`]): it solves block after block in them.
 pub struct Solver<'a> {
     n: usize,
@@ -141,7 +141,7 @@ impl Pcg {
         }
     }
 
-    /// The tenants carved from `scratch` on gpu0, once for the `run`.
+    /// The tenants carved from `scratch` on gpu0, once for the body.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout

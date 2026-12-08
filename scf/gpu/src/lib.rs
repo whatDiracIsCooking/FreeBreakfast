@@ -5,7 +5,7 @@
 //! `fb-steps` is a thin wrapper over it, as `core_hamiltonian` is over
 //! `fb-integrals-host` (`docs/programming_model.md`, "The MainBus and its
 //! steps"): the step reads its table into [`Options`], declares the
-//! [`layout()`]'s bytes in its `mem_budget`, and in its `run` carves a
+//! [`layout()`]'s bytes in its `mem_budget`, and in its body carves a
 //! [`Loop`] from its scratch and runs it; this crate knows nothing of the
 //! bus, the config or another step.
 //!

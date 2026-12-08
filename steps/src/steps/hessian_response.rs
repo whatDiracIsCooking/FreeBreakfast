@@ -643,7 +643,7 @@ pub(crate) fn atom_batch(shared: &Shared, request: &ResponseRequest, n_gpus: usi
 
 /// The step's scratch on gpu0: the gradient pass's at the start of each
 /// kind (the derivative J/K's records), then its own, for batches of `w`
-/// coordinates. One layout for `mem_budget`'s declaration and `run`'s
+/// coordinates. One layout for `mem_budget`'s declaration and the body's
 /// carving.
 struct Tenants {
     device: Layout,

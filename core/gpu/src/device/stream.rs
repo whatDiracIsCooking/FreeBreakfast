@@ -408,7 +408,7 @@ impl Stream {
         let start = Instant::now();
         #[allow(
             clippy::disallowed_methods,
-            reason = "the step wrapper's sync after `run`, the step layer's edge (docs/gpu_layer.md, \"The runtime\")"
+            reason = "the step wrapper's sync after the body and `write`, the step layer's edge (docs/gpu_layer.md, \"The runtime\")"
         )]
         // SAFETY: a live stream.
         let status = runtime_status("wwr_stream_synchronize", || unsafe {

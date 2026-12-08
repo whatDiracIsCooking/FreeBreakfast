@@ -426,7 +426,7 @@ impl<'s> OnGpu<'s> {
 
 /// A manager call's tenants of a step's lease, carved by the call's first
 /// run and reused by every later one, so a step can make the call again
-/// within its `run` (a lease's carves last the run: `docs/memory.md`,
+/// within its body (a lease's carves last the body: `docs/memory.md`,
 /// "Step scratch"). One serves one kind of call:
 /// [`EriManager::three_center`], [`EriManager::hessian`],
 /// [`EriManager::fit`] or [`EriManager::transform_derivative`]. Its
@@ -1443,7 +1443,7 @@ impl EriManager {
     /// nothing that grows with the store's k columns, whose rows are
     /// tenants of the ERI buffer ([`Self::three_center_least`]).
     ///
-    /// A lease's carves last the step's `run`, so a step that calls
+    /// A lease's carves last the step's body, so a step that calls
     /// [`Self::fit`] and the pass lays the fit's scratch first and the
     /// pass's past it, a [`ResidentScratch`] for each, the pass's at the
     /// same `past`; either call made again reuses its own:

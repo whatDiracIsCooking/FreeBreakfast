@@ -102,7 +102,7 @@ impl DfHessianOutput {
 /// M¹, `3 n_aux²`, its pinned host end, and the pair's fitted vector d,
 /// `n_aux` pinned; under `[hessian] cross_pair_threshold`, gpu0's
 /// [`Localizing`] after them. One layout for `mem_budget`'s declaration
-/// and `run`'s carving.
+/// and the body's carving.
 fn df_hessian_layout(
     shared: &Shared,
     gpu: usize,

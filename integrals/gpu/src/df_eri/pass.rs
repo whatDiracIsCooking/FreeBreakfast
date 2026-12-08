@@ -843,7 +843,7 @@ mod tests {
     )]
     #![allow(
         clippy::disallowed_macros,
-        reason = "a test's small host tables, outside any step's run"
+        reason = "a test's small host tables, outside any step's body"
     )]
 
     use fb_core_gpu::budget::{Backing, Caps, Ledger};

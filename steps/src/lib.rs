@@ -1,5 +1,5 @@
 //! `steps`: the step layer's MainBus and every step's `mem_budget` and
-//! `run`, in one crate so the bus names every `Output` with no cycle
+//! body, in one crate so the bus names every `Output` with no cycle
 //! (`docs/programming_model.md`, "The MainBus and its steps"). Method code
 //! stays in the per-module crates the steps call: the density-fitted ERI's
 //! is `fb-integrals`, whose [`EriManager`] is `eri`'s `Output`.
@@ -15,7 +15,7 @@
 //!   mode again in the same buffers.
 //! - A step's files: each step names them and writes them at its own
 //!   end under its table's `write`, or loads them from [`Config::input`]
-//!   under `load = true`, its load its `run` (`docs/step_files.md`; the
+//!   under `load = true`, its `load` its body (`docs/step_files.md`; the
 //!   files, `write.rs`'s table).
 //! - [`Run::write`]: the run's record in [`Config::output`], `budget.txt`
 //!   and the config's and the xyz file's copies before execute mode, and
@@ -108,7 +108,7 @@
 //! with `[resources] host_compute_threads` threads (by default the host's
 //! parallelism less `host_task_threads`, floored at one) and joined
 //! when the bus drops; each writes its triangle into the step's pinned
-//! staging, so no `run` allocates one of its own (`docs/programming_model.md`,
+//! staging, so no body allocates one of its own (`docs/programming_model.md`,
 //! "CPU workers"; `docs/memory.md`, "The budget").
 //!
 //! A plan with no device behind it is budgeted exactly, every length a

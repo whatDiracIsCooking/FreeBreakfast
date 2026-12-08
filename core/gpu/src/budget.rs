@@ -2,7 +2,7 @@
 //! "The budget"). The ledger of caps and counters, the [`Budget`] handle a
 //! step's `mem_budget` allocates through, the buffers it hands back, and
 //! step scratch: declared per step, packed by the final node
-//! ([`Ledger::finish`]), lent to `run` as a [`Lease`].
+//! ([`Ledger::finish`]), lent to its body as a [`Lease`].
 //!
 //! The C++ tree's counterpart is pre-flight and the footprints,
 //! which this replaces by counting the allocations themselves.
@@ -45,10 +45,10 @@
 //! assert_eq!(tenant.len(), 1024);
 //! ```
 //!
-//! No step holds a `Budget` in execute mode: `run` is never given one, and
+//! No step holds a `Budget` in execute mode: its body is never given one, and
 //! the buffers' constructors are private to this crate, whose `budget`
 //! module alone calls the raw `wwr-sys` allocators (`clippy.toml`'s ban). What
-//! a `run` takes from the plain heap is outside the budget, small host
+//! a body takes from the plain heap is outside the budget, small host
 //! scratch by policy: the [`AllocationRecord`] a test binary installs
 //! holds it under [`RECORD_THRESHOLD`] per allocation, and the table
 //! prints an execute's peak heap growth as its unbudgeted row

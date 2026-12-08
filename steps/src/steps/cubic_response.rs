@@ -246,7 +246,7 @@ fn calls_least(dims: &Dims, aux: &BasisSet, b: usize) -> usize {
 /// The step's scratch on gpu0: the derivative J/K's records at the start
 /// of each kind, the derivative transform's past them, then its own, at
 /// [`widths`]' `(s, b, a)`. One layout for
-/// `mem_budget`'s declaration and `run`'s carving.
+/// `mem_budget`'s declaration and the body's carving.
 struct Tenants {
     device: Layout,
     pinned: Layout,

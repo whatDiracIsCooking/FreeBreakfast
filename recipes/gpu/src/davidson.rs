@@ -56,7 +56,7 @@
 //! operator's column count.
 //!
 //! **Its vectors are the caller's step scratch**, laid out by
-//! [`Davidson::new`] in `mem_budget` and again in `run`, and carved once a
+//! [`Davidson::new`] in `mem_budget` and again in the body, and carved once a
 //! run ([`Davidson::carve`]); the [`Eigensolver`] it gets solves as often
 //! as the caller asks, in them. The Ritz vectors are the caller's buffer.
 //! The operator, a function, may be any symmetric one: the orbital
@@ -109,7 +109,7 @@ const KEEP: f64 = 1e-3;
 
 /// The solve's tenants of the caller's scratch, for k pairs of an
 /// operator of order n in a subspace of at most `subspace` vectors: the
-/// one layout `mem_budget` declares and `run` carves.
+/// one layout `mem_budget` declares and the body carves.
 pub struct Davidson {
     n: usize,
     k: usize,
@@ -133,7 +133,7 @@ pub struct Davidson {
     h_one: Span<f64>,
 }
 
-/// The solve's tenants carved from a lease for one `run`
+/// The solve's tenants carved from a lease for one body
 /// ([`Davidson::carve`]): it solves as often as asked in them.
 pub struct Eigensolver<'a> {
     n: usize,
@@ -236,7 +236,7 @@ impl Davidson {
         })
     }
 
-    /// The tenants carved from `scratch` on gpu0, once for the `run`.
+    /// The tenants carved from `scratch` on gpu0, once for the body.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout

@@ -108,7 +108,7 @@ impl Mp2DfHessianOutput {
 /// bytes at two Coulomb pairs at the start of each kind, then on gpu0 D̄
 /// in the MO basis, `C D̄`, D_rel and D′ = D + 2 P_AO, and M¹, `3 n_aux²`;
 /// pinned, their host ends and d′, the fit of D′, `n_aux`. One layout for
-/// `mem_budget`'s declaration and `run`'s carving.
+/// `mem_budget`'s declaration and the body's carving.
 struct Tenants {
     device: Layout,
     pinned: Layout,

@@ -36,7 +36,7 @@
 //! Each slab's home holds its host rows and each GPU's resident rows of
 //! it; each GPU's ERI buffer, pinned staging and pass ring are the
 //! manager's beside them, shared by the slabs (`df_eri`'s `GpuState`, its
-//! own resident rows left empty). The manager runs inside a step's `run`, under the crate's lint
+//! own resident rows left empty). The manager runs inside a step's body, under the crate's lint
 //! list, as the density-fitted one does.
 
 /// The reason every host wait in the rings carries, as `df_eri`'s.

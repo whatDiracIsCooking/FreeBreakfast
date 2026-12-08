@@ -142,7 +142,7 @@ struct Transform {
 
 /// The step's scratch on gpu0: the harmonic analysis's at syevd's
 /// `lwork`, then the transform's. One layout for `mem_budget`'s
-/// declaration and `run`'s carving.
+/// declaration and the body's carving.
 fn layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic, Transform) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
@@ -513,7 +513,7 @@ impl Entry for CubicStep {
 mod tests {
     #![allow(
         clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's run"
+        reason = "a test's host data, outside any step's body"
     )]
 
     use super::{sum_rule, symmetrize};

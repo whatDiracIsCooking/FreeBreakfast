@@ -15,7 +15,7 @@
 //! tables, each class's records and the screen), laid out by
 //! `fb-integrals-sys`' table sizes and offsets.
 //!
-//! Its code runs inside a step's `run`, so the crate's `clippy.toml` is
+//! Its code runs inside a step's body, so the crate's `clippy.toml` is
 //! `fb-steps`' lint list (`docs/memory.md`, "The budget").
 
 #![forbid(unsafe_code)]

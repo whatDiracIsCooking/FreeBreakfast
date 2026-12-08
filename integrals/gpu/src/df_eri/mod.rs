@@ -88,7 +88,7 @@
 //!   with [`EriManager::mo_product_least`] the plan's question
 //!   (`docs/hessian.md`, "The CPHF's product from the MO store").
 //!
-//! It runs inside a step's `run`, so the crate carries `fb-steps`' lint
+//! It runs inside a step's body, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
 //! each an `allow` naming it, and nothing large on the plain heap
 //! (`docs/memory.md`, "The budget").

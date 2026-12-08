@@ -3,7 +3,7 @@
 //! and no GPU: `a`; `b` and `c`, which read `a`; `d`, which reads `b` and
 //! `c`; and `e`, which reads nothing. What each does comes from the bus,
 //! so one graph serves every case. The allocation record is installed, so
-//! the wrapper watches every `run` and measures each execute.
+//! the wrapper watches every body and measures each execute.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ use crate::flow::{
     StepStreams, View, locked,
 };
 
-/// The allocation record: every `run` the wrapper calls in this binary is
+/// The allocation record: every body the wrapper calls in this binary is
 /// watched, and each execute's heap growth measured.
 #[global_allocator]
 static RECORD: crate::budget::AllocationRecord = crate::budget::AllocationRecord;
@@ -32,7 +32,7 @@ const ROOMY: u64 = 1 << 40;
 /// What the fake steps are told to do.
 #[derive(Clone, Default)]
 struct Spec {
-    /// The steps whose `run` fails.
+    /// The steps whose body fails.
     fails: Vec<usize>,
     /// The steps that declare the `EriManager`'s lock.
     manager: Vec<usize>,
@@ -40,21 +40,21 @@ struct Spec {
     gpu0: Vec<usize>,
     /// The steps placed on gpu0; the rest are host steps.
     on_gpu0: Vec<usize>,
-    /// The steps whose `run` opens scopes ([`scoped_work`]).
+    /// The steps whose body opens scopes ([`scoped_work`]).
     scoped: Vec<usize>,
-    /// The steps whose `run` panics.
+    /// The steps whose body panics.
     panics: Vec<usize>,
 }
 
 struct Out {
     device: DeviceBuf<f64>,
-    /// How many times `run` ran.
+    /// How many times the body ran.
     runs: usize,
-    /// The first double of the step's scratch as each `run` found it.
+    /// The first double of the step's scratch as each body found it.
     found: Vec<f64>,
-    /// The address of the step's scratch on each `run`.
+    /// The address of the step's scratch in each body.
     address: Vec<usize>,
-    /// The locks `run` was handed, as the wrapper took them.
+    /// The locks the body was handed, as the wrapper took them.
     taken: Vec<LockId>,
     /// `a`'s runs as [`Maybe`]'s optional read found them: `None` where
     /// `a` is not planned, or for any other step.
@@ -93,11 +93,11 @@ struct TestBus {
     ledger: Ledger,
     locks: Locks,
     slots: [Slot<Out>; N],
-    /// The steps in the order their `run`s began.
+    /// The steps in the order their bodies began.
     order: Mutex<Vec<usize>>,
     /// Each fake step's own folded request as its `demands` found it.
     requested: Mutex<Vec<(&'static str, Parts)>>,
-    /// Steps inside `run` now, and the most there ever were; the same for
+    /// Steps inside their body now, and the most there ever were; the same for
     /// the holders of the manager's lock.
     running: AtomicUsize,
     most: AtomicUsize,
@@ -650,7 +650,7 @@ fn every_node_runs_once_in_a_topological_order() {
             }
             assert_eq!(runs(&plan), [replay; N]);
         }
-        // Under the record: each execute's growth measured, and no `run`
+        // Under the record: each execute's growth measured, and no body
         // past its threshold, or an execute above would have failed.
         assert!(
             plan.bus().ledger.heap_growth().is_some(),
@@ -683,7 +683,7 @@ fn a_failed_step_fails_its_successors_and_nothing_else() {
     assert_eq!(runs(&plan), [1, 0, 0, 0, 1]);
 }
 
-/// A step whose `run` panics is the execute's error, its message the
+/// A step whose body panics is the execute's error, its message the
 /// panic's, and the caller's thread does not unwind. Catches a task's
 /// panic lost by the executor's wait, or raised again on the caller.
 #[test]
@@ -806,7 +806,7 @@ fn the_execute_records_each_acquisition_and_no_take_is_contended() {
 }
 
 /// Two steps on gpu0's lock and nothing else, `x` and `y`, unordered, on
-/// a real plan over device 0: each `run` holds the lock until the other
+/// a real plan over device 0: each body holds the lock until the other
 /// has asked for it, the bus's contended takes past zero, or a second has
 /// passed.
 struct Pair {
@@ -882,8 +882,8 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
 /// lock, ready together on two workers. With the semaphores, the second
 /// is parked before its body, so neither check trips: no take is
 /// contended and the two tasks' spans are disjoint, whatever the timing,
-/// each `run` holding the lock its whole second. Without them (the
-/// plan's negative control) both trip by construction: the holder's `run`
+/// each body holding the lock its whole second. Without them (the
+/// plan's negative control) both trip by construction: the holder's body
 /// waits until the other's take has found the lock held, so that take is
 /// counted, and the other's task began before the holder's ended, two
 /// steps on gpu0 at once.
@@ -954,7 +954,7 @@ fn a_device_free_plan_budgets_a_gpu_locked_step_and_refuses_to_run_it() {
     let dry = plan(bus_with(spec.clone(), Backing::Dry, false));
     dry.budget(&executor).unwrap();
     assert_eq!(dry.bus().ledger.locks_of("a"), [LockId::Gpu(0)]);
-    // On the heap it budgets too, and its run is refused, not indexed past.
+    // On the heap it budgets too, and its body is refused, not indexed past.
     let host = plan(bus_with(spec, Backing::Host, false));
     host.budget(&executor).unwrap();
     let error = host.execute(&executor).expect_err("no device behind gpu 0");
@@ -1101,7 +1101,7 @@ fn a_steps_scopes_nest_accumulate_and_carry_across_a_fan_out() {
             );
         }
         // The top-level rows of the step's own thread sum to no more than
-        // its run.
+        // its body's time.
         let top: std::time::Duration = rows
             .iter()
             .filter(|r| r.parent.is_none() && r.gpu.is_none())

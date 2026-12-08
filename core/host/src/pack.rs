@@ -114,7 +114,7 @@ pub fn closure(preds: &[Vec<usize>]) -> Vec<Reach> {
 
 /// Mark the steps `holders`, which declare one lock, as never running at
 /// once with each other. The step wrapper takes a step's locks before its
-/// `run` and releases them only after its step-end sync, so one holder's
+/// body and releases them only after its step-end sync, so one holder's
 /// device work is finished before the next holder's begins, whichever
 /// goes first (`docs/memory.md`, "Step scratch"). Each pair of holders is
 /// then [`ordered`]; nothing else is, since the lock orders its holders

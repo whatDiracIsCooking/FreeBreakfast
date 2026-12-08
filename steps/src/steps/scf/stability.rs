@@ -220,7 +220,7 @@ fn per_column(dims: &Dims) -> usize {
 }
 
 /// The step's scratch on gpu0, for `roots` pairs and passes of `w`
-/// densities: one layout for `mem_budget`'s declaration and `run`'s
+/// densities: one layout for `mem_budget`'s declaration and the body's
 /// carving.
 struct Tenants {
     device: Layout,

@@ -450,7 +450,10 @@ fn on_one_gpu_eris_heap_is_the_rows_that_stream() {
                     "{what}, {size}-byte elements:\n{table}"
                 );
             }
-            assert!(!table.contains("given back by its run"), "{what}:\n{table}");
+            assert!(
+                !table.contains("given back by its body"),
+                "{what}:\n{table}"
+            );
             rest.push((xyz, heap - held));
         }
         // The rest of the plan's heap: B's host copy is all that moved.
@@ -557,7 +560,7 @@ fn two_gpus_give_back_the_rows_each_holds() {
         );
         assert!(
             table.contains(&format!(
-                "given back by its run, the rest kept: device {short}'s remainder holds {} of {} \
+                "given back by its body, the rest kept: device {short}'s remainder holds {} of {} \
                  units",
                 shares[short] - 1,
                 shares[short]
