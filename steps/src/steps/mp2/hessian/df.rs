@@ -441,9 +441,9 @@ fn sum_and_write(out: &mut Mp2DfHessianOutput, shared: &Shared) -> Status {
 /// The explicit part's largest element.
 impl Entry for Mp2DfHessianStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let x = 3 * dims.n_atom;
-        Vec::from([(FILE, Vec::from([TERMS.len(), x, x]))])
+        crate::files::own(Vec::from([(FILE, Vec::from([TERMS.len(), x, x]))]))
     }
 
     fn lines(out: &Mp2DfHessianOutput, _: &Shared) -> Vec<String> {

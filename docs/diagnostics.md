@@ -43,7 +43,12 @@ wrote at its end: the profile that
 built the binary, setup's, budget mode's and execute mode's times, and
 each step's `StepTime` with its scopes ("Scopes", below), every time
 integer nanoseconds and each lock by its rank's name; its rustdoc is the
-schema. A step says where its `run` time went with `scope!`, which needs
+schema. A step's `run` is the time inside its body, `compute` or `load`,
+and its `write` the time inside its write, apart from the body's and
+zero for a step that does not write ([`step.tmp.md`](step.tmp.md),
+"compute, load and write"); the binary's line of each step's times
+shows both, and `devtools/timing.py` times a step as `run` + `write` +
+`sync`. A step says where its body's time went with `scope!`, which needs
 no hook of its own, and there is no other timing mechanism inside a step:
 no fixed struct of a step's stages, no second clock.
 

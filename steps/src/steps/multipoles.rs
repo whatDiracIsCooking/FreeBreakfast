@@ -432,8 +432,8 @@ impl Entry for MultipolesStep {
     type Options = ();
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(RECORD, Vec::new())])
+    fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from([(RECORD, Vec::new())]))
     }
 
     /// A line an order and record: its components' totals, atomic units,

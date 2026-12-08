@@ -293,8 +293,8 @@ impl Entry for Mp2Step {
     type Options = ();
     const KIND: StepKind = StepKind::Energy;
 
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from(Energy::files(config, dims))
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from(Energy::files(config, dims)))
     }
 
     fn lines(out: &Mp2Output, shared: &Shared) -> Vec<String> {

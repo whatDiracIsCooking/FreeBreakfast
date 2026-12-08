@@ -389,10 +389,10 @@ impl Step<MainBus> for Mp2DensityStep {
 /// reports it.
 impl Entry for Mp2DensityStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let mut files = Vec::from(density_files(config, dims));
         files.extend(Energy::files(config, dims));
-        files
+        crate::files::own(files)
     }
 
     fn lines(out: &Mp2DensityOutput, shared: &Shared) -> Vec<String> {

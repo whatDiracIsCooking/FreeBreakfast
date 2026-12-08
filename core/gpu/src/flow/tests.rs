@@ -941,3 +941,153 @@ fn a_steps_scopes_nest_accumulate_and_carry_across_a_fan_out() {
         assert!(top <= b.run, "{top:?} > {:?}", b.run);
     }
 }
+
+/// One step, `called`, over a bus that says whether it loads and writes
+/// and whether its body fails; the step records each of its calls, `write`
+/// with whether it found the manager's lock, which it declared, still
+/// held.
+struct Calls {
+    ledger: Ledger,
+    locks: Locks,
+    slot: Slot<Mutex<Vec<&'static str>>>,
+    loads: bool,
+    writes: bool,
+    fails: bool,
+}
+
+impl Bus for Calls {
+    type Shared = Calls;
+    fn shared(&self) -> &Calls {
+        self
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+    fn loads(&self, step: &'static str) -> bool {
+        self.loads && step == Called::NAME
+    }
+    fn writes(&self, step: &'static str) -> bool {
+        self.writes && step == Called::NAME
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Called;
+
+/// `called`'s body: its record, the whole of its scratch carved, and the
+/// bus's failure.
+fn body(
+    call: &'static str,
+    out: &Mutex<Vec<&'static str>>,
+    bus: &Calls,
+    scratch: &Lease<'_>,
+) -> Status {
+    locked(out).push(call);
+    let _carved = scratch.device(0, span(0).1);
+    if bus.fails {
+        return Err(Error::numerical("told to fail"));
+    }
+    Ok(())
+}
+
+impl Step<Calls> for Called {
+    const NAME: &'static str = "called";
+    type Output = Mutex<Vec<&'static str>>;
+    type Reads = ();
+    fn slot(bus: &Calls) -> &Slot<Mutex<Vec<&'static str>>> {
+        &bus.slot
+    }
+    fn mem_budget(_: &Calls, budget: &Budget<'_>) -> Result<Mutex<Vec<&'static str>>> {
+        budget.scratch(0, Kind::Device, span(0).0.bytes());
+        budget.locks([LockId::Manager(ManagerId::Eri)]);
+        Ok(Mutex::new(Vec::new()))
+    }
+    fn compute(
+        out: &mut Mutex<Vec<&'static str>>,
+        view: &View<'_, Calls, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        body("compute", out, view.shared(), scratch)
+    }
+    fn load(
+        out: &mut Mutex<Vec<&'static str>>,
+        view: &View<'_, Calls, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        body("load", out, view.shared(), scratch)
+    }
+    /// Its record, then the scratch carved again, which a lease the body
+    /// carved would refuse, then a millisecond, so its time shows.
+    fn write(
+        out: &Mutex<Vec<&'static str>>,
+        view: &View<'_, Calls, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let held = view.shared().locks.managers[0].try_lock().is_err();
+        locked(out).push(if held { "write" } else { "write, released" });
+        let _carved = scratch.device(0, span(0).1);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        Ok(())
+    }
+}
+
+/// The wrapper's pick and its order (`docs/rules.md`, "The step
+/// contract", the wrapper's row): `load` where the bus says the step
+/// loads, else `compute`; then `write` where it writes, on a lease taken
+/// again, while the step's locks are held, so before the step-end sync
+/// and the release; a failed body writes nothing; and
+/// [`StepTime::write`](crate::flow::StepTime::write) is nonzero for a
+/// step that writes and zero for any other.
+#[test]
+fn the_wrapper_loads_or_computes_then_writes_before_the_sync() {
+    let cases: [(bool, bool, bool, &[&str]); 6] = [
+        (false, false, false, &["compute"]),
+        (false, true, false, &["compute", "write"]),
+        (true, false, false, &["load"]),
+        (true, true, false, &["load", "write"]),
+        (false, true, true, &["compute"]),
+        (true, true, true, &["load"]),
+    ];
+    for (loads, writes, fails, calls) in cases {
+        let cap = Cap {
+            written: Some(ROOMY),
+            used: ROOMY,
+            reading: None,
+        };
+        let caps = Caps {
+            device: vec![cap],
+            host: cap,
+        };
+        let bus = Arc::new(Calls {
+            ledger: Ledger::new(caps, Backing::Host, vec![0], false),
+            locks: Locks::new(&[]),
+            slot: Slot::new(),
+            loads,
+            writes,
+            fails,
+        });
+        let mut dag = Dag::new();
+        dag.add(Called);
+        let plan = dag.build(bus).unwrap();
+        let executor = Executor::new(1);
+        plan.budget(&executor).unwrap();
+        let case = format!("loads {loads}, writes {writes}, fails {fails}");
+        let times = plan.execute(&executor);
+        assert_eq!(&locked(&plan.output(Called))[..], calls, "{case}");
+        if fails {
+            assert!(times.is_err(), "{case}");
+            continue;
+        }
+        let time = &times.unwrap()[0];
+        assert_eq!(time.write > std::time::Duration::ZERO, writes, "{case}");
+    }
+}

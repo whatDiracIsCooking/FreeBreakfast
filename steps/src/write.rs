@@ -16,7 +16,7 @@
 //! | `budget.txt` | when budget mode ends | the budget table, [`Run::table`]: what `--budget-only` prints |
 //! | `config.toml` | when budget mode ends | the config's text as it was read |
 //! | the xyz file, by its own name | when budget mode ends | a copy of `[molecule] xyz` |
-//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total`, `syncs` and `blocked` (the host waits over its life and the time blocked in them) and its own `scopes`; with `sync_stages`, a stage's `total` runs to the device's end of it |
+//! | `timing.json` | after execute | the run's times: `profile` (`debug` or `release`), `setup`, `budget` and `execute`, and per step of the last execute its [`StepTime`] (`run` the body's time, `compute`'s or `load`'s, and `write` its write's apart, zero for a step that does not write) and `loaded`, whether it loaded its files rather than ran ([`Run::loaded`]), each time integer nanoseconds, each lock its rank's name (`Manager(Eri)`, `Gpu(0)`), and its `scopes`, the step's [`ScopeTime`] rows as a tree: each `name`, `level` (`info`, `debug` or `trace`), `gpu` on a fan-out's thread alone, `count`, `total`, `syncs` and `blocked` (the host waits over its life and the time blocked in them) and its own `scopes`; with `sync_stages`, a stage's `total` runs to the device's end of it |
 //! | `overlap.npy` | when the overlap writes (by default for `calculation = "overlap"`, else `[overlap] write = true`), at the step's end | S, `n_ao × n_ao` float64, a loaded step's the bytes it read |
 //! | `core_hamiltonian.npy` | when the core Hamiltonian writes (`[core_hamiltonian] write = true`), at the step's end | H = T + V, `n_ao × n_ao` float64, T and V not apart; a loaded step's the bytes it read |
 //! | `guess.npy` | when the guess writes (by default for `calculation = "guess"`, else `[guess] write = true`), at the step's end | the guess's density D, `n_ao × n_ao` float64, a loaded step's the bytes it read |
@@ -167,6 +167,7 @@ impl Run {
                     "name": s.name,
                     "loaded": self.loaded(s.name),
                     "run": ns(s.run),
+                    "write": ns(s.write),
                     "sync": ns(s.sync),
                     "began": ns(s.began),
                     "ended": ns(s.ended),

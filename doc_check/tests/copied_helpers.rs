@@ -85,13 +85,6 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "has_files",
-        &[
-            "steps/src/steps/orthogonalizer.rs",
-            "steps/src/steps/scf/mod.rs",
-        ],
-    ),
-    (
         "is_negligible",
         &[
             "integrals/host/src/s_overlap.rs",

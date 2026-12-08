@@ -485,10 +485,10 @@ impl Step<MainBus> for Mp2ResponseStep {
 /// The solve's sweeps, its true residual and z's largest element.
 impl Entry for Mp2ResponseStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let mut files = Vec::from([(RESPONSE_RECORD, Vec::new())]);
         files.extend(response_files(dims));
-        files
+        crate::files::own(files)
     }
 
     fn lines(out: &Mp2ResponseOutput, _: &Shared) -> Vec<String> {

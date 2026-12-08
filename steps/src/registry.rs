@@ -40,6 +40,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
+use crate::files::File;
 use crate::steps::{
     core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess, hessian,
     hessian_response, hessian_shell, metric, mo_store, mp2, multipoles, one_electron_cubic,
@@ -82,13 +83,17 @@ pub(crate) trait Entry: Step<MainBus> {
     /// one.
     const TABLE: &'static str = Self::NAME;
 
-    /// The step's files under `config` (`docs/step_files.md`, "Files"),
-    /// each its name and its shape: what it writes into `output` at its
-    /// end and what its load reads from `input`, an array's shape from the
-    /// dimensions, the set the config's where it picks one (`eri`'s, by
-    /// `[eri] mode`); a file that is no `.npy` is checked for its presence
-    /// alone ([`check_load`](crate::steps::check_load)).
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)>;
+    /// The step's files under `config` (`docs/step_files.md`, "Files";
+    /// `docs/step.tmp.md`, "The file list"), each its name, its shape
+    /// and the part of the `Output` it holds ([`File`]): what it writes
+    /// into `output` at its end and what its load reads from `input`, an
+    /// array's shape from the dimensions, the set the config's where it
+    /// picks one (`eri`'s, by `[eri] mode`); a file that is no `.npy` is
+    /// checked for its presence alone
+    /// ([`check_load`](crate::files::check_load)). The generic
+    /// [`load`](crate::files::load) and [`write`](crate::files::write)
+    /// walk it.
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Self::Output>>;
 
     /// Its lines after execute mode, from its `Output`, which the binary
     /// prints after the run's times.

@@ -627,8 +627,8 @@ impl Entry for StabilityStep {
     type Options = ();
     const KIND: StepKind = StepKind::Bound;
 
-    fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(RECORD, Vec::new())])
+    fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from([(RECORD, Vec::new())]))
     }
 
     fn lines(out: &StabilityOutput, _: &Shared) -> Vec<String> {

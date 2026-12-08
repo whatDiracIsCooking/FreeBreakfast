@@ -1,15 +1,16 @@
 //! `core::flow`: the step layer's steps, the slots that hold their
-//! `Output`s, the View a step's `run` reads through, and the one step DAG
+//! `Output`s, the View a step's `compute` reads through, and the one step DAG
 //! built twice on rustflow, once calling each step's `mem_budget` and once
-//! its `run` (`docs/programming_model.md`, "Steps on rustflow").
+//! its `compute` (`docs/programming_model.md`, "Steps on rustflow").
 //!
 //! A step's acquire and release are the one step wrapper, here rather than
 //! on the `MainBus`.
 //!
-//! - [`Step`]: one config table, one slot, `mem_budget` and `run`;
+//! - [`Step`]: one config table, one slot, `mem_budget`, `compute`, `load`
+//!   and `write`;
 //!   [`Slot`], its `Output` behind a lock used plainly, and its
 //!   [`StepStreams`], the streams the wrapper made for it.
-//! - [`View`]: what `run` reads, the shared setup and the `Output`s of the
+//! - [`View`]: what `compute` reads, the shared setup and the `Output`s of the
 //!   steps its [`Step::Reads`] names, and nothing else.
 //! - [`Bus`]: the run's shared object, its ledger and its [`Locks`], each
 //!   GPU's `GpuResources` and each manager's lock, which a step reaches
@@ -35,17 +36,21 @@
 //! after it: the executor parks a step whose lock is held, so no worker
 //! waits on a lock.
 //!
-//! **The wrapper.** Every `run` is entered and left by one function a step
+//! **The wrapper.** Every body is entered and left by one function a step
 //! cannot skip: make the step's device current, take the locks its
 //! `mem_budget` declared in rank order ([`crate::budget::LockId`]), never
 //! contended, since the task holds their semaphores, bind
 //! a GPU's handle workspace the first time, fill the lease in the ledger's
 //! NaN mode (no host wait: the fill's stream joined into the GPU's and the
-//! step's other streams forked from it), call `run` with the held guards,
-//! join every stream the step has into its GPU's stream and synchronize
-//! that one, once per GPU, and only then release the locks.
-//! So a finished node is finished device work, and the DAG's edges order
-//! everything between steps.
+//! step's other streams forked from it), call [`Step::load`] where the bus
+//! says the step loads and [`Step::compute`] where it does not, with the
+//! held guards, then, where that returned without error and the bus says
+//! the step writes, [`Step::write`], timed apart
+//! ([`StepTime::write`]); join every stream the step has into its GPU's
+//! stream and synchronize that one, once per GPU, failed or not, and only
+//! then release the locks (`docs/step.tmp.md`, "The wrapper and the
+//! locks"). So a finished node is finished device work and complete
+//! files, and the DAG's edges order everything between steps.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -172,8 +177,8 @@ const fn manager_index(id: ManagerId) -> usize {
 
 /// The run's locks: each GPU's `GpuResources` inside its `Mutex`, and each
 /// manager's lock. The wrapper alone takes them, in rank order, before a
-/// `run`; a step reaches a GPU's handles only through the guards in its
-/// [`Held`], and `run` can reach no `Mutex` here, even when the bus puts
+/// `compute`; a step reaches a GPU's handles only through the guards in its
+/// [`Held`], and `compute` can reach no `Mutex` here, even when the bus puts
 /// the locks where its View can see them:
 ///
 /// ```compile_fail,E0616
@@ -250,7 +255,7 @@ impl Locks {
 
     /// Call `f` with GPU `gpu`'s resources under its lock, in budget mode: a
     /// size query, which needs the live handles (`syevd_lwork`). `budget`
-    /// is the proof of the mode, and `run` is never given one.
+    /// is the proof of the mode, and `compute` is never given one.
     #[debug_requires(lt!(gpu, self.gpus.len()), "gpu is a GPU of the run")]
     pub fn query<R>(
         &self,
@@ -264,7 +269,7 @@ impl Locks {
 }
 
 /// The shared object of a run: what setup filled, the ledger, and the
-/// locks. A step's `run` is handed a [`View`], never the bus.
+/// locks. A step's `compute` is handed a [`View`], never the bus.
 pub trait Bus: Send + Sync + Sized + 'static {
     /// What setup fills and every step may read without declaring it: the
     /// config, the dimensions.
@@ -281,6 +286,16 @@ pub trait Bus: Send + Sync + Sized + 'static {
     /// whole run, off by default (`docs/diagnostics.md`, "Scopes"). With
     /// it off a run takes no sync a stage would.
     fn sync_stages(&self) -> bool {
+        false
+    }
+    /// Whether the step named `step` loads its files in this execute
+    /// ([`Step::load`] in place of [`Step::compute`]); false by default.
+    fn loads(&self, _step: &'static str) -> bool {
+        false
+    }
+    /// Whether the step named `step` writes its files ([`Step::write`]
+    /// after its body); false by default.
+    fn writes(&self, _step: &'static str) -> bool {
         false
     }
 }
@@ -346,10 +361,10 @@ impl<O> Deref for Read<'_, O> {
 pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// The step's name: its row of the budget table and its node.
     const NAME: &'static str;
-    /// What outlives the step's `run`: what other steps read, or what
+    /// What outlives the step's `compute`: what other steps read, or what
     /// carries over a replay. `'static`, so it cannot hold a lease.
     type Output: Send + Sync + 'static;
-    /// The steps whose `Output`s `run` reads: a tuple of steps, each `S`
+    /// The steps whose `Output`s `compute` reads: a tuple of steps, each `S`
     /// or `Option<S>` ([`Reading`]), `()` for none. The DAG's edges are
     /// exactly these, an optional one's where its step is planned.
     type Reads: ReadSet<B>;
@@ -366,7 +381,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     }
 
     /// Charge what the step's `Output` holds and allocate it, declare the
-    /// step's scratch and the locks its `run` takes, and return the
+    /// step's scratch and the locks its `compute` takes, and return the
     /// `Output`; the wrapper puts it in the slot. Budget mode calls it once.
     /// It reads the dimensions, the step's options and the caps, never
     /// another step's `Output`.
@@ -389,7 +404,8 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// it declared, on its `streams`'s streams and its held GPUs' streams. It
     /// has no `Budget`, so it allocates nothing budgeted; `scratch` is a
     /// borrow, so it keeps none of it; and it has no bus, so it takes no
-    /// lock.
+    /// lock. The wrapper calls it, or [`Step::load`] in its place, never
+    /// both (`docs/step.tmp.md`, "compute, load and write").
     ///
     /// # Errors
     /// The step's failure: the steps that read it are then skipped.
@@ -400,6 +416,47 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
         streams: &StepStreams,
         scratch: &crate::budget::Lease<'_>,
     ) -> Status;
+
+    /// The step's files read in place of its work, into the buffers
+    /// [`Step::compute`] fills, so a loaded `Output` equals a computed
+    /// one: called where [`Bus::loads`] says so, on a plan's first execute
+    /// alone. Until a step's files are declared it is the work itself, a
+    /// step that has not moved its load out of `compute` branching there
+    /// (the milestone's transitional default).
+    ///
+    /// # Errors
+    /// A file's failure, or the work's.
+    fn load(
+        out: &mut Self::Output,
+        view: &View<'_, B, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &crate::budget::Lease<'_>,
+    ) -> Status {
+        Self::compute(out, view, held, streams, scratch)
+    }
+
+    /// The step's files written from what its `Output` holds, after
+    /// [`Step::compute`] or [`Step::load`] returned without error, where
+    /// [`Bus::writes`] says so, under the step's locks and before the
+    /// step-end sync: nothing the body returns reaches it. `scratch` is
+    /// a lease of the step's region taken again, nothing carved in it, so
+    /// the write relies on nothing the body left there; what the body
+    /// enqueued is still in flight, and a write's device read joins the
+    /// step's streams before it. Nothing by default, a step that has not
+    /// moved its write out of `compute` writing there.
+    ///
+    /// # Errors
+    /// A file that cannot be written, or a download's failure.
+    fn write(
+        _out: &Self::Output,
+        _view: &View<'_, B, Self>,
+        _held: &mut Held<'_>,
+        _streams: &StepStreams,
+        _scratch: &crate::budget::Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
 }
 
 /// A tuple of [`Reading`]s: what a step declares it reads.
@@ -565,7 +622,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
     }
 }
 
-/// What a step's `run` is handed: what setup filled, and the `Output`s of
+/// What a step's `compute` is handed: what setup filled, and the `Output`s of
 /// the steps it declared. Not the bus.
 ///
 /// A read of a step its `Reads` does not name does not compile:
@@ -649,7 +706,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 /// }
 /// ```
 ///
-/// Nor does a `run` that reaches through its View for the bus, and so for
+/// Nor does a `compute` that reaches through its View for the bus, and so for
 /// a GPU's `Mutex`:
 ///
 /// ```compile_fail,E0616

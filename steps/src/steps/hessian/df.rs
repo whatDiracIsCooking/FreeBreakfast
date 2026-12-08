@@ -514,11 +514,9 @@ fn write_df_files(out: &DfHessianOutput, shared: &Shared) -> Status {
 /// Its three terms' files (the module doc's "Its files").
 impl Entry for DfHessianStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let x = 3 * dims.n_atom;
-        std::iter::once(THREE_CENTER)
-            .chain(CROSS)
-            .map(|file| (file, Vec::from([x, x])))
-            .collect()
+        let files = std::iter::once(THREE_CENTER).chain(CROSS);
+        crate::files::own(files.map(|file| (file, Vec::from([x, x]))))
     }
 }

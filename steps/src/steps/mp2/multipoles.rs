@@ -85,7 +85,7 @@ impl Entry for Mp2MultipolesStep {
     type Options = ();
     const KIND: StepKind = StepKind::Property;
 
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         MultipolesStep::files(config, dims)
     }
 

@@ -34,8 +34,8 @@
 //! and `hessian_shell_metric_first.npy`, each store as the layout lays it
 //! out, one-dimensional, written at the step's end when it writes.
 //! The layout is not written: a load lays it out again from the basis and
-//! the geometry, at the same threshold, and reads the stores in place of
-//! the build. A step that holds no second or no first derivative has no
+//! the geometry, at the same threshold, and the generic load reads the
+//! stores in place of the build. A step that holds no second or no first derivative has no
 //! files: its plan's `load` or `write` is refused.
 
 use std::ops::Range;
@@ -49,7 +49,8 @@ use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{Entry, read_file, write_file};
+use crate::files::{self, File, HostArray};
+use crate::steps::Entry;
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -130,19 +131,6 @@ impl HessianShellOutput {
             &self.kinetic_first,
             &self.potential_first,
             &self.metric_first,
-        ]
-    }
-
-    /// The stores in [`FILES`]' order, to fill.
-    fn stores_mut(&mut self) -> [&mut [f64]; 7] {
-        [
-            &mut self.overlap,
-            &mut self.kinetic,
-            &mut self.potential,
-            &mut self.overlap_first,
-            &mut self.kinetic_first,
-            &mut self.potential_first,
-            &mut self.metric_first,
         ]
     }
 }
@@ -292,11 +280,7 @@ impl Step<MainBus> for HessianShellStep {
         })
     }
 
-    /// The store, or, loading, the step's files in its place; then its
-    /// files when it writes.
-    ///
-    /// # Errors
-    /// A file's `Io`.
+    /// The store, built a run of atoms at a time.
     fn compute(
         out: &mut HessianShellOutput,
         view: &View<'_, MainBus, Self>,
@@ -305,88 +289,100 @@ impl Step<MainBus> for HessianShellStep {
         _: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let lengths = lengths(&shared.dims);
-        if shared.loads(Self::NAME) {
-            for ((file, len), store) in FILES.iter().zip(lengths).zip(out.stores_mut()) {
-                read_file::<Self>(shared, file, &[len], store)?;
-            }
-        } else {
-            let _build = scope!(info, "one-electron store");
-            let layout = &out.layout;
-            let basis = &shared.basis;
-            let charges = point_charges(&shared.molecule);
-            let whole = second_derivative_runs(shared, layout).is_none();
-            let first = holds_first_derivatives(shared);
-            for atom in 0..shared.dims.n_atom {
-                let atoms = atom..atom + 1;
-                shared.host_pool().install(|| {
-                    if whole {
-                        let (st, v) = (
-                            layout.invariant_run(atoms.clone()),
-                            layout.potential_run(atoms.clone()),
-                        );
-                        layout.overlap_into(basis, atoms.clone(), &mut out.overlap[st.clone()]);
-                        layout.kinetic_into(basis, atoms.clone(), &mut out.kinetic[st]);
-                        layout.potential_en_into(
-                            basis,
-                            &charges,
-                            atoms.clone(),
-                            &mut out.potential[v],
-                        );
-                    }
-                    if first {
-                        layout.overlap_first_into(basis, atoms.clone(), &mut out.overlap_first);
-                        layout.kinetic_first_into(basis, atoms.clone(), &mut out.kinetic_first);
-                        layout.potential_en_first_into(
-                            basis,
-                            &charges,
-                            atoms,
-                            &mut out.potential_first,
-                        );
-                    }
-                });
-            }
-            if let Some(aux) = &shared.aux {
-                shared
-                    .host_pool()
-                    .install(|| metric_first_into(aux, &mut out.metric_first));
-            }
-            let held: usize = out.stores().iter().map(|s| s.len()).sum();
-            log::info!(
-                "step '{}': V keeps {} of {} shell pairs, dropped bound {:.3e}; {} bytes{}",
-                Self::NAME,
-                layout.kept_pairs(),
-                layout.pairs(),
-                layout.dropped_bound(),
-                held * size_of::<f64>(),
-                match (whole, first) {
-                    (true, true) => "",
-                    (true, false) => ", no first derivative but M¹: hessian_response builds them",
-                    (false, true) => {
-                        ", the first derivatives alone: one_electron_hessian builds the second"
-                    }
-                    (false, false) => {
-                        ", M¹ alone: one_electron_hessian builds the second derivatives and \
-                         hessian_response the first"
-                    }
+        let _build = scope!(info, "one-electron store");
+        let layout = &out.layout;
+        let basis = &shared.basis;
+        let charges = point_charges(&shared.molecule);
+        let whole = second_derivative_runs(shared, layout).is_none();
+        let first = holds_first_derivatives(shared);
+        for atom in 0..shared.dims.n_atom {
+            let atoms = atom..atom + 1;
+            shared.host_pool().install(|| {
+                if whole {
+                    let (st, v) = (
+                        layout.invariant_run(atoms.clone()),
+                        layout.potential_run(atoms.clone()),
+                    );
+                    layout.overlap_into(basis, atoms.clone(), &mut out.overlap[st.clone()]);
+                    layout.kinetic_into(basis, atoms.clone(), &mut out.kinetic[st]);
+                    layout.potential_en_into(basis, &charges, atoms.clone(), &mut out.potential[v]);
                 }
-            );
+                if first {
+                    layout.overlap_first_into(basis, atoms.clone(), &mut out.overlap_first);
+                    layout.kinetic_first_into(basis, atoms.clone(), &mut out.kinetic_first);
+                    layout.potential_en_first_into(
+                        basis,
+                        &charges,
+                        atoms,
+                        &mut out.potential_first,
+                    );
+                }
+            });
         }
-        for ((file, len), store) in FILES.iter().zip(lengths).zip(out.stores()) {
-            write_file::<Self>(shared, file, &[len], store)?;
+        if let Some(aux) = &shared.aux {
+            shared
+                .host_pool()
+                .install(|| metric_first_into(aux, &mut out.metric_first));
         }
+        let held: usize = out.stores().iter().map(|s| s.len()).sum();
+        log::info!(
+            "step '{}': V keeps {} of {} shell pairs, dropped bound {:.3e}; {} bytes{}",
+            Self::NAME,
+            layout.kept_pairs(),
+            layout.pairs(),
+            layout.dropped_bound(),
+            held * size_of::<f64>(),
+            match (whole, first) {
+                (true, true) => "",
+                (true, false) => ", no first derivative but M¹: hessian_response builds them",
+                (false, true) => {
+                    ", the first derivatives alone: one_electron_hessian builds the second"
+                }
+                (false, false) => {
+                    ", M¹ alone: one_electron_hessian builds the second derivatives and \
+                     hessian_response the first"
+                }
+            }
+        );
         Ok(())
+    }
+
+    fn load(
+        out: &mut HessianShellOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &HessianShellOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// The stores' files (the module doc's "Its files").
+/// The stores' files (the module doc's "Its files"), each one-dimensional.
 impl Entry for HessianShellStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        FILES
-            .into_iter()
-            .zip(lengths(dims))
-            .map(|(file, len)| (file, Vec::from([len])))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<HessianShellOutput>> {
+        let stores: [HostArray<HessianShellOutput>; 7] = [
+            (|o| &o.overlap, |o| &mut o.overlap),
+            (|o| &o.kinetic, |o| &mut o.kinetic),
+            (|o| &o.potential, |o| &mut o.potential),
+            (|o| &o.overlap_first, |o| &mut o.overlap_first),
+            (|o| &o.kinetic_first, |o| &mut o.kinetic_first),
+            (|o| &o.potential_first, |o| &mut o.potential_first),
+            (|o| &o.metric_first, |o| &mut o.metric_first),
+        ];
+        (FILES.into_iter().zip(lengths(dims)).zip(stores))
+            .map(|((file, len), access)| File::host(file, Vec::from([len]), false, access))
             .collect()
     }
 }

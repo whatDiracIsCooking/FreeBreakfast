@@ -5,7 +5,7 @@
 //! ([`Scope::end`]) syncs the streams it is given first, under the run's
 //! [`Bus::sync_stages`](crate::flow::Bus::sync_stages) alone.
 //!
-//! The step wrapper sets a thread-local step context around `run`
+//! The step wrapper sets a thread-local step context around `compute`
 //! ([`collect`]); [`fan_out`](crate::flow::fan_out) installs the caller's
 //! on each of its threads, tagged with the GPU's index ([`on_gpu`]). A
 //! scope on a thread with no context records nothing and still pushes its
@@ -89,7 +89,7 @@ pub struct ScopeTime {
     pub name: &'static str,
     /// Its level: the step-end line that prints it.
     pub level: Level,
-    /// Its parent's index in the step's rows; `None` at the top of `run`.
+    /// Its parent's index in the step's rows; `None` at the top of `compute`.
     pub parent: Option<usize>,
     /// The GPU index of the fan-out thread it ran on, or of the thread its
     /// parent's did; `None` on the step's own thread.
@@ -128,7 +128,7 @@ thread_local! {
     static CONTEXT: RefCell<Option<Context>> = const { RefCell::new(None) };
 }
 
-/// The rows a step's tree is made with room for, before `run`, so a step
+/// The rows a step's tree is made with room for, before `compute`, so a step
 /// with no more scopes than this grows nothing inside it.
 const ROWS: usize = 64;
 
@@ -149,7 +149,7 @@ fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Run a step's `run`, `f`, with a step context for `step` on this thread,
+/// Run a step's `compute`, `f`, with a step context for `step` on this thread,
 /// its stages synced at their ends with `sync`, and its rows when it
 /// returns, a parent before its children; and print them, a line per row
 /// at its level, indented under its parent.

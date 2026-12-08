@@ -1306,8 +1306,8 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
 /// The batch, the phase's regime and the part's largest element.
 impl Entry for Mp2HessianAmplitudesStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from(files(config, dims))
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from(files(config, dims)))
     }
 
     fn lines(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Vec<String> {

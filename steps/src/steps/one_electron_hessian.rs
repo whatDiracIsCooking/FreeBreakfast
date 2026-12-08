@@ -25,8 +25,9 @@
 //! `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`
 //! and `nuclear_repulsion_hessian.npy`, each term `3 n_atom × 3 n_atom` in
 //! C order as it is held, written at the step's end when it writes, each
-//! under a temporary name then renamed. A load reads them in place of the
-//! integrals and writes the bytes it read.
+//! under a temporary name then renamed, by the generic write. The generic
+//! load reads them in place of the integrals, and a loaded step writes the
+//! bytes it read.
 
 use std::ops::Range;
 
@@ -38,7 +39,7 @@ use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::hessian::{read_square, write_square};
+use crate::files::{self, File, HostArray};
 use crate::steps::hessian_shell::{HessianShellStep, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
 use crate::steps::scf::ScfStep;
@@ -162,18 +163,6 @@ impl Step<MainBus> for OneElectronHessianStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if shared.loads(Self::NAME) {
-            let terms = [
-                &mut out.kinetic,
-                &mut out.potential,
-                &mut out.overlap,
-                &mut out.nuclear_repulsion,
-            ];
-            for (file, term) in FILES.into_iter().zip(terms) {
-                read_square::<Self>(shared, file, term)?;
-            }
-            return write_files(out, shared);
-        }
         let scf = view.read(ScfStep);
         let n = shared.dims.n_ao;
         let store = view.read(HessianShellStep);
@@ -240,36 +229,43 @@ impl Step<MainBus> for OneElectronHessianStep {
             .copy_from_slice(&fb_basis::molecule::nuclear_repulsion_hessian(
                 &shared.molecule,
             ));
-        write_files(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut OneElectronHessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &OneElectronHessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// The four terms' files into `output` when the step writes, at its end
-/// (`docs/step_files.md`, "Writing").
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_files(out: &OneElectronHessianOutput, shared: &Shared) -> Status {
-    let terms = [
-        out.kinetic(),
-        out.potential(),
-        out.overlap(),
-        out.nuclear_repulsion(),
-    ];
-    for (file, term) in FILES.into_iter().zip(terms) {
-        write_square::<OneElectronHessianStep>(shared, file, term)?;
-    }
-    Ok(())
-}
-
-/// The four terms' files (the module doc's "Its files").
+/// The four terms' files (the module doc's "Its files"), each in C order.
 impl Entry for OneElectronHessianStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        let x = 3 * dims.n_atom;
-        FILES
-            .into_iter()
-            .map(|file| (file, Vec::from([x, x])))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<OneElectronHessianOutput>> {
+        let shape = Vec::from([3 * dims.n_atom, 3 * dims.n_atom]);
+        let terms: [HostArray<OneElectronHessianOutput>; 4] = [
+            (|o| &o.kinetic, |o| &mut o.kinetic),
+            (|o| &o.potential, |o| &mut o.potential),
+            (|o| &o.overlap, |o| &mut o.overlap),
+            (|o| &o.nuclear_repulsion, |o| &mut o.nuclear_repulsion),
+        ];
+        (FILES.into_iter().zip(terms))
+            .map(|(file, access)| File::host(file, shape.clone(), true, access))
             .collect()
     }
 }

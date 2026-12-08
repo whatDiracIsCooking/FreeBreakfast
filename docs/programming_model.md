@@ -1365,7 +1365,9 @@ A step is the smallest unit with its own budget and no host sync inside its
 syncs nothing. A computation that must wait for part of itself on the host
 is two steps, the wait the edge between them, which the wrapper's sync after
 `run` provides. The exceptions are named, each an `allow` at its call: a
-step reading a solver's flag after its last enqueue, the `EriManager`'s
+step reading a solver's flag after its last enqueue, a step's `write`
+reading a device array for its file after the step's last enqueue (the
+generic write's download, `steps/src/files.rs`), the `EriManager`'s
 ring waiting on one ring buffer's copy, and a loop deciding on the host reading
 its turn's scalars once per turn ([`rules.md`](rules.md), "Design"). A chain
 of launches on one stream is not a sync, so it stays one step.

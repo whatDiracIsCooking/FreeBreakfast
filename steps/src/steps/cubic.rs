@@ -471,9 +471,9 @@ impl Entry for CubicStep {
     type Options = ();
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let x = 3 * dims.n_atom;
-        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x, x]))])
+        crate::files::own([(RECORD, Vec::new()), (FILE, Vec::from([x, x, x]))])
     }
 
     fn lines(out: &CubicOutput, _: &Shared) -> Vec<String> {

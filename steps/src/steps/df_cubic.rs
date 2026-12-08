@@ -948,7 +948,7 @@ fn metric_first(
 /// Its six parts' files (the module doc's "Its files").
 impl Entry for DfCubicStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        cube_files(&DF, dims)
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(cube_files(&DF, dims))
     }
 }

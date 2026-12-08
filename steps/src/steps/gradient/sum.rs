@@ -159,8 +159,11 @@ impl Entry for GradientStep {
     type Options = ();
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([dims.n_atom, 3]))])
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from([
+            (RECORD, Vec::new()),
+            (FILE, Vec::from([dims.n_atom, 3])),
+        ]))
     }
 
     fn lines(out: &GradientOutput, _: &Shared) -> Vec<String> {

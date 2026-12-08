@@ -258,14 +258,14 @@ impl Step<MainBus> for DfGradientStep {
 /// and `fitted_pairs.npy` (the module doc's "Its files").
 impl Entry for DfGradientStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
-        Vec::from([
+        crate::files::own(Vec::from([
             (DF_RECORD, Vec::new()),
             (THREE_CENTER, Vec::from([dims.n_atom, 3])),
             (METRIC_WEIGHT, Vec::from([q, q])),
             (PAIRS, Vec::from([q, n_occ, n_occ])),
-        ])
+        ]))
     }
 
     fn lines(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {

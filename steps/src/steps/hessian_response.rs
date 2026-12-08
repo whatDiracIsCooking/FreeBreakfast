@@ -2359,10 +2359,8 @@ fn pack_oo(stack: &[f64], (n, o): (usize, usize), range: Range<usize>, into: &mu
 /// matrix (the module doc's "Its files").
 impl Entry for HessianResponseStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        std::iter::once((RECORD, Vec::new()))
-            .chain(array_files(config, dims))
-            .collect()
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(std::iter::once((RECORD, Vec::new())).chain(array_files(config, dims)))
     }
 
     fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
@@ -2627,7 +2625,9 @@ mod tests {
         let (n, x) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
         let names = |run: &crate::Run| {
             let shared = run.plan.bus().shared();
-            HessianResponseStep::files(&shared.config, &shared.dims)
+            (HessianResponseStep::files(&shared.config, &shared.dims).into_iter())
+                .map(|f| (f.name, f.shape))
+                .collect::<Vec<_>>()
         };
         let (before, after) = (names(&off), names(&on));
         assert_eq!(before.len(), 8, "the record and the seven arrays");

@@ -23,12 +23,15 @@ CUDA: the check is one card's, and `cuda` is the preset it builds.
 `compare` applies the rule to three runs already made, each a run
 directory (its `fbf_output/timing.json` and `run.log`).
 
-The rule, per step, its time `run` + `sync` from `timing.json` (the time
-inside the step and its wrapper's sync, so a step that enqueues and returns
-is timed to the device's end of it): a step whose candidate time is over
-1 s FAILS where that time is more than 10% above both main runs; where the
-two main runs differ by more than 10% (of the faster) the comparison is
-VOID for that step, and the step is to be run again. 10% is what the check
+The rule, per step, its time `run` + `write` + `sync` from `timing.json`
+(the time inside the step's body, inside its write and in its wrapper's
+sync, so a step that enqueues and returns is timed to the device's end of
+it, and a step whose write moved out of its body is timed as before; a
+record from before `write` was timed apart has none, and counts it zero): a
+step whose candidate time is over 1 s FAILS where that time is more than
+10% above both main runs; where the two main runs differ by more than 10%
+(of the faster) the comparison is VOID for that step, and the step is to be
+run again. 10% is what the check
 is for: a refactor's regressions are structural (a pass walked twice, a
 narrowed batch, a lost overlap), each tens of percent of a step. Beside
 the times it prints each step's batch widths and pass counts as the run
@@ -106,7 +109,8 @@ class Record:
 
 
 def load_timing(path: Path) -> dict[str, float]:
-    """Each step's `run` + `sync` from a `timing.json`, in seconds (a name
+    """Each step's `run` + `write` + `sync` from a `timing.json`, in seconds
+    (`write` zero where the record has none; a name
     that appears twice summed). Refuses a debug build's record and a step
     that loaded its files, whose own time is zero."""
     if not path.is_file():
@@ -121,7 +125,8 @@ def load_timing(path: Path) -> dict[str, float]:
     for step in doc.get("steps", []):
         if step.get("loaded"):
             raise CannotRun(f"{path}: step {step['name']!r} loaded its files")
-        seconds = (int(step["run"]) + int(step["sync"])) / 1e9
+        ns = int(step["run"]) + int(step.get("write", 0)) + int(step["sync"])
+        seconds = ns / 1e9
         times[step["name"]] = times.get(step["name"], 0.0) + seconds
     return times
 
