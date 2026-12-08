@@ -29,8 +29,12 @@
 //!   for the LIVVOs alone): `LᵀSL = I` and `C_occᵀ S L = 0` to 1e-10, the
 //!   IAOs' rounding two decades under, and the LIVVOs' `⟨l|F|l⟩`
 //!   ascending, `localization.json`'s `livvo` object the `Output`'s, and
-//!   `localization_livvo.molden` written. Their numbers against PySCF
-//!   are the fixture case's.
+//!   `localization_livvo.molden` written. The canonical virtuals' `t_val`
+//!   each in `[0, 1]` to 1e-12 and summing to `v` to 1e-10, the products'
+//!   rounding over 19 sums of squares; each LIVVO's populations summing
+//!   to one to 1e-10, `LᵀSL = I`'s bar; and water's two LIVVOs read as σ*
+//!   on O and one H each, a different H each, the C++ step's check. Their
+//!   numbers against PySCF are the fixture case's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -162,7 +166,8 @@ fn water_at(exponent: i32, mode: &str, livvo: bool) {
     );
     assert!(run.plan.output(ScfStep).converged());
     if livvo {
-        let livvo = local.livvo().expect("the LIVVOs");
+        let extras = local.livvo().expect("the LIVVOs");
+        let livvo = extras.orbitals();
         let (l, v) = (livvo.c(), livvo.n_cols());
         let gram = mul(&transpose(l, n, v), &mul(&s, l, n, n, v), v, n, v);
         let overlap = mul(&transpose(&c[..n * m], n, m), &mul(&s, l, n, n, v), m, n, v);
@@ -180,6 +185,7 @@ fn water_at(exponent: i32, mode: &str, livvo: bool) {
         let after = json["livvo"]["functional_after"].as_f64().unwrap();
         assert_eq!(after.to_bits(), livvo.functional_after().to_bits());
         assert!(dir.join("localization_livvo.molden").is_file());
+        livvo_extras(&json["livvo"], extras, (n - m, v, shared.dims.n_atom));
         println!("water: {v} LIVVOs, <l|F|l> {energies:.6?}, |LᵀSL - I|, |C_occᵀ S L| {off:.1e}");
     }
     println!(
@@ -187,6 +193,56 @@ fn water_at(exponent: i32, mode: &str, livvo: bool) {
         local.sweeps()
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Water's valence characters and LIVVO bonds, in the record as in the
+/// `Output` (`r` virtuals, `v` LIVVOs, `n_atom` atoms): the module's bars.
+fn livvo_extras(json: &Value, livvo: &fb_steps::Livvo, (r, v, n_atom): (usize, usize, usize)) {
+    let t_val = livvo.valence_character();
+    let written: Vec<f64> = (json["valence_character"].as_array().unwrap().iter())
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    assert!(
+        t_val.len() == r
+            && written
+                .iter()
+                .zip(t_val)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "the record's valence characters are not the Output's"
+    );
+    let sum: f64 = t_val.iter().sum();
+    assert!(
+        t_val.iter().all(|t| (-1e-12..=1.0 + 1e-12).contains(t)) && (sum - v as f64).abs() <= 1e-10,
+        "t_val {t_val:?} not in [0, 1] or not summing to {v}"
+    );
+    let populations = livvo.populations();
+    for (j, q) in populations.chunks(4 * n_atom).enumerate() {
+        let total: f64 = q.iter().sum();
+        assert!(
+            (total - 1.0).abs() <= 1e-10,
+            "LIVVO {j}'s populations sum to {total}"
+        );
+    }
+    // Each LIVVO a σ* on O (atom 0) and one H, a different H each.
+    let bonds = json["bonds"].as_array().unwrap();
+    assert_eq!(bonds.len(), v, "the bonds");
+    let mut on_hydrogen = vec![false; n_atom];
+    for bond in bonds {
+        let atoms: Vec<u64> = (bond["centers"].as_array().unwrap().iter())
+            .map(|c| c["atom"].as_u64().unwrap())
+            .collect();
+        assert!(
+            bond["kind"] == "sigma" && atoms.len() == 2 && atoms.contains(&0),
+            "a LIVVO not σ* on O and one H: {bond}"
+        );
+        let h = atoms.iter().copied().max().unwrap() as usize;
+        assert!(!on_hydrogen[h], "two LIVVOs on atom {h}");
+        on_hydrogen[h] = true;
+    }
+    println!(
+        "water: t_val {t_val:.4?} summing to {sum:.12}, bonds {}",
+        json["bonds"]
+    );
 }
 
 /// Water at `L_2` and `L_4` over Mulliken populations, the first with its

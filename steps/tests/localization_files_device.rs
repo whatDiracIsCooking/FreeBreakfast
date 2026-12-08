@@ -23,7 +23,8 @@
 //! the `Output`'s and the SCF's within `1e-15` relative, the format's
 //! half-unit in the last digit; never read back, it is no file a load
 //! needs. The LIVVOs (`livvo = true`) are the
-//! record's `livvo` object, their coefficients among its doubles, so
+//! record's `livvo` object, their coefficients, the virtuals' valence
+//! characters and the LIVVOs' populations among its doubles, so
 //! bitwise too, and `localization_livvo.molden` the same bytes.
 
 #![allow(
@@ -99,7 +100,13 @@ fn waters_localization_round_trips_through_its_files() {
         bitwise(b.orbital_energies(), a.orbital_energies()),
         "the loaded orbital energies"
     );
-    let (la, lb) = (a.livvo().unwrap(), b.livvo().unwrap());
+    let (xa, xb) = (a.livvo().unwrap(), b.livvo().unwrap());
+    assert!(
+        bitwise(xb.valence_character(), xa.valence_character())
+            && bitwise(xb.populations(), xa.populations()),
+        "the loaded valence characters and LIVVO populations"
+    );
+    let (la, lb) = (xa.orbitals(), xb.orbitals());
     assert!(
         bitwise(lb.c(), la.c()) && bitwise(lb.orbital_energies(), la.orbital_energies()),
         "the loaded LIVVOs"
