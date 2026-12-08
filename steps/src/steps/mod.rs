@@ -27,7 +27,6 @@ pub mod guess;
 pub mod hessian;
 pub mod hessian_response;
 pub mod hessian_shell;
-pub mod localization;
 pub mod metric;
 pub mod mo_store;
 pub mod mp2;
@@ -39,7 +38,6 @@ pub mod one_electron_hessian;
 pub mod orthogonalizer;
 pub mod overlap;
 pub mod scf;
-pub mod stability;
 
 use std::path::Path;
 
@@ -153,12 +151,12 @@ fn lines_of<S: Report>(plan: &Plan<MainBus>, times: &[StepTime]) -> Vec<String> 
 static REPORTS: [Reporter; 22] = [
     Reporter::of::<eri::EriStep>(),
     Reporter::of::<scf::ScfStep>(),
-    Reporter::of::<localization::LocalizationStep>(),
-    Reporter::of::<stability::StabilityStep>(),
-    Reporter::of::<gradient::DfGradientStep>(),
-    Reporter::of::<gradient::GradientStep>(),
+    Reporter::of::<scf::localization::LocalizationStep>(),
+    Reporter::of::<scf::stability::StabilityStep>(),
+    Reporter::of::<gradient::df::DfGradientStep>(),
+    Reporter::of::<gradient::sum::GradientStep>(),
     Reporter::of::<hessian_response::HessianResponseStep>(),
-    Reporter::of::<hessian::HessianStep>(),
+    Reporter::of::<hessian::sum::HessianStep>(),
     Reporter::of::<cubic::CubicStep>(),
     Reporter::of::<mp2::Mp2PairsStep>(),
     Reporter::of::<mp2::Mp2Step>(),

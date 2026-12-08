@@ -165,31 +165,34 @@ pub use steps::cubic::{CubicOutput, CubicStep};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
 pub use steps::eri::{Eri, EriStep};
-pub use steps::gradient::{DfGradientOutput, DfGradientStep, GradientOutput, GradientStep};
+pub use steps::gradient::df::{DfGradientOutput, DfGradientStep};
+pub use steps::gradient::sum::{GradientOutput, GradientStep};
 pub use steps::guess::{GuessOutput, GuessStep};
-pub use steps::hessian::{DfHessianOutput, DfHessianStep, HessianOutput, HessianStep};
+pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
+pub use steps::hessian::sum::{HessianOutput, HessianStep};
 pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
 pub use steps::hessian_shell::{HessianShellOutput, HessianShellStep};
-pub use steps::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::mo_store::{MoStoreOutput, MoStoreStep};
 pub use steps::mp2::hessian::amplitudes::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
 pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};
 pub use steps::mp2::hessian::response::{Mp2HessianResponseOutput, Mp2HessianResponseStep};
 pub use steps::mp2::hessian::sum::{Mp2HessianOutput, Mp2HessianStep};
+pub use steps::mp2::multipoles::Mp2MultipolesStep;
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::mp2_gradient::{
     Mp2DensityOutput, Mp2DensityStep, Mp2DfGradientOutput, Mp2DfGradientStep, Mp2GradientOutput,
     Mp2GradientStep, Mp2LagrangianOutput, Mp2LagrangianStep, Mp2ResponseOutput, Mp2ResponseStep,
 };
-pub use steps::multipoles::{Moments, Mp2MultipolesStep, MultipolesOutput, MultipolesStep};
+pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
+pub use steps::scf::localization::{LocalizationOutput, LocalizationStep};
+pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 pub use steps::scf::{ScfOutput, ScfStep};
-pub use steps::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 
 /// The DAG `bus`'s config asks for. `calculation = "overlap"` is the
 /// overlap alone and `"guess"` the guess alone; otherwise the one-electron

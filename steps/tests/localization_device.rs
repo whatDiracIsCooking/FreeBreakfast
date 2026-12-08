@@ -2,7 +2,7 @@
 //! over cc-pVDZ-JKFIT, its occupied orbitals localized at both exponents
 //! under the NaN fill and the allocation record, written and read back.
 //! The sweep body against PySCF's maximum is the fixture case in
-//! `src/steps/localization.rs`; this is the step on the chain: its order,
+//! `src/steps/scf/localization.rs`; this is the step on the chain: its order,
 //! its products, and that what it wrote is orthonormal localized orbitals.
 //!
 //! **The bars, by analysis, one run.**

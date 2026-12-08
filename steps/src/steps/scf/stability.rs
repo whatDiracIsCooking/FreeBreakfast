@@ -536,9 +536,9 @@ struct Record {
 /// is of another kind, or holds other than `roots` eigenvalues and
 /// residuals a kind.
 fn read_record(shared: &Shared, kind: StabilityKind, roots: usize) -> Result<Record> {
-    let record = super::read_record::<StabilityStep, Record>(shared, RECORD)?;
+    let record = crate::steps::read_record::<StabilityStep, Record>(shared, RECORD)?;
     let refused = |why: String| Error::config(format!("[stability] load = true: {why}"));
-    let path = super::input::<StabilityStep>(shared)?.join(RECORD);
+    let path = crate::steps::input::<StabilityStep>(shared)?.join(RECORD);
     let (singlet, triplet) = kinds(kind);
     if record.kind != kind
         || record.singlet.is_some() != singlet

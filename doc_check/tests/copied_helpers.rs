@@ -88,7 +88,7 @@ const COPIES: &[(&str, &[&str])] = &[
         "has_files",
         &[
             "steps/src/steps/orthogonalizer.rs",
-            "steps/src/steps/scf.rs",
+            "steps/src/steps/scf/mod.rs",
         ],
     ),
     (
@@ -133,13 +133,13 @@ const COPIES: &[(&str, &[&str])] = &[
         "read_record",
         &[
             "steps/src/steps/hessian_response.rs",
-            "steps/src/steps/scf.rs",
+            "steps/src/steps/scf/mod.rs",
         ],
     ),
     (
         "rows",
         &[
-            "steps/src/steps/hessian.rs",
+            "steps/src/steps/hessian/sum.rs",
             "steps/src/steps/mp2/hessian/sum.rs",
         ],
     ),
@@ -151,13 +151,13 @@ const COPIES: &[(&str, &[&str])] = &[
         "subspace",
         &[
             "orbital_opt/gpu/src/follow.rs",
-            "steps/src/steps/stability.rs",
+            "steps/src/steps/scf/stability.rs",
         ],
     ),
     (
         "sum_rule",
         &[
-            "steps/src/steps/hessian.rs",
+            "steps/src/steps/hessian/sum.rs",
             "steps/src/steps/mp2/hessian/sum.rs",
         ],
     ),
