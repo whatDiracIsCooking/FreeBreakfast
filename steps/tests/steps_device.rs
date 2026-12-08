@@ -176,7 +176,7 @@ fn the_metric_reaches_every_gpu(devices: &str) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\ndevices = {devices}\n"
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\nwrite = false\n[resources]\ndevices = {devices}\n"
     );
     let config = fb_steps::Config::parse(&text, &dir).unwrap();
     let physical = config.resources.devices.clone();
