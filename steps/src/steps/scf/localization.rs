@@ -59,8 +59,8 @@
 //! steps"). `L` before and after and the sweeps are summed over the
 //! blocks.
 //!
-//! **Inputs.** S is the overlap's on gpu0; each block's C and orbital
-//! energies come from the SCF's host copies, staged and uploaded.
+//! **Inputs.** S, and each block's C and orbital energies, are the
+//! overlap's and the SCF's on gpu0, read in place.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"): `localization.json`,
 //! `mode` and `exponent`, which are a report's, and `functional_before`,
@@ -74,7 +74,7 @@
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
-//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) on the host, `L` before and after and the sweeps, summed over the blocks | each block's: its input, `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
+//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) on the host, `L` before and after and the sweeps, summed over the blocks | each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
 
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -185,20 +185,10 @@ fn set_record(out: &mut LocalizationOutput, _: &Shared, record: serde_json::Valu
     Ok(())
 }
 
-/// One block's layout at `n` AOs, `n_atom` atoms and width `m`: the
-/// device scratch and its pinned ends, after what `dev` and `pin` hold.
-/// `mem_budget` declares the layouts' bytes, `run` carves its spans: the
-/// input's two the caller's, which stages it, the rest
-/// [`localize_block`]'s.
-pub(crate) struct BlockLayout {
-    /// C's block, `n × m`, then its `m` orbital energies.
-    pub(crate) input: Span<f64>,
-    /// The input's pinned end.
-    pub(crate) h_input: Span<f64>,
-    pub(crate) spans: BlockSpans,
-}
-
-/// The tenants [`localize_block`] carves.
+/// One block's layout at `n` AOs, `n_atom` atoms and width `m`, the
+/// tenants [`localize_block`] carves: the device scratch and its pinned
+/// ends, after what `dev` and `pin` hold. `mem_budget` declares the
+/// layouts' bytes, `compute` carves them.
 pub(crate) struct BlockSpans {
     w: Span<f64>,
     pops: Span<f64>,
@@ -228,11 +218,9 @@ pub(crate) fn block_layout(
     n: usize,
     n_atom: usize,
     m: usize,
-) -> BlockLayout {
+) -> BlockSpans {
     let (nm, m2, tensor) = (n * m, m * m, n_atom * m * m);
-    let input = dev.span(nm + m);
-    let h_input = pin.span(nm + m);
-    let spans = BlockSpans {
+    BlockSpans {
         w: dev.span(nm),
         pops: dev.span(tensor),
         pops_pong: dev.span(tensor),
@@ -251,11 +239,6 @@ pub(crate) fn block_layout(
         h_scalars: pin.span(1 + m2),
         h_t: pin.span(nm),
         h_order: pin.span(m),
-    };
-    BlockLayout {
-        input,
-        h_input,
-        spans,
     }
 }
 
@@ -301,21 +284,21 @@ fn check_dims(dims: &Dims) -> Status {
     Ok(())
 }
 
-/// The block's inputs as handed to [`localize_block`]: the options, the
-/// overlap, the uploaded input (C's block, `n × m`, then its `m` orbital
-/// energies) and the block's place.
+/// The block's inputs as handed to [`localize_block`], each on gpu0: the
+/// options, the overlap, C's block (`n × m`), its `m` orbital energies
+/// and the block's place.
 pub(crate) struct Block<'a, S, I> {
     pub(crate) options: &'a options::LocalizationTable,
     pub(crate) s: &'a S,
-    pub(crate) input: &'a I,
+    pub(crate) c: &'a I,
+    pub(crate) epsilon: &'a I,
     /// AOs.
     pub(crate) n: usize,
     /// The block's width.
     pub(crate) m: usize,
 }
 
-/// Localize one block whose C and orbital energies the caller has
-/// uploaded into `block.input`, and write its sorted columns
+/// Localize one block of C, and write its sorted columns
 /// into `c_host` (`n × m`): the module doc's
 /// loop, on gpu0's guarded stream.
 ///
@@ -327,9 +310,10 @@ pub(crate) struct Block<'a, S, I> {
     "localize_block: c_host holds n × m"
 )]
 #[requires(
-    le!(block.n * block.m + block.m, block.input.len()),
-    "localize_block: input holds n × m and m"
+    le!(block.n * block.m, block.c.len()),
+    "localize_block: c holds n × m"
 )]
+#[requires(le!(block.m, block.epsilon.len()), "localize_block: epsilon holds m")]
 pub(crate) fn localize_block<S, I>(
     gpu: &mut GpuResources,
     shared: &Shared,
@@ -348,8 +332,7 @@ where
     // In range: check_dims refused an n m, an m² n_atom past i32.
     let (ni, mi) = (n as i32, m as i32);
     let dev = |span| scratch.device(GPU0, span);
-    let c_b = part(block.input, 0, n * m);
-    let eps = part(block.input, n * m, m);
+    let (c_b, eps) = (part(block.c, 0, n * m), part(block.epsilon, 0, m));
     let (mut w, mut pops, mut pops_pong) = (dev(spans.w), dev(spans.pops), dev(spans.pops_pong));
     let (mut u, mut u_pong, mut v) = (dev(spans.u), dev(spans.u_pong), dev(spans.v));
     let (mut cos, mut sin) = (dev(spans.cos), dev(spans.sin));
@@ -554,19 +537,7 @@ impl Step<MainBus> for LocalizationStep {
         let (mut dev, mut pin) = (Layout::new(), Layout::new());
         for (b0, b1) in blocks(dims) {
             let m = b1 - b0;
-            let BlockLayout {
-                input,
-                h_input,
-                spans,
-            } = block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
-            // The block's C and orbital energies, from the SCF's host
-            // copies; the `Pending` is dropped, its pinned end a tenant of the
-            // lease.
-            let mut staged = scratch.pinned(GPU0, h_input);
-            staged[..n * m].copy_from_slice(&scf.c()[n * b0..n * b1]);
-            staged[n * m..].copy_from_slice(&scf.epsilon()[b0..b1]);
-            let mut input = scratch.device(GPU0, input);
-            drop(gpu.stream().upload(&mut input, staged)?);
+            let spans = block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
             let info = localize_block(
                 gpu,
                 shared,
@@ -575,7 +546,8 @@ impl Step<MainBus> for LocalizationStep {
                 &Block {
                     options,
                     s: overlap.s(),
-                    input: &input,
+                    c: &part(scf.c_device(), n * b0, n * m),
+                    epsilon: &part(scf.epsilon_device(), b0, m),
                     n,
                     m,
                 },
@@ -713,8 +685,10 @@ pub(crate) mod tests {
             let (n, m) = (dims.n_ao, dims.n_beta);
             let (mut dev, mut pin) = (Layout::new(), Layout::new());
             block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
+            let _: (Span<f64>, Span<f64>) = (dev.span(n * m + m), pin.span(n * m + m));
+            let _: Span<f64> = pin.span(n * n);
             budget.scratch(GPU0, Kind::Device, dev.bytes());
-            budget.scratch(GPU0, Kind::Pinned, pin.bytes() + n * n * 8 + 64);
+            budget.scratch(GPU0, Kind::Pinned, pin.bytes());
             budget.locks([LockId::Gpu(GPU0)]);
             Ok(ProbeOutput {
                 s: budget.device(GPU0, n * n),
@@ -737,12 +711,10 @@ pub(crate) mod tests {
             let (c, shape) = fixture(&format!("pm_{name}_c"));
             assert_eq!(shape, [n, m], "{name}: the fixture's C");
             let (mut dev, mut pin) = (Layout::new(), Layout::new());
-            let BlockLayout {
-                input,
-                h_input,
-                spans,
-            } = block_layout(&mut dev, &mut pin, n, shared.dims.n_atom, m);
-            // S's staging, after the block's own pinned tenants.
+            let spans = block_layout(&mut dev, &mut pin, n, shared.dims.n_atom, m);
+            // The fixture's C and its orbital energies, staged, and S's
+            // staging, after the block's own tenants.
+            let (input, h_input) = (dev.span::<f64>(n * m + m), pin.span::<f64>(n * m + m));
             let s_span = pin.span::<f64>(n * n);
             let gpu = held.gpu(GPU0);
             let mut staged_s = scratch.pinned(GPU0, s_span);
@@ -762,7 +734,8 @@ pub(crate) mod tests {
                 &Block {
                     options: shared.options::<LocalizationStep>(),
                     s: &out.s,
-                    input: &input,
+                    c: &part(&input, 0, n * m),
+                    epsilon: &part(&input, n * m, m),
                     n,
                     m,
                 },
