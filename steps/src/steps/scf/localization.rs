@@ -75,15 +75,17 @@
 //! `functional_after`, `sweeps` and `orbital_energies`, each column's
 //! `G_ii` ([`record::Record`]), each double in its shortest round-trip form;
 //! `localized_orbitals.npy`, `C_local`, `n_ao × n_alpha`, the host copy's
-//! bytes; and `localization.molden`, a report ([`record::molden`]): one list,
-//! which the generic write writes at the step's end when it writes (by
-//! default), and the generic load reads in place of the sweeps, the
-//! report's fields and the Molden text never read back. `mem_budget` refuses a `localization.json` that is not the
+//! bytes; and `localization.molden`, a report ([`record::molden`]), the
+//! localized orbitals then the SCF's virtuals, copied from its host copy
+//! after the sweeps or the load ([`record::virtuals`]): one list, which
+//! the generic write writes at the step's end when it writes (by default),
+//! and the generic load reads in place of the sweeps, the report's fields
+//! and the Molden text never read back. `mem_budget` refuses a `localization.json` that is not the
 //! record, so a dry budget does too.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
-//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, `L` before and after and the sweeps, summed over the blocks; under `livvo`, the LIVVOs' same | under `"ibo"` or `livvo`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends; under `livvo`, last, the VVOs' and their block's ([`livvo`]) |
+//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, where the step writes the SCF's virtuals and their ε after them, `L` before and after and the sweeps, summed over the blocks; under `livvo`, the LIVVOs' same | under `"ibo"` or `livvo`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends; under `livvo`, last, the VVOs' and their block's ([`livvo`]) |
 
 use contracts::requires;
 use fb_basis::BasisSet;
@@ -117,7 +119,7 @@ use iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 use livvo::{livvo_layout, livvo_output, localize_virtuals};
 
 use record::{LIVVO_MOLDEN, MOLDEN, ORBITALS, RECORD, Record};
-use record::{livvo_molden, molden, record, set_record};
+use record::{livvo_molden, molden, record, set_record, virtuals};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -141,14 +143,14 @@ impl LocalizationOutput {
     /// columns ascending in `⟨i|F|i⟩`.
     #[must_use]
     pub fn c(&self) -> &[f64] {
-        &self.c_host
+        &self.c_host[..self.c_host.len() / self.energies.len() * self.n_cols]
     }
 
     /// `⟨i|F|i⟩` of each localized orbital, hartree, in `C_local`'s column
     /// order: the sort key, ascending within each block.
     #[must_use]
     pub fn orbital_energies(&self) -> &[f64] {
-        &self.energies
+        &self.energies[..self.n_cols]
     }
 
     /// The localized columns: `n_alpha`, a closed shell's `n_beta`.
@@ -448,9 +450,12 @@ impl Step<MainBus> for LocalizationStep {
         budget.scratch(GPU0, Kind::Device, dev.bytes());
         budget.scratch(GPU0, Kind::Pinned, pin.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
+        // Where it writes, the SCF's virtuals too, the Molden file's.
+        let writes = shared.config.writes(Self::NAME);
+        let cols = if writes { n } else { dims.n_alpha };
         Ok(LocalizationOutput {
-            c_host: budget.heap(n * dims.n_alpha),
-            energies: budget.heap(dims.n_alpha),
+            c_host: budget.heap(n * cols),
+            energies: budget.heap(cols),
             before: 0.0,
             after: 0.0,
             sweeps: 0,
@@ -541,6 +546,7 @@ impl Step<MainBus> for LocalizationStep {
             let iao = (*minimal, a, c_iao);
             localize_virtuals(gpu, shared, scratch, spans, iao, &block, livvo)?;
         }
+        virtuals(out, &scf);
         Ok(())
     }
 
@@ -551,7 +557,9 @@ impl Step<MainBus> for LocalizationStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        files::load(out, view, held, streams, scratch)
+        files::load(out, view, held, streams, scratch)?;
+        virtuals(out, &view.read(ScfStep));
+        Ok(())
     }
 
     fn write(
@@ -574,7 +582,7 @@ impl Entry for LocalizationStep {
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<LocalizationOutput>> {
         let shape = Vec::from([dims.n_ao, dims.n_alpha]);
-        let get: HostArray<LocalizationOutput> = (|o| &o.c_host, |o| &mut o.c_host);
+        let get: HostArray<LocalizationOutput> = (|o| o.c(), LocalizationOutput::c_mut);
         let c = File::host(ORBITALS, shape, false, get);
         let mut files = Vec::from([
             File::record(RECORD, record, set_record),

@@ -11,11 +11,15 @@
 //! double in its shortest round-trip form and reading it back exactly,
 //! with no arithmetic between them. Nothing reads the localization, so
 //! there is no downstream product: the round trip is the whole test.
-//! `localization.molden`, a report built from that `Output` and the run's
-//! atoms and basis, is so the same bytes from the loaded step; its
-//! energies, written to 16 significant digits, are the `Output`'s within
-//! `1e-15` relative, the format's half-unit in the last digit; never read
-//! back, it is no file a load needs. The LIVVOs (`livvo = true`) are the
+//! `localization.molden`, a report built from that `Output`, the SCF's
+//! virtuals and the run's atoms and basis, is so the same bytes from the
+//! loaded step, and the writer's (`fb_io::molden::write`) of the localized
+//! orbitals then the SCF's canonical virtuals at occupation 0, its
+//! localized part the bytes of the localized orbitals' file alone (the
+//! file before #3006); the energies, written to 16 significant digits, are
+//! the `Output`'s and the SCF's within `1e-15` relative, the format's
+//! half-unit in the last digit; never read back, it is no file a load
+//! needs. The LIVVOs (`livvo = true`) are the
 //! record's `livvo` object, their coefficients among its doubles, so
 //! bitwise too, and `localization_livvo.molden` the same bytes.
 
@@ -29,7 +33,7 @@ mod common;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, LocalizationStep, run};
+use fb_steps::{Config, LocalizationStep, ScfStep, run};
 
 /// Water's localization, its table last.
 const LOCALIZATION: &str = concat!(
@@ -49,7 +53,9 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// the run's bitwise, field for field, and `Run::write` writing none of
 /// the step's files, so those the helper read back were written by its
 /// `run`. `localization.molden` holds the `n_alpha` localized orbitals at
-/// occupation 2 and their energies, and the loaded step writes its bytes;
+/// occupation 2 and their energies, then the SCF's virtuals at 0 and
+/// theirs, the writer's text of those columns, and the loaded step writes
+/// its bytes;
 /// a load without it passes a dry setup. Then a `localization.json` that
 /// is not the record is refused at a dry setup, naming the table and the
 /// file.
@@ -121,24 +127,45 @@ fn waters_localization_round_trips_through_its_files() {
             .map(|v| v.trim().parse().unwrap())
             .collect()
     };
+    let (n, k) = (dims.n_ao, dims.n_alpha);
+    let scf = ran.plan.output(ScfStep);
+    let want = [a.orbital_energies(), &scf.epsilon()[k..]].concat();
     let energies = field("Ene=");
     assert_eq!(
         energies.len(),
-        dims.n_alpha,
-        "an orbital a localized column"
+        n,
+        "an orbital a localized or virtual column"
     );
-    for (e, want) in energies.iter().zip(a.orbital_energies()) {
+    for (e, want) in energies.iter().zip(&want) {
         assert!((e - want).abs() <= 1e-15 * want.abs(), "{e} against {want}");
     }
-    assert!(a.orbital_energies().is_sorted(), "a closed shell's ascend");
-    assert!(field("Occup=").iter().all(|&o| o == 2.0), "doubly occupied");
+    assert!(want.is_sorted(), "a closed shell's ascend");
+    let occupations: Vec<f64> = (0..n).map(|j| if j < k { 2.0 } else { 0.0 }).collect();
+    assert_eq!(
+        field("Occup="),
+        occupations,
+        "doubly occupied, then virtual"
+    );
     assert!(
         molden.starts_with("[Molden Format]\n[Atoms] AU\nO ")
             && molden.contains("[5D7F]\n[9G]\n[MO]\n"),
         "the sections"
     );
     let rows = molden.lines().skip_while(|l| *l != "[MO]").count() - 1;
-    assert_eq!(rows, dims.n_alpha * (4 + dims.n_ao), "the [MO] section");
+    assert_eq!(rows, n * (4 + n), "the [MO] section");
+    let shared = ran.plan.bus().shared();
+    let text = |c: &[f64], e: &[f64], o: &[f64]| {
+        let mut text = Vec::new();
+        let atoms = shared.molecule.atoms();
+        fb_io::molden::write(&mut text, atoms, &shared.basis, c, e, o).unwrap();
+        String::from_utf8(text).unwrap()
+    };
+    let c = [a.c(), &scf.c()[n * k..]].concat();
+    assert_eq!(molden, text(&c, &want, &occupations), "the writer's text");
+    assert!(
+        molden.starts_with(&text(a.c(), a.orbital_energies(), &occupations[..k])),
+        "the localized orbitals' text is the file of them alone"
+    );
 
     let input = common::fresh_output("localization_files_device_molden");
     std::fs::create_dir(&input).unwrap();
