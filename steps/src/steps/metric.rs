@@ -62,6 +62,7 @@ impl Step<MainBus> for MetricStep {
     const NAME: &'static str = "metric";
     type Output = MetricOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<MetricOutput> {
         &bus.metric

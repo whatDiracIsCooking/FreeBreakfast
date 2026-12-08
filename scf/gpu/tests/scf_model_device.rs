@@ -241,6 +241,7 @@ impl Step<ModelBus> for ModelProbe {
     const NAME: &'static str = "model";
     type Output = ModelOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &ModelBus) -> &Slot<ModelOutput> {
         &bus.probe

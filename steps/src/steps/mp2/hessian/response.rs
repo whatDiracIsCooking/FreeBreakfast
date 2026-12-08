@@ -33,8 +33,7 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu};
 
-/// The response part's terms' names, in [`Mp2HessianResponseOutput::terms`]'
-/// order.
+/// The response part's terms' names, as [`Mp2HessianResponseOutput::terms`] orders them.
 const RESPONSE_TERMS: [&str; 8] = [
     "first_order_y",
     "first_order_fock",
@@ -344,6 +343,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         Mp2ResponseStep,
         Mp2HessianAmplitudesStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2HessianResponseOutput> {
         &bus.mp2_hessian_response
@@ -354,7 +354,8 @@ impl Step<MainBus> for Mp2HessianResponseStep {
     }
 
     /// Its calls' least of the ERI buffer: the store of Γ against the
-    /// derivative integrals, its fit, and the derivative J/K at P.
+    /// derivative integrals, its fit, and the derivative J/K at P; and of
+    /// `hessian_response` its whole stacks and a tighter tolerance.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some((_, a, v)), Some(aux), Ok(())) = (
@@ -373,27 +374,25 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
         on.bytes(EriStep, device, pinned);
+        on.request(HessianResponseStep, super::REQUEST);
     }
 
-    /// On the heap the terms and their sum, `8 (3 n_atom)²` doubles, the
-    /// seven stacks, `7 n_mo² 3 n_atom` and the field's three columns of
-    /// the first five, `15 n_mo²`, F̃'s two blocks, `(n_act² + n_vir²)
-    /// (3 n_atom + 3)`, the field's terms and their sum, `9 · 3 (3 n_atom +
-    /// 3)`,
-    /// `L⁻ᵀ Γ` and the fit's partner, `n_aux n_act n_vir`
-    /// each, and its weight, `n_aux²`; on gpu0 the
-    /// tenants of `ResponseTenants`, the run `s` `hessian_response`'s atom
-    /// batch. The manager's lock and every GPU's; the two derivative calls'
-    /// batches are tenants of the ERI buffer, which the `eri` step makes at
-    /// the least this step demands of it.
+    /// On the heap the terms and their sum, `8 (3 n_atom)²` doubles, the seven
+    /// stacks, `7 n_mo² 3 n_atom` and the field's three columns of the first
+    /// five, `15 n_mo²`, F̃'s two blocks, `(n_act² + n_vir²) (3 n_atom + 3)`,
+    /// the field's terms and their sum, `9 · 3 (3 n_atom + 3)`, `L⁻ᵀ Γ` and the
+    /// fit's partner, `n_aux n_act n_vir` each, and its weight, `n_aux²`; on
+    /// gpu0 the tenants of `ResponseTenants`, the run `s` `hessian_response`'s
+    /// atom batch. The manager's lock and every GPU's; the two derivative
+    /// calls' batches are tenants of the ERI buffer, which the `eri` step makes
+    /// at the least this step demands of it.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or `[eri]`, under a calculation
-    /// other than `"mp2_hessian"`, or with `mp2_response` loaded, which
-    /// keeps no `G(P_AO)`.
-    /// `Unsupported`: a basis past the derivative kernels
-    /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
-    /// a call's least ([`EriManager::lambda_derivative_fits`],
+    /// `InvalidConfig` with no `[mp2]` or `[eri]`, under a calculation other
+    /// than `"mp2_hessian"`, or with `mp2_response` loaded, which keeps no
+    /// `G(P_AO)`. `Unsupported`: a basis past the derivative kernels
+    /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under a
+    /// call's least ([`EriManager::lambda_derivative_fits`],
     /// [`EriManager::jk_derivative_fits`]).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianResponseOutput> {
         let config = &shared.config;

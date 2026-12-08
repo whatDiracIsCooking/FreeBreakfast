@@ -149,6 +149,7 @@ impl Step<MainBus> for DfHessianStep {
         HessianShellStep,
         OverlapStep,
     );
+    type Request = crate::Terms;
 
     fn slot(bus: &MainBus) -> &Slot<DfHessianOutput> {
         &bus.df_hessian
@@ -189,9 +190,8 @@ impl Step<MainBus> for DfHessianStep {
     ///
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
-        let options = shared.options::<HessianStep>();
-        let config = &shared.config;
-        if options.terms && (config.writes(Self::NAME) || config.loads(Self::NAME)) {
+        let (terms, config) = (budget.request::<crate::Terms>().0, &shared.config);
+        if terms && (config.writes(Self::NAME) || config.loads(Self::NAME)) {
             let key = if config.loads(Self::NAME) {
                 "load"
             } else {
@@ -222,7 +222,7 @@ impl Step<MainBus> for DfHessianStep {
         let x = 3 * shared.dims.n_atom;
         Ok(DfHessianOutput {
             three_center: budget.heap(x * x),
-            exchange: options.terms.then(|| budget.heap(x * x)),
+            exchange: terms.then(|| budget.heap(x * x)),
             cross: [budget.heap(x * x), budget.heap(x * x)],
             pairs: 0,
         })

@@ -251,6 +251,7 @@ impl Step<Run> for EriS {
     const STREAMS: usize = 2;
     type Output = Eri;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Eri> {
         &bus.eri
@@ -350,6 +351,7 @@ impl Step<Run> for VectorProbe {
     const NAME: &'static str = "vector";
     type Output = VectorOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<VectorOutput> {
         &bus.vector
@@ -412,6 +414,7 @@ impl Step<Run> for HfProbe {
     const NAME: &'static str = "hf";
     type Output = HfOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<HfOutput> {
         &bus.hf
@@ -912,6 +915,7 @@ impl Step<Run> for FitStep {
     const NAME: &'static str = "fit_alone";
     type Output = StoreOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<StoreOutput> {
         &bus.fit
@@ -949,6 +953,7 @@ impl Step<Run> for ThreeCenterStep {
     const NAME: &'static str = "three_center_alone";
     type Output = StoreOutput;
     type Reads = (EriS, FitStep);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<StoreOutput> {
         &bus.three
@@ -997,6 +1002,7 @@ impl Step<Run> for BothStep {
     const NAME: &'static str = "fit_then_three_center";
     type Output = StoreOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<StoreOutput> {
         &bus.both

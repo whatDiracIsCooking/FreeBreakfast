@@ -180,6 +180,14 @@ fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
         .add(MoStoreStep)
         .add(HessianShellStep)
         .add(HessianResponseStep);
+    if config.calculation == Some(fb_steps::Calculation::Mp2Hessian) {
+        // What the DF-MP2 Hessian's amplitudes and response ask of it.
+        let stacks = fb_steps::ResponseRequest {
+            stacks: true,
+            ..Default::default()
+        };
+        dag.request(HessianResponseStep, stacks);
+    }
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag
         .build(MainBus::setup(config, Backing::Real).unwrap())
@@ -368,7 +376,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
     let plan = executed("h2o_skew_ccpvdz", |config| {
         assert_eq!(
             config.options::<fb_steps::HessianStep>().tolerance,
-            common::TIGHT_CPHF
+            Some(common::TIGHT_CPHF)
         );
         // `calculation = "mp2_hessian"`, `[mp2]` at its defaults: the
         // chemical core frozen.

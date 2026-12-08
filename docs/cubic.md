@@ -24,8 +24,8 @@ row in [`rules.md`](rules.md), "The cubic force constants".
 | The fit | Robust: the fitted coefficients d and c_ij are stationary parameters of the energy, and their first-order responses d^x and c^x_ij enter as U^x does | The energy is then linear in each integral, h, S's connection aside, (mn\|P) and (P\|Q), so each group is integral derivatives at a weight. With the fit relaxed instead, the explicit third and second derivatives carry the fit's cross terms, products such as `R^xy_ij · M⁻¹ R^z_ij`, which need a second-derivative store uncontracted in P for every pair of coordinates, never formed. The two partitions differ by 0.15 on the model, the sums agree |
 | How the terms are grouped | By the order of the integral derivative a term contracts: E3 the third derivatives at the gradient's weights, E2 the second at first-order weights, E1 the first at products of two first-order quantities, E0 none ("The equations") | Each group is one kind of pass: E3 the third-derivative kernels once, E2 the Hessian's passes at first-order weights a coordinate at a time, E1 first-derivative walks, E0 BLAS over the MO stacks |
 | The orbitals' connection | The symmetric one, `C(δ) = C Σ(δ)^{-1/2} exp(−κ(δ))`, Σ the MO overlap and κ antisymmetric with vir-occ blocks alone | It is the Hessian's: U^x's occ-occ block `−½ S^x` is that connection's first order. S^xyz and S^xy then enter only through W and W^z |
-| The CPHF's tolerance | `[hessian] tolerance` defaults to 1e-10 under `calculation = "cubic"`, a set value kept; no `[cubic]` key for it | The 2n + 1 cubic is first order in the CPHF's residual ("The CPHF's residual"); 1e-6 leaves 1e-5 on an element. This is the DF-MP2 Hessian's precedent ([`mp2_hessian.md`](mp2_hessian.md), "The decisions"), one key whose default the calculation sets |
-| Which blocks of the first-order matrices are read | U^x's vir-occ block, S^x whole, F^[x] = F^(x) + G(D^x) on its occupied columns (vir-occ and occ-occ) | The equations read no other block: F^[x]'s vir-vir block is never contracted, which `hessian_response` keeps anyway under `[hessian] first_order_fock` (#2797), the cubic's reads its occupied columns |
+| The CPHF's tolerance | The cubic's steps request a ceiling of 1e-10 of `hessian_response`, which lowers `[hessian] tolerance`'s default to it, a set value kept; no `[cubic]` key for it | The 2n + 1 cubic is first order in the CPHF's residual ("The CPHF's residual"); 1e-6 leaves 1e-5 on an element. This is the DF-MP2 Hessian's precedent ([`mp2_hessian.md`](mp2_hessian.md), "The decisions"), a reader's request folded by the planner ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
+| Which blocks of the first-order matrices are read | U^x's vir-occ block, S^x whole, F^[x] = F^(x) + G(D^x) on its occupied columns (vir-occ and occ-occ) | The equations read no other block: F^[x]'s vir-vir block is never contracted, which `hessian_response` keeps anyway where the cubic's steps request its first-order stacks (#2797, #2919), the cubic's reads its occupied columns |
 | Translational invariance | Used wherever it removes work in the host integrals; the three-centre kernel's form is the probe's (#2795) | As the gradient's and the Hessian's ("Translational invariance") |
 | The reference | A Richardson central difference of the analytic DF-RHF Hessian, generated and committed with its generator (`tools/emit/rhf_cubic_reference.py`, #2796), loaded by the device test, never recomputed | The policy of the derivative tests; PySCF has no analytic cubic, and the analytic Hessian is held to PySCF's at 1e-7 ([`hessian.md`](hessian.md), "The bars") |
 
@@ -333,7 +333,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 
 | What | Size, doubles | Where |
 |---|---|---|
-| U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, under `[hessian] first_order_fock` (`HessianTable::first_order_fock`, #2797); a batch on the device |
+| U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, kept where the cubic's steps request them (`ResponseRequest::first_order`, #2797, #2919); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
 | `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `v^z`, `n_aux n_occ² 3 s`, the largest at scale, beside a slab of its atoms' `B^[z]`, `3 n_aux n_occ²` an atom; a block of `b` left factors' transform, `n_aux n_ao b n_occ`; the whole stacks and the fit's constants) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized, the run widened first at a block of one and a slab of one atom, since a run makes every block's transform again, then the block, then the slab (#2838); unset, the Hessian's limit raised to a run of one atom, so the step never refuses a molecule for it and logs a run of one at `warn` |
 | c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); for E1's fit terms by pairs (item 3) `df_cubic` holds a pair of runs' c^x, on the host and transposed on gpu0 for the exchange metric's row-dots, and a run's Coulomb stores `d^x ⊗ δ_ij`: run a's from its first-order call, each later run b's formed again by the call with neither pass (`EriManager::cubic_first_order` takes each as asked), `m (m − 1) / 2` runs over m runs, none at one run |
@@ -458,11 +458,14 @@ stores do not take. An optional `[cubic]` table:
 |---|---|---|
 | `terms` | `false` | Write the four groups beside their sum, each with Coulomb and exchange apart where it has them |
 
-Under `calculation = "cubic"`, `[hessian] tolerance` defaults to 1e-10
-("The CPHF's residual"); a set value is kept. `[hessian]
-first_order_fock` is set, and `first_order_fock = false` beside `[cubic]`
-is refused, `InvalidConfig`. `[scf]`, `[eri]`,
-`[gradient]` and the rest of `[hessian]` keep their defaults.
+Under `calculation = "cubic"`, the cubic's steps that read
+`hessian_response` request of it its first-order stacks and a CPHF
+tolerance of at most 1e-10 ("The CPHF's residual"), folded by the
+planner (`REQUEST` in `steps/src/steps/cubes.rs`; [`step.tmp.md`](step.tmp.md),
+"Demands and requests"): unset, `[hessian] tolerance` is 1e-10; a set
+value is kept. `[hessian] first_order_fock` is no key, refused by name,
+`InvalidConfig`. `[scf]`, `[eri]`, `[gradient]` and the rest of
+`[hessian]` keep their defaults.
 `examples/cubic.toml` runs it on water (#2806).
 
 ### Steps
@@ -480,8 +483,8 @@ hessian_shell ─┬─ one_electron_cubic
 - **`one_electron_cubic`**, a host step with no lock: E3's and E2's
   one-electron parts and V_nn's third derivative (#2801). Its `Output` is
   the terms apart, each `(3 n_atom)³` on the host heap, E2's already
-  summed over the splits, and its plan is refused without `[hessian]
-  first_order_fock`.
+  summed over the splits; it requests the response's first-order
+  stacks, as `df_cubic` and `cubic_response` do.
 - **`df_cubic`**, on every GPU under the manager's lock: E3's
   three-centre and metric parts, E2's, and E1's fit terms (#2804). It
   reads `df_gradient`'s pairs and W, `hessian_shell`'s M¹ and
@@ -521,11 +524,11 @@ files off by default: each part `(3 n_atom)³` in C order as held
 and read in place of its work by its load, which writes the bytes it
 read. A loaded `cubic_response` makes no pass over B.
 
-`hessian_response` keeps its first-order stacks for them behind a plan
-flag the run sets, `[hessian] first_order_fock` (#2797), its stacks
-written as `overlap_derivative_whole_mo.npy` and
-`first_order_fock_whole_mo.npy`; `calculation = "hessian"` and
-`"mp2_hessian"` plan and write what they did.
+`hessian_response` keeps its first-order stacks for them where they
+request them (#2797, #2919), its stacks written as
+`overlap_derivative_whole_mo.npy` and `first_order_fock_whole_mo.npy`;
+`calculation = "hessian"` and `"mp2_hessian"`, with no such reader, plan
+and write what they did.
 
 ### What a run writes
 
@@ -601,7 +604,7 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 | d³(P\|Q) contracted; the metric's second derivative over a run of weights | `fb-integrals-host` | #2794 |
 | `ssd3eri3`'s stack, compile time and two-centre form, measured | "The kernels" | #2795 |
 | The Richardson references and their generator | `tools/emit/rhf_cubic_reference.py`, `steps/tests/data/` | #2796 |
-| `hessian_response`'s first-order stacks behind `[hessian] first_order_fock` | `steps/src/steps/hessian_response.rs` | #2797 |
+| `hessian_response`'s first-order stacks, kept where the cubic's steps request them | `steps/src/steps/hessian_response.rs` | #2797 |
 | `ssd3eri3` through (ff\|i), emitted, built and bound | `tools/emit/df_cubic_kernels.py`, `integrals/kernels/eri/density_fitting/cubic/`, `fb-integrals-sys` | #2798 |
 | The explicit pass and cross terms at first-order stores, a run of coordinates a call | `integrals/gpu/src/df_eri/hessian.rs` | #2799 |
 | `jk_derivative` over several first-order left factors | `integrals/gpu/src/df_eri/jk_derivative.rs` | #2800 |

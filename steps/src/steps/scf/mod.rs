@@ -435,6 +435,7 @@ impl Step<MainBus> for ScfStep {
         EriStep,
         GuessStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<ScfOutput> {
         &bus.scf

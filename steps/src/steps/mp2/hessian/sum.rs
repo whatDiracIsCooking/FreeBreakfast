@@ -29,7 +29,7 @@ use super::amplitudes::Mp2HessianAmplitudesStep;
 use super::df::Mp2DfHessianStep;
 use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::hessian::ORIGIN;
+use crate::steps::hessian::{ORIGIN, sum_rule};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
@@ -218,6 +218,7 @@ impl Step<MainBus> for Mp2HessianStep {
         Mp2HessianAmplitudesStep,
         Mp2HessianResponseStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2HessianOutput> {
         &bus.mp2_hessian
@@ -405,18 +406,6 @@ fn dipole_derivative(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2Hes
         let (c, d) = (i / DIPOLE, i % DIPOLE);
         *alpha = -0.5 * (h(d, c) + h(c, d));
     }
-}
-
-/// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
-fn sum_rule(h: &[f64], x: usize) -> f64 {
-    let mut largest = 0.0_f64;
-    for k in 0..3 {
-        for y in 0..x {
-            let sum: f64 = (k..x).step_by(3).map(|r| h[r * x + y]).sum();
-            largest = largest.max(sum.abs());
-        }
-    }
-    largest
 }
 
 /// `h`, `x × x`, as rows.

@@ -51,14 +51,6 @@ use crate::steps::one_electron_cubic::OneElectronCubicStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_file, read_record, write_file};
 use crate::write::write_json;
 
-/// The CPHF's tolerance under `[cubic]` when `[hessian] tolerance` is not
-/// set (`docs/cubic.md`, "The CPHF's residual"): the 2n + 1 cubic moves at
-/// first order in the residual, by at most `12 τ ‖B^yz‖ / λ_min(M)`, about
-/// `600 τ` on a molecule: 6e-8 of an element at 1e-10, where the
-/// Hessian's 1e-6 leaves 6e-4. The device tests set their own tighter
-/// tolerance and carry this term at it (`docs/cubic.md`, "The bars").
-pub(crate) const CPHF_TOLERANCE: f64 = 1e-10;
-
 /// The step.
 #[derive(Clone, Copy)]
 pub struct CubicStep;
@@ -179,6 +171,7 @@ impl Step<MainBus> for CubicStep {
         DfCubicStep,
         CubicResponseStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CubicOutput> {
         &bus.cubic
@@ -618,16 +611,18 @@ mod tests {
         assert_eq!(sum_rule(&z, x), 0.0);
     }
 
-    /// `calculation = "cubic"`'s config and plan, dry (`docs/cubic.md`,
-    /// "Config", "Steps"): `[hessian] first_order_fock` set and
-    /// `tolerance` 1e-10 where unspelled, a spelled tolerance kept; the
-    /// plan the Hessian's steps then `one_electron_cubic`, `df_cubic`,
-    /// `cubic_response` and `cubic`; an open shell and `[hessian]
-    /// cross_pair_threshold` refused, `Unsupported`, and `first_order_fock
-    /// = false` refused, `InvalidConfig`, each naming its key.
+    /// `calculation = "cubic"`'s plan, dry (`docs/cubic.md`, "Config",
+    /// "Steps"): the Hessian's steps then `one_electron_cubic`, `df_cubic`,
+    /// `cubic_response` and `cubic`, whose three readers of
+    /// `hessian_response` request its first-order stacks and a CPHF
+    /// tolerance of 1e-10, folded into one request the response budgets at,
+    /// a spelled tolerance kept as given; an open shell and `[hessian]
+    /// cross_pair_threshold` refused, `Unsupported`, and `[hessian]
+    /// first_order_fock` refused as it is read, `InvalidConfig`, each naming
+    /// its key.
     #[test]
-    fn the_cubic_calculation_sets_its_hessian_and_plans_its_steps() {
-        use crate::Config;
+    fn the_cubic_calculation_requests_the_first_order_stacks_and_plans_its_steps() {
+        use crate::{Config, HessianResponseStep, ResponseRequest};
         use fb_core::error_handling::ErrorKind;
         use fb_core_gpu::budget::Backing;
 
@@ -643,13 +638,7 @@ mod tests {
             config.output = None;
             config
         };
-        let set = config(&text(""));
-        let hessian = set.options::<crate::HessianStep>();
-        assert_eq!((hessian.tolerance, hessian.first_order_fock), (1e-10, true));
-        let kept = config(&format!("{}[hessian]\ntolerance = 1e-8\n", text("")));
-        assert_eq!(kept.options::<crate::HessianStep>().tolerance, 1e-8);
-
-        let run = crate::run(set, Backing::Dry).unwrap();
+        let run = crate::run(config(&text("")), Backing::Dry).unwrap();
         let steps: Vec<&str> = run.plan.edges().into_iter().map(|(n, _)| n).collect();
         for step in [
             "hessian",
@@ -660,6 +649,19 @@ mod tests {
         ] {
             assert!(steps.contains(&step), "{step} in {steps:?}");
         }
+        let request = run.plan.request(HessianResponseStep);
+        let first = ResponseRequest {
+            stacks: false,
+            first_order: true,
+            tolerance: Some(1e-10),
+        };
+        assert_eq!(request, first);
+        let shared = fb_core_gpu::flow::Bus::shared(&**run.plan.bus());
+        let set = shared.options::<crate::HessianStep>().tolerance;
+        assert_eq!(request.tolerance(set), 1e-10, "unset: the tightest ceiling");
+        let kept = config(&format!("{}[hessian]\ntolerance = 1e-8\n", text("")));
+        let set = kept.options::<crate::HessianStep>().tolerance;
+        assert_eq!(request.tolerance(set), 1e-8, "set: as given");
 
         let refused = |t: String, kind: ErrorKind, key: &str| {
             let error = crate::run(config(&t), Backing::Dry).err().expect("refused");
@@ -673,8 +675,18 @@ mod tests {
         refused(open, ErrorKind::Unsupported, "multiplicity = 2");
         let threshold = format!("{}[hessian]\ncross_pair_threshold = 1e-6\n", text(""));
         refused(threshold, ErrorKind::Unsupported, "cross_pair_threshold");
-        let off = format!("{}[hessian]\nfirst_order_fock = false\n", text(""));
-        refused(off, ErrorKind::InvalidConfig, "first_order_fock = false");
+        // Refused as it is read, at its line, saying the cubic requests it.
+        let key = format!("{}[hessian]\nfirst_order_fock = true\n", text(""));
+        let Err(error) = Config::parse(&key, &dir) else {
+            panic!("[hessian] first_order_fock is refused");
+        };
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
+        for part in [
+            "unknown field `first_order_fock`",
+            "the cubic's steps request",
+        ] {
+            assert!(error.message.contains(part), "{}", error.message);
+        }
     }
 
     /// The reduced constant of a mode at 1 hartree of ω in atomic units:

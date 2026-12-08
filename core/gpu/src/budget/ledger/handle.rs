@@ -12,12 +12,16 @@ use crate::budget::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, ScratchRow, locked};
 use crate::budget::raw::{give_back, huge_pages};
 use crate::budget::{ALIGN, Demand, Kind, LockId};
+use crate::flow::Request;
 
 /// What a step's `mem_budget` allocates through.
 pub struct Budget<'a> {
     ledger: &'a Ledger,
     step: &'static str,
     demand: Demand,
+    /// The planner's fold of the readers' requests, the step's
+    /// [`Request`] type; `None` on a handle a test made by hand.
+    request: Option<&'a (dyn Any + Send + Sync)>,
 }
 
 impl Ledger {
@@ -30,7 +34,35 @@ impl Ledger {
             ledger: self,
             step,
             demand: Demand::default(),
+            request: None,
         }
+    }
+}
+
+impl<'a> Budget<'a> {
+    /// The handle with `request` on it, the planner's fold of the planned
+    /// readers' requests of the step, its [`Step::Request`]
+    /// ([`crate::flow::Plan::budget`]), or a test's by hand.
+    ///
+    /// [`Step::Request`]: crate::flow::Step::Request
+    #[must_use]
+    pub fn with_request<R: Request>(self, request: &'a R) -> Self {
+        Budget {
+            request: Some(request),
+            ..self
+        }
+    }
+
+    /// What the planned readers asked of the step beyond bytes, folded by
+    /// the planner with [`Request::fold`]: the step's own request type,
+    /// `budget.request::<Self::Request>()`, and its `Default` where no
+    /// reader asked, or for a type that is not the one the handle holds.
+    #[must_use]
+    pub fn request<R: Request>(&self) -> R {
+        self.request
+            .and_then(|r| r.downcast_ref::<R>())
+            .cloned()
+            .unwrap_or_default()
     }
 }
 

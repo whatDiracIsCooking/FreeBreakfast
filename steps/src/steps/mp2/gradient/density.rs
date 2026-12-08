@@ -168,6 +168,7 @@ impl Step<MainBus> for Mp2DensityStep {
     const STREAMS: usize = 1;
     type Output = Mp2DensityOutput;
     type Reads = (ScfStep, Mp2PairsStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2DensityOutput> {
         &bus.mp2_density

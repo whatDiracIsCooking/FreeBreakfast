@@ -508,6 +508,7 @@ impl Step<MainBus> for LocalizationStep {
     const NAME: &'static str = "localization";
     type Output = LocalizationOutput;
     type Reads = (OverlapStep, ScfStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<LocalizationOutput> {
         &bus.localization
@@ -605,8 +606,7 @@ impl Step<MainBus> for LocalizationStep {
     }
 }
 
-/// `localization.json` and `localized_orbitals.npy` (the module doc's
-/// "Its files").
+/// `localization.json` and `localized_orbitals.npy` (module doc, "Its files").
 ///
 /// One line, L after and before and the sweeps; the step writes its files
 /// itself, at its end.
@@ -697,6 +697,7 @@ pub(crate) mod tests {
         const NAME: &'static str = "localization probe";
         type Output = ProbeOutput;
         type Reads = ();
+        type Request = ();
 
         fn slot(bus: &MainBus) -> &Slot<ProbeOutput> {
             &bus.localization_probe

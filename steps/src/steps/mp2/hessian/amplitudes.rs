@@ -4,9 +4,10 @@
 //! the part. This module is private, so rustdoc publishes no page for this
 //! header; the spec is on [`Mp2HessianAmplitudesStep`]'s page.
 //!
-//! `calculation = "mp2_hessian"` plans it ([`planned`]), and
-//! `hessian_response` keeps its whole stacks for it; it demands its calls'
-//! least of the `eri` step, which makes the ERI buffer at it.
+//! `calculation = "mp2_hessian"` plans it ([`planned`](super::planned)), and
+//! it requests `hessian_response`'s whole stacks ([`REQUEST`](super::REQUEST));
+//! it demands its calls' least of the `eri` step, which makes the ERI buffer
+//! at it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, written
 //! at the step's end when it writes, under a temporary name then renamed,
@@ -38,8 +39,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_mp2::ResponsePhase;
 
 use super::{
-    Sizing, carry_back, dim, first_order_y, fock_block, orbital_response, planned, shares_len,
-    sizing,
+    Sizing, carry_back, dim, first_order_y, fock_block, orbital_response, shares_len, sizing,
 };
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
@@ -597,6 +597,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         Mp2PairsStep,
         Mp2DensityStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2HessianAmplitudesOutput> {
         &bus.mp2_hessian_amplitudes
@@ -607,7 +608,8 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     }
 
     /// Its calls' least of the ERI buffer: the derivative transform, the
-    /// rotations, the passes against B and pass two.
+    /// rotations, the passes against B and pass two; and of
+    /// `hessian_response` its whole stacks and a tighter tolerance.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some((_, a, v)), Some(aux), Ok(())) = (
@@ -627,6 +629,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
         on.bytes(EriStep, device, pinned);
+        on.request(HessianResponseStep, super::REQUEST);
     }
 
     /// The batch and the phases cut from `[mp2] mem_per_gpu`, the field's
@@ -644,9 +647,8 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// buffer, which the `eri` step makes at the least this step demands.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, under a calculation
-    /// other than `"mp2_hessian"` (`hessian_response` keeps no whole
-    /// stacks); for a set `[mp2] mem_per_gpu` under a batch of one atom. `Unsupported`:
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`; for a set `[mp2]
+    /// mem_per_gpu` under a batch of one atom. `Unsupported`:
     /// a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu` under
     /// the least batch of a call ([`EriManager::transform_derivative_fits`],
@@ -659,13 +661,6 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         let dims = &shared.dims;
         let (_, a, v) = orbitals(config, dims)
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
-        if !planned(config) {
-            return Err(Error::config(format!(
-                "the {} step runs under calculation = \"mp2_hessian\", whose hessian_response \
-                 keeps its whole stacks for it",
-                Self::NAME
-            )));
-        }
         let aux = aux_basis::<Self>(shared)?;
         let eri = config.options::<EriStep>();
         let (n, q, x) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom);

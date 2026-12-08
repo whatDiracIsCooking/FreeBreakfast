@@ -159,6 +159,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
     const NAME: &'static str = "mp2_df_hessian";
     type Output = Mp2DfHessianOutput;
     type Reads = (EriStep, ScfStep, Mp2ResponseStep, Mp2DfGradientStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2DfHessianOutput> {
         &bus.mp2_df_hessian

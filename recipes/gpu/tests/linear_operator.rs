@@ -117,6 +117,7 @@ impl Step<Run> for Probe {
     const NAME: &'static str = "linear operator probe";
     type Output = Applied;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Applied> {
         &bus.probe

@@ -107,7 +107,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::cubes::{RESPONSE, cube_files, cubes, extents_fit, sum_splits, triple};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::eri_limit;
-use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
+use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
 use crate::steps::scf::ScfStep;
@@ -363,6 +363,7 @@ impl Step<MainBus> for CubicResponseStep {
         HessianShellStep,
         HessianResponseStep,
     );
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CubicResponseOutput> {
         &bus.cubic_response
@@ -371,6 +372,8 @@ impl Step<MainBus> for CubicResponseStep {
     /// Its calls' least of the ERI buffer, a run of one atom at a block of
     /// one left factor: the first-order derivative J/K, the derivative
     /// transform and the widest transform (`calls_least`).
+    /// And of `hessian_response`, S^x and `F^[x]` kept and the CPHF's
+    /// tolerance tightened ([`ResponseRequest`](crate::ResponseRequest)).
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) else {
@@ -385,6 +388,7 @@ impl Step<MainBus> for CubicResponseStep {
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
         on.bytes(EriStep, device, pinned);
+        on.request(HessianResponseStep, crate::steps::cubes::REQUEST);
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -404,8 +408,7 @@ impl Step<MainBus> for CubicResponseStep {
     /// kernels' reach ([`EriManager::derivatives_reach`]), and, naming
     /// `[eri] mem_per_gpu` and its value, when it holds no run of one atom
     /// at a block of one left factor beside the run's calls' least, or an
-    /// extent passes a 32-bit index. `InvalidConfig` without `[eri]` or
-    /// `[hessian] first_order_fock`, whose stacks the groups read.
+    /// extent passes a 32-bit index. `InvalidConfig` without `[eri]`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicResponseOutput> {
         let dims = &shared.dims;
         if dims.n_alpha != dims.n_beta {
@@ -414,13 +417,6 @@ impl Step<MainBus> for CubicResponseStep {
                 Self::NAME,
                 dims.n_alpha,
                 dims.n_beta
-            )));
-        }
-        if !keeps_first_order(&shared.config) {
-            return Err(Error::config(format!(
-                "the {} step reads S^x and F^[x] whole: it runs with [hessian] first_order_fock = \
-                 true",
-                Self::NAME
             )));
         }
         let aux = aux_basis::<Self>(shared)?;

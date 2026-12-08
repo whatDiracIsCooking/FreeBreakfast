@@ -350,10 +350,10 @@ A step implements two traits, split by what each may name, and no more.
 **Signatures are the building PR's.** This page fixes each item's name,
 what it is handed and what it promises. The signatures it does not give
 (`View::read` of an optional read, `Dag::build` accepting an optional
-read of a step not planned, the request's on `Demands` and on `Budget`,
-and how a reader requests a step from its options) are settled by the PR
-that builds each, which amends this page in the same PR; `demands` and
-the folded bytes on `Budget` are settled ("Demands and requests").
+read of a step not planned, and how a reader requests a step from its
+options) are settled by the PR that builds each, which amends this page
+in the same PR; `demands`, the folded bytes on `Budget` and the request's
+on `Demands` and on `Budget` are settled ("Demands and requests").
 
 | Item | Trait | What it is | State |
 |---|---|---|---|
@@ -365,9 +365,9 @@ the folded bytes on `Budget` are settled ("Demands and requests").
 | `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | today |
 | `slot` | `flow::Step` | The step's slot on the bus | today |
 | `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
-| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand from its `Budget` (#2908), and in milestone 2 the folded request |
-| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), every reader of `eri` declaring its own (#2914); the request milestone 2 |
-| The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | milestone 2; today `keeps_stacks` and `[hessian] first_order_fock` |
+| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand (#2908) and the folded request (#2919) from its `Budget` |
+| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), every reader of `eri` declaring its own (#2914); the request built (#2919) |
+| The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | built (#2919): `hessian_response`'s `ResponseRequest`, `df_gradient`'s and `df_hessian`'s `Terms`, `()` every other step's |
 | `compute` | `flow::Step` | The step's work | today (#2907) |
 | `load` | `flow::Step` | Its files read in place of the work, into the same buffers | today (#2907); a step not yet converted takes the default, its `compute`, which branches on its load |
 | `write` | `flow::Step` | Its files written from its `Output` | today (#2907); a step not yet converted takes the default, nothing, and writes inside its `compute` |
@@ -503,7 +503,7 @@ wanted it, its readers testing for an empty `Output`.
 ### Demands and requests
 
 State: the bytes built (#2908), every step that calls the ERI manager
-declaring its own (#2914); the request type milestone 2. `eri`'s
+declaring its own (#2914); the request type built (#2919). `eri`'s
 `mem_budget` makes the manager at the folded demand alone.
 
 **The signatures.** `fn demands(shared: &B::Shared, gpus: usize, on:
@@ -551,9 +551,32 @@ request beside its bytes in `demands`; the planner folds the planned
 readers' requests with the type's own fold; the producer reads the result
 from its `Budget`. One request type a producer.
 
+What #2919 settled:
+
+- **`type Request: Request`** on `flow::Step`, `Request` the small trait
+  of `fb_core_gpu::flow`: `Default + Clone + Send + Sync + 'static` and
+  `fn fold(&mut self, other: Self)`, `()` implementing it. `Clone`, beyond
+  this page's bound, because the producer reads its fold by value.
+- **The reader's side**: `on.request(step, value)` in `demands`, `step`
+  named as `on.bytes` names it and bound by `Has` the same way, `value`
+  the producer's `Request`.
+- **The producer's side**: `budget.request::<Self::Request>()` in
+  `mem_budget`, the `Default` where no reader asked; and
+  `on.requested()` in its own `demands`, the fold whole, since the planner
+  calls every reader's `demands` before its producer's (the topological
+  order reversed): a least that depends on what the producer keeps
+  (`hessian_response`'s fitted passes) reads it there.
+- **For a test**: `Plan::request(step)` returns a producer's fold, and
+  `Dag::request(step, value)` adds a request by hand to a plan made by
+  hand that holds the producer without the reader.
+- **Files a request decides are not in `Entry::files`.** Setup checks a
+  load's files before the plan exists, so `hessian_response`'s list is
+  the set of no request, and its load and write walk the set of the
+  request its `Output` was budgeted at.
+
 | Request | Fold | Cases |
 |---|---|---|
-| Kept parts: named parts of the producer's `Output` a reader needs kept | Union | The separate terms a sum step with `terms` set asks of `df_gradient` and `df_hessian`; the whole MO stacks the MP2 Hessian asks of `hessian_response` (today `keeps_stacks`, which asks whether the MP2 Hessian is planned); the first-order stacks the cubic asks of it (today `[hessian] first_order_fock`, set by the run); later the MO store's blocks |
+| Kept parts: named parts of the producer's `Output` a reader needs kept | Union | The separate terms a sum step with `terms` set asks of `df_gradient` and `df_hessian` (`Terms`); the whole MO stacks the MP2 Hessian's amplitudes and response ask of `hessian_response` and the first-order stacks the cubic's three readers of it ask (`ResponseRequest`); later the MO store's blocks |
 | A tolerance ceiling | The tightest | The 1e-10 the MP2 Hessian and the cubic each ask of the response's CPHF, whose default is 1e-6; a value the user set is kept |
 
 **No step sees the planned set.** Neither `mem_budget` nor `demands` is

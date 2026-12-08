@@ -5,7 +5,7 @@
 //! `mp2_hessian`, their sum ([`sum`]).
 //!
 //! What the files share is here: whether the plan has them ([`planned`]),
-//! the CPHF's tolerance under it ([`CPHF_TOLERANCE`]), the
+//! what its readers request of `hessian_response` ([`REQUEST`]), the
 //! amplitudes' batch (`sizing`) and the `[mp2] mem_per_gpu` a device
 //! cap's refusal names ([`fitting_mem_per_gpu`]), and the orbital response
 //! and Fock blocks both parts form.
@@ -25,6 +25,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mp2::{DensityPhase, PairPhase, ResponsePhase};
 
 use crate::bus::{Calculation, Config, Shared};
+use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::mp2::{Mp2Step, orbitals};
 
@@ -34,13 +35,18 @@ pub(crate) fn planned(config: &Config) -> bool {
     config.calculation == Some(Calculation::Mp2Hessian)
 }
 
-/// The CPHF's tolerance `[hessian] tolerance` takes under `calculation =
-/// "mp2_hessian"` when the table does not set it: the 2n+1 form drops z^x,
-/// so the Hessian is first order in the CPHF's residual, 2.9e-2 τ an
-/// element and 0.12 τ on the dipole derivative at a residual of norm τ on
-/// each column (`docs/mp2_hessian.md`, "The bars"), 3e-12 hartree/bohr²
-/// here.
-pub(crate) const CPHF_TOLERANCE: f64 = 1e-10;
+/// What the amplitudes' and the response's steps request of
+/// `hessian_response`: the whole stacks, U's frozen-active block and the
+/// field's columns kept, and the CPHF's tolerance at most 1e-10 where
+/// `[hessian] tolerance` is not set: the 2n+1 form drops z^x, so the
+/// Hessian is first order in the CPHF's residual, 2.9e-2 τ an element and
+/// 0.12 τ on the dipole derivative at a residual of norm τ on each column
+/// (`docs/mp2_hessian.md`, "The bars"), 3e-12 hartree/bohr² here.
+pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
+    stacks: true,
+    first_order: false,
+    tolerance: Some(1e-10),
+};
 
 /// The batch and the phases cut from `[mp2] mem_per_gpu`.
 #[derive(Clone, Copy)]
@@ -314,7 +320,7 @@ pub(super) fn carry_back(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
 /// The run width of the two derivative calls at `shared` on `n_gpus`:
 /// `hessian_response`'s atom batch, one at the least.
 pub(super) fn response_atoms(shared: &Shared, n_gpus: usize) -> usize {
-    crate::steps::hessian_response::atom_batch(shared, n_gpus).max(1)
+    crate::steps::hessian_response::atom_batch(shared, &REQUEST, n_gpus).max(1)
 }
 
 /// The sum of the elementwise products of `a` and `b`.

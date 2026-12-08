@@ -98,6 +98,7 @@ impl Step<MainBus> for OneElectronGradientStep {
     const NAME: &'static str = "one_electron_gradient";
     type Output = OneElectronGradientOutput;
     type Reads = (ScfStep,);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronGradientOutput> {
         &bus.one_electron_gradient

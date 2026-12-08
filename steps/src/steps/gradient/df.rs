@@ -29,7 +29,6 @@ use crate::steps::{
 };
 use crate::write::write_json;
 
-use super::sum::GradientStep;
 use super::{check_record, read_rows, write_rows};
 
 /// The `df_gradient` step.
@@ -120,6 +119,7 @@ impl Step<MainBus> for DfGradientStep {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
     type Reads = (EriStep, ScfStep, Option<MoStoreStep>);
+    type Request = super::Terms;
 
     fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
         &bus.df_gradient
@@ -142,19 +142,20 @@ impl Step<MainBus> for DfGradientStep {
     /// aux shell ([`EriManager::gradient_fits`]), so `--budget-only` and the
     /// plan refuse what the pass would refuse after the SCF. A write or a
     /// load beside `[gradient] terms`, and a `df_gradient.json` that is not
-    /// the record, `InvalidConfig` naming `[df_gradient]`.
+    /// the record, `InvalidConfig` naming `[df_gradient]`. The terms are
+    /// apart where a reader requests them ([`Terms`](super::Terms)).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
-        let options = shared.options::<GradientStep>();
-        if options.terms && shared.config.writes(Self::NAME) {
+        let terms = budget.request::<super::Terms>().0;
+        if terms && shared.config.writes(Self::NAME) {
             // Its files would hold Coulomb's parts alone, which a load
             // without the key would read as the fused ones.
             return Err(Error::config(format!(
-                "[{}] write = true: [gradient] terms = true leaves Coulomb's parts alone \
-                 in its files, which a load would read as the fused ones",
+                "[{}] write = true: [gradient] or [hessian] terms = true leaves Coulomb's \
+                 parts alone in its files, which a load would read as the fused ones",
                 Self::NAME
             )));
         }
-        check_record::<Self, DfRecord>(shared, options.terms, DF_RECORD)?;
+        check_record::<Self, DfRecord>(shared, terms, DF_RECORD)?;
         let aux = aux_basis::<Self>(shared)?;
         let eri = shared.options::<EriStep>();
         let dims = &shared.dims;
@@ -179,13 +180,12 @@ impl Step<MainBus> for DfGradientStep {
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
         lock_eri_and_every_gpu(budget);
-        let (terms, q, n_occ) = (3 * dims.n_atom, dims.eri.n_aux, dims.n_beta);
+        let (exchange, terms) = (terms, 3 * dims.n_atom);
+        let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
         Ok(DfGradientOutput {
             three_center: budget.heap(terms),
             w: budget.heap(q * q),
-            exchange: options
-                .terms
-                .then(|| (budget.heap(terms), budget.heap(q * q))),
+            exchange: exchange.then(|| (budget.heap(terms), budget.heap(q * q))),
             pairs: budget.heap(q * n_occ * n_occ),
             width: 0,
         })

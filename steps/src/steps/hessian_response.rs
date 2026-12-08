@@ -30,8 +30,8 @@
 //!   octupole's `quadrupole_response` and `octupole_response` (`3 n_atom`
 //!   rows of six and of ten) and `quadrupole_residuals` and
 //!   `octupole_residuals`, which a load reads;
-//! - under `calculation = "mp2_hessian"`, which keeps them
-//!   ([`keeps_stacks`]), the whole MO stacks of S^x, F^(x) and G(D^x),
+//! - where the DF-MP2 Hessian's chain requests them
+//!   ([`ResponseRequest::stacks`]), the whole MO stacks of S^x, F^(x) and G(D^x),
 //!   `overlap_derivative_whole_mo.npy`, `fock_derivative_whole_mo.npy`
 //!   and `first_order_two_electron_whole_mo.npy`, each `3 n_atom × n_mo ×
 //!   n_mo`, element `[x][q][p]` the `(p, q)` of coordinate x; U's
@@ -41,7 +41,7 @@
 //!   and G(D^F), `field_orbital_response.npy`, `dipole_whole_mo.npy` and
 //!   `field_two_electron_whole_mo.npy`, each `3 × n_mo × n_mo`, element
 //!   `[c][q][p]` the `(p, q)` of component c;
-//! - under `[hessian] first_order_fock` ([`keeps_first_order`]), S^x and
+//! - where the cubic requests them ([`ResponseRequest::first_order`]), S^x and
 //!   the first-order Fock matrix `F^[x] = F^(x) + G(D^x)` whole in the MO
 //!   basis, `overlap_derivative_whole_mo.npy` and
 //!   `first_order_fock_whole_mo.npy`, each `3 n_atom × n_mo × n_mo`,
@@ -52,8 +52,8 @@
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
 //! loads: `[hessian] terms` leaves the response part whole, and
-//! `tolerance` and `max_iterations` only bound the solve;
-//! `first_order_fock` adds its two files beside the rest.
+//! `tolerance` and `max_iterations` only bound the solve; the cubic's
+//! request adds its two files beside the rest.
 
 use std::ops::Range;
 
@@ -79,7 +79,7 @@ use serde_json::json;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::pieces::{field_frozen_active, field_rotations};
-use crate::steps::hessian::{ORIGIN, eri_limit};
+use crate::steps::hessian::{ORIGIN, ResponseRequest, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
@@ -177,7 +177,7 @@ use crate::write::write_json;
 /// the AO stacks' space and a pass's sums. Any other calculation charges
 /// and computes none of it.
 ///
-/// **The first-order Fock matrix, under `[hessian] first_order_fock`**
+/// **The first-order Fock matrix, where the cubic requests it**
 /// (`docs/hessian.md`, "What it holds"): S^x and `F^[x] = F^(x) +
 /// G(D^x)` whole in the MO basis, every block, by the same carries as the
 /// whole stacks': S^x and F^(x) against C in phase 1, and G(D^x) from one
@@ -264,11 +264,13 @@ pub struct HessianResponseOutput {
     /// `n_ao² × 3` each, when the plan keeps the stacks; empty otherwise.
     field: [HeapSlab<f64>; 3],
     /// [`HessianResponseOutput::first_order`]: S^x and `F^[x]`, `n_ao²` a
-    /// coordinate, under `[hessian] first_order_fock`; empty otherwise.
+    /// coordinate, where the cubic requests them; empty otherwise.
     first_order: [HeapSlab<f64>; 2],
     sweeps: usize,
     fp32_sweeps: usize,
     passes: usize,
+    /// The readers' folded request the step was budgeted at.
+    request: ResponseRequest,
 }
 
 impl HessianResponseOutput {
@@ -395,7 +397,7 @@ impl HessianResponseOutput {
     /// n_mo × 3 n_atom` column-major, `X^x_pq = C_pᵀ X C_q` at `p + n_mo
     /// q` of column x. On the vir-occ block `F^[x]_ai − ε_i S^x_ai + (ε_a
     /// − ε_i) U^x_ai` is the CPHF's residual `−r^x_ai`, `r^x = B^x − M
-    /// U^x`. Kept under `[hessian] first_order_fock` (`docs/hessian.md`,
+    /// U^x`. Kept where the cubic requests it (`docs/hessian.md`,
     /// "What it holds"); empty otherwise.
     #[must_use]
     pub fn first_order(&self) -> [&[f64]; 2] {
@@ -529,26 +531,10 @@ fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
     }
 }
 
-/// Whether the plan keeps the whole MO stacks and U's frozen-active block
-/// ([`HessianResponseOutput::stacks`]): `calculation = "mp2_hessian"`, the
-/// DF-MP2 Hessian's chain, whose steps read them (`docs/mp2_hessian.md`,
-/// "Steps"). Any other plan keeps none.
-pub(crate) fn keeps_stacks(config: &Config) -> bool {
-    crate::steps::mp2::hessian::planned(config)
-}
-
-/// Whether the plan keeps S^x and the first-order Fock matrix whole
-/// ([`HessianResponseOutput::first_order`]): `[hessian]
-/// first_order_fock`, which a calculation whose later step reads them
-/// sets. Off for `"hessian"` and `"mp2_hessian"`.
-pub(crate) fn keeps_first_order(config: &Config) -> bool {
-    config.options::<crate::HessianStep>().first_order_fock
-}
-
 /// The frozen orbitals of U's frozen-active block under `config`: `[mp2]
-/// frozen_core`'s count when the plan keeps the stacks, else none.
-fn frozen(config: &Config, dims: &Dims) -> usize {
-    if keeps_stacks(config) {
+/// frozen_core`'s count when a reader requests the stacks, else none.
+fn frozen(config: &Config, dims: &Dims, request: &ResponseRequest) -> usize {
+    if request.stacks {
         config.options::<crate::Mp2Step>().frozen(dims)
     } else {
         0
@@ -576,13 +562,12 @@ fn highest(config: &Config) -> usize {
 /// Whether a batch of the run makes fitted J/K passes over its response
 /// densities: `[hessian] mo_store_product` off, whose G(D_S^x) and CPHF
 /// products are such passes, or the whole stacks or the first-order Fock
-/// matrix kept ([`keeps_stacks`], [`keeps_first_order`]), whose G(D^x)
-/// is one. Otherwise both are the MO
+/// matrix requested ([`ResponseRequest`]), whose G(D^x) is one. Otherwise both are the MO
 /// store's (`docs/hessian.md`, "The CPHF's product from the MO store"),
 /// the derivative J/K run is the batch's one call over the fitted tensor,
 /// and nothing of the batch is sized for a pass's `n_ao²` J and K.
-fn fitted_passes(config: &Config) -> bool {
-    !mo_store::product(config) || keeps_stacks(config) || keeps_first_order(config)
+fn fitted_passes(config: &Config, request: &ResponseRequest) -> bool {
+    !mo_store::product(config) || request.stacks || request.first_order
 }
 
 /// The `(device, pinned)` bytes of a `hessian_response` batch of `s`
@@ -599,11 +584,16 @@ fn fitted_passes(config: &Config) -> bool {
 /// [`EriManager::new`]: crate::EriManager::new
 /// [`EriManager::jk_derivative_least`]: crate::EriManager::jk_derivative_least
 /// [`EriManager::jk_least`]: crate::EriManager::jk_least
-pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -> (usize, usize) {
+pub(crate) fn batch_least(
+    shared: &Shared,
+    request: &ResponseRequest,
+    aux: &fb_basis::BasisSet,
+    s: usize,
+) -> (usize, usize) {
     let dims = &shared.dims;
     let ring = shared.options::<EriStep>().ring;
     let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
-    if !fitted_passes(&shared.config) {
+    if !fitted_passes(&shared.config, request) {
         return run;
     }
     let m = columns(highest(&shared.config));
@@ -627,7 +617,7 @@ pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -
 /// width").
 ///
 /// [`EriManager::jk_densities`]: crate::EriManager::jk_densities
-pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
+pub(crate) fn atom_batch(shared: &Shared, request: &ResponseRequest, n_gpus: usize) -> usize {
     let (Some(aux), eri) = (shared.aux.as_ref(), shared.options::<EriStep>()) else {
         return 0;
     };
@@ -635,13 +625,13 @@ pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
     let (n, o) = (dims.n_ao, dims.n_beta);
     let (v, coordinates) = (n.saturating_sub(o), 3 * dims.n_atom);
     let limit = eri_limit(shared);
-    let fitted = fitted_passes(&shared.config);
+    let fitted = fitted_passes(&shared.config, request);
     let m = columns(highest(&shared.config));
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
     (1..=dims.n_atom)
         .filter(|&s| {
             let w = 3 * s;
-            let least = batch_least(shared, aux, s);
+            let least = batch_least(shared, request, aux, s);
             fits_i32(w.checked_mul(n * n))
                 && fits_i32(coordinates.checked_mul(coordinates))
                 && fits_i32((w + m).checked_mul(n * o.max(v)))
@@ -721,7 +711,7 @@ fn small(o: usize, w: usize) -> [usize; 2] {
 
 impl Tenants {
     /// The layout at `shared`'s dimensions and batches of `atoms` atoms.
-    fn new(shared: &Shared, atoms: usize) -> Tenants {
+    fn new(shared: &Shared, request: &ResponseRequest, atoms: usize) -> Tenants {
         let dims = &shared.dims;
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (v, w, n2) = (n - o, 3 * atoms, n * n);
@@ -746,7 +736,7 @@ impl Tenants {
         let h_products = pinned.span(x * x);
         let stage = std::array::from_fn(|_| pinned.span((w.max(nc) * n2).max(v * o * k)));
         let stage_mo = pinned.span((n * o * w).max(v * o * k));
-        let cphf = if fitted_passes(&shared.config) {
+        let cphf = if fitted_passes(&shared.config, request) {
             Cphf::new(&mut device, &mut pinned, (n, o), k)
         } else {
             Cphf::for_store(&mut device, &mut pinned, (n, o), k)
@@ -780,6 +770,7 @@ impl Step<MainBus> for HessianResponseStep {
     const NAME: &'static str = "hessian_response";
     type Output = HessianResponseOutput;
     type Reads = (EriStep, ScfStep, Option<MoStoreStep>, HessianShellStep);
+    type Request = ResponseRequest;
 
     fn slot(bus: &MainBus) -> &Slot<HessianResponseOutput> {
         &bus.hessian_response
@@ -790,18 +781,19 @@ impl Step<MainBus> for HessianResponseStep {
     }
 
     /// Its calls' least of the ERI buffer: a batch of `atom_batch`'s atoms
-    /// (`batch_least`); the explicit orbital Hessian's and the products
-    /// from the MO store where `[hessian]`'s keys ask for them.
+    /// (`batch_least`) at what its readers requested of it; the explicit
+    /// orbital Hessian's and the products from the MO store where
+    /// `[hessian]`'s keys ask for them.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
-        let (config, d) = (&shared.config, &shared.dims);
+        let (config, d, r) = (&shared.config, &shared.dims, on.requested());
         let Some(aux) = shared.aux.as_ref() else {
             return;
         };
         // Past the derivative kernels no batch: the step refuses the basis.
         let run = (EriManager::derivatives_reach(&d.eri).is_ok())
-            .then(|| atom_batch(shared, gpus))
+            .then(|| atom_batch(shared, &r, gpus))
             .filter(|&s| s > 0)
-            .map_or((0, 0), |s| batch_least(shared, aux, s));
+            .map_or((0, 0), |s| batch_least(shared, &r, aux, s));
         let orbitals = mo_store::orbitals(shared).ok();
         let explicit = config
             .options::<crate::HessianStep>()
@@ -832,13 +824,12 @@ impl Step<MainBus> for HessianResponseStep {
     /// `n_ao² × 3 n_atom` each, and U's frozen-active block, `n_frozen
     /// n_act × 3 n_atom`, and the field's U^F, μ and G(D^F)
     /// ([`HessianResponseOutput::field`]), `n_ao² × 3` each, on the heap
-    /// alone; under `[hessian] first_order_fock`, S^x and `F^[x]`
+    /// alone; with the first-order Fock matrix requested, S^x and `F^[x]`
     /// ([`HessianResponseOutput::first_order`]), `n_ao² × 3 n_atom` each,
     /// on the heap alone.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[eri]`, `[hessian]
-    /// first_order_fock` beside `calculation = "mp2_hessian"`, and,
+    /// `InvalidConfig` with no `[eri]`, both stacks requested at once, and,
     /// loading, for a `hessian_response.json` that is not the record. `Unsupported`
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
@@ -849,12 +840,12 @@ impl Step<MainBus> for HessianResponseStep {
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
-        let keep = keeps_stacks(&shared.config);
-        let first = keeps_first_order(&shared.config);
+        let request = budget.request::<ResponseRequest>();
+        let (keep, first) = (request.stacks, request.first_order);
         if keep && first {
             return Err(Error::config(
-                "[hessian] first_order_fock beside calculation = \"mp2_hessian\": its chain keeps \
-                 S^x, F^(x) and G(D^x) whole and apart, whose sum is F^[x]",
+                "hessian_response: the DF-MP2 Hessian's request keeps S^x, F^(x) and G(D^x) \
+                 whole and apart, and the cubic's their sum F^[x]: one plan holds one",
             ));
         }
         if shared.config.loads(Self::NAME) {
@@ -870,7 +861,7 @@ impl Step<MainBus> for HessianResponseStep {
                 Self::NAME
             )));
         }
-        let atoms = atom_batch(shared, budget.gpus());
+        let atoms = atom_batch(shared, &request, budget.gpus());
         if atoms == 0
             || !EriManager::jk_derivative_fits(
                 &dims.eri,
@@ -889,14 +880,14 @@ impl Step<MainBus> for HessianResponseStep {
             )));
         }
         let store = store_len(shared, (o, n - o))?;
-        let tenants = Tenants::new(shared, atoms);
+        let tenants = Tenants::new(shared, &request, atoms);
         budget.scratch(GPU0, Kind::Device, tenants.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, tenants.pinned.bytes());
         lock_eri_and_every_gpu(budget);
         let highest = highest(&shared.config);
         let m = columns(highest);
         let (vo, k) = ((n - o) * o, 3 * atoms + m);
-        let nf = frozen(&shared.config, &shared.dims);
+        let nf = frozen(&shared.config, &shared.dims, &request);
         let whole = if keep { n * n * x } else { 0 };
         Ok(HessianResponseOutput {
             response: budget.heap(x * x),
@@ -912,7 +903,7 @@ impl Step<MainBus> for HessianResponseStep {
             polarizability: [0.0; DIPOLE * DIPOLE],
             weights: budget.heap(2 * k * k),
             atoms,
-            batch: batch_line(shared, atoms),
+            batch: batch_line(shared, &request, atoms),
             store: budget.heap(store),
             whole: std::array::from_fn(|_| budget.heap(whole)),
             frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
@@ -921,6 +912,7 @@ impl Step<MainBus> for HessianResponseStep {
             sweeps: 0,
             fp32_sweeps: 0,
             passes: 0,
+            request,
         })
     }
 
@@ -967,7 +959,7 @@ impl Step<MainBus> for HessianResponseStep {
         let (ni, oi, vi, vo_i, xi) = (n as i32, o as i32, v as i32, vo as i32, x as i32);
 
         progress(format_args!("{}", out.batch));
-        let t = Tenants::new(shared, out.atoms);
+        let t = Tenants::new(shared, &out.request, out.atoms);
         let mut m1 = scratch.device(GPU0, t.m1);
         let mut h_m1 = scratch.pinned(GPU0, t.h_m1);
         let mut constants = scratch.device(GPU0, t.small);
@@ -1549,7 +1541,11 @@ impl Step<MainBus> for HessianResponseStep {
                         &part(&b_dev, 0, k * vo),
                         &mut part_mut(&mut u_dev, 0, k * vo),
                     ),
-                    (options.tolerance, options.max_iterations, fp32),
+                    (
+                        out.request.tolerance(options.tolerance),
+                        options.max_iterations,
+                        fp32,
+                    ),
                     residuals,
                     product,
                 )
@@ -1780,7 +1776,7 @@ impl Step<MainBus> for HessianResponseStep {
             field_frozen_active(
                 &mut out.field,
                 eps,
-                (n, o, frozen(&shared.config, &shared.dims)),
+                (n, o, frozen(&shared.config, &shared.dims, &out.request)),
             );
         }
         if !out.frozen_active.is_empty() {
@@ -1788,7 +1784,7 @@ impl Step<MainBus> for HessianResponseStep {
                 &mut out.frozen_active,
                 [&*s_whole, &*f_whole, &*g_whole],
                 eps,
-                (n, o, frozen(&shared.config, &shared.dims)),
+                (n, o, frozen(&shared.config, &shared.dims, &out.request)),
             );
         }
         drop(phase);
@@ -1907,12 +1903,16 @@ impl Step<MainBus> for HessianResponseStep {
 /// `hessian_response.json`'s name.
 const RECORD: &str = "hessian_response.json";
 
-/// The step's arrays' files and shapes under `config`, in [`arrays`]'
-/// order (the module doc's "Its files"): the seven of every plan, then,
-/// when it keeps the stacks ([`keeps_stacks`]), the seven more the DF-MP2
-/// Hessian's chain reads, or, keeping the first-order Fock matrix
-/// ([`keeps_first_order`]), S^x and `F^[x]` whole.
-fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+/// The step's arrays' files and shapes under `config` at the readers'
+/// `request`, in [`arrays`]' order (the module doc's "Its files"): the
+/// seven of every plan, then, with the stacks requested, the seven more
+/// the DF-MP2 Hessian's chain reads, or, with the first-order Fock matrix,
+/// S^x and `F^[x]` whole.
+fn array_files(
+    r: &ResponseRequest,
+    config: &Config,
+    dims: &Dims,
+) -> Vec<(&'static str, Vec<usize>)> {
     let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
     let v = n.saturating_sub(o);
     let mut files = Vec::from([
@@ -1924,8 +1924,8 @@ fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> 
         ("overlap_density_two_electron_mo.npy", Vec::from([x, o, n])),
         ("cphf_right_hand_side.npy", Vec::from([x, o, v])),
     ]);
-    if keeps_stacks(config) {
-        let nf = frozen(config, dims);
+    if r.stacks {
+        let nf = frozen(config, dims, r);
         files.extend([
             ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
             ("fock_derivative_whole_mo.npy", Vec::from([x, n, n])),
@@ -1942,7 +1942,7 @@ fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> 
             ("field_two_electron_whole_mo.npy", Vec::from([DIPOLE, n, n])),
         ]);
     }
-    if keeps_first_order(config) {
+    if r.first_order {
         files.extend([
             ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
             ("first_order_fock_whole_mo.npy", Vec::from([x, n, n])),
@@ -1951,11 +1951,11 @@ fn array_files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> 
     files
 }
 
-/// The `Output`'s arrays, in [`array_files`]' order under a plan that
-/// keeps the stacks or not (`keep`): the coordinates' residuals alone,
-/// the moments' being the record's; and S^x and `F^[x]` where they are
-/// held, which only the plan that keeps them does.
-fn arrays(out: &mut HessianResponseOutput, keep: bool) -> Vec<&mut [f64]> {
+/// The `Output`'s arrays, in [`array_files`]' order at its request: the
+/// coordinates' residuals alone, the moments' being the record's; and S^x
+/// and `F^[x]` where they are held, which only the plan that keeps them does.
+fn arrays(out: &mut HessianResponseOutput) -> Vec<&mut [f64]> {
+    let keep = out.request.stacks;
     let x = out.coordinates();
     let mut arrays: Vec<&mut [f64]> = Vec::from([
         &mut out.response[..],
@@ -2061,9 +2061,9 @@ fn load(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
         ));
     };
     let config = &shared.config;
-    for ((file, shape), data) in array_files(config, &shared.dims)
+    for ((file, shape), data) in array_files(&out.request, config, &shared.dims)
         .into_iter()
-        .zip(arrays(out, keeps_stacks(config)))
+        .zip(arrays(out))
     {
         fb_io::npy::read_npy_c_into(&input.join(file), &shape, data)?;
     }
@@ -2107,10 +2107,9 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
         record[format!("{name}_response")] = json!(out.moment_response(order));
         record[format!("{name}_residuals")] = json!(out.moment_residuals(order));
     }
-    let keep = keeps_stacks(config);
-    for ((file, shape), data) in array_files(config, &shared.dims)
+    for ((file, shape), data) in array_files(&out.request, config, &shared.dims)
         .into_iter()
-        .zip(arrays(out, keep))
+        .zip(arrays(out))
     {
         fb_io::npy::write_npy_c(&dir.join(file), &shape, data)?;
     }
@@ -2130,7 +2129,7 @@ fn progress(args: std::fmt::Arguments<'_>) {
 /// of them all's [`batch_least`], the least `[eri] mem_per_gpu` at which
 /// [`atom_batch`] takes one batch, and the path of the first derivatives
 /// ([`holds_first_derivatives`]).
-fn batch_line(shared: &Shared, atoms: usize) -> String {
+fn batch_line(shared: &Shared, request: &ResponseRequest, atoms: usize) -> String {
     let n_atom = shared.dims.n_atom;
     let set = shared.options::<EriStep>().mem_per_gpu;
     let key = match set {
@@ -2142,7 +2141,7 @@ fn batch_line(shared: &Shared, atoms: usize) -> String {
     };
     let wider = match shared.aux.as_ref() {
         Some(aux) if atoms < n_atom => {
-            let whole = batch_least(shared, aux, n_atom);
+            let whole = batch_least(shared, request, aux, n_atom);
             format!(
                 "; a larger [eri] mem_per_gpu widens the batch, and {} holds every atom",
                 whole.0.max(whole.1)
@@ -2348,7 +2347,8 @@ fn pack_oo(stack: &[f64], (n, o): (usize, usize), range: Range<usize>, into: &mu
 impl Entry for HessianResponseStep {
     type Options = crate::StepTable;
     fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(std::iter::once((RECORD, Vec::new())).chain(array_files(config, dims)))
+        let every = array_files(&ResponseRequest::default(), config, dims);
+        crate::files::own(std::iter::once((RECORD, Vec::new())).chain(every))
     }
 
     fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
@@ -2400,7 +2400,7 @@ mod tests {
     /// A batch's least in cc-pVDZ / cc-pVDZ-JKFIT, water at one atom and
     /// at every atom: with the products from the MO store, the default,
     /// its derivative J/K run alone; with `[hessian] mo_store_product =
-    /// false`, and with the whole stacks kept beside `[mp2]`, the larger,
+    /// false`, and with the whole stacks requested beside `[mp2]`, the larger,
     /// device and pinned each, of the run and its pass of `3 s + 3`
     /// response densities at one aux row (`docs/hessian.md`, "What it
     /// holds"). Here the run is the larger of the two, so the three agree.
@@ -2425,7 +2425,12 @@ mod tests {
             let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
             let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
             let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + DIPOLE, 2));
-            (batch_least(shared, aux, s), run, pass)
+            let request = if mp2 {
+                ResponseRequest::FITTED
+            } else {
+                ResponseRequest::default()
+            };
+            (batch_least(shared, &request, aux, s), run, pass)
         };
         for s in [1, 3] {
             let (store, run, pass) = least("", false, s);
@@ -2590,58 +2595,50 @@ mod tests {
         );
     }
 
-    /// `[hessian] first_order_fock` (`docs/hessian.md`, "What it holds"):
-    /// on under `"hessian"`, its two whole stacks' files after the seven
-    /// and two more heap stacks of `n_ao² × 3 n_atom` on the plan; off, the
-    /// seven alone; beside `"mp2_hessian"`, refused naming the key.
+    /// The cubic's request (`docs/hessian.md`, "What it holds"): its two
+    /// whole stacks' files after the seven, and two more heap stacks of
+    /// `n_ao² × 3 n_atom` on the budget; none without it.
     #[test]
-    fn the_first_order_fock_key_adds_its_two_stacks() {
+    fn the_first_order_request_adds_its_two_stacks() {
         use fb_core_gpu::budget::Backing;
         use fb_core_gpu::flow::Bus;
 
-        let planned = |calculation: &str, on: bool| {
-            let text = format!(
-                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
-                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
-            );
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
-            let mut config = Config::parse(&text, &dir).unwrap();
-            config.output = None;
-            config.options_mut::<crate::HessianStep>().first_order_fock = on;
-            crate::run(config, Backing::Dry)
-        };
-        let off = planned("hessian", false).unwrap();
-        let on = planned("hessian", true).unwrap();
-        let shared = on.plan.bus().shared();
+        let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                    name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let mut config = Config::parse(text, &dir).unwrap();
+        config.output = None;
+        let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
+        let shared = bus.shared();
         let (n, x) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
-        let names = |run: &crate::Run| {
-            let shared = run.plan.bus().shared();
-            (HessianResponseStep::files(&shared.config, &shared.dims).into_iter())
-                .map(|f| (f.name, f.shape))
-                .collect::<Vec<_>>()
+        let first = ResponseRequest {
+            first_order: true,
+            ..ResponseRequest::default()
         };
-        let (before, after) = (names(&off), names(&on));
-        assert_eq!(before.len(), 8, "the record and the seven arrays");
-        assert_eq!(after[..8], before[..]);
+        let files = |r: &ResponseRequest| array_files(r, &shared.config, &shared.dims);
+        let (before, after) = (files(&ResponseRequest::default()), files(&first));
+        assert_eq!(before.len(), 7, "the seven arrays");
+        assert_eq!(after[..7], before[..]);
         assert_eq!(
-            after[8..],
+            after[7..],
             [
                 ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
                 ("first_order_fock_whole_mo.npy", Vec::from([x, n, n])),
             ]
         );
-        let heap = |run: &crate::Run| run.plan.bus().ledger().heap_total();
+        let heap = |r: &ResponseRequest| {
+            let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
+            let budget = bus
+                .ledger()
+                .budget(HessianResponseStep::NAME)
+                .with_request(r);
+            HessianResponseStep::mem_budget(bus.shared(), &budget).unwrap();
+            bus.ledger().heap_total()
+        };
         assert_eq!(
-            heap(&on) - heap(&off),
+            heap(&first) - heap(&ResponseRequest::default()),
             (2 * n * n * x * size_of::<f64>()) as u64,
             "the two stacks on the heap"
-        );
-        let refused = planned("mp2_hessian", true).err().expect("refused");
-        assert_eq!(refused.kind, ErrorKind::InvalidConfig);
-        assert!(
-            refused.message.contains("[hessian] first_order_fock"),
-            "{}",
-            refused.message
         );
     }
 

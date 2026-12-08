@@ -33,7 +33,7 @@ mod common;
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
-use fb_steps::{Config, DEFAULT_MEM_PER_GPU, MainBus, plan, run};
+use fb_steps::{Config, DEFAULT_MEM_PER_GPU, HessianResponseStep, MainBus, plan, run};
 
 /// `xyz`'s `calculation = "mp2_hessian"` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`
@@ -86,8 +86,11 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(!config.writes(step), "{step} writes by default");
     }
-    assert_eq!(config.options::<fb_steps::HessianStep>().tolerance, 1e-10);
+    let set = config.options::<fb_steps::HessianStep>().tolerance;
     let plan = dry(config).expect("water's plan budgets");
+    let request = plan.request(HessianResponseStep);
+    assert!(request.stacks && !request.first_order, "{request:?}");
+    assert_eq!(request.tolerance(set), 1e-10, "the readers' ceiling");
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
     for step in [
         "mp2_pairs",
@@ -155,16 +158,14 @@ fn a_set_tolerance_is_kept() {
         );
         let config = config(&spelled).unwrap();
         let want: f64 = tolerance.parse().unwrap();
-        assert_eq!(config.options::<fb_steps::HessianStep>().tolerance, want);
+        let set = config.options::<fb_steps::HessianStep>().tolerance;
+        let request = dry(config).unwrap().request(HessianResponseStep);
+        assert_eq!(request.tolerance(set), want);
     }
-    let spelled = text("h2o.xyz", "", "", "[hessian]\nterms = true\n");
-    assert_eq!(
-        config(&spelled)
-            .unwrap()
-            .options::<fb_steps::HessianStep>()
-            .tolerance,
-        1e-10
-    );
+    let spelled = config(&text("h2o.xyz", "", "", "[hessian]\nterms = true\n")).unwrap();
+    let set = spelled.options::<fb_steps::HessianStep>().tolerance;
+    let request = dry(spelled).unwrap().request(HessianResponseStep);
+    assert_eq!(request.tolerance(set), 1e-10);
 }
 
 /// Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, a

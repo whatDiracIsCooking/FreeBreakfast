@@ -181,6 +181,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
     const NAME: &'static str = "mp2_lagrangian";
     type Output = Mp2LagrangianOutput;
     type Reads = (EriStep, ScfStep, Mp2DensityStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2LagrangianOutput> {
         &bus.mp2_lagrangian

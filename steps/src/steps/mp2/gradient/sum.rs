@@ -105,6 +105,7 @@ impl Step<MainBus> for Mp2GradientStep {
     const NAME: &'static str = "mp2_gradient";
     type Output = Mp2GradientOutput;
     type Reads = (ScfStep, Mp2ResponseStep, Mp2DfGradientStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Mp2GradientOutput> {
         &bus.mp2_gradient

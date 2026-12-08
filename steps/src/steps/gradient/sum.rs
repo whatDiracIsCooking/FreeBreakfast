@@ -9,7 +9,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
-use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde::Deserialize;
 
@@ -20,7 +20,7 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis, read_record};
 
 use super::df::DfGradientStep;
-use super::{FILE, RECORD, TERMS, check_record, largest_and_rms, read_rows, write_record};
+use super::{FILE, RECORD, TERMS, Terms, check_record, largest_and_rms, read_rows, write_record};
 
 /// The `gradient` step.
 #[derive(Clone, Copy)]
@@ -147,9 +147,15 @@ impl Step<MainBus> for GradientStep {
     const NAME: &'static str = "gradient";
     type Output = GradientOutput;
     type Reads = (ScfStep, OneElectronGradientStep, DfGradientStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<GradientOutput> {
         &bus.gradient
+    }
+
+    /// The pass's terms apart under `[gradient] terms`.
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        on.request(DfGradientStep, Terms(shared.options::<Self>().terms));
     }
 
     /// The gradient on the heap, and the six terms under `[gradient]

@@ -1,7 +1,7 @@
 //! The `one_electron_cubic` step on a card (tier 4): the skew water in
 //! cc-pVDZ over cc-pVDZ-JKFIT, the SCF loaded from the case's run
 //! directory (`common::loaded`), `hessian_shell` and `hessian_response`
-//! under `[hessian] first_order_fock`, then the step. The first-order
+//! with the first-order stacks the step requests, then the step. The first-order
 //! weights come from that response's own U^x, S^x and `F^[x]`: the
 //! cases hold the step's arithmetic, not the CPHF.
 //!
@@ -59,13 +59,10 @@ use common::{max_abs, max_abs_difference};
 const BAR: f64 = 1e-10;
 
 /// The chain to the SCF, loaded, then `hessian_shell`,
-/// `hessian_response` under `[hessian] first_order_fock` and the step,
+/// `hessian_response` with the stacks the step requests and the step,
 /// with `edit` applied to the config, executed, with its times.
 fn executed(edit: impl FnOnce(&mut Config)) -> (Plan<MainBus>, Vec<StepTime>) {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config
-        .options_mut::<fb_steps::HessianStep>()
-        .first_order_fock = true;
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)

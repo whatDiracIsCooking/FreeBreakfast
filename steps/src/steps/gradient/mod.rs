@@ -84,6 +84,31 @@ fn check_record<S: Step<MainBus>, R: DeserializeOwned>(
     read_record::<S, R>(shared, file).map(drop)
 }
 
+/// What a sum step requests of the pass it reads, `df_gradient`'s and
+/// `df_hessian`'s [`Step::Request`] (`docs/step.tmp.md`, "Demands and
+/// requests"): the terms apart, the pass split into its Coulomb and
+/// exchange parts, which `gradient` asks of `df_gradient` under
+/// `[gradient] terms` and `hessian` of both under `[hessian] terms`.
+/// Folded by union.
+///
+/// ```
+/// use fb_core_gpu::flow::Request;
+/// use fb_steps::Terms;
+///
+/// let mut folded = Terms::default();
+/// folded.fold(Terms(true));
+/// folded.fold(Terms(false));
+/// assert_eq!(folded, Terms(true));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Terms(pub bool);
+
+impl fb_core_gpu::flow::Request for Terms {
+    fn fold(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+}
+
 /// The six terms by name, in the order [`GradientOutput::terms`](sum::GradientOutput::terms) holds
 /// them: `gradient.json`'s keys, and PySCF's `df.grad.rhf`'s split.
 pub(crate) const TERMS: [&str; 6] = [

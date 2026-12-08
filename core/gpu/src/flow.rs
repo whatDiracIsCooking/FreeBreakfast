@@ -72,6 +72,7 @@
 //!     const NAME: &'static str = "n";
 //!     type Output = usize;
 //!     type Reads = ();
+//!     type Request = ();
 //!     fn slot(bus: &Run) -> &Slot<usize> { &bus.n }
 //!     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
 //!     fn compute(n: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
@@ -86,6 +87,7 @@
 //!     const NAME: &'static str = "twice";
 //!     type Output = usize;
 //!     type Reads = (N,);
+//!     type Request = ();
 //!     fn slot(bus: &Run) -> &Slot<usize> { &bus.twice }
 //!     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
 //!     fn compute(out: &mut usize, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
@@ -121,6 +123,7 @@ mod tests;
 mod upload;
 mod wrapper;
 
+use std::any::Any;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -355,6 +358,67 @@ impl<O> Deref for Read<'_, O> {
     }
 }
 
+/// What a step's readers may ask of it beyond bytes, a [`Step::Request`]:
+/// the parts of its `Output` they need kept, a tolerance they need
+/// tightened. The planner folds the planned readers' requests of a
+/// producer with [`Request::fold`], from the `Default`, the request of no
+/// reader; `()` is the request of a step with nothing to ask
+/// (`docs/step.tmp.md`, "Demands and requests").
+///
+/// ```
+/// use fb_core_gpu::flow::Request;
+///
+/// /// Kept parts, folded by union.
+/// #[derive(Clone, Debug, Default, PartialEq)]
+/// struct Kept(bool);
+/// impl Request for Kept {
+///     fn fold(&mut self, other: Self) {
+///         self.0 |= other.0;
+///     }
+/// }
+///
+/// let mut kept = Kept::default();
+/// kept.fold(Kept(true));
+/// kept.fold(Kept(false));
+/// assert_eq!(kept, Kept(true));
+/// ```
+///
+/// Stable Rust has no default for an associated type, so a step that does
+/// not write its request type does not compile:
+///
+/// ```compile_fail,E0046
+/// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
+/// # use fb_core::error_handling::{Result, Status};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
+/// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64> }
+/// # impl Bus for Run {
+/// #     type Shared = ();
+/// #     fn shared(&self) -> &() { &() }
+/// #     fn ledger(&self) -> &Ledger { &self.ledger }
+/// #     fn locks(&self) -> &Locks { &self.locks }
+/// # }
+/// #[derive(Clone, Copy)]
+/// struct A;
+/// impl Step<Run> for A { // no `type Request = ();`
+///     const NAME: &'static str = "a";
+///     type Output = f64;
+///     type Reads = ();
+///     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
+///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
+///     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///         Ok(())
+///     }
+/// }
+/// ```
+pub trait Request: Default + Clone + Send + Sync + 'static {
+    /// Fold `other`, one more reader's request, into this one.
+    fn fold(&mut self, other: Self);
+}
+
+impl Request for () {
+    fn fold(&mut self, (): ()) {}
+}
+
 /// A step: one config table, one slot, one function that counts and
 /// allocates and one that runs. A unit struct, named by value:
 /// `view.read(EriStep)`.
@@ -368,6 +432,11 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// or `Option<S>` ([`Reading`]), `()` for none. The DAG's edges are
     /// exactly these, an optional one's where its step is planned.
     type Reads: ReadSet<B>;
+    /// What the step's readers may ask of it beyond bytes, folded over the
+    /// planned readers by the type's [`Request::fold`] and read in
+    /// `mem_budget` from [`Budget::request`]: `()` for a step with nothing
+    /// to ask (`docs/step.tmp.md`, "Demands and requests").
+    type Request: Request;
 
     /// The streams of its own the step has on each GPU it spans.
     const STREAMS: usize = 1;
@@ -392,11 +461,14 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
 
     /// State the least bytes, device and pinned, the step needs of each
     /// step it reads and calls into, once per producer with the largest
-    /// over the calls it makes ([`Demands::bytes`]): a function of what
-    /// setup filled and the run's `gpus`, never of the planned set.
+    /// over the calls it makes ([`Demands::bytes`]), and what it requests
+    /// of a producer ([`Demands::request`]): a function of what setup
+    /// filled, the run's `gpus` and the request the step's own readers
+    /// made of it ([`Demands::requested`]), never of the planned set.
     /// Budget mode calls it for every planned step before any
-    /// `mem_budget`, and the producer reads the fold from its
-    /// [`Budget::demand`] (`docs/memory.md`, "Demands"). Nothing by
+    /// `mem_budget`, readers before the steps they read, and the producer
+    /// reads the fold from its [`Budget::demand`] and
+    /// [`Budget::request`] (`docs/memory.md`, "Demands"). Nothing by
     /// default.
     fn demands(_shared: &B::Shared, _gpus: usize, _on: &mut Demands<'_, B, Self>) {}
 
@@ -574,6 +646,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// #     const NAME: &'static str = "a";
 /// #     type Output = f64;
 /// #     type Reads = ();
+/// #     type Request = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
@@ -588,6 +661,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 ///     fn demands(_: &(), _: usize, on: &mut Demands<'_, Run, Self>) {
 ///         on.bytes(A, 1 << 20, 0);
+///     type Request = ();
 ///     }
 ///     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         Ok(())
@@ -595,9 +669,49 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// }
 /// ```
 pub struct Demands<'a, B: Bus, S: Step<B>> {
-    /// Each producer's name and the fold of the demands on it so far.
-    fold: &'a mut Vec<(&'static str, Demand)>,
+    /// Each producer's fold of the demands and requests on it so far.
+    fold: &'a mut Vec<Folded>,
     step: PhantomData<(fn() -> B, S)>,
+}
+
+/// One producer's fold: its name, the readers' [`Demand`] and their
+/// requests, `None` where no reader made one, else its [`Step::Request`].
+pub(crate) struct Folded {
+    pub(crate) name: &'static str,
+    pub(crate) demand: Demand,
+    pub(crate) request: Option<Box<dyn Any + Send + Sync>>,
+}
+
+/// The fold of the producer named `name` in `fold`, made empty where no
+/// reader declared on it yet.
+fn entry<'f>(fold: &'f mut Vec<Folded>, name: &'static str) -> &'f mut Folded {
+    let at = match fold.iter().position(|f| f.name == name) {
+        Some(at) => at,
+        None => {
+            fold.push(Folded {
+                name,
+                demand: Demand::default(),
+                request: None,
+            });
+            fold.len() - 1
+        }
+    };
+    &mut fold[at]
+}
+
+/// `request` of producer `P` folded into `fold` ([`Request::fold`]).
+pub(crate) fn fold_request<B: Bus, P: Step<B>>(fold: &mut Vec<Folded>, request: P::Request) {
+    let entry = entry(fold, P::NAME);
+    match entry.request.as_mut() {
+        None => entry.request = Some(Box::new(request)),
+        Some(folded) => {
+            // INVARIANT: a fold is one producer's, by its name, so only
+            // that step's request type is ever put in it.
+            if let Some(folded) = folded.downcast_mut::<P::Request>() {
+                folded.fold(request);
+            }
+        }
+    }
 }
 
 impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
@@ -611,15 +725,36 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
         S::Reads: Has<R, I>,
     {
         let name = <R::Step as Step<B>>::NAME;
-        let at = match self.fold.iter().position(|&(n, _)| n == name) {
-            Some(at) => at,
-            None => {
-                self.fold.push((name, Demand::default()));
-                self.fold.len() - 1
-            }
-        };
-        self.fold[at].1.fold(S::NAME, device, pinned);
+        entry(self.fold, name).demand.fold(S::NAME, device, pinned);
     }
+
+    /// `request`, what this step asks of `step` beyond bytes, `step` named
+    /// as [`Self::bytes`] names it. The planner folds it into the other
+    /// planned readers' with [`Request::fold`], and `step` reads the fold
+    /// from its [`Budget::request`].
+    pub fn request<R: Reading<B>, I>(&mut self, _step: R, request: <R::Step as Step<B>>::Request)
+    where
+        S::Reads: Has<R, I>,
+    {
+        fold_request::<B, R::Step>(self.fold, request);
+    }
+
+    /// The fold of the requests this step's own planned readers made of
+    /// it, the `Default` where none did: whole, since the planner calls
+    /// every reader's [`Step::demands`] before its producer's. A step whose
+    /// least bytes depend on what it keeps reads it here.
+    #[must_use]
+    pub fn requested(&self) -> S::Request {
+        request_of::<B, S>(self.fold.iter().find(|f| f.name == S::NAME))
+    }
+}
+
+/// `S`'s request in `folded`, its `Default` where no reader asked.
+pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Request {
+    (folded.and_then(|f| f.request.as_ref()))
+        .and_then(|r| r.downcast_ref::<S::Request>())
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// What a step's `compute` is handed: what setup filled, and the `Output`s of
@@ -644,6 +779,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 /// #     const NAME: &'static str = "a";
 /// #     type Output = f64;
 /// #     type Reads = ();
+/// #     type Request = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
@@ -658,6 +794,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 ///     fn compute(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         *out = *view.read(A);
+///     type Request = ();
 ///         Ok(())
 ///     }
 /// }
@@ -687,6 +824,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 /// #     const NAME: &'static str = "a";
 /// #     type Output = f64;
 /// #     type Reads = ();
+/// #     type Request = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
@@ -697,6 +835,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 ///     const NAME: &'static str = "b";
 ///     type Output = f64;
 ///     type Reads = (Option<A>,);
+///     type Request = ();
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 ///     fn compute(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
@@ -726,6 +865,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 ///     const NAME: &'static str = "b";
 ///     type Output = f64;
 ///     type Reads = ();
+///     type Request = ();
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 ///     fn compute(_: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {

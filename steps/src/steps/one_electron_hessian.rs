@@ -115,6 +115,7 @@ impl Step<MainBus> for OneElectronHessianStep {
     const NAME: &'static str = "one_electron_hessian";
     type Output = OneElectronHessianOutput;
     type Reads = (ScfStep, HessianShellStep);
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronHessianOutput> {
         &bus.one_electron_hessian

@@ -80,6 +80,7 @@ impl Step<MainBus> for CoreHamiltonianStep {
     const NAME: &'static str = "core_hamiltonian";
     type Output = CoreHamiltonianOutput;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CoreHamiltonianOutput> {
         &bus.core_hamiltonian

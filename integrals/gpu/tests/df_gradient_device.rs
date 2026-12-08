@@ -260,6 +260,7 @@ impl Step<Run> for EriS {
     const STREAMS: usize = 2;
     type Output = Eri;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Eri> {
         &bus.eri
@@ -367,6 +368,7 @@ impl Step<Run> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<ProbeOutput> {
         &bus.probe
@@ -1222,6 +1224,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
     const NAME: &'static str = if ONE { "fit_one" } else { "fit_plain" };
     type Output = FitOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<FitOutput> {
         &bus.fit[usize::from(ONE)]
@@ -1480,6 +1483,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
     const NAME: &'static str = ["whole", "occupied", "rest", "split", "embedded"][WHICH];
     type Output = StoreOutput;
     type Reads = (EriS, Probe);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<StoreOutput> {
         &bus.store[WHICH]
@@ -1765,6 +1769,7 @@ impl Step<Run> for DensityProbe {
     const NAME: &'static str = "densities";
     type Output = DensOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<DensOutput> {
         &bus.dens
@@ -1942,6 +1947,7 @@ impl Step<Run> for NoPairProbe {
     const NAME: &'static str = "no pair";
     type Output = NoPairOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<NoPairOutput> {
         &bus.no_pair
@@ -2137,6 +2143,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
     };
     type Output = StoresOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<StoresOutput> {
         &bus.stores[2 * usize::from(PAIRS) + usize::from(TWIN)]

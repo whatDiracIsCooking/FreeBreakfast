@@ -32,16 +32,16 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, Tables};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
-use crate::steps::cubic::{CubicOutput, CubicStep};
+use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
 use crate::steps::df_cubic::DfCubicOutput;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
 use crate::steps::gradient::df::DfGradientOutput;
-use crate::steps::gradient::sum::{GradientOutput, GradientStep};
+use crate::steps::gradient::sum::GradientOutput;
 use crate::steps::guess::GuessOutput;
 use crate::steps::hessian::df::DfHessianOutput;
-use crate::steps::hessian::sum::{HessianOutput, HessianStep};
+use crate::steps::hessian::sum::HessianOutput;
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::gradient::{
@@ -293,7 +293,7 @@ impl MoleculeTable {
 /// | `"localization"` | the chain to the SCF, and the localization; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[scf.localization]`, `[scf.stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"gradient"` | the chain to the SCF, and the gradient; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[scf.stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
 /// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[scf.stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[hessian] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"cubic"` | `"hessian"`'s chain with `[hessian] first_order_fock` set, then `one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `"hessian"`'s, and `[cubic]` | the Hessian's, `cubic.npy`, `cubic.json`; under `[cubic] terms` `cubic_e3.npy`, `cubic_e2.npy`, `cubic_e1.npy`, `cubic_e0.npy` |
+/// | `"cubic"` | `"hessian"`'s chain, its response keeping the first-order stacks the cubic's steps request, then `one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `"hessian"`'s, and `[cubic]` | the Hessian's, `cubic.npy`, `cubic.json`; under `[cubic] terms` `cubic_e3.npy`, `cubic_e2.npy`, `cubic_e1.npy`, `cubic_e0.npy` |
 /// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[scf.stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
 /// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[gradient]` (its `terms`), `[scf.stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
 /// | `"mp2_hessian"` | `"mp2_gradient"`'s chain, `hessian_shell`, `mo_store`, `hessian_response` with its whole stacks, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`; with `[scf.stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[hessian]` (its `terms`, `tolerance`, `max_iterations`, `mo_store_product`, `explicit_orbital_hessian` and `one_electron_bytes`), `[scf.stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[scf.stability]`, `stability.json` |
@@ -320,11 +320,11 @@ impl MoleculeTable {
 /// "Steps"), which `"mp2_hessian"` plans after the gradient's, whose
 /// `mp2_gradient` step writes by default there too. Under it the Hessian's
 /// files are `[mp2_hessian]`'s, and a `load` or `write` in `[hessian]` is
-/// refused at that table's line; `[hessian] tolerance` defaults to 1e-10
-/// there, and a `moment_derivatives` other than 1 is refused, `Unsupported`
-/// (`docs/mp2_hessian.md`, "Config"). `"cubic"` sets `[hessian]
-/// first_order_fock`, whose stacks its steps read, and defaults `[hessian]
-/// tolerance` to 1e-10, a set value kept (`docs/cubic.md`, "Config").
+/// refused at that table's line, and a `moment_derivatives` other than 1
+/// is refused, `Unsupported` (`docs/mp2_hessian.md`, "Config"). Under it
+/// and under `"cubic"` the steps that read `hessian_response` request
+/// what they read of it and a CPHF tolerance of 1e-10 where `[hessian]
+/// tolerance` is unset ([`ResponseRequest`](crate::ResponseRequest)).
 ///
 /// A table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
@@ -581,13 +581,11 @@ fn planned_with(table: &str) -> Option<&'static str> {
 }
 
 /// The lines of `calculation` and of `[molecule]`'s spin keys, read again
-/// with their spans, and `[hessian]`, whose spelled keys the cubic's and
-/// the MP2 Hessian's defaults keep.
+/// with their spans.
 #[derive(Deserialize)]
 struct Spans {
     calculation: Option<toml::Spanned<toml::Value>>,
     molecule: toml::Spanned<MoleculeSpans>,
-    hessian: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -790,9 +788,9 @@ impl Config {
     ///
     /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
     /// let mut config = Config::parse(text, Path::new(".")).unwrap();
-    /// assert_eq!(config.options::<HessianStep>().tolerance, 1e-6);
-    /// config.options_mut::<HessianStep>().tolerance = 1e-9;
-    /// assert_eq!(config.options::<HessianStep>().tolerance, 1e-9);
+    /// assert_eq!(config.options::<HessianStep>().tolerance, None);
+    /// config.options_mut::<HessianStep>().tolerance = Some(1e-9);
+    /// assert_eq!(config.options::<HessianStep>().tolerance, Some(1e-9));
     /// ```
     ///
     /// # Panics
@@ -939,7 +937,9 @@ impl Config {
             match registry::parsed(key.get_ref()) {
                 Some(row) => {
                     let at = |span: std::ops::Range<usize>| format!("{file}:{}", line(span.start));
-                    tables.parse(row, value, &at).map_err(located)?;
+                    tables
+                        .parse(row, value, &at)
+                        .map_err(|e| retired(row.table, located(e)))?;
                 }
                 None => {
                     rest.insert(key, value);
@@ -1029,37 +1029,27 @@ impl Config {
                 )));
             }
         }
-        // `"mp2_hessian"` is first order in the CPHF's residual: its
-        // tolerance's default is tighter (`docs/mp2_hessian.md`, "The
-        // bars").
-        let spelled =
-            |key: &str| (spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get(key).is_some());
-        if config.calculation == Some(Calculation::Mp2Hessian) && !spelled("tolerance") {
-            config.options_mut::<HessianStep>().tolerance =
-                crate::steps::mp2::hessian::CPHF_TOLERANCE;
-        }
-        // `[cubic]` reads `hessian_response`'s first-order stacks, and is
-        // first order in the CPHF's residual: the flag set, the tolerance's
-        // default tighter, each where not spelled (`docs/cubic.md`,
-        // "Config").
-        if config.requests::<CubicStep>() {
-            let hessian = config.options_mut::<HessianStep>();
-            if !spelled("first_order_fock") {
-                hessian.first_order_fock = true;
-            }
-            if !spelled("tolerance") {
-                hessian.tolerance = crate::steps::cubic::CPHF_TOLERANCE;
-            }
-        }
-        // `[hessian] terms` reads the gradient pass's split W.
-        if config.requests::<HessianStep>()
-            && config.requests::<GradientStep>()
-            && config.options::<HessianStep>().terms
-        {
-            config.options_mut::<GradientStep>().terms = true;
-        }
         Ok(config)
     }
+}
+
+/// A key that is no longer one, with what replaced it, by table: its
+/// refusal as unknown says why.
+const RETIRED: [(&str, &str, &str); 1] = [(
+    "hessian",
+    "first_order_fock",
+    "it is no key: the cubic's steps request S^x and F^[x] of hessian_response",
+)];
+
+/// `error`, a refusal of `table`, with why where it refuses a retired key
+/// ([`RETIRED`]).
+fn retired(table: &str, mut error: Error) -> Error {
+    for (_, key, why) in RETIRED.iter().filter(|(t, _, _)| *t == table) {
+        if error.message.contains(&format!("unknown field `{key}`")) {
+            error.message = format!("{}; [{table}] {key}: {why}", error.message);
+        }
+    }
+    error
 }
 
 /// The dimensions: every length a step's arrays need, counted by setup and

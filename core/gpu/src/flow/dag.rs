@@ -15,11 +15,12 @@ use crate::budget::{AllocationRecord, Demand, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::scope::collect;
 use crate::flow::wrapper::{acquire, make_streams, release};
 use crate::flow::{
-    Bus, Demands, MANAGERS, Read, ReadSet, ScopeTime, Step, View, locked, manager_index,
+    Bus, Demands, Folded, MANAGERS, Read, ReadSet, ScopeTime, Step, View, fold_request, locked,
+    manager_index, request_of,
 };
 
-type BudgetFn<B> = Arc<dyn Fn(&B, Demand) -> Status + Send + Sync>;
-type DemandsFn<B> = fn(&B, &mut Vec<(&'static str, Demand)>);
+type BudgetFn<B> = Arc<dyn Fn(&B, Option<&Folded>) -> Status + Send + Sync>;
+type DemandsFn<B> = fn(&B, &mut Vec<Folded>);
 type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
 
 /// What one body inside the wrapper leaves for the execute's record.
@@ -52,16 +53,23 @@ struct Node<B> {
 /// The steps a config asks for, before the edges are checked.
 pub struct Dag<B: Bus> {
     nodes: Vec<Node<B>>,
+    /// The requests made by hand ([`Dag::request`]), folded first.
+    requests: Vec<RequestFn>,
 }
+
+type RequestFn = Arc<dyn Fn(&mut Vec<Folded>) + Send + Sync>;
 
 impl<B: Bus> Default for Dag<B> {
     fn default() -> Self {
-        Dag { nodes: Vec::new() }
+        Dag {
+            nodes: Vec::new(),
+            requests: Vec::new(),
+        }
     }
 }
 
-/// `S`'s demands, folded into `fold`.
-fn demands_body<B: Bus, S: Step<B>>(bus: &B, fold: &mut Vec<(&'static str, Demand)>) {
+/// `S`'s demands and requests, folded into `fold`.
+fn demands_body<B: Bus, S: Step<B>>(bus: &B, fold: &mut Vec<Folded>) {
     let mut on = Demands {
         fold,
         step: PhantomData::<(fn() -> B, S)>,
@@ -70,9 +78,14 @@ fn demands_body<B: Bus, S: Step<B>>(bus: &B, fold: &mut Vec<(&'static str, Deman
 }
 
 /// Budget mode's body of `S`: its `mem_budget` over a budget carrying the
-/// planned readers' `demand` on it, then its streams, both into its slot.
-fn budget_body<B: Bus, S: Step<B>>(bus: &B, demand: Demand) -> Status {
-    let budget = bus.ledger().budget(S::NAME).with_demand(demand);
+/// planned readers' demand and request on it (`folded`, `None` where no
+/// reader declared), then its streams, both into its slot.
+fn budget_body<B: Bus, S: Step<B>>(bus: &B, folded: Option<&Folded>) -> Status {
+    let request = request_of::<B, S>(folded);
+    let demand = folded.map_or_else(Demand::default, |f| f.demand);
+    let budget = (bus.ledger().budget(S::NAME))
+        .with_demand(demand)
+        .with_request(&request);
     let output = S::mem_budget(bus.shared(), &budget)?;
     let streams = make_streams(bus, S::NAME, S::placement(bus.shared()), S::STREAMS)?;
     S::slot(bus).fill(output, streams);
@@ -193,6 +206,16 @@ impl<B: Bus> Dag<B> {
         self
     }
 
+    /// Ask `request` of `step` as a planned reader would, folded with its
+    /// readers' requests ([`Plan::request`]): for a plan made by hand that
+    /// holds the producer without the reader whose request it needs.
+    pub fn request<S: Step<B>>(&mut self, _step: S, request: S::Request) -> &mut Self {
+        self.requests.push(Arc::new(move |fold: &mut Vec<Folded>| {
+            fold_request::<B, S>(fold, request.clone());
+        }));
+        self
+    }
+
     /// Check the steps close and make the plan over `bus`.
     ///
     /// An optional read (`Option<S>` in `Reads`) is an edge where `S` is
@@ -267,6 +290,7 @@ impl<B: Bus> Dag<B> {
         }
         Ok(Plan {
             bus,
+            requests: self.requests,
             nodes: Arc::new(self.nodes),
             preds: Arc::new(preds),
             rank,
@@ -372,6 +396,7 @@ impl RunState {
 /// once per mode.
 pub struct Plan<B: Bus> {
     bus: Arc<B>,
+    requests: Vec<RequestFn>,
     nodes: Arc<Vec<Node<B>>>,
     preds: Arc<Vec<Vec<usize>>>,
     /// Each step's place in the one topological order.
@@ -438,29 +463,52 @@ impl<B: Bus> Plan<B> {
         (flow, tasks)
     }
 
-    /// The planner's fold: every step's [`Step::demands`], in the one
-    /// topological order, folded per producer ([`Demand::fold`]); a
-    /// producer no reader declared on has `Demand::default()`.
-    #[must_use]
-    pub fn demands(&self) -> Vec<(&'static str, Demand)> {
+    /// The planner's fold: every step's [`Step::demands`], readers before
+    /// the steps they read (the one topological order reversed), folded
+    /// per producer, one entry each producer a reader declared on.
+    fn fold(&self) -> Vec<Folded> {
         let mut order: Vec<usize> = (0..self.nodes.len()).collect();
-        order.sort_by_key(|&i| self.rank[i]);
+        order.sort_by_key(|&i| std::cmp::Reverse(self.rank[i]));
         let mut fold = Vec::new();
+        for request in &self.requests {
+            request(&mut fold);
+        }
         for i in order {
             (self.nodes[i].demands)(&self.bus, &mut fold);
         }
+        fold
+    }
+
+    /// The planner's fold of the demands ([`Demand::fold`]), each step's;
+    /// a producer no reader declared on has `Demand::default()`.
+    #[must_use]
+    pub fn demands(&self) -> Vec<(&'static str, Demand)> {
+        let fold = self.fold();
         self.nodes
             .iter()
             .map(|n| {
-                let demand = fold.iter().find(|&&(p, _)| p == n.name);
-                (n.name, demand.map_or_else(Demand::default, |&(_, d)| d))
+                let demand = fold.iter().find(|f| f.name == n.name);
+                (n.name, demand.map_or_else(Demand::default, |f| f.demand))
             })
             .collect()
     }
 
+    /// The planner's fold of the planned readers' requests of `step`
+    /// ([`Request::fold`](crate::flow::Request::fold)), what its
+    /// `mem_budget` reads from [`Budget::request`]: its `Default` where no
+    /// reader asked.
+    ///
+    /// [`Budget::request`]: crate::budget::Budget::request
+    #[must_use]
+    pub fn request<S: Step<B>>(&self, _step: S) -> S::Request {
+        request_of::<B, S>(self.fold().iter().find(|f| f.name == S::NAME))
+    }
+
     /// Budget mode: first the planner's fold of the demands
-    /// ([`Self::demands`]), each step's handed to its `mem_budget` on its
-    /// [`Budget::demand`](crate::budget::Budget::demand); then every
+    /// ([`Self::demands`]) and requests ([`Self::request`]), each step's
+    /// handed to its `mem_budget` on its
+    /// [`Budget::demand`](crate::budget::Budget::demand) and
+    /// [`Budget::request`](crate::budget::Budget::request); then every
     /// step's `mem_budget` over the same edges, then
     /// the final node, [`Ledger::finish`](crate::budget::Ledger::finish):
     /// the closure, the scratch packing and the handle workspace, accept
@@ -471,17 +519,25 @@ impl<B: Bus> Plan<B> {
     /// The first failing `mem_budget`'s error in topological order; or the
     /// refusal, carrying the table.
     pub fn budget(&self, executor: &Executor) -> Status {
-        let demands = Arc::new(self.demands());
+        let mut fold = self.fold();
+        let folded: Arc<Vec<Option<Folded>>> = Arc::new(
+            (self.nodes.iter())
+                .map(|n| {
+                    let at = fold.iter().position(|f| f.name == n.name);
+                    at.map(|at| fold.swap_remove(at))
+                })
+                .collect(),
+        );
         let state = RunState::new(self.nodes.iter().map(|n| n.name));
         let (mut flow, tasks) = self.flow("budget", |i| {
-            let (bus, nodes, state, demands) = (
+            let (bus, nodes, state, folded) = (
                 Arc::clone(&self.bus),
                 Arc::clone(&self.nodes),
                 Arc::clone(&state),
-                Arc::clone(&demands),
+                Arc::clone(&folded),
             );
             Box::new(move || {
-                if let Err(e) = (nodes[i].budget)(&bus, demands[i].1) {
+                if let Err(e) = (nodes[i].budget)(&bus, folded[i].as_ref()) {
                     let name = nodes[i].name;
                     state.fail(i, e.with_context(format!("step '{name}', mem_budget")));
                 }

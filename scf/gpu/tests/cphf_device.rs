@@ -115,6 +115,7 @@ impl Step<Run> for EriS {
     const STREAMS: usize = 2;
     type Output = Eri;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Eri> {
         &bus.eri
@@ -227,6 +228,7 @@ impl Step<Run> for Probe {
     const NAME: &'static str = "cphf probe";
     type Output = Solved;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Solved> {
         &bus.probe

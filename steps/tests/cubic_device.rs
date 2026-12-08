@@ -173,7 +173,8 @@ fn config(case: &Value, name: &str) -> Config {
     let scf = config.options_mut::<ScfStep>();
     scf.commutator_tolerance /= TIGHT;
     scf.energy_tolerance /= TIGHT;
-    config.options_mut::<fb_steps::HessianStep>().tolerance /= TIGHT;
+    let hessian = config.options_mut::<fb_steps::HessianStep>();
+    hessian.tolerance = Some(hessian.tolerance.unwrap_or(1e-10) / TIGHT);
     config
 }
 
@@ -404,8 +405,7 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     // What a parsed `calculation = "cubic"` sets, set after the parse.
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
-        tolerance: common::TIGHT_CPHF,
-        first_order_fock: true,
+        tolerance: Some(common::TIGHT_CPHF),
         ..HessianTable::default()
     };
     *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();

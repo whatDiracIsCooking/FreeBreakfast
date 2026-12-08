@@ -245,6 +245,7 @@ impl Step<Run> for EriStep {
     const STREAMS: usize = 2;
     type Output = Eri;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Eri> {
         &bus.eri
@@ -319,6 +320,7 @@ impl Step<Run> for PassStep {
     const NAME: &'static str = "ccsd_df_gradient";
     type Output = PassOutput;
     type Reads = (EriStep,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<PassOutput> {
         &bus.pass
@@ -463,6 +465,7 @@ impl Step<Run> for TransformStep {
     const NAME: &'static str = "ccsd_transform_derivative";
     type Output = TransformOutput;
     type Reads = (EriStep,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<TransformOutput> {
         &bus.transform

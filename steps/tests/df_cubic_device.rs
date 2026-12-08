@@ -1,7 +1,7 @@
 //! The `df_cubic` step on a card (tier 4): the skew water in cc-pVDZ over
 //! cc-pVDZ-JKFIT, the SCF loaded from the case's run directory
-//! (`common::loaded`), then `hessian_shell`, `hessian_response` under
-//! `[hessian] first_order_fock`, `df_gradient` and the step.
+//! (`common::loaded`), then `hessian_shell`, `hessian_response` with the
+//! first-order stacks the cubic requests, `df_gradient` and the step.
 //!
 //! **The perturbation.** The step's first-order orbitals are replaced by a
 //! given perturbation along one coordinate z: a first run writes
@@ -97,8 +97,9 @@ const TEST: &str = "df_cubic_device";
 const SETS: (&str, &str) = ("cc-pvdz", "cc-pvdz-jkfit");
 
 /// The chain to the SCF, loaded, then `hessian_shell`, `hessian_response`
-/// under `[hessian] first_order_fock`, `df_gradient` and, with `cubic`,
-/// the step; `edit` applied to the config.
+/// with the first-order stacks the cubic requests (asked by hand, for the
+/// plan without the step), `df_gradient` and, with `cubic`, the step;
+/// `edit` applied to the config.
 fn executed(cubic: bool, edit: impl FnOnce(&mut fb_steps::Config)) -> Plan<MainBus> {
     let (plan, executor) = budgeted(cubic, edit, Backing::Real).unwrap();
     // A plan of the test's own makes the directory `fb_steps::run` would,
@@ -130,9 +131,6 @@ fn budgeted(
     backing: Backing,
 ) -> Result<(Plan<MainBus>, Executor)> {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config
-        .options_mut::<fb_steps::HessianStep>()
-        .first_order_fock = true;
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)
@@ -145,7 +143,14 @@ fn budgeted(
         .add(MoStoreStep)
         .add(HessianShellStep)
         .add(HessianResponseStep)
-        .add(DfGradientStep);
+        .add(DfGradientStep)
+        .request(
+            HessianResponseStep,
+            fb_steps::ResponseRequest {
+                first_order: true,
+                ..Default::default()
+            },
+        );
     if cubic {
         dag.add(DfCubicStep);
     }
@@ -290,6 +295,7 @@ impl Step<Run> for EriS {
     const STREAMS: usize = 2;
     type Output = Eri;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Eri> {
         &bus.eri
@@ -371,6 +377,7 @@ impl Step<Run> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
     type Reads = (EriS,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<ProbeOutput> {
         &bus.probe

@@ -107,6 +107,7 @@ impl Step<Run> for Eri {
     const STREAMS: usize = 2;
     type Output = ConventionalManager;
     type Reads = ();
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<ConventionalManager> {
         &bus.eri
@@ -184,6 +185,7 @@ impl Step<Run> for Jk {
     const NAME: &'static str = "jk";
     type Output = Products;
     type Reads = (Eri,);
+    type Request = ();
 
     fn slot(bus: &Run) -> &Slot<Products> {
         &bus.jk

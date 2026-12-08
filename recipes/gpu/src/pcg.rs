@@ -683,6 +683,7 @@ mod tests {
         const NAME: &'static str = "pcg probe";
         type Output = Solved;
         type Reads = ();
+        type Request = ();
 
         fn slot(bus: &Run) -> &Slot<Solved> {
             &bus.probe
