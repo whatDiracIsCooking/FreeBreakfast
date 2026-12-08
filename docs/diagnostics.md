@@ -22,10 +22,13 @@ it.
 **Time.** `Plan::execute` returns one `StepTime` per step: the time inside
 `run`, the time inside the wrapper's sync and release, when the node
 began and ended from the execute's start, the locks the wrapper took in
-the order it took them, whether it found one held and so waited, and when
-it held them all and when it began to release them. Two holders of one
-lock therefore show disjoint held spans, and a step that waited on a GPU
-says so. `fb_steps::Run` keeps them beside the wall time of setup, of
+the order it took them, and when it held them all and when it began to
+release them. A step's task holds its locks' semaphores before its body
+begins ([`programming_model.md`](programming_model.md), "Steps on
+rustflow"), so a step waits for a lock before it begins: two holders of
+one lock show disjoint spans from `began` to `ended`, and a wait, or an
+overlap, is read off two steps' `began`, `held`, `released` and `ended`.
+`fb_steps::Run` keeps them beside the wall time of setup, of
 budget mode and of execute mode. These are host times: a step's `run`
 enqueues, so its `run` time is its enqueueing and whatever host waits it
 makes, and the device's share shows in the wrapper's sync. A step whose
@@ -224,7 +227,7 @@ The rule for each level:
 | Level | For | Examples |
 |---|---|---|
 | `trace` | Inner-loop detail, off by default | Per batch, per kernel launch |
-| `debug` | The plan's workings, for whoever is debugging the run | A step skipped, a lock waited on |
+| `debug` | The plan's workings, for whoever is debugging the run | A step skipped |
 | `info` | What someone running a calculation wants to see | A step starts, SCF iterations and energies, final results |
 | `warn` | A result is produced, but someone should look at it | Near-linear dependence, slow convergence, a batch width of one |
 | `error` | An error that reached the place that handles it | Logged once, there |

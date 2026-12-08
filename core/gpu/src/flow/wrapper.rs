@@ -57,8 +57,6 @@ pub struct Held<'a> {
     managers: Vec<MutexGuard<'a, ()>>,
     gpus: Vec<Option<MutexGuard<'a, GpuResources>>>,
     taken: Vec<LockId>,
-    /// Whether a lock was found held by another step.
-    pub(crate) waited: bool,
     /// When the last lock was taken.
     pub(crate) held_at: Instant,
 }
@@ -101,31 +99,22 @@ impl Held<'_> {
     }
 }
 
-/// `m`'s guard, and whether another holder had it, so that taking it
-/// waited: the lock acquisition the execute records ([`crate::flow::StepTime`]).
-///
-/// SPIKE: the step's task holds the lock's semaphore, so the take is never
-/// contended; one that is is counted ([`contended_takes`]) and logged, and
-/// then blocks as before.
-fn take<T>(m: &Mutex<T>) -> (MutexGuard<'_, T>, bool) {
+/// `m`'s guard. The step's task holds the lock's rustflow semaphore
+/// (`docs/programming_model.md`, "Steps on rustflow"), so no other step
+/// holds `m` and the take never waits: it is a `try_lock`, and a take that
+/// finds `m` held is a hole in the semaphores, counted on `contended`
+/// ([`crate::flow::Locks::contended_takes`]) and logged before it blocks as a plain
+/// lock would.
+fn take<'m, T>(m: &'m Mutex<T>, contended: &AtomicU64, what: LockId) -> MutexGuard<'m, T> {
     match m.try_lock() {
-        Ok(guard) => (guard, false),
-        Err(TryLockError::Poisoned(guard)) => (guard.into_inner(), false),
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(guard)) => guard.into_inner(),
         Err(TryLockError::WouldBlock) => {
-            CONTENDED.fetch_add(1, Ordering::Relaxed);
-            log::warn!("spike: a contended lock take: the semaphores have a hole");
-            (locked(m), true)
+            contended.fetch_add(1, Ordering::Relaxed);
+            log::warn!("{what:?} was found held by another step: the step semaphores have a hole");
+            locked(m)
         }
     }
-}
-
-/// SPIKE: the takes the semaphores should have made uncontended.
-static CONTENDED: AtomicU64 = AtomicU64::new(0);
-
-/// SPIKE: the contended lock takes in the process so far.
-#[must_use]
-pub fn contended_takes() -> u64 {
-    CONTENDED.load(Ordering::Relaxed)
 }
 
 /// The GPUs a step at `placement` spans, of `n`.
@@ -179,7 +168,8 @@ pub(crate) fn make_streams<B: Bus>(
 
 /// Before every `run`: make the step's device current on this thread (gpu0's;
 /// a fan-out's threads make their own current), take the step's declared
-/// locks in rank order, bind a GPU's handle workspace the first time its
+/// locks in rank order, each uncontended since the step's task holds its
+/// semaphore, bind a GPU's handle workspace the first time its
 /// lock is taken, and in the ledger's NaN mode fill the lease, its host
 /// regions and, on the step's first stream on each GPU, its device ones,
 /// that stream joined into the GPU's when the step holds it and the step's
@@ -208,7 +198,6 @@ pub(crate) fn acquire<'a, B: Bus>(
         managers: Vec::new(),
         gpus: (0..locks.gpus.len()).map(|_| None).collect(),
         taken: Vec::new(),
-        waited: false,
         held_at: Instant::now(),
     };
     // The declared set, in rank order: managers, then GPUs by index. A
@@ -216,9 +205,8 @@ pub(crate) fn acquire<'a, B: Bus>(
     for lock in ledger.locks_of(step) {
         match lock {
             LockId::Manager(id) => {
-                let (guard, waited) = take(&locks.managers[manager_index(id)]);
+                let guard = take(&locks.managers[manager_index(id)], &locks.contended, lock);
                 held.managers.push(guard);
-                held.waited |= waited;
             }
             LockId::Gpu(g) => {
                 // `make_streams` held every GPU lock to the plan's GPUs; a
@@ -228,8 +216,7 @@ pub(crate) fn acquire<'a, B: Bus>(
                         "step '{step}' takes the lock of gpu {g}, which has no device in this run"
                     )));
                 };
-                let (mut guard, waited) = take(gpu);
-                held.waited |= waited;
+                let mut guard = take(gpu, &locks.contended, lock);
                 if let Some(workspace) = ledger.take_workspace(g) {
                     guard.bind_workspace(workspace)?;
                 }

@@ -168,7 +168,6 @@ impl Run {
                     "began": ns(s.began),
                     "ended": ns(s.ended),
                     "locks": s.locks.iter().map(|l| format!("{l:?}")).collect::<Vec<_>>(),
-                    "waited": s.waited,
                     "held": ns(s.held),
                     "released": ns(s.released),
                     "scopes": scopes(&s.scopes, None),

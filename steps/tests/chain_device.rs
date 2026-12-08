@@ -427,8 +427,8 @@ const STAGE_GAP: std::time::Duration = std::time::Duration::from_micros(50);
 /// before its writer finished, or a lock taken out of order, shows here.
 /// On eight workers, the lock acquisitions the execute records: every
 /// step's in rank order, gpu0's three holders (the orthogonalizer, `eri`
-/// and the SCF) never holding it at once, and a step recorded as having
-/// waited asking while another held one of its locks.
+/// and the SCF) never running at once, and no take of a lock contended,
+/// the step semaphores holding each step's locks before its body.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_worker_count_does_not_move_waters_energy() {
@@ -468,35 +468,26 @@ fn the_worker_count_does_not_move_waters_energy() {
     for (i, x) in gpu0.iter().enumerate() {
         for y in &gpu0[i + 1..] {
             assert!(
-                x.released <= y.held || y.released <= x.held,
-                "{} and {} held gpu0 at once",
+                x.ended <= y.began || y.ended <= x.began,
+                "{} and {} ran on gpu0 at once",
                 x.name,
                 y.name
             );
         }
     }
-    for x in steps.iter().filter(|t| t.waited) {
-        assert!(
-            steps.iter().any(|o| o.name != x.name
-                && o.locks.iter().any(|l| x.locks.contains(l))
-                && o.held <= x.held
-                && o.released >= x.began),
-            "{} is recorded as having waited with no other holder",
-            x.name
-        );
-    }
+    assert_eq!(
+        eight.plan.bus().locks().contended_takes(),
+        0,
+        "a take of a lock found it held"
+    );
     println!(
         "{}",
         steps
             .iter()
             .filter(|t| !t.locks.is_empty())
             .map(|t| format!(
-                "{}: {:?} held {:?}..{:?}{}",
-                t.name,
-                t.locks,
-                t.held,
-                t.released,
-                if t.waited { ", waited" } else { "" }
+                "{}: {:?} held {:?}..{:?}",
+                t.name, t.locks, t.held, t.released
             ))
             .collect::<Vec<_>>()
             .join("; ")

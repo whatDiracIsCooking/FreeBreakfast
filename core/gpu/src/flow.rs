@@ -26,9 +26,16 @@
 //! only for a step in it, so a read with no edge behind it cannot be
 //! written.
 //!
+//! **The locks are semaphores on the step's task.** Each lock a step's
+//! `mem_budget` declared is a rustflow semaphore of one, which the step's
+//! task takes all or none, in rank order, before its body, and gives back
+//! after it: the executor parks a step whose lock is held, so no worker
+//! waits on a lock.
+//!
 //! **The wrapper.** Every `run` is entered and left by one function a step
 //! cannot skip: make the step's device current, take the locks its
-//! `mem_budget` declared in rank order ([`crate::budget::LockId`]), bind
+//! `mem_budget` declared in rank order ([`crate::budget::LockId`]), never
+//! contended, since the task holds their semaphores, bind
 //! a GPU's handle workspace the first time, fill the lease in the ledger's
 //! NaN mode (no host wait: the fill's stream joined into the GPU's and the
 //! step's other streams forked from it), call `run` with the held guards,
@@ -108,6 +115,7 @@ mod wrapper;
 
 use std::marker::PhantomData;
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use contracts::debug_requires;
@@ -128,14 +136,12 @@ pub use log::Level;
 /// member but this one names rustflow (`docs/programming_model.md`, "CPU
 /// workers").
 pub use rustflow::Executor;
-/// SPIKE: rustflow's Chrome trace observer, for `FB_SPIKE_TRACE`.
-pub use rustflow::observer::chrome::ChromeObserver;
 pub use scope::{Scope, ScopeTime};
 pub use upload::{unpack_lower_in_place, upload, upload_triangle};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
-pub use wrapper::{GpuStreams, Held, StepStreams, contended_takes};
+pub use wrapper::{GpuStreams, Held, StepStreams};
 
 /// Where a step runs, fixed before budget mode: stealing moves which thread
 /// runs a step, never this.
@@ -179,6 +185,8 @@ pub struct Locks {
     physical: Vec<i32>,
     gpus: Vec<Mutex<GpuResources>>,
     managers: [Mutex<()>; MANAGERS],
+    /// The wrapper's takes that found their lock held.
+    contended: AtomicU64,
 }
 
 impl Locks {
@@ -202,6 +210,7 @@ impl Locks {
             physical: physical.to_vec(),
             gpus,
             managers: std::array::from_fn(|_| Mutex::new(())),
+            contended: AtomicU64::new(0),
         }
     }
 
@@ -218,6 +227,16 @@ impl Locks {
             all &= locked(gpu).emulate_fp64(bits)?;
         }
         Ok(all)
+    }
+
+    /// The wrapper's takes of these locks that found one held by another
+    /// step, over every execute so far. The step's task holds each lock's
+    /// semaphore before the wrapper takes the lock, so the count is zero;
+    /// one that is not is a hole in the semaphores, logged where it
+    /// happened, and the take blocked as a plain lock's would.
+    #[must_use]
+    pub fn contended_takes(&self) -> u64 {
+        self.contended.load(Ordering::Relaxed)
     }
 
     /// The device each GPU is on.

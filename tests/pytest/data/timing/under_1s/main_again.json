@@ -15,7 +15,6 @@
     "Manager(Eri)",
     "Gpu(0)"
    ],
-   "waited": false,
    "held": 0,
    "released": 1999999000,
    "scopes": [
@@ -41,7 +40,6 @@
     "Manager(Eri)",
     "Gpu(0)"
    ],
-   "waited": false,
    "held": 2000000000,
    "released": 3499999000,
    "scopes": [
@@ -67,7 +65,6 @@
     "Manager(Eri)",
     "Gpu(0)"
    ],
-   "waited": false,
    "held": 3500000000,
    "released": 3999999000,
    "scopes": [
@@ -93,7 +90,6 @@
     "Manager(Eri)",
     "Gpu(0)"
    ],
-   "waited": false,
    "held": 4000000000,
    "released": 13999999000,
    "scopes": [
@@ -119,7 +115,6 @@
     "Manager(Eri)",
     "Gpu(0)"
    ],
-   "waited": false,
    "held": 14000000000,
    "released": 14699999000,
    "scopes": [

@@ -110,8 +110,9 @@ Two rules keep the second table honest:
   comment, one line a row.
 - **A claimed overlap is measured once**, and the number is in the PR that
   claims it. An overlap is read off two steps' start and end times, which
-  each step's row of `timing.json` holds; the row's flag for a lock found
-  held goes with the semaphore layer ("The wrapper and the locks").
+  each step's row of `timing.json` holds; the row has no flag for a lock
+  found held, since a step waits for a lock before it begins ("The
+  wrapper and the locks").
 
 ## Targets and intermediates
 
@@ -624,9 +625,7 @@ So a finished node is finished device work and complete files, and the
 edges order everything between steps.
 
 **The locks are rustflow semaphores on the step's task.** State:
-milestone 2, its first PR, which takes commit 74d498cb of draft PR 2789.
-Today the wrapper takes each declared lock as a blocking mutex inside the
-task.
+today (#2900, from commit 74d498cb of draft PR 2789).
 
 - **Declared on the task.** Each lock a step declared (`locks_of(step)`:
   the GPUs' and the managers') is a semaphore of one, and the step's
@@ -642,14 +641,15 @@ task.
   locks inside a step are declined.
 - **`Mutex<GpuResources>` stays**, for the exclusive access a handle
   needs, and is never contended: the wrapper's take is a `try_lock` that
-  counts a contended take, and the count is zero.
+  counts a contended take on the run's `Locks`
+  (`Locks::contended_takes(&self) -> u64`), logs it and then blocks, and
+  the count is zero.
 - **`StepTime::waited` goes**, in the same PR: the executor parks a step
   before it could find a lock held, so the flag would never be set. An
   overlap, or a wait, is read off two steps' start and end times.
 - **The executor is `host_task_threads + G` workers wide**, G the run's
   GPUs. A device sync still blocks the worker it runs on, so each GPU's
-  waiting step needs a worker beside the host tasks'. Today it is
-  `host_task_threads` wide.
+  waiting step needs a worker beside the host tasks'.
 - **No blocking GPU mutex in a step that waits by corun.** A worker that
   waits by corun may run another ready task on its own stack; if that
   task blocked on a mutex held further down the same stack, the thread
