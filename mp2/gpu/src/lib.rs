@@ -66,6 +66,14 @@
 //! way ([`ResponsePhase::run_share`], [`ResponsePhase::deal`],
 //! [`ResponsePhase::add`]).
 //!
+//! **The Lagrangian** is the gradient's Z-vector right-hand side and what
+//! it is formed from ([`Lagrangian`]; `docs/mp2_gradient.md`, "The
+//! Lagrangian"): Γ against AO B in the manager's two passes
+//! (`EriManager::lambda`), the four projections and the frozen-active
+//! block on the host, `P⁰_AO` and one J/K pass over it
+//! (`EriManager::build_jk`) on gpu0, in tenants of its caller's step
+//! scratch, and ℓ. It reads no host integral.
+//!
 //! One crate, not a `-sys` crate and a safe one, as `fb-recipes` is: it
 //! declares the library's `links` key, so a change under `mp2/kernels/`
 //! selects it and the crates above it and no other (`docs/testing.md`,
@@ -84,12 +92,14 @@
 #[rustfmt::skip]
 mod bindings;
 mod density_phase;
+mod lagrangian;
 mod launch;
 mod pair_phase;
 mod response_phase;
 
 pub use bindings::*;
 pub use density_phase::DensityPhase;
+pub use lagrangian::Lagrangian;
 pub use launch::{amplitudes, combine_tiles, density_factors, pair_energies};
 pub use pair_phase::{PairPhase, sum};
 pub use response_phase::ResponsePhase;
