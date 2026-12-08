@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the CASSCF tests read.
+"""Compute the reference data the CASSCF tests read.
 
 For each case below, PySCF's closed-shell RHF (as casci_reference.py runs
 it, over this tree's own basis files) is handed to PySCF's `mcscf.CASSCF` over
@@ -99,18 +99,9 @@ reads. Its core must be doubly occupied and its active space hold every
 singly occupied orbital. It has no casscf.json counterpart, until the Scf
 step runs an integral-direct ROHF.
 
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/casscf_reference.py [--only exact|df] [--append] --out DIR
-
-writes DIR/casscf/casscf.json (the exact cases) and casscf_df.json (the
-density-fitted ones), or the one `--only` names. Re-run it to regenerate; the
-files are never hand-edited. `--append` keeps every case a file already has
-byte for byte and computes only the ones CASES adds (the description and
-provenance are the run's), since a full rerun moves the recorded cases by the
-drift below. BLAS and OpenMP are pinned to THREADS, so a run does not depend on
-the machine's core count; the output is still not bit-for-bit reproducible
-(threaded reductions), only to the drift the data READMEs state. DIR stands for
-cpp-final:test/gtest/data/, where the C++ tree kept it.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 """
 
 from __future__ import annotations
@@ -122,7 +113,6 @@ THREADS = 8
 for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[variable] = str(THREADS)
 
-import argparse  # noqa: E402
 import datetime  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
@@ -138,13 +128,13 @@ from casci_reference import (  # noqa: E402
     df_rohf,
 )
 from fci_reference import dense_hamiltonian  # noqa: E402
-from pyscf import ao2mo, df, fci, gto, lib, mcscf, scf  # noqa: E402
+from pyscf import ao2mo, df, fci, gto, mcscf, scf  # noqa: E402
 from pyscf.mcscf import avas, mc1step  # noqa: E402
 from scf_reference import AMIDOGEN, METHYLENE, WATER, pyscf_basis  # noqa: E402
 from scf_reference import BASES as SCF_BASES  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# fci_step_reference.py's pattern: scf_reference's sets, and 6-31G.
+# cpp-final:tools/emit/fci_step_reference.py's pattern: scf_reference's sets, and 6-31G.
 BASES = {**SCF_BASES, "6-31g": "6-31g.json"}
 OUT = pathlib.Path("casscf", "casscf.json")
 OUT_DF = OUT.with_name("casscf_df.json")
@@ -703,40 +693,3 @@ def fitted(append: bool) -> dict:
         "provenance": provenance(),
         "cases": cases(OUT_DF, CASES, True, append),
     }
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--only",
-        choices=("exact", "df"),
-        help="write only casscf.json (exact) or casscf_df.json (df)",
-    )
-    parser.add_argument(
-        "--append",
-        action="store_true",
-        help="keep each file's cases as written; compute only the ones it lacks",
-    )
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    args = parser.parse_args()
-    global OUT, OUT_DF
-    OUT = args.out / OUT
-    OUT_DF = args.out / OUT_DF
-    lib.num_threads(THREADS)
-    for kind, out, build in (("exact", OUT, exact), ("df", OUT_DF, fitted)):
-        if args.only not in (None, kind):
-            continue
-        doc = build(args.append)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(doc, indent=1) + "\n")
-        print(f"wrote {out}")
-
-
-if __name__ == "__main__":
-    main()

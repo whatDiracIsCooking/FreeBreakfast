@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the determinant CI's tests read.
+"""Compute the reference data the determinant CI's tests read.
 
 For each case below, PySCF's closed-shell RHF is run in PySCF's own basis
 library, and CASCI's active-space integrals are taken in PySCF's own MO basis:
@@ -21,24 +21,16 @@ weights. Each is `make_rdm12`'s spin-summed pair weighted over the roots, with
 the CI vectors they were read from, so a test reads the RDMs of exactly those
 vectors and never depends on a solver's sign or rotation.
 
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/fci_reference.py --out DIR
-
-writes DIR/ci/direct_spin1.json. Re-run it to regenerate; the file is never
-hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++ tree kept
-it.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 """
 
 from __future__ import annotations
 
-import argparse
-import datetime
-import json
 import pathlib
-import platform
 
 import numpy
-import pyscf
 from pyscf import ao2mo, fci, gto, mcscf, scf
 from scf_reference import WATER
 
@@ -249,45 +241,3 @@ def case_reference(case: dict) -> dict:
         "roots": roots,
         "rdm12": rdm12,
     }
-
-
-def main() -> None:
-    global OUT
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    args = parser.parse_args()
-    OUT = args.out / OUT
-    doc = {
-        "description": "PySCF RHF in PySCF's own basis, CASCI active-space "
-        "integrals in its MO basis (E_core and h_eff from get_h1eff, (tu|vw) "
-        "from get_h2eff restored to n^4, chemists' order, row-major), and "
-        "fci.direct_spin1's lowest roots over them (conv_tol 1e-13, checked "
-        "against the dense spectrum): total energy (hartree, E_core "
-        "included), <S^2>, and the spin-summed 1-RDM; and per case, state "
-        "averages (the ground state alone, and where given its lowest singlets "
-        "at the given weights) with their CI vectors (alpha-major, one row per "
-        "root), the weighted make_rdm12 pair (2-RDM [p,q,r,s] = "
-        "<p+ r+ s q>, n^4 row-major) and make_rdm12s summed over the spins; "
-        "coordinates in bohr",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "numpy": numpy.__version__,
-            "date": datetime.date.today().isoformat(),
-            "host": platform.node(),
-            "command": "uv run --group tools tools/emit/fci_reference.py",
-        },
-        "cases": [case_reference(case) for case in CASES],
-    }
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT}")
-
-
-if __name__ == "__main__":
-    main()

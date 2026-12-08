@@ -60,7 +60,8 @@ The aux ladder is a separate, higher knob from the orbital
 set it fits. The JKFIT cc sets stop at g;
 `def2-universal-JKFIT` and the acCD-6-6 sets reach h and i by name, the
 triple-zeta acCD-6-6 sets l = 8 on Sc–Zn, beside
-the C++ tree's hand-built `cpp-final:test/gtest/data/df_high_aux/`.
+the C++ tree's hand-built `cpp-final:test/gtest/data/df_high_aux/`
+(`cpp-final:tools/emit/df_high_aux_reference.py`).
 
 ## Where the JKFIT sets come from: PySCF, not BSE
 
@@ -270,10 +271,9 @@ the same bytes on a rerun (the generator is serial and its order fixed). The
 orbital set is resolved by name from the compiled-in table, which `cargo run`
 rebuilds after a change to `data/basis/`. Nothing in `data/` is derived from these
 files, so unlike `data/basis/` there is no `data/sad/` to regenerate; but
-`tools/emit/gradient_reference.py` fits over cc-pVDZ-acCD-6-6 (and
-`tools/emit/df_reference.py`'s `density_fitting/`, the C++ tree's
-fixture), so re-run it too, and `steps/tests/data/core_valence_reference.py`
-after the cc-pCVDZ one.
+`tools/emit/gradient_reference.py` fits over cc-pVDZ-acCD-6-6, so re-run
+it too, and `steps/tests/data/core_valence_reference.py` after the cc-pCVDZ
+one.
 
 ## Adding a set
 

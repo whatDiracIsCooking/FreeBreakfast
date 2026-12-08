@@ -5,13 +5,14 @@ write `data/`, the FelizJueves kernel emitters that write the workspace's kernel
 trees, and PySCF reference generators. Not tests, not a package, not on the
 push gate.
 
-Most `emit/*_reference.py` and `*_golden.py` scripts, `extract_integral_golden.py`
-and `nevpt2_hessian/` wrote the C++ tree's gtest fixtures, which stayed with it
-at tag `cpp-final` (`cpp-final:test/gtest/data/`). Each takes a required
-`--out DIR`, DIR standing for that directory, and writes its fixture under DIR
-where the C++ tree kept it; one that reads another fixture takes
-`--source SRC`, a copy of the same directory. The ones the workspace reads
-(`sad_reference.py` among them) write into it, and say so. The C++
+`extract_integral_golden.py` and `nevpt2_hessian/` write the C++ tree's gtest
+fixtures, which stayed with it at tag `cpp-final`
+(`cpp-final:test/gtest/data/`): each takes a required `--out DIR`, DIR
+standing for that directory. Every `emit/` script writes into the workspace,
+and says where, or writes nothing (#2371): the emitters whose only output
+was a C++ fixture nothing on main reads are at `cpp-final:tools/emit/`, but
+for the ones other scripts here import, which keep their helpers and drop
+the fixture. The C++
 generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
 `qd_nevpt2_hessian`) are at `cpp-final:tools/`; `data/sad/`'s generator is now
 `tools/stamps`. The C++-era generators that no longer imported on main
@@ -86,17 +87,6 @@ extract_integral_golden.py
                   coulomb,exchange,overlap_mixed}/ hold out of FelizJueves's
                   fixtures, under the required --out DIR. Standard library
                   only.
-emit/nonsymmetric_jk_golden.py
-                  Write cpp-final:test/gtest/data/exchange/*_nonsymmetric.json:
-                  PySCF's get_jk(hermi=0), vj and vk, of a random
-                  non-symmetric density (fixed seed) over the H2O exchange
-                  goldens' molecules and bases, which FelizJueves's fixtures
-                  do not carry. Needs PySCF.
-emit/record_bound_golden.py
-                  Write cpp-final:test/gtest/data/record_bound/: FelizJueves's host
-                  ao.k.record_bounds for every ordered shell pair of the
-                  exchange goldens' bases. Needs numpy (FelizJueves's
-                  reference Boys).
 emit/one_center_reference.py
                   Write stamps/tests/data/one_center_integrals.json: PySCF's
                   int2e, int3c2e and int2c2e over one center (C cc-pVTZ, Fe
@@ -113,10 +103,10 @@ emit/sad_reference.py
                   spherically averaged atomic RHF densities, the reference
                   fb-stamps' guess is tested against. Needs PySCF.
 emit/scf_reference.py
-                  Write cpp-final:test/gtest/data/scf/rhf.json and rohf.json: PySCF's
-                  closed-shell RHF and open-shell ROHF energies and orbital
-                  energies over this tree's data/basis files, the reference
-                  the Scf step is tested against. Needs PySCF.
+                  Writes nothing: the SCF cases' geometries, basis files and
+                  open-shell cases, and pyscf_basis (this tree's BSE JSON in
+                  PySCF's form), which the other emitters and
+                  steps/tests/data/'s generators import. Needs PySCF.
 emit/df_reference.py
                   Write steps/tests/data/df_rohf.json: PySCF's DF-ROHF
                   energies and orbital energies over this tree's data/basis
@@ -133,40 +123,12 @@ emit/rhf_hessian_reference.py
                   steps/tests/data/'s Hessian generators cite. The
                   Hessian's own reference is
                   steps/tests/data/hessian_reference.py's.
-emit/casscf_hessian_reference.py
-                  Write cpp-final:test/gtest/data/casscf_hessian/: the DF-CASSCF
-                  analytic Hessian's pieces (F^[x], the CP right-hand sides,
-                  lambda^x, E_xy by piece, at a state average z, L_xy's z
-                  part, L_x lambda, the third-derivative action and the
-                  root-rotation term) and the relaxed-gradient difference
-                  they are checked against, for the design's stretched water
-                  CAS(4,4), state-specific and state-averaged, over
-                  cc-pVDZ-JKFIT; analytic over libcint's derivative
-                  integrals, the design's check_df and check_sa tables
-                  reproduced. Needs PySCF.
-emit/cis_reference.py
-                  Write cpp-final:test/gtest/data/cis/: PySCF's RHF + TDA (CIS)
-                  singlet and triplet roots and singlet oscillator
-                  strengths, exact and density-fitted over cc-pVDZ-JKFIT,
-                  each checked against a dense diagonalization of the
-                  explicit A matrix, and the spherical AO dipole int1e_r,
-                  the reference the CIS sigma is tested against. Needs
-                  PySCF.
 emit/localization_reference.py
-                  Write cpp-final:test/gtest/data/localization/{pipek_mezey,ibo}.json
-                  and steps/tests/data/localization_rohf.json:
-                  PySCF's Mulliken Pipek-Mezey and IBOs of those RHF orbitals, both
-                  exponents, as the functional and per-orbital atomic
-                  populations, and of two DF-ROHF references per occupied
-                  space, the reference the Localization step is tested
-                  against. Needs PySCF.
-emit/fci_reference.py
-                  Write cpp-final:test/gtest/data/ci/direct_spin1.json: PySCF's
-                  active-space integrals in its own MO basis, and
-                  fci.direct_spin1's lowest roots over them, with <S^2> and
-                  1-RDMs, and state averages (CI vectors with their weighted
-                  make_rdm12 1- and 2-RDMs), the reference cpp-final:src/ci is tested
-                  against. Needs PySCF.
+                  Write steps/tests/data/localization_rohf.json: PySCF's
+                  Mulliken Pipek-Mezey and IBOs of two DF-ROHF references
+                  per occupied space, both exponents, as the functional and
+                  per-orbital atomic populations, the reference fb-steps'
+                  open-shell localization is tested against. Needs PySCF.
 emit/accd_reference.py
                   Write stamps/tests/data/accd_selection.json: the retired
                   Python tool's uncontracted acCD pivots for C/cc-pVTZ and
@@ -180,70 +142,22 @@ emit/accd_method.py
                   The retired Python acCD generator's method, which the two
                   above run: the independent implementation, not a
                   generator (tools/stamps' free-breakfast-accd is).
-emit/active_integrals_reference.py
-                  Write cpp-final:test/gtest/data/active_space/active_space.json:
-                  PySCF CASCI's E_core and the sign-invariant elements of
-                  h_eff and (tu|vw) over this tree's basis files, the
-                  reference integrals.active_space is tested against. Needs
-                  PySCF.
-emit/casci_reference.py
-                  Write cpp-final:test/gtest/data/casci/casci.json: PySCF mcscf.CASCI
-                  over its RHF in this tree's basis files (and mcscf.avas's
-                  active spaces over this tree's MINAO), the lowest
-                  singlets' (or a triplet case's) energies, <S^2> and natural occupations, the
-                  reference the Casci step is tested against; and over a
-                  DF-ROHF's orbitals, a doublet and a triplet, by index and
-                  by mcscf.avas (its active orbitals recorded up to
-                  sign). --append
-                  keeps the file's cases and adds only new ones. Needs
-                  PySCF.
-emit/fci_step_reference.py
-                  Write cpp-final:test/gtest/data/fci/fci.json: PySCF fci.FCI over
-                  every orbital of its RHF in this tree's basis files, the
-                  lowest singlets' (or a triplet case's) energies, <S^2> and natural occupations,
-                  the reference the Fci step is tested against. Needs PySCF.
-emit/casscf_reference.py
-                  Write cpp-final:test/gtest/data/casscf/casscf.json: PySCF
-                  mcscf.CASSCF (one root, or two singlets state-averaged)
-                  over its RHF in this tree's basis files (and, fitted only,
-                  from a DF-ROHF's orbitals, a doublet and a triplet),
-                  checked against
-                  mc2step and polished by Newton steps; at the start, the
-                  CASCI energies and the sign-invariant parts of gen_g_hop's
-                  gradient and orbital Hessian; converged, the energies,
-                  each space's orbital energies and the natural occupations,
-                  the reference cpp-final:src/response, cpp-final:src/mcscf and the Casscf step
-                  are tested against. --append keeps each file's cases and
-                  adds only new ones. Needs PySCF.
-emit/nevpt2_reference.py
-                  Write cpp-final:test/gtest/data/nevpt2/nevpt2_df.json: PySCF's SC
-                  DF-NEVPT2 per root on the polished DF CASSCF orbitals of
-                  casscf_df.json's cases, each class's norm and energy and
-                  the total, and block2's PC-NEVPT2 per class on the same
-                  state (active orbitals unrotated), with the cas_natorb
-                  invariance of both checked. Needs PySCF and block2.
-emit/nevpt2_gradient_reference.py
-                  Write cpp-final:test/gtest/data/nevpt2_gradient/: the numerical
-                  nuclear gradients (central differences at three steps
-                  plus one Richardson step) of re-converged single-state
-                  DF-CASSCF, SC-NEVPT2 (PySCF) and PC-NEVPT2 (block2)
-                  energies, every displaced CASSCF through a continuity
-                  guard, the oracle the NEVPT2 gradient is tested against.
-                  Needs PySCF and block2.
-emit/nevpt2_golden.py
-                  Write cpp-final:test/gtest/data/nevpt2/<case>/<array>.npy: the
-                  nevpt2-gpu-demo's density-fitted goldens as .npy, plus
-                  PySCF's dm3, f3ca and f3ac (CAS(4,4) and CAS(8,8) only),
-                  each checked against the golden's Sr and Si before
-                  writing. Needs PySCF and a clone of the demo.
+emit/active_integrals_reference.py, emit/fci_reference.py,
+emit/casci_reference.py, emit/casscf_reference.py,
+emit/casscf_gradient_reference.py, emit/casscf_nac_reference.py,
+emit/nevpt2_reference.py, emit/nevpt2_gradient_reference.py,
+emit/qd_nevpt2_reference.py
+                  Write nothing: PySCF's (and block2's) CASCI, CASSCF and
+                  NEVPT2 references, whose C++ fixtures stayed at the tag,
+                  kept for what nevpt2_hessian/ and each other import (the
+                  cases, the polished DF-CASSCF, the NEVPT2 classes). Need
+                  PySCF, and block2 for the NEVPT2 ones.
 ```
 
 Re-run the `emit/*_kernels.py` that write the workspace's trees by default after
 bumping `deps/FelizJueves`; `tests/pytest/test_emit_defaults.py` holds each bare
-run to the committed copy. `extract_integral_golden.py`,
-`emit/record_bound_golden.py` and `emit/nonsymmetric_jk_golden.py` (both read
-the exchange goldens' shells) regenerate C++ fixtures, in a `cpp-final`
-checkout. Everything but `basis/` and `atomic_cd` writes tracked files, so the
+run to the committed copy. `extract_integral_golden.py` regenerates C++
+fixtures, in a `cpp-final` checkout. Everything but `basis/` and `atomic_cd` writes tracked files, so the
 diff is the review.
 
 ## Running
@@ -267,18 +181,8 @@ venv rather than the image's `/opt/venv`:
 uv run --group tools tools/minao_from_pyscf.py
 uv run --group tools tools/jkfit_from_pyscf.py
 uv run --group tools tools/emit/sad_reference.py
-uv run --group tools tools/emit/scf_reference.py
 uv run --group tools tools/emit/df_reference.py
-uv run --group tools tools/emit/cis_reference.py
 uv run --group tools tools/emit/localization_reference.py
-uv run --group tools tools/emit/casci_reference.py
-uv run --group tools tools/emit/fci_step_reference.py
-uv run --group tools tools/emit/casscf_reference.py
-uv run --group tools tools/emit/nevpt2_reference.py
-uv run --group tools tools/emit/nevpt2_gradient_reference.py
-uv run --group tools tools/emit/nevpt2_golden.py <demo clone>
-uv run --group tools tools/emit/record_bound_golden.py
-uv run --group tools tools/emit/nonsymmetric_jk_golden.py
 uv run --group tools pytest -rs tests/pytest/test_atomic_cd.py
 uv run --group tools pytest -rs tests/pytest/test_tools_import.py
 ```

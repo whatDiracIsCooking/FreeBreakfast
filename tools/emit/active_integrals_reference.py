@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the active-space Hamiltonian's tests read.
+"""Compute the reference data the active-space Hamiltonian's tests read.
 
 For each case below, PySCF's closed-shell RHF (as scf_reference.py runs
 it, over this tree's own basis files, converged tighter) is handed to PySCF's
@@ -24,23 +24,16 @@ summed over p's degenerate set and u's, which is invariant under both
 rotations (a trace of J[C_u C_u^T] or K[C_u C_u^T] over p's set, summed over
 u's), and is the element itself where both sets are single orbitals.
 
-    uv run --group tools tools/emit/active_integrals_reference.py --out DIR
-
-writes DIR/active_space/active_space.json. Re-run it to regenerate; the file is
-never hand-edited. DIR stands for cpp-final:test/gtest/data/, where the C++
-tree kept it.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 """
 
 from __future__ import annotations
 
-import argparse
-import datetime
-import json
 import pathlib
-import platform
 
 import numpy
-import pyscf
 from pyscf import ao2mo, gto, mcscf, scf
 from scf_reference import BASES, WATER, pyscf_basis
 
@@ -198,46 +191,3 @@ def case_reference(case: dict) -> dict:
         "ppaa_diagonal": pp_uu,
         "papa_diagonal": pu_pu,
     }
-
-
-def main() -> None:
-    global OUT
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    args = parser.parse_args()
-    OUT = args.out / OUT
-    doc = {
-        "description": "PySCF closed-shell RHF (spherical, conv_tol 1e-14, "
-        "conv_tol_grad 1e-11) over this tree's data/basis files, and PySCF "
-        "CASCI's active-space Hamiltonian over its canonical orbitals "
-        "reordered by 'orbitals' (core, active, rest), columns "
-        "[ncore, ncore + ncas) active: get_h1eff's constant E_core (nuclear repulsion "
-        "included) and diagonal h_eff_tt, and get_h2eff's (tt|uu) ('coulomb') "
-        "and (tu|tu) ('exchange'), t the row; and CASSCF.ao2mo's ppaa (pq|uv) "
-        "and papa (pu|qv) over every column p and active u, as "
-        "'ppaa_diagonal' = sum (pp|uu) and 'papa_diagonal' = sum (pu|pu) over "
-        "p in each 'orbital_sets' entry (column positions, the row) and u in "
-        "each 'active_sets' entry (active indices, the column): the degenerate "
-        "sets, singletons included; hartree, coordinates in bohr",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "numpy": numpy.__version__,
-            "date": datetime.date.today().isoformat(),
-            "host": platform.node(),
-            "command": "uv run --group tools tools/emit/active_integrals_reference.py",
-        },
-        "cases": [case_reference(case) for case in CASES],
-    }
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT}")
-
-
-if __name__ == "__main__":
-    main()

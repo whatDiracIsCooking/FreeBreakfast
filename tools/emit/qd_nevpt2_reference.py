@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the reference data the QD-NEVPT2 tests read: SC- and PC-QD-NEVPT2.
+"""Compute the reference data the QD-NEVPT2 tests read: SC- and PC-QD-NEVPT2.
 
 Neither PySCF (2.14) nor block2 (0.5.4) implements quasi-degenerate NEVPT2,
 so this is this tree's own, built over PySCF's `mrpt.nevpt2` class
@@ -92,25 +92,14 @@ every element of every class's PC coupling, and of PC H_eff, to
 BRUTE_FORCE. Both run ungated on a refused case, so its formula is
 checked too.
 
-Every array is written as a '<f8' Fortran-order .npy (the layout
-`cpp-final:src/io/npy` reads),
-cpp-final:test/gtest/data/qd_nevpt2/<case>/<array>.npy, and the scalars,
-provenance and achieved validation errors to qd_nevpt2.json.
-qd_nevpt2/README.md has the layouts and conventions. BLAS and OpenMP run on
-one thread, and nothing run-dependent is written, so a rerun is
-byte-identical:
-
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/qd_nevpt2_reference.py --out DIR --source SRC
-
-writes DIR/qd_nevpt2/. Never hand-edited. DIR stands for
-cpp-final:test/gtest/data/, where the C++ tree kept it, and SRC for a copy of
-it holding the fixtures this reads.
+Writes nothing: the C++ tree's tests read its fixture, which stayed with
+that tree (tag `cpp-final`), and nothing on main reads one. Kept for what
+`tools/nevpt2_hessian/` and the other emitters here import from it.
 
 The case setup (`State`), the transition RDMs and the integral blocks are
 method-independent: the PC part reads them as the SC part does.
 
-**Frozen core** (#859), with `--frozen-core`: the cases of FROZEN_CASES
+**Frozen core** (#859): the cases of FROZEN_CASES
 built as above (the same polish, SA-canonical orbitals, roots and
 transition RDMs), then per frozen_core value (a count, or "auto", PySCF's
 `chemcore`) the lowest n_f SA-canonical core orbitals sliced out of
@@ -123,15 +112,10 @@ WickICNEVPT2 with frozen=n_f to PC_DIAGONAL. No brute force: its cases
 have no core worth freezing. Only the answers the pipeline test reads are
 written (the classes' diagonal, both H_eff and their spectra), to
 qd_nevpt2/qd_nevpt2_frozen_core.json; qd_nevpt2.json and the arrays are
-left alone:
-
-    UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools \\
-        tools/emit/qd_nevpt2_reference.py --frozen-core --out DIR --source SRC
-"""
+left alone:"""
 
 from __future__ import annotations
 
-import argparse
 import os
 
 # Before numpy loads its BLAS: one thread, so every reduction runs in one
@@ -145,11 +129,9 @@ import hashlib  # noqa: E402
 import itertools  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
-import shutil  # noqa: E402
 import types  # noqa: E402
 
 import numpy  # noqa: E402
-import pyscf  # noqa: E402
 from pyscf import df, fci, gto, lib, mcscf, mrpt, scf  # noqa: E402
 from pyscf.mcscf.df import _DFCAS  # noqa: E402
 from pyscf.mrpt import dfnevpt2, nevpt2  # noqa: E402
@@ -180,8 +162,6 @@ from nevpt2_reference import (  # noqa: E402
     DEGENERATE,
     Recorder,
     block2,
-    frozen_classes,
-    frozen_count,
     pc_cut,
     polished,
 )
@@ -376,10 +356,11 @@ CASES = [
     # (cpp-final:test/gtest/pipeline_nevpt2_gpu.cpp), whose bar the unpolished
     # originals (mc1step's |g| < 1e-7, H_eff first order in it) cannot
     # support. Copies, not the originals polished in place: those feed
-    # qd_nevpt2_nac_reference.py's brute-force densities, which assert the
-    # committed CI vectors exactly, and the ladders measured in the NEVPT2
-    # energy, gradient and NAC tests. mc1step from the RHF as the originals,
-    # then the Newton polish, so each is the same stationary point.
+    # cpp-final:tools/emit/qd_nevpt2_nac_reference.py's brute-force
+    # densities, which assert the committed CI vectors exactly, and the
+    # ladders measured in the NEVPT2 energy, gradient and NAC tests. mc1step
+    # from the RHF as the originals, then the Newton polish, so each is the
+    # same stationary point.
     {
         "from": None,
         "case": {
@@ -406,7 +387,7 @@ CASES = [
     },
 ]
 
-# The frozen-core cases (--frozen-core): CASES' name -> the frozen_core
+# The frozen-core cases: CASES' name -> the frozen_core
 # values, as the [nevpt2] key spells them. The skew case is C1, so every
 # coupling is live; "auto" freezes its C and O 1s, 1 only the O 1s.
 FROZEN_CASES = {"h2co_skew_ccpvdz_sa3": ["auto", 1], "h2co_ccpvdz_sa2": ["auto"]}
@@ -578,8 +559,8 @@ def sa_canonical(
     (signed by `signed` unless sign is False), and its core and virtuals
     canonicalized over the state-averaged Fock: casci.mo_coeff, mo_energy
     and ci hold them. Returns the CASCI, the roots' energies and the next
-    root's. qd_nevpt2_nac_reference.py runs it at displaced geometries,
-    where each root's sign is set by overlap instead."""
+    root's. cpp-final:tools/emit/qd_nevpt2_nac_reference.py runs it at
+    displaced geometries, where each root's sign is set by overlap instead."""
     nelecas, ncas = cas
     nroots = len(weights)
     # A DFCASCI over the exact RHF wrapped as a DF-RHF over the same set,
@@ -630,8 +611,8 @@ def sa_canonical(
 
 
 def integral_blocks(name: str, casci, mo: numpy.ndarray, eris: dict) -> dict:
-    """The shared inputs `nevpt2::EnergyInputs` and the slabs read, as
-    cpp-final:test/gtest/data/nevpt2/ names them, from dfnevpt2's integrals; and the
+    """The shared inputs `nevpt2::EnergyInputs` and the slabs read, as the
+    C++ tree's nevpt2 fixture names them, from dfnevpt2's integrals; and the
     fitted B blocks, checked against those integrals."""
     ncore, ncas = casci.ncore, casci.ncas
     nocc = ncore + ncas
@@ -1537,7 +1518,7 @@ def pc_brute_couplings(
     and the number of tuples solved. Given psi1, zeros (n, 8, na, nb), adds
     each ket J's first-order function in class k, the sum over its tuples of
     -Q (Q^T (H_D - <J|H_D|J>) Q)^-1 Q^T V|J>, into psi1[J, k]
-    (qd_nevpt2_nac_reference.py)."""
+    (cpp-final:tools/emit/qd_nevpt2_nac_reference.py)."""
     casci = state.casci
     ncore, ncas = casci.ncore, casci.ncas
     nmo, nelec = space["nmo"], space["nelec"]
@@ -1671,359 +1652,3 @@ def frozen_answers(sc: dict, pc: dict, info: dict) -> dict:
             "dropped": pc["pc_dropped"].astype(int).tolist()
         }
     return answers
-
-
-def main_frozen() -> None:
-    """--frozen-core: qd_nevpt2_frozen_core.json."""
-    lib.num_threads(1)
-    assert lib.num_threads() == 1
-    records = []
-    worst = {"diagonal": 0.0, "pc_diagonal": 0.0}
-    for entry in CASES:
-        name = entry["case"] if entry["from"] else entry["case"]["name"]
-        if name not in FROZEN_CASES:
-            continue
-        state = build_state(entry)
-        rdms, _, _ = transition_rdms(state)
-        mol = state.casci.mol
-        variants = []
-        for key in FROZEN_CASES[name]:
-            nfrozen = frozen_count(mol, key)
-            assert 0 < nfrozen <= state.casci.ncore, f"{name}: frozen_core {key}"
-            frozen = frozen_state(state, nfrozen)
-            sc, _ = sc_qd(frozen, rdms)
-            pc, info = pc_qd(frozen, rdms, sc)
-            diag, pc_diag = 0.0, 0.0
-            for root, ci in enumerate(state.ci):
-                full = (state.mo, ci, state.mo_energy)
-                classes = frozen_classes(state.casci, full, nfrozen)
-                for k, cls in enumerate(CLASSES):
-                    diag = max(
-                        diag,
-                        abs(classes[cls][0] - sc["class_norms"][root, k]),
-                        abs(classes[cls][1] - sc["class_energies"][root, k]),
-                    )
-                b2 = block2(state.casci, full, "pc", nfrozen)
-                pc_diag = max(
-                    pc_diag,
-                    max(
-                        abs(b2[cls] - pc["pc_class_energies"][root, k])
-                        for k, cls in enumerate(CLASSES)
-                    ),
-                )
-            state.casci.ci = list(state.ci)
-            assert diag < DIAGONAL, f"{name} frozen {key}: diagonal off PySCF by {diag}"
-            assert pc_diag < PC_DIAGONAL, (
-                f"{name} frozen {key}: PC off block2 by {pc_diag}"
-            )
-            worst["diagonal"] = max(worst["diagonal"], diag)
-            worst["pc_diagonal"] = max(worst["pc_diagonal"], pc_diag)
-            print(
-                f"{name} frozen_core {key} ({nfrozen}): diagonal vs PySCF {diag:.1e}, "
-                f"PC vs block2 {pc_diag:.1e}, SC-QD {sc['eigenvalues']}, "
-                + (
-                    f"PC-QD {pc['pc_eigenvalues']}"
-                    if not info["refusals"]
-                    else f"PC REFUSED {info['refusals']}"
-                )
-            )
-            variants.append(
-                {"frozen_core": key, "n_frozen": nfrozen}
-                | frozen_answers(sc, pc, info)
-                | {
-                    "checks": {
-                        "diagonal_vs_pyscf": diag,
-                        "pc_diagonal_vs_block2": pc_diag,
-                    }
-                }
-            )
-        records.append(state.record | {"variants": variants})
-    doc = {
-        "description": "Frozen-core SC- and PC-QD-NEVPT2 on qd_nevpt2.json's "
-        "cases named here, the same states: per frozen_core value (as the "
-        "[nevpt2] key spells it) and its count n_frozen, the lowest "
-        "n_frozen SA-canonical core orbitals sliced out of dfnevpt2's "
-        "integrals and orbital energies (h1eff over the whole core), then "
-        "each class's diagonal coupling [root][class], the symmetrized "
-        "H_eff, its eigenvalues and eigenvectors ([state][root]), SC's and "
-        "PC's. Hartree",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "numpy": numpy.__version__,
-            "threads": 1,
-            "command": COMMAND + " --frozen-core",
-        },
-        "classes": list(CLASSES),
-        "validation": {
-            "diagonal": "each root's per-class norm and energy against "
-            "nevpt2_reference.py's frozen_classes (PySCF's class functions "
-            "over the same slices) on the SA-canonical orbitals",
-            "diagonal_tolerance": DIAGONAL,
-            "pc_diagonal": "each root's per-class PC energy against block2's "
-            "WickICNEVPT2 with frozen=n_frozen",
-            "pc_diagonal_tolerance": PC_DIAGONAL,
-            "max_difference": worst,
-        },
-        "cases": records,
-    }
-    OUT_FROZEN.write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"wrote {OUT_FROZEN}: {worst}")
-
-
-def save(path: pathlib.Path, array) -> int:
-    """One '<f8' Fortran-order .npy; its size in bytes."""
-    numpy.save(path, numpy.asfortranarray(array, dtype="<f8"), allow_pickle=False)
-    return path.stat().st_size
-
-
-def write_case(state: State, rdms: dict, sc: dict, pc: dict | None) -> int:
-    """The case's directory: the shared inputs, the CI vectors, the per-pair
-    transition RDMs, the SC answers and, unless the case's PC is refused
-    (None), the PC ones. Returns the bytes written."""
-    out = OUT / state.name
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    written = 0
-    for key, value in state.blocks.items():
-        if not key.startswith("_"):
-            written += save(out / f"{key}.npy", value)
-    written += save(out / "ci.npy", numpy.stack(state.ci))
-    written += save(out / "casci_energies.npy", state.energies)
-    written += save(out / "weights.npy", numpy.asarray(state.weights))
-    for key, value in sc.items():
-        written += save(out / f"{key}.npy", value)
-    for key, value in (pc or {}).items():
-        written += save(out / f"{key}.npy", value)
-    for (i, j), d in rdms.items():
-        pair = out / f"pair_{i}_{j}"
-        pair.mkdir()
-        for key in ("dm1", "dm2", "dm3", "f3ca", "f3ac"):
-            written += save(pair / f"{key}.npy", d[key])
-    return written
-
-
-def pc_record(state, pc, info, b2, diag, brute, tuples) -> dict:
-    """One case's entry in qd_nevpt2.json's "pc": the cut, the checks and,
-    unless refused, the PC H_eff and its spectrum; refused, the refusals and
-    the ungated diagnostic (not a test target)."""
-    n = len(state.ci)
-    gaps = [None if not numpy.isfinite(g) else float(g) for g in info["gaps"]]
-    rec = {
-        "name": state.name,
-        "refused": bool(info["refusals"]),
-        "dropped": pc["pc_dropped"].astype(int).tolist(),
-        "min_gap": dict(zip(CLASSES, gaps, strict=True)),
-        "checks": {
-            "diagonal_vs_block2": diag,
-            "brute_force": brute,
-            "brute_force_tuples": tuples,
-        },
-    }
-    off = numpy.abs(pc["pc_heff2"] - numpy.diag(numpy.diag(pc["pc_heff2"])))
-    answers = {
-        "e_pc_nevpt2": [float(x) for x in pc["pc_class_energies"].sum(axis=1)],
-        "block2_e_pc_nevpt2": [float(x) for x in b2.sum(axis=1)],
-        "heff": pc["pc_heff"].tolist(),
-        "eigenvalues": pc["pc_eigenvalues"].tolist(),
-        "max_off_diagonal": float(off.max()) if n > 1 else 0.0,
-    }
-    if rec["refused"]:
-        rec["refusals"] = info["refusals"]
-        rec["ungated_diagnostic"] = answers | {
-            "note": "every class solved past its refusal; NOT a test target: "
-            "pc_class_energies refuses this case's state(s) named in refusals"
-        }
-    else:
-        rec |= answers
-    return rec
-
-
-def main() -> None:
-    lib.num_threads(1)
-    assert lib.num_threads() == 1
-    OUT.mkdir(parents=True, exist_ok=True)
-    records, total = [], 0
-    worst = {"diagonal": 0.0, "brute_force": 0.0, "rdm": 0.0, "f3": 0.0}
-    pc_records = []
-    pc_worst = {"diagonal": 0.0, "brute_force": 0.0}
-    for entry in CASES:
-        state = build_state(entry)
-        rdms, rdm_miss, f3_miss = transition_rdms(state)
-        sc, asymmetry = sc_qd(state, rdms)
-
-        norms, energies = pyscf_diagonal(state)
-        diag_miss = max(
-            numpy.abs(norms - sc["class_norms"]).max(),
-            numpy.abs(energies - sc["class_energies"]).max(),
-        )
-        assert diag_miss < DIAGONAL, f"{state.name}: diagonal off PySCF by {diag_miss}"
-        space = full_space(state) if entry.get("brute_force") else None
-        brute = brute_force(state, sc, space) if space is not None else None
-
-        pc, pc_info = pc_qd(state, rdms, sc)
-        refused = bool(pc_info["refusals"])
-        b2 = block2_diagonal(state)
-        pc_diag = float(numpy.abs(b2 - pc["pc_class_energies"]).max())
-        assert pc_diag < PC_DIAGONAL, (
-            f"{state.name}: PC diagonal off block2 by {pc_diag}"
-        )
-        pc_brute, tuples = None, None
-        if space is not None:
-            pc_brute, tuples = pc_brute_force(state, pc, space, gated=not refused)
-
-        n = len(state.ci)
-        off = numpy.abs(sc["heff2"] - numpy.diag(numpy.diag(sc["heff2"])))
-        gaps = numpy.abs(state.energies[:, None] - state.energies[None, :])
-        gaps[range(n), range(n)] = numpy.inf
-        record = state.record | {
-            "e_sc_nevpt2": [float(x) for x in sc["class_energies"].sum(axis=1)],
-            "heff": sc["heff"].tolist(),
-            "eigenvalues": sc["eigenvalues"].tolist(),
-            "max_off_diagonal": float(off.max()),
-            "max_off_diagonal_over_gap": float((off / gaps).max()),
-            "checks": {
-                "diagonal_vs_pyscf": float(diag_miss),
-                "brute_force": brute,
-                "transition_rdms_vs_explicit": float(rdm_miss),
-                "f3_vs_contract4pdm": float(f3_miss),
-            },
-            "norm_einsum_asymmetry": dict(
-                zip(CLASSES, (float(x) for x in asymmetry), strict=True)
-            ),
-        }
-        if state.full is not None:
-            record["full_space"] = state.full
-        records.append(record)
-        pc_records.append(pc_record(state, pc, pc_info, b2, pc_diag, pc_brute, tuples))
-        total += write_case(state, rdms, sc, None if refused else pc)
-        pc_worst["diagonal"] = max(pc_worst["diagonal"], pc_diag)
-        if pc_brute is not None:
-            pc_worst["brute_force"] = max(pc_worst["brute_force"], pc_brute)
-        worst["diagonal"] = max(worst["diagonal"], diag_miss)
-        worst["rdm"] = max(worst["rdm"], rdm_miss)
-        worst["f3"] = max(worst["f3"], f3_miss)
-        if brute is not None:
-            worst["brute_force"] = max(worst["brute_force"], brute)
-        print(
-            f"{state.name}: diagonal vs PySCF NEVPT {diag_miss:.1e}, "
-            + (f"brute-force H_eff {brute:.1e}, " if brute is not None else "")
-            + f"transition RDMs {rdm_miss:.1e}, f3 {f3_miss:.1e}, "
-            + f"max |H_IJ| {off.max():.2e} "
-            + f"(/gap {record['max_off_diagonal_over_gap']:.2e})"
-        )
-        print(
-            f"{state.name} PC: diagonal vs block2 {pc_diag:.1e}, "
-            + (
-                f"brute-force H_eff {pc_brute:.1e} ({tuples} tuples), "
-                if tuples
-                else ""
-            )
-            + f"dropped {pc['pc_dropped'].astype(int).tolist()}"
-            + (f", REFUSED: {pc_info['refusals']}" if refused else "")
-        )
-
-    doc = {
-        "description": "SC-QD-NEVPT2 (this tree's, over PySCF's mrpt.nevpt2 "
-        "class arithmetic and dfnevpt2's fitted integrals) on the "
-        "SA-canonical orbitals of density-fitted SA-CASSCFs over this tree's "
-        "data/basis and data/aux_basis files: per case the transition "
-        "RDMs, per-class transition norms and couplings, and H_eff. "
-        "Arrays in <case>/*.npy; qd_nevpt2/README.md has the conventions. "
-        "Hartree",
-        "provenance": {
-            "pyscf": pyscf.__version__,
-            "numpy": numpy.__version__,
-            "threads": 1,
-            "command": COMMAND,
-        },
-        "classes": list(CLASSES),
-        "validation": {
-            "diagonal": "each root's per-class norm and energy against PySCF's "
-            "mrpt.NEVPT(casci, root=I) with canonicalized=True on the "
-            "SA-canonical orbitals, density-fitted",
-            "diagonal_tolerance": DIAGONAL,
-            "diagonal_max_difference": worst["diagonal"],
-            "brute_force": "every class's T and coupling and H_eff from the "
-            "explicit perturbers in the full determinant space (all orbitals), "
-            "brute-force cases only",
-            "brute_force_tolerance": BRUTE_FORCE,
-            "brute_force_max_difference": worst["brute_force"],
-            "transition_rdms": "dm1-dm4 against explicit products of the "
-            "spin-summed excitation operators on the CI vectors",
-            "transition_rdm_tolerance": RDM_TOL,
-            "transition_rdm_max_difference": worst["rdm"],
-            "f3": "the einsum f3ca/f3ac at I = J against PySCF's _contract4pdm",
-            "f3_tolerance": F3_TOL,
-            "f3_max_difference": worst["f3"],
-        },
-        "cases": records,
-        "pc": {
-            "description": "PC-QD-NEVPT2 on the same cases, orbitals and "
-            "transition RDMs: per class <I|V|Psi_J^(1)> = -sum_t "
-            "b_{I<-J,t}^T (K_J + Delta_t S_J)^+ b_{J,t}, nevpt2::"
-            "pc_class_energies' S, K, S1 and cut; the arrays are "
-            "<case>/pc_*.npy, qd_nevpt2/README.md has the conventions. A "
-            "refused case (a class of a root with no positive metric eigenvalue "
-            "or a non-positive denominator) has no pc_ arrays and no PC H_eff; "
-            "its ungated_diagnostic is NOT a test target. min_gap is the "
-            "smallest kept over the largest dropped eigenvalue, recorded, not gated",
-            "pc_tau": nevpt2_reference.PC_TAU,
-            "pc_noise": nevpt2_reference.PC_NOISE,
-            "pc_cut": "max(pc_tau, pc_noise eps sqrt(d)) of S's largest eigenvalue",
-            "validation": {
-                "diagonal": "each root's per-class PC energy against block2's "
-                "WickICNEVPT2 on the SA-canonical orbitals over PySCF's fitted "
-                "integrals (ungated on a refused case)",
-                "diagonal_tolerance": PC_DIAGONAL,
-                "diagonal_max_difference": pc_worst["diagonal"],
-                "brute_force": "every class's coupling and H_eff from the "
-                "explicit PC first-order spaces (the span of the class's "
-                "spin-free E_pq E_rs on |J> per external tuple, Dyall H "
-                "applied) in the full determinant space, brute-force cases "
-                "only (ungated on a refused case)",
-                "brute_force_tolerance": BRUTE_FORCE,
-                "brute_force_max_difference": pc_worst["brute_force"],
-            },
-            "cases": pc_records,
-        },
-    }
-    (OUT / "qd_nevpt2.json").write_text(json.dumps(doc, indent=1) + "\n")
-    over = [p for p in OUT.rglob("*") if p.is_file() and p.stat().st_size > LIMIT]
-    assert not over, f"over the {LIMIT}-byte limit: {over}"
-    print(
-        f"wrote {OUT} ({total} bytes of arrays): diagonal vs PySCF "
-        f"{worst['diagonal']:.1e} (tol {DIAGONAL:.0e}), brute-force H_eff "
-        f"{worst['brute_force']:.1e} (tol {BRUTE_FORCE:.0e}); PC diagonal vs "
-        f"block2 {pc_worst['diagonal']:.1e} (tol {PC_DIAGONAL:.0e}), PC "
-        f"brute-force H_eff {pc_worst['brute_force']:.1e} (tol {BRUTE_FORCE:.0e})"
-    )
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--frozen-core",
-        action="store_true",
-        help="write qd_nevpt2_frozen_core.json alone",
-    )
-    parser.add_argument(
-        "--out",
-        type=pathlib.Path,
-        required=True,
-        help="the directory that stands for cpp-final:test/gtest/data/: "
-        "the fixture goes under it where the C++ tree kept it",
-    )
-    parser.add_argument(
-        "--source",
-        type=pathlib.Path,
-        required=True,
-        help="a copy of cpp-final:test/gtest/data/, where the C++ tree kept "
-        "the fixtures this reads",
-    )
-    args = parser.parse_args()
-    OUT = args.out / OUT
-    OUT_FROZEN = args.out / OUT_FROZEN
-    OUT_DF = args.source / OUT_DF
-    NAC_OUT = args.source / NAC_OUT
-    main_frozen() if args.frozen_core else main()
