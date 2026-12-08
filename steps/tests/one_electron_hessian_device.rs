@@ -25,12 +25,12 @@
 //! "Steps"): it took no lock.
 //!
 //! NaN-filled, and under the allocation record every test binary of the
-//! steps installs (`tests/common`), so a `run` that reads W's scratch
+//! steps installs (`tests/common`), so a body that reads W's scratch
 //! before writing it, or allocates on the plain heap, fails here.
 
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's run"
+    reason = "a test's reference and host checks, outside any step's body"
 )]
 
 mod common;

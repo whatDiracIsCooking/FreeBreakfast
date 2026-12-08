@@ -34,13 +34,13 @@
 //! `5 u` of the terms' magnitudes summed, `6 ε` the two together.
 //!
 //! NaN-filled, and under the allocation record every test binary of the
-//! steps installs (`tests/common`), so a `run` that reads W's scratch
+//! steps installs (`tests/common`), so a body that reads W's scratch
 //! before writing it, or allocates on the plain heap, fails here. Well
 //! under a second of the step on an RTX A6000.
 
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's run"
+    reason = "a test's reference and host checks, outside any step's body"
 )]
 
 mod common;

@@ -409,7 +409,7 @@ struct ProbeOutput {
     host: Vec<f64>,
     h_m1: Vec<f64>,
     /// Every coordinate's fitted first-order pairs, `n_aux n_occ² 3
-    /// n_atom`, made here: past the allocation record's bound in `run`.
+    /// n_atom`, made here: past the allocation record's bound in a body.
     fitted_pairs: Vec<f64>,
     /// The fitted pairs at `orbitals`.
     c: Vec<f64>,

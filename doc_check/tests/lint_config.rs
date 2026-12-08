@@ -1,7 +1,7 @@
 //! The clippy bans the rules lean on are configured, so a gate's clippy
 //! `-D warnings` fails the code they name:
 //!
-//! - **Nothing large is allocated on the plain heap in a step's `run`**
+//! - **Nothing large is allocated on the plain heap in a step's body**
 //!   (`docs/memory.md`, "The budget"): `steps/clippy.toml`, which clippy
 //!   reads for `fb-steps` in place of `clippy.toml`, bans `vec!` and
 //!   the presized and growing `Vec` and `String` calls ([`HEAP_GROWERS`]),
@@ -9,11 +9,11 @@
 //!   workspace's bans reach `fb-steps` too; `disallowed_macros` and
 //!   `disallowed_methods` are denied workspace-wide, and `fb-steps` takes
 //!   the workspace's lints. `integrals/gpu/clippy.toml` is held the
-//!   same way for `fb-integrals`, whose ERI manager a step's `run` calls
+//!   same way for `fb-integrals`, whose ERI manager a step's body calls
 //!   into, `scf/gpu/clippy.toml` for `fb-scf`, whose loop the `scf`
-//!   step's `run` runs, `orbital_opt/gpu/clippy.toml` for
+//!   step's body runs, `orbital_opt/gpu/clippy.toml` for
 //!   `fb-orbital-opt`, whose GDM that loop drives, and
-//!   `mp2/gpu/clippy.toml` for `fb-mp2`, whose pair phase a step's `run`
+//!   `mp2/gpu/clippy.toml` for `fb-mp2`, whose pair phase a step's body
 //!   runs ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
@@ -39,7 +39,7 @@ use std::collections::BTreeSet;
 use fb_doc_check::items::{self, Crates, crates};
 use fb_doc_check::{workspace_members, workspace_root};
 
-/// The crates whose code runs inside a step's `run`, each with a
+/// The crates whose code runs inside a step's body, each with a
 /// `clippy.toml` of its own: its directory and its package.
 const STEP_CRATES: &[(&str, &str)] = &[
     ("steps", "fb-steps"),

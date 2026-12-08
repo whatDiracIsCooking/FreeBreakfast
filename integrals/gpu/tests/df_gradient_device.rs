@@ -126,7 +126,7 @@
 )]
 
 // The references alone, not `common`: its allocation record would watch
-// the probes' `run`, which stage on the heap as a test's may.
+// the probes' bodies, which stage on the heap as a test's may.
 #[path = "common/fd.rs"]
 mod fd;
 

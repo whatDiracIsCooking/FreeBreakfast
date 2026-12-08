@@ -44,7 +44,7 @@
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a probe's own ledger, host arrays and printout, outside any step's run"
+    reason = "a probe's own ledger, host arrays and printout, outside any step's body"
 )]
 
 use std::time::Instant;

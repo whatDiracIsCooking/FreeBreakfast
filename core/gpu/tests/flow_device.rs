@@ -2,8 +2,8 @@
 //! the wrapper makes the step's stream, takes its declared locks in rank
 //! order, binds gpu0's handle workspace, fills its device scratch with NaN
 //! in the ledger's test mode, and syncs before it releases, once per GPU
-//! and never before `run`. The allocation record is installed, as in the steps' test binaries, so the
-//! wrapper watches each `run` here too (`docs/memory.md`, "The budget").
+//! and never before the body. The allocation record is installed, as in the steps' test binaries,
+//! so the wrapper watches each body here too (`docs/memory.md`, "The budget").
 
 #![allow(
     clippy::disallowed_methods,
@@ -25,7 +25,7 @@ use fb_core_gpu::flow::{
 /// process's, so no other test may wait while one counts.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// The allocation record: every `run` the wrapper calls in this binary is
+/// The allocation record: every body the wrapper calls in this binary is
 /// watched, and each execute's heap growth measured.
 #[global_allocator]
 static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
@@ -43,9 +43,9 @@ struct Card {
 
 #[derive(Default)]
 struct Out {
-    /// The step's device scratch as each `run` found it.
+    /// The step's device scratch as each body found it.
     found: Vec<f64>,
-    /// The locks `run` was handed, as the wrapper took them.
+    /// The locks the body was handed, as the wrapper took them.
     taken: Vec<LockId>,
 }
 
@@ -226,7 +226,7 @@ fn the_wrapper_takes_the_locks_by_rank_and_fills_device_scratch_with_nan() {
     // NaN on entry both runs, though the first left zeros behind.
     assert_eq!(x.found.len(), 4);
     assert!(x.found.iter().all(|v| v.is_nan()), "{:?}", x.found);
-    // Under the record: each execute's growth measured, and no `run`
+    // Under the record: each execute's growth measured, and no body
     // past its threshold, or the execute above would have failed.
     assert!(
         plan.bus().ledger.heap_growth().is_some(),
@@ -235,7 +235,7 @@ fn the_wrapper_takes_the_locks_by_rank_and_fills_device_scratch_with_nan() {
 }
 
 /// The wrapper's host waits, exactly, over a step on three streams of
-/// gpu0 in the ledger's NaN mode: none before `run` (the fill's stream
+/// gpu0 in the ledger's NaN mode: none before the body (the fill's stream
 /// joined into gpu0's and the other two forked from it) and one after
 /// (each stream joined into gpu0's, then gpu0's synced), so each execute
 /// counts the step's own read and that one. Its read, on its third

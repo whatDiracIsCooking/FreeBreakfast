@@ -11,7 +11,7 @@
 //! open shell set up and its SCF's budget exact, a closed-shell
 //! ion's budget the neutral's, a localization's budget exact in the
 //! occupied block, the allocation record failing a step that allocates on the plain heap in its
-//! `run`, the `one_electron_gradient` step a host step with W's scratch
+//! body, the `one_electron_gradient` step a host step with W's scratch
 //! alone, refusing an open shell, and the `one_electron_hessian` step the
 //! same, `[scf]` with `[gradient]`'s plan, its
 //! scratch and its refusals (an open shell, an unknown `[gradient]` key,
@@ -20,7 +20,7 @@
 //! `[scf]` with `[hessian]`'s plan, its scratch, its heap and its
 //! refusals, `[hessian] terms` turning on the gradient's,
 //! and the four host steps passing it: each builds its triangle in
-//! its pinned staging, so no `run` allocates one of its own
+//! its pinned staging, so no body allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
 //! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings; and
 //! `hessian_response`'s whole MO stacks, charged only under
@@ -1101,7 +1101,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
 /// `Heap<BYTES>` budgeted and executed once on a host-backed plan.
 #[allow(
     clippy::disallowed_macros,
-    reason = "a test's ledger, one cap and one device, outside any step's run"
+    reason = "a test's ledger, one cap and one device, outside any step's body"
 )]
 fn execute_heap<const BYTES: usize>() -> (Result<()>, Arc<HeapBus>) {
     let cap = Cap {
@@ -1167,14 +1167,14 @@ fn a_step_allocating_2_mib_on_the_heap_in_run_fails_named() {
 
 /// `xyz`'s four host steps in cc-pVDZ / cc-pVDZ-JKFIT, budgeted and
 /// executed once on a host-backed plan under the allocation record: no
-/// step's `run` makes an allocation past its threshold on the thread that
+/// step's body makes an allocation past its threshold on the thread that
 /// runs it. The record does not watch the pool's threads, so each host
 /// integral is then run again in the pool into a buffer of the test's own,
 /// watched on the thread that `install` runs it on, where its unshared
 /// work is: none past the threshold either.
 #[allow(
     clippy::disallowed_macros,
-    reason = "a test's buffer for the host integrals, outside any step's run"
+    reason = "a test's buffer for the host integrals, outside any step's body"
 )]
 fn host_steps_pass_the_record(xyz: &str) {
     let config = common::config(xyz, "cc-pvdz", Some("cc-pvdz-jkfit"));

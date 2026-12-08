@@ -25,7 +25,7 @@
 //! of a round-robin tournament, each round three launches on the
 //! population tensor and U ([`fb_localization_sys::pm_sweep`]).
 //!
-//! **One turn, a plain loop inside `run`.** Turn 0 builds the populations
+//! **One turn, a plain loop inside the body.** Turn 0 builds the populations
 //! of `C_b` as given and `U = I`; each later turn is one sweep. Every turn
 //! then enqueues `L`, the turn's orbitals `T = C_b U`, and the sort key,
 //! the diagonal of `G = Uᵀ diag(ε_b) U`, and reads `L`, G and T on the host
@@ -620,11 +620,11 @@ pub(crate) mod tests {
     //!   populations, atom by atom; the rest are matched one to one.
     #![allow(
         clippy::disallowed_methods,
-        reason = "a test reads its fixtures on the host, outside any step's run"
+        reason = "a test reads its fixtures on the host, outside any step's body"
     )]
     #![allow(
         clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's run"
+        reason = "a test's host data, outside any step's body"
     )]
 
     use super::iao::IaoSpans;

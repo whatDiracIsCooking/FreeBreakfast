@@ -36,7 +36,7 @@ use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
 use fb_scf::{Accelerator, Loop, Outcome, ScfLayout, Start, layout};
 
-/// The allocation record: every `run` the wrapper calls in this binary is
+/// The allocation record: every body the wrapper calls in this binary is
 /// watched (`docs/memory.md`, "The budget").
 #[global_allocator]
 static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;
@@ -95,7 +95,7 @@ struct Model {
     trials: Trials,
     /// Every syevd's work, doubles: gpu0's query at the largest of the
     /// model's orders, filled in by [`run`], so the layout is the same in
-    /// `mem_budget` and `run`.
+    /// `mem_budget` and the body.
     lwork: usize,
 }
 
