@@ -6,22 +6,22 @@
 //! the driver's, over GDM's rotation.
 //!
 //! [`Follower::lowest`] is the hook a second-order loop calls for the
-//! Hessian's lowest pairs at its own orbitals: it reads ε from gpu0, forms
-//! the gaps and the preconditioner, and runs the Davidson, its vectors in
-//! the loop's scratch.
+//! Hessian's lowest pairs at its own orbitals: it is handed M as a
+//! [`LinearOperator`], its diagonal's floored inverse on gpu0 and the
+//! start the loop chose from the diagonal on the host (RHF's
+//! [`gaps`](crate::gaps), then [`davidson_start`]), and runs the
+//! Davidson, its vectors in the loop's scratch.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result};
-use fb_core::lt;
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core::{eq, le, lt};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{Density, JkSum};
+use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver};
 
 use crate::GPU0;
-use crate::orbital_hessian::{DENOMINATOR_FLOOR, OrbitalHessian};
 
 /// The most follows a run makes: a constant, not a key. Each is a
 /// Davidson, a line search and a converged loop; a solution still
@@ -46,25 +46,18 @@ pub struct Follow {
     pub width: usize,
 }
 
-/// The follow's tenants of the loop's layout: on gpu0 the Davidson's,
-/// the gaps and the preconditioner, the product's left factors, `G C_o`
-/// blocks and sums at the pass's width, and the Ritz vectors; pinned, ε,
-/// the gaps', the eigenvalues', the residuals' and the pass's J/K weights'
-/// host ends.
+/// The follow's tenants of the loop's layout: on gpu0 the Davidson's and
+/// the Ritz vectors; pinned, the eigenvalues' and the residuals' host
+/// ends; and the block's column indices. M's product and its diagonal are
+/// the loop's.
 pub(crate) struct FollowSpans {
     dims: (usize, usize),
     follow: Follow,
     davidson: Davidson,
-    constants: Span<f64>,
-    left: Span<f64>,
-    half: Span<f64>,
-    sums: Vec<Span<f64>>,
+    columns: Vec<usize>,
     vectors: Span<f64>,
-    h_epsilon: Span<f64>,
-    h_constants: Span<f64>,
     h_values: Span<f64>,
     h_residuals: Span<f64>,
-    h_weights: Span<f64>,
 }
 
 /// The Davidson's subspace at `roots` pairs of an operator of order `vo`:
@@ -111,39 +104,24 @@ impl FollowSpans {
             dims: (n, o),
             follow,
             davidson: Davidson::new(dev, pin, vo, block, s, lwork)?,
-            constants: dev.span(2 * vo),
-            left: dev.span(n * o * w),
-            half: dev.span(n * o * w),
-            sums: (0..w).map(|_| dev.span(n * n)).collect(),
+            columns: (0..block).collect(),
             vectors: dev.span(vo * block),
-            h_epsilon: pin.span(n),
-            h_constants: pin.span(2 * vo),
             h_values: pin.span(k),
             h_residuals: pin.span(k),
-            h_weights: pin.span(2 * w * w),
         })
     }
 
     /// The tenants, carved from `scratch` once a run.
     pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Follower<'a> {
-        let dev = |span| scratch.device(GPU0, span);
         let pin = |span| scratch.pinned(GPU0, span);
-        let mut h_weights = pin(self.h_weights);
-        OrbitalHessian::weights(&mut h_weights, self.follow.width);
         Follower {
             dims: self.dims,
             follow: self.follow,
             solver: self.davidson.carve(scratch),
-            constants: dev(self.constants),
-            left: dev(self.left),
-            half: dev(self.half),
-            sums: self.sums.into_iter().map(dev).collect(),
-            vectors: dev(self.vectors),
-            h_epsilon: Some(pin(self.h_epsilon)),
-            h_constants: Some(pin(self.h_constants)),
+            columns: self.columns,
+            vectors: scratch.device(GPU0, self.vectors),
             h_values: pin(self.h_values),
             h_residuals: pin(self.h_residuals),
-            h_weights,
         }
     }
 }
@@ -157,111 +135,52 @@ pub(crate) struct Follower<'a> {
     dims: (usize, usize),
     pub(crate) follow: Follow,
     solver: Eigensolver<'a>,
-    constants: DeviceScratch<'a, f64>,
-    left: DeviceScratch<'a, f64>,
-    half: DeviceScratch<'a, f64>,
-    sums: Vec<DeviceScratch<'a, f64>>,
+    /// The block's column indices, `0..k`: a product's `columns`.
+    columns: Vec<usize>,
     /// The Ritz vectors, `n_vir n_occ` each: the lowest first.
     pub(crate) vectors: DeviceScratch<'a, f64>,
-    /// The host ends of copies, home between them.
-    h_epsilon: Option<PinnedScratch<'a, f64>>,
-    h_constants: Option<PinnedScratch<'a, f64>>,
     h_values: PinnedScratch<'a, f64>,
     h_residuals: PinnedScratch<'a, f64>,
-    h_weights: PinnedScratch<'a, f64>,
 }
 
 impl Follower<'_> {
-    /// The lowest [`Follow::roots`] eigenvalues of the orbital Hessian M
-    /// at the canonical orbitals `c` and their energies `epsilon` on gpu0,
-    /// which the eigensolve that left them vouches for with `info`: ε and
-    /// the flag read through `h_info`, one wait; the gaps `ε_a − ε_i` and
-    /// the preconditioner `(ε_a − ε_i)⁻¹` (a pair at or under
-    /// [`DENOMINATOR_FLOOR`] unscaled) formed on the host and uploaded, read
-    /// alone; then the Davidson from [`davidson_start`]'s block,
-    /// each product a J/K pass by `jk` of at most the pass's width. The
-    /// eigenvalues ascending, the largest residual and the iterations, the
-    /// eigenvectors in [`Follower::vectors`], or the Davidson's failure to
-    /// converge as a value, its `MaxIterationsExceeded` at the cap or its
-    /// `Numerical` when it stagnates, each naming `[scf]
+    /// The lowest [`Follow::roots`] eigenvalues of the orbital Hessian M,
+    /// the caller's `op`, at the canonical orbitals the caller formed its
+    /// diagonal at: the Davidson from `start`, [`davidson_start`]'s block
+    /// over the gaps `ε_a − ε_i` and their floored inverse (RHF's
+    /// [`gaps`](crate::gaps)), preconditioned by that inverse on gpu0,
+    /// `prec`, each product one of `op`'s over the columns asked, fp64.
+    /// The eigenvalues ascending, the largest residual and the iterations,
+    /// the eigenvectors in [`Follower::vectors`], or the Davidson's failure
+    /// to converge as a value, its `MaxIterationsExceeded` at the cap or
+    /// its `Numerical` when it stagnates, each naming `[scf]
     /// follow_instability`: the caller's converged solution stands, its
-    /// stability unchecked. And `h_info`, handed back.
+    /// stability unchecked.
     ///
     /// # Errors
-    /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
-    /// eigensolve.
-    ///
-    /// # Panics
-    /// If an earlier call's read failed, which took a host end with it.
-    pub(crate) fn lowest<'p, F>(
+    /// An enqueue's, a read's or `op`'s failure.
+    #[debug_requires(
+        le!(self.follow.roots, start.0.len() + usize::from(start.1.is_some()))
+            && le!(start.0.len() + usize::from(start.1.is_some()), self.columns.len())
+            && eq!(prec.len(), (self.dims.0 - self.dims.1) * self.dims.1),
+        "the start holds the roots within the block, and prec every pair"
+    )]
+    pub(crate) fn lowest(
         &mut self,
         held: &mut Held<'_>,
-        jk: &mut F,
-        (c, epsilon, info): (&DeviceBuf<f64>, &DeviceBuf<f64>, &DeviceScratch<'_, i32>),
-        h_info: PinnedScratch<'p, i32>,
-    ) -> Result<(Lowest<'_>, PinnedScratch<'p, i32>)>
-    where
-        F: FnMut(
-            &mut Held<'_>,
-            (&[Density<'_>], bool),
-            &mut [JkSum<'_, '_>],
-        ) -> fb_core::error_handling::Status,
-    {
+        op: &mut impl LinearOperator,
+        start: (&[usize], Option<f64>),
+        prec: &Part<'_, f64>,
+    ) -> Result<Lowest<'_>> {
         let (n, o) = self.dims;
-        let (v, no) = (n - o, n * o);
-        let (vo, k, w) = (v * o, self.follow.roots, self.follow.width);
-        let h_epsilon = self
-            .h_epsilon
-            .take()
-            .expect("ε's host end is home: no earlier read failed");
-        let mut h_constants = self
-            .h_constants
-            .take()
-            .expect("the gaps' host end is home: no earlier read failed");
-        let on = held.gpu(GPU0).stream();
-        let read = on
-            .download(h_epsilon, epsilon)?
-            .join(on.download(h_info, info)?)?;
-        let (h_epsilon, h_info) = turn_read!(read)?;
-        if h_info[0] != 0 {
-            return Err(Error::numerical(format!(
-                "scf: the converged F's syevd before [scf] follow_instability: info = {}",
-                h_info[0]
-            )));
-        }
-        // The gaps and their floored inverse at `a + n_vir i`, and the
-        // start block, the smallest gaps' unit vectors and the all-pairs
-        // vector.
-        let start = {
-            let (gaps, inverse) = h_constants.split_at_mut(vo);
-            for i in 0..o {
-                for a in 0..v {
-                    let d = h_epsilon[o + a] - h_epsilon[i];
-                    gaps[a + v * i] = d;
-                    inverse[a + v * i] = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
-                }
-            }
-            davidson_start(gaps, inverse, k)
-        };
-        self.h_epsilon = Some(h_epsilon);
-        // Read alone, at a stream the read above left idle: the gaps'
-        // host end comes home for the next follow.
-        let up = held
-            .gpu(GPU0)
-            .stream()
-            .upload(&mut self.constants, h_constants)?;
-        self.h_constants = Some(turn_read!(up)?);
-        let gap = part(&self.constants, 0, vo);
-        let prec = part(&self.constants, vo, vo);
-        let c_o = part(c, 0, no);
-        let c_v = part(c, no, n * v);
-        let hessian = OrbitalHessian::new((n, o), (c_o, c_v), gap, &self.h_weights);
-        let (left, half, sums) = (&mut self.left, &mut self.half, &mut self.sums[..]);
+        let vo = (n - o) * o;
+        let k = self.follow.roots;
+        let columns = &self.columns;
         let solved = self.solver.solve(
             held,
             "[scf] follow_instability",
-            &prec,
-            (&start.0, start.1),
+            prec,
+            start,
             (
                 self.follow.tolerance,
                 self.follow.max_iterations,
@@ -270,18 +189,7 @@ impl Follower<'_> {
             (&mut self.h_values[..k], &mut self.h_residuals[..k]),
             &mut self.vectors,
             |held, input, output| {
-                let m = input.len() / vo;
-                for c0 in (0..m).step_by(w) {
-                    let mc = w.min(m - c0);
-                    hessian.apply(
-                        held,
-                        jk,
-                        (&mut *left, &mut *half, &mut *sums),
-                        (&part(input, c0 * vo, mc * vo), mc),
-                        &mut part_mut(output, c0 * vo, mc * vo),
-                    )?;
-                }
-                Ok(())
+                op.apply(held, &columns[..input.len() / vo], input, output, false)
             },
         );
         let iterations = match solved {
@@ -292,12 +200,12 @@ impl Follower<'_> {
                     ErrorKind::MaxIterationsExceeded | ErrorKind::Numerical
                 ) =>
             {
-                return Ok((Err(e), h_info));
+                return Ok(Err(e));
             }
             Err(e) => return Err(e),
         };
         let largest = self.h_residuals[..k].iter().fold(0.0_f64, |m, r| m.max(*r));
-        Ok((Ok((&self.h_values[..k], largest, iterations)), h_info))
+        Ok(Ok((&self.h_values[..k], largest, iterations)))
     }
 }
 

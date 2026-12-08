@@ -10,6 +10,7 @@ use crate::diis::ring;
 use crate::follow::FollowSpans;
 use crate::gdm::GdmSpans;
 use crate::open::OpenSpans;
+use crate::orbital_hessian::HessianSpans;
 use crate::trah::TrahSpans;
 
 /// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
@@ -48,12 +49,13 @@ pub struct ScfLayout {
     /// With `[scf] algorithm` other than `"diis"` or with `[scf]
     /// follow_instability`, GDM's: the follow rotates by GDM's rotation.
     pub(crate) gdm: Option<GdmSpans>,
-    /// With `[scf] follow_instability`, the Davidson's and the orbital
-    /// Hessian's.
-    pub(crate) follow: Option<FollowSpans>,
+    /// With `[scf] follow_instability`, the Davidson's, and the orbital
+    /// Hessian's product and its diagonal, formed on the host.
+    pub(crate) follow: Option<(FollowSpans, HessianSpans)>,
     /// With `[scf] algorithm = "trah"` or `"diis+trah"`, the augmented
-    /// Hessian's Davidson and product.
-    pub(crate) trah: Option<TrahSpans>,
+    /// Hessian's Davidson, and the orbital Hessian's product and its
+    /// diagonal, formed on gpu0.
+    pub(crate) trah: Option<(TrahSpans, HessianSpans)>,
 }
 
 /// The loop's host ends on gpu0's pinned scratch: the turn's reads, the
@@ -98,9 +100,10 @@ pub(crate) struct EnergySpans {
 /// follow_instability`, GDM's tenants too and the follow's, the Davidson's
 /// vectors at `[stability] roots` (above a subspace of 64 its own syevd
 /// work buffer, asked of `lwork` too) and the Hessian product's at its
-/// pass width; with `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them)
-/// and TRAH's, the augmented Hessian's Davidson at one root and the
-/// product's at a pass of one density.
+/// pass width, with its diagonal and the diagonal's host ends; with
+/// `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them) and TRAH's, the
+/// augmented Hessian's Davidson at one root and the product's at a pass of
+/// one density, with its diagonal, the gaps.
 ///
 /// # Errors
 /// `Unsupported` for an `n²` past the BLAS's `i32`, for an open shell's
@@ -191,18 +194,22 @@ pub fn layout(
             true => Some(GdmSpans::new(&mut dev, &mut pin, n, n_beta)?),
             false => None,
         },
+        // Each product's spans after its solver's, which refused a pass's
+        // extents past the i32.
         follow: match options.follow {
-            Some(f) => Some(FollowSpans::new(
-                &mut dev,
-                &mut pin,
-                (n, n_beta),
-                f,
-                &mut lwork,
-            )?),
+            Some(f) => {
+                let spans = FollowSpans::new(&mut dev, &mut pin, (n, n_beta), f, &mut lwork)?;
+                let product = HessianSpans::new(&mut dev, &mut pin, (n, n_beta), f.width, true);
+                Some((spans, product))
+            }
             None => None,
         },
         trah: match options.algorithm.trah() {
-            true => Some(TrahSpans::new(&mut dev, &mut pin, (n, n_beta), &mut lwork)?),
+            true => {
+                let spans = TrahSpans::new(&mut dev, &mut pin, (n, n_beta), &mut lwork)?;
+                let product = HessianSpans::new(&mut dev, &mut pin, (n, n_beta), 1, false);
+                Some((spans, product))
+            }
             false => None,
         },
         device_bytes: dev.bytes(),

@@ -8,14 +8,15 @@
 //! one-electron part is the diagonal `ε_a − ε_i` (GDM's
 //! [`GdmTenants::canonical`]), and the gradient `4 f`, `f = F_ai` in them.
 //! In GDM's variables κ (`C = C_ref exp(K)`) the energy's second-order
-//! model is `E_ref + 4 q(κ)`, `q(κ) = fᵀκ + ½ κᵀ M κ`, M the
-//! [`OrbitalHessian`] at those orbitals, whose Hessian in κ is `4M`. The
-//! augmented Hessian `[[0, fᵀ], [f, M]]`, of order `n_vir n_occ + 1`, is
-//! applied by one J/K pass a column (the product's, plus the gradient's
-//! row and column), and the [`Davidson`] finds its lowest eigenpair
-//! `(μ, (v₀, v))` from the unit vector of the head, preconditioned by
-//! `[1, (ε_a − ε_i)⁻¹]` (a pair at or under `DENOMINATOR_FLOOR` given
-//! 0), to a residual [`MICRO_SHARE`] of the turn's `‖e‖` in at most
+//! model is `E_ref + 4 q(κ)`, `q(κ) = fᵀκ + ½ κᵀ M κ`, M the orbital
+//! Hessian at those orbitals, whose Hessian in κ is `4M`. M is the
+//! caller's: a [`LinearOperator`] and its diagonal, the gaps `ε_a − ε_i`,
+//! which it hands [`Trah::solve`]. The augmented Hessian `[[0, fᵀ], [f,
+//! M]]`, of order `n_vir n_occ + 1`, is applied by one product of M a
+//! column, plus the gradient's row and column, and the [`Davidson`] finds
+//! its lowest eigenpair `(μ, (v₀, v))` from the unit vector of the head,
+//! preconditioned by `[1, (ε_a − ε_i)⁻¹]` (a pair at or under
+//! [`DENOMINATOR_FLOOR`] given 0), to a residual [`MICRO_SHARE`] of the turn's `‖e‖` in at most
 //! [`MAX_MICRO`] products: the micro-iterations. `μ ≤ 0`, and below M's
 //! lowest eigenvalue, so `x = v / v₀ = −(M − μ)⁻¹ f` descends whatever
 //! M's inertia: past a saddle point, along its negative curvature.
@@ -55,18 +56,17 @@
 //! scalar; nothing is uploaded.
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{Density, JkSum};
+use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver, ascending, jacobi};
 
-use crate::gdm::{GdmTenants, preconditioner};
-use crate::orbital_hessian::OrbitalHessian;
-use crate::{GPU0, OP_N, OP_T};
+use crate::gdm::GdmTenants;
+use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T};
 
 /// The trust radius of the first step, `‖κ‖_F` in radians: under GDM's
 /// largest rotation of 0.5 rad in κ's largest singular value.
@@ -107,21 +107,15 @@ const ALPHA_TOLERANCE: f64 = 1e-10;
 
 /// TRAH's tenants of the loop's layout at `n` AOs and `o` occupied
 /// orbitals: on gpu0 the Davidson's at one root over `n_vir n_occ + 1`,
-/// the eigenvector, the gaps, the preconditioner, the product's left
-/// factor, `G C_o` block and sum at a pass of one density; pinned, the
-/// eigenvalue's, the residual's, the pass's J/K weights' and the
-/// trial's flags' host ends.
+/// the eigenvector and the preconditioner; pinned, the eigenvalue's and
+/// the trial's flags' host ends. M's product and its diagonal are the
+/// loop's.
 pub(crate) struct TrahSpans {
     dims: (usize, usize),
     davidson: Davidson,
     vectors: Span<f64>,
-    gap: Span<f64>,
     prec: Span<f64>,
-    left: Span<f64>,
-    half: Span<f64>,
-    sum: Span<f64>,
     h_values: Span<f64>,
-    h_weights: Span<f64>,
     h_info: Span<i32>,
 }
 
@@ -153,13 +147,8 @@ impl TrahSpans {
             dims: (n, o),
             davidson: Davidson::new(dev, pin, order, 1, subspace, lwork)?,
             vectors: dev.span(order),
-            gap: dev.span(v * o),
             prec: dev.span(order),
-            left: dev.span(n * o),
-            half: dev.span(n * o),
-            sum: dev.span(n * n),
             h_values: pin.span(1),
-            h_weights: pin.span(2),
             h_info: pin.span(3),
         })
     }
@@ -167,20 +156,12 @@ impl TrahSpans {
     /// The tenants, carved from `scratch` once a run.
     pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Trah<'a> {
         let dev = |span| scratch.device(GPU0, span);
-        let pin = |span| scratch.pinned(GPU0, span);
-        let mut h_weights = pin(self.h_weights);
-        OrbitalHessian::weights(&mut h_weights, 1);
         Trah {
             dims: self.dims,
             solver: self.davidson.carve(scratch),
             vectors: dev(self.vectors),
-            gap: dev(self.gap),
             prec: dev(self.prec),
-            left: dev(self.left),
-            half: dev(self.half),
-            sum: dev(self.sum),
-            h_values: pin(self.h_values),
-            h_weights,
+            h_values: scratch.pinned(GPU0, self.h_values),
             h_info: Some(scratch.pinned(GPU0, self.h_info)),
         }
     }
@@ -193,14 +174,9 @@ pub(crate) struct Trah<'a> {
     /// The step's Ritz vector, `(u₀, u)` ([`Trah::within`]): the step's
     /// direction is its tail.
     pub(crate) vectors: DeviceScratch<'a, f64>,
-    gap: DeviceScratch<'a, f64>,
     prec: DeviceScratch<'a, f64>,
-    left: DeviceScratch<'a, f64>,
-    half: DeviceScratch<'a, f64>,
-    sum: DeviceScratch<'a, f64>,
     /// The eigenvalue and its residual.
     h_values: PinnedScratch<'a, f64>,
-    h_weights: PinnedScratch<'a, f64>,
     h_info: Option<PinnedScratch<'a, i32>>,
 }
 
@@ -369,101 +345,59 @@ impl Trah<'_> {
     }
 
     /// The macro-iteration at the reference `g` made pseudo-canonical
-    /// ([`GdmTenants::canonical`]) at the turn's residual `norm`: the gaps
-    /// and the preconditioner formed on gpu0 from its orbital energies,
-    /// the Davidson over the augmented Hessian, each product a J/K pass by
-    /// `jk` (the module doc's "A macro-iteration"). The eigenpair's
+    /// ([`GdmTenants::canonical`]) at the turn's residual `norm`, M there
+    /// the caller's `op` and `gaps` its diagonal `ε_a − ε_i` on gpu0: the
+    /// preconditioner formed on gpu0 from the gaps, the Davidson over the
+    /// augmented Hessian, each product one of `op`'s, fp64, a column at a
+    /// time (the module doc's "A macro-iteration"). The eigenpair's
     /// scalars; its subspace, which [`Trah::within`] searches, read into
     /// the solver.
     ///
     /// # Errors
-    /// An enqueue's, a read's or `jk`'s failure; and the Davidson's
+    /// An enqueue's, a read's or `op`'s failure; and the Davidson's
     /// stagnation, `Numerical`.
-    pub(crate) fn solve<F>(
+    #[debug_requires(
+        le!((self.dims.0 - self.dims.1) * self.dims.1, gaps.len()),
+        "the gaps hold every pair"
+    )]
+    pub(crate) fn solve(
         &mut self,
         held: &mut Held<'_>,
-        jk: &mut F,
+        op: &mut impl LinearOperator,
+        gaps: &Part<'_, f64>,
         g: &GdmTenants<'_>,
         norm: f64,
-    ) -> Result<Newton>
-    where
-        F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
-    {
+    ) -> Result<Newton> {
         let (n, o) = self.dims;
         let v = n - o;
-        let (no, vo) = (n * o, v * o);
+        let vo = v * o;
         let order = vo + 1;
         // In range: the layout refused an n² past i32.
-        let (vi, oi, voi) = (v as i32, o as i32, vo as i32);
-        let (c_pc, epsilon, gradient, constants) = g.frame();
-        let gpu = &*held.gpu(GPU0);
-        // ε_a − ε_i at `a + n_vir i`, by two rank-one gemms.
-        let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
-        let (ones_o, ones_v) = (part(constants, 0, o), part(constants, 0, v));
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            vi,
-            oi,
-            1,
-            1.0,
-            &e_v,
-            vi,
-            &ones_o,
-            oi,
-            0.0,
-            &mut self.gap,
-            vi,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            vi,
-            oi,
-            1,
-            -1.0,
-            &ones_v,
-            vi,
-            &e_o,
-            oi,
-            1.0,
-            &mut self.gap,
-            vi,
-        )?;
-        // [1, (ε_a − ε_i)⁻¹]: GDM's 1 / 4(ε_a − ε_i), times 4.
+        let voi = vo as i32;
+        let (_, _, gradient, constants) = g.frame();
+        // [1, (ε_a − ε_i)⁻¹], 0 at a pair at or under the floor: the
+        // square of the recipes' inverse square root of the gaps, taken
+        // in the Ritz vector's tenant, which the Davidson writes before
+        // it reads.
         let gpu = held.gpu(GPU0);
-        preconditioner(
-            gpu,
-            (v, o),
-            (epsilon, constants),
-            &mut part_mut(&mut self.half, 0, vo),
-            &mut part_mut(&mut self.left, 0, vo),
-        )?;
-        gpu.geam(
-            OP_N,
-            OP_N,
+        let root = &mut part_mut(&mut self.vectors, 0, vo);
+        gpu.stream().copy_device(root, &part(gaps, 0, vo))?;
+        fb_recipes::inverse_sqrt(gpu, root, DENOMINATOR_FLOOR)?;
+        let root = part(&self.vectors, 0, vo);
+        gpu.dgmm(
+            LEFT,
             voi,
             1,
-            4.0,
-            &part(&self.half, 0, vo),
+            &root,
             voi,
-            0.0,
-            &part(&self.half, 0, vo),
-            voi,
+            &root,
             &mut part_mut(&mut self.prec, 1, vo),
             voi,
         )?;
         gpu.stream()
             .copy_device(&mut part_mut(&mut self.prec, 0, 1), &part(constants, 0, 1))?;
 
-        let hessian = OrbitalHessian::new(
-            (n, o),
-            (part(c_pc, 0, no), part(c_pc, no, n * v)),
-            part(&self.gap, 0, vo),
-            &self.h_weights,
-        );
         let f = part(gradient, 0, vo);
-        let (left, half, sum) = (&mut self.left, &mut self.half, &mut self.sum);
         let mut residual = [0.0];
         let tolerance = MICRO_SHARE * norm;
         let solved = self.solver.solve(
@@ -478,12 +412,12 @@ impl Trah<'_> {
                 for c in 0..input.len() / order {
                     let at = c * order;
                     let tail = part(input, at + 1, vo);
-                    hessian.apply(
+                    op.apply(
                         held,
-                        jk,
-                        (&mut *left, &mut *half, std::slice::from_mut(&mut *sum)),
-                        (&tail, 1),
+                        std::slice::from_ref(&c),
+                        &tail,
                         &mut part_mut(output, at + 1, vo),
+                        false,
                     )?;
                     let gpu = held.gpu(GPU0);
                     // The gradient's column, f u₀, and row, fᵀ u.

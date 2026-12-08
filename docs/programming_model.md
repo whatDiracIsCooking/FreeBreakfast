@@ -389,7 +389,8 @@ stays in its module's crate.
   one root, its eigenvector the one followed, and `[stability]`'s
   `tolerance` and `max_iterations` (their
   defaults with no table; `fb-scf`'s `follow::Follower::lowest`, the
-  hook a second-order loop calls for M's lowest pairs). A lowest
+  hook a second-order loop calls for M's lowest pairs, handed M as an
+  `fb_recipes::LinearOperator`, its diagonal's inverse and a start). A lowest
   eigenvalue λ under `−tolerance` is followed: the orbitals are rotated
   along its eigenvector x by GDM's exact rotation, `C = C_conv exp(t
   K(x))`, one J/K pass a trial, and GDM's backtracking line search runs
