@@ -479,14 +479,16 @@ impl Run {
 /// part into it: `budget.txt` and the copies of the config and the xyz
 /// file ([`Run::write`]). A dry budget writes nothing.
 ///
-/// One refusal of the budget is planned again rather than returned: under
-/// `calculation = "mp2_hessian"` a device cap's, with `[mp2] mem_per_gpu`
-/// unset, with the MP2 phases' grant lowered by the bytes the plan is
-/// over, until it is accepted or the phases are at their least
-/// (`docs/mp2_hessian.md`, "Config"). The host cap's refusal of a plan
-/// with the MO store for `[hessian] mo_store_product` is returned, its
-/// context naming the key, the store's bytes and the cap
-/// (`docs/hessian.md`, "The CPHF's product from the MO store").
+/// Setup, the plan and the budget are made once: a refusal of the budget
+/// is returned, never planned again (`docs/step.tmp.md`, "Planning is one
+/// pass"). Two of them say on their context what fits. The host cap's
+/// refusal of a plan with the MO store for `[hessian] mo_store_product`
+/// names the key, the store's bytes and the cap (`docs/hessian.md`, "The
+/// CPHF's product from the MO store"). A device cap's under `calculation
+/// = "mp2_hessian"`, with `[mp2] mem_per_gpu` unset, names the key and
+/// the most to set it to, the MP2 phases' grant lowered by the bytes the
+/// plan is over, where that holds each phase's least; a plan at that
+/// value may still be refused (`docs/mp2_hessian.md`, "Config").
 ///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
@@ -514,51 +516,28 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let gpus = config.resources.devices.len();
     let executor = Executor::new(config.resources.host_task_threads + gpus);
     let start = Instant::now();
-    let mut accepted = plan(MainBus::setup(config, backing)?)?;
-    let mut setup = start.elapsed();
+    let plan = plan(MainBus::setup(config, backing)?)?;
+    let setup = start.elapsed();
     let start = Instant::now();
-    // The final node's refusal of a plan over a cap, which admission alone
-    // reads (`docs/diagnostics.md`, "Allocation is a planning-time error").
-    let refused = |error: &Error| error.kind == ErrorKind::Allocation;
-    let mut budgeted = accepted.budget(&executor);
-    // `[mp2] mem_per_gpu` absent under "mp2_hessian": a plan a device cap
-    // refuses is planned again with the MP2 phases' grant lowered by the
-    // bytes it is over, until it is accepted or the phases are at their
-    // least (`docs/mp2_hessian.md`, "Config").
-    while budgeted.as_ref().err().is_some_and(refused) {
-        let bus = accepted.bus();
-        let Some(grant) = steps::mp2::hessian::lowered_grant(bus.shared(), bus.ledger()) else {
-            break;
-        };
-        log::info!(
-            "memory budget: the device cap refused the plan; [mp2] mem_per_gpu is unset, so the \
-             MP2 phases' grant is lowered to {grant} bytes and the plan made again"
-        );
-        let mut config = bus.shared().config.clone();
-        if let Some(mp2) = config.mp2.as_mut() {
-            mp2.unset = grant;
-        }
-        let again = Instant::now();
-        accepted = plan(MainBus::setup(config, backing)?)?;
-        setup += again.elapsed();
-        budgeted = accepted.budget(&executor);
-    }
-    // The host cap's refusal of a plan with the MO store for `[hessian]
-    // mo_store_product`, which is on the host heap, says so
-    // (`docs/hessian.md`, "The CPHF's product from the MO store").
-    budgeted.map_err(|error| {
-        let bus = accepted.bus();
-        let store = accepted
-            .edges()
-            .iter()
-            .any(|(n, _)| *n == MoStoreStep::NAME);
+    // The final node's refusal of a plan over a cap says what fits, for
+    // the two keys whose default a cap can refuse (`docs/step.tmp.md`,
+    // "Planning is one pass").
+    plan.budget(&executor).map_err(|mut error| {
+        let bus = plan.bus();
+        let store = plan.edges().iter().any(|(n, _)| *n == MoStoreStep::NAME);
         if bus.ledger().over_host() && store && steps::mo_store::product(&bus.shared().config) {
-            error.with_context(steps::mo_store::past_the_host_cap(bus.shared()))
-        } else {
-            error
+            error = error.with_context(steps::mo_store::past_the_host_cap(bus.shared()));
         }
+        let fits = steps::mp2::hessian::fitting_mem_per_gpu(bus.shared(), bus.ledger());
+        if let Some(fits) = fits.filter(|_| error.kind == ErrorKind::Allocation) {
+            error = error.with_context(format!(
+                "[mp2] mem_per_gpu is unset under calculation = \"mp2_hessian\" and the device \
+                 cap refused its default: set `[mp2] mem_per_gpu = {fits}` or less, the MP2 \
+                 phases' grant at most, lowered by the bytes the plan is over"
+            ));
+        }
+        error
     })?;
-    let plan = accepted;
     let budget = start.elapsed();
     let table = plan.bus().ledger().table();
     let mut run = Run {

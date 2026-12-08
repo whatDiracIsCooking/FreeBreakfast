@@ -15,9 +15,10 @@
 //!   which the calculation does not read.
 //! - gly5 under a device cap 256 MiB under what its plan takes at the
 //!   defaults (#2757's overage on the RTX 3080): with `[mp2] mem_per_gpu`
-//!   unset the MP2 phases' grant is lowered until the plan fits the cap
-//!   (`fb_steps::run`); set to the default's value, it is kept and the plan
-//!   refused as before, `Allocation`.
+//!   unset the plan is refused, `Allocation`, naming the key and the value
+//!   to set it to, and planned once (`fb_steps::run`); set to that value,
+//!   accepted within the cap or refused naming the key again; set to the
+//!   default's value, kept and refused as any plan, `Allocation`.
 //! - `"mp2_gradient"` no longer reads the DF-MP2 Hessian's tables, which
 //!   stood in for this calculation: `[mp2_hessian_amplitudes]` beside it is
 //!   refused at parsing.
@@ -195,10 +196,15 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
 }
 
 /// gly5's plan under a device cap 256 MiB under what it takes at the
-/// defaults: an unset `[mp2] mem_per_gpu` is lowered until the plan fits,
-/// and the default's value set is kept and refused.
+/// defaults: with `[mp2] mem_per_gpu` unset the plan is refused,
+/// `Allocation`, naming the key and the value to set it to; set to that
+/// value it is accepted within the cap or refused naming the key again,
+/// and no plan is made twice: the run's log holds no "made again" line.
 #[test]
-fn an_unset_mp2_grant_shrinks_to_the_device_cap_and_a_set_one_is_refused() {
+fn a_device_caps_refusal_names_the_mp2_grant_that_fits() {
+    let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mp2_hessian_host.log");
+    let _ = std::fs::remove_file(&log);
+    fb_core::log::add_file_sink(&log).expect("the test's log opens");
     let at = |resources: &str, mp2: &str| {
         let tables = format!("[mp2]\n{mp2}[resources]\n{resources}");
         config(&text("gly5.xyz", "", "", &tables)).unwrap()
@@ -212,11 +218,28 @@ fn an_unset_mp2_grant_shrinks_to_the_device_cap_and_a_set_one_is_refused() {
     let cap = (takes >> 20) - 256;
     let capped = format!("device_cap_mib = {cap}\n");
 
-    let fitted = run(at(&capped, ""), Backing::Dry).expect("the unset grant is lowered to fit");
-    println!("{}", fitted.table);
-    let ledger = fitted.plan.bus().ledger();
-    assert!(!ledger.over(), "{}", fitted.table);
-    assert!(ledger.device_total(0) <= cap << 20, "{}", fitted.table);
+    let error = refused("the unset key", run(at(&capped, ""), Backing::Dry));
+    assert_eq!(error.kind, ErrorKind::Allocation, "{error}");
+    let named = error.to_string();
+    let (_, value) = named
+        .split_once("set `[mp2] mem_per_gpu = ")
+        .expect("the refusal names [mp2] mem_per_gpu");
+    let fits: u64 = value
+        .split_once('`')
+        .and_then(|(n, _)| n.parse().ok())
+        .expect("the refusal names a value in bytes");
+    assert!(fits < DEFAULT_MEM_PER_GPU, "{error}");
+
+    let set = format!("mem_per_gpu = {fits}\n");
+    match run(at(&capped, &set), Backing::Dry) {
+        Ok(fitted) => {
+            println!("{}", fitted.table);
+            let ledger = fitted.plan.bus().ledger();
+            assert!(!ledger.over(), "{}", fitted.table);
+            assert!(ledger.device_total(0) <= cap << 20, "{}", fitted.table);
+        }
+        Err(error) => assert!(error.to_string().contains("[mp2] mem_per_gpu"), "{error}"),
+    }
 
     let set = format!("mem_per_gpu = {DEFAULT_MEM_PER_GPU}\n");
     let error = refused(
@@ -224,6 +247,11 @@ fn an_unset_mp2_grant_shrinks_to_the_device_cap_and_a_set_one_is_refused() {
         run(at(&capped, &set), Backing::Dry),
     );
     assert_eq!(error.kind, ErrorKind::Allocation, "{error}");
+    assert!(!error.to_string().contains("set `[mp2]"), "{error}");
+
+    fb_core::log::flush();
+    let lines = std::fs::read_to_string(&log).expect("the test's log reads");
+    assert!(!lines.contains("made again"), "{lines}");
 }
 
 /// The stand-ins are gone: `"mp2_gradient"` reads none of the DF-MP2

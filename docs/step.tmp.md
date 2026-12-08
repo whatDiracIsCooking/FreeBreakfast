@@ -593,10 +593,10 @@ outside the directory the 400-line cap scans.
 
 ## Planning is one pass
 
-State: milestone 2; the MO store's replan is gone (#2905). Today
-`fb_steps::run` plans again only under the MP2 Hessian: a device cap's
-refusal with `[mp2] mem_per_gpu` unset is planned again with the MP2
-phases' grant lowered, until it fits.
+State: built (#2905, #2909): `fb_steps::run` makes setup, the plan and
+the budget once; the refusal under an unset `[mp2] mem_per_gpu` names
+the key and the value `fitting_mem_per_gpu`
+(`steps/src/steps/mp2/hessian/mod.rs`) computes.
 
 Planning is three stages, once:
 
@@ -614,10 +614,12 @@ Planning is three stages, once:
   naming the key, the store's bytes and the cap.
 - **An unset `[mp2] mem_per_gpu` is not lowered and planned again.** A
   plan a device cap refuses is refused at planning time, the message
-  naming `[mp2] mem_per_gpu` and the value that would fit.
+  naming `[mp2] mem_per_gpu` and the most to set it to: the MP2 phases'
+  grant lowered by the bytes the plan is over, where that holds each
+  phase's least. A plan at that value is not promised to fit.
 
 Both replans, `mo_store`'s default test and `mp2_hessian_response`'s
-lowered grant go, and the passages that describe them are rewritten with
+lowered grant went, and the passages that describe them are rewritten with
 them: [`hessian.md`](hessian.md), "The CPHF's product from the MO store";
 [`mp2_hessian.md`](mp2_hessian.md), "Config"; and
 [`diagnostics.md`](diagnostics.md), "Allocation is a planning-time error".

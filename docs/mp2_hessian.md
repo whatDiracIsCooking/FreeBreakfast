@@ -365,7 +365,7 @@ shares with the DF-RHF Hessian, `mo_store_product`,
 |---|---|---|
 | `[hessian] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars"). One the table sets is kept: at τ the Hessian moves by up to 2.9e-2 τ an element, under the 1e-7 bar for τ up to about 3e-6 |
 | `[hessian] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), off under `"hessian"`: unset here, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is refused, naming it and `mo_store_product`, the store's bytes and the cap ([`hessian.md`](hessian.md), "The CPHF's product from the MO store"). Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
-| `[mp2] mem_per_gpu` | 2 GiB, lowered to the device cap | The MP2 phases' grant on a GPU, `mp2_density`'s and the amplitudes' batch and phase ([`mp2_gradient.md`](mp2_gradient.md), "Config"): unset, a plan a device cap refuses is planned again with the grant the most of it either phase takes less the bytes the plan is over, until it is accepted or both phases are at their least, then refused as before (`fb_steps::run`). The ERI buffer, the other steps' scratch and the global 2 GiB default are not moved, and no other calculation's plan. Set, it is kept and a plan past the cap refused |
+| `[mp2] mem_per_gpu` | 2 GiB | The MP2 phases' grant on a GPU, `mp2_density`'s and the amplitudes' batch and phase ([`mp2_gradient.md`](mp2_gradient.md), "Config"). A plan a device cap refuses is refused, `Allocation`, never planned again ([`step.tmp.md`](step.tmp.md), "Planning is one pass"); unset, the refusal names the key and the most to set it to, `set [mp2] mem_per_gpu = N` or less, N the most of the default grant either phase takes less the bytes the plan is over, where N holds each phase's least (`fb_steps::run`). A plan at N may still be refused, naming the key again. Set, it is kept and a plan past the cap refused as any other |
 
 Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, and a `load`
 or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that
@@ -651,10 +651,10 @@ budget: accepted`, `total 4.87 GiB`, `cap used 4.87 GiB`.
 After #2741 and #2745 the same run, at bbeacd90 on 2026-12-05, is still
 refused: `total 5.11 GiB` against `cap used 4.93 GiB`, `mp2_density`
 1.98 GiB and `mp2_hessian_amplitudes` 2.68 GiB of the scratch's 2.93
-GiB. Since #2757 an unset `[mp2] mem_per_gpu` is lowered to fit
-("Config"): the plan is made once more at a grant of 1,930,702,600
-bytes, 1.80 GiB, and accepted, `total 4.91 GiB` of `cap used 4.91 GiB`,
-the scratch packed at 2.71 GiB (`mp2_density` 1.77 GiB,
+GiB. With `[mp2] mem_per_gpu = 1930702600`, 1.80 GiB, the value the
+refusal now names ("Config"; #2757 planned it again at that grant
+itself, until #2909), the plan is accepted, `total 4.91 GiB` of `cap
+used 4.91 GiB`, the scratch packed at 2.71 GiB (`mp2_density` 1.77 GiB,
 `mp2_hessian_amplitudes` 2.49 GiB), the ERI buffer unmoved at 2.02 GiB.
 
 **gly3's CPHF over the explicit orbital Hessian** (#2744): the same
