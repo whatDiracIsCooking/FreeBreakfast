@@ -1393,6 +1393,14 @@ impl EriManager {
     )]
     #[debug_requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[debug_requires(le!(1, most), "a run holds an atom at the least")]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            Self::jk_derivative_least(dims, bases.1, 1 + usize::from(factors.1.is_some()), 1)
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            Self::jk_derivative_least(dims, bases.1, 1 + usize::from(factors.1.is_some()), 1)
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn jk_derivative(
         &self,
@@ -2263,6 +2271,14 @@ impl EriManager {
             3 * bases.0.natoms() as usize * factors.0.len() * stores.len()
         ),
         "the term is n_c × n_s a coordinate"
+    )]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            Self::three_center_walk_least(dims, bases.1, factors.1.len() / dims.n_ao)
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            Self::three_center_walk_least(dims, bases.1, factors.1.len() / dims.n_ao)
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
     pub fn three_center_walk(

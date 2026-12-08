@@ -22,7 +22,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -94,41 +94,6 @@ pub(crate) fn wanted(config: &Config) -> bool {
         || product(config)
 }
 
-/// The ERI buffer's `least`, `(device, pinned)`, raised to the store's
-/// build ([`EriManager::mo_store_least`]) where it is [`wanted`], and to
-/// the explicit orbital Hessian's build and product
-/// ([`EriManager::orbital_hessian_least`]) where `[hessian]
-/// explicit_orbital_hessian` is on, and to the products from it
-/// ([`EriManager::mo_product_least`]) where `[hessian] mo_store_product`
-/// is: what the `eri` step makes the manager
-/// at. A plan the step refuses is left as it is.
-pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
-    let config = &shared.config;
-    let (true, Ok(orbitals), Some(_)) = (wanted(config), orbitals(shared), shared.aux.as_ref())
-    else {
-        return least;
-    };
-    let ring = config.options::<EriStep>().ring;
-    let store = EriManager::mo_store_least(&shared.dims.eri, orbitals);
-    let explicit = config
-        .options::<crate::HessianStep>()
-        .explicit_orbital_hessian
-        == Some(true);
-    let hessian = if explicit {
-        EriManager::orbital_hessian_least(orbitals, ring)
-    } else {
-        (0, 0)
-    };
-    let products = if product(config) {
-        EriManager::mo_product_least(orbitals)
-    } else {
-        (0, 0)
-    };
-    [store, hessian, products]
-        .into_iter()
-        .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
-}
-
 /// The `mo_store` step: all-GPU, reading the manager and the SCF.
 #[derive(Clone, Copy)]
 pub struct MoStoreStep;
@@ -178,7 +143,7 @@ impl MoStoreOutput {
 /// # Errors
 /// `Unsupported` for an open shell; `InvalidConfig` for a basis with no
 /// virtual orbital.
-fn orbitals(shared: &Shared) -> Result<(usize, usize)> {
+pub(crate) fn orbitals(shared: &Shared) -> Result<(usize, usize)> {
     let d = &shared.dims;
     if d.n_alpha != d.n_beta {
         return Err(Error::unsupported(format!(
@@ -211,6 +176,16 @@ impl Step<MainBus> for MoStoreStep {
 
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
+    }
+
+    /// The build's least of the ERI buffer ([`EriManager::mo_store_least`])
+    /// where the store is [`wanted`].
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let wanted = wanted(&shared.config);
+        if let (true, Ok(orbitals), Some(_)) = (wanted, orbitals(shared), &shared.aux) {
+            let (device, pinned) = EriManager::mo_store_least(&shared.dims.eri, orbitals);
+            on.bytes(EriStep, device, pinned);
+        }
     }
 
     /// Where `hessian_response`'s options want the store, the three blocks and the

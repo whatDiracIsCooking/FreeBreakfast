@@ -838,6 +838,18 @@ impl EriManager {
         Ok(())
     }
 
+    /// `least()`, a derivative call's least, for a basis the derivative
+    /// kernels reach ([`Self::derivatives_reach`]); `(0, 0)` past them,
+    /// where a reader declares no demand and the call refuses. What a
+    /// derivative call's debug contract compares with the least the
+    /// manager was made at.
+    pub(super) fn reached(
+        dims: &EriDims,
+        least: impl FnOnce() -> (usize, usize),
+    ) -> (usize, usize) {
+        Self::derivatives_reach(dims).map_or((0, 0), |()| least())
+    }
+
     /// The bytes of the gradient pass's resident scratch on each GPU,
     /// `(device, pinned)`, for a molecule of `n_atom` atoms: what the
     /// caller's `mem_budget` declares on every GPU of the run, at the start
@@ -1673,6 +1685,16 @@ impl EriManager {
         "exchange's term apart is one density's n_atom × 3"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
+            Self::three_center_least(dims, bases.1, store, coulomb.len(), 1)
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
+            Self::three_center_least(dims, bases.1, store, coulomb.len(), 1)
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn three_center(
         &self,

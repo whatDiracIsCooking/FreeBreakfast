@@ -360,7 +360,7 @@ the folded bytes on `Budget` are settled ("Demands and requests").
 | `slot` | `flow::Step` | The step's slot on the bus | today |
 | `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
 | `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand from its `Budget` (#2908), and in milestone 2 the folded request |
-| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), `mp2_pairs` declaring them; the request milestone 2; `eri`'s `mem_budget` still calls into its other readers' modules |
+| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), every reader of `eri` declaring its own (#2914); the request milestone 2 |
 | The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | milestone 2; today `keeps_stacks` and `[hessian] first_order_fock` |
 | `compute` | `flow::Step` | The step's work | today (#2907) |
 | `load` | `flow::Step` | Its files read in place of the work, into the same buffers | today (#2907); a step not yet converted takes the default, its `compute`, which branches on its load |
@@ -490,13 +490,9 @@ wanted it, its readers testing for an empty `Output`.
 
 ### Demands and requests
 
-State: the bytes built (#2908), `mp2_pairs` the one reader declaring
-them; the request type milestone 2. `eri`'s `mem_budget` still sizes the
-ERI buffer by calling the least-batch functions of its other readers'
-modules (`hessian_response`, `hessian`, `mp2_gradient`, `mp2_df_hessian`,
-`mp2_hessian_response`, `mo_store`, and the cubic's calls inline), each of
-which asks the config whether its step is planned, beside the folded
-demand.
+State: the bytes built (#2908), every step that calls the ERI manager
+declaring its own (#2914); the request type milestone 2. `eri`'s
+`mem_budget` makes the manager at the folded demand alone.
 
 **The signatures.** `fn demands(shared: &B::Shared, gpus: usize, on:
 &mut Demands<'_, B, Self>)`, empty by default, and in it
@@ -522,16 +518,18 @@ as each least-batch function is today, and it compiles only for a step in
   manager. It imports no downstream module.
 - **A demand belongs to the step that makes the call.** The explicit
   orbital Hessian's and the MO product's least are `hessian_response`'s
-  calls, though `mo_store`'s module carries them today, and the DF-MP2
-  gradient's one function for five steps splits with its files.
+  calls, and `mo_store` declares its build's alone; the DF-MP2
+  gradient's steps each declare their own calls', `mp2_lagrangian` and
+  `mp2_df_gradient`. A basis past the derivative kernels' reach declares
+  no derivative call's demand: the step refuses it.
 - **An undeclared demand is caught on any molecule.** The ERI manager
   keeps the folded demand it was made at, and each of its calls compares
   its own least with it: a debug contract, so a reader that calls the
   manager without declaring fails on water in every gate. Without it the
   default buffer, 2 GiB at least, hides the omission on every test-sized
-  molecule. Built for the orbital-block calls ([`memory.md`](memory.md),
-  "Demands"); the derivative calls, whose least is set by a batch their
-  caller picks or by the GPU count, are not yet checked.
+  molecule ([`memory.md`](memory.md), "Demands"). A derivative call,
+  whose batch its caller picks, checks its least batch: one atom, one
+  column, one GPU.
 
 **A producer may define a request type**: what a reader may ask of it
 beyond bytes. Stable Rust has no default for an associated type, so every

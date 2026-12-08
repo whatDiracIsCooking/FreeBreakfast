@@ -62,7 +62,7 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, 
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
 };
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
@@ -78,7 +78,7 @@ use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
-use crate::steps::hessian::{ORIGIN, eri_limit};
+use crate::steps::hessian::{ORIGIN, eri_limit, field_frozen_active, field_rotations};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
@@ -584,8 +584,8 @@ fn fitted_passes(config: &Config) -> bool {
 }
 
 /// The `(device, pinned)` bytes of a `hessian_response` batch of `s`
-/// atoms at aux batches of one row, what the `eri` step hands
-/// [`EriManager::new`] as its `least`: the batch's derivative J/K run
+/// atoms at aux batches of one row, what the step demands of the `eri`
+/// step, which hands it [`EriManager::new`] as its `least`: the batch's derivative J/K run
 /// ([`EriManager::jk_derivative_least`]), and, where the batch makes
 /// fitted passes ([`fitted_passes`]), the larger, each, of it and its pass
 /// of `3 s` response densities and the moments' ([`columns`])
@@ -618,8 +618,8 @@ pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -
 /// if it makes one, the ERI buffer holds when the manager is made with it
 /// as its `least` ([`EriManager::jk_densities`]), every extent of the
 /// batch a 32-bit index; 0 when no batch of one atom fits,
-/// which the step refuses. The `eri` step makes the manager at this
-/// batch's least, so the two agree. The widest is the fastest: a response
+/// which the step refuses. The step demands this batch's least of the
+/// `eri` step, which makes the manager at it, so the two agree. The widest is the fastest: a response
 /// pass costs by its densities, not by itself, and the derivative J/K
 /// walks the aux atoms once a batch (`docs/hessian.md`, "The atom batch's
 /// width").
@@ -785,6 +785,35 @@ impl Step<MainBus> for HessianResponseStep {
 
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
+    }
+
+    /// Its calls' least of the ERI buffer: a batch of [`atom_batch`]'s atoms
+    /// ([`batch_least`]); the explicit orbital Hessian's and the products
+    /// from the MO store where `[hessian]`'s keys ask for them.
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let (config, d) = (&shared.config, &shared.dims);
+        let Some(aux) = shared.aux.as_ref() else {
+            return;
+        };
+        let run = Some(atom_batch(shared, gpus))
+            .filter(|&s| s > 0 && EriManager::derivatives_reach(&d.eri).is_ok())
+            .map_or((0, 0), |s| batch_least(shared, aux, s));
+        let orbitals = mo_store::orbitals(shared).ok();
+        let explicit = config
+            .options::<crate::HessianStep>()
+            .explicit_orbital_hessian
+            == Some(true);
+        let ring = config.options::<EriStep>().ring;
+        let hessian = orbitals
+            .filter(|_| explicit)
+            .map_or((0, 0), |o| EriManager::orbital_hessian_least(o, ring));
+        let products = orbitals
+            .filter(|_| mo_store::product(config))
+            .map_or((0, 0), EriManager::mo_product_least);
+        let (device, pinned) = [run, hessian, products]
+            .into_iter()
+            .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
     }
 
     /// Its scratch on gpu0 (the gradient pass's records
@@ -2292,49 +2321,6 @@ fn frozen_active(
             for c in 0..nf {
                 let at = x * n2 + c + n * j;
                 block[c + nf * (j - nf)] = (f[at] + g[at] - eps[j] * s[at]) / (eps[j] - eps[c]);
-            }
-        }
-    }
-}
-
-/// U^F of the field's columns into `u`, `n_ao²` a component, from the
-/// dipole's solutions `z`, `n_vir n_occ` each, at `(n_ao, n_occ)`:
-/// `U^F_ai = −Z^c_ai`, `U^F_ia = Z^c_ai` (`−U^F_voᵀ − S^[F]`, `S^[F] = 0`),
-/// zero elsewhere, the frozen-active block left to
-/// [`field_frozen_active`].
-fn field_rotations(u: &mut [f64], z: &[f64], (n, o): (usize, usize)) {
-    let v = n - o;
-    u.fill(0.0);
-    for (u, z) in u.chunks_exact_mut(n * n).zip(z.chunks_exact(v * o)) {
-        for i in 0..o {
-            for a in 0..v {
-                let zai = z[a + v * i];
-                u[(o + a) + n * i] = -zai;
-                u[i + n * (o + a)] = zai;
-            }
-        }
-    }
-}
-
-/// The frozen-active block of the field's U^F into `field`'s first
-/// stack, from its second and third, `μ_c` and G(D^F), and the orbital
-/// energies, at `(n_ao, n_occ, n_frozen)`: `U^F_kj = (μ_kj + G_kj) / (ε_j
-/// − ε_k)` and `U^F_jk = −U^F_kj` for each frozen k and active occupied
-/// j, the stacks' formula at `S^[F] = 0`.
-fn field_frozen_active(
-    [u, mu, g]: &mut [HeapSlab<f64>; 3],
-    eps: &[f64],
-    (n, o, nf): (usize, usize, usize),
-) {
-    let n2 = n * n;
-    for (c, u) in u.chunks_exact_mut(n2).enumerate() {
-        let (mu, g) = (&mu[c * n2..][..n2], &g[c * n2..][..n2]);
-        for j in nf..o {
-            for k in 0..nf {
-                let at = k + n * j;
-                let ukj = (mu[at] + g[at]) / (eps[j] - eps[k]);
-                u[at] = ukj;
-                u[j + n * k] = -ukj;
             }
         }
     }

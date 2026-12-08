@@ -36,10 +36,7 @@ use fb_integrals::conventional::{ConventionalManager, Slab};
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::hessian::cross_columns;
-use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
-use crate::steps::mp2::gradient;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu};
 
 pub mod options;
@@ -52,10 +49,11 @@ pub mod options;
 /// has an open shell) and declares the manager's lock and every GPU's.
 /// The density-fitted manager is made at the least batch of every call
 /// the plan makes of it, the planned readers' folded demand
-/// ([`Budget::demand`]) among them, and a set `[eri] mem_per_gpu` under
+/// ([`Budget::demand`]): each reader declares its own calls' least, and
+/// this step imports no reader's module. A set `[eri] mem_per_gpu` under
 /// that least is refused there, `Unsupported` naming the key, its value,
-/// the bytes and, where a reader's demand set them, that reader, before
-/// the manager is made.
+/// the bytes and the reader whose demand set them, before the manager is
+/// made.
 /// Its `run` builds it: the density-fitted manager from the metric and
 /// the aux basis, [`EriManager::build`] factoring the metric on every GPU
 /// and building the fitted tensor B, and that page is the build's spec;
@@ -172,61 +170,11 @@ impl Step<MainBus> for EriStep {
             lock_eri_and_every_gpu(budget);
             return Ok(Eri::Conventional(manager));
         }
-        // With [hessian], the buffer and its staging hold `hessian_response`'s
-        // batch, its derivative J/K run and its pass of `3 s` response
-        // densities at one aux row (`batch_least`), and `df_hessian`'s cross
-        // terms' batch of columns: the larger of the two, each.
-        // A basis past the derivative kernels has neither: the Hessian's
-        // steps refuse it (`EriManager::derivatives_reach`).
-        let least = match (shared.config.requests::<crate::HessianStep>(), &shared.aux) {
-            (true, Some(aux)) if EriManager::derivatives_reach(&d.eri).is_ok() => {
-                let run = Some(atom_batch(shared, budget.gpus()))
-                    .filter(|&s| s > 0)
-                    .map_or((0, 0), |s| batch_least(shared, aux, s));
-                let cross = Some(cross_columns(shared))
-                    .filter(|&s| s > 0)
-                    .map_or((0, 0), |s| {
-                        EriManager::hessian_least(&d.eri, aux, d.n_beta, s)
-                    });
-                (run.0.max(cross.0), run.1.max(cross.1))
-            }
-            _ => (0, 0),
-        };
-        // With [cubic], `df_cubic`'s calls at their least: the cubic
-        // pass's store of the occupied pairs at one Coulomb pair
-        // (`EriManager::three_center_least`, the batch `EriManager::cubic`
-        // walks), the first-order call's
-        // (`EriManager::cubic_first_order_least`) and E1's three-centre
-        // walk's (`EriManager::three_center_walk_least`), past the cubic
-        // kernels' reach none, which `df_cubic` refuses.
-        let least = match (shared.config.requests::<crate::CubicStep>(), &shared.aux) {
-            (true, Some(aux)) if EriManager::cubic_reach(&d.eri).is_ok() => {
-                let (o, gpus) = (d.n_beta, budget.gpus());
-                let pass = EriManager::three_center_least(&d.eri, aux, (o, o), 1, gpus);
-                let first = EriManager::cubic_first_order_least(&d.eri, aux, o, gpus);
-                let walk = EriManager::three_center_walk_least(&d.eri, aux, o);
-                (
-                    least.0.max(pass.0).max(first.0).max(walk.0),
-                    least.1.max(pass.1).max(first.1).max(walk.1),
-                )
-            }
-            _ => least,
-        };
-        // With the DF-MP2 gradient planned, its calls' least batches too.
-        let least = gradient::least(shared, budget.gpus(), least);
-        // With the DF-MP2 Hessian's explicit part planned, its cross terms'.
-        let least = crate::steps::mp2::hessian::df::least(shared, least);
-        // With the DF-MP2 Hessian's amplitudes' loop planned, its calls'.
-        let least = crate::steps::mp2::hessian::least(shared, budget.gpus(), least);
-        // With the MO store wanted, its build's, and with [hessian]
-        // explicit_orbital_hessian the explicit orbital Hessian's.
-        let least = crate::steps::mo_store::least(shared, least);
-        // The planned readers' declared demands, folded by the planner
-        // (`Step::demands`): `mp2_pairs`' transform among them. The reader
-        // that set the device bytes is named where they are the least.
+        // The least of every call the plan makes of the manager: the
+        // planned readers' declared demands, folded by the planner
+        // (`Step::demands`), and the reader whose device bytes set it.
         let demand = budget.demand();
-        let by = demand.device_by.filter(|_| demand.device >= least.0);
-        let least = (least.0.max(demand.device), least.1.max(demand.pinned));
+        let (least, by) = ((demand.device, demand.pinned), demand.device_by);
         // A set limit under the folded least holds no batch of some planned
         // call: refused here, before the manager, whose limit must hold it.
         if let Some(limit) = table.mem_per_gpu.filter(|&l| l < least.0 as u64) {

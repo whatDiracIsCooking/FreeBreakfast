@@ -88,15 +88,15 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
 };
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CubicInto, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_cubic::metric_cubic_into;
 use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_into};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cubes::{DF, cube_files, cubes, first_order_orbitals, sum_splits};
+use crate::steps::cubes::{DF, cube_files, cubes, first_order_orbitals, row_dots, sum_splits};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian::eri_limit;
@@ -332,6 +332,24 @@ impl Step<MainBus> for DfCubicStep {
 
     fn slot(bus: &MainBus) -> &Slot<DfCubicOutput> {
         &bus.df_cubic
+    }
+
+    /// Its calls' least of the ERI buffer: the cubic pass's at one Coulomb
+    /// pair, the first-order call's and E1's three-centre walk's.
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        let (Some(aux), Ok(())) = (&shared.aux, EriManager::cubic_reach(&d.eri)) else {
+            return;
+        };
+        let o = d.n_beta;
+        let (device, pinned) = [
+            EriManager::three_center_least(&d.eri, aux, (o, o), 1, gpus),
+            EriManager::cubic_first_order_least(&d.eri, aux, o, gpus),
+            EriManager::three_center_walk_least(&d.eri, aux, o),
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -859,71 +877,6 @@ fn transposed<'s>(
         )?;
     }
     Ok(h)
-}
-
-/// The exchange metric's row-dots of an ordered pair of runs `(ys, cs)`
-/// on gpu0, each its fits transposed ([`transposed`]) and its count: for
-/// every y of the first, c of the second and `x = 3 A + k`,
-/// `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` into `dots` at `x w² + y +
-/// w c`, the runs' own indices; `(M¹_k c^c)ᵀ` formed in `zt` an axis at
-/// a time, then a gemm an atom over its aux rows, `n_occ²` of them a row.
-fn row_dots(
-    gpu: &GpuResources,
-    ((yt_y, ky), (yt_c, kc)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
-    m1: Part<'_, f64>,
-    zt: &mut DeviceScratch<'_, f64>,
-    (rows, oo, w): (&[Range<usize>], usize, usize),
-    dots: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let q = yt_c.len() / (oo * kc);
-    let blk = q * oo;
-    // In range: `mem_budget` held `n_aux n_occ²` and `w²` to an i32.
-    let (qi, ooi, wi, blk_i) = (q as i32, oo as i32, w as i32, blk as i32);
-    let at = |k: usize, r: &Range<usize>| (k - 1) * blk + oo * r.len();
-    for axis in 0..3 {
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_T,
-            ooi,
-            qi,
-            qi,
-            1.0,
-            &yt_c,
-            ooi,
-            blk as i64,
-            &part(&m1, axis * q * q, q * q),
-            qi,
-            0,
-            0.0,
-            zt,
-            ooi,
-            blk as i64,
-            kc as i32,
-        )?;
-        for (atom, r) in rows.iter().enumerate() {
-            let mut into = part_mut(dots, (3 * atom + axis) * w * w, w * w);
-            if r.is_empty() {
-                gpu.stream().zero(&mut into)?;
-                continue;
-            }
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ky as i32,
-                kc as i32,
-                (oo * r.len()) as i32,
-                1.0,
-                &part(&yt_y, oo * r.start, at(ky, r)),
-                blk_i,
-                &part(&*zt, oo * r.start, at(kc, r)),
-                blk_i,
-                0.0,
-                &mut into,
-                wi,
-            )?;
-        }
-    }
-    Ok(())
 }
 
 /// `M¹_k d^z` for the run's coordinates z, `n_aux` at `(k 3 n_atom + z)

@@ -9,7 +9,11 @@
 //! `[cubic]` ([`CubicTable`]), the `cubic` step's options, here beside
 //! what the four share since `cubic.rs` is at its length's ceiling.
 
+use std::ops::Range;
+
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::DeviceScratch;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 
@@ -19,7 +23,7 @@ use crate::steps::cubic::CubicStep;
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
 use crate::steps::hessian::sum::HessianStep;
-use crate::steps::{Entry, input};
+use crate::steps::{Entry, OP_N, OP_T, input};
 
 /// `one_electron_cubic`'s files, E3's four terms then E2's three, in the `Output`'s
 /// order.
@@ -234,4 +238,124 @@ impl Table for CubicTable {
         }
         Ok(())
     }
+}
+
+/// `t3 += alpha T`, `T(a, b, c) = ⟨X^a, Y^b R^c⟩` at `a + n_x c + n_x² b`,
+/// for every a and c and the middle indices b of `run`: X and R `n × o` a
+/// coordinate, `n_x` coordinates each, Y `n × n` a coordinate, the run's
+/// from its start. For each b, `Y^b R` into `product` and `Xᵀ` against
+/// it, two gemms.
+pub(crate) fn triple(
+    gpu: &GpuResources,
+    (n, o, nx): (usize, usize, usize),
+    alpha: f64,
+    (outer, middle, right): (
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+    ),
+    run: Range<usize>,
+    product: &mut impl DeviceSliceMut<f64>,
+    t3: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    // In range: the step's `mem_budget` held every extent to an i32.
+    let (ni, oxi, noi, xi) = (n as i32, (o * nx) as i32, (n * o) as i32, nx as i32);
+    for (bl, b) in run.enumerate() {
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            oxi,
+            ni,
+            1.0,
+            &part(middle, n * n * bl, n * n),
+            ni,
+            right,
+            ni,
+            0.0,
+            product,
+            ni,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            xi,
+            xi,
+            noi,
+            alpha,
+            outer,
+            noi,
+            &*product,
+            noi,
+            1.0,
+            &mut part_mut(t3, nx * nx * b, nx * nx),
+            xi,
+        )?;
+    }
+    Ok(())
+}
+
+/// The exchange metric's row-dots of an ordered pair of runs `(ys, cs)`
+/// on gpu0, each its fits transposed ([`transposed`]) and its count: for
+/// every y of the first, c of the second and `x = 3 A + k`,
+/// `Σ_ij Σ_(P ∈ A) c^y_P,ij (M¹_k c^c)_P,ij` into `dots` at `x w² + y +
+/// w c`, the runs' own indices; `(M¹_k c^c)ᵀ` formed in `zt` an axis at
+/// a time, then a gemm an atom over its aux rows, `n_occ²` of them a row.
+pub(crate) fn row_dots(
+    gpu: &GpuResources,
+    ((yt_y, ky), (yt_c, kc)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
+    m1: Part<'_, f64>,
+    zt: &mut DeviceScratch<'_, f64>,
+    (rows, oo, w): (&[Range<usize>], usize, usize),
+    dots: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let q = yt_c.len() / (oo * kc);
+    let blk = q * oo;
+    // In range: `mem_budget` held `n_aux n_occ²` and `w²` to an i32.
+    let (qi, ooi, wi, blk_i) = (q as i32, oo as i32, w as i32, blk as i32);
+    let at = |k: usize, r: &Range<usize>| (k - 1) * blk + oo * r.len();
+    for axis in 0..3 {
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            ooi,
+            qi,
+            qi,
+            1.0,
+            &yt_c,
+            ooi,
+            blk as i64,
+            &part(&m1, axis * q * q, q * q),
+            qi,
+            0,
+            0.0,
+            zt,
+            ooi,
+            blk as i64,
+            kc as i32,
+        )?;
+        for (atom, r) in rows.iter().enumerate() {
+            let mut into = part_mut(dots, (3 * atom + axis) * w * w, w * w);
+            if r.is_empty() {
+                gpu.stream().zero(&mut into)?;
+                continue;
+            }
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ky as i32,
+                kc as i32,
+                (oo * r.len()) as i32,
+                1.0,
+                &part(&yt_y, oo * r.start, at(ky, r)),
+                blk_i,
+                &part(&*zt, oo * r.start, at(kc, r)),
+                blk_i,
+                0.0,
+                &mut into,
+                wi,
+            )?;
+        }
+    }
+    Ok(())
 }

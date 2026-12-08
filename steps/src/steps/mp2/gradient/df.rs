@@ -11,22 +11,23 @@
 //! refused at setup, as `df_gradient`'s is.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    Mp2DensityStep, Mp2ResponseStep, dim, fit_least, orbitals_of, refuse_beside_terms, terms,
-    write_files,
+    Mp2DensityStep, Mp2ResponseStep, df_gradient_tenants, dim, fit_least, orbitals_of,
+    refuse_beside_terms, terms, write_files,
 };
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::mp2::hessian;
+use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record,
@@ -201,47 +202,6 @@ fn av_add(
     }
 }
 
-/// `mp2_df_gradient`'s scratch on gpu0, one layout for `mem_budget`'s
-/// declaration and `run`'s carving: the fit's and pass two's scratch at
-/// the start of each kind ([`EriManager::three_center_scratch`] past
-/// [`EriManager::fit_scratch`]), then D̄ in the MO basis, `C D̄` and D_rel
-/// on the device; pinned, D̄'s and D_rel's host ends.
-struct DfGradientTenants {
-    device: Layout,
-    pinned: Layout,
-    /// The bytes every GPU declares: the fit's and pass two's.
-    manager: (usize, usize),
-    d_bar: Span<f64>,
-    left: Span<f64>,
-    d_rel: Span<f64>,
-    h_d_bar: Span<f64>,
-    h_d_rel: Span<f64>,
-}
-
-/// The layout at `dims`.
-fn df_gradient_tenants(dims: &Dims) -> DfGradientTenants {
-    let n2 = dims.n_ao * dims.n_ao;
-    let manager = EriManager::three_center_scratch(
-        &dims.eri,
-        dims.n_atom,
-        2,
-        EriManager::fit_scratch(&dims.eri, (0, 0)),
-    );
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(manager.0);
-    let _: Span<u8> = pinned.span(manager.1);
-    DfGradientTenants {
-        manager,
-        d_bar: device.span(n2),
-        left: device.span(n2),
-        d_rel: device.span(n2),
-        h_d_bar: pinned.span(n2),
-        h_d_rel: pinned.span(n2),
-        device,
-        pinned,
-    }
-}
-
 impl Step<MainBus> for Mp2DfGradientStep {
     const NAME: &'static str = "mp2_df_gradient";
     type Output = Mp2DfGradientOutput;
@@ -255,12 +215,39 @@ impl Step<MainBus> for Mp2DfGradientStep {
         Placement::AllGpus
     }
 
+    /// Its calls' least of the ERI buffer: the store's transforms, the
+    /// fitted Coulomb vector, the fit and pass two (`docs/mp2_gradient.md`,
+    /// "What it holds").
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        let (Some(_), Some(aux)) = (orbitals(&shared.config, d), &shared.aux) else {
+            return;
+        };
+        let (n, o) = (d.n_ao, d.n_beta);
+        let fit = fit_least(d);
+        let pass_two = if EriManager::derivatives_reach(&d.eri).is_ok() {
+            EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus)
+        } else {
+            (0, 0)
+        };
+        let (device, pinned) = [
+            EriManager::transform_least(&d.eri, (n, o)),
+            EriManager::coulomb_vector_least(&d.eri),
+            (fit, fit),
+            pass_two,
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
+    }
+
     /// On the heap S⁰ (then the store) and T, charged whole, the terms,
     /// W_PQ and the two Coulomb vectors. On every GPU the fit's and pass
     /// two's scratch, and on gpu0 beside them D̄, `C D̄` and D_rel
     /// (`DfGradientTenants`). The manager's lock and every GPU's; the
     /// transforms', the fit's and pass two's batches are tenants of the
-    /// ERI buffer, which the `eri` step makes at their least (`mp2::gradient::least`).
+    /// ERI buffer, which the `eri` step makes at the least this step
+    /// demands of it.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or no `[eri]`, for a write or a load

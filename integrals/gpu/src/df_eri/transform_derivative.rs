@@ -385,6 +385,14 @@ impl EriManager {
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn transform_derivative(
         &self,

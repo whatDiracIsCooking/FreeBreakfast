@@ -93,11 +93,8 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode,
-};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::device::{part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
@@ -107,7 +104,7 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cubes::{RESPONSE, cube_files, cubes, extents_fit, sum_splits};
+use crate::steps::cubes::{RESPONSE, cube_files, cubes, extents_fit, sum_splits, triple};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
@@ -369,6 +366,25 @@ impl Step<MainBus> for CubicResponseStep {
 
     fn slot(bus: &MainBus) -> &Slot<CubicResponseOutput> {
         &bus.cubic_response
+    }
+
+    /// Its calls' least of the ERI buffer, a run of one atom at a block of
+    /// one left factor: the first-order derivative J/K, the derivative
+    /// transform and the widest transform (`calls_least`).
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) else {
+            return;
+        };
+        let (n, o) = (d.n_ao, d.n_beta);
+        let (device, pinned) = [
+            EriManager::jk_derivative_least(&d.eri, aux, o, 1),
+            EriManager::transform_derivative_least(&d.eri, aux, (o, o)),
+            EriManager::transform_least(&d.eri, (o, n)),
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -1007,61 +1023,6 @@ impl Step<MainBus> for CubicResponseStep {
         out.passes = passes;
         terms(out)
     }
-}
-
-/// `t3 += alpha T`, `T(a, b, c) = ⟨X^a, Y^b R^c⟩` at `a + n_x c + n_x² b`,
-/// for every a and c and the middle indices b of `run`: X and R `n × o` a
-/// coordinate, `n_x` coordinates each, Y `n × n` a coordinate, the run's
-/// from its start. For each b, `Y^b R` into `product` and `Xᵀ` against
-/// it, two gemms.
-fn triple(
-    gpu: &GpuResources,
-    (n, o, nx): (usize, usize, usize),
-    alpha: f64,
-    (outer, middle, right): (
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-    ),
-    run: Range<usize>,
-    product: &mut impl DeviceSliceMut<f64>,
-    t3: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    // In range: the step's `mem_budget` held every extent to an i32.
-    let (ni, oxi, noi, xi) = (n as i32, (o * nx) as i32, (n * o) as i32, nx as i32);
-    for (bl, b) in run.enumerate() {
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            oxi,
-            ni,
-            1.0,
-            &part(middle, n * n * bl, n * n),
-            ni,
-            right,
-            ni,
-            0.0,
-            product,
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            xi,
-            xi,
-            noi,
-            alpha,
-            outer,
-            noi,
-            &*product,
-            noi,
-            1.0,
-            &mut part_mut(t3, nx * nx * b, nx * nx),
-            xi,
-        )?;
-    }
-    Ok(())
 }
 
 /// Its two groups' files (the module doc's "Its files").

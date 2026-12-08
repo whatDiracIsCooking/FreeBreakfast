@@ -13,7 +13,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::Lagrangian;
 
@@ -188,6 +188,18 @@ impl Step<MainBus> for Mp2LagrangianStep {
 
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
+    }
+
+    /// Its two passes' least of the ERI buffer ([`passes`]).
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        if let (Some((_, a, v)), Some(_)) = (orbitals(&shared.config, d), &shared.aux) {
+            let (device, pinned) = passes(a, v)
+                .map(|blocks| EriManager::lambda_least(&d.eri, blocks))
+                .into_iter()
+                .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+            on.bytes(EriStep, device, pinned);
+        }
     }
 
     /// On the heap: Γ transposed, charged whole, Λ° and Λᵛ, the four Y,

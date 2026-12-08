@@ -555,6 +555,16 @@ impl EriManager {
          U n_occ × n_occ, τ not negative"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            let n_occ = store.left.len() / dims.n_ao;
+            (into.cross.as_ref()).map_or((0, 0), |_| Self::hessian_least(dims, bases.1, n_occ, 1))
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            let n_occ = store.left.len() / dims.n_ao;
+            (into.cross.as_ref()).map_or((0, 0), |_| Self::hessian_least(dims, bases.1, n_occ, 1))
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn hessian(
         &self,
@@ -2313,6 +2323,14 @@ impl EriManager {
         into.3.len() * dims.n_ao * dims.n_ao
             == dims.n_aux * fit.1.len() * fit.1.len() * run.0.len(),
         "c^z is n_aux × n_occ² a coordinate of the run"
+    )]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            Self::cubic_first_order_least(dims, bases.1, fit.1.len() / dims.n_ao, 1)
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            Self::cubic_first_order_least(dims, bases.1, fit.1.len() / dims.n_ao, 1)
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
     pub fn cubic_first_order(
