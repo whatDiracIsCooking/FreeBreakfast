@@ -893,12 +893,15 @@ is refused in budget mode.
   one. A graph's tasks, a manager's per-GPU work among them, take no
   lock: the step holds them for the whole step.
 
-**`fan_out` stays on scoped threads** until the fourth milestone: one
-scoped thread per GPU, joined before it returns, the one place the layer
-spawns. It is safe under the semaphores, since it blocks its worker
-without corunning. Its body moves onto a scoped task group of the
-executor in the fourth milestone, with rustflow issue 474's borrowing
-form; its name and signature stay, so no call site changes.
+**`fan_out` is a scope on the executor**: rustflow's `Executor::scope`
+(issue 474's borrowing form), its executor the one the step's context
+carries (`Plan::execute` hands it there), one child per GPU named
+`<step>: gpu<i>`, joined before it returns; the layer spawns nothing.
+Its caller's worker coruns while it waits, which is safe under the
+semaphores: what it runs on its own stack is a ready step, never one
+that wants a lock the caller holds. Off a worker of that executor (a
+test's own call) the GPUs run one after another on the caller. Its name
+and signature are the scoped threads', so no call site changed.
 
 ## The step's side and the method crate's
 

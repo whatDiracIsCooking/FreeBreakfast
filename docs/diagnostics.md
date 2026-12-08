@@ -154,7 +154,7 @@ enough.
 **The collector.** A scope's drop records into its step's scope tree, not
 into a log line. The step wrapper sets a thread-local step context around
 its body and its `write`, and `fb_core_gpu::flow::fan_out` carries it across: each of its
-threads gets the caller's context with the scope open at the call as its
+children gets the caller's context with the scope open at the call as its
 parent, tagged with the GPU's index, on one GPU as on several. The same
 name under the same parent is one row, a count, a total and its host waits, so a scope in
 a loop is one row. A scope on a thread with no step context (the host

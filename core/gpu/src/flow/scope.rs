@@ -6,10 +6,10 @@
 //! [`Bus::sync_stages`](crate::flow::Bus::sync_stages) alone.
 //!
 //! The step wrapper sets a thread-local step context around `compute`
-//! ([`collect`]); [`fan_out`](crate::flow::fan_out) installs the caller's
-//! on each of its threads, tagged with the GPU's index ([`on_gpu`]). A
-//! scope on a thread with no context records nothing and still pushes its
-//! range.
+//! ([`collect`]), the run's executor in it; [`fan_out`](crate::flow::fan_out)
+//! spawns its children on that executor and installs the caller's context
+//! on each of them, tagged with the GPU's index ([`on_gpu`]). A scope on a
+//! thread with no context records nothing and still pushes its range.
 
 use std::cell::RefCell;
 use std::ffi::CStr;
@@ -112,12 +112,14 @@ pub struct ScopeTime {
 /// A step's rows, shared by the threads of its fan-outs.
 type Tree = Arc<Mutex<Vec<ScopeTime>>>;
 
-/// A thread's step context: the step, its tree, the open scope a new one
-/// nests under, the GPU index of a fan-out's thread, and whether a stage
-/// syncs at its end ([`Bus::sync_stages`](crate::flow::Bus::sync_stages)).
+/// A thread's step context: the step, the run's executor, its tree, the
+/// open scope a new one nests under, the GPU index of a fan-out's child,
+/// and whether a stage syncs at its end
+/// ([`Bus::sync_stages`](crate::flow::Bus::sync_stages)).
 #[derive(Clone)]
 pub(crate) struct Context {
     step: &'static str,
+    executor: Arc<rustflow::Executor>,
     tree: Tree,
     current: Option<usize>,
     gpu: Option<usize>,
@@ -149,18 +151,20 @@ fn with_context<T>(context: Option<Context>, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Run a step's `compute`, `f`, with a step context for `step` on this thread,
-/// its stages synced at their ends with `sync`, and its rows when it
-/// returns, a parent before its children; and print them, a line per row
-/// at its level, indented under its parent.
+/// Run a step's `compute`, `f`, with a step context for `step` on this
+/// thread, on `executor`, the run's, its stages synced at their ends with
+/// `sync`, and its rows when it returns, a parent before its children; and
+/// print them, a line per row at its level, indented under its parent.
 pub(crate) fn collect<T>(
     step: &'static str,
+    executor: &Arc<rustflow::Executor>,
     sync: bool,
     f: impl FnOnce() -> T,
 ) -> (T, Vec<ScopeTime>) {
     let tree: Tree = Arc::new(Mutex::new(Vec::with_capacity(ROWS)));
     let context = Context {
         step,
+        executor: Arc::clone(executor),
         tree: Arc::clone(&tree),
         current: None,
         gpu: None,
@@ -192,9 +196,21 @@ fn print(step: &str, rows: &[ScopeTime], parent: Option<usize>, depth: usize) {
     }
 }
 
-/// This thread's step context, for a fan-out to carry to its threads.
+/// This thread's step context, for a fan-out to carry to its children.
 pub(crate) fn current() -> Option<Context> {
     CONTEXT.with(|c| c.borrow().clone())
+}
+
+impl Context {
+    /// The step's name.
+    pub(crate) fn step(&self) -> &'static str {
+        self.step
+    }
+
+    /// The run's executor, the one the step runs on.
+    pub(crate) fn executor(&self) -> &rustflow::Executor {
+        &self.executor
+    }
 }
 
 /// Run `f` with `context` installed on this thread under the scope that was

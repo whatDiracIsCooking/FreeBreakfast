@@ -44,6 +44,12 @@ struct Spec {
     scoped: Vec<usize>,
     /// The steps whose body panics.
     panics: Vec<usize>,
+    /// The steps whose body fans out over three GPUs ([`fan_out_work`]).
+    fans_out: Vec<usize>,
+    /// The GPU index of that fan-out whose child panics.
+    child_panics: Option<usize>,
+    /// The steps whose body makes one 2 MiB allocation on the plain heap.
+    allocates: Vec<usize>,
 }
 
 struct Out {
@@ -103,6 +109,12 @@ struct TestBus {
     most: AtomicUsize,
     holding: AtomicUsize,
     most_holding: AtomicUsize,
+    /// Each fan-out child of [`fan_out_work`]: its GPU index, whether it ran
+    /// on a worker of the step's executor, and its thread.
+    children: Mutex<Vec<(usize, bool, std::thread::ThreadId)>>,
+    /// A fan-out's start and end in its step's body and each step's
+    /// body, in the order they happened, each with its step and thread.
+    events: Mutex<Vec<(&'static str, usize, std::thread::ThreadId)>>,
 }
 
 impl Bus for TestBus {
@@ -164,6 +176,16 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
     if bus.spec.scoped.contains(&i) {
         scoped_work()?;
     }
+    let thread = std::thread::current().id();
+    locked(&bus.events).push(("body", i, thread));
+    if bus.spec.allocates.contains(&i) {
+        std::hint::black_box(vec![0u8; 2 * MIB as usize]);
+    }
+    if bus.spec.fans_out.contains(&i) {
+        locked(&bus.events).push(("fan-out", i, thread));
+        assert_eq!(fan_out_work(bus)?, [0, 10, 20], "in GPU order");
+        locked(&bus.events).push(("joined", i, thread));
+    }
     let mut mine = scratch.device(0, span(i).1);
     let bytes = mine.host().expect("a host-backed plan");
     out.address.push(bytes.as_ptr() as usize);
@@ -189,6 +211,26 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
         return Err(Error::numerical("told to fail"));
     }
     Ok(())
+}
+
+/// A fan-out over three GPUs, each child recording into `bus.children`
+/// its index, whether it ran on a worker of the step's executor, and its
+/// thread, and handing back ten times its index; the child at
+/// [`Spec::child_panics`] panics instead, naming its GPU.
+fn fan_out_work(bus: &TestBus) -> Result<Vec<usize>> {
+    crate::flow::fan_out(vec![0, 1, 2], |gpu| {
+        let worker =
+            crate::flow::scope::current().is_some_and(|c| c.executor().this_worker_id().is_some());
+        locked(&bus.children).push((gpu, worker, std::thread::current().id()));
+        // Room for the waiting worker to pick up another ready task.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert_ne!(
+            bus.spec.child_panics,
+            Some(gpu),
+            "gpu {gpu}'s child panicked"
+        );
+        Ok(10 * gpu)
+    })
 }
 
 /// A scoped step's scopes: `phase` at `info`, holding three `batch`es at
@@ -434,6 +476,8 @@ fn bus_with(spec: Spec, backing: Backing, nan_fill: bool) -> Arc<TestBus> {
         most: AtomicUsize::new(0),
         holding: AtomicUsize::new(0),
         most_holding: AtomicUsize::new(0),
+        children: Mutex::new(Vec::new()),
+        events: Mutex::new(Vec::new()),
     })
 }
 
@@ -1036,6 +1080,141 @@ fn fan_out_returns_in_gpu_order_and_the_first_error() {
     })
     .expect_err("two fail");
     assert_eq!(error.message, "gpu 2");
+}
+
+/// Under a step, `fan_out`'s children run on workers of the step's
+/// executor, the results in GPU order; off a worker (the test's own
+/// thread, with no step context) they run one after another on the caller,
+/// in GPU order.
+#[test]
+fn fan_out_runs_on_the_steps_executor_and_in_order_off_a_worker() {
+    let bus = bus(Spec {
+        fans_out: vec![1],
+        ..Spec::default()
+    });
+    let plan = plan(Arc::clone(&bus));
+    let executor = Executor::new(4);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let children = std::mem::take(&mut *locked(&bus.children));
+    let mut gpus: Vec<usize> = children.iter().map(|c| c.0).collect();
+    gpus.sort_unstable();
+    assert_eq!(gpus, [0, 1, 2], "one child a GPU");
+    assert!(
+        children.iter().all(|c| c.1),
+        "each child on a worker of the step's executor: {children:?}"
+    );
+    assert_eq!(fan_out_work(&bus).unwrap(), [0, 10, 20]);
+    let caller = std::thread::current().id();
+    let children = std::mem::take(&mut *locked(&bus.children));
+    assert_eq!(
+        children,
+        [(0, false, caller), (1, false, caller), (2, false, caller)],
+        "off a worker, the GPUs in order on the caller"
+    );
+}
+
+/// Whether `e`'s body ran inside `b`'s fan-out, on its thread, while it
+/// waited: between `b`'s `fan-out` and `joined` events.
+fn e_ran_inside_bs_wait(bus: &TestBus) -> bool {
+    let events = locked(&bus.events);
+    let at = |what: &str, step: usize| events.iter().position(|e| (e.0, e.1) == (what, step));
+    let (Some(start), Some(end), Some(e)) = (at("fan-out", 1), at("joined", 1), at("body", 4))
+    else {
+        return false;
+    };
+    start < e && e < end && events[start].2 == events[e].2
+}
+
+/// What the wait of a fan-out charges a step for (the graph spike's first
+/// addition): `fan_out`'s caller coruns while it waits, so a ready step
+/// can run on the waiting step's own stack, inside its step context and
+/// its allocation record. On one worker, `e` (independent of everything)
+/// does so in some trials. When it does, its 2 MiB allocation fails the
+/// execute naming `e`, never `b`, and its scopes are `e`'s rows, not
+/// `b`'s: the record and the context are saved and restored around each
+/// body. What `b` is charged is time: its `run` holds `e`'s.
+#[test]
+fn a_step_run_inside_a_fan_outs_wait_is_charged_to_itself() {
+    let executor = Executor::new(1);
+    let (mut nested, mut trials, mut allocated) = (0, 0, 0);
+    while nested < 5 && trials < 200 {
+        trials += 1;
+        let first = bus(Spec {
+            fans_out: vec![1],
+            allocates: vec![4],
+            ..Spec::default()
+        });
+        let ran = plan(Arc::clone(&first));
+        ran.budget(&executor).unwrap();
+        let error = ran.execute(&executor).expect_err("e allocated 2 MiB");
+        allocated += usize::from(e_ran_inside_bs_wait(&first));
+        assert!(
+            error.message.contains("step 'e' made one allocation")
+                && !error.message.contains("'b'"),
+            "{}",
+            error.message
+        );
+        let bus = bus(Spec {
+            fans_out: vec![1],
+            scoped: vec![4],
+            ..Spec::default()
+        });
+        let ran = plan(Arc::clone(&bus));
+        ran.budget(&executor).unwrap();
+        let times = ran.execute(&executor).unwrap();
+        if !e_ran_inside_bs_wait(&bus) {
+            continue;
+        }
+        nested += 1;
+        let (b, e) = (&times[1], &times[4]);
+        assert!(b.scopes.is_empty(), "b's rows: {:?}", b.scopes);
+        assert!(
+            e.scopes.iter().any(|r| r.name == "phase"),
+            "e's rows: {:?}",
+            e.scopes
+        );
+        assert!(
+            b.run >= e.run,
+            "b's run holds e's: {:?} < {:?}",
+            b.run,
+            e.run
+        );
+    }
+    println!(
+        "e ran inside b's wait in {nested} of {trials} trials, and allocated there in {allocated}"
+    );
+    assert!(
+        nested > 0,
+        "never nested in {trials} trials: the case shows nothing"
+    );
+}
+
+/// A panic in one GPU's child of `fan_out` surfaces as that panic, its
+/// payload the child's, once every child is joined: under a step it fails
+/// the execute with the child's message, and off a worker it unwinds the
+/// caller with it.
+#[test]
+fn a_panic_in_a_fan_out_child_surfaces_as_that_panic() {
+    let bus = bus(Spec {
+        fans_out: vec![1],
+        child_panics: Some(1),
+        ..Spec::default()
+    });
+    let plan = plan(Arc::clone(&bus));
+    let executor = Executor::new(4);
+    plan.budget(&executor).unwrap();
+    let error = plan.execute(&executor).expect_err("gpu 1's child panicked");
+    assert!(
+        error.message.contains("gpu 1's child panicked"),
+        "the child's own payload: {}",
+        error.message
+    );
+    let payload = std::panic::catch_unwind(|| fan_out_work(&bus)).expect_err("off a worker");
+    let what = payload
+        .downcast_ref::<String>()
+        .expect("assert_ne!'s payload is a String");
+    assert!(what.contains("gpu 1's child panicked"), "{what}");
 }
 
 #[test]

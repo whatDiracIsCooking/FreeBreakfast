@@ -1063,8 +1063,9 @@ documents.
 A run's threads are few and fixed, and that is enforced rather than hoped
 for, because the place a thread count gets out of hand is never the one that
 was designed. The step DAG runs on rustflow's executor; the host integrals
-run on one rayon pool; an all-GPU step's inner work runs on `fan_out`'s
-scoped threads. No step opens a pool or a thread of its own.
+run on one rayon pool; an all-GPU step's inner work runs on the
+executor too, as `fan_out`'s named children. No step opens a pool or a
+thread of its own.
 
 **The host integrals run on rayon, and nothing else does.** The one-electron
 matrices S, T and V and the density-fitting metric (P|Q) are built on the
@@ -1111,14 +1112,20 @@ through it. A device sync blocks the worker it runs on, so each GPU's
 waiting step has a worker of the G beside the host tasks'
 `host_task_threads`: a handful of threads. A step parked on a lock's
 semaphore holds no worker ("Steps on rustflow"). An all-GPU
-step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: one scoped
-thread per GPU for the length of the fan-out, each making its device
-current, joined before it returns, run inline for one GPU. Its threads block their
-worker without corunning, which is safe under the semaphores; their move
-onto a scoped task group of the executor is a later milestone's
-([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"). It is the one
-place a step spawns, and the host integrals' rayon pool, called from a
-step, is the other pool beside the executor. Outside the layer, the host-only
+step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: a
+scope on the executor its step context carries (rustflow's
+`Executor::scope`), one child per GPU named `<step>: gpu<i>` in the
+trace, each making its device current, joined before it returns, run
+inline for one GPU. The caller's worker coruns while it waits, which is
+safe under the semaphores: a ready step it picks up on its own stack
+cannot want a lock the caller holds ([`step.tmp.md`](step.tmp.md), "The
+wrapper and the locks"). A step run so is charged its own allocations
+and scopes, since the wrapper saves and restores the step context and the
+allocation record around each body; the waiting step's `run` holds its
+time. Off a worker of that executor, or with no step
+context (a test's own call), the GPUs run one after another on the
+caller. So a step spawns nothing, and the host integrals' rayon pool,
+called from a step, is the one pool beside the executor. Outside the layer, the host-only
 stamp generator `tools/stamps` runs each element's serial atomic SCF on scoped
 threads of its own in its `compute`, as many as the CPU affinity allows,
 joined before it returns: it has no executor, and no pool crate may serve
@@ -1163,15 +1170,16 @@ the modules with the `allow`:
 ```toml
 # clippy.toml
 disallowed-methods = [
-  { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::scope", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::Builder::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::Builder::spawn_scoped", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
+  { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
+  { path = "std::thread::scope", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
+  { path = "std::thread::Builder::spawn", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
+  { path = "std::thread::Builder::spawn_scoped", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
 ]
 ```
 
-The allow is one module, `core::flow`'s `fan_out`, an all-GPU step's one
-scoped thread per GPU ("CPU workers"), beside `fb-integrals-host`'s
+No module of the step layer holds the allow: `core::flow`'s `fan_out`
+opens a scope on the executor rather than threads ("CPU workers"). It is
+held by `fb-integrals-host`'s
 `HostPool::new`, which starts the host integrals' threads once per run, and
 the stamp generator `tools/stamps`' `compute`, which has no executor. rustflow's executor spawns its own
 workers, out of clippy's sight, which is why the manifest holds it. The

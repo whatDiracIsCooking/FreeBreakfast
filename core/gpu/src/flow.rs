@@ -18,7 +18,8 @@
 //! - [`Dag`], [`Plan`]: the steps a config asks for, checked to close
 //!   and built over rustflow's [`Executor`], [`Plan::budget`] then
 //!   [`Plan::execute`], which a replay calls again.
-//! - [`fan_out`]: an all-GPU step's inner work, one scoped thread per GPU.
+//! - [`fan_out`]: an all-GPU step's inner work, one named child of the
+//!   executor's scope per GPU.
 //! - [`Scope`], what [`scope!`](crate::scope) opens: a step's timed span,
 //!   recorded into its [`StepTime::scopes`] as a [`ScopeTime`] row.
 //!
@@ -131,7 +132,7 @@ use std::any::Any;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
@@ -146,17 +147,41 @@ pub use fan_out::fan_out;
 /// [`scope!`](crate::scope)'s expansion names it, and a caller needs no
 /// `log` edge for its scopes.
 pub use log::Level;
-/// rustflow's executor, the one both modes run on: one per process, its
-/// thread count fixed at init from the config. Re-exported so that no
-/// member but this one names rustflow (`docs/programming_model.md`, "CPU
-/// workers").
-pub use rustflow::Executor;
 pub use scope::{Scope, ScopeTime};
 pub use upload::{unpack_lower_in_place, upload, upload_triangle};
 /// The step-end sync's negative control, for a dependent's tests alone.
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
 pub use wrapper::{GpuStreams, Held, StepStreams};
+
+/// rustflow's executor, the one both modes run on: one per process, its
+/// thread count fixed at init from the config. Wrapped so that no member
+/// but this one names rustflow (`docs/programming_model.md`, "CPU
+/// workers"), and shared, so that [`Plan::execute`] hands it to each
+/// step's context, where [`fan_out`] finds it: rustflow's own methods are
+/// reached through it.
+///
+/// ```
+/// let executor = fb_core_gpu::flow::Executor::new(2);
+/// assert_eq!(executor.num_workers(), 2);
+/// ```
+pub struct Executor(Arc<rustflow::Executor>);
+
+impl Executor {
+    /// An executor of `workers` worker threads.
+    #[must_use]
+    pub fn new(workers: usize) -> Self {
+        Executor(Arc::new(rustflow::Executor::new(workers)))
+    }
+}
+
+impl Deref for Executor {
+    type Target = rustflow::Executor;
+
+    fn deref(&self) -> &rustflow::Executor {
+        &self.0
+    }
+}
 
 /// Where a step runs, fixed before budget mode: stealing moves which thread
 /// runs a step, never this.

@@ -12,10 +12,10 @@ disallowed-macros = [
   { path = "std::vec", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
 ]
 disallowed-methods = [
-  { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::scope", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::Builder::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::Builder::spawn_scoped", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
+  { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
+  { path = "std::thread::scope", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
+  { path = "std::thread::Builder::spawn", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
+  { path = "std::thread::Builder::spawn_scoped", reason = "workers belong to rustflow's executor (core::flow), whose scope an all-GPU step's fan-out opens (core::flow::fan_out)" },
   { path = "wwr_sys::wwr_launch_kernel_ex_c", reason = "Rust never launches a kernel itself: call the kernel library's C wrapper through its binding crate (docs/gpu_layer.md, \"Layering\")" },
   { path = "wwr_sys::wwr_malloc_managed", reason = "managed memory is not used (docs/memory.md, \"The budget\")" },
   { path = "wwr_sys::wwr_stream_attach_mem_async", reason = "managed memory is not used (docs/memory.md, \"The budget\")" },
