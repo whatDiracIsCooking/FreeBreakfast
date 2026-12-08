@@ -19,7 +19,7 @@
 
 use std::mem::ManuallyDrop;
 
-use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
+use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger, widest};
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
 use proptest::prelude::*;
 
@@ -286,6 +286,47 @@ fn a_buffers_tenants_stay_inside_it() {
                     });
                 }
             }
+            Ok(())
+        },
+    );
+}
+
+/// A drawn adaptive task (`docs/memory.md`, "Adaptive widths"): its
+/// admissible widths, ascending; its bytes per width in each kind, a
+/// constant and a coefficient of `w` and of `w²`, so non-decreasing; and
+/// the room, device and pinned.
+type Adaptive = (Vec<usize>, [(usize, usize, usize); 2], (u64, u64));
+
+fn adaptive() -> impl Strategy<Value = Adaptive> {
+    let kind = || (0usize..4096, 0usize..512, 0usize..16);
+    (
+        proptest::collection::btree_set(1usize..256, 0..24),
+        kind(),
+        kind(),
+        (0u64..1 << 20, 0u64..1 << 20),
+    )
+        .prop_map(|(widths, device, pinned, room)| {
+            (widths.into_iter().collect(), [device, pinned], room)
+        })
+}
+
+/// `widest`'s search against a linear scan over random admissible widths,
+/// bytes and rooms: the widest whose bytes are within the room in both
+/// kinds, or none when the least is not.
+#[test]
+fn the_widest_is_the_linear_scans() {
+    check(
+        "the_widest_is_the_linear_scans",
+        adaptive(),
+        |(widths, kinds, room)| {
+            let at = |(c, l, q): (usize, usize, usize), w: usize| c + l * w + q * w * w;
+            let bytes = |w: usize| (at(kinds[0], w), at(kinds[1], w));
+            let fits = |w: usize| {
+                let (device, pinned) = bytes(w);
+                device as u64 <= room.0 && pinned as u64 <= room.1
+            };
+            let scan = widths.iter().copied().filter(|&w| fits(w)).max();
+            prop_assert_eq!(widest(&widths, room, bytes), scan);
             Ok(())
         },
     );

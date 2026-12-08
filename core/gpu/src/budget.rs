@@ -63,6 +63,7 @@ mod record;
 mod tenant;
 #[cfg(test)]
 mod tests;
+mod width;
 
 pub use buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
 pub(crate) use host::host_available;
@@ -73,6 +74,7 @@ pub use ledger::{Budget, Ledger, RegionInfo};
 pub use raw::live::live_bytes;
 pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub use tenant::{DeviceTenant, PinnedTenant};
+pub use width::widest;
 
 use contracts::debug_requires;
 use fb_core::eq;

@@ -594,6 +594,35 @@ is the sum's price; the remedy is a narrower batch in the step concerned,
 and past that `Output`s packed by the closure, built when a chain is
 first refused.
 
+### Adaptive widths
+
+A width a step fits to its limit is one routine's, `fb_core_gpu::budget::widest`
+(#1602), and a step hands it two things. **Its admissible widths**, ascending,
+the last the most it wants: the widths its dimensions allow (each extent
+of a batch within a 32-bit index), less any it rules out apart from
+bytes. **Its bytes at a width**, device and pinned, read off the layout
+it allocates at that width, never a second formula beside it, and
+non-decreasing over the admissible widths in each kind. The routine
+bisects and keeps the widest whose bytes are within the room in **every
+kind**; none when the least is not, and the step refuses, as the table
+above has it.
+
+- **The room is the step's own limit**, the same in both kinds where one
+  key bounds them, never what is left of a cap at the step's place in the
+  order: that would be a width read off what is left, which "No 'what is
+  left' in a width" above declines (#2428).
+- **The width is the step's to log**, in its line of widths
+  ([`diagnostics.md`](diagnostics.md), "What a step says"), as before.
+- **Widths need not be an interval.** A step that wants powers of two, or
+  any width but those that cost the same as a narrower one, lists those.
+- **`hessian_response`'s atom batch is its first user**: atoms 1 to
+  `n_atom`, admissible where the batch's extents fit a 32-bit index and
+  its pass of response densities fits the buffer made at its least, its
+  bytes `batch_least`'s. The other steps that fit a width by hand (the
+  cubic's runs, `df_cubic`'s coordinates, `df_hessian`'s cross-term
+  columns, the DF-MP2 response phase, the ERI manager's batch widths)
+  move to it one at a time, each with its plans unchanged.
+
 ### Demands
 
 A step that calls into a manager another step owns needs the manager's

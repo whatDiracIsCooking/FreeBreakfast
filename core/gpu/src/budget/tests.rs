@@ -1111,3 +1111,50 @@ fn a_spans_and_a_buffers_length_are_their_elements() {
     let slice: &dyn crate::device::DeviceSlice<f64> = &buf;
     assert_eq!((slice.len(), slice.is_empty()), (2, false));
 }
+
+/// The test task of `widest` (`docs/memory.md`, "Adaptive widths"): no
+/// chemistry, its scratch at a width `w` one layout per kind, `w` rows of
+/// 4 KiB on the device and `w²` of 1 KiB pinned, so the device binds at
+/// one room and the pinned staging at the other. The width kept is the one
+/// whose scratch the final node accepts within caps of the room, and the
+/// next admissible width's is refused.
+#[test]
+fn the_widest_width_is_the_widest_the_final_node_accepts() {
+    let layouts = |w: usize| {
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        device.span::<u8>(w << 12);
+        pinned.span::<u8>((w * w) << 10);
+        (device, pinned)
+    };
+    let bytes = |w: usize| {
+        let (device, pinned) = layouts(w);
+        (device.bytes(), pinned.bytes())
+    };
+    let widths = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+    let accepted = |w: usize, room: (u64, u64)| {
+        let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+        let ledger = ledger(room.0 + workspace, room.1);
+        let (device, pinned) = layouts(w);
+        let budget = ledger.budget("task");
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        ledger.finish(&["task"], &[vec![]]).is_ok()
+    };
+    for (room, kept) in [
+        // The device binds: 50 KiB holds 12 rows of 4 KiB.
+        ((50 << 10, MIB), 12),
+        // The pinned staging binds: 50 KiB holds 6² rows of 1 KiB.
+        ((MIB, 50 << 10), 6),
+        // Both hold the most the task wants.
+        ((MIB, MIB), 32),
+    ] {
+        let w = widest(&widths, room, bytes).unwrap();
+        assert_eq!(w, kept, "at room {room:?}");
+        assert!(accepted(w, room), "{w} at room {room:?} is accepted");
+        if let Some(&next) = widths.iter().find(|&&n| n > w) {
+            assert!(!accepted(next, room), "{next} at room {room:?} is refused");
+        }
+    }
+    // Not even the least: none, which the task refuses.
+    assert_eq!(widest(&widths, ((4 << 10) - 1, MIB), bytes), None);
+}
