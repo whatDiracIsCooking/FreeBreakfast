@@ -62,6 +62,23 @@
 //!   1e-10 of the largest element**, the Hessian's and the dipole
 //!   derivative's: the same arithmetic but for the order of the sums. No
 //!   bitwise check.
+//! - **The four steps' round trips** through their files
+//!   (`docs/step_files.md`, "The round-trip tests"), the chain run on
+//!   water in STO-3G over cc-pVDZ-JKFIT, the least basis the steps take.
+//!   What a load reads from a file is bitwise, the bytes the first run
+//!   wrote read back with no arithmetic between them; a part's total, which
+//!   its load sums again from the terms it read, is bitwise too, the same
+//!   host sum over the same bytes in the same order. `mp2_hessian` after a
+//!   loaded part is held to the placement bar, 1e-10 of its largest
+//!   element, since the loading run makes the chain again on the card,
+//!   whose adds differ from the first run's only in their order. A loaded
+//!   `mp2_hessian` runs its analysis again: the frequencies, over the total
+//!   it read, at the frequency bar; the dipole derivative and the
+//!   polarizability, formed again from the steps before it, which the
+//!   loading run makes again, at the placement bar of their largest
+//!   elements; the intensities at theirs. Its `hessian.json` is held by the
+//!   keys a load reads, its report being the loading run's. Nothing reads
+//!   `mp2_hessian`, so its round trip is its whole test.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -75,10 +92,10 @@ mod common;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Bus, Plan};
+use fb_core_gpu::flow::{Bus, Plan, Step};
 use fb_steps::{
     Config, EriStep, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, ScfStep,
+    Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, Run, ScfStep,
 };
 use serde_json::Value;
 
@@ -107,6 +124,13 @@ const POLARIZABILITY_BAR: f64 = 2e-7;
 const TERMS_BAR: f64 = 1e-12;
 /// The bar on a placement against the plain run, of the largest element.
 const PLACEMENT_BAR: f64 = 1e-10;
+
+/// Water's MP2 Hessian in the least basis, every table but the round
+/// trip's step's.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
+                     [basis]\nname = \"sto-3g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                     [resources]\nnan_fill = true\n";
 
 /// The reference case `name` of `mp2_hessian.json`.
 fn case(name: &str) -> Value {
@@ -562,5 +586,181 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
         let (off, largest) = (common::max_abs_difference(got, want), common::max_abs(want));
         println!("{what}: the MO store's {off:.2e} off the triangle's, of {largest:.3e}");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
+    }
+}
+
+/// The bits of `a`.
+fn bits(a: &[f64]) -> Vec<u64> {
+    a.iter().map(|x| x.to_bits()).collect()
+}
+
+/// Step `S`'s round trip over `files` (`common::round_trip`), then
+/// `mp2_hessian` after the loaded step against the ran one within
+/// [`PLACEMENT_BAR`] of its largest element; the two runs.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn round_trip_part<S: Step<MainBus>>(name: &str, files: &[&str]) -> (Run, Run) {
+    let (ran, loaded) = common::round_trip::<S>(
+        &format!("{WATER}[mp2]\n[hessian]\n[{}]\n", S::NAME),
+        Backing::Real,
+        name,
+        files,
+    );
+    let h = |run: &Run| run.plan.output(Mp2HessianStep).total().to_vec();
+    let largest = common::max_abs(&h(&ran));
+    let off = common::max_abs_difference(&h(&loaded), &h(&ran));
+    println!(
+        "water, {} loaded: max |H_loaded - H| = {off:.2e} of max |H| {largest:.4}",
+        S::NAME
+    );
+    assert!(!off.is_nan() && off <= PLACEMENT_BAR * largest, "{off:e}");
+    (ran, loaded)
+}
+
+/// Water's amplitudes' part written, then loaded: the part and the four
+/// stacks bitwise; the Hessian after it at its bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
+    let _card = common::hold_the_card();
+    let (ran, loaded) = round_trip_part::<Mp2HessianAmplitudesStep>(
+        "mp2_hessian_device_amplitudes",
+        &[
+            "mp2_amplitudes_hessian.npy",
+            "mp2_first_order_occupied.npy",
+            "mp2_first_order_virtual.npy",
+            "mp2_first_order_y.npy",
+            "mp2_rotated_gamma.npy",
+        ],
+    );
+    let (a, b) = (
+        ran.plan.output(Mp2HessianAmplitudesStep),
+        loaded.plan.output(Mp2HessianAmplitudesStep),
+    );
+    assert_eq!(bits(b.rows()), bits(a.rows()), "the part");
+    assert_eq!(bits(b.p_ij()), bits(a.p_ij()), "P^(x)_ij");
+    assert_eq!(bits(b.p_ab()), bits(a.p_ab()), "P^(x)_ab");
+    assert_eq!(bits(b.y()), bits(a.y()), "the first-order Y");
+    assert_eq!(bits(b.rotated()), bits(a.rotated()), "the rotated stack");
+}
+
+/// Water's response part written, then loaded: its terms, the field's
+/// and both sums bitwise; the Hessian after it at its bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
+    let _card = common::hold_the_card();
+    let (ran, loaded) = round_trip_part::<Mp2HessianResponseStep>(
+        "mp2_hessian_device_response",
+        &["mp2_response_hessian.npy", "mp2_response_field.npy"],
+    );
+    let (a, b) = (
+        ran.plan.output(Mp2HessianResponseStep),
+        loaded.plan.output(Mp2HessianResponseStep),
+    );
+    assert_eq!(b.terms().count(), a.terms().count(), "the terms");
+    for ((name, want), (_, got)) in a.terms().zip(b.terms()) {
+        assert_eq!(bits(got), bits(want), "{name}");
+    }
+    assert_eq!(bits(b.total()), bits(a.total()), "the part");
+    assert_eq!(bits(b.field()), bits(a.field()), "the field's");
+}
+
+/// Water's explicit part written, then loaded: its terms and their sum
+/// bitwise; the Hessian after it at its bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_loaded_mp2_df_hessian_gives_the_same_hessian() {
+    let _card = common::hold_the_card();
+    let (ran, loaded) =
+        round_trip_part::<Mp2DfHessianStep>("mp2_hessian_device_df", &["mp2_explicit_hessian.npy"]);
+    let (a, b) = (
+        ran.plan.output(Mp2DfHessianStep),
+        loaded.plan.output(Mp2DfHessianStep),
+    );
+    assert_eq!(b.terms().count(), a.terms().count(), "the terms");
+    for ((name, want), (_, got)) in a.terms().zip(b.terms()) {
+        assert_eq!(bits(got), bits(want), "{name}");
+    }
+    assert_eq!(bits(b.total()), bits(a.total()), "the part");
+}
+
+/// Water's MP2 Hessian written, then loaded: `hessian.npy`'s total, the
+/// asymmetry, the sum rule and the gradient's largest component bitwise,
+/// and `hessian.json`'s keys a load reads; the analysis's again, the
+/// frequencies at [`FREQUENCY_BAR`], the dipole derivative and the
+/// polarizability at [`PLACEMENT_BAR`] of their largest elements and the
+/// intensities at [`INTENSITY_BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_mp2_hessian_round_trips_through_its_files() {
+    let _card = common::hold_the_card();
+    // hessian.json's report is the loading run's: its read keys are
+    // compared below, not its bytes.
+    let (ran, loaded) = common::round_trip_reporting::<Mp2HessianStep>(
+        &format!("{WATER}[mp2]\n[hessian]\n[mp2_hessian]\n"),
+        Backing::Real,
+        "mp2_hessian_device_hessian",
+        &["hessian.json", "hessian.npy"],
+        &["hessian.json"],
+    );
+    let json = |run: &Run| -> Value {
+        let dir = run.plan.bus().shared().config.output.clone().unwrap();
+        serde_json::from_str(&std::fs::read_to_string(dir.join("hessian.json")).unwrap()).unwrap()
+    };
+    let (ran_json, loaded_json) = (json(&ran), json(&loaded));
+    for key in ["asymmetry", "sum_rule", "gradient_max_abs"] {
+        assert_eq!(
+            loaded_json[key].as_f64().map(f64::to_bits),
+            ran_json[key].as_f64().map(f64::to_bits),
+            "hessian.json's {key}, which a load reads"
+        );
+    }
+    let (a, b) = (
+        ran.plan.output(Mp2HessianStep),
+        loaded.plan.output(Mp2HessianStep),
+    );
+    assert_eq!(bits(b.total()), bits(a.total()), "the Hessian");
+    for (what, got, want) in [
+        ("asymmetry", b.asymmetry(), a.asymmetry()),
+        ("sum rule", b.sum_rule(), a.sum_rule()),
+        ("gradient max", b.gradient_max_abs(), a.gradient_max_abs()),
+    ] {
+        assert_eq!(got.to_bits(), want.to_bits(), "{what}");
+    }
+    assert_eq!(b.terms().count(), 0, "no terms");
+    assert_eq!(b.frequencies().len(), a.frequencies().len(), "the modes");
+    for (what, got, want, bar) in [
+        (
+            "frequencies",
+            b.frequencies(),
+            a.frequencies(),
+            FREQUENCY_BAR,
+        ),
+        (
+            "dipole derivative",
+            b.dipole_derivative(),
+            a.dipole_derivative(),
+            PLACEMENT_BAR * common::max_abs(a.dipole_derivative()),
+        ),
+        (
+            "polarizability",
+            b.polarizability(),
+            a.polarizability(),
+            PLACEMENT_BAR * common::max_abs(a.polarizability()),
+        ),
+        (
+            "intensities",
+            b.intensities(),
+            a.intensities(),
+            INTENSITY_BAR,
+        ),
+    ] {
+        let off = common::max_abs_difference(got, want);
+        println!("water, mp2_hessian loaded: the {what} within {off:.1e} (bar {bar:.1e})");
+        assert!(!off.is_nan() && off <= bar, "the {what}, {off:e}");
     }
 }

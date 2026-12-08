@@ -28,6 +28,15 @@
 //!   streamed, and the least `[mp2] mem_per_gpu`, blocks of one orbital;
 //!   and the plain limits on two logical GPUs of one card. No bitwise
 //!   check.
+//! - **The two steps' round trips** through their files
+//!   (`docs/step_files.md`, "The round-trip tests"), the chain run on
+//!   water in STO-3G over cc-pVDZ-JKFIT, the least basis the steps take:
+//!   what a load reads from a file bitwise, the bytes the first run wrote
+//!   read back with no arithmetic between them; `mp2_gradient` after a
+//!   loaded `mp2_df_gradient` at the placement bar, 1e-11 hartree/bohr,
+//!   since the loading run makes the chain again on the card, whose adds
+//!   differ from the first run's only in their order. Nothing reads
+//!   `mp2_gradient`, so its round trip is its whole test.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -41,6 +50,7 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
+use fb_steps::Run;
 use fb_steps::{
     Config, EriManager, EriStep, GradientTable, MainBus, Mp2DensityStep, Mp2DfGradientStep,
     Mp2GradientStep, Mp2Step, ScfStep, plan,
@@ -55,6 +65,13 @@ const SUM_BAR: f64 = 1e-8;
 const TERMS_BAR: f64 = 1e-13;
 /// The bar on a placement against the plain run.
 const PLACEMENT_BAR: f64 = 1e-11;
+
+/// Water in the least basis, every table but the method's and the
+/// round trip's step's.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
+                     [basis]\nname = \"sto-3g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                     [resources]\nnan_fill = true\n";
 
 /// The reference case `name` of `mp2_gradient.json`.
 fn case(name: &str) -> Value {
@@ -277,4 +294,74 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
         assert!(g.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(off <= PLACEMENT_BAR, "{what}: {off:e}");
     }
+}
+
+/// The bits of `a`.
+fn bits(a: &[f64]) -> Vec<u64> {
+    a.iter().map(|x| x.to_bits()).collect()
+}
+
+/// Water's `mp2_df_gradient` written, then loaded: the three-center term,
+/// W, the fitted store and the batch width bitwise; the gradient after it
+/// at [`PLACEMENT_BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_loaded_mp2_df_gradient_gives_the_same_gradient() {
+    let _card = common::hold_the_card();
+    let (ran, loaded) = common::round_trip::<Mp2DfGradientStep>(
+        &format!("{WATER}[mp2]\n[gradient]\n[mp2_df_gradient]\n"),
+        Backing::Real,
+        "mp2_gradient_device_df",
+        &[
+            "mp2_df_gradient.json",
+            "mp2_three_center_gradient.npy",
+            "mp2_metric_weight.npy",
+            "mp2_fitted_store.npy",
+        ],
+    );
+    let (a, b) = (
+        ran.plan.output(Mp2DfGradientStep),
+        loaded.plan.output(Mp2DfGradientStep),
+    );
+    assert_eq!(
+        bits(b.three_center()),
+        bits(a.three_center()),
+        "the three-center term"
+    );
+    assert_eq!(bits(b.w()), bits(a.w()), "W");
+    assert_eq!(bits(b.store()), bits(a.store()), "the fitted store");
+    assert_eq!(b.aux_batch_width(), a.aux_batch_width(), "the batch width");
+    let g = |run: &Run| run.plan.output(Mp2GradientStep).total().to_vec();
+    let off = common::max_abs_difference(&g(&loaded), &g(&ran));
+    println!("water, mp2_df_gradient loaded: its Output bitwise, the gradient {off:.1e} off");
+    assert!(!off.is_nan() && off <= PLACEMENT_BAR, "{off:e}");
+}
+
+/// Water's `mp2_gradient` written, then loaded: the gradient and the two
+/// residuals bitwise, no terms.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn waters_mp2_gradient_round_trips_through_its_files() {
+    let _card = common::hold_the_card();
+    let (ran, loaded) = common::round_trip::<Mp2GradientStep>(
+        &format!("{WATER}[mp2]\n[gradient]\n[mp2_gradient]\n"),
+        Backing::Real,
+        "mp2_gradient_device_gradient",
+        &["gradient.json", "gradient.npy"],
+    );
+    let (a, b) = (
+        ran.plan.output(Mp2GradientStep),
+        loaded.plan.output(Mp2GradientStep),
+    );
+    assert_eq!(bits(b.total()), bits(a.total()), "the gradient");
+    assert_eq!(b.residual().to_bits(), a.residual().to_bits(), "residual");
+    assert_eq!(
+        b.response_residual().to_bits(),
+        a.response_residual().to_bits(),
+        "the Z-vector's residual"
+    );
+    assert_eq!(b.terms().count(), 0, "no terms");
+    println!("water, mp2_gradient loaded: its Output bitwise");
 }
