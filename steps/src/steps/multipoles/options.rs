@@ -17,8 +17,9 @@ use crate::steps::multipoles::MultipolesStep;
 /// `"gradient"`, `"hessian"`, `"mp2"` and `"mp2_gradient"`; beside
 /// `"overlap"` or `"guess"` it is refused at its line, as any table a
 /// calculation does not read. Setup refuses a `max_order` outside 1 to
-/// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER) and an origin
-/// that is not finite, `InvalidConfig` naming the key.
+/// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER), an origin
+/// that is not finite and `moment_matrices` beside `write = false`,
+/// `InvalidConfig` naming the key.
 ///
 /// ```
 /// use std::path::Path;
@@ -38,6 +39,9 @@ use crate::steps::multipoles::MultipolesStep;
 /// let fourth = Config::parse(&format!("{base}[multipoles]\nmax_order = 4\n"), dir).unwrap();
 /// let error = MainBus::setup(fourth, Backing::Dry).err().unwrap();
 /// assert!(error.message.contains("[multipoles] max_order = 4"), "{}", error.message);
+/// let silent = format!("{base}[multipoles]\nmoment_matrices = true\nwrite = false\n");
+/// let error = MainBus::setup(Config::parse(&silent, dir).unwrap(), Backing::Dry).err().unwrap();
+/// assert!(error.message.contains("moment_matrices = true"), "{}", error.message);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -55,6 +59,16 @@ pub struct MultipolesTable {
     /// Whether the `multipoles` step writes `multipoles.json` at its end;
     /// absent, the step's default, true ([`Config::writes`]).
     pub write: Option<bool>,
+    /// Whether the step also writes the moment matrices behind its
+    /// numbers, `moment_matrices.npy`: `⟨μ| (r − O)^e |ν⟩` about `origin`,
+    /// `components × n_ao × n_ao` in C order, each order's
+    /// [`components`](fb_integrals_host::r_moment::components) in turn
+    /// through `max_order`, 19 at the octupole, so that
+    /// `−Σ_μν D_μν M^e_μν` is any density D's electronic part. A report:
+    /// a load builds them again rather than reading them. They are held
+    /// whole on the heap in place of the step's scratch. Default false;
+    /// refused beside `write = false`.
+    pub moment_matrices: bool,
 }
 
 impl Default for MultipolesTable {
@@ -64,6 +78,7 @@ impl Default for MultipolesTable {
             max_order: fb_integrals_host::r_moment::MAX_ORDER,
             load: false,
             write: None,
+            moment_matrices: false,
         }
     }
 }
@@ -79,7 +94,8 @@ impl Table for MultipolesTable {
 
     /// Where the document wrote `[multipoles]`, refuse a `max_order`
     /// outside 1 to the integrals' highest and an origin with a component
-    /// that is not finite, `InvalidConfig` naming the key.
+    /// that is not finite, and `moment_matrices` beside `write = false`,
+    /// `InvalidConfig` naming the key.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         if !config.written::<MultipolesStep>() {
             return Ok(());
@@ -97,6 +113,12 @@ impl Table for MultipolesTable {
             return Err(Error::config(format!(
                 "{}: [multipoles] origin = {:?}, which is not finite",
                 at, self.origin
+            )));
+        }
+        if self.moment_matrices && self.write == Some(false) {
+            return Err(Error::config(format!(
+                "{at}: [multipoles] moment_matrices = true beside write = false, which writes no \
+                 file"
             )));
         }
         Ok(())

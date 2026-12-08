@@ -20,3 +20,4 @@ origin = [0.0, 0.0, 0.5]   # bohr, in the frame of the xyz file; default [0, 0, 
 max_order = 3          # 1 the dipole, 2 the quadrupole too, 3 the octupole too
 load = false           # load: read multipoles.json from the input; write: it, on by default
 write = true
+moment_matrices = false  # true: also moment_matrices.npy, the moment matrices themselves

@@ -28,6 +28,13 @@
 //!
 //! The round trip is bitwise: what a load reads from `multipoles.json` is
 //! the bytes serde_json wrote in its shortest round-trip form.
+//!
+//! `moment_matrices.npy` (`[multipoles] moment_matrices`) contracted with
+//! the run's density gives the record's electronic parts to the
+//! contraction's rounding, `2 n_ao² ε Σ |D M|`: the step's own sum over
+//! the same matrices and density, the file's bytes the matrices it held.
+//! A loaded step builds them again on the host, so its file is the run's
+//! bytes, and a load reads no matrices, so it runs with the file gone.
 
 #![allow(
     clippy::disallowed_macros,
@@ -44,6 +51,9 @@ use fb_steps::{Config, Moments, MultipolesStep, ScfStep, run};
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_ccpvdz";
+
+/// The moment matrices' file, under `[multipoles] moment_matrices`.
+const MATRICES: &str = "moment_matrices.npy";
 
 /// Each order's name in the reference and in `multipoles.json`.
 const ORDERS: [&str; 3] = ["dipole", "quadrupole", "octupole"];
@@ -170,6 +180,10 @@ fn the_moments_round_trip_through_multipoles_json() {
         assert_eq!(bits(a.total(order)), bits(b.total(order)), "{order}");
     }
     let dir = ran.plan.bus().shared().config.output.clone().unwrap();
+    assert!(
+        !dir.join(MATRICES).exists(),
+        "no moment matrices without the option"
+    );
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("multipoles.json")).unwrap())
             .unwrap();
@@ -178,4 +192,81 @@ fn the_moments_round_trip_through_multipoles_json() {
     let theta = numbers(&json["scf"]["traceless_quadrupole"]);
     let trace = theta[0] + theta[3] + theta[5];
     assert!(trace.abs() <= 1e-12 * theta.iter().fold(0.0_f64, |m, t| m.max(t.abs())));
+}
+
+/// `[multipoles] moment_matrices`: `moment_matrices.npy` written, `19 ×
+/// n_ao × n_ao`, each order's components in turn, its contraction with
+/// the run's density each electronic part of `multipoles.json` at the
+/// module's bar; a loaded step's file the run's bytes; and a load from a
+/// run's files without it holding the run's parts bitwise.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_moment_matrices_give_the_records_electronic_parts() {
+    // FULL CHAIN: a round trip, which runs the chain to write its files.
+    let text = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+                name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                [resources]\nnan_fill = true\n[multipoles]\norigin = [0.3, -0.2, 0.5]\n\
+                moment_matrices = true\n";
+    let (ran, loaded) = common::round_trip::<MultipolesStep>(
+        text,
+        Backing::Real,
+        "multipoles_matrices_device",
+        &["multipoles.json"],
+    );
+    let shared = ran.plan.bus().shared();
+    let n = shared.dims.n_ao;
+    let dir = shared.config.output.clone().unwrap();
+    let path = dir.join(MATRICES);
+    assert_eq!(
+        fb_io::npy::read_npy_shape(&path).unwrap(),
+        [19, n, n],
+        "the components by n_ao by n_ao"
+    );
+    let mut matrices = vec![0.0; 19 * n * n];
+    fb_io::npy::read_npy_c_into(&path, &[19, n, n], &mut matrices).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("multipoles.json")).unwrap())
+            .unwrap();
+    let scf = ran.plan.output(ScfStep);
+    let d = scf.d();
+    let mut m = matrices.chunks_exact(n * n);
+    for (k, name) in ORDERS.iter().enumerate() {
+        let electronic = numbers(&json["scf"][name]["electronic"]);
+        for (c, power) in components(k + 1).into_iter().enumerate() {
+            let m = m.next().unwrap();
+            let got = -d.iter().zip(m).map(|(d, m)| d * m).sum::<f64>();
+            let abs: f64 = d.iter().zip(m).map(|(d, m)| (d * m).abs()).sum();
+            let bar = 2.0 * (n * n) as f64 * f64::EPSILON * abs;
+            let off = (got - electronic[c]).abs();
+            println!("{name} {power:?}: off {off:.2e} (bar {bar:.2e})");
+            assert!(
+                off <= bar,
+                "{name} {power:?}: {got} against {}",
+                electronic[c]
+            );
+        }
+    }
+    let loaded_dir = loaded.plan.bus().shared().config.output.clone().unwrap();
+    assert_eq!(
+        std::fs::read(loaded_dir.join(MATRICES)).unwrap(),
+        std::fs::read(&path).unwrap(),
+        "the loaded step builds the run's matrices"
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    let mut config = Config::parse(&format!("{text}load = true\n"), &common::geometry("")).unwrap();
+    config.input = Some(dir);
+    config.output = None;
+    config.options_mut::<ScfStep>().load = true;
+    let again = run(config, Backing::Real).expect("a load without the matrices");
+    assert!(again.loaded("multipoles"), "the step loads");
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let (a, b) = (
+        ran.plan.output(MultipolesStep),
+        again.plan.output(MultipolesStep),
+    );
+    for order in 1..=3 {
+        let (a, b) = (a.scf(), b.scf());
+        assert_eq!(bits(a.total(order)), bits(b.total(order)), "{order}");
+    }
 }

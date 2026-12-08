@@ -18,7 +18,7 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind};
 
 use crate::files;
-use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, output};
+use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, output};
 
 /// `multipoles` beside `calculation = "mp2_gradient"`: [`MultipolesStep`]'s
 /// moments of the SCF's density, and from the same moment matrices those
@@ -76,7 +76,8 @@ impl Step<MainBus> for Mp2MultipolesStep {
     }
 
     /// `multipoles.json`, both records, in place of the work: the generic
-    /// load's.
+    /// load's; then the kept moment matrices built again, as
+    /// [`MultipolesStep`]'s.
     fn load(
         out: &mut MultipolesOutput,
         view: &View<'_, MainBus, Self>,
@@ -84,7 +85,7 @@ impl Step<MainBus> for Mp2MultipolesStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        files::load(out, view, held, streams, scratch)
+        load(out, view, held, streams, scratch)
     }
 
     fn write(
