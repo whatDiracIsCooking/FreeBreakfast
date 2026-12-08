@@ -119,7 +119,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
     CrossSide, EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch, Store,
@@ -270,6 +270,9 @@ impl Step<Run> for EriS {
             Job::Held => EriManager::hessian_held_least(&s.dims, &s.aux, s.n_occ, s.n_occ),
             _ => (0, 0),
         };
+        // And the probes' declared demands: pass two's alone.
+        let demand = budget.demand();
+        let least = (least.0.max(demand.device), least.1.max(demand.pinned));
         let manager = EriManager::new(
             &s.dims,
             1,
@@ -1446,6 +1449,17 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
 
     fn slot(bus: &Run) -> &Slot<StoreOutput> {
         &bus.store[WHICH]
+    }
+
+    /// Pass two's least where the probe makes it, at its store of `n_occ`
+    /// by `n_mo` and two Coulomb pairs; the explicit pass checks none.
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        if WHICH == THREE_CENTER {
+            let n = s.dims.n_ao;
+            let (device, pinned) =
+                EriManager::three_center_least(&s.dims, &s.aux, (N_OCC, n), 2, 1);
+            on.bytes(EriS, device, pinned);
+        }
     }
 
     fn placement(_: &Shared) -> Placement {

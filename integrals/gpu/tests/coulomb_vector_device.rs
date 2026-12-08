@@ -70,7 +70,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
     EriDims, EriManager, GradientInto, ResidentScratch, Store, pair_columns,
@@ -262,14 +262,16 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        // Room for the vector's batch of one row.
+        // Room for the vector's batch of one row, and the readers'
+        // declared demands: pass two's where a probe makes it.
+        let (cv, demand) = (EriManager::coulomb_vector_least(&s.dims), budget.demand());
         let manager = EriManager::new(
             &s.dims,
             1,
             2,
             s.mem_per_gpu,
             (0.0, false, false),
-            EriManager::coulomb_vector_least(&s.dims),
+            (cv.0.max(demand.device), cv.1.max(demand.pinned)),
             budget,
         );
         lock_eri_and_every_gpu(budget);
@@ -858,6 +860,12 @@ fn fit_into(
     )
 }
 
+/// Pass two's least batch at [`three_center_into`]'s store and two
+/// Coulomb pairs: what its caller demands of the manager.
+fn three_center_least(s: &Shared) -> (usize, usize) {
+    EriManager::three_center_least(&s.dims, &s.aux, (N_OCC, s.dims.n_ao), 2, 1)
+}
+
 /// `EriManager::three_center` over the fitted `store`, `n_aux × n_occ ×
 /// n_ao`, with the seeded right factor, its first `N_OCC` columns the
 /// left one, and two seeded Coulomb pairs, in `scratch`.
@@ -946,6 +954,11 @@ impl Step<Run> for ThreeCenterStep {
         &bus.three
     }
 
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = three_center_least(s);
+        on.bytes(EriS, device, pinned);
+    }
+
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
     }
@@ -987,6 +1000,11 @@ impl Step<Run> for BothStep {
 
     fn slot(bus: &Run) -> &Slot<StoreOutput> {
         &bus.both
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = three_center_least(s);
+        on.bytes(EriS, device, pinned);
     }
 
     fn placement(_: &Shared) -> Placement {
