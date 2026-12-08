@@ -78,7 +78,8 @@ use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
-use crate::steps::hessian::{ORIGIN, eri_limit, field_frozen_active, field_rotations};
+use crate::steps::hessian::pieces::{field_frozen_active, field_rotations};
+use crate::steps::hessian::{ORIGIN, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
