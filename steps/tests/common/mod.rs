@@ -14,7 +14,7 @@
 //! file); and
 //! the allocation record,
 //! installed in every test binary of the steps, so the wrapper fails a step
-//! whose `run` makes one allocation past its threshold on the plain heap (`docs/memory.md`, "The budget").
+//! whose body makes one allocation past its threshold on the plain heap (`docs/memory.md`, "The budget").
 
 #![allow(
     dead_code,
@@ -26,7 +26,7 @@
 )]
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's host buffers, outside any step's run"
+    reason = "a test's host buffers, outside any step's body"
 )]
 
 use std::path::{Path, PathBuf};
@@ -51,7 +51,7 @@ pub mod centres;
 pub mod dimer;
 pub mod fd;
 
-/// The allocation record: every `run` the wrapper calls in this binary is
+/// The allocation record: every body the wrapper calls in this binary is
 /// watched.
 #[global_allocator]
 static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::AllocationRecord;

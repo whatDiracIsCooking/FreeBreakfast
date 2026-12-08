@@ -8,7 +8,7 @@
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
-    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's run"
+    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
 use std::sync::{Mutex, MutexGuard};

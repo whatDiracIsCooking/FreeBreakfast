@@ -35,7 +35,7 @@
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test's own configs and host sums, outside any step's run; the harness waits"
+    reason = "a test's own configs and host sums, outside any step's body; the harness waits"
 )]
 
 mod common;

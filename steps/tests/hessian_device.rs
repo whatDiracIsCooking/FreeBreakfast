@@ -116,7 +116,7 @@
 
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's run"
+    reason = "a test's reference and host checks, outside any step's body"
 )]
 
 mod common;

@@ -36,7 +36,7 @@
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test's own ledger and host arrays, outside any step's run; it reads its result back, the harness waits"
+    reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"
 )]
 
 #[path = "common/cut.rs"]

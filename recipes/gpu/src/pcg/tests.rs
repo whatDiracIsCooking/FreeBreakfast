@@ -11,11 +11,11 @@
 //! `n ε κ ‖x‖`. Each column is held within `TOL / λ_min` plus those two.
 #![allow(
     clippy::disallowed_methods,
-    reason = "a test reads its results back, outside any step's run"
+    reason = "a test reads its results back, outside any step's body"
 )]
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's host data, outside any step's run"
+    reason = "a test's host data, outside any step's body"
 )]
 
 use super::*;

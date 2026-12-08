@@ -28,13 +28,13 @@
 //! orbitals to the orbital energies' bar: `diag(Cᵀ F C) = ε`.
 //!
 //! Every run is NaN-filled, and under the allocation record every test
-//! binary of the steps installs (`tests/common`), so an open-shell `run`
+//! binary of the steps installs (`tests/common`), so an open-shell body
 //! that reads scratch before writing it, or allocates on the plain heap,
 //! fails here. One run each, well under a second on an RTX 3080.
 
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's run"
+    reason = "a test's reference and host checks, outside any step's body"
 )]
 
 mod common;

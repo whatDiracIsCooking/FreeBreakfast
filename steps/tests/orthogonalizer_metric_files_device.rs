@@ -19,7 +19,7 @@
 
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's host data, outside any step's run"
+    reason = "a test's host data, outside any step's body"
 )]
 
 mod common;
