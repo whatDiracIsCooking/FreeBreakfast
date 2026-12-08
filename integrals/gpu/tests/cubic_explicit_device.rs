@@ -152,7 +152,7 @@ use fb_core_gpu::device::{GpuResources, fast_tests, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{CubicInto, EriDims, EriManager, HessianInto, ResidentScratch};
+use fb_integrals::df_eri::{CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_sys::FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM;
 
 /// The difference's step and the third difference's, bohr.
@@ -506,7 +506,12 @@ impl Step<Run> for Probe {
             .map(|p| 2.0 * (0..o).map(|i| c[p + q * (i + o * i)]).sum::<f64>())
             .collect();
         let coulomb = [(&d[..], dp)];
-        let store = (&c[..], cp, cp, -1.0);
+        let store = Store {
+            slab: &c[..],
+            left: cp,
+            right: cp,
+            scale: -1.0,
+        };
         let terms = &mut out.terms;
 
         // The Hessian's explicit pass, its two parts apart.

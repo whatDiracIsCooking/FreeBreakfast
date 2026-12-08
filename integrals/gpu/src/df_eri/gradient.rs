@@ -83,26 +83,54 @@ pub type ExchangeFactor<'a> = (Part<'a, f64>, usize, f64);
 /// against a density D, `n_ao²` on gpu0, for `Γᴶ += d ⊗ vec D`.
 pub type CoulombPair<'a> = (&'a [f64], Part<'a, f64>);
 
-/// One store of a second pass, as a GPU reads it: the left factor,
-/// `n_ao × n_l`, the right one, `n_ao × k`, `(n_l, k)`, and the scale s of
-/// `Γᴷ += 2 s Σ S_P,ip L_mi R_np` over the store's block `n_aux × n_l × k`,
-/// `(Q, i, p)` at `Q + n_aux (i + n_l p)`. An exchange factor's is the
-/// factor on both sides ([`stores_of`]).
+/// One store of a second pass ([`EriManager::three_center`],
+/// [`EriManager::hessian`], [`EriManager::cubic`],
+/// [`EriManager::lambda_derivative`]), the term
+/// `Γᴷ += 2 s Σ_ip S_P,ip L_mi R_np` of its Γ. `slab` is S, `n_aux × n_l ×
+/// k` column-major, `(Q, i, p)` at `Q + n_aux (i + n_l p)`, fitted by its
+/// caller ([`EriManager::fit`]); [`EriManager::gradient_stores`] takes it
+/// unfitted, `&mut`, and fits it in place. A pass reads the slab on the
+/// host. An exchange factor's store is the factor on both sides
+/// (`stores_of`).
 #[derive(Clone, Copy)]
-pub(super) struct Store<'a> {
-    pub(super) left: Part<'a, f64>,
-    pub(super) right: Part<'a, f64>,
-    pub(super) shape: (usize, usize),
-    pub(super) scale: f64,
+pub struct Store<'a, S = &'a [f64]> {
+    /// S, the host's `n_aux × n_l × k`, or several stores' one after the
+    /// other where a call takes several densities.
+    pub slab: S,
+    /// L, the left factor, `n_ao × n_l` column-major on gpu0 (on another
+    /// GPU, its copy there), its columns counted from its length.
+    pub left: Part<'a, f64>,
+    /// R, the right factor, `n_ao × k` column-major on gpu0 (or its copy),
+    /// its columns counted from its length.
+    pub right: Part<'a, f64>,
+    /// s, the store's scale: −1 for the closed-shell exchange.
+    pub scale: f64,
 }
 
-/// Each exchange factor's store: the factor on both sides, `k × k`.
-fn stores_of<'a>(exchange: &[ExchangeFactor<'a>]) -> Vec<Store<'a>> {
-    (exchange.iter())
-        .map(|&(c, k, scale)| Store {
+impl<'a, S> Store<'a, S> {
+    /// The store of S, L, R and s, in the fields' order.
+    pub const fn new(slab: S, left: Part<'a, f64>, right: Part<'a, f64>, scale: f64) -> Self {
+        Store {
+            slab,
+            left,
+            right,
+            scale,
+        }
+    }
+}
+
+/// Each exchange factor's store: the factor on both sides, `k × k`, its
+/// slab its fitted occupied pairs' run of `pairs` at its column `at`.
+fn stores_of<'a>(
+    exchange: &[ExchangeFactor<'a>],
+    pairs: &'a [f64],
+    (q, at_pair): (usize, &[usize]),
+) -> Vec<Store<'a>> {
+    (exchange.iter().zip(at_pair))
+        .map(|(&(c, k, scale), &at)| Store {
+            slab: &pairs[q * at..][..q * k * k],
             left: c,
             right: c,
-            shape: (k, k),
             scale,
         })
         .collect()
@@ -1531,8 +1559,8 @@ impl EriManager {
     /// and `Σ Γ d(mn|P)/dR` left in `three_center`, `n_atom × 3` at
     /// `3 A + k`, hartree/bohr: over the whole Γ, or with `exchange` the
     /// pairs' part there and the store's in `exchange`, a second `ssgeri3`
-    /// launch per class over the same cells. `store` is `(S, L, R, s)`: S
-    /// the host's `n_aux × n_occ × k`, element `(Q, i, p)` at
+    /// launch per class over the same cells. `store` ([`Store`]) is S, L, R
+    /// and s: S the host's `n_aux × n_occ × k`, element `(Q, i, p)` at
     /// `Q + n_aux (i + n_occ p)`, fitted by its caller
     /// ([`Self::fit`]); L the left factor, `n_ao × n_occ`, and R the right
     /// one, `n_ao × k`, both on gpu0, their columns counted from their
@@ -1622,7 +1650,7 @@ impl EriManager {
         "each pair is n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        [store.1.len(), store.2.len()].iter().all(|len| {
+        [store.left.len(), store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
@@ -1633,8 +1661,8 @@ impl EriManager {
     )]
     #[debug_requires(
         eq!(
-            store.0.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize,
-            dims.n_aux * store.1.len() * store.2.len() * three_center.len()
+            store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize,
+            dims.n_aux * store.left.len() * store.right.len() * three_center.len()
         ),
         "the store is n_aux × n_occ × k a density"
     )]
@@ -1653,14 +1681,19 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
-        store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        store: Store<'_>,
         three_center: &mut [f64],
         exchange: Option<&mut [f64]>,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
         let n_atom = bases.0.natoms() as usize;
-        let (slab, left, right, scale) = store;
+        let Store {
+            slab,
+            left,
+            right,
+            scale,
+        } = store;
         let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
         let mut state = self
             .state
@@ -1912,11 +1945,11 @@ impl EriManager {
     /// [`Self::gradient`]'s twin over a caller's unfitted store
     /// (`docs/mp2_gradient.md`, "The store"): the fit ([`Self::fit`]), the
     /// metric's weight, then pass two ([`Self::three_center`]), the
-    /// sequence a caller would otherwise write by hand. `store` is `(S⁰,
-    /// B, L, R, s)`: the unfitted store S⁰, `n_aux × m` column-major on
-    /// the host, left fitted, `S = L⁻ᵀ S⁰`; its partner B in the fit, of
-    /// the same shape, left as it was; the left and right factors on gpu0
-    /// and the scale, as [`Self::three_center`] takes them. Each of
+    /// sequence a caller would otherwise write by hand. `store`'s slab is
+    /// the unfitted store S⁰, `n_aux × m` column-major on the host, left
+    /// fitted, `S = L⁻ᵀ S⁰`, and its factors and scale are as
+    /// [`Self::three_center`] takes them ([`Store`]); `partner` is S⁰'s
+    /// partner B in the fit, of the same shape, left as it was. Each of
     /// `coulomb` is a pair `(d_i, D_i)` ([`CoulombPair`]) beside `e_i`,
     /// `n_aux` on the host, the fitted vector of `D_i` itself, which the
     /// caller holds: the call forms no Coulomb vector. Its terms land in
@@ -1983,13 +2016,13 @@ impl EriManager {
         "each pair is n_aux against n_ao × n_ao, beside its density's n_aux"
     )]
     #[debug_requires(
-        [store.2.len(), store.3.len()].iter().all(|len| {
+        [store.left.len(), store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        eq!(store.0.len() % dims.n_aux, 0) && eq!(store.1.len(), store.0.len()),
+        eq!(store.slab.len() % dims.n_aux, 0) && eq!(partner.len(), store.slab.len()),
         "the store is whole columns of n_aux rows, and the partner has its shape"
     )]
     #[debug_requires(
@@ -2006,8 +2039,8 @@ impl EriManager {
     )]
     #[debug_requires(
         le!(
-            dims.n_aux * store.2.len() * store.3.len() * into.three_center.len(),
-            store.0.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize
+            dims.n_aux * store.left.len() * store.right.len() * into.three_center.len(),
+            store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize
         ),
         "the store holds n_aux × n_occ × k a density"
     )]
@@ -2028,13 +2061,19 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         coulomb: &[(CoulombPair<'_>, &[f64])],
-        store: (&mut [f64], &[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        store: Store<'_, &mut [f64]>,
+        partner: &[f64],
         into: GradientInto<'_>,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
         let q = d.n_aux;
-        let (slab, partner, left, right, scale) = store;
+        let Store {
+            slab,
+            left,
+            right,
+            scale,
+        } = store;
         let per = q * (left.len() / d.n_ao) * (right.len() / d.n_ao);
         let GradientInto {
             three_center,
@@ -2083,7 +2122,12 @@ impl EriManager {
             held,
             &mut ResidentScratch::new(scratch, Self::fit_scratch(d, (0, 0))),
             &pairs,
-            (&slab[..per * n_dens], left, right, scale),
+            Store {
+                slab: &slab[..per * n_dens],
+                left,
+                right,
+                scale,
+            },
             three_center,
             g_k,
         )
@@ -2664,8 +2708,7 @@ fn pass_two(
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
         (
             &[(part(&*fitted, 0, p.d.n_aux), inputs.0)],
-            &stores_of(&inputs.1),
-            pairs,
+            &stores_of(&inputs.1, pairs, (p.d.n_aux, &p.at_pair)),
         ),
         (Kernel::Gradient, g),
     )?;
@@ -2726,11 +2769,12 @@ fn store_pass(
         .map(|(i, &density)| (part(&*fitted, q * i, q), density))
         .collect();
     // One store a density, each its own slab against the same factors.
-    let stores: Vec<Store<'_>> = (0..p.dens)
-        .map(|_| Store {
+    let per = q * shape.0 * shape.1;
+    let stores: Vec<Store<'_>> = (slab.chunks(per).take(p.dens))
+        .map(|slab| Store {
+            slab,
             left: factors[0],
             right: factors[1],
-            shape,
             scale,
         })
         .collect();
@@ -2740,7 +2784,7 @@ fn store_pass(
         gpu,
         st,
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
-        (&coulomb, &stores, slab),
+        (&coulomb, &stores),
         (Kernel::Gradient, g),
     )?;
     // The accumulators down on the ring stream behind every launch.
@@ -2812,7 +2856,7 @@ pub(super) fn three_center(
         &BraRecords<'_>,
         (&DeviceScratch<'_, f64>, &[i32], &[i32]),
     ),
-    (coulomb, stores, pairs): (&[(Part<'_, f64>, Part<'_, f64>)], &[Store<'_>], &[f64]),
+    (coulomb, stores): (&[(Part<'_, f64>, Part<'_, f64>)], &[Store<'_>]),
     (kernel, acc): (Kernel, &mut DeviceScratch<'_, f64>),
 ) -> Status {
     let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_wide, p.all_pairs);
@@ -2857,10 +2901,10 @@ pub(super) fn three_center(
         let (ni, n2i) = (n as i32, n2 as i32);
         let stage = scope!(trace, "rows");
         let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
-        for (&(l, k), &at) in p.shapes.iter().zip(&p.at_pair) {
+        for ((&(l, k), &at), store) in p.shapes.iter().zip(&p.at_pair).zip(stores) {
             for col in 0..l * k {
                 c_host[rows * (at + col)..][..rows]
-                    .copy_from_slice(&pairs[q * (at + col) + p0..][..rows]);
+                    .copy_from_slice(&store.slab[q * col + p0..][..rows]);
             }
         }
         ring.fork_from(gpu.stream())?;
@@ -2882,7 +2926,7 @@ pub(super) fn three_center(
                 .skip(first)
                 .take(which.len())
             {
-                let (l, k) = store.shape;
+                let (l, k) = (store.left.len() / n, store.right.len() / n);
                 let (li, ki) = (l as i32, k as i32);
                 let rl = r * li;
                 gpu.gemm(

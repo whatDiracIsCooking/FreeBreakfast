@@ -146,7 +146,9 @@ use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch};
+use fb_integrals::df_eri::{
+    Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
+};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 
 /// The step of the central difference, bohr.
@@ -1536,7 +1538,12 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             pairs,
-            (slab, left, right, -1.0),
+            Store {
+                slab,
+                left,
+                right,
+                scale: -1.0,
+            },
             three_center,
             (WHICH == SPLIT).then_some(apart.as_mut_slice()),
         )?;
@@ -1796,7 +1803,12 @@ impl Step<Run> for DensityProbe {
             held,
             &mut pass,
             &pairs,
-            (&stores, left, right, -1.0),
+            Store {
+                slab: &stores,
+                left,
+                right,
+                scale: -1.0,
+            },
             &mut out.batch,
             None,
         )?;
@@ -1812,7 +1824,12 @@ impl Step<Run> for DensityProbe {
                 held,
                 &mut pass,
                 &pairs,
-                (slab, left, right, -1.0),
+                Store {
+                    slab,
+                    left,
+                    right,
+                    scale: -1.0,
+                },
                 term,
                 None,
             )?;
@@ -1959,7 +1976,12 @@ impl Step<Run> for NoPairProbe {
                 held,
                 &mut pass,
                 pairs,
-                (&stores, left, right, -1.0),
+                Store {
+                    slab: &stores,
+                    left,
+                    right,
+                    scale: -1.0,
+                },
                 batch,
                 None,
             )?;
@@ -1969,7 +1991,12 @@ impl Step<Run> for NoPairProbe {
                 held,
                 &mut pass,
                 pairs,
-                (&stores[..q * o * n], left, right, -1.0),
+                Store {
+                    slab: &stores[..q * o * n],
+                    left,
+                    right,
+                    scale: -1.0,
+                },
                 three_center,
                 Some(apart.as_mut_slice()),
             )?;
@@ -2154,7 +2181,13 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
                 held,
                 scratch,
                 &coulomb,
-                (&mut out.store, &partner, left, right, -1.0),
+                Store {
+                    slab: &mut out.store,
+                    left,
+                    right,
+                    scale: -1.0,
+                },
+                &partner,
                 GradientInto {
                     three_center: &mut out.three_center,
                     w: &mut out.w,
@@ -2202,7 +2235,12 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
             held,
             &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, (0, 0))),
             &pairs,
-            (&out.store[..per * dens], left, right, -1.0),
+            Store {
+                slab: &out.store[..per * dens],
+                left,
+                right,
+                scale: -1.0,
+            },
             &mut out.three_center,
             g_k,
         )

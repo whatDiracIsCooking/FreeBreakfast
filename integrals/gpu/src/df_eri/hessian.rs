@@ -59,23 +59,53 @@ pub struct HessianInto<'a> {
     /// The cross terms over the fit, `(M¹, [store, partner], [coulomb,
     /// exchange])`: given `M¹` on gpu0, `3 n_aux²`, `∂(P|Q)/∂A_k` with A
     /// the centre of P at `k n_aux² + P + n_aux Q` (`fb_integrals_host`'s
-    /// `metric_derivative_into`), and a store and its partner, each
-    /// `(S, L, R, (d, D))` (`EriManager::hessian`'s step 3), Coulomb's
+    /// `metric_derivative_into`), and a store and its partner, each a
+    /// [`CrossSide`] (`EriManager::hessian`'s step 3), Coulomb's
     /// `½ (t_Sᵀ t_T + t_Tᵀ t_S)` and exchange's `−Σ_ip (r_S,ipᵀ r_T,ip +
     /// r_T,ipᵀ r_S,ip)`, in that order, each laid out as `three_center`.
     #[allow(
         clippy::type_complexity,
-        reason = "a manager call's inputs spelled out, as the store's"
+        reason = "M¹, the two sides and the two terms, spelled out"
     )]
-    pub cross: Option<(
-        Part<'a, f64>,
-        [(&'a [f64], Part<'a, f64>, Part<'a, f64>, CoulombPair<'a>); 2],
-        [&'a mut [f64]; 2],
-    )>,
+    pub cross: Option<(Part<'a, f64>, [CrossSide<'a>; 2], [&'a mut [f64]; 2])>,
     /// The cross terms' exchange over localized occupied pairs, distant
     /// ones dropped ([`Localized`]): given with `cross` whose store is
     /// its own partner at `k = n_occ` and whose factors are `C U`.
     pub localized: Option<Localized<'a>>,
+}
+
+/// One side of the Hessian's cross terms ([`HessianInto::cross`]), a store
+/// and its one Coulomb pair (`EriManager::hessian`'s step 3), each side of
+/// one shape `n_aux × n_occ × k`. The cross terms take no scale: their
+/// exchange is the closed-shell one's.
+#[derive(Clone, Copy)]
+pub struct CrossSide<'a> {
+    /// S, fitted, `M⁻¹` times its unfitted slab, laid out as a [`Store`]'s.
+    pub slab: &'a [f64],
+    /// L, the left factor, `n_ao × n_occ` column-major on gpu0.
+    pub left: Part<'a, f64>,
+    /// R, the right factor, `n_ao × k` column-major on gpu0.
+    pub right: Part<'a, f64>,
+    /// `(d, D)`: D a symmetric density, `n_ao²` on gpu0, and d its own fit
+    /// `M⁻¹ (P|mn) D_mn`, `n_aux` on the host.
+    pub coulomb: CoulombPair<'a>,
+}
+
+impl<'a> CrossSide<'a> {
+    /// The side of S, L, R and `(d, D)`, in the fields' order.
+    pub const fn new(
+        slab: &'a [f64],
+        left: Part<'a, f64>,
+        right: Part<'a, f64>,
+        coulomb: CoulombPair<'a>,
+    ) -> Self {
+        CrossSide {
+            slab,
+            left,
+            right,
+            coulomb,
+        }
+    }
 }
 
 /// The cross terms' exchange over the occupied pairs of localized orbitals,
@@ -336,7 +366,7 @@ impl EriManager {
     /// Σ Γ d²(mn|P)/dR_x dR_y,    Γ_P,mn = 2 s Σ_ip S_P,ip L_mi R_np + Σ_pairs d_P D_mn
     /// ```
     ///
-    /// `store` is `(S, L, R, s)`: S the host's `n_aux × n_occ × k`,
+    /// `store` ([`Store`]) is S, L, R and s: S the host's `n_aux × n_occ × k`,
     /// element `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, fitted by its
     /// caller; L the left factor, `n_ao × n_occ`, and R the right one,
     /// `n_ao × k`, both on gpu0, their columns counted from their lengths;
@@ -386,7 +416,7 @@ impl EriManager {
     /// 3. **The cross terms**, with `into.cross` (`docs/hessian.md`, "The
     ///    passes", item 2; `docs/mp2_hessian.md`, "The Hessian"): bilinear
     ///    forms of `r^x = L⁻¹ R^x` between a store and its partner, each
-    ///    `(S, L, R, (d, D))` of the same shape `n_aux × n_occ × k`: S
+    ///    a [`CrossSide`] `(S, L, R, (d, D))` of the same shape `n_aux × n_occ × k`: S
     ///    fitted, `M⁻¹` times its unfitted slab, laid out as the explicit
     ///    pass's, its left factor L (`n_ao × n_occ`) and right R (`n_ao ×
     ///    k`) on gpu0, and a Coulomb pair, D a symmetric density `n_ao²` on
@@ -469,13 +499,13 @@ impl EriManager {
         "each pair is n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        [store.1.len(), store.2.len()].iter().all(|len| {
+        [store.left.len(), store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        eq!(store.0.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.1.len() * store.2.len()),
+        eq!(store.slab.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.left.len() * store.right.len()),
         "the store is n_aux × n_occ × k"
     )]
     #[debug_requires(
@@ -498,14 +528,15 @@ impl EriManager {
     )]
     #[debug_requires(
         into.cross.as_ref().is_none_or(|(_, [a, b], _)| {
-            [a, b].iter().all(|(s, l, r, (dv, density))| {
+            [a, b].iter().all(|side| {
+                let (l, r, (dv, density)) = (side.left, side.right, side.coulomb);
                 [l.len(), r.len()].iter().all(|len| {
                     len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
-                }) && s.len() * dims.n_ao * dims.n_ao == dims.n_aux * l.len() * r.len()
+                }) && side.slab.len() * dims.n_ao * dims.n_ao == dims.n_aux * l.len() * r.len()
                     && dv.len() == dims.n_aux
                     && density.len() == dims.n_ao * dims.n_ao
-            }) && a.1.len() == b.1.len()
-                && a.2.len() == b.2.len()
+            }) && a.left.len() == b.left.len()
+                && a.right.len() == b.right.len()
         }),
         "the cross terms' store and partner are each n_aux × n_occ × k with whole factors, \
          of one shape, each pair n_aux against n_ao × n_ao"
@@ -513,11 +544,11 @@ impl EriManager {
     #[debug_requires(
         into.localized.as_ref().is_none_or(|loc| {
             into.cross.as_ref().is_some_and(|(_, [a, b], _)| {
-                std::ptr::eq(a.0, b.0)
-                    && a.1.as_ptr() == b.1.as_ptr()
-                    && a.2.as_ptr() == b.2.as_ptr()
-                    && a.1.len() == a.2.len()
-                    && loc.rotation.len() * dims.n_ao * dims.n_ao == a.1.len() * a.1.len()
+                std::ptr::eq(a.slab, b.slab)
+                    && a.left.as_ptr() == b.left.as_ptr()
+                    && a.right.as_ptr() == b.right.as_ptr()
+                    && a.left.len() == a.right.len()
+                    && loc.rotation.len() * dims.n_ao * dims.n_ao == a.left.len() * a.left.len()
             }) && loc.threshold >= 0.0
         }),
         "localized cross terms are over a store that is its own partner at k = n_occ, \
@@ -532,12 +563,17 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
-        store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        store: Store<'_>,
         into: HessianInto<'_>,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
-        let (slab, left, right, scale) = store;
+        let Store {
+            slab,
+            left,
+            right,
+            scale,
+        } = store;
         let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
         let n_atom = bases.0.natoms() as usize;
         let (hl, gl) = (Kernel::Hessian.len(n_atom), Kernel::Gradient.len(n_atom));
@@ -737,11 +773,11 @@ fn explicit(
                 .map(move |(j, &density)| (part(dv, q * (pairs * i + j), q), density))
         })
         .collect();
-    let stores: Vec<_> = (groups.iter())
-        .map(|group| Store {
+    let stores: Vec<_> = (groups.iter().zip(slab.chunks(q * shape.0 * shape.1)))
+        .map(|(group, slab)| Store {
+            slab,
             left: group[pairs],
             right: group[pairs + 1],
-            shape,
             scale,
         })
         .collect();
@@ -751,7 +787,7 @@ fn explicit(
         gpu,
         st,
         records,
-        (&coulomb, &stores, slab),
+        (&coulomb, &stores),
         (Kernel::Hessian, h),
     )?;
     if gradient_too {
@@ -761,7 +797,7 @@ fn explicit(
             gpu,
             st,
             records,
-            (&coulomb, &stores, slab),
+            (&coulomb, &stores),
             (Kernel::Gradient, g),
         )?;
     }
@@ -913,29 +949,23 @@ fn cross_batches(
 /// the pairs exchange was built over and the store columns a batch.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the cross terms, step for step")]
-#[allow(
-    clippy::type_complexity,
-    reason = "a side spelled out, as `HessianInto::cross`'s"
-)]
 fn cross_terms(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
     (gpus, state, ls): (&mut [&mut GpuResources], &mut [GpuState], &[DeviceBuf<f64>]),
     ons: &mut [OnGpu<'_>],
-    (sides, m1): (
-        &[(&[f64], Part<'_, f64>, Part<'_, f64>, CoulombPair<'_>); 2],
-        Part<'_, f64>,
-    ),
+    (sides, m1): (&[CrossSide<'_>; 2], Part<'_, f64>),
     localized: Option<(&[f64], f64)>,
     [coulomb, exchange]: [&mut [f64]; 2],
 ) -> Result<(usize, usize)> {
     let (n, q, n_atom) = (d.n_ao, d.n_aux, basis.natoms() as usize);
     let (n3, n_gpus) = (3 * n_atom, gpus.len());
     let [a, b] = sides;
-    let one_side =
-        std::ptr::eq(a.0, b.0) && a.1.as_ptr() == b.1.as_ptr() && a.2.as_ptr() == b.2.as_ptr();
+    let one_side = std::ptr::eq(a.slab, b.slab)
+        && a.left.as_ptr() == b.left.as_ptr()
+        && a.right.as_ptr() == b.right.as_ptr();
     let n_sides = if one_side { 1 } else { 2 };
-    let (o, k) = (a.1.len() / n, a.2.len() / n);
+    let (o, k) = (a.left.len() / n, a.right.len() / n);
     let kept = kept_pairs(d, basis, &ons[GPU0].bra);
     let bra_recs = bra_work(&kept);
     let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
@@ -959,8 +989,18 @@ fn cross_terms(
         }
         for (s, side) in sides[..n_sides].iter().enumerate() {
             let (lo, ro) = (n * o, n * k);
-            broadcast(state, &side.1, &l.r.span(l.lc[s], lo), &l.p.span(l.h_x, lo))?;
-            broadcast(state, &side.2, &l.r.span(l.rc[s], ro), &l.p.span(l.h_x, ro))?;
+            broadcast(
+                state,
+                &side.left,
+                &l.r.span(l.lc[s], lo),
+                &l.p.span(l.h_x, lo),
+            )?;
+            broadcast(
+                state,
+                &side.right,
+                &l.r.span(l.rc[s], ro),
+                &l.p.span(l.h_x, ro),
+            )?;
         }
         let m = 3 * q * q;
         broadcast(state, &m1, &l.r.span(l.m1, m), &l.p.span(l.h_x, m))?;
@@ -1091,16 +1131,12 @@ struct CrossPlan<'p> {
 /// them. It returns the pairs `(a, b)` its batches kept.
 #[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
 #[allow(clippy::too_many_lines, reason = "the walk, step for step")]
-#[allow(
-    clippy::type_complexity,
-    reason = "a side spelled out, as `HessianInto::cross`'s"
-)]
 fn cross_columns(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
     (gpu, st, l_fac): (&mut GpuResources, &mut GpuState, &DeviceBuf<f64>),
     on: &mut OnGpu<'_>,
-    sides: &[(&[f64], Part<'_, f64>, Part<'_, f64>, CoulombPair<'_>); 2],
+    sides: &[CrossSide<'_>; 2],
     m1: Part<'_, f64>,
     plan: &CrossPlan<'_>,
     mine: &[Range<usize>],
@@ -1137,7 +1173,7 @@ fn cross_columns(
             (false, 0, _) => (part(&lc0, 0, n * o), part(&rcs[0], 0, n * k)),
             (false, 1, Some(lc1)) => (part(lc1, 0, n * o), part(&rcs[1], 0, n * k)),
             // gpu0's, or a second side that is never read.
-            _ => (sides[s].1, sides[s].2),
+            _ => (sides[s].left, sides[s].right),
         }
     });
     let m1 = if on0 { m1 } else { part(&m1c, 0, 3 * q * q) };
@@ -1201,7 +1237,7 @@ fn cross_columns(
             let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_pairs, q * o));
             for (s, side) in sides[..n_sides].iter().enumerate() {
                 for jl in 0..jb {
-                    h_col.copy_from_slice(&side.0[q * o * (j0 + jl)..][..q * o]);
+                    h_col.copy_from_slice(&side.slab[q * o * (j0 + jl)..][..q * o]);
                     let col_up = (ring.stream())
                         .upload(&mut part_mut(&mut cf, s * qoj + q * o * jl, q * o), h_col)?;
                     h_col = ring_wait!(col_up)?;
@@ -1211,7 +1247,7 @@ fn cross_columns(
         if coulomb {
             let mut h_d = pinned.tenant(&l.p.span::<f64>(l.h_dd, q));
             for (s, side) in sides.iter().enumerate() {
-                h_d.copy_from_slice(side.3.0);
+                h_d.copy_from_slice(side.coulomb.0);
                 let d_up = (ring.stream()).upload(&mut part_mut(&mut dd, s * q, q), h_d)?;
                 h_d = ring_wait!(d_up)?;
             }
@@ -1231,7 +1267,7 @@ fn cross_columns(
                     gpu,
                     ring,
                     (pinned, &l.p, l.h_pairs, l.h_x),
-                    (sides[0].0, tau),
+                    (sides[0].slab, tau),
                     (&mut cf, &mut r, &mut x),
                     (&rot, l_fac),
                     (q, o, columns),
@@ -1291,7 +1327,7 @@ fn cross_columns(
                             &xk,
                             nbi,
                             (nb * n) as i64,
-                            &side.3.1,
+                            &side.coulomb.1,
                             ni,
                             n as i64,
                             0.0,
@@ -2489,8 +2525,18 @@ impl EriManager {
                 part(&r_e, 0, 2 * no),
                 part(&r_x, 0, 2 * no),
             );
-            let side_a = (&*s_a, c_o, r_a, (dv, density));
-            let side_x = (&*s_x, c_o, r_x, (dz_host, dz_dev));
+            let side_a = CrossSide {
+                slab: s_a,
+                left: c_o,
+                right: r_a,
+                coulomb: (dv, density),
+            };
+            let side_x = CrossSide {
+                slab: s_x,
+                left: c_o,
+                right: r_x,
+                coulomb: (dz_host, dz_dev),
+            };
             let (j, k) = (&mut j[at..at + slice], &mut k[at..at + slice]);
             self.hessian(
                 d,
@@ -2498,7 +2544,12 @@ impl EriManager {
                 held,
                 h_scratch,
                 &[(dz_host, density), (dv, dz_dev)],
-                (&s_e[..2 * blk], c_o, r_e, -1.0),
+                Store {
+                    slab: &s_e[..2 * blk],
+                    left: c_o,
+                    right: r_e,
+                    scale: -1.0,
+                },
                 HessianInto {
                     three_center: &mut three_center[at..at + slice],
                     exchange: exchange.as_mut().map(|h| &mut h[at..at + slice]),

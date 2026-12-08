@@ -122,7 +122,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
-    EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch,
+    CrossSide, EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
@@ -469,7 +469,12 @@ impl Step<Run> for Probe {
                     held,
                     &mut ResidentScratch::new(scratch, (0, 0)),
                     pairs,
-                    (&s.pairs, c, c, -1.0),
+                    Store {
+                        slab: &s.pairs,
+                        left: c,
+                        right: c,
+                        scale: -1.0,
+                    },
                     HessianInto {
                         three_center,
                         exchange: Some(h_k),
@@ -510,7 +515,12 @@ impl Step<Run> for Probe {
                     held,
                     &mut ResidentScratch::new(scratch, (0, 0)),
                     &[pair],
-                    (&s.pairs, c, c, -1.0),
+                    Store {
+                        slab: &s.pairs,
+                        left: c,
+                        right: c,
+                        scale: -1.0,
+                    },
                     HessianInto {
                         three_center: &mut out.hessian[0],
                         exchange: None,
@@ -518,13 +528,18 @@ impl Step<Run> for Probe {
                         cross: Some((
                             part(&out.m1, 0, 3 * q * q),
                             [
-                                (&sv[..], c, part(&*cv, 0, n * n), pair),
-                                (
-                                    &sw[..],
-                                    c,
-                                    part(&*cw, 0, n * n),
-                                    (&d2h[..], part(&*d2, 0, n * n)),
-                                ),
+                                CrossSide {
+                                    slab: &sv[..],
+                                    left: c,
+                                    right: part(&*cv, 0, n * n),
+                                    coulomb: pair,
+                                },
+                                CrossSide {
+                                    slab: &sw[..],
+                                    left: c,
+                                    right: part(&*cw, 0, n * n),
+                                    coulomb: (&d2h[..], part(&*d2, 0, n * n)),
+                                },
                             ],
                             [&mut cj[..], &mut ck[..]],
                         )),
@@ -549,14 +564,24 @@ impl Step<Run> for Probe {
                 let d = fitted_coulomb(&s.pairs, q, o);
                 let pair = (&d[..], part(&out.d, 0, n * n));
                 let factor = out.c_loc.as_ref().map_or(c, |c_loc| part(c_loc, 0, n * o));
-                let side = (&s.pairs[..], factor, factor, pair);
+                let side = CrossSide {
+                    slab: &s.pairs[..],
+                    left: factor,
+                    right: factor,
+                    coulomb: pair,
+                };
                 eri.manager.hessian(
                     &s.dims,
                     (&s.basis, &s.aux),
                     held,
                     &mut ResidentScratch::new(scratch, (0, 0)),
                     &[pair],
-                    (&s.pairs, c, c, -1.0),
+                    Store {
+                        slab: &s.pairs,
+                        left: c,
+                        right: c,
+                        scale: -1.0,
+                    },
                     HessianInto {
                         three_center,
                         exchange: split.then_some(h_k.as_mut_slice()),
@@ -1516,7 +1541,12 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
                 held,
                 &mut ResidentScratch::new(scratch, (0, 0)),
                 pairs,
-                (&store, left, right, -1.0),
+                Store {
+                    slab: &store,
+                    left,
+                    right,
+                    scale: -1.0,
+                },
                 &mut out.gradient,
                 None,
             );
@@ -1527,7 +1557,12 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             pairs,
-            (&store, left, right, -1.0),
+            Store {
+                slab: &store,
+                left,
+                right,
+                scale: -1.0,
+            },
             HessianInto {
                 three_center: &mut out.hessian,
                 exchange: None,

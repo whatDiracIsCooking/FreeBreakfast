@@ -17,7 +17,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 
 use super::builder::upload_aux;
-use super::gradient::CoulombPair;
+use super::gradient::{CoulombPair, Store};
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
 };
@@ -176,8 +176,8 @@ impl EriManager {
     /// ```
     ///
     /// Γ is [`Self::three_center`]'s three-index density, read as it reads
-    /// it: `store` is `(S, L, R, s)`, S the host's `n_aux × n_occ × k`,
-    /// element `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, fitted by its
+    /// it: `store` ([`Store`]) is S, L, R and s, S the host's
+    /// `n_aux × n_occ × k`, element `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, fitted by its
     /// caller; L the left factor, `n_ao × n_occ`, and R the right one,
     /// `n_ao × k`, both on gpu0, their columns counted from their lengths;
     /// and the scale s, −1 for the closed-shell exchange. Each of `coulomb`
@@ -292,13 +292,13 @@ impl EriManager {
         "each pair is n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        [store.1.len(), store.2.len()].iter().all(|len| {
+        [store.left.len(), store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        eq!(store.0.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.1.len() * store.2.len()),
+        eq!(store.slab.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.left.len() * store.right.len()),
         "the store is n_aux × n_occ × k"
     )]
     #[track_caller]
@@ -309,7 +309,7 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         coulomb: &[CoulombPair<'_>],
-        store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        store: Store<'_>,
         (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
         mut carry: impl FnMut(&mut GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
@@ -318,7 +318,12 @@ impl EriManager {
         let (basis, aux) = bases;
         let (n, q) = (d.n_ao, d.n_aux);
         let n2 = n * n;
-        let (s_host, left, right, scale) = store;
+        let Store {
+            slab: s_host,
+            left,
+            right,
+            scale,
+        } = store;
         let (n_occ, k) = (left.len() / n, right.len() / n);
         let pairs = coulomb.len();
         let mut state = self

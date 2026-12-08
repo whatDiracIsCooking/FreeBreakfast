@@ -241,8 +241,8 @@ impl EriManager {
     /// Σ Γ d³(mn|P)/dR_x dR_y dR_z,    Γ_P,mn = 2 s Σ_ip S_P,ip L_mi R_np + Σ_pairs d_P D_mn
     /// ```
     ///
-    /// `store` is `(S, L, R, s)` and each of `coulomb` a fitted vector
-    /// against a density, as [`Self::hessian`] takes them. The DF-RHF
+    /// `store` ([`Store`]) is S, L, R and s and each of `coulomb` a fitted
+    /// vector against a density, as [`Self::hessian`] takes them. The DF-RHF
     /// cubic is the case `k = n_occ`, `L = R = C`, S the fitted occupied
     /// pairs [`Self::gradient`] leaves at one factor, s = −1 and one pair
     /// `(d, D)`, `D = 2 C Cᵀ` and `d = 2 Σ_i c_ii`. `scratch` holds the
@@ -309,13 +309,13 @@ impl EriManager {
         "each pair is n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        [store.1.len(), store.2.len()].iter().all(|len| {
+        [store.left.len(), store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        eq!(store.0.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.1.len() * store.2.len()),
+        eq!(store.slab.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.left.len() * store.right.len()),
         "the store is n_aux × n_occ × k"
     )]
     #[debug_requires(
@@ -337,12 +337,17 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
-        store: (&[f64], Part<'_, f64>, Part<'_, f64>, f64),
+        store: Store<'_>,
         into: CubicInto<'_>,
     ) -> Status {
         let d = dims;
         Self::cubic_reach(d)?;
-        let (slab, left, right, scale) = store;
+        let Store {
+            slab,
+            left,
+            right,
+            scale,
+        } = store;
         let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
         let n_atom = bases.0.natoms() as usize;
         let (tl, hl) = (Kernel::Cubic.len(n_atom), Kernel::Hessian.len(n_atom));
@@ -412,16 +417,7 @@ impl EriManager {
                     .map(|(copy, src)| part(copy, 0, src.len()))
                     .collect()
             };
-            explicit(
-                &p,
-                run,
-                (gpu, st),
-                on,
-                &mine,
-                (shape, scale),
-                slab,
-                hessian_too,
-            )
+            explicit(&p, run, (gpu, st), on, &mine, scale, slab, hessian_too)
         })?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         drop(p);
@@ -467,7 +463,7 @@ impl EriManager {
 /// fitted vectors up from their host end, then [`three_center`] at
 /// `ssd3eri3` into `on.t`, and with `hessian_too` at `ssd2eri3` into
 /// `on.h`, at `mine`, the GPU's densities, one a pair, then its left and
-/// right factors, of `shape` columns at `scale`; at the end the
+/// right factors, at `scale`; at the end the
 /// accumulators down into their host ends.
 #[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn explicit(
@@ -476,7 +472,7 @@ fn explicit(
     (gpu, st): (&mut GpuResources, &mut GpuState),
     on: &mut OnGpu<'_>,
     mine: &[Part<'_, f64>],
-    (shape, scale): ((usize, usize), f64),
+    scale: f64,
     slab: &[f64],
     hessian_too: bool,
 ) -> Status {
@@ -509,9 +505,9 @@ fn explicit(
         .map(|(i, &density)| (part(&*dv, q * i, q), density))
         .collect();
     let stores = [Store {
+        slab,
         left: factors[0],
         right: factors[1],
-        shape,
         scale,
     }];
     three_center(
@@ -520,7 +516,7 @@ fn explicit(
         gpu,
         st,
         records,
-        (&coulomb, &stores, slab),
+        (&coulomb, &stores),
         (Kernel::Cubic, t),
     )?;
     if hessian_too {
@@ -530,7 +526,7 @@ fn explicit(
             gpu,
             st,
             records,
-            (&coulomb, &stores, slab),
+            (&coulomb, &stores),
             (Kernel::Hessian, h),
         )?;
     }

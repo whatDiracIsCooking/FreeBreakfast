@@ -498,7 +498,7 @@ impl Step<MainBus> for DfCubicStep {
                 held,
                 &mut ResidentScratch::new(scratch, t.past[1]),
                 &[(&h_d[..], density)],
-                (pairs, c_o, c_o, -1.0),
+                fb_integrals::df_eri::Store::new(pairs, c_o, c_o, -1.0),
                 CubicInto {
                     three_center: &mut e3_j[..],
                     exchange: Some(&mut e3_k[..]),

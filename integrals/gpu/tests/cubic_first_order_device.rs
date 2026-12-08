@@ -92,7 +92,7 @@ use fb_core_gpu::device::{GpuResources, fast_tests, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch};
+use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 /// The difference's step and the third difference's, bohr.
@@ -568,14 +568,24 @@ impl Step<Run> for Probe {
             let (cp, dp) = (part(&out.c_dev.0, 0, n * o), part(&out.d_dev.0, 0, n * n));
             let mut terms = [vec![0.0; n3 * n3], vec![0.0; n3 * n3], vec![0.0; n3 * n3]];
             let [t, j, k] = &mut terms;
-            let side = (&c[..], cp, cp, (&d[..], dp));
+            let side = CrossSide {
+                slab: &c[..],
+                left: cp,
+                right: cp,
+                coulomb: (&d[..], dp),
+            };
             eri.hessian(
                 dims,
                 b,
                 held,
                 &mut h_scratch,
                 &[(&d[..], dp), (&zeros[..], dp)],
-                (&c[..], cp, cp, -1.0),
+                Store {
+                    slab: &c[..],
+                    left: cp,
+                    right: cp,
+                    scale: -1.0,
+                },
                 HessianInto {
                     three_center: &mut t[..],
                     exchange: None,
