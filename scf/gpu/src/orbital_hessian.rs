@@ -1,7 +1,7 @@
 //! The orbital Hessian's product on gpu0, over a J/K pass its caller
 //! hands it: the closed shell's, the CPHF's operator, and the stability
-//! check's, singlet and triplet, and ROHF's, the check's at an open shell
-//! (`open`); and its tenants of the loop's layout, TRAH's and the
+//! check's, singlet and triplet, and ROHF's and UHF's, the check's at an
+//! open shell (`open`); and its tenants of the loop's layout, TRAH's and the
 //! instability follow's ([`HessianSpans`]), with the diagonal each is
 //! handed.
 
@@ -49,8 +49,9 @@ use crate::{GPU0, LEFT, OP_N, OP_T};
 /// weights are the mode: J's block zero, K's −½.
 ///
 /// **The open mode**, ROHF's Hessian at an open shell
-/// ([`OrbitalHessian::open`]), is the module `open`'s, documented at its
-/// constructor.
+/// ([`OrbitalHessian::open`]), and **the external mode**, UHF's at the
+/// same orbitals ([`OrbitalHessian::external`]), are the module `open`'s,
+/// documented at their constructors.
 ///
 /// It borrows what the product reads; the buffers it writes are the
 /// caller's, so one caller may lend them to other work between products.
@@ -74,12 +75,14 @@ enum Diagonal<'a> {
     /// The closed shell's gaps `ε_a − ε_i` at `a + n_vir i`.
     Gaps(Part<'a, f64>),
     /// The open shell's: its `n_beta` doubly occupied orbitals, C's
-    /// columns from them on, and the spin Fock matrices in the MO basis,
-    /// `n²` each ([`OrbitalHessian::spin_fock`]).
+    /// columns from them on, the spin Fock matrices in the MO basis,
+    /// `n²` each ([`OrbitalHessian::spin_fock`]), and whether the product
+    /// is the external mode's, UHF's ([`OrbitalHessian::external`]).
     Open {
         beta: usize,
         c_sv: Part<'a, f64>,
         fock: (Part<'a, f64>, Part<'a, f64>),
+        external: bool,
     },
 }
 
@@ -153,7 +156,8 @@ impl<'a> OrbitalHessian<'a> {
     /// densities `L C_oᵀ + C_o Lᵀ` into the first `m` of `sums` (each
     /// `n²`), `half = G C_o` (`n × o m`), then `(ε_a − ε_i) ∘ U + C_vᵀ
     /// half`, everything on gpu0's stream. In the open mode the product
-    /// is ROHF's, each column two densities ([`OrbitalHessian::open`]).
+    /// is ROHF's, and in the external mode UHF's, each column two densities
+    /// ([`OrbitalHessian::open`], [`OrbitalHessian::external`]).
     ///
     /// # Errors
     /// `jk`'s or an enqueue's failure.
@@ -181,12 +185,8 @@ impl<'a> OrbitalHessian<'a> {
     where
         F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
-        let gap = match self.diagonal {
-            Diagonal::Gaps(gap) => gap,
-            Diagonal::Open { beta, c_sv, fock } => {
-                let lent = (left, half, sums);
-                return self.apply_open(held, jk, lent, (input, m), output, (beta, c_sv, fock));
-            }
+        let Diagonal::Gaps(gap) = self.diagonal else {
+            return self.apply_open(held, jk, (left, half, sums), (input, m), output);
         };
         let (n, o) = (self.n, self.o);
         let (v, no) = (n - o, n * o);

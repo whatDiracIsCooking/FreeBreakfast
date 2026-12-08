@@ -1,5 +1,5 @@
 //! The `stability` step with no device: `[scf.stability]`'s keys refused out
-//! of range, and its triplet kinds at a triplet, the table read beside `[scf]` alone,
+//! of range, every kind's at a triplet too, the table read beside `[scf]` alone,
 //! `[scf.localization]`, `[gradient]` and `[hessian]`, which plan the
 //! step after the SCF only when it is set, and its scratch budgeted
 //! exactly, dry (`docs/programming_model.md`, "The MainBus and its
@@ -37,11 +37,11 @@ fn refused(text: &str) -> fb_core::error_handling::Error {
 /// Each key out of range is `InvalidConfig` naming it at the table's line:
 /// `roots` of 0 and past water's 95 rotations, a tolerance of 0, negative,
 /// NaN or infinite, `max_iterations` of 0; a `kind` but `"singlet"`,
-/// `"triplet"` and `"both"` at its own line; and at a triplet
-/// `"triplet"` and `"both"` are `Unsupported` at `[molecule]`'s spin
-/// line, the default `"singlet"`, ROHF → ROHF there, accepted.
+/// `"triplet"` and `"both"` at its own line; and at a triplet every kind
+/// is accepted, `roots` held to the kind's rotations: ROHF's 116 for
+/// `"singlet"` and `"both"`, UHF's 188 for `"triplet"`, ROHF → UHF.
 #[test]
-fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
+fn the_tables_values_out_of_range_are_refused() {
     for (key, value) in [
         ("roots", "0"),
         ("roots", "96"),
@@ -83,21 +83,22 @@ fn the_tables_values_out_of_range_and_a_triplet_are_refused() {
         );
     }
 
-    let rohf = format!("{}[scf.stability]\n", water("multiplicity = 3\n"));
-    let config = Config::parse(&rohf, &common::geometry("")).unwrap();
-    assert!(MainBus::setup(config, Backing::Dry).is_ok(), "ROHF → ROHF");
-    for kind in ["triplet", "both"] {
-        let triplet = format!(
-            "{}[scf.stability]\nkind = \"{kind}\"\n",
+    let open = |kind: &str, roots: usize| {
+        format!(
+            "{}[scf.stability]\nkind = \"{kind}\"\nroots = {roots}\n",
             water("multiplicity = 3\n")
-        );
-        let error = refused(&triplet);
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+        )
+    };
+    for (kind, rotations) in [("singlet", 116), ("triplet", 188), ("both", 116)] {
+        let config = Config::parse(&open(kind, rotations), &common::geometry("")).unwrap();
+        assert!(MainBus::setup(config, Backing::Dry).is_ok(), "{kind}");
+        let error = refused(&open(kind, rotations + 1));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{kind}");
         assert!(
             error
                 .message
-                .starts_with("config:4: [molecule] multiplicity = 3: [scf.stability]"),
-            "{}",
+                .contains(&format!("the {rotations} rotations")),
+            "{kind}: {}",
             error.message
         );
     }
@@ -143,7 +144,8 @@ fn the_check_is_planned_after_the_scf_beside_the_later_requests() {
 /// subspace of eight a root and at least 24, on either side of the
 /// Jacobi kernel's 64; and their pinned ends. The water cation's too,
 /// ROHF's: its rotations, two densities a column of `n_alpha` columns, and
-/// the spin Fock matrices after the Ritz vectors.
+/// the spin Fock matrices after the sums; and at `kind = "both"` there a
+/// second solve after the first, ROHF → UHF's at UHF's rotations.
 #[test]
 fn the_steps_scratch_is_budgeted_exactly() {
     let dir = common::geometry("");
@@ -155,17 +157,22 @@ fn the_steps_scratch_is_budgeted_exactly() {
     );
 
     for roots in [4, 9] {
-        the_scratch_is_exact_at(&dir, "", roots);
+        the_scratch_is_exact_at(&dir, ("", "singlet"), roots);
     }
-    the_scratch_is_exact_at(&dir, "charge = 1\nmultiplicity = 2\n", 4);
+    let cation = "charge = 1\nmultiplicity = 2\n";
+    the_scratch_is_exact_at(&dir, (cation, "singlet"), 4);
+    the_scratch_is_exact_at(&dir, (cation, "both"), 4);
 }
 
 /// `the_steps_scratch_is_budgeted_exactly` at `roots`: 4, a subspace of 32,
 /// the Jacobi kernel's; 9, a subspace of 72, syevd's, whose work a dry
 /// budget's query sizes 0 and whose flag has a device and a pinned end.
-fn the_scratch_is_exact_at(dir: &std::path::Path, molecule: &str, roots: usize) {
+fn the_scratch_is_exact_at(dir: &std::path::Path, (molecule, kind): (&str, &str), roots: usize) {
     let config = Config::parse(
-        &format!("{}[scf.stability]\nroots = {roots}\n", water(molecule)),
+        &format!(
+            "{}[scf.stability]\nroots = {roots}\nkind = \"{kind}\"\n",
+            water(molecule)
+        ),
         dir,
     )
     .unwrap();
@@ -174,10 +181,8 @@ fn the_scratch_is_exact_at(dir: &std::path::Path, molecule: &str, roots: usize) 
     let shared = plan.bus().shared();
     let dims = &shared.dims;
     let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
-    let (vo, per) = (
-        fb_scf::OrbitalHessian::rotations((n, a, o)),
-        1 + usize::from(a > o),
-    );
+    let rotations = |a, o| fb_scf::OrbitalHessian::rotations((n, a, o));
+    let per = 1 + usize::from(a > o);
     let eri = shared.config.options::<EriStep>();
     let w = (roots * per).min(EriManager::jk_densities(
         &dims.eri,
@@ -190,19 +195,25 @@ fn the_scratch_is_exact_at(dir: &std::path::Path, molecule: &str, roots: usize) 
         * per;
     assert!(w >= per, "a pass of one column");
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _ = (device.span::<f64>(2 * vo), pinned.span::<f64>(2 * vo));
     let _ = (device.span::<f64>(n * a * w), device.span::<f64>(n * a * w));
     for _ in 0..w {
         let _ = device.span::<f64>(n * n);
     }
-    let block = fb_orbital_opt::follow::davidson_block(vo, roots);
-    let _ = device.span::<f64>(vo * block);
     if a > o {
         let _ = (device.span::<f64>(n * n), device.span::<f64>(n * n));
     }
-    let subspace = (8 * roots).max(24).min(vo);
-    assert_eq!(subspace > 64, roots == 9, "one case a side of 64");
-    let _ = Davidson::new(&mut device, &mut pinned, vo, block, subspace, |_| Ok(0)).unwrap();
+    let mut orders = Vec::from([rotations(a, o)]);
+    if a > o && kind == "both" {
+        orders.push(rotations(a, a) + rotations(o, o));
+    }
+    for vo in orders {
+        let _ = (device.span::<f64>(2 * vo), pinned.span::<f64>(2 * vo));
+        let block = fb_orbital_opt::follow::davidson_block(vo, roots);
+        let _ = device.span::<f64>(vo * block);
+        let subspace = (8 * roots).max(24).min(vo);
+        assert_eq!(subspace > 64, roots == 9, "one case a side of 64");
+        let _ = Davidson::new(&mut device, &mut pinned, vo, block, subspace, |_| Ok(0)).unwrap();
+    }
     let aligned = |bytes: usize| (bytes as u64).div_ceil(ALIGN) * ALIGN;
     let ledger = plan.bus().ledger();
     let region = |kind: Kind| {

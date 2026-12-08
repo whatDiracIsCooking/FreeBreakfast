@@ -3,7 +3,8 @@
 //! RHF solutions told apart and its lower one's triplet instability
 //! against PySCF's, water again at nine roots, where the Davidson's
 //! projected problem goes to the vendor's syevd, the water cation's and
-//! triplet methylene's lowest ROHF eigenvalues against PySCF's, and the
+//! triplet methylene's lowest ROHF and ROHF → UHF eigenvalues against
+//! PySCF's, and the
 //! step's file round trip; and its Davidson's host waits, one an
 //! iteration, counted on a probe of its own.
 //!
@@ -139,12 +140,13 @@ fn waters_lowest_eigenvalues_match_pyscf() {
 
 /// The open shell `case`, ROHF: its committed run directory's SCF loaded
 /// (`tests/data/runs/<case>`, converged to a commutator of 1e-10), and
-/// `[scf.stability]` at three roots, its kind the default, ROHF → ROHF
-/// there; NaN-filled.
+/// `[scf.stability]` at three roots and `kind = "both"`, ROHF → ROHF then
+/// ROHF → UHF there; NaN-filled.
 fn rohf(case: &str) -> Config {
     let runs = common::runs();
     let fixture = std::fs::read_to_string(runs.join(format!("{case}.toml"))).unwrap();
-    let text = format!("input = \"{case}\"\n{fixture}[scf.stability]\nroots = 3\n");
+    let text =
+        format!("input = \"{case}\"\n{fixture}[scf.stability]\nroots = 3\nkind = \"both\"\n");
     let mut config = Config::parse(&text, &runs).unwrap();
     config.output = None;
     config.resources.nan_fill = true;
@@ -153,12 +155,14 @@ fn rohf(case: &str) -> Config {
 }
 
 /// The open shell `case`'s three lowest ROHF orbital Hessian eigenvalues
-/// against PySCF's dense DF ones of `gen_g_hop_rohf`'s product
-/// (`tests/data/rohf_stability_reference.py`, `rohf_stability.json`,
-/// where our product's layout and spin Fock matrices are checked against
-/// PySCF's in numpy) at the module's bar, the orbitals' term at `M_RO`'s
-/// largest eigenvalue over its lowest, every residual at or under the
-/// tolerance, and the solution stable.
+/// against PySCF's dense DF ones of `gen_g_hop_rohf`'s product, and
+/// ROHF → UHF's, of UHF's Hessian at the same orbitals, against
+/// `gen_g_hop_uhf`'s (`tests/data/rohf_stability_reference.py`,
+/// `rohf_stability.json`, where our products' layouts and spin Fock
+/// matrices are checked against PySCF's in numpy) at the module's bar,
+/// the orbitals' term at each Hessian's largest eigenvalue over `M_RO`'s
+/// lowest (the SCF's rotation is ROHF's), every residual at or under the
+/// tolerance, and the solution stable in both.
 fn rohfs_lowest_eigenvalues_match_pyscf(name: &str) {
     let _card = common::hold_the_card();
     let reference: serde_json::Value = serde_json::from_str(
@@ -178,43 +182,49 @@ fn rohfs_lowest_eigenvalues_match_pyscf(name: &str) {
         ),
         "{name}: the occupations"
     );
-    let check = run.plan.output(StabilityStep);
-    let check = check.singlet().expect("ROHF's check is the default kind's");
-    let (want, gaps) = (
-        floats(case, "rohf", "eigenvalues"),
-        floats(case, "rohf", "gaps"),
-    );
-    let largest = case["rohf"]["largest"].as_f64().unwrap();
-    let orbitals = 4.0 * largest * (1e-10 + 1e-10) / want[0];
-    println!(
-        "{name}: {} Davidson iterations, {} J/K passes",
-        check.iterations(),
-        check.passes()
-    );
-    let roots = check.eigenvalues().iter().zip(check.residuals());
-    for (j, (&got, &r)) in roots.enumerate() {
-        let bar = r * r / gaps[j] + orbitals;
+    let out = run.plan.output(StabilityStep);
+    let lowest = floats(case, "rohf", "eigenvalues")[0];
+    for (kind, check) in [("rohf", out.singlet()), ("uhf", out.triplet())] {
+        let check = check.expect("kind = \"both\" makes both checks");
+        let (want, gaps) = (
+            floats(case, kind, "eigenvalues"),
+            floats(case, kind, "gaps"),
+        );
+        let largest = case[kind]["largest"].as_f64().unwrap();
+        let orbitals = 4.0 * largest * (1e-10 + 1e-10) / lowest;
         println!(
-            "{name} root {j}: {got:.12} against PySCF {:.12}, |r| {r:.2e}, |off| {:.2e} \
-             against {bar:.2e}",
-            want[j],
-            (got - want[j]).abs()
+            "{name}, {kind}: {} Davidson iterations, {} J/K passes",
+            check.iterations(),
+            check.passes()
         );
-        assert!(r <= tolerance, "{name} root {j}: |r| {r:e}");
-        assert!(
-            (got - want[j]).abs() <= bar,
-            "{name} root {j}: {got} against {} at {bar:e}",
-            want[j]
-        );
+        let roots = check.eigenvalues().iter().zip(check.residuals());
+        for (j, (&got, &r)) in roots.enumerate() {
+            let bar = r * r / gaps[j] + orbitals;
+            println!(
+                "{name} {kind} root {j}: {got:.12} against PySCF {:.12}, |r| {r:.2e}, |off| \
+                 {:.2e} against {bar:.2e}",
+                want[j],
+                (got - want[j]).abs()
+            );
+            assert!(r <= tolerance, "{name} {kind} root {j}: |r| {r:e}");
+            assert!(
+                (got - want[j]).abs() <= bar,
+                "{name} {kind} root {j}: {got} against {} at {bar:e}",
+                want[j]
+            );
+        }
+        assert!(check.stable(), "{name}, {kind}");
     }
-    assert!(check.stable(), "{name}");
+    assert!(out.stable(), "{name}");
 }
 
 /// The water cation, a doublet (one open orbital), at
-/// `rohfs_lowest_eigenvalues_match_pyscf`'s bar. Catches an open product
-/// off PySCF's (a spin's Fock block or J/K weight wrong, a class's
-/// rotation dropped or summed twice, a layout's offset) and a
-/// preconditioner or start that converges to a higher root. Needs a GPU.
+/// `rohfs_lowest_eigenvalues_match_pyscf`'s bar, ROHF's and ROHF → UHF's.
+/// Catches an open or external product off PySCF's (a spin's Fock block
+/// or J/K weight wrong, a class's rotation dropped or summed twice, a
+/// layout's offset or leading dimension), a mode's solve in another's
+/// tenants, and a preconditioner or start that converges to a higher
+/// root. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cations_rohf_eigenvalues_match_pyscf() {

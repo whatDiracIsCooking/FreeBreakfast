@@ -1,5 +1,6 @@
 """steps/tests/data/rohf_stability.json, the ROHF orbital Hessian's
-generated reference (`rohf_stability_reference.py`, #2513): its generator
+generated reference (`rohf_stability_reference.py`, #2513), and the
+ROHF -> UHF check's beside it (#2990): its generator
 and stops, its tie to the committed runs whose SCF the device case loads,
 and the bar's quantities, with the standard library alone. Nothing here
 recomputes a Hessian.
@@ -44,9 +45,11 @@ def test_the_bars_quantities_are_recorded():
     for name, case in REFERENCE["cases"].items():
         n, a, b = case["nao"], case["n_alpha"], case["n_beta"]
         assert case["rotations"] == (n - b) * b + (n - a) * (a - b), name
-        rohf = case["rohf"]
-        values = rohf["eigenvalues"]
-        assert len(values) == len(rohf["gaps"]) == 3, name
-        assert values == sorted(values), name
-        assert 0 < values[0] < rohf["largest"], f"{name}: stable, the lowest positive"
-        assert all(g > 0 for g in rohf["gaps"]), name
+        assert case["uhf_rotations"] == (n - a) * a + (n - b) * b, name
+        for kind in ("rohf", "uhf"):
+            lowest = case[kind]
+            values = lowest["eigenvalues"]
+            assert len(values) == len(lowest["gaps"]) == 3, (name, kind)
+            assert values == sorted(values), (name, kind)
+            assert 0 < values[0] < lowest["largest"], f"{name}, {kind}: stable"
+            assert all(g > 0 for g in lowest["gaps"]), (name, kind)

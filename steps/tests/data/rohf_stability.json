@@ -1,5 +1,5 @@
 {
- "description": "PySCF DF-ROHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-10, internally stable) over this tree's data/basis and data/aux_basis files, at the committed runs' geometries: the lowest eigenvalues of the ROHF orbital Hessian M_RO (newton_ah.gen_g_hop_rohf's product; stability.rohf_internal's Hessian over 2), dense, each one's distance to the rest of the spectrum, and the largest eigenvalue (hartree)",
+ "description": "PySCF DF-ROHF (spherical, conv_tol 1e-12, conv_tol_grad 1e-10, internally stable) over this tree's data/basis and data/aux_basis files, at the committed runs' geometries: the lowest eigenvalues of the ROHF orbital Hessian M_RO (newton_ah.gen_g_hop_rohf's product; stability.rohf_internal's Hessian over 2), and of the UHF one at the same orbitals, the ROHF -> UHF check's (newton_ah.gen_g_hop_uhf's product; stability.uhf_internal's Hessian over 2), dense, each one's distance to the rest of the spectrum, and the largest eigenvalue (hartree)",
  "provenance": {
   "pyscf": "2.14.0",
   "numpy": "2.5.4",
@@ -19,19 +19,33 @@
    "n_alpha": 5,
    "n_beta": 4,
    "rotations": 99,
-   "energy": -75.6273437521808,
+   "energy": -75.62734375218076,
    "rohf": {
     "eigenvalues": [
-     0.082711079947271,
-     0.24602241230119423,
-     0.5697061427958976
+     0.08271107994743368,
+     0.24602241230115346,
+     0.5697061427966809
     ],
     "gaps": [
-     0.16331133235392323,
-     0.16331133235392323,
-     0.09419426778443196
+     0.16331133235371978,
+     0.16331133235371978,
+     0.09419426778504636
     ],
-    "largest": 47.83635609693078
+    "largest": 47.83635609693249
+   },
+   "uhf_rotations": 175,
+   "uhf": {
+    "eigenvalues": [
+     0.07305700665815214,
+     0.23441338600247774,
+     0.4533523091327596
+    ],
+    "gaps": [
+     0.16135637934432562,
+     0.16135637934432562,
+     0.03834977851008825
+    ],
+    "largest": 23.922245196861166
    }
   },
   "ch2_ccpvdz": {
@@ -44,19 +58,33 @@
    "n_alpha": 5,
    "n_beta": 3,
    "rotations": 101,
-   "energy": -38.921392280749004,
+   "energy": -38.921392280749075,
    "rohf": {
     "eigenvalues": [
-     0.28001987386919863,
-     0.30543493668452765,
-     0.3131444532523033
+     0.28001987386921645,
+     0.30543493668452637,
+     0.313144453252308
     ],
     "gaps": [
-     0.025415062815329015,
-     0.007709516567775632,
-     0.007709516567775632
+     0.02541506281530992,
+     0.007709516567781627,
+     0.007709516567781627
     ],
-    "largest": 27.291123971840467
+    "largest": 27.291123971840452
+   },
+   "uhf_rotations": 158,
+   "uhf": {
+    "eigenvalues": [
+     0.27314996459571694,
+     0.2823706915601642,
+     0.2987428590839153
+    ],
+    "gaps": [
+     0.009220726964447257,
+     0.009220726964447257,
+     0.014271064738409611
+    ],
+    "largest": 13.646872614514772
    }
   }
  }
