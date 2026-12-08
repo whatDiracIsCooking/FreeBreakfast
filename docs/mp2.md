@@ -86,10 +86,12 @@ Two steps of `fb-steps` after the SCF, one to a file under
   its report prints them with the SCS energy and the frozen count.
 
 `calculation = "mp2_gradient"` and `"mp2_hessian"` plan `mp2_pairs` and
-no `mp2`: their `mp2_density` takes the same pair energies from its own
-rows of `(ia|jb)`, sums them in the same order, and reports and writes
-the energy in `mp2`'s place, held to `mp2`'s at the placements' bar
-below ([`mp2_gradient.md`](mp2_gradient.md), "Steps").
+`mp2` too, and `mp2` reads their `mp2_density` optionally: that step
+takes the same pair energies from its own rows of `(ia|jb)` and sums
+them in the same order, held to `mp2`'s at the placements' bar below,
+and `mp2` copies them from it in place of a walk of its own, then
+reports and writes the energy as here ([`mp2_gradient.md`](mp2_gradient.md),
+"Steps").
 
 The step makes one host wait of its own a GPU, on that GPU's thread:
 the read of its pair energies after its last enqueue, beside the pair

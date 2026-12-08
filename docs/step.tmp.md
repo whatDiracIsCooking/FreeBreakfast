@@ -448,8 +448,8 @@ What #2906 settled:
 
 ### Reads and the optional read
 
-State: built (#2905) for `mo_store`; `mp2`'s read of `mp2_density`
-milestone 2, and the refusal of an unrequested table with the registry.
+State: built (#2905) for `mo_store` and (#2910) for `mp2`'s read of
+`mp2_density`; the refusal of an unrequested table with the registry.
 
 **An optional read is `Option<S>` in `Reads`.** `view.read_optional(S)`
 reads it and returns an `Option`: the `Output` where `S` is planned,
@@ -484,8 +484,9 @@ wanted it, its readers testing for an empty `Output`.
   pairs itself. `mp2` alone writes `mp2.json` and `pair_energies.npy`,
   and `mp2_density` stops writing them. So `[mp2]` requests its method's
   energy by rule 2 with no case in the planner, one pair walk and one
-  writer of each file. Today `plan` leaves `mp2` out of those chains
-  ([`mp2_gradient.md`](mp2_gradient.md), "Steps").
+  writer of each file ([`mp2_gradient.md`](mp2_gradient.md), "Steps").
+  `mp2_density`'s load reads no energy, so after it `mp2` walks the
+  pairs itself, and `mp2` charges its pair phase's scratch either way.
 
 ### Demands and requests
 

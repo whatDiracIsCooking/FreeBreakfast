@@ -7,8 +7,8 @@
 //!   Hessian steps, and none of the DF-RHF gradient's or Hessian's other
 //!   steps; `mp2_gradient` and `mp2_hessian` write by default and the other
 //!   steps do not; `[hessian] tolerance` is 1e-10 unless the table sets it;
-//!   no `mp2` is planned, `mp2_density` giving the energy, and it reads
-//!   `scf` and `mp2_pairs` alone.
+//!   `mp2` reads `mp2_density`, whose walk gives the energy, and
+//!   `mp2_density` reads `scf` and `mp2_pairs` alone.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"`, a
 //!   `[hessian] load` or `write`, whose files are `[mp2_hessian]`'s, a
 //!   `[hessian] moment_derivatives` past the dipole, and a `[gradient]`,
@@ -119,23 +119,28 @@ fn waters_chain_is_planned_and_budgeted() {
     the_density_phase_gives_the_energy(&plan);
 }
 
-/// No `mp2` in `plan`: `mp2_density`'s walk gives the energy
-/// (`docs/mp2_gradient.md`, "Steps"), and it reads `scf` and `mp2_pairs`
-/// alone.
+/// `mp2` in `plan` reading `mp2_density`, whose walk gives the energy
+/// (`docs/mp2_gradient.md`, "Steps"), and `mp2_density` reading `scf` and
+/// `mp2_pairs` alone.
 fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     let edges = plan.edges();
-    assert!(
-        edges.iter().all(|(name, _)| *name != "mp2"),
-        "mp2 is planned: {edges:?}"
+    let reads = |step: &str| {
+        let mut reads = (edges.iter().find(|(name, _)| *name == step))
+            .map(|(_, reads)| reads.clone())
+            .unwrap_or_else(|| panic!("{step} is planned: {edges:?}"));
+        reads.sort_unstable();
+        reads
+    };
+    assert_eq!(
+        reads("mp2"),
+        ["mp2_density", "mp2_pairs", "scf"],
+        "mp2's reads"
     );
-    let reads = edges
-        .iter()
-        .find(|(name, _)| *name == "mp2_density")
-        .map(|(_, reads)| reads)
-        .expect("mp2_density is planned");
-    let mut reads = reads.clone();
-    reads.sort_unstable();
-    assert_eq!(reads, ["mp2_pairs", "scf"], "mp2_density's reads");
+    assert_eq!(
+        reads("mp2_density"),
+        ["mp2_pairs", "scf"],
+        "mp2_density's reads"
+    );
 }
 
 /// A `[hessian] tolerance` the table sets is kept, looser or tighter.

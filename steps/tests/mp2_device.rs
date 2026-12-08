@@ -35,6 +35,13 @@
 //!   part across the GPUs, at rounding, under the same worst case of the
 //!   pair sum. It is no bitwise check.
 //!
+//! - **The gradient's chain against the energy's run, 1e-11 Eh** on every
+//!   energy of `mp2.json` and every pair energy of `pair_energies.npy`:
+//!   the chain's `mp2` takes them from `mp2_density`'s walk, the same
+//!   pairs summed in the same order from the density phase's tiles, a
+//!   placement's difference under the same worst case. It is no bitwise
+//!   check.
+//!
 //! `frozen_core = true` is the count it resolves to and nothing else
 //! (`Mp2Table::frozen`, which `mp2_host.rs` holds), so the run under `true`
 //! and the run under water's `1` are one plan; they are compared here at
@@ -451,4 +458,74 @@ fn the_steps_round_trip_through_their_files() {
         bits(&[out.opposite_spin(), out.same_spin(), out.energy()])
     };
     assert_eq!(scalars(&loaded), scalars(&first), "E_os, E_ss and E");
+}
+
+/// The gradient's chain walks the pairs once (`docs/mp2_gradient.md`,
+/// "Steps"): water with its core frozen, its SCF loaded from the
+/// `h2o_skew_ccpvdz` run directory, under `"mp2_gradient"` and under
+/// `"mp2"`, each writing its files, under `sync_stages`. The chain's `mp2`
+/// takes the energy from `mp2_density`'s walk: its report line says so
+/// and its timing row holds none of the pair phase's stages, which the
+/// `"mp2"` run's holds. Its `mp2.json` and `pair_energies.npy` are the
+/// `"mp2"` run's, the energies and every pair energy at
+/// [`PLACEMENT_BAR`], since the density phase's walk sums the same pairs
+/// in the same order from another gemm's tiles, and every other field
+/// equal: the two runs' files are not compared bitwise.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_gradients_chain_takes_the_energy_from_mp2_density() {
+    let _card = common::hold_the_card();
+    let written = |gradient: bool, name: &str| {
+        let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
+        if gradient {
+            config.calculation = Some(Calculation::Mp2Gradient);
+            *config.options_mut::<fb_steps::GradientStep>() = fb_steps::GradientTable::default();
+        }
+        config.sync_stages = true;
+        let dir = common::fresh_output(name);
+        config.output = Some(dir.clone());
+        (ran(config), dir)
+    };
+    let (energy, energy_dir) = written(false, "mp2_device_energy_files");
+    let (chain, chain_dir) = written(true, "mp2_device_chain_files");
+
+    let stages = |run: &Run| {
+        let mp2 = (run.steps.iter())
+            .find(|t| t.name == "mp2")
+            .expect("mp2 ran");
+        mp2.scopes.iter().map(|r| r.name).collect::<Vec<_>>()
+    };
+    assert!(stages(&energy).contains(&"pairs"), "{:?}", stages(&energy));
+    assert!(stages(&chain).is_empty(), "the chain's mp2 walks no pairs");
+    let report = chain.report();
+    assert!(
+        report
+            .iter()
+            .any(|l| l.starts_with("mp2: ")
+                && l.ends_with("the energy taken from mp2_density's walk")),
+        "{report:#?}"
+    );
+
+    let record = |dir: &std::path::Path| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join("mp2.json")).unwrap()).unwrap()
+    };
+    let (want, got) = (record(&energy_dir), record(&chain_dir));
+    let fields = want.as_object().expect("mp2.json is an object");
+    assert_eq!(fields.len(), got.as_object().unwrap().len(), "{got}");
+    for (key, value) in fields {
+        if value.is_f64() {
+            let miss = (got[key].as_f64().unwrap() - value.as_f64().unwrap()).abs();
+            println!("mp2.json {key}: {miss:.1e} off the energy's run");
+            assert!(miss <= PLACEMENT_BAR, "{key}: {got} against {want}");
+        } else {
+            assert_eq!(got[key], *value, "{key}");
+        }
+    }
+    let pairs =
+        |dir: &std::path::Path| fb_io::npy::read_npy(&dir.join("pair_energies.npy")).unwrap();
+    let (want, got) = (pairs(&energy_dir), pairs(&chain_dir));
+    assert_eq!(got.shape, want.shape, "pair_energies.npy's shape");
+    let off = common::max_abs_difference(&got.data, &want.data);
+    println!("pair_energies.npy: {off:.1e} off the energy's run");
+    assert!(off <= PLACEMENT_BAR, "a pair energy off by {off:e}");
 }
