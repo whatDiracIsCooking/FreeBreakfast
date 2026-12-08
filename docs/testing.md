@@ -2003,8 +2003,8 @@ defaults.
 
 The best fuzz target in the tree is the packing (`fb_core::pack`). It is
 pure, CPU-only, and its invariant is short to state: two steps' scratch
-regions share bytes only if the DAG orders them or they hold one
-manager's lock. Beside it are the
+regions share bytes only if the DAG orders them or they hold one lock,
+a manager's or a GPU's. Beside it are the
 budget's ledger and an `Output` buffer's tenant records, whose promises
 are contracts too ("Postconditions and invariants", above). Each is
 driven by a [`proptest`](https://crates.io/crates/proptest) property that

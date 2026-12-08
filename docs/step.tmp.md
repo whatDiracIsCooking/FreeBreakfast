@@ -871,9 +871,10 @@ is refused in budget mode.
 - **The lock level is the step's.** The step's task holds its semaphores
   from before the NaN fill until after the step-end sync, and they are
   released after that sync, never before. The budget's packer counts on
-  it: steps under one manager's lock never run at once, so their scratch
-  may share bytes ([`memory.md`](memory.md), "Step scratch"). Per-task
-  locks inside a step are declined.
+  it: steps under one lock, a manager's or a GPU's, never run at once, so
+  their scratch may share bytes
+  ([`memory.md`](memory.md), "Step scratch"). Per-task locks inside a
+  step are declined.
 - **`Mutex<GpuResources>` stays**, for the exclusive access a handle
   needs, and is never contended: the semaphore is what orders steps. The
   wrapper's take is a `try_lock` that counts a contended take on the
