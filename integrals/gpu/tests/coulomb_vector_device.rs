@@ -282,7 +282,7 @@ impl Step<Run> for EriS {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut Eri,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -368,7 +368,7 @@ impl Step<Run> for VectorProbe {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut VectorOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -433,7 +433,7 @@ impl Step<Run> for HfProbe {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut HfOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -919,7 +919,7 @@ impl Step<Run> for FitStep {
         Ok(StoreOutput::new(s, budget))
     }
 
-    fn run(
+    fn compute(
         out: &mut StoreOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -960,7 +960,7 @@ impl Step<Run> for ThreeCenterStep {
         Ok(StoreOutput::new(s, budget))
     }
 
-    fn run(
+    fn compute(
         out: &mut StoreOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -1004,7 +1004,7 @@ impl Step<Run> for BothStep {
         Ok(StoreOutput::new(s, budget))
     }
 
-    fn run(
+    fn compute(
         out: &mut StoreOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,

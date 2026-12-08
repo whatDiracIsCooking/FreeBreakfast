@@ -141,7 +141,7 @@ impl Step<MainBus> for Mp2GradientStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut Mp2GradientOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

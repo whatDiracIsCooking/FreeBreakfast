@@ -289,7 +289,7 @@ impl Step<Run> for EriS {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut Eri,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -404,7 +404,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
@@ -1481,7 +1481,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut StoreOutput,
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,

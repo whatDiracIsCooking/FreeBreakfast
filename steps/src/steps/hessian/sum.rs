@@ -424,7 +424,7 @@ impl Step<MainBus> for HessianStep {
     /// `InvalidConfig` with no `[eri]`; the analysis's failures, its
     /// eigensolve's `Numerical`; the wrapper names the step. A file's
     /// `Io`.
-    fn run(
+    fn compute(
         out: &mut HessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

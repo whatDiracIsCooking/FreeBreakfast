@@ -768,7 +768,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// The manager's, the phase's, a gemm's, a trsm's or a copy's failure;
     /// the wrapper names the step. A file's `Io`.
     #[allow(clippy::too_many_lines, reason = "the loop, in its order")]
-    fn run(
+    fn compute(
         out: &mut Mp2HessianAmplitudesOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

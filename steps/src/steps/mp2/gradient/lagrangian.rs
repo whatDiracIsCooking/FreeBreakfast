@@ -241,7 +241,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
     ///
     /// # Errors
     /// [`Lagrangian::run`]'s; the wrapper names the step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut Mp2LagrangianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

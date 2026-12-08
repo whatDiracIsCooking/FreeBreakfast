@@ -167,7 +167,7 @@ impl Step<MainBus> for Mp2PairsStep {
     /// # Errors
     /// The transform's ([`EriManager::transform`]); the wrapper names the
     /// step. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut Mp2PairsOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

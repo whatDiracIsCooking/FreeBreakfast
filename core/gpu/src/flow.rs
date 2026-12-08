@@ -69,7 +69,7 @@
 //!     type Reads = ();
 //!     fn slot(bus: &Run) -> &Slot<usize> { &bus.n }
 //!     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
-//!     fn run(n: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+//!     fn compute(n: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 //!         *n = 21;
 //!         Ok(())
 //!     }
@@ -83,7 +83,7 @@
 //!     type Reads = (N,);
 //!     fn slot(bus: &Run) -> &Slot<usize> { &bus.twice }
 //!     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> { Ok(0) }
-//!     fn run(out: &mut usize, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+//!     fn compute(out: &mut usize, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 //!         *out = 2 * *view.read(N);
 //!         Ok(())
 //!     }
@@ -393,7 +393,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     ///
     /// # Errors
     /// The step's failure: the steps that read it are then skipped.
-    fn run(
+    fn compute(
         out: &mut Self::Output,
         view: &View<'_, B, Self>,
         held: &mut Held<'_>,
@@ -519,7 +519,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 /// #     type Reads = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -532,7 +532,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7);
 ///     fn demands(_: &(), _: usize, on: &mut Demands<'_, Run, Self>) {
 ///         on.bytes(A, 1 << 20, 0);
 ///     }
-///     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         Ok(())
 ///     }
 /// }
@@ -589,7 +589,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 /// #     type Reads = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -599,7 +599,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 ///     type Reads = (); // A is not named
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-///     fn run(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///     fn compute(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         *out = *view.read(A);
 ///         Ok(())
 ///     }
@@ -632,7 +632,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 /// #     type Reads = ();
 /// #     fn slot(bus: &Run) -> &Slot<f64> { &bus.a }
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-/// #     fn run(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -642,7 +642,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 ///     type Reads = (Option<A>,);
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-///     fn run(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///     fn compute(out: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         *out = *view.read(A); // view.read_optional(A) compiles
 ///         Ok(())
 ///     }
@@ -671,7 +671,7 @@ impl<B: Bus, S: Step<B>> Demands<'_, B, S> {
 ///     type Reads = ();
 ///     fn slot(bus: &Run) -> &Slot<f64> { &bus.b }
 ///     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
-///     fn run(_: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
+///     fn compute(_: &mut f64, view: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status {
 ///         let _gpu0 = view.bus.locks().gpus[0].lock();
 ///         Ok(())
 ///     }

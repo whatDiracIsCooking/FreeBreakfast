@@ -154,7 +154,7 @@ impl Step<MainBus> for OneElectronHessianStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut OneElectronHessianOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

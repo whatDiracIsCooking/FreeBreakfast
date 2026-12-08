@@ -107,7 +107,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // large host data, which belongs in a `HeapSlab`.
     // Inside a step context, so its scopes record into its rows.
     let ((ran, largest), scopes) = collect(S::NAME, bus.sync_stages(), || {
-        AllocationRecord::watch(|| S::run(output, &view, &mut held, streams, &lease))
+        AllocationRecord::watch(|| S::compute(output, &view, &mut held, streams, &lease))
     });
     let run = start.elapsed();
     // The wrapper's sync, then the locks: a finished node is finished

@@ -297,7 +297,7 @@ impl Step<MainBus> for HessianShellStep {
     ///
     /// # Errors
     /// A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut HessianShellOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

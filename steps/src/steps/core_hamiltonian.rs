@@ -95,7 +95,7 @@ impl Step<MainBus> for CoreHamiltonianStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut CoreHamiltonianOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

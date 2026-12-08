@@ -712,7 +712,7 @@ mod tests {
             })
         }
 
-        fn run(
+        fn compute(
             out: &mut Solved,
             view: &View<'_, Run, Self>,
             held: &mut Held<'_>,

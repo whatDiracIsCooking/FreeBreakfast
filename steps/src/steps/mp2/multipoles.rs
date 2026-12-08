@@ -64,7 +64,7 @@ impl Step<MainBus> for Mp2MultipolesStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[multipoles]`; a file's `Io`.
-    fn run(
+    fn compute(
         out: &mut MultipolesOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

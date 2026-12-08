@@ -448,7 +448,7 @@ impl Step<MainBus> for CubicResponseStep {
     /// # Errors
     /// The manager's calls', a copy's, a gemm's or a trsm's failure.
     #[allow(clippy::too_many_lines, reason = "the groups, in order")]
-    fn run(
+    fn compute(
         out: &mut CubicResponseOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

@@ -466,7 +466,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         clippy::too_many_lines,
         reason = "the calls and products, in their order"
     )]
-    fn run(
+    fn compute(
         out: &mut Mp2HessianResponseOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

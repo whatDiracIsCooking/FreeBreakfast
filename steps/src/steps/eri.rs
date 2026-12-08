@@ -254,7 +254,7 @@ impl Step<MainBus> for EriStep {
         Ok(Eri::Df(manager))
     }
 
-    fn run(
+    fn compute(
         out: &mut Eri,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
@@ -540,7 +540,7 @@ pub(crate) mod tests {
             })
         }
 
-        fn run(
+        fn compute(
             out: &mut ProbeOutput,
             view: &View<'_, MainBus, Self>,
             held: &mut Held<'_>,

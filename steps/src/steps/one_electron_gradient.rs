@@ -128,7 +128,7 @@ impl Step<MainBus> for OneElectronGradientStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut OneElectronGradientOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

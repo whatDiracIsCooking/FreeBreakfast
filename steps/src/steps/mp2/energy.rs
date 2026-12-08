@@ -196,7 +196,7 @@ impl Step<MainBus> for Mp2Step {
     /// # Errors
     /// A share's ([`PairPhase::run_share`]) or a copy's failure, the first
     /// GPU's in GPU order; `InvalidConfig` with no device. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut Mp2Output,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

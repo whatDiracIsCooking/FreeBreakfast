@@ -479,7 +479,7 @@ impl Step<MainBus> for ScfStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut ScfOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

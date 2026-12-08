@@ -102,7 +102,7 @@ impl Step<MainBus> for GradientStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`. A file's `Io`.
-    fn run(
+    fn compute(
         out: &mut GradientOutput,
         view: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,

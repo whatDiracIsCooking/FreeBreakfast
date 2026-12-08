@@ -221,7 +221,7 @@ impl Step<MainBus> for GuessStep {
         })
     }
 
-    fn run(
+    fn compute(
         out: &mut GuessOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,

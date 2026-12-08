@@ -392,7 +392,7 @@ impl Step<MainBus> for DfHessianStep {
     /// step. A file's `Io`.
     ///
     /// [`EriManager::hessian`]: crate::EriManager::hessian
-    fn run(
+    fn compute(
         out: &mut DfHessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
