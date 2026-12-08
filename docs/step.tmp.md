@@ -591,7 +591,10 @@ last conversion issue removes: `load` calls `compute` and `write` does
 nothing, so a step not yet converted still branches on its load and
 writes its files inside `compute`. Converted: `overlap`, `metric`,
 `core_hamiltonian`, `orthogonalizer`, `guess`, `hessian_shell`,
-`one_electron_gradient` and `one_electron_hessian`. The bus says which
+`one_electron_gradient`, `one_electron_hessian`, and the cubic's four,
+`one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic` (#2917),
+the last with its record still its own until the record `File` lands.
+The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.
@@ -650,7 +653,7 @@ a file the blocking write would have saved.
 
 State: today (#2907) for the list, `Entry::files` returning a
 `steps::files::File` each, and the generic `files::load` and
-`files::write`, which the eight converted steps use; the other steps
+`files::write`, which the converted steps use; the other steps
 declare their files as their own (`files::own`), name and shape alone,
 which the generic load and write pass by, until each converts.
 A `File` is one of: a host array of the `Output` (`File::host`, its two
@@ -660,10 +663,16 @@ downloaded from gpu0 through the step's pinned staging when written and
 uploaded to every copy when loaded, the staging declared by
 `files::declare_staging` in the step's `mem_budget`; and a JSON record,
 built from the `Output` and read back into it, which no converted step
-has yet. A host-built step (`overlap`, `metric`, `core_hamiltonian`,
+has yet: `cubic` declares `cubic.json` as its own beside its arrays and
+its `load` and `write` read and write it after the generic ones. A
+host-built step (`overlap`, `metric`, `core_hamiltonian`,
 the SAD `guess`) declares its file as its host copy, kept when it
 writes, and keeps a `load` body of its own, which packs the file's
-triangle into its staging and uploads it: the rebuilt part.
+triangle into its staging and uploads it: the rebuilt part. So does
+`cubic`, whose `load` transforms the tensor it read into the normal
+modes again. The cubic's three part steps' terms are host arrays in C
+order (`cubes::cube_files`), so they write no `load` or `write` body
+but the two calls of the generic ones.
 
 **A step's files are one declarative list**: each file's name, its shape
 from the dimensions and the options, and the accessor of the `Output`'s

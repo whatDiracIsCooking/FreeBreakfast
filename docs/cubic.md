@@ -520,9 +520,14 @@ hessian_shell ─┬─ one_electron_cubic
 Each of the three part steps has its table, `[one_electron_cubic]`,
 `[df_cubic]` and `[cubic_response]`, `load` and `write` alone, its
 files off by default: each part `(3 n_atom)³` in C order as held
-([`step_files.md`](step_files.md), "Files"), written at the step's end
-and read in place of its work by its load, which writes the bytes it
-read. A loaded `cubic_response` makes no pass over B.
+([`step_files.md`](step_files.md), "Files"), a host array of the step's
+file list, written by the generic write at the step's end and read into
+the same buffers by the generic load in place of its work
+([`step.tmp.md`](step.tmp.md), "compute, load and write"), so a loaded
+step writes the bytes it read (#2917). A loaded `cubic_response` makes
+no pass over B. `cubic`'s `cubic.npy` and, under `[cubic] terms`, its
+groups are its list's host arrays too; its load reads the tensor and
+`cubic.json`'s two checks and transforms the tensor again.
 
 `hessian_response` keeps its first-order stacks for them where they
 request them (#2797, #2919), its stacks written as
@@ -616,6 +621,7 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 | `cubic`, the config, the files, the example | `steps/src/steps/cubic.rs`, `examples/cubic.toml` | #2806 |
 | The tensor against the references | `steps/tests/cubic_device.rs` | #2807 |
 | The measured table | "What a run measured" | #2808 |
+| The four steps onto `compute`, `load` and `write`, their files one list | `steps/src/steps/cubes.rs`, `steps/src/steps/cubic.rs`, `steps/src/steps/cubic/record.rs` | #2917 |
 
 ### What a run measured
 

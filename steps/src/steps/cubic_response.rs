@@ -84,9 +84,10 @@
 //! sized within, at `info`, or at `warn` for a run of one atom short of
 //! every one, as `hessian_response` logs its batch.
 //!
-//! **Its files** ([`RESPONSE`]), each a group `(3 n_atom)³` in C order as
-//! held, written under `[cubic_response] write` and read by its load
-//! ([`cubes`]), which makes no pass over B.
+//! **Its files** ([`cube_files`]), each a group `(3 n_atom)³` in C order
+//! as held, written by the generic write under `[cubic_response] write`
+//! and read into the groups by the generic load, which makes no pass
+//! over B.
 
 use std::ops::Range;
 
@@ -104,7 +105,8 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cubes::{RESPONSE, cube_files, cubes, extents_fit, sum_splits, triple};
+use crate::files::{self, File, HostArray};
+use crate::steps::cubes::{cube_files, extents_fit, sum_splits, triple};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::HessianResponseStep;
@@ -466,12 +468,6 @@ impl Step<MainBus> for CubicResponseStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let terms = |o: &mut CubicResponseOutput| {
-            cubes::<Self>(shared, &RESPONSE, [&mut o.e1[..], &mut o.e0[..]])
-        };
-        if shared.loads(Self::NAME) {
-            return terms(out);
-        }
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let basis = &shared.basis;
@@ -1017,14 +1013,38 @@ impl Step<MainBus> for CubicResponseStep {
         drop(one);
         sum_splits(x, &mut out.e1);
         out.passes = passes;
-        terms(out)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut CubicResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &CubicResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
 /// Its two groups' files (the module doc's "Its files").
 impl Entry for CubicResponseStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(cube_files(&RESPONSE, dims))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<CubicResponseOutput>> {
+        let groups: [(&str, HostArray<CubicResponseOutput>); 2] = [
+            ("cubic_response_e1.npy", (|o| &o.e1, |o| &mut o.e1)),
+            ("cubic_response_e0.npy", (|o| &o.e0, |o| &mut o.e0)),
+        ];
+        cube_files(dims, groups)
     }
 }

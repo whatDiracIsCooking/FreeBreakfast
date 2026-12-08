@@ -23,9 +23,9 @@
 //! ⅙ Σ φ_ijk q_i q_j q_k`, the convention of the VPT2 literature). An
 //! imaginary mode enters by its modulus.
 //!
-//! **Its files** (`docs/step_files.md`, "Files"), written at the step's
-//! end when it writes (on by default), each under a temporary name then
-//! renamed: `cubic.npy`, the symmetrized tensor, exactly symmetric, so its
+//! **Its files** (`docs/step_files.md`, "Files"), its list in
+//! [`record`], written by the generic write when it writes (on by
+//! default), each under a temporary name then renamed: `cubic.npy`, the symmetrized tensor, exactly symmetric, so its
 //! Fortran order is its C order; and `cubic.json`, whose `asymmetry` and
 //! `sum_rule` a load reads and whose `max_abs`, `normal_modes` and `terms`
 //! are a report's. Under `[cubic] terms` each group is written apart as
@@ -33,7 +33,6 @@
 //! the tensor and its two checks in place of the sum, and transforms it
 //! again; a load beside `[cubic] terms` is refused at setup.
 
-use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{part, part_mut};
@@ -41,15 +40,17 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_file, read_record, write_file};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_record};
 use crate::write::write_json;
+
+mod record;
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -193,7 +194,7 @@ impl Step<MainBus> for CubicStep {
     /// past a 32-bit index; syevd's size query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
         let options = shared.options::<Self>();
-        if shared.config.loads(Self::NAME) {
+        if options.load {
             if options.terms {
                 return Err(Error::config(
                     "[cubic] load = true: [cubic] terms = true writes groups no file a load \
@@ -228,13 +229,13 @@ impl Step<MainBus> for CubicStep {
         })
     }
 
-    /// The groups' sum, its checks and its symmetrized form on the host,
-    /// or, loading, the tensor and its checks from the step's files; then
-    /// the harmonic analysis of the Hessian and the transform on gpu0.
+    /// The groups' sum, its checks and its symmetrized form on the host;
+    /// then the harmonic analysis of the Hessian and the transform on
+    /// gpu0.
     ///
     /// # Errors
     /// The analysis's failures, its eigensolve's `Numerical`; an
-    /// enqueue's or the read's; the wrapper names the step. A file's `Io`.
+    /// enqueue's or the read's; the wrapper names the step.
     fn compute(
         out: &mut CubicOutput,
         view: &View<'_, MainBus, Self>,
@@ -242,19 +243,47 @@ impl Step<MainBus> for CubicStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
-        let x = 3 * shared.dims.n_atom;
-        if shared.loads(Self::NAME) {
-            read_file::<Self>(shared, FILE, &[x, x, x], &mut out.total)?;
-            let record: Record = read_record::<Self, _>(shared, RECORD)?;
-            (out.asymmetry, out.sum_rule) = (record.asymmetry, record.sum_rule);
-        } else {
+        {
             let _sum = scope!("sum and symmetrize");
             sum_groups(out, view);
         }
         let _modes = scope!(info, "normal modes");
-        normal_modes(out, view, held, scratch)?;
-        write_cubic_files(out, shared)
+        normal_modes(out, view, held, scratch)
+    }
+
+    /// The tensor and its two checks read by the generic load in place of
+    /// the sum, then transformed into the normal modes again: the rebuilt
+    /// part.
+    ///
+    /// # Errors
+    /// The generic load's; [`Self::compute`]'s of the transform.
+    fn load(
+        out: &mut CubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)?;
+        let shared = view.shared();
+        record::set(out, shared, read_record::<Self, _>(shared, RECORD)?)?;
+        let _modes = scope!(info, "normal modes");
+        normal_modes(out, view, held, scratch)
+    }
+
+    fn write(
+        out: &CubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)?;
+        let shared = view.shared();
+        match &shared.config.output {
+            Some(dir) => write_json(&dir.join(RECORD), &record::build(out, shared)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -450,23 +479,32 @@ fn normal_modes(
     Ok(())
 }
 
-/// `Φ_ijk` of hartree/(bohr³ Da^(3/2)) in the reduced coordinates, cm⁻¹,
-/// at the modes' wavenumbers `w` in cm⁻¹: `Φ / (m_u/m_e)^(3/2) / √|ω_i ω_j
-/// ω_k|` in hartree, ω in hartree, times the wavenumbers a hartree.
-fn reduced(phi: f64, w: [f64; 3]) -> f64 {
-    let per = WAVENUMBERS_PER_HARTREE;
-    let omega = w.iter().map(|f| f.abs() / per).product::<f64>().sqrt();
-    phi / ELECTRON_MASSES_PER_DALTON.powf(1.5) / omega * per
-}
-
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
 impl Entry for CubicStep {
     type Options = super::cubes::CubicTable;
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {
         let x = 3 * dims.n_atom;
-        crate::files::own([(RECORD, Vec::new()), (FILE, Vec::from([x, x, x]))])
+        let total: HostArray<CubicOutput> = (|o| &o.total, |o| &mut o.total);
+        let mut files = Vec::from([File::host(FILE, Vec::from([x, x, x]), false, total)]);
+        // The groups are written alone: a load beside `[cubic] terms` is
+        // refused in `mem_budget`, its message naming the two keys.
+        let options = config.options::<Self>();
+        if options.terms && !options.load {
+            let groups: [(&str, HostArray<CubicOutput>); 4] = [
+                ("cubic_e3.npy", (record::group::<0>, record::group_mut::<0>)),
+                ("cubic_e2.npy", (record::group::<1>, record::group_mut::<1>)),
+                ("cubic_e1.npy", (record::group::<2>, record::group_mut::<2>)),
+                ("cubic_e0.npy", (record::group::<3>, record::group_mut::<3>)),
+            ];
+            let shape = Vec::from([x, x, x]);
+            files.extend(groups.map(|(name, g)| File::host(name, shape.clone(), true, g)));
+        }
+        // The record is the step's own until the generic one's `File::record`
+        // lands (#2915): `load` and `write` read and write it beside the list.
+        files.extend(files::own([(RECORD, Vec::new())]));
+        files
     }
 
     fn lines(out: &CubicOutput, _: &Shared) -> Vec<String> {
@@ -481,86 +519,6 @@ impl Entry for CubicStep {
     }
 }
 
-/// `a`, `rows × cols` row by row, as nested rows.
-fn rows(a: &[f64], cols: usize) -> Value {
-    Value::from(
-        a.chunks_exact(cols.max(1))
-            .map(<[f64]>::to_vec)
-            .collect::<Vec<_>>(),
-    )
-}
-
-/// `cubic`'s files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"): `cubic.npy`, `(3 n_atom)³` float64,
-/// exactly symmetric; `cubic.json`: `asymmetry`, `sum_rule`, `max_abs`,
-/// `normal_modes` (`frequencies` in cm⁻¹, `modes`, L as `3 n_atom` rows of
-/// a value a mode in Da^(−1/2), `phi` and `phi_cm`, each `n_modes` nested
-/// thrice, and `units`), and under `[cubic] terms` `terms`, each group's
-/// Frobenius norm, for E3, E2 and E1 `df_cubic`'s Coulomb and exchange
-/// parts' too, with its `cubic_<group>.npy`. Nothing with `output`
-/// unset.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_cubic_files(out: &CubicOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = (config.output.as_ref()).filter(|_| config.writes(CubicStep::NAME)) else {
-        return Ok(());
-    };
-    let x = 3 * shared.dims.n_atom;
-    let shape = [x, x, x];
-    write_file::<CubicStep>(shared, FILE, &shape, out.total())?;
-    let m = out.n_modes;
-    let w = out.frequencies();
-    let phi = out.normal_mode_constants();
-    let phi_cm: Vec<f64> = (0..m * m * m)
-        .map(|n| reduced(phi[n], [w[n / (m * m)], w[(n / m) % m], w[n % m]]))
-        .collect();
-    let cube = |a: &[f64]| {
-        Value::from(
-            a.chunks_exact((m * m).max(1))
-                .map(|s| rows(s, m))
-                .collect::<Vec<_>>(),
-        )
-    };
-    // L, x × m column after column, as x rows of m.
-    let modes: Vec<f64> = (0..x * m).map(|n| out.modes[n / m + x * (n % m)]).collect();
-    let mut record = json!({
-        "asymmetry": out.asymmetry,
-        "sum_rule": out.sum_rule,
-        "max_abs": out.total.iter().fold(0.0_f64, |a, e| a.max(e.abs())),
-        "normal_modes": {
-            "frequencies": w,
-            "modes": rows(&modes, m),
-            "phi": cube(phi),
-            "phi_cm": cube(&phi_cm),
-            "units": {
-                "frequencies": "cm^-1",
-                "modes": "Da^-1/2",
-                "phi": "hartree/(bohr^3 Da^3/2)",
-                "phi_cm": "cm^-1",
-            },
-        },
-    });
-    if let Some(groups) = out.groups.as_ref() {
-        let mut terms = serde_json::Map::new();
-        for (name, group) in GROUPS.iter().zip(groups.chunks_exact(x * x * x)) {
-            let mut term = json!({ "norm": group.iter().map(|e| e * e).sum::<f64>().sqrt() });
-            if let Some([coulomb, exchange]) = GROUPS
-                .iter()
-                .position(|g| g == name)
-                .and_then(|g| out.parts.get(g))
-            {
-                (term["coulomb"], term["exchange"]) = (json!(coulomb), json!(exchange));
-            }
-            terms.insert((*name).to_owned(), term);
-            fb_io::npy::write_npy_c(&dir.join(format!("cubic_{name}.npy")), &shape, group)?;
-        }
-        record["terms"] = terms.into();
-    }
-    write_json(&dir.join(RECORD), &record)
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -568,8 +526,7 @@ mod tests {
         reason = "a test's host data, outside any step's run"
     )]
 
-    use super::{reduced, sum_rule, symmetrize};
-    use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
+    use super::{sum_rule, symmetrize};
 
     /// Symmetrizing sets each orbit to its mean, exactly symmetric, and
     /// reports the largest spread within an orbit; the sum rule sums the
@@ -687,16 +644,5 @@ mod tests {
         ] {
             assert!(error.message.contains(part), "{}", error.message);
         }
-    }
-
-    /// The reduced constant of a mode at 1 hartree of ω in atomic units:
-    /// Φ in hartree/(bohr³ m_e^(3/2)), so φ in cm⁻¹ is Φ's hartree times
-    /// the wavenumbers a hartree.
-    #[test]
-    fn the_reduced_constant_at_one_hartree_is_phi_in_atomic_units() {
-        let w = WAVENUMBERS_PER_HARTREE;
-        let phi = ELECTRON_MASSES_PER_DALTON.powf(1.5);
-        let got = reduced(phi, [w, -w, w]);
-        assert!((got / w - 1.0).abs() < 1e-14, "{got}");
     }
 }

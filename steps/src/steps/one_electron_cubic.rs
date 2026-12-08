@@ -42,9 +42,9 @@
 //! of weights. It logs at `info` the runs it took and their space.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each a term
-//! `(3 n_atom)³` in C order as held, E3's then E2's ([`ONE_ELECTRON`]), written
-//! at the step's end under `[one_electron_cubic] write` and read in place
-//! of the work by its load ([`cubes`]).
+//! `(3 n_atom)³` in C order as held, E3's then E2's ([`cube_files`]),
+//! written by the generic write under `[one_electron_cubic] write` and
+//! read into the terms by the generic load.
 
 use std::ops::Range;
 
@@ -61,7 +61,8 @@ use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 use fb_basis::molecule::nuclear_repulsion_cubic_into;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cubes::{ONE_ELECTRON, cube_files, cubes, sum_splits};
+use crate::files::{self, File, HostArray};
+use crate::steps::cubes::{cube_files, rotate, sum_splits, symmetric_product};
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::{HessianShellStep, RUN_BYTES, second_derivative_runs};
 use crate::steps::one_electron_gradient::energy_weighted_density;
@@ -202,13 +203,6 @@ impl Step<MainBus> for OneElectronCubicStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let terms = |out: &mut OneElectronCubicOutput| {
-            let terms = out.third.iter_mut().chain(&mut out.second);
-            cubes::<Self>(shared, &ONE_ELECTRON, terms.map(|t| &mut t[..]))
-        };
-        if shared.loads(Self::NAME) {
-            return terms(out);
-        }
         let (scf, store, response) = (
             view.read(ScfStep),
             view.read(HessianShellStep),
@@ -331,48 +325,58 @@ impl Step<MainBus> for OneElectronCubicStep {
         for term in &mut out.second {
             sum_splits(x3, term);
         }
-        terms(out)
+        Ok(())
     }
-}
 
-/// `C A` into `y`, `n × n_occ` column-major, `c` the `n × n` orbitals and
-/// `a` an `n × n_occ` MO block, column-major.
-fn rotate(n: usize, n_occ: usize, c: &[f64], a: &[f64], y: &mut [f64]) {
-    y.fill(0.0);
-    for i in 0..n_occ {
-        let yi = &mut y[n * i..][..n];
-        for p in 0..n {
-            let api = a[p + n * i];
-            for (to, cp) in yi.iter_mut().zip(&c[n * p..][..n]) {
-                *to = cp.mul_add(api, *to);
-            }
-        }
+    fn load(
+        out: &mut OneElectronCubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
     }
-}
 
-/// `scale (Y C_oᵀ + C_o Yᵀ)` into `m`, `n × n` column-major, exactly
-/// symmetric, Y `n × n_occ` and `c` the `n × n` orbitals, the occupied
-/// first.
-fn symmetric_product(n: usize, n_occ: usize, scale: f64, y: &[f64], c: &[f64], m: &mut [f64]) {
-    m.fill(0.0);
-    for i in 0..n_occ {
-        let (yi, ci) = (&y[n * i..][..n], &c[n * i..][..n]);
-        for q in 0..n {
-            let (yq, cq) = (yi[q], ci[q]);
-            for ((to, yp), cp) in m[n * q..][..n].iter_mut().zip(yi).zip(ci) {
-                *to += yp * cq + cp * yq;
-            }
-        }
-    }
-    for v in m.iter_mut() {
-        *v *= scale;
+    fn write(
+        out: &OneElectronCubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
 /// Its seven terms' files (the module doc's "Its files").
 impl Entry for OneElectronCubicStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(cube_files(&ONE_ELECTRON, dims))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<OneElectronCubicOutput>> {
+        let terms: [(&str, HostArray<OneElectronCubicOutput>); 7] = [
+            ("kinetic_cubic.npy", (|o| &o.third[0], |o| &mut o.third[0])),
+            (
+                "potential_cubic.npy",
+                (|o| &o.third[1], |o| &mut o.third[1]),
+            ),
+            ("overlap_cubic.npy", (|o| &o.third[2], |o| &mut o.third[2])),
+            (
+                "nuclear_repulsion_cubic.npy",
+                (|o| &o.third[3], |o| &mut o.third[3]),
+            ),
+            (
+                "kinetic_cubic_first_order.npy",
+                (|o| &o.second[0], |o| &mut o.second[0]),
+            ),
+            (
+                "potential_cubic_first_order.npy",
+                (|o| &o.second[1], |o| &mut o.second[1]),
+            ),
+            (
+                "overlap_cubic_first_order.npy",
+                (|o| &o.second[2], |o| &mut o.second[2]),
+            ),
+        ];
+        cube_files(dims, terms)
     }
 }

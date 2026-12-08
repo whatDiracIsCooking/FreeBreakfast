@@ -78,8 +78,9 @@
 //! was sized within, at `info`, or at `warn` for a run of one coordinate
 //! short of every one, as `hessian_response` logs its batch.
 //!
-//! **Its files** ([`DF`]), each a part `(3 n_atom)³` in C order as
-//! held, written under `[df_cubic] write` and read by its load ([`cubes`]).
+//! **Its files** ([`cube_files`]), each a part `(3 n_atom)³` in C order
+//! as held, written by the generic write under `[df_cubic] write` and
+//! read into the parts by the generic load.
 
 use std::ops::Range;
 
@@ -96,7 +97,8 @@ use fb_integrals_host::df_metric_cubic::metric_cubic_into;
 use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_into};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cubes::{DF, cube_files, cubes, first_order_orbitals, row_dots, sum_splits};
+use crate::files::{self, File, HostArray};
+use crate::steps::cubes::{cube_files, first_order_orbitals, row_dots, sum_splits};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian::eri_limit;
@@ -431,13 +433,6 @@ impl Step<MainBus> for DfCubicStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let terms = |o: &mut DfCubicOutput| {
-            let terms = o.e3.iter_mut().chain(&mut o.e2).chain(&mut o.e1);
-            cubes::<Self>(shared, &DF, terms.map(|t| &mut t[..]))
-        };
-        if shared.loads(Self::NAME) {
-            return terms(out);
-        }
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let bases = (&shared.basis, aux);
@@ -803,7 +798,27 @@ impl Step<MainBus> for DfCubicStep {
         for term in out.e2.iter_mut().chain(out.e1.iter_mut()) {
             sum_splits(x, term);
         }
-        terms(out)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut DfCubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &DfCubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -898,7 +913,15 @@ fn metric_first(
 /// Its six parts' files (the module doc's "Its files").
 impl Entry for DfCubicStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(cube_files(&DF, dims))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<DfCubicOutput>> {
+        let parts: [(&str, HostArray<DfCubicOutput>); 6] = [
+            ("df_cubic_e3_coulomb.npy", (|o| &o.e3[0], |o| &mut o.e3[0])),
+            ("df_cubic_e3_exchange.npy", (|o| &o.e3[1], |o| &mut o.e3[1])),
+            ("df_cubic_e2_coulomb.npy", (|o| &o.e2[0], |o| &mut o.e2[0])),
+            ("df_cubic_e2_exchange.npy", (|o| &o.e2[1], |o| &mut o.e2[1])),
+            ("df_cubic_e1_coulomb.npy", (|o| &o.e1[0], |o| &mut o.e1[0])),
+            ("df_cubic_e1_exchange.npy", (|o| &o.e1[1], |o| &mut o.e1[1])),
+        ];
+        cube_files(dims, parts)
     }
 }
