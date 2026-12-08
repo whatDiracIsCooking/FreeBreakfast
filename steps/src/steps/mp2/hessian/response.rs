@@ -31,7 +31,7 @@ use crate::steps::mp2::gradient::{Mp2DensityStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, OP_N, OP_T, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The response part's terms' names, in [`Mp2HessianResponseOutput::terms`]'
 /// order.
@@ -883,7 +883,9 @@ fn sum_and_write_response(out: &mut Mp2HessianResponseOutput, shared: &Shared) -
 
 /// `mp2_response_hessian.npy`, the terms, and `mp2_response_field.npy`,
 /// the field's.
-impl Files for Mp2HessianResponseStep {
+///
+/// The run width and the part's largest element.
+impl Entry for Mp2HessianResponseStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         Vec::from([
@@ -894,11 +896,6 @@ impl Files for Mp2HessianResponseStep {
             ),
         ])
     }
-}
-
-/// The run width and the part's largest element.
-impl Report for Mp2HessianResponseStep {
-    const STEP: Self = Mp2HessianResponseStep;
 
     fn lines(out: &Mp2HessianResponseOutput, shared: &Shared) -> Vec<String> {
         let largest = out.total().iter().fold(0.0_f64, |m, x| m.max(x.abs()));

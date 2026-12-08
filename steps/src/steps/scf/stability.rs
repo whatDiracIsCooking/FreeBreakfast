@@ -25,7 +25,7 @@ use serde_json::json;
 use crate::bus::{Config, Dims, MainBus, Shared, StabilityKind};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, table};
 use crate::write::write_json;
 
 /// The RHF solution's stability check (`[stability]`): `stability`, after
@@ -623,14 +623,12 @@ fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
 }
 
 /// `stability.json` (the module doc's "Its file").
-impl Files for StabilityStep {
+impl Entry for StabilityStep {
+    const KIND: StepKind = StepKind::Bound;
+
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(RECORD, Vec::new())])
     }
-}
-
-impl Report for StabilityStep {
-    const STEP: Self = StabilityStep;
 
     fn lines(out: &StabilityOutput, _: &Shared) -> Vec<String> {
         out.checks()

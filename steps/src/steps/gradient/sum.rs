@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, Report, aux_basis, read_record, table};
+use crate::steps::{Entry, StepKind, aux_basis, read_record, table};
 
 use super::df::DfGradientStep;
 use super::{FILE, RECORD, TERMS, check_record, largest_and_rms, read_rows, write_record};
@@ -155,14 +155,12 @@ impl Step<MainBus> for GradientStep {
 }
 
 /// `gradient.json` and `gradient.npy` (the module doc's "Its files").
-impl Files for GradientStep {
+impl Entry for GradientStep {
+    const KIND: StepKind = StepKind::Property;
+
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([dims.n_atom, 3]))])
     }
-}
-
-impl Report for GradientStep {
-    const STEP: Self = GradientStep;
 
     fn lines(out: &GradientOutput, _: &Shared) -> Vec<String> {
         let (largest, rms) = largest_and_rms(out.total());

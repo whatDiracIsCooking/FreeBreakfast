@@ -49,7 +49,7 @@ use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{Files, read_file, write_file};
+use crate::steps::{Entry, read_file, write_file};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -380,7 +380,7 @@ impl Step<MainBus> for HessianShellStep {
 }
 
 /// The stores' files (the module doc's "Its files").
-impl Files for HessianShellStep {
+impl Entry for HessianShellStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         FILES
             .into_iter()

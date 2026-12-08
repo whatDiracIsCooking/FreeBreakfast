@@ -23,8 +23,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table,
-    write_file,
+    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table, write_file,
 };
 use crate::write::write_json;
 
@@ -195,14 +194,10 @@ impl Step<MainBus> for Mp2PairsStep {
 
 /// `mp2_pairs.json` and `b_occupied_virtual.npy` (the module doc's "Their
 /// files").
-impl Files for Mp2PairsStep {
+impl Entry for Mp2PairsStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(PAIRS_RECORD, Vec::new()), (B_FILE, b_shape(config, dims))])
     }
-}
-
-impl Report for Mp2PairsStep {
-    const STEP: Self = Mp2PairsStep;
 
     fn lines(out: &Mp2PairsOutput, shared: &Shared) -> Vec<String> {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();

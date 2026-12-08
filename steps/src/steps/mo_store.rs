@@ -28,7 +28,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table, write_file,
+    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table, write_file,
 };
 
 /// The blocks' files, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`.
@@ -322,17 +322,13 @@ impl Step<MainBus> for MoStoreStep {
 }
 
 /// The blocks' files (the module doc's "Its files").
-impl Files for MoStoreStep {
+impl Entry for MoStoreStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         if !wanted(config) {
             return Vec::new();
         }
         FILES.into_iter().zip(shapes(dims)).collect()
     }
-}
-
-impl Report for MoStoreStep {
-    const STEP: Self = MoStoreStep;
 
     /// The store's bytes and the build's narrowest aux batch, where it
     /// was built; nothing elsewhere.

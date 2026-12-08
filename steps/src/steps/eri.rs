@@ -41,7 +41,7 @@ use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
 use crate::steps::mp2::gradient;
 use crate::steps::mp2::orbitals;
-use crate::steps::{Files, Report, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, table};
 
 /// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
 /// `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
@@ -394,7 +394,10 @@ fn slab_len(dims: &Dims) -> usize {
 /// 2` long: the orbital basis's and the occupations' alone, so a load
 /// into an open shell from a directory without `x.npy` is refused naming
 /// it.
-impl Files for EriStep {
+///
+/// One line: B's shape and where it is, and the batches it was built and
+/// is read in.
+impl Entry for EriStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         if !config.conventional() {
             return Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))]);
@@ -408,12 +411,6 @@ impl Files for EriStep {
             .map(|&s| (slab_file(s), Vec::from([slab_len(dims)])))
             .collect()
     }
-}
-
-/// One line: B's shape and where it is, and the batches it was built and
-/// is read in.
-impl Report for EriStep {
-    const STEP: Self = EriStep;
 
     fn lines(eri: &Eri, _: &Shared) -> Vec<String> {
         let eri = match eri {

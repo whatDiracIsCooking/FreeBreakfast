@@ -35,7 +35,7 @@ use fb_stamps::SadStampLookup;
 
 use crate::bus::{Config, Dims, GuessType, MainBus, Shared};
 use crate::steps::scf::ORBITALS;
-use crate::steps::{Files, GPU0, check_file, host_copy, read_file, write_file};
+use crate::steps::{Entry, GPU0, check_file, host_copy, read_file, write_file};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -260,7 +260,7 @@ impl Step<MainBus> for GuessStep {
 }
 
 /// `guess.npy`.
-impl Files for GuessStep {
+impl Entry for GuessStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }

@@ -96,7 +96,7 @@ use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, LEFT, OP_N, OP_T, Report, read_file, read_record, table, write_file,
+    Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_file, read_record, table, write_file,
 };
 use crate::write::write_json;
 
@@ -608,19 +608,18 @@ impl Step<MainBus> for LocalizationStep {
 
 /// `localization.json` and `localized_orbitals.npy` (the module doc's
 /// "Its files").
-impl Files for LocalizationStep {
+///
+/// One line, L after and before and the sweeps; the step writes its files
+/// itself, at its end.
+impl Entry for LocalizationStep {
+    const KIND: StepKind = StepKind::Bound;
+
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([
             (RECORD, Vec::new()),
             (ORBITALS, Vec::from([dims.n_ao, dims.n_alpha])),
         ])
     }
-}
-
-/// One line, L after and before and the sweeps; the step writes its files
-/// itself, at its end.
-impl Report for LocalizationStep {
-    const STEP: Self = LocalizationStep;
 
     fn lines(out: &LocalizationOutput, _: &Shared) -> Vec<String> {
         let line = format!(

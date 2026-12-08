@@ -21,7 +21,7 @@ use super::{Mp2DfGradientStep, Mp2ResponseStep, refuse_beside_terms, terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::gradient::{FILE, RECORD, TERMS, read_rows, write_record};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, aux_basis, read_record};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_record};
 
 /// The `mp2_gradient` step: a host step with no lock.
 #[derive(Clone, Copy)]
@@ -217,15 +217,14 @@ impl Step<MainBus> for Mp2GradientStep {
 }
 
 /// `gradient.json` and `gradient.npy` (the module doc's "Their files").
-impl Files for Mp2GradientStep {
+///
+/// The gradient's largest component and its root mean square.
+impl Entry for Mp2GradientStep {
+    const KIND: StepKind = StepKind::Property;
+
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([dims.n_atom, 3]))])
     }
-}
-
-/// The gradient's largest component and its root mean square.
-impl Report for Mp2GradientStep {
-    const STEP: Self = Mp2GradientStep;
 
     fn lines(out: &Mp2GradientOutput, _: &Shared) -> Vec<String> {
         let g = out.total();

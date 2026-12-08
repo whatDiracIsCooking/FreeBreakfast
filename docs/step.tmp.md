@@ -116,7 +116,9 @@ Two rules keep the second table honest:
 
 ## Targets and intermediates
 
-State: milestone 2. Today `calculation` names what a run is for.
+State: milestone 2. Today `calculation` names what a run is for. The
+kind is built, `Entry::KIND`, a `StepKind`, an intermediate unless the
+step sets another, and nothing reads it yet but the registry's tests.
 
 - **A target step** is what a user asks for: a method's energy, a property
   of the run's method, or a step bound to one method's solution.
@@ -336,8 +338,9 @@ A step implements two traits, split by what each may name, and no more.
   stays self-contained ([`design.md`](design.md), "What it depends on,
   and what depends on it").
 - **One trait of `fb-steps`** holds the items that name the config:
-  `Options`, the file list, the kind, `TABLE` and the report. Today it is
-  two, `Files` and `Report`.
+  `Options`, the file list, the kind, `TABLE` and the report. It is
+  `Entry`, in `steps/src/registry.rs`; `Options` joins it in the PR that
+  builds it.
 
 **Signatures are the building PR's.** This page fixes each item's name,
 what it is handed and what it promises. The signatures it does not give
@@ -363,10 +366,10 @@ in the same PR.
 | `compute` | `flow::Step` | The step's work | milestone 2; today the work branch of `run` |
 | `load` | `flow::Step` | Its files read in place of the work, into the same buffers | milestone 2; today the load branch of `run` |
 | `write` | `flow::Step` | Its files written from its `Output` | milestone 2; today inside `run`, at its end |
-| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | milestone 2; today `Files::files`, names and shapes, with each step's own load and write code |
-| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | milestone 2; today `calculation`'s rows and `Config::writes`' list |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | milestone 2; today the table is named as the step |
-| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today, as the `Report` trait's two functions; items of the one trait in milestone 2 |
+| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | milestone 2; today `Entry::files`, names and shapes, with no default, with each step's own load and write code |
+| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | today `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning and the write default read it in milestone 2, and until then `calculation`'s rows and `Config::writes`' list decide |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps; the bound steps set the dotted name in milestone 2 |
+| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today |
 
 ### The unchanged items
 
@@ -530,7 +533,7 @@ a file the blocking write would have saved.
 
 ### The file list
 
-State: milestone 2. Today `Files::files` gives each file's name and
+State: milestone 2. Today `Entry::files` gives each file's name and
 shape, `plan` requires it of every step, and setup checks a loading
 step's files against it; but each step writes its own load and write
 code, and the larger steps their own record reader.
@@ -559,13 +562,19 @@ step's side and the method crate's") with no ceiling of its own.
 
 ### The registry
 
-State: milestone 2. Today a step is listed by hand in three places of
-`fb-steps`: its row of the optional tables in the `bus` module, its `add`
-call in `plan`, and, if it reports, its row of `REPORTS`; a step left off
-the last says nothing and nothing notices but a source-reading test.
+State: the step list and the registry's rows today, holding each step's
+name, `TABLE`, kind, the names it reads and its report, which the run's
+report reads (`REPORTS` is gone); the rest milestone 2. A step is still
+listed by hand in two more places of `fb-steps`: its row of the optional
+tables in the `bus` module and its `add` call in `plan`, which takes an
+`Entry`, and the registry's tests hold every step type of the sources to
+one row of the list and every planned step to its row.
 
-**One registry of steps, built from one step list**, replaces all three.
-From each step's two impls it holds the step's `TABLE` and `Options` for
+**One registry of steps, built from one step list**, replaces the three
+lists, `REPORTS`, the optional tables' rows and `plan`'s `add` calls.
+The two multipoles types, the listed exception, are two rows of one
+name, and a lookup by name takes the one the plan holds, told apart by
+the steps each reads. From each step's two impls it holds the step's `TABLE` and `Options` for
 parsing, its kind for closure planning and the write default, its
 `Reads` for the closure, its file list for setup's checks of a load, and
 its `lines` and `timed` for the run's report. A new step is one entry in
@@ -668,7 +677,7 @@ form; its name and signature stay, so no call site changes.
 
 State: the rule and the SCF's wrapper today; every other body's move is
 the first milestone's (GitHub milestone 61) and the third's; one step
-per file is milestone 2's.
+per file today.
 
 **A step file holds only the wrapper:** `Options`, `Output`, the file
 list, the kind, `mem_budget`, `demands`, and a `compute` that calls one
@@ -696,8 +705,8 @@ passes it as a string.
 
 **One step per file, grouped by method, the path mirroring the table.**
 The MP2 gradient's density step is
-`steps/src/steps/mp2/gradient/density.rs`. Today several files hold
-several steps, `mp2_gradient.rs` five.
+`steps/src/steps/mp2/gradient/density.rs`. Today each step has a file
+of its own, the MP2 gradient's five under `steps/src/steps/mp2/gradient/`.
 
 **A step file is at most 400 lines**, its in-file test module not
 counted. The files that have the target shape today are 119 to 351

@@ -58,7 +58,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
-use crate::steps::{Files, GPU0, Report, lock_eri_and_every_gpu, read_file, table, write_file};
+use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_file, table, write_file};
 use crate::write::write_json;
 
 /// The step.
@@ -322,12 +322,27 @@ fn write_files(
     write_json(&dir.join(RECORD), &value)
 }
 
+/// `scf.json`, `orbitals.npy`, `orbital_energies.npy` and an open
+/// shell's `fock.npy` (the module doc's "Its files").
+///
 /// The energy and the mixed loop's fp32 and fp64 turns; from its scope
 /// rows, the loop's time and host waits and, with `sync_stages`, each of
-/// its stages' mean. Its files the step writes at its own end
-/// ([`Files`]).
-impl Report for ScfStep {
-    const STEP: Self = ScfStep;
+/// its stages' mean.
+impl Entry for ScfStep {
+    const KIND: StepKind = StepKind::Energy;
+
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let n = dims.n_ao;
+        let mut files = Vec::from([
+            (RECORD, Vec::new()),
+            (ORBITALS, Vec::from([n, n])),
+            (ORBITAL_ENERGIES, Vec::from([n])),
+        ]);
+        if dims.n_alpha > dims.n_beta {
+            files.push((FOCK, Vec::from([n, n])));
+        }
+        files
+    }
 
     fn lines(scf: &ScfOutput, shared: &Shared) -> Vec<String> {
         let mut lines = Vec::new();
@@ -599,23 +614,6 @@ impl Step<MainBus> for ScfStep {
             record.energy
         );
         Ok(())
-    }
-}
-
-/// `scf.json`, `orbitals.npy`, `orbital_energies.npy` and an open
-/// shell's `fock.npy` (the module doc's "Its files").
-impl Files for ScfStep {
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        let n = dims.n_ao;
-        let mut files = Vec::from([
-            (RECORD, Vec::new()),
-            (ORBITALS, Vec::from([n, n])),
-            (ORBITAL_ENERGIES, Vec::from([n])),
-        ]);
-        if dims.n_alpha > dims.n_beta {
-            files.push((FOCK, Vec::from([n, n])));
-        }
-        files
     }
 }
 

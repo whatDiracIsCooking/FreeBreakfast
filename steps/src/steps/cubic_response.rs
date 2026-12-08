@@ -113,7 +113,7 @@ use crate::steps::metric::MetricStep;
 use crate::steps::one_electron_cubic::sum_splits;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table,
+    Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table,
 };
 
 const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
@@ -1076,7 +1076,7 @@ fn triple(
 }
 
 /// None: the step writes no file (the module doc).
-impl Files for CubicResponseStep {
+impl Entry for CubicResponseStep {
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::new()
     }

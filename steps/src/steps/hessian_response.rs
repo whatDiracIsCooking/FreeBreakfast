@@ -83,7 +83,7 @@ use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, table,
+    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, table,
 };
 use crate::write::write_json;
 
@@ -2089,17 +2089,6 @@ fn write_files(out: &mut HessianResponseOutput, shared: &Shared) -> Status {
     write_json(&dir.join(RECORD), &record)
 }
 
-/// `hessian_response.json` and the arrays' files, seven, fourteen where
-/// the plan keeps the stacks, or nine where it keeps the first-order Fock
-/// matrix (the module doc's "Its files").
-impl Files for HessianResponseStep {
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        std::iter::once((RECORD, Vec::new()))
-            .chain(array_files(config, dims))
-            .collect()
-    }
-}
-
 /// One line of the step's progress at `info`, flushed at once, so a run
 /// stopped part way (a time cap's SIGTERM skips the logger's flush at
 /// exit) says how far it got.
@@ -2368,8 +2357,15 @@ fn pack_oo(stack: &[f64], (n, o): (usize, usize), range: Range<usize>, into: &mu
     }
 }
 
-impl Report for HessianResponseStep {
-    const STEP: Self = HessianResponseStep;
+/// `hessian_response.json` and the arrays' files, seven, fourteen where
+/// the plan keeps the stacks, or nine where it keeps the first-order Fock
+/// matrix (the module doc's "Its files").
+impl Entry for HessianResponseStep {
+    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        std::iter::once((RECORD, Vec::new()))
+            .chain(array_files(config, dims))
+            .collect()
+    }
 
     fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
         let largest = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));

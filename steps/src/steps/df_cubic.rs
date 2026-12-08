@@ -102,7 +102,7 @@ use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::one_electron_cubic::sum_splits;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -959,7 +959,7 @@ fn first_order_orbitals(
 }
 
 /// None: the step writes no file (the module doc).
-impl Files for DfCubicStep {
+impl Entry for DfCubicStep {
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::new()
     }

@@ -29,7 +29,7 @@ use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::localization::{Block, BlockLayout, block_layout, localize_block};
 use crate::steps::scf::{ScfOutput, ScfStep};
-use crate::steps::{Files, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
 
 use super::sum::HessianStep;
 use super::{cross_columns, eri_limit, read_square, write_square};
@@ -513,7 +513,7 @@ fn write_df_files(out: &DfHessianOutput, shared: &Shared) -> Status {
 
 /// `three_center_hessian.npy`, `coulomb_cross_hessian.npy` and
 /// `exchange_cross_hessian.npy` (the module doc's "Its files").
-impl Files for DfHessianStep {
+impl Entry for DfHessianStep {
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         std::iter::once(THREE_CENTER)

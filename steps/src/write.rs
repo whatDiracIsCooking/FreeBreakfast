@@ -3,7 +3,7 @@
 //! have succeeded, before execute mode, so a config error leaves nothing
 //! and a killed run keeps them; and `timing.json`, by [`Run::write`], on
 //! the host after execute mode. A step's files are its own: each step
-//! names them ([`Files`]) and writes them at its own end, blocking it,
+//! names them ([`Entry`]) and writes them at its own end, blocking it,
 //! each under a temporary name then renamed, with no fsync, from the host
 //! bytes it has, and a loaded step writes the bytes it read
 //! (`docs/step_files.md`, "Writing"); the table below lists them beside
@@ -72,7 +72,7 @@
 //! [`StepTime`]: fb_core_gpu::flow::StepTime
 //! [`ScopeTime`]: fb_core_gpu::flow::ScopeTime
 //! [`host_copy`]: crate::steps::host_copy
-//! [`Files`]: crate::steps::Files
+//! [`Entry`]: crate::registry::Entry
 //! [`Run::loaded`]: crate::Run::loaded
 //! [`ScfOutput::fock`]: crate::ScfOutput::fock
 

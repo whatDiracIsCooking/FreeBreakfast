@@ -33,7 +33,7 @@ use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Files, GPU0, Report, read_file, read_record, table, write_file};
+use crate::steps::{Entry, GPU0, StepKind, read_file, read_record, table, write_file};
 use crate::write::write_json;
 
 /// The three parts by name, in the order [`Mp2HessianOutput::terms`]
@@ -419,14 +419,6 @@ fn sum_rule(h: &[f64], x: usize) -> f64 {
     largest
 }
 
-/// `hessian.json` and `hessian.npy` (the module doc's "Its files").
-impl Files for Mp2HessianStep {
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        let x = 3 * dims.n_atom;
-        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))])
-    }
-}
-
 /// `h`, `x × x`, as rows.
 fn rows(h: &[f64], x: usize) -> Value {
     Value::from(
@@ -436,8 +428,14 @@ fn rows(h: &[f64], x: usize) -> Value {
     )
 }
 
-impl Report for Mp2HessianStep {
-    const STEP: Self = Mp2HessianStep;
+/// `hessian.json` and `hessian.npy` (the module doc's "Its files").
+impl Entry for Mp2HessianStep {
+    const KIND: StepKind = StepKind::Property;
+
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        let x = 3 * dims.n_atom;
+        Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))])
+    }
 
     fn lines(out: &Mp2HessianOutput, _: &Shared) -> Vec<String> {
         let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));

@@ -23,8 +23,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table,
-    write_file,
+    Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table, write_file,
 };
 
 /// The `mp2_lagrangian` step: all-GPU under the manager's lock, reading
@@ -300,15 +299,12 @@ impl Step<MainBus> for Mp2LagrangianStep {
 }
 
 /// The seven arrays' files (the module doc's "Their files").
-impl Files for Mp2LagrangianStep {
+///
+/// The passes' batches and ℓ's largest element.
+impl Entry for Mp2LagrangianStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from(lagrangian_files(config, dims))
     }
-}
-
-/// The passes' batches and ℓ's largest element.
-impl Report for Mp2LagrangianStep {
-    const STEP: Self = Mp2LagrangianStep;
 
     fn lines(out: &Mp2LagrangianOutput, _: &Shared) -> Vec<String> {
         let largest = out.lagrangian.iter().fold(0.0_f64, |m, x| m.max(x.abs()));

@@ -49,8 +49,8 @@ use crate::steps::mp2::gradient::Mp2DensityStep;
 use crate::steps::mp2::{Mp2PairsStep, orbitals};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Files, GPU0, LEFT, OP_N, OP_T, RIGHT, Report, aux_basis, lock_eri_and_every_gpu, read_file,
-    table, write_file,
+    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, read_file, table,
+    write_file,
 };
 
 /// The metric factor's triangle.
@@ -1302,15 +1302,12 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
 }
 
 /// The part's and the four stacks' files (the module doc's "Its files").
-impl Files for Mp2HessianAmplitudesStep {
+///
+/// The batch, the phase's regime and the part's largest element.
+impl Entry for Mp2HessianAmplitudesStep {
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from(files(config, dims))
     }
-}
-
-/// The batch, the phase's regime and the part's largest element.
-impl Report for Mp2HessianAmplitudesStep {
-    const STEP: Self = Mp2HessianAmplitudesStep;
 
     fn lines(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Vec<String> {
         let largest = out.rows.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
