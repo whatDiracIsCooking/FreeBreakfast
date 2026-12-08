@@ -85,13 +85,14 @@ pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
 /// Whether `hessian_response`'s options request the store, which
 /// [`crate::plan`] then plans: `[hessian] explicit_orbital_hessian`,
 /// whose triangle is built from it, or `[hessian] mo_store_product`,
-/// whose products read it.
+/// whose products read it; never beside `[eri] mode = "conventional"`,
+/// which has no fitted tensor, so the response's own refusal is the
+/// plan's first.
 pub(crate) fn wanted(config: &Config) -> bool {
-    config
+    let explicit = config
         .options::<crate::HessianStep>()
-        .explicit_orbital_hessian
-        == Some(true)
-        || product(config)
+        .explicit_orbital_hessian;
+    (explicit == Some(true) || product(config)) && !config.conventional()
 }
 
 /// The `mo_store` step: all-GPU, reading the manager and the SCF.

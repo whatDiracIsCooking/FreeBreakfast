@@ -1670,8 +1670,8 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
 /// and the gradient pass's split, `n_atom × 3` and `n_aux²` of
 /// exchange's; `[gradient] terms` stays off, the gradient's own six terms
 /// not formed. Without a calculation, `[hessian]` beside `[scf]` and no
-/// `[gradient]` is refused when the DAG is built, naming `df_hessian` and
-/// the `df_gradient` it reads.
+/// `[gradient]` plans the gradient's steps by closure, as `df_hessian` and
+/// `hessian` read them (`docs/step.tmp.md`, "The four rules").
 #[test]
 fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
     let heap = |name: &str, extra: &str| {
@@ -1695,14 +1695,16 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
         "[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\n",
     );
-    let Err(error) = plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()) else {
-        panic!("a Hessian with no gradient");
-    };
-    assert!(
-        error.message.contains("df_hessian") && error.message.contains("df_gradient"),
-        "{}",
-        error.message
-    );
+    let plan = plan(MainBus::setup(config.unwrap(), Backing::Dry).unwrap()).unwrap();
+    let steps: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+    for step in [
+        "one_electron_gradient",
+        "df_gradient",
+        "gradient",
+        "hessian",
+    ] {
+        assert!(steps.contains(&step), "{step}: {steps:?}");
+    }
 }
 
 /// `calculation = "hessian"`'s refusals: an open shell `Unsupported` in

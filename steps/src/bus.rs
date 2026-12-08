@@ -758,6 +758,23 @@ impl Config {
         self.options::<EriStep>().mode == EriMode::Conventional
     }
 
+    /// Refuse the step named `step`, which needs the fitted ERI's
+    /// derivatives, beside [`EriMode::Conventional`], which has none: the
+    /// one message, which each such step's `mem_budget` returns first
+    /// (`docs/conventional_eri.md`, "What refuses the mode").
+    ///
+    /// # Errors
+    /// `Unsupported`, naming the step, under the conventional mode.
+    pub(crate) fn refuse_conventional(&self, step: &str) -> Result<()> {
+        if self.conventional() {
+            return Err(Error::unsupported(format!(
+                "the {step} step needs the fitted ERI's derivatives, which [eri] mode = \
+                 \"conventional\" has none of"
+            )));
+        }
+        Ok(())
+    }
+
     /// Whether the step named `step` (its `NAME`) loads its files: its
     /// table's `load`, false when the table is absent or the step has
     /// none (`docs/step_files.md`, "Config").
@@ -776,7 +793,15 @@ impl Config {
     /// reads it, or, with no `calculation`, the document wrote it
     /// ([`Config::written`]).
     pub fn requests<S: Entry>(&self) -> bool {
-        (self.calculation).map_or_else(|| self.written::<S>(), |c| c.row().1.contains(&S::TABLE))
+        self.asks(S::TABLE)
+    }
+
+    /// [`Config::requests`] of the step whose table is `table`.
+    pub(crate) fn asks(&self, table: &str) -> bool {
+        (self.calculation).map_or_else(
+            || self.tables.at(table).is_some(),
+            |c| c.row().1.contains(&table),
+        )
     }
 
     /// Step `S`'s options, as [`Shared`]'s are read: the table as parsed,

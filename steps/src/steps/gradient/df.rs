@@ -135,6 +135,7 @@ impl Step<MainBus> for DfGradientStep {
     /// the heap.
     ///
     /// # Errors
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first.
     /// `InvalidConfig` with no `[gradient]` or no `[eri]`. `Unsupported`
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), and
@@ -145,6 +146,7 @@ impl Step<MainBus> for DfGradientStep {
     /// the record, `InvalidConfig` naming `[df_gradient]`. The terms are
     /// apart where a reader requests them ([`Terms`](super::Terms)).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
+        shared.config.refuse_conventional(Self::NAME)?;
         let terms = budget.request::<super::Terms>().0;
         if terms && shared.config.writes(Self::NAME) {
             // Its files would hold Coulomb's parts alone, which a load

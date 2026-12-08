@@ -206,46 +206,37 @@ pub use steps::scf::stability::options::{StabilityKind, StabilityTable};
 pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 pub use steps::scf::{ScfOutput, ScfStep};
 
-/// The DAG `bus`'s config asks for. `calculation = "overlap"` is the
-/// overlap alone and `"guess"` the guess alone; otherwise the one-electron
-/// steps, the guess and the orthogonalizer with `[basis]`, the metric and
-/// the ERI with `[eri]`, the SCF with `[scf]`, the localization with
-/// `[scf.localization]`, the stability check with `[scf.stability]`, the multipole
-/// moments with `[multipoles]` ([`Mp2MultipolesStep`] beside
-/// `"mp2_gradient"`, [`MultipolesStep`] beside the others), the three gradient steps with `[gradient]`, the four
-/// Hessian steps with `[hessian]`, after them `one_electron_cubic`,
-/// `df_cubic`, `cubic_response` and `cubic` with `[cubic]`, the two MP2 steps with `[mp2]`
-/// (`mp2` taking the energy from `mp2_density`'s walk where that is
-/// planned), the DF-MP2 gradient's five steps with
-/// `"mp2_gradient"`, and with
-/// `"mp2_hessian"` those, `hessian_shell`, `hessian_response`
-/// and the DF-MP2 Hessian's four steps in place of the DF-RHF Hessian's,
-/// `mo_store` where `hessian_response`'s options request it (`[hessian]
-/// mo_store_product`, the default, or `explicit_orbital_hessian`) and
-/// nowhere else, a `[mo_store]` set where none does refused, the
-/// tables `"rhf"`, `"localization"`,
-/// `"gradient"`, `"hessian"` and `"mp2"` read filled in as the config was parsed
-/// ([`Calculation`]). A step that reads one
-/// the config leaves out is refused, naming both. A [`StepTable`] plans
-/// nothing: the plan is the same with or without one.
+/// The DAG `bus`'s config asks for: the steps it requests
+/// closed over `Reads` through the registry of steps
+/// (`docs/step.tmp.md`, "Planning is one pass"): every required read of
+/// a planned step, and each optional read a planned step's options
+/// request (`hessian_response`'s MO store, `[hessian]
+/// mo_store_product`, the default, or `explicit_orbital_hessian`), in the
+/// step list's order. Each step is added once its load passes setup's
+/// refusals. A [`StepTable`] plans nothing: the plan is the same with or
+/// without one.
 ///
-/// With `[eri] mode = "conventional"` a plan with a step that needs the
-/// fitted tensor's derivatives, `df_gradient`, `df_hessian` or
-/// `hessian_response`, is refused, `Unsupported` naming the first of them
+/// Refused, `InvalidConfig`: a flat property table (`[gradient]`,
+/// `[hessian]`, `[cubic]`, `[multipoles]`) with no method table, naming
+/// the fix; a planned `eri` with no `[eri]`, whose `aux_basis` has no
+/// default; and `[mo_store]` where no planned step requests the store.
+/// The conventional mode's refusal of a step that needs the fitted
+/// tensor's derivatives is that step's, in budget mode
 /// (`docs/conventional_eri.md`, "What refuses the mode"):
 ///
 /// ```
 /// use fb_core::error_handling::ErrorKind;
 /// use fb_core_gpu::budget::Backing;
+/// use fb_core_gpu::flow::Executor;
 /// use fb_steps::{Config, MainBus, plan};
 ///
 /// let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
 /// let text = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n";
 /// let bus = MainBus::setup(Config::parse(text, dir).unwrap(), Backing::Dry).unwrap();
-/// let error = plan(bus).err().unwrap();
+/// let error = plan(bus).unwrap().budget(&Executor::new(2)).err().unwrap();
 /// assert_eq!(error.kind, ErrorKind::Unsupported);
-/// assert!(error.message.starts_with("the df_gradient step"), "{}", error.message);
+/// assert!(error.message.contains("the df_gradient step"), "{}", error.message);
 /// ```
 ///
 /// A step that loads (`load = true` in its table) is refused here, before
@@ -258,142 +249,122 @@ pub use steps::scf::{ScfOutput, ScfStep};
 /// # Errors
 /// Those refusals; [`Dag::build`]'s.
 pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
-    let mut dag = Dag::new();
     let shared = bus.shared();
     let config = &shared.config;
-    let d = &mut dag;
-    match config.calculation {
-        Some(Calculation::Overlap) => add(d, shared, OverlapStep)?,
-        Some(Calculation::Guess) => add(d, shared, GuessStep)?,
-        _ => {
-            add(d, shared, OverlapStep)?;
-            add(d, shared, CoreHamiltonianStep)?;
-            add(d, shared, GuessStep)?;
-            add(d, shared, OrthogonalizerStep)?;
-            if config.written::<EriStep>() {
-                add(d, shared, MetricStep)?;
-                add(d, shared, EriStep)?;
-            }
-            if config.requests::<ScfStep>() {
-                add(d, shared, ScfStep)?;
-            }
-            if config.requests::<LocalizationStep>() {
-                add(d, shared, LocalizationStep)?;
-            }
-            if config.written::<StabilityStep>() {
-                add(d, shared, StabilityStep)?;
-            }
-            if config.written::<MultipolesStep>() {
-                if config.calculation == Some(Calculation::Mp2Gradient) {
-                    add(d, shared, Mp2MultipolesStep)?;
-                } else {
-                    add(d, shared, MultipolesStep)?;
-                }
-            }
-            // The steps that need the fitted tensor's derivatives, which
-            // the conventional mode has none of (`docs/conventional_eri.md`,
-            // "What refuses the mode").
-            // `"mp2_gradient"` reads `[gradient]` for its `terms` alone: the
-            // DF-RHF gradient's steps are not its (`docs/mp2_gradient.md`,
-            // "Steps").
-            let mp2_hessian = config.calculation == Some(Calculation::Mp2Hessian);
-            let mp2_gradient = mp2_hessian || config.calculation == Some(Calculation::Mp2Gradient);
-            let fitted = [
-                (
-                    DfGradientStep::NAME,
-                    config.requests::<GradientStep>() && !mp2_gradient,
-                ),
-                (
-                    DfHessianStep::NAME,
-                    config.requests::<HessianStep>() && !mp2_hessian,
-                ),
-                (HessianResponseStep::NAME, config.requests::<HessianStep>()),
-                (Mp2DfGradientStep::NAME, mp2_gradient),
-            ];
-            if config.conventional()
-                && let Some((step, _)) = fitted.iter().find(|(_, planned)| *planned)
-            {
-                return Err(Error::unsupported(format!(
-                    "the {step} step needs the fitted ERI's derivatives, which [eri] mode = \
-                     \"conventional\" has none of"
-                )));
-            }
-            // `mo_store` exactly where `hessian_response`'s options request
-            // it; `df_gradient` and `hessian_response` read it optionally,
-            // so where it is not planned `df_gradient` runs pass one
-            // (#2583). Its table requests nothing, and is refused where
-            // nothing does (`docs/step.tmp.md`, "Reads and the optional
-            // read").
-            let gradient = config.requests::<GradientStep>() && !mp2_gradient;
-            if steps::mo_store::wanted(config) {
-                add(d, shared, MoStoreStep)?;
-            } else if config.written::<MoStoreStep>() {
-                return Err(Error::config(
-                    "[mo_store] is set, but no step requests the MO store: [hessian] \
-                     mo_store_product and explicit_orbital_hessian are off",
-                ));
-            }
-            if gradient {
-                add(d, shared, OneElectronGradientStep)?;
-                add(d, shared, DfGradientStep)?;
-                add(d, shared, GradientStep)?;
-            }
-            // `"mp2_hessian"` takes the DF-RHF Hessian's response with its
-            // whole stacks, and none of its other steps
-            // (`docs/mp2_hessian.md`, "Steps").
-            if config.requests::<HessianStep>() {
-                add(d, shared, HessianShellStep)?;
-                add(d, shared, HessianResponseStep)?;
-                if !mp2_hessian {
-                    add(d, shared, OneElectronHessianStep)?;
-                    add(d, shared, DfHessianStep)?;
-                    add(d, shared, HessianStep)?;
-                }
-            }
-            // The cubic after the Hessian, over its first-order stacks
-            // (`docs/cubic.md`, "Steps").
-            if config.requests::<CubicStep>() {
-                add(d, shared, OneElectronCubicStep)?;
-                add(d, shared, DfCubicStep)?;
-                add(d, shared, CubicResponseStep)?;
-                add(d, shared, CubicStep)?;
-            }
-            // `mp2` wherever `[mp2]` is: in the gradient's chain it reads
-            // `mp2_density` optionally and takes its walk's energy
-            // (`docs/mp2_gradient.md`, "Steps").
-            if config.requests::<Mp2Step>() {
-                add(d, shared, Mp2PairsStep)?;
-                add(d, shared, Mp2Step)?;
-            }
-            if mp2_gradient {
-                add(d, shared, Mp2DensityStep)?;
-                add(d, shared, Mp2LagrangianStep)?;
-                add(d, shared, Mp2ResponseStep)?;
-                add(d, shared, Mp2DfGradientStep)?;
-                add(d, shared, Mp2GradientStep)?;
-            }
-            if mp2_hessian {
-                add(d, shared, Mp2DfHessianStep)?;
-                add(d, shared, Mp2HessianAmplitudesStep)?;
-                add(d, shared, Mp2HessianResponseStep)?;
-                add(d, shared, Mp2HessianStep)?;
-            }
-        }
+    let planned = registry::closure(&requests(config)?, shared);
+    if let Some(reader) = (planned.iter())
+        .find(|r| (r.reads)().contains(&(EriStep::NAME, false)))
+        .filter(|_| !config.written::<EriStep>())
+    {
+        return Err(Error::config(format!(
+            "step '{}' reads step 'eri', which needs [eri]: its aux_basis has no default",
+            reader.name
+        )));
+    }
+    // `[mo_store]` where no planned step requests the store
+    // (`docs/step.tmp.md`, "Reads and the optional read").
+    if config.written::<MoStoreStep>() && planned.iter().all(|r| r.name != MoStoreStep::NAME) {
+        return Err(Error::config(
+            "[mo_store] is set, but no step requests the MO store: [hessian] \
+             mo_store_product and explicit_orbital_hessian are off",
+        ));
+    }
+    let mut dag = Dag::new();
+    for row in planned {
+        (row.add)(&mut dag, shared)?;
     }
     dag.build(bus)
 }
 
-/// `step` into `dag`, once its load passes setup's refusals
-/// ([`files::check_load`]): only a step of the registry's
-/// ([`registry::Entry`]), so one that names no files does not compile here,
-/// the trait's files having no default.
+/// The steps `config` requests (`docs/step.tmp.md`, "The four rules"),
+/// the `calculation` key's targets mapped onto requests until the key
+/// goes: `"overlap"` the overlap and `"guess"` the guess; otherwise the
+/// one-electron steps, the guess and the orthogonalizer, the ERI with
+/// `[eri]`, the method's energies (`[scf]`, `[mp2]`, or those
+/// `calculation` reads), the bound steps (`[scf.localization]`,
+/// `[scf.stability]`), and each flat property table's target, the run's
+/// method's: the method is the top of the chain of the energies
+/// requested (`mp2` reads `scf`), and a property table maps to its target
+/// by the method alone, `[gradient]` to `gradient` under the SCF and
+/// `mp2_gradient` under MP2, `[hessian]` to `hessian` or `mp2_hessian`,
+/// `[multipoles]` to [`MultipolesStep`] or [`Mp2MultipolesStep`], and
+/// `[cubic]` to `cubic`, until the third milestone's property traits.
 ///
 /// # Errors
-/// Those refusals, `InvalidConfig`.
-fn add<S: Entry>(dag: &mut Dag<MainBus>, shared: &Shared, step: S) -> Result<()> {
-    files::check_load::<S>(&shared.config, &shared.dims)?;
-    dag.add(step);
-    Ok(())
+/// `InvalidConfig`: a flat property table with no method table.
+fn requests(config: &Config) -> Result<Vec<&'static registry::Row>> {
+    use registry::of;
+    match config.calculation {
+        Some(Calculation::Overlap) => return Ok(Vec::from([of::<OverlapStep>()])),
+        Some(Calculation::Guess) => return Ok(Vec::from([of::<GuessStep>()])),
+        _ => {}
+    }
+    let mut out = Vec::from([
+        of::<OverlapStep>(),
+        of::<CoreHamiltonianStep>(),
+        of::<GuessStep>(),
+        of::<OrthogonalizerStep>(),
+    ]);
+    if config.written::<EriStep>() {
+        out.push(of::<EriStep>());
+    }
+    let energies: Vec<_> = (registry::STEPS.iter())
+        .filter(|r| r.kind == registry::StepKind::Energy && config.asks(r.table))
+        .collect();
+    let read_by = |m: &registry::Row, r: &registry::Row| (r.reads)().contains(&(m.name, false));
+    let method = (energies.iter()).find(|m| !energies.iter().any(|r| read_by(m, r)));
+    let mp2 = method.is_some_and(|m| m.name == Mp2Step::NAME);
+    // MP2's moments read its relaxed density, which only its gradient's
+    // chain plans today: beside the MP2 energy alone `[multipoles]` is the
+    // SCF's, as before closure planning.
+    let mp2_moments = mp2 && config.requests::<GradientStep>();
+    out.extend(&energies);
+    if config.requests::<LocalizationStep>() {
+        out.push(of::<LocalizationStep>());
+    }
+    if config.written::<StabilityStep>() {
+        out.push(of::<StabilityStep>());
+    }
+    let properties = [
+        (
+            config.written::<MultipolesStep>(),
+            MultipolesStep::TABLE,
+            [
+                of::<MultipolesStep>(),
+                (if mp2_moments {
+                    of::<Mp2MultipolesStep>()
+                } else {
+                    of::<MultipolesStep>()
+                }),
+            ],
+        ),
+        (
+            config.requests::<GradientStep>(),
+            GradientStep::TABLE,
+            [of::<GradientStep>(), of::<Mp2GradientStep>()],
+        ),
+        (
+            config.requests::<HessianStep>(),
+            HessianStep::TABLE,
+            [of::<HessianStep>(), of::<Mp2HessianStep>()],
+        ),
+        (
+            config.requests::<CubicStep>(),
+            CubicStep::TABLE,
+            [of::<CubicStep>(), of::<CubicStep>()],
+        ),
+    ];
+    for (_, table, [scf, of_mp2]) in properties.into_iter().filter(|p| p.0) {
+        if method.is_none() {
+            return Err(Error::config(format!(
+                "{}: [{table}] asks for the {table} of the run's method, and no method table is \
+                 set: add [scf]",
+                config.tables.at(table).unwrap_or("config")
+            )));
+        }
+        out.push(if mp2 { of_mp2 } else { scf });
+    }
+    Ok(out)
 }
 
 /// What a whole run leaves: the plan (and through it the bus and every
@@ -564,4 +535,211 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         run.replay()?;
     }
     Ok(run)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    /// `plan` as it was before closure planning, the hand-written `if`
+    /// chain, kept for [`the_closure_plans_what_the_chain_planned`] alone
+    /// until the issue that removes `calculation` deletes both.
+    fn chain(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
+        let mut dag = Dag::new();
+        let shared = bus.shared();
+        let config = &shared.config;
+        let d = &mut dag;
+        match config.calculation {
+            Some(Calculation::Overlap) => add(d, shared, OverlapStep)?,
+            Some(Calculation::Guess) => add(d, shared, GuessStep)?,
+            _ => {
+                add(d, shared, OverlapStep)?;
+                add(d, shared, CoreHamiltonianStep)?;
+                add(d, shared, GuessStep)?;
+                add(d, shared, OrthogonalizerStep)?;
+                if config.written::<EriStep>() {
+                    add(d, shared, MetricStep)?;
+                    add(d, shared, EriStep)?;
+                }
+                if config.requests::<ScfStep>() {
+                    add(d, shared, ScfStep)?;
+                }
+                if config.requests::<LocalizationStep>() {
+                    add(d, shared, LocalizationStep)?;
+                }
+                if config.written::<StabilityStep>() {
+                    add(d, shared, StabilityStep)?;
+                }
+                if config.written::<MultipolesStep>() {
+                    if config.calculation == Some(Calculation::Mp2Gradient) {
+                        add(d, shared, Mp2MultipolesStep)?;
+                    } else {
+                        add(d, shared, MultipolesStep)?;
+                    }
+                }
+                // The steps that need the fitted tensor's derivatives, which
+                // the conventional mode has none of (`docs/conventional_eri.md`,
+                // "What refuses the mode").
+                // `"mp2_gradient"` reads `[gradient]` for its `terms` alone: the
+                // DF-RHF gradient's steps are not its (`docs/mp2_gradient.md`,
+                // "Steps").
+                let mp2_hessian = config.calculation == Some(Calculation::Mp2Hessian);
+                let mp2_gradient =
+                    mp2_hessian || config.calculation == Some(Calculation::Mp2Gradient);
+                let fitted = [
+                    (
+                        DfGradientStep::NAME,
+                        config.requests::<GradientStep>() && !mp2_gradient,
+                    ),
+                    (
+                        DfHessianStep::NAME,
+                        config.requests::<HessianStep>() && !mp2_hessian,
+                    ),
+                    (HessianResponseStep::NAME, config.requests::<HessianStep>()),
+                    (Mp2DfGradientStep::NAME, mp2_gradient),
+                ];
+                if config.conventional()
+                    && let Some((step, _)) = fitted.iter().find(|(_, planned)| *planned)
+                {
+                    return Err(Error::unsupported(format!(
+                        "the {step} step needs the fitted ERI's derivatives, which [eri] mode = \
+                         \"conventional\" has none of"
+                    )));
+                }
+                // `mo_store` exactly where `hessian_response`'s options request
+                // it; `df_gradient` and `hessian_response` read it optionally,
+                // so where it is not planned `df_gradient` runs pass one
+                // (#2583). Its table requests nothing, and is refused where
+                // nothing does (`docs/step.tmp.md`, "Reads and the optional
+                // read").
+                let gradient = config.requests::<GradientStep>() && !mp2_gradient;
+                if steps::mo_store::wanted(config) {
+                    add(d, shared, MoStoreStep)?;
+                } else if config.written::<MoStoreStep>() {
+                    return Err(Error::config(
+                        "[mo_store] is set, but no step requests the MO store: [hessian] \
+                         mo_store_product and explicit_orbital_hessian are off",
+                    ));
+                }
+                if gradient {
+                    add(d, shared, OneElectronGradientStep)?;
+                    add(d, shared, DfGradientStep)?;
+                    add(d, shared, GradientStep)?;
+                }
+                // `"mp2_hessian"` takes the DF-RHF Hessian's response with its
+                // whole stacks, and none of its other steps
+                // (`docs/mp2_hessian.md`, "Steps").
+                if config.requests::<HessianStep>() {
+                    add(d, shared, HessianShellStep)?;
+                    add(d, shared, HessianResponseStep)?;
+                    if !mp2_hessian {
+                        add(d, shared, OneElectronHessianStep)?;
+                        add(d, shared, DfHessianStep)?;
+                        add(d, shared, HessianStep)?;
+                    }
+                }
+                // The cubic after the Hessian, over its first-order stacks
+                // (`docs/cubic.md`, "Steps").
+                if config.requests::<CubicStep>() {
+                    add(d, shared, OneElectronCubicStep)?;
+                    add(d, shared, DfCubicStep)?;
+                    add(d, shared, CubicResponseStep)?;
+                    add(d, shared, CubicStep)?;
+                }
+                // `mp2` wherever `[mp2]` is: in the gradient's chain it reads
+                // `mp2_density` optionally and takes its walk's energy
+                // (`docs/mp2_gradient.md`, "Steps").
+                if config.requests::<Mp2Step>() {
+                    add(d, shared, Mp2PairsStep)?;
+                    add(d, shared, Mp2Step)?;
+                }
+                if mp2_gradient {
+                    add(d, shared, Mp2DensityStep)?;
+                    add(d, shared, Mp2LagrangianStep)?;
+                    add(d, shared, Mp2ResponseStep)?;
+                    add(d, shared, Mp2DfGradientStep)?;
+                    add(d, shared, Mp2GradientStep)?;
+                }
+                if mp2_hessian {
+                    add(d, shared, Mp2DfHessianStep)?;
+                    add(d, shared, Mp2HessianAmplitudesStep)?;
+                    add(d, shared, Mp2HessianResponseStep)?;
+                    add(d, shared, Mp2HessianStep)?;
+                }
+            }
+        }
+        dag.build(bus)
+    }
+
+    /// `step` into `dag`, as the chain added it.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the chain's `?` on each call, kept verbatim"
+    )]
+    fn add<S: Entry>(dag: &mut Dag<MainBus>, _: &Shared, step: S) -> Result<()> {
+        dag.add(step);
+        Ok(())
+    }
+
+    /// The closure over `Reads` plans every example config and every
+    /// calculation over water, and the runs of tables with no
+    /// `calculation` the chain could plan, as the chain did: the same
+    /// steps, each with the same edges, in the same order (`docs/rules.md`,
+    /// "The step contract", the registry's row).
+    #[test]
+    fn the_closure_plans_what_the_chain_planned() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let mut configs = Vec::new();
+        for entry in std::fs::read_dir(&examples).expect("examples/ reads") {
+            let path = entry.expect("an entry reads").path();
+            if path.extension().is_some_and(|e| e == "toml") {
+                configs.push(std::fs::read_to_string(&path).expect("an example reads"));
+            }
+        }
+        let water = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+        let eri = "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+        for calculation in ["overlap", "guess"] {
+            configs.push(format!("calculation = \"{calculation}\"\n{water}"));
+        }
+        for calculation in [
+            "rhf",
+            "localization",
+            "gradient",
+            "hessian",
+            "cubic",
+            "mp2",
+            "mp2_gradient",
+            "mp2_hessian",
+        ] {
+            configs.push(format!("calculation = \"{calculation}\"\n{water}{eri}"));
+        }
+        configs.push(format!(
+            "calculation = \"mp2_gradient\"\n{water}{eri}[multipoles]\n[scf.stability]\n"
+        ));
+        for tables in [
+            "",
+            "[scf]\n",
+            "[scf]\n[scf.stability]\n[multipoles]\n",
+            "[scf.localization]\n",
+            "[scf]\n[gradient]\n",
+            "[scf]\n[gradient]\n[hessian]\n",
+            "[scf]\n[gradient]\n[hessian]\n[cubic]\n",
+            "[scf]\n[mp2]\n",
+        ] {
+            configs.push(format!("{water}{eri}{tables}"));
+        }
+        configs.push(water.to_owned());
+        assert_eq!(configs.len(), 18 + 11 + 9, "the configs");
+        for text in &configs {
+            let bus = || {
+                let config = Config::parse(text, &examples).expect("the config parses");
+                MainBus::setup(config, Backing::Dry).expect("setup")
+            };
+            let old = chain(bus()).expect("the chain's plan").edges();
+            let new = plan(bus()).expect("the closure's plan").edges();
+            assert_eq!(new, old, "{text}");
+        }
+    }
 }
