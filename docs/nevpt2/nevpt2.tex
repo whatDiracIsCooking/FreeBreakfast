@@ -2741,7 +2741,7 @@ the blocks. The references in
 same gradient (a fourth-order stencil at $h$, $h/2$, $h/4$; SC at
 $3.125\times10^{-4}$\,bohr and PC at $2.5\times10^{-3}$ on the skew H$_2$CO,
 since SC reaches its asymptotic range only at the smaller step), written by
-\code{tools/nevpt2\_hessian/qd\_nevpt2\_hessian.py} over the C++ driver
+\code{cpp-final:tools/nevpt2\_hessian/qd\_nevpt2\_hessian.py} over the C++ driver
 \code{free-breakfast-qd-nevpt2-hessian}.
 
 \paragraph{Status.} In build order: (0) the semi-numerical QD Hessian, the
@@ -2928,7 +2928,7 @@ Eq.~\eqref{eq:eta} & \code{single\_function\_etas}, \code{single\_function\_eta\
 Eq.~\eqref{eq:tx}, Eq.~\eqref{eq:koo} & \code{nevpt2::builders\_tangent}, \code{hessian::df\_nevpt2\_tangents} \\
 \S\ref{sec:hvp} & \code{class\_energies\_hvp}, \code{pc\_class\_energies\_hvp}, \code{sc\_hessian\_product}, \code{pc\_hessian\_product} \\
 \S\ref{sec:hess-assembly} & \code{hessian::df\_sc\_nevpt2}, \code{df\_pc\_nevpt2}, \code{df\_adjoint\_xy}, \code{df\_casscf}, \code{df\_casscf\_z} \\
-\S\ref{sec:seminumerical} & \code{pipeline/hessian}'s numerical method, ladder and bilinearity check; \code{tools/nevpt2\_hessian} \\
+\S\ref{sec:seminumerical} & \code{pipeline/hessian}'s numerical method, ladder and bilinearity check; \code{cpp-final:tools/nevpt2\_hessian} \\
 Eqs.~\eqref{eq:qd-dR}, \eqref{eq:qd-hess} term (ii) & \code{hessian::df\_qd\_eigenvector\_response} \\
 \S\ref{sec:qd-response} & \code{hessian::df\_sacasscf\_cp}, \code{df\_qd\_nevpt2\_tangents}; \code{nevpt2::qd\_builders\_tangent} \\
 Eqs.~\eqref{eq:qd-rdm2}, \eqref{eq:qd-scfinish} & \code{sc\_effective\_hamiltonian\_tangent}, \code{sc\_effective\_hamiltonian\_hvp} \\
@@ -2937,7 +2937,7 @@ Eqs.~\eqref{eq:qd-Lxx}, \eqref{eq:qd-curv} & \code{qd\_sc\_hessian\_product}, \c
 \S\ref{sec:qd-sym} & the products' \code{coupling\_defect} (SC) and \code{overlaps} (PC) \\
 Eq.~\eqref{eq:qd-hessW}, Algorithm~\ref{alg:qdhess} & \code{hessian::df\_qd\_sc\_nevpt2}, \code{df\_qd\_pc\_nevpt2} (state and $W$ forms) \\
 Eqs.~\eqref{eq:qd-pair}, \eqref{eq:qd-lowdin} & \code{hessian::df\_qd\_sc\_nevpt2\_crossing}, \code{df\_qd\_pc\_nevpt2\_crossing} \\
-Table~\ref{tab:qdhesschecks}'s semi-numerical row & \code{pipeline/hessian}'s QD chain, numerical method, \code{tracked\_qd\_state}; \code{tools/qd\_nevpt2\_hessian}, \code{tools/nevpt2\_hessian/qd\_nevpt2\_hessian.py} \\
+Table~\ref{tab:qdhesschecks}'s semi-numerical row & \code{pipeline/hessian}'s QD chain, numerical method, \code{tracked\_qd\_state}; \code{tools/qd\_nevpt2\_hessian}, \code{cpp-final:tools/nevpt2\_hessian/qd\_nevpt2\_hessian.py} \\
 Eq.~\eqref{eq:qd-hess} in the pipeline & \code{pipeline/hessian}'s QD chain, analytic method \\
 \bottomrule
 \end{tabularx}
