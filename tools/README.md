@@ -5,17 +5,18 @@ write `data/`, the FelizJueves kernel emitters that write the workspace's kernel
 trees, and PySCF reference generators. Not tests, not a package, not on the
 push gate.
 
-`extract_integral_golden.py` and `nevpt2_hessian/` write the C++ tree's gtest
-fixtures, which stayed with it at tag `cpp-final`
-(`cpp-final:test/gtest/data/`): each takes a required `--out DIR`, DIR
-standing for that directory. Every `emit/` script writes into the workspace,
-and says where, or writes nothing (#2371): the emitters whose only output
-was a C++ fixture nothing on main reads are at `cpp-final:tools/emit/`, but
-for the ones other scripts here import, which keep their helpers and drop
-the fixture. The C++
-generators that sat here (`sad`, `mmd_records`, `qd_nevpt2_gradient`,
-`qd_nevpt2_hessian`) are at `cpp-final:tools/`; `data/sad/`'s generator is now
-`tools/stamps`. The C++-era generators that no longer imported on main
+Every `emit/` script writes into the workspace, and says where, or writes
+nothing: the emitters whose only output was a C++ fixture nothing on main
+reads are at `cpp-final:tools/emit/` (#2371), and so are the CASCI, CASSCF
+and NEVPT2 references that `nevpt2_hessian/` imported
+(`active_integrals`, `fci`, `casci`, `casscf`, `casscf_gradient`,
+`casscf_nac`, `nevpt2`, `nevpt2_gradient` and `qd_nevpt2`'s
+`_reference.py`, #2956). The C++ generators that sat here (`sad`,
+`mmd_records`, `qd_nevpt2_gradient`, `qd_nevpt2_hessian`,
+`nevpt2_hessian/`, and `extract_integral_golden.py`, which copied
+FelizJueves's libcint fixtures into `cpp-final:test/gtest/data/`) are at
+`cpp-final:tools/`; `data/sad/`'s generator is now `tools/stamps`. The
+C++-era generators that no longer imported on main
 (`casscf_optimize`, `sa_casscf_optimize`, `constrained_optimize`, `irc`,
 `df_hessian`, `dipole_derivative`, `one_electron_derivative`,
 `one_electron_hessian` and `overlap_half_gradient`'s `_reference.py`, and
@@ -82,11 +83,6 @@ scf_hard_cases.py
                   docs/programming_model.md carries; --sweep runs
                   ediis+cdiis at threshold pairs instead. Needs a card.
                   Standard library only.
-extract_integral_golden.py
-                  Copy the libcint golden data cpp-final:test/gtest/data/{one_electron,
-                  coulomb,exchange,overlap_mixed}/ hold out of FelizJueves's
-                  fixtures, under the required --out DIR. Standard library
-                  only.
 emit/one_center_reference.py
                   Write stamps/tests/data/one_center_integrals.json: PySCF's
                   int2e, int3c2e and int2c2e over one center (C cc-pVTZ, Fe
@@ -142,22 +138,11 @@ emit/accd_method.py
                   The retired Python acCD generator's method, which the two
                   above run: the independent implementation, not a
                   generator (tools/stamps' free-breakfast-accd is).
-emit/active_integrals_reference.py, emit/fci_reference.py,
-emit/casci_reference.py, emit/casscf_reference.py,
-emit/casscf_gradient_reference.py, emit/casscf_nac_reference.py,
-emit/nevpt2_reference.py, emit/nevpt2_gradient_reference.py,
-emit/qd_nevpt2_reference.py
-                  Write nothing: PySCF's (and block2's) CASCI, CASSCF and
-                  NEVPT2 references, whose C++ fixtures stayed at the tag,
-                  kept for what nevpt2_hessian/ and each other import (the
-                  cases, the polished DF-CASSCF, the NEVPT2 classes). Need
-                  PySCF, and block2 for the NEVPT2 ones.
 ```
 
 Re-run the `emit/*_kernels.py` that write the workspace's trees by default after
 bumping `deps/FelizJueves`; `tests/pytest/test_emit_defaults.py` holds each bare
-run to the committed copy. `extract_integral_golden.py` regenerates C++
-fixtures, in a `cpp-final` checkout. Everything but `basis/` and `atomic_cd` writes tracked files, so the
+run to the committed copy. Everything but `basis/` and `atomic_cd` writes tracked files, so the
 diff is the review.
 
 ## Running
