@@ -1,6 +1,6 @@
 //! ROHF with `[scf] write = false` on a card (tier 4): an open shell that
-//! writes nothing keeps no host end for its effective Fock matrix
-//! (`fb_scf::layout`'s `files`), and its loop publishes C, ε and D
+//! writes nothing keeps no staging for its effective Fock matrix
+//! (`fb_scf::layout`'s `staged`, 0), and its loop publishes C, ε and D
 //! without it. The water cation's doublet in cc-pVDZ over cc-pVDZ-JKFIT
 //! against PySCF's ROHF over the same documents (`tests/data/df_rohf.json`,
 //! as `rohf_device.rs`), at [`common::ENERGY_BAR`].
