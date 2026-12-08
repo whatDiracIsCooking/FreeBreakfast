@@ -149,7 +149,7 @@
 //! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`](fb_orbital_opt::DENOMINATOR_FLOOR). At
 //! [`OrbitalHessian::triplet_weights`] the same product is the real
 //! triplet Hessian `M_T`, the RHF → UHF instability operator, whose G has
-//! no Coulomb term (`G_T = −½ K`); the check's `[stability] kind =
+//! no Coulomb term (`G_T = −½ K`); the check's `[scf.stability] kind =
 //! "triplet"` (or `"both"`) runs the Davidson on that, by the same
 //! preconditioner.
 //!
@@ -203,7 +203,7 @@
 //! solution.** Off by default (the loop unchanged). With it, a converged
 //! loop publishes its orbitals on gpu0 and finds the lowest eigenpairs of
 //! the [`OrbitalHessian`] there by the [`Davidson`], as the stability
-//! check does ([`Follow`] has its settings, `[stability]`'s). A lowest
+//! check does ([`Follow`] has its settings, `[scf.stability]`'s). A lowest
 //! eigenvalue λ below `−tolerance` is a rotation that lowers the energy:
 //! the orbitals are rotated along its eigenvector x by GDM's exact
 //! rotation, `C = C_conv exp(t K(x))`, one J/K pass a trial, and the

@@ -216,108 +216,119 @@ impl Step<MainBus> for EriStep {
         if streams.gpus().is_empty() {
             return Err(Error::config("the eri step runs on a device"));
         }
-        let out = match out {
-            Eri::Df(m) => m,
-            Eri::Conventional(m) => return run_conventional(m, shared, held, streams, scratch),
-        };
-        let metric = view.read(MetricStep);
-        let d = &shared.dims.eri;
-        let shape = [d.n_aux, d.n_col];
-        if shared.loads(Self::NAME) {
-            let input = shared.config.input.as_ref().ok_or_else(|| {
-                Error::config(format!("[{}] load = true with no input", Self::NAME))
-            })?;
-            let path = input.join(FILE);
-            out.load(
-                d,
-                (&shared.basis, metric.gpus()),
-                held,
-                streams,
-                scratch,
-                |b| fb_io::npy::read_npy_c_into(&path, &shape, b),
-            )?;
-        } else {
-            let aux = aux_basis::<Self>(shared)?;
-            out.build(
-                d,
-                (&shared.basis, aux),
-                metric.gpus(),
-                held,
-                streams,
-                scratch,
-            )?;
-        }
-        log::info!(
-            "step 'eri': {} of B's {} rows resident on the GPUs, {:?}",
-            out.resident_rows().iter().sum::<usize>(),
-            out.n_aux(),
-            out.resident_rows()
-        );
-        if out.dropped_pairs() > 0 {
-            log::info!(
-                "step 'eri': [eri] schwarz_threshold drops {} of {} shell pairs",
-                out.dropped_pairs(),
-                shared.dims.eri.n_shell_pair
-            );
-        }
-        // `b.npy` from the slab, whole with `[eri] write` (`new`'s `whole`),
-        // in C order as it lies: `write_file`'s condition, at B's order.
-        match &shared.config.output {
-            Some(dir) if shared.config.writes(Self::NAME) => {
-                let b = out.b().ok_or_else(|| {
-                    Error::unsupported("eri: [eri] write = true and B's slab is not whole")
-                })?;
-                fb_io::npy::write_npy_c(&dir.join(FILE), &shape, &b)
+        match out {
+            Eri::Df(m) => {
+                let aux = aux_basis::<Self>(shared)?;
+                let metric = view.read(MetricStep);
+                let basis = (&shared.basis, aux);
+                m.build(
+                    &shared.dims.eri,
+                    basis,
+                    metric.gpus(),
+                    held,
+                    streams,
+                    scratch,
+                )?;
             }
-            _ => Ok(()),
+            Eri::Conventional(m) => {
+                m.build(&shared.dims.eri, &shared.basis, held, streams, scratch)?;
+            }
         }
+        say(out, shared);
+        Ok(())
+    }
+
+    /// The manager's own load of the files of its list, each into its host
+    /// slab in C order ([`EriManager::load`], [`ConventionalManager::load`]).
+    fn load(
+        out: &mut Eri,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        if streams.gpus().is_empty() {
+            return Err(Error::config("the eri step runs on a device"));
+        }
+        let input = crate::steps::input::<Self>(shared)?;
+        let files = Self::files(&shared.config, &shared.dims);
+        let read = |name: &str, host: &mut [f64]| match files.iter().find(|f| f.name == name) {
+            Some(f) => fb_io::npy::read_npy_c_into(&input.join(name), &f.shape, host),
+            None => Err(Error::config(format!(
+                "[eri] load = true: no {name} in its files"
+            ))),
+        };
+        match out {
+            Eri::Df(m) => {
+                let metric = view.read(MetricStep);
+                let basis = (&shared.basis, metric.gpus());
+                m.load(&shared.dims.eri, basis, held, streams, scratch, |b| {
+                    read(FILE, b)
+                })?;
+            }
+            Eri::Conventional(m) => m.load(streams, scratch, |slab, h| read(slab_file(slab), h))?,
+        }
+        say(out, shared);
+        Ok(())
+    }
+
+    /// Each file of the list from its host slab, whole with `[eri] write`
+    /// (`new`'s `whole`), in C order as it lies.
+    fn write(
+        out: &Eri,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let Some(dir) = &shared.config.output else {
+            return Ok(());
+        };
+        for file in Self::files(&shared.config, &shared.dims) {
+            let host = match out {
+                Eri::Df(m) => m.b(),
+                Eri::Conventional(m) => ([Slab::G, Slab::X].into_iter())
+                    .find(|&s| slab_file(s) == file.name)
+                    .and_then(|s| m.host(s)),
+            };
+            let host = host.ok_or_else(|| {
+                Error::unsupported(format!(
+                    "eri: [eri] write = true and the slab of {} is not whole",
+                    file.name
+                ))
+            })?;
+            fb_io::npy::write_npy_c(&dir.join(file.name), &file.shape, &host)?;
+        }
+        Ok(())
     }
 }
 
-/// The conventional mode's `run`: the slabs built, or with `[eri] load`
-/// read from `input`'s files ([`ConventionalManager::load`]), then with
-/// `[eri] write` each written from its host rows in one sequential write.
-///
-/// # Errors
-/// The build's or the load's; a file's read or write.
-fn run_conventional(
-    m: &mut ConventionalManager,
-    shared: &Shared,
-    held: &mut Held<'_>,
-    streams: &StepStreams,
-    scratch: &Lease<'_>,
-) -> Status {
-    let len = slab_len(&shared.dims);
-    if shared.loads(EriStep::NAME) {
-        let input = shared.config.input.as_ref().ok_or_else(|| {
-            Error::config(format!("[{}] load = true with no input", EriStep::NAME))
-        })?;
-        m.load(streams, scratch, |slab, host| {
-            fb_io::npy::read_npy_c_into(&input.join(slab_file(slab)), &[len], host)
-        })?;
-    } else {
-        m.build(&shared.dims.eri, &shared.basis, held, streams, scratch)?;
-    }
-    log::info!(
-        "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, {:?}",
-        m.resident_rows().iter().sum::<usize>(),
-        m.n_pp(),
-        m.resident_rows()
-    );
-    match &shared.config.output {
-        Some(dir) if shared.config.writes(EriStep::NAME) => {
-            for slab in [Slab::G, Slab::X].into_iter().filter(|&s| m.holds(s)) {
-                // Whole with `[eri] write` (`new`'s `whole`).
-                let host = m.host(slab).ok_or_else(|| {
-                    Error::unsupported(
-                        "eri: [eri] write = true and a conventional slab is not whole",
-                    )
-                })?;
-                fb_io::npy::write_npy_c(&dir.join(slab_file(slab)), &[len], &host)?;
+/// The manager's resident rows and dropped shell pairs at `info`.
+fn say(eri: &Eri, shared: &Shared) {
+    match eri {
+        Eri::Df(m) => {
+            log::info!(
+                "step 'eri': {} of B's {} rows resident on the GPUs, {:?}",
+                m.resident_rows().iter().sum::<usize>(),
+                m.n_aux(),
+                m.resident_rows()
+            );
+            if m.dropped_pairs() > 0 {
+                log::info!(
+                    "step 'eri': [eri] schwarz_threshold drops {} of {} shell pairs",
+                    m.dropped_pairs(),
+                    shared.dims.eri.n_shell_pair
+                );
             }
-            Ok(())
         }
-        _ => Ok(()),
+        Eri::Conventional(m) => log::info!(
+            "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, {:?}",
+            m.resident_rows().iter().sum::<usize>(),
+            m.n_pp(),
+            m.resident_rows()
+        ),
     }
 }
 

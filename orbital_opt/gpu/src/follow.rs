@@ -30,7 +30,7 @@ pub const MAX_FOLLOWS: usize = 3;
 
 /// `[scf] follow_instability`'s Davidson: the roots (the step asks for
 /// one, the lowest, whose eigenvector it follows), at most the rotations,
-/// `[stability]`'s `tolerance` and `max_iterations` (its defaults with no
+/// `[scf.stability]`'s `tolerance` and `max_iterations` (its defaults with no
 /// table), and the Hessian product's pass width, the most left factors the
 /// ERI buffer holds at one aux row.
 #[derive(Clone, Copy, Debug)]

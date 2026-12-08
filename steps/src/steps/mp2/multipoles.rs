@@ -17,7 +17,8 @@ use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind};
 
-use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, load, output};
+use crate::files;
+use crate::steps::multipoles::{MultipolesOutput, MultipolesStep, compute, output};
 
 /// `multipoles` beside `calculation = "mp2_gradient"`: [`MultipolesStep`]'s
 /// moments of the SCF's density, and from the same moment matrices those
@@ -60,11 +61,7 @@ impl Step<MainBus> for Mp2MultipolesStep {
     }
 
     /// The moments of the SCF's density and of the MP2 relaxed density from
-    /// the same moment matrices, or, loading, the file in their place; then
-    /// the file when it writes.
-    ///
-    /// # Errors
-    /// `InvalidConfig` with no `[multipoles]`; a file's `Io`.
+    /// the same moment matrices.
     fn compute(
         out: &mut MultipolesOutput,
         view: &View<'_, MainBus, Self>,
@@ -73,11 +70,31 @@ impl Step<MainBus> for Mp2MultipolesStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if shared.loads(Self::NAME) {
-            return load(out, shared);
-        }
         let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
-        compute(out, shared, scratch, scf.d(), Some(response.p_ao()))
+        compute(out, shared, scratch, scf.d(), Some(response.p_ao()));
+        Ok(())
+    }
+
+    /// `multipoles.json`, both records, in place of the work: the generic
+    /// load's.
+    fn load(
+        out: &mut MultipolesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &MultipolesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -86,7 +103,7 @@ impl Entry for Mp2MultipolesStep {
     type Options = crate::steps::multipoles::options::MultipolesTable;
     const KIND: StepKind = StepKind::Property;
 
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<files::File<Self::Output>> {
         MultipolesStep::files(config, dims)
     }
 

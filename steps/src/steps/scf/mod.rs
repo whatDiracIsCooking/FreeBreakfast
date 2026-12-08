@@ -59,7 +59,7 @@ use fb_orbital_opt::follow::{Follow, MAX_FOLLOWS};
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File};
+use crate::files::{self, File, HostArray};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::guess::GuessStep;
@@ -291,7 +291,7 @@ fn record(out: &ScfOutput, shared: &Shared) -> serde_json::Value {
 }
 
 /// `record` read back into `outcome`, `gdm_iterations` and
-/// `largest_rise` zero, the record not holding them.
+/// `largest_rise` zero.
 ///
 /// # Errors
 /// `InvalidConfig`, naming `[scf]` and the file, for a record that does
@@ -348,31 +348,22 @@ impl Entry for ScfStep {
     const KIND: StepKind = StepKind::Energy;
 
     fn files(_: &Config, dims: &Dims) -> Vec<File<ScfOutput>> {
-        let n = dims.n_ao;
+        let (n2, n) = (Vec::from([dims.n_ao, dims.n_ao]), Vec::from([dims.n_ao]));
+        let c: HostArray<ScfOutput> = (|o| &o.c_host, |o| &mut o.c_host);
+        let epsilon: HostArray<ScfOutput> = (|o| &o.epsilon_host, |o| &mut o.epsilon_host);
         let mut files = Vec::from([
-            File::record(RECORD, record, |o, shared, r| {
-                set_record(&mut o.outcome, shared, r)
-            }),
-            File::host(
-                ORBITALS,
-                Vec::from([n, n]),
-                false,
-                (|o| &o.c_host, |o| &mut o.c_host),
-            ),
-            File::host(
-                ORBITAL_ENERGIES,
-                Vec::from([n]),
-                false,
-                (|o| &o.epsilon_host, |o| &mut o.epsilon_host),
-            ),
+            File::record(RECORD, record, |o, s, r| set_record(&mut o.outcome, s, r)),
+            File::host(ORBITALS, n2.clone(), false, c),
+            File::host(ORBITAL_ENERGIES, n, false, epsilon),
         ]);
         if dims.n_alpha > dims.n_beta {
-            files.push(File::device(
+            let fock = File::<ScfOutput>::device(
                 FOCK,
-                Vec::from([n, n]),
+                n2,
                 |o| o.fock.as_slice(),
                 |o| o.fock.as_mut_slice(),
-            ));
+            );
+            files.push(fock);
         }
         files
     }
@@ -484,8 +475,7 @@ impl Step<MainBus> for ScfStep {
             // TRAH's product: a pass of one left factor.
             pass_width(shared, budget.gpus(), 1, "[scf] algorithm's TRAH")?;
         }
-        // The loop's pinned layout opens with the staging of the Fock
-        // matrix's file, which a load carves beside the loop's tenants.
+        // The pinned layout opens with the Fock matrix's file's staging.
         let l = fb_scf::layout(
             n,
             (dims.n_alpha, dims.n_beta),
@@ -587,10 +577,8 @@ impl Step<MainBus> for ScfStep {
         Ok(())
     }
 
-    /// The step's files in place of the loop: the generic load's, the
-    /// record, C and ε on the host and the Fock matrix on gpu0; then C and
-    /// ε uploaded and D rebuilt from C on gpu0 by the loop
-    /// ([`fb_scf::Loop::load`]).
+    /// The step's files by the generic load in place of the loop, then D
+    /// rebuilt from C by the loop ([`fb_scf::Loop::load`]).
     fn load(
         out: &mut ScfOutput,
         view: &View<'_, MainBus, Self>,
@@ -611,12 +599,12 @@ impl Step<MainBus> for ScfStep {
             files::staging_bytes::<Self>(shared),
             |n| held.gpu(GPU0).syevd_lwork(n),
         )?;
-        let (overlap, core) = (view.read(OverlapStep), view.read(CoreHamiltonianStep));
-        let orthogonalizer = view.read(OrthogonalizerStep);
+        let (s, h) = (view.read(OverlapStep), view.read(CoreHamiltonianStep));
+        let x = view.read(OrthogonalizerStep);
         let lp = fb_scf::Loop::carve(
             [&mut out.c, &mut out.epsilon, &mut out.d],
             out.fock.as_mut(),
-            [overlap.s(), core.h(), orthogonalizer.x()],
+            [s.s(), h.h(), x.x()],
             held.gpu(GPU0),
             scratch,
             l,

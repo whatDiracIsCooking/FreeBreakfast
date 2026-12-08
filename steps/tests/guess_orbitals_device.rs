@@ -89,10 +89,8 @@ fn seeded_reaches_the_reference(name: &str, spin: &str) {
     let file = fb_io::npy::read_npy(&output.join("guess.npy")).unwrap();
     assert_eq!(file.shape, [n, n], "{name}: guess.npy's shape");
     assert!(bitwise(&file.data, &d), "{name}: guess.npy is D");
-    assert!(
-        bitwise(guess.d_host().unwrap(), &d),
-        "{name}: D's host copy"
-    );
+    // From orbitals D lives on gpu0 alone: the write downloaded it.
+    assert!(guess.d_host().is_none(), "{name}: no host copy of D");
 
     let got = seeded.plan.output(ScfStep);
     assert!(got.converged(), "{name}: the seeded SCF converged");

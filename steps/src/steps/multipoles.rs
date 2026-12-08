@@ -26,9 +26,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind};
-use crate::write::write_json;
 
 pub mod options;
 
@@ -199,11 +199,30 @@ impl Step<MainBus> for MultipolesStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        if shared.loads(Self::NAME) {
-            return load(out, shared);
-        }
         let scf = view.read(ScfStep);
-        compute(out, shared, scratch, scf.d(), None)
+        compute(out, shared, scratch, scf.d(), None);
+        Ok(())
+    }
+
+    /// `multipoles.json` in place of the work: the generic load's.
+    fn load(
+        out: &mut MultipolesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &MultipolesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -216,7 +235,12 @@ impl Step<MainBus> for MultipolesStep {
 pub(super) fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesOutput> {
     let options = shared.options::<MultipolesStep>();
     if shared.config.loads(MultipolesStep::NAME) {
-        read_record(shared, options, mp2)?;
+        // The record against the config, at setup.
+        parse(
+            shared,
+            super::read_record::<MultipolesStep, _>(shared, RECORD)?,
+            mp2,
+        )?;
     }
     let len = scratch_len(&shared.dims, options.max_order);
     budget.scratch(GPU0, Kind::Pinned, staging(len).0.bytes());
@@ -226,13 +250,13 @@ pub(super) fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<
     })
 }
 
-/// The file's records into `out`'s, then the file when the step writes.
+/// `multipoles.json`'s records read back into `out`'s, its `mp2` record
+/// where `out` holds one.
 ///
 /// # Errors
-/// [`read_record`]'s; [`write_file`]'s.
-pub(super) fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
-    let options = shared.options::<MultipolesStep>();
-    let record = read_record(shared, options, out.mp2.is_some())?;
+/// [`parse`]'s.
+fn set_record(out: &mut MultipolesOutput, shared: &Shared, json: serde_json::Value) -> Status {
+    let record = parse(shared, json, out.mp2.is_some())?;
     let pairs = [
         Some((&mut out.scf, record.scf)),
         out.mp2.as_mut().zip(record.mp2),
@@ -245,23 +269,19 @@ pub(super) fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
             moments.total[range].copy_from_slice(&order.total);
         }
     }
-    write_file(out, shared)
+    Ok(())
 }
 
 /// The moments of the SCF's density `d` into `out.scf`, and with `p`, the
 /// MP2 relaxed correction, those of `d + p` into `out.mp2` from the same
-/// moment matrices, built once an order; then the file when the step
-/// writes.
-///
-/// # Errors
-/// [`write_file`]'s.
+/// moment matrices, built once an order.
 pub(super) fn compute(
     out: &mut MultipolesOutput,
     shared: &Shared,
     scratch: &Lease<'_>,
     d: &[f64],
     p: Option<&[f64]>,
-) -> Status {
+) {
     let options = shared.options::<MultipolesStep>();
     let _moments = scope!(info, "moments");
     let n2 = shared.dims.n_ao * shared.dims.n_ao;
@@ -301,7 +321,6 @@ pub(super) fn compute(
             }
         }
     }
-    write_file(out, shared)
 }
 
 /// Buckingham's traceless form of the quadrupole `q`, six components in
@@ -331,28 +350,24 @@ struct Record {
     mp2: Option<Vec<OrderRecord>>,
 }
 
-/// `multipoles.json` from `input`, read as [`Record`] at `options`'
-/// origin and `max_order`, its `mp2` record with `mp2`.
+/// `multipoles.json`'s `json` read as [`Record`] at `[multipoles]`' origin
+/// and `max_order`, its `mp2` record with `mp2`.
 ///
 /// # Errors
-/// `Io` for a file that cannot be read; `InvalidConfig`, naming
-/// `[multipoles]` and the file, for one that does not parse as the record,
+/// `InvalidConfig`, naming `[multipoles]` and the file, for a `json` that
+/// does not parse as the record,
 /// is taken about another origin or to another order, holds other than an
 /// order's components a part, or, with `mp2`, has no `mp2` record.
-fn read_record(shared: &Shared, options: &options::MultipolesTable, mp2: bool) -> Result<Record> {
-    let json = super::read_record::<MultipolesStep, serde_json::Value>(shared, RECORD)?;
+fn parse(shared: &Shared, json: serde_json::Value, mp2: bool) -> Result<Record> {
+    let options = shared.options::<MultipolesStep>();
     let refused = |why: String| Error::config(format!("[multipoles] load = true: {why}"));
-    let path = super::input::<MultipolesStep>(shared)?.join(RECORD);
     let origin: [f64; 3] = serde_json::from_value(json["origin"].clone())
-        .map_err(|e| refused(format!("'{}': origin: {e}", path.display())))?;
+        .map_err(|e| refused(format!("'{RECORD}': origin: {e}")))?;
     let max_order = json["max_order"].as_u64();
     if origin != options.origin || max_order != Some(options.max_order as u64) {
         return Err(refused(format!(
-            "'{}' is the record about {origin:?} to max_order {}, not about {:?} to {}",
-            path.display(),
-            json["max_order"],
-            options.origin,
-            options.max_order
+            "'{RECORD}' is the record about {origin:?} to max_order {}, not about {:?} to {}",
+            json["max_order"], options.origin, options.max_order
         )));
     }
     let orders = |part: &str| {
@@ -362,13 +377,12 @@ fn read_record(shared: &Shared, options: &options::MultipolesTable, mp2: bool) -
             .take(options.max_order)
             .map(|(k, name)| {
                 let order: OrderRecord = serde_json::from_value(json[part][name].clone())
-                    .map_err(|e| refused(format!("'{}': {part}.{name}: {e}", path.display())))?;
+                    .map_err(|e| refused(format!("'{RECORD}': {part}.{name}: {e}")))?;
                 let want = components(k + 1).len();
                 let lengths = [&order.electronic, &order.nuclear, &order.total].map(Vec::len);
                 if lengths != [want; 3] {
                     return Err(refused(format!(
-                        "'{}': {part}.{name} holds {lengths:?} components a part, not {want}",
-                        path.display()
+                        "'{RECORD}': {part}.{name} holds {lengths:?} components a part, not {want}"
                     )));
                 }
                 Ok(order)
@@ -401,21 +415,8 @@ fn record_of(moments: &Moments) -> serde_json::Value {
     record
 }
 
-/// `multipoles.json` into `output` when the step writes, at its end
-/// (`docs/step_files.md`, "Writing"). Nothing with `output` unset (a
-/// test's).
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(MultipolesStep::NAME))
-    else {
-        return Ok(());
-    };
+/// `multipoles.json` built from `out` and the table.
+fn record(out: &MultipolesOutput, shared: &Shared) -> serde_json::Value {
     let options = shared.options::<MultipolesStep>();
     let mut record = json!({
         "origin": options.origin,
@@ -425,7 +426,7 @@ fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
     if let Some(mp2) = &out.mp2 {
         record["mp2"] = record_of(mp2);
     }
-    write_json(&dir.join(RECORD), &record)
+    record
 }
 
 /// `multipoles.json` (the module doc's "Its file").
@@ -433,8 +434,8 @@ impl Entry for MultipolesStep {
     type Options = options::MultipolesTable;
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from([(RECORD, Vec::new())]))
+    fn files(_: &Config, _: &Dims) -> Vec<File<MultipolesOutput>> {
+        Vec::from([File::record(RECORD, record, set_record)])
     }
 
     /// A line an order and record: its components' totals, atomic units,

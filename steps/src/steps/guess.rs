@@ -19,9 +19,10 @@
 //!
 //! Its file is `guess.npy`, D square, `n_ao × n_ao` float64
 //! (`docs/step_files.md`, "Files"), declared as D's host copy, which the
-//! step keeps when it writes and the generic write writes from (from
-//! orbitals, D downloaded into it by `compute`, the one download a
-//! `compute` makes for a file). A load (`[guess] load = true`) reads it
+//! SAD step keeps when it writes and the generic write writes from; from
+//! orbitals, where D is formed on gpu0, as D there, which the generic
+//! write downloads through the step's pinned staging when the step
+//! writes, and only then. A load (`[guess] load = true`) reads it
 //! into the staging the SAD density would fill and that copy, so the
 //! upload is the one a run makes; a loaded step writes the bytes it read.
 
@@ -142,9 +143,10 @@ impl GuessOutput {
         &self.d
     }
 
-    /// D on the host, `n_ao × n_ao`, for a guess that writes
+    /// D on the host, `n_ao × n_ao`, for a SAD or loaded guess that writes
     /// `guess.npy` (`[guess] write`); `None` for any other, a load that
-    /// does not write among them.
+    /// does not write and a guess from orbitals, whose write downloads D,
+    /// among them.
     #[must_use]
     pub fn d_host(&self) -> Option<&[f64]> {
         self.d_host.as_deref()
@@ -167,13 +169,11 @@ fn from_orbitals(shared: &Shared) -> bool {
 }
 
 /// The orbitals path's tenants, one layout for `mem_budget`'s declaration
-/// and `run`'s carving: C's pinned source and its device copy, D's pinned
-/// host end when the step keeps a host copy (`with_host`), and an open
-/// shell's tenants of the SCF's layout, of which [`spin_densities`] reads
-/// its spin densities' two.
+/// and `compute`'s carving: C's pinned source and its device copy, and an
+/// open shell's tenants of the SCF's layout, of which [`spin_densities`]
+/// reads its spin densities' two.
 struct OrbitalsLayout {
     h_c: Span<f64>,
-    h_d: Option<Span<f64>>,
     c: Span<f64>,
     open: Option<OpenSpans>,
     device_bytes: usize,
@@ -181,18 +181,16 @@ struct OrbitalsLayout {
 }
 
 /// [`OrbitalsLayout`] at `dims`.
-fn orbitals_layout(dims: &Dims, with_host: bool) -> OrbitalsLayout {
+fn orbitals_layout(dims: &Dims) -> OrbitalsLayout {
     let n2 = dims.n_ao * dims.n_ao;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     let (h_c, c) = (pin.span(n2), dev.span(n2));
-    let h_d = with_host.then(|| pin.span(n2));
     let open = (dims.n_alpha > dims.n_beta).then(|| {
         let h_identity = pin.span(n2);
         OpenSpans::new(&mut dev, h_identity, dims.n_ao, dims.n_alpha - dims.n_beta)
     });
     OrbitalsLayout {
         h_c,
-        h_d,
         c,
         open,
         device_bytes: dev.bytes(),
@@ -218,12 +216,11 @@ fn check_orbitals(shared: &Shared, n: usize) -> Result<()> {
 
 /// D from `input`'s orbitals into `out` on gpu0 (`docs/step_files.md`,
 /// "The guess's paths"): C read into its pinned source and uploaded (and,
-/// for an open shell, copied into `out`'s), D formed by the SCF's routine
-/// at the config's occupations, and with a host copy D downloaded into
-/// it, read after the step's last enqueue.
+/// for an open shell, copied into `out`'s), and D formed by the SCF's
+/// routine at the config's occupations.
 ///
 /// # Errors
-/// The read's, an enqueue's or the sync's failure.
+/// The read's or an enqueue's failure.
 fn orbitals_density(
     out: &mut GuessOutput,
     shared: &Shared,
@@ -232,7 +229,7 @@ fn orbitals_density(
 ) -> Status {
     let dims = &shared.dims;
     let n = dims.n_ao;
-    let l = orbitals_layout(dims, out.d_host.is_some());
+    let l = orbitals_layout(dims);
     let mut h_c = scratch.pinned(GPU0, l.h_c);
     read_file::<GuessStep>(shared, ORBITALS, &[n, n], &mut h_c)?;
     let mut c = scratch.device(GPU0, l.c);
@@ -251,18 +248,7 @@ fn orbitals_density(
             spin_densities(gpu, n, occ, &c, &mut o, &mut out.d)
         }
         None => closed_density(gpu, n, dims.n_beta, &c, &mut out.d),
-    }?;
-    let (Some(host), Some(h_d)) = (out.d_host.as_mut(), l.h_d) else {
-        return Ok(());
-    };
-    let read = gpu.stream().download(scratch.pinned(GPU0, h_d), &out.d)?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a guess formed from orbitals reads its D on the host for guess.npy after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
-    )]
-    let h_d = read.sync()?;
-    host.copy_from_slice(&h_d[..n * n]);
-    Ok(())
+    }
 }
 
 /// The SAD density of the run's molecule, on the host, into `density`. A
@@ -289,14 +275,16 @@ impl Step<MainBus> for GuessStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GuessOutput> {
         let n = shared.dims.n_ao;
-        let d_host = host_copy::<Self>(shared, budget, n * n);
+        let mut d_host = None;
         if from_orbitals(shared) {
             check_orbitals(shared, n)?;
-            let l = orbitals_layout(&shared.dims, d_host.is_some());
+            let l = orbitals_layout(&shared.dims);
             budget.scratch(GPU0, Kind::Device, l.device_bytes);
             budget.scratch(GPU0, Kind::Pinned, l.pinned_bytes);
+            files::declare_staging::<Self>(shared, budget);
             budget.locks([LockId::Gpu(GPU0)]);
         } else {
+            d_host = host_copy::<Self>(shared, budget, n * n);
             budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         }
         let open = shared.dims.n_alpha > shared.dims.n_beta;
@@ -373,11 +361,19 @@ fn upload_d(
     upload(streams, std::slice::from_mut(&mut out.d), staged)
 }
 
-/// `guess.npy`, from D's host copy.
+/// `guess.npy`, from D's host copy, or from orbitals D on gpu0.
 impl Entry for GuessStep {
     type Options = GuessTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<File<GuessOutput>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<File<GuessOutput>> {
         let shape = Vec::from([dims.n_ao, dims.n_ao]);
+        if config.options::<GuessStep>().r#type == Some(GuessType::Orbitals) {
+            return Vec::from([File::<GuessOutput>::device(
+                FILE,
+                shape,
+                |o| std::slice::from_ref(&o.d),
+                |o| std::slice::from_mut(&mut o.d),
+            )]);
+        }
         Vec::from([File::<GuessOutput>::host(
             FILE,
             shape,

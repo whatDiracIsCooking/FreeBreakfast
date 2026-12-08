@@ -234,7 +234,9 @@ load.
 - **From host bytes the step already has, where it has them**: the host
   copies of the host-built steps, the SCF's host copies of C and ε. An
   array that lives only on a GPU is downloaded when the step writes, and
-  only then.
+  only then: the orthogonalizer's X, an open shell's Fock matrix, the
+  guess's D from orbitals. A JSON record is built from the `Output` and
+  the dimensions, never handed from the body to the write.
 - **By the step's `write`, after its body** ([`step.tmp.md`](step.tmp.md),
   "compute, load and write"): the wrapper calls it where the step writes
   and its `compute` or `load` did not fail, so a failed step writes
@@ -244,6 +246,8 @@ load.
   which writes each host array as it is held and downloads a device
   array through the step's pinned staging; a step not yet converted
   declares its files as its own and writes them inside its `compute`.
+  The ERI's `write` is its own over its list, each slab from its host
+  rows as they lie.
 - **B is written from the host slab**, and the conventional slabs from
   theirs, in one sequential write a file at the end of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
   the build places nothing on the device and lands every row on the host,
@@ -261,8 +265,10 @@ load.
   work fills: a converted step's is the generic one of
   `steps/src/files.rs`, reading each file of its list into the part of
   the `Output` it holds, but where the step rebuilds a part, as the
-  host-built steps upload theirs; a step not yet converted loads in its
-  `compute`, which branches on it. A host step's square file is read into its packed
+  host-built steps upload theirs and the SCF rebuilds D after the generic
+  load; the ERI's `load` is its manager's, reading each file of its list
+  into its slab; a step not yet converted loads in its `compute`, which
+  branches on it. A host step's square file is read into its packed
   staging as the build fills it, with no square copy unless the step
   writes ("Rules that change"). A converted step never asks the run
   whether it loads (`Config::loads`, `Shared::loads`): its setup

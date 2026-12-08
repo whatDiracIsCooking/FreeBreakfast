@@ -103,13 +103,6 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "read_record",
-        &[
-            "steps/src/steps/hessian_response.rs",
-            "steps/src/steps/scf/mod.rs",
-        ],
-    ),
-    (
         "rows",
         &[
             "steps/src/steps/hessian/sum.rs",
