@@ -651,7 +651,7 @@ setup, budget mode and execute mode:
 |---|---|---|---|---|---|---|---|---|---|
 | water (3 atoms) | 24 / 116 / 5 | 0.029 s | 0.17 s | 0.055 s | 0.010 s | 0.63 s | 0.15 s | 0.001 s | 2.1 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 2.56 s | 0.77 s | 0.31 s | 15.6 s | 5.07 s | 0.010 s | 25.6 s |
-| gly5 (38 atoms), `[eri] mem_per_gpu = 4 GiB`, RTX A6000 | 379 / 1861 / 80 | 2 iterations, seeded | 308 s | not reached | 13.2 s | over 1,640 s, stopped | 1,639 s | not reached | stopped at 3,600 s |
+| gly5 (38 atoms), `[eri] mem_per_gpu = 4 GiB`, RTX A6000 | 379 / 1861 / 80 | 2 iterations, seeded | 308 s | not reached | 13.2 s | over 1,640 s, stopped; alone at 40 GiB, over 2,355 s, stopped in E1's fit terms (#3032) | 1,639 s | not reached | stopped at 3,600 s |
 
 Benzene's `df_cubic` and `cubic_response` by group:
 
@@ -732,9 +732,29 @@ execute: the CPHF 269 s in 25 sweeps, `df_hessian` 36.3 s.
 | Device memory above the idle card, its peak | 6.9 GiB | 9.5 GiB |
 
 The unset run was stopped at a 75-minute cap. Neither run finished
-`df_cubic`, so E3's fit part, E2's explicit passes and E1's fit terms
-have no time at gly5; the step outlasted all of `cubic_response` at
-4 GiB. 4 GiB's host resident set peaked at 8.2 GiB.
+`df_cubic`; the step outlasted all of `cubic_response` at 4 GiB. 4 GiB's
+host resident set peaked at 8.2 GiB.
+
+`df_cubic` was then timed alone (#3032), the release binary at 50651b2a
+plus its progress lines, on the same card under its lock, its closure
+alone (`[df_cubic]` with `[eri]` and `[guess]`, the SCF seeded) at
+`[eri] mem_per_gpu = 40 GiB`, the least key that holds a run of every
+one of the 114 coordinates (a wider key plans the same 36.4 GiB of
+device and 31.0 GiB pinned), and stopped at a 45-minute cap. At one run
+no first-order fit is formed again. The groups are read off the step's
+lines, each logged and flushed as its group ends:
+
+| gly5, `df_cubic` alone, one run of 114 coordinates | Time |
+|---|---|
+| E3's fit part | 66.2 s |
+| E2: one `EriManager::cubic_first_order` call with its explicit pass over the 114 coordinates, X and the metric's second derivatives | 852.3 s |
+| E1's fit terms: one pair of runs, the run with itself | **over 1,437 s**, stopped |
+| `df_cubic` when stopped | over 2,355 s |
+
+E1's fit terms lead: the one pair's two `three_center_walk` calls, every
+c against every y of the 114, with the row-dots and the host's Coulomb
+metric parts, outlast E2's explicit pass by more than 1.7×, where at
+benzene they were the smallest group, 1.32 s against E2's 11.1 s.
 
 ## Open
 
@@ -743,11 +763,13 @@ have no time at gly5; the step outlasted all of `cubic_response` at
   explicit pass, 3.2 s, E1's fit terms, 1.3 s, and E0's fit terms,
   0.87 s. At gly5 the order turns ("What a run measured", #2853):
   `df_cubic` is past 22 to 27 minutes unfinished at runs of 2 and 7 of
-  the 114 coordinates, the longest step at either limit, its groups
-  untimed; of the groups that finished, E1's derivative J/K leads at
+  the 114 coordinates, the longest step at either limit; of
+  the groups that finished there, E1's derivative J/K leads at
   4 GiB, 946 s, and E0's fit terms with the key unset, 1,832 s; the CPHF
-  at 1e-10 is third, 294 s. Which of `df_cubic`'s groups leads, and why
-  it outruns benzene's ×22 per explicit pass, is the next run's.
+  at 1e-10 is third, 294 s. Alone in one run (#3032), `df_cubic`'s E1
+  fit terms lead, past 1,437 s unfinished, then E2's explicit pass,
+  852 s, and E3's, 66 s; why E1's walks outgrow benzene's 1.32 s so far
+  is the next run's.
 - **gly5's plan.** The packer overlaps the scratch of steps that hold
   the manager's lock (#2837), `df_cubic`'s and `cubic_response`'s among
   them, and the whole cubic plan for gly5 now fits the RTX 3080's device
