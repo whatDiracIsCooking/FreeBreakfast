@@ -1,11 +1,13 @@
 //! The localization's file list's builders (`docs/step_files.md`,
 //! "Files"): `localization.json`, built from the `Output` and read back
-//! into it, and `localization.molden`, the localized orbitals as Molden
-//! text, a report never read back; under `livvo = true`, the record's
-//! `livvo` object and `localization_livvo.molden`, the LIVVOs'.
+//! into it, and `localization.molden`, the localized orbitals and the
+//! SCF's virtuals as Molden text, a report never read back; under
+//! `livvo = true`, the record's `livvo` object and
+//! `localization_livvo.molden`, the LIVVOs'.
 
 use std::io::Write;
 
+use contracts::debug_requires;
 use fb_core::error_handling::{Error, Status};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,6 +15,7 @@ use serde_json::json;
 use super::options::LocalizationMode;
 use super::{LocalizationOutput, LocalizationStep};
 use crate::bus::Shared;
+use crate::steps::scf::ScfOutput;
 
 /// `localization.json`'s name.
 pub(super) const RECORD: &str = "localization.json";
@@ -97,14 +100,14 @@ pub(super) fn set_record(
 
 /// `record`'s four fields into `out`, or why not.
 fn set(out: &mut LocalizationOutput, record: &Record) -> std::result::Result<(), String> {
-    if record.orbital_energies.len() != out.energies.len() {
+    if record.orbital_energies.len() != out.n_cols {
         return Err(format!(
             "holds {} orbital energies for {} localized orbitals",
             record.orbital_energies.len(),
-            out.energies.len()
+            out.n_cols
         ));
     }
-    out.energies.copy_from_slice(&record.orbital_energies);
+    out.energies[..out.n_cols].copy_from_slice(&record.orbital_energies);
     (out.before, out.after, out.sweeps) = (
         record.functional_before,
         record.functional_after,
@@ -113,23 +116,53 @@ fn set(out: &mut LocalizationOutput, record: &Record) -> std::result::Result<(),
     Ok(())
 }
 
+impl LocalizationOutput {
+    /// `C_local` on the host, the load's: [`c`](Self::c), writable.
+    pub(super) fn c_mut(&mut self) -> &mut [f64] {
+        let k = self.c().len();
+        &mut self.c_host[..k]
+    }
+}
+
+/// The SCF's virtuals and their orbital energies, from its host copy, into
+/// the columns of `out` past the localized ones: every column where the
+/// step writes, none where it does not.
+#[debug_requires(
+    out.c_host.len() <= scf.c().len() && out.energies.len() <= scf.epsilon().len(),
+    "the SCF holds every column out does"
+)]
+pub(super) fn virtuals(out: &mut LocalizationOutput, scf: &ScfOutput) {
+    let (k, m) = (out.c().len(), out.c_host.len());
+    out.c_host[k..].copy_from_slice(&scf.c()[k..m]);
+    let (k, m) = (out.n_cols, out.energies.len());
+    out.energies[k..].copy_from_slice(&scf.epsilon()[k..m]);
+}
+
 /// `localization.molden`: the localized orbitals, the doubly occupied at
 /// occupation 2 and an open shell's singly occupied at 1, each at its
-/// `⟨i|F|i⟩`, over the run's atoms and basis (`fb_io::molden::write`).
+/// `⟨i|F|i⟩`, then the SCF's canonical virtuals at occupation 0, each at
+/// its `ε_a`, as the C++ step wrote them, over the run's atoms and basis
+/// (`fb_io::molden::write`). The localization mixes occupied orbitals
+/// alone, so the set is orthonormal and spans every MO; the file's text
+/// through the localized orbitals is theirs alone.
 ///
 /// # Errors
 /// `fb_io::molden::write`'s.
 pub(super) fn molden(out: &LocalizationOutput, shared: &Shared, w: &mut dyn Write) -> Status {
     let dims = &shared.dims;
-    let occupations: Vec<f64> = (0..out.n_cols)
-        .map(|j| if j < dims.n_beta { 2.0 } else { 1.0 })
+    let occupations: Vec<f64> = (0..out.energies.len())
+        .map(|j| match j {
+            j if j < dims.n_beta => 2.0,
+            j if j < out.n_cols => 1.0,
+            _ => 0.0,
+        })
         .collect();
     fb_io::molden::write(
         w,
         shared.molecule.atoms(),
         &shared.basis,
-        out.c(),
-        out.orbital_energies(),
+        &out.c_host,
+        &out.energies,
         &occupations,
     )
 }
