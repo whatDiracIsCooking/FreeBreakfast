@@ -43,7 +43,8 @@ const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
-/// The key that adds the quadrupole's and the octupole's columns.
+/// The step's table, with the key that adds the quadrupole's and the
+/// octupole's columns.
 const OCTUPOLE: &str = "[scf.response]\nmoment_derivatives = 3\n";
 
 /// The step's files.
@@ -82,7 +83,7 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_hessian_response_gives_the_same_hessian() {
     let (ran, loaded) = common::round_trip::<HessianResponseStep>(
-        &format!("{WATER}{OCTUPOLE}[scf.response]\n"),
+        &format!("{WATER}{OCTUPOLE}"),
         Backing::Real,
         "hessian_response_files_device",
         &FILES,
@@ -185,7 +186,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     record.as_object_mut().unwrap().remove("octupole_response");
     std::fs::write(input.join(FILES[0]), record.to_string()).unwrap();
     let mut config = Config::parse(
-        &format!("{WATER}{OCTUPOLE}[scf.response]\nload = true\n"),
+        &format!("{WATER}{OCTUPOLE}load = true\n"),
         &common::geometry(""),
     )
     .unwrap();
