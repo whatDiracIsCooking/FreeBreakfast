@@ -342,6 +342,9 @@ impl EriManager {
     /// `n_ao × k`, both on gpu0, their columns counted from their lengths;
     /// and the scale s. Each of `coulomb` is a fitted vector d, `n_aux` on
     /// the host, against a density D, `n_ao²` on gpu0 ([`CoulombPair`]).
+    /// The list may be empty: Γ is then the store's term alone, `Γᴷ`, with
+    /// no `d ⊗ vec D` gemm, and with `into.exchange` the pairs' part is
+    /// zero. The cross terms take their own pairs, in `into.cross`.
     /// The DF-RHF Hessian is the case `k = n_occ`, `L = R = C`, S the
     /// fitted occupied pairs [`Self::gradient`] leaves at one factor, s =
     /// −1 and one pair `(d, D)`, `D = 2 C Cᵀ` and `d = 2 Σ_i c_ii`; the MP2
@@ -351,8 +354,8 @@ impl EriManager {
     /// pairs and L as C. `scratch` holds the pass's tenants of the step's
     /// lease, carved by the first pass made with it: the step's regions on
     /// every GPU hold [`Self::hessian_scratch`]'s bytes at `coulomb`'s
-    /// count and at the scratch's `past`. It takes no lock: the GPU guards and the
-    /// manager's come in `held`, as for [`Self::build_jk`]; `dims` and
+    /// count (zero included) and at the scratch's `past`. It takes no
+    /// lock: the GPU guards and the manager's come in `held`, as for [`Self::build_jk`]; `dims` and
     /// `bases` are the ones the manager was made and built for. It writes
     /// `into` and keeps nothing of the caller's.
     ///
@@ -459,7 +462,6 @@ impl EriManager {
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
-    #[debug_requires(lt!(0, coulomb.len()), "at least one Coulomb pair")]
     #[debug_requires(
         coulomb.iter().all(|(d, density)| {
             d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao

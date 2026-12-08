@@ -88,6 +88,11 @@
 //!   1`, so the two-sided products reduce to the DF-RHF ones the
 //!   reference holds; and one column a batch and two logical GPUs against
 //!   one walk on one, within 1e-10 of each term's largest element.
+//! - **No Coulomb pair** (#2937). The explicit pass, split, with the
+//!   gradient's term beside it, with an empty list of pairs against the
+//!   same pass with one all-zero pair, within 1e-11 of the largest
+//!   element: the two differ only by adding zeros and by the order of the
+//!   kernels' atomic adds, `√N ε`, as above.
 
 #![allow(
     clippy::disallowed_macros,
@@ -171,6 +176,10 @@ enum Job {
     /// the ERI buffer sized to hold U over the walks
     /// (`EriManager::hessian_held_least`).
     Held,
+    /// The explicit pass at the shared pairs, split, and the gradient's
+    /// term beside it, with no Coulomb pair, or with `zero` one all-zero
+    /// pair.
+    NoPair { zero: bool },
 }
 
 /// What every step of a plan reads.
@@ -364,6 +373,9 @@ impl Step<Run> for Probe {
             Job::Hessian { .. } | Job::Partner { .. } | Job::Held => {
                 EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0))
             }
+            Job::NoPair { zero } => {
+                EriManager::hessian_scratch(&s.dims, n_atom, usize::from(zero), (0, 0))
+            }
         };
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
@@ -446,6 +458,27 @@ impl Step<Run> for Probe {
                     }
                 },
             ),
+            Job::NoPair { zero } => {
+                let [three_center, h_k] = &mut out.hessian;
+                let nothing = vec![0.0; q];
+                let pair = (&nothing[..], part(&out.d, 0, n * n));
+                let pairs: &[_] = if zero { &[pair] } else { &[] };
+                eri.manager.hessian(
+                    &s.dims,
+                    (&s.basis, &s.aux),
+                    held,
+                    &mut ResidentScratch::new(scratch, (0, 0)),
+                    pairs,
+                    (&s.pairs, c, c, -1.0),
+                    HessianInto {
+                        three_center,
+                        exchange: Some(h_k),
+                        gradient: Some(&mut out.gradient),
+                        cross: None,
+                        localized: None,
+                    },
+                )
+            }
             Job::Partner { .. } => {
                 let mut h_m1 = out.h_m1.take().expect("M¹'s staging is home");
                 metric_derivative_into(&s.aux, &mut h_m1);
@@ -940,6 +973,40 @@ fn two_gpus_of_one_card_give_one_gpus_hessian() {
             "{what}: {:?} against {:?}",
             many.hessian,
             one.hessian
+        );
+    }
+}
+
+/// The explicit pass with no Coulomb pair against the same pass with one
+/// all-zero pair, at the gradient pass's fitted pairs, split, with the
+/// gradient's term beside it: each term within 1e-11 of the store's
+/// term's largest element (the gradient's, of its own), the bar of two
+/// runs of one pass, since the two differ only by adding zeros and by the
+/// order of the kernels' atomic adds.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pass_with_no_pair_is_the_pass_with_a_zero_pair() {
+    let m = water();
+    let pairs = pairs_of(&m);
+    let [none, zero] = [false, true].map(|zero| run(&m, None, Job::NoPair { zero }, &pairs));
+    let store = worst(&zero.terms[1], &zero.terms[1]).1;
+    let gradient = worst(&zero.gradient, &zero.gradient).1;
+    assert!(store > 1e-1 && gradient > 1e-2, "the terms are not empty");
+    for (what, got, want, largest) in [
+        ("Coulomb's term", &none.terms[0], &zero.terms[0], store),
+        ("exchange's term", &none.terms[1], &zero.terms[1], store),
+        (
+            "the gradient's term",
+            &none.gradient,
+            &zero.gradient,
+            gradient,
+        ),
+    ] {
+        let off = worst(got, want).0;
+        println!("{what}: max |no pair − zero pair| = {off:.2e} of {largest:.3e}");
+        assert!(
+            off <= SAME_BAR * largest,
+            "{what}: {got:?} against {want:?}"
         );
     }
 }

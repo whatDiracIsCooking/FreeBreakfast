@@ -1537,8 +1537,10 @@ impl EriManager {
     /// one, `n_ao × k`, both on gpu0, their columns counted from their
     /// lengths; and the scale s, −1 for the closed-shell exchange. Each of
     /// `coulomb` is a fitted vector d, `n_aux` on the host, against a
-    /// density D, `n_ao²` on gpu0 ([`CoulombPair`]). The metric's weight is
-    /// the caller's: the pass leaves none.
+    /// density D, `n_ao²` on gpu0 ([`CoulombPair`]). The list may be
+    /// empty: Γ is then the store's term alone, `Γᴷ`, with no `d ⊗ vec D`
+    /// gemm, and with `exchange` the pairs' part is zero. The metric's
+    /// weight is the caller's: the pass leaves none.
     ///
     /// **Several densities.** `store`'s S may be several stores' one after
     /// the other, each `n_aux × n_occ × k` against the same factors and
@@ -1562,9 +1564,9 @@ impl EriManager {
     ///
     /// `scratch` holds the pass's tenants of the step's lease, carved by
     /// the first pass made with it: the step's regions on every GPU hold
-    /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count and at
-    /// the scratch's `past`, so a step that fits its store too
-    /// ([`Self::fit`]) makes the pass's scratch past
+    /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count (zero
+    /// included) and at the scratch's `past`, so a step that fits its
+    /// store too ([`Self::fit`]) makes the pass's scratch past
     /// [`Self::fit_scratch`]'s bytes. A later pass with the same scratch
     /// reuses them, at the same count of Coulomb pairs.
     /// The locks, `dims` and `bases` are as for [`Self::gradient`]. It
@@ -1612,7 +1614,6 @@ impl EriManager {
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
-    #[debug_requires(lt!(0, coulomb.len()), "at least one Coulomb pair")]
     #[debug_requires(
         coulomb.iter().all(|(d, density)| {
             d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao
@@ -2612,10 +2613,11 @@ impl Kernel {
 /// aux momentum on the ring stream, the batch's row count its `n_aux`,
 /// adding into `acc`: its first term over Γᴶ + Γᴷ, or with `p.split` Γᴶ's
 /// into its first term and Γᴷ's into its second, each
-/// [`Kernel::len`] long. With `p.dens > 1` each store is a density of its
-/// own, its Γᴷ plus every pair's Γᴶ (or, with `p.pairs_a_density`, its own
-/// run of that many pairs) in a slab of the squares, and one launch takes
-/// them all, each density's term at its own [`Kernel::len`] of `acc`; with
+/// [`Kernel::len`] long; with no pair, Γᴶ is zero and its launch is not
+/// made. With `p.dens > 1` each store is a density of its own, its Γᴷ
+/// plus every pair's Γᴶ (or, with `p.pairs_a_density`, its own run of
+/// that many pairs) in a slab of the squares, and one launch takes them
+/// all, each density's term at its own [`Kernel::len`] of `acc`; with
 /// `p.split` too, the densities' Γᴶ terms first, `n_dens` of them, then
 /// their Γᴷ terms. The bra and aux records are `records`.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
@@ -2758,34 +2760,40 @@ pub(super) fn three_center(
         let mut uploads = Vec::new();
         let stage = scope!(trace, "gamma");
         let stage = if p.split {
-            for i in 0..n_dens {
-                let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
-                coulomb_term(gpu, &mut gamma, 0.0, pairs_of(i))?;
-            }
-            stage.end([gpu.stream()])?;
-            // The launches read Γ: the ring stream forked behind it.
-            let stage = scope!(trace, "launches");
-            ring.fork_from(gpu.stream())?;
-            uploads.extend(launch_batch(
-                kernel,
-                records,
-                (ring, pinned, (gl, p.slot), ls, s, &p.kept),
-                (
-                    &mut cells_dev,
-                    &part(&squares, 0, n_dens * rows * n2),
-                    (rows, n_dens),
-                    &mut part_mut(acc, 0, n_dens * len),
-                ),
-            )?);
-            // Γᴷ overwrites the squares the launches read: the GPU's stream
-            // joined behind them first.
-            for flight in uploads.drain(..) {
-                drop(ring_wait!(flight)?);
-            }
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
-            stage.end([gpu.stream(), up])?;
-            let stage = scope!(trace, "gamma");
+            // With no pair Γᴶ is zero and its term adds nothing: no gemm
+            // and no launch.
+            let stage = if coulomb.is_empty() {
+                stage
+            } else {
+                for i in 0..n_dens {
+                    let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
+                    coulomb_term(gpu, &mut gamma, 0.0, pairs_of(i))?;
+                }
+                stage.end([gpu.stream()])?;
+                // The launches read Γ: the ring stream forked behind it.
+                let stage = scope!(trace, "launches");
+                ring.fork_from(gpu.stream())?;
+                uploads.extend(launch_batch(
+                    kernel,
+                    records,
+                    (ring, pinned, (gl, p.slot), ls, s, &p.kept),
+                    (
+                        &mut cells_dev,
+                        &part(&squares, 0, n_dens * rows * n2),
+                        (rows, n_dens),
+                        &mut part_mut(acc, 0, n_dens * len),
+                    ),
+                )?);
+                // Γᴷ overwrites the squares the launches read: the GPU's
+                // stream joined behind them first.
+                for flight in uploads.drain(..) {
+                    drop(ring_wait!(flight)?);
+                }
+                ring.record_join()?;
+                ring.join_into(gpu.stream())?;
+                stage.end([gpu.stream(), up])?;
+                scope!(trace, "gamma")
+            };
             for i in 0..n_dens {
                 let mut gamma = part_mut(&mut squares, i * rows * n2, rows * n2);
                 exchange_terms(gpu, &mut gamma, 0.0, stores_of(i))?;
