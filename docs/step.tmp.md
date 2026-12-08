@@ -290,14 +290,18 @@ three steps today. In milestone 2:
 
 | Key of `[hessian]` today | Read by | Where it goes |
 |---|---|---|
-| `tolerance`, `max_iterations` | The response's CPHF | `[hessian_response]` |
-| `mo_store_product`, `explicit_orbital_hessian` | The response, which requests the MO store from them | `[hessian_response]` |
-| `moment_derivatives` | The response and the sum | `[hessian_response]`; the sum reads the response's `Output` |
+| `tolerance`, `max_iterations` | The response's CPHF | `[scf.response]` |
+| `mo_store_product`, `explicit_orbital_hessian` | The response, which requests the MO store from them | `[scf.response]` |
+| `moment_derivatives` | The response and the sum | `[scf.response]`; the sum reads the response's `Output` |
 | `first_order_fock` | Set by the cubic run for the response | No key: the cubic's kept-parts request ("Demands and requests") |
 | `one_electron_bytes` | `hessian_shell`, whose store it caps | `[hessian_shell]` |
 | `cross_pair_threshold` | `df_hessian` | Stays in `[hessian]` until the third milestone redraws its step: the one listed exception |
 | `terms`, `load`, `write` | The sum step | Stay in `[hessian]` |
 
+- **The response's table is `[scf.response]`**, the `TABLE` of the step
+  named `hessian_response`, so its keys are renamed once. A top-level
+  `[hessian_response]` is refused by name, the message giving the new
+  spelling.
 - **A moved key under its old table is refused by name**, the message
   saying where it went, not as an unknown field.
 - **A key every step of a method reads is the method table's.** `[mp2]
@@ -542,6 +546,10 @@ The rules of [`step_files.md`](step_files.md), "Writing", "Loading", stay:
 all or nothing, sizes checked at setup from headers alone, each file
 under a temporary name then renamed, no fsync.
 
+The generic load and write are in `steps/src/files.rs`, not in
+`steps/src/steps/mod.rs`: that file is under the 400-line cap ("The
+step's side and the method crate's") with no ceiling of its own.
+
 ### The registry
 
 State: milestone 2. Today a step is listed by hand in three places of
@@ -555,7 +563,8 @@ parsing, its kind for closure planning and the write default, its
 `Reads` for the closure, its file list for setup's checks of a load, and
 its `lines` and `timed` for the run's report. A new step is one entry in
 the list, and a step in the list cannot be without its table, its files
-or its report.
+or its report. The list and the registry are in `steps/src/registry.rs`,
+outside the directory the 400-line cap scans.
 
 ## Planning is one pass
 
@@ -736,11 +745,14 @@ no method's numerics in the push gate.
   changed pinned length, logged width or test name named in the PR with
   its reason.
 
-Once a milestone, gly5's DF-RHF Hessian chain is timed per step from
-`timing.json` on one card: main, the candidate, main again. A step over
+Once a milestone, gly5's two chains, the DF-RHF Hessian and the DF-MP2
+gradient, are timed per step from `timing.json` on one card
+(`devtools/timing.py`): main, the candidate, main again. A step over
 1 s fails where its candidate time is more than 10% above both main
 runs; where the two main runs differ by more than 10% on a step, that
-step's comparison is void and run again.
+step's comparison is void and run again. A step in one run and not
+another fails, unless the milestone added or dropped it on purpose and
+the check names it.
 
 ## Writing a step
 
