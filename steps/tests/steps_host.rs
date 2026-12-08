@@ -962,7 +962,7 @@ fn block_scratch(dev: &mut Layout, pin: &mut Layout, n: usize, n_atom: usize, m:
 /// A `"localization"` run's dry budget is exact, its arrays sized by the
 /// occupied blocks: water's five doubly occupied orbitals and its
 /// dication's four, each step's scratch the formula's, `C_local`
-/// `n_ao × n_beta` on the host; and every other step's region
+/// `n_ao × n_beta` and its `n_beta` orbital energies on the host; and every other step's region
 /// the same for the two, since only the localization's budget reads more
 /// of the occupations than whether the shell is open
 /// (`docs/programming_model.md`, "The MainBus and its steps"). The water
@@ -1014,8 +1014,9 @@ fn a_localizations_dry_budget_is_exact_in_the_occupied_block() {
         heap.push((ledger.heap_total(), dims.n_ao));
     }
     assert_eq!(regions[0], regions[1], "the other steps' scratch");
-    // C_local's host copy, n_ao × n_beta, the one heap difference.
-    assert_eq!(heap[0].0 - heap[1].0, (heap[0].1 * 8) as u64);
+    // C_local's host copy, n_ao × n_beta, and its columns' ⟨i|F|i⟩, n_beta,
+    // the one heap difference: a column and a double.
+    assert_eq!(heap[0].0 - heap[1].0, (heap[0].1 * 8 + 8) as u64);
 
     let (plan, budgeted) = budget(1, 2);
     budgeted.unwrap();

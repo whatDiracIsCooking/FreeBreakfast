@@ -74,6 +74,7 @@ pub(crate) fn localize<'l>(
             m: o,
         },
         &mut h_c,
+        None,
     )?;
     let (mut c, mut w, mut u) = (
         scratch.device(GPU0, spans.c),

@@ -1,6 +1,6 @@
 [package]
 name = "fb-io"
-description = "io: the file formats and compiled-in data of the tree: XYZ geometries, .npy arrays, BSE basis sets and the SAD stamps"
+description = "io: the file formats and compiled-in data of the tree: XYZ geometries, .npy arrays, Molden orbitals, BSE basis sets and the SAD stamps"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

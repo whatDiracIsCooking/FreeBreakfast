@@ -22,7 +22,10 @@
 //! files are its manager's slabs: its `load` is the manager's, and its
 //! `write` writes each slab whole from the list's names and shapes.
 
-use fb_core::error_handling::{Error, Result, Status};
+use std::io::Write;
+use std::path::Path;
+
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::Stream;
 use fb_core_gpu::flow::{Held, StepStreams, View, upload};
@@ -72,6 +75,12 @@ enum Part<O> {
     Record {
         get: fn(&O, &Shared) -> serde_json::Value,
         set: fn(&mut O, &Shared, serde_json::Value) -> Status,
+    },
+    /// A text file, a report: `put` writes it from the `Output` and the
+    /// shared setup into the write's temporary file. Never read back, so
+    /// neither loaded nor checked by a load.
+    Text {
+        put: fn(&O, &Shared, &mut dyn Write) -> Status,
     },
     /// The step's own: its `compute` loads and writes it.
     Own,
@@ -134,6 +143,22 @@ impl<O> File<O> {
             name,
             shape: Vec::new(),
             part,
+            held: None,
+        }
+    }
+
+    /// A text file, a report (`localization.molden`): `put` writing it
+    /// from the `Output` and the shared setup, its failure to write an
+    /// `Io` error naming the file; written where the step writes, never
+    /// read back, so neither loaded nor checked by a load.
+    pub(crate) fn text(
+        name: &'static str,
+        put: fn(&O, &Shared, &mut dyn Write) -> Status,
+    ) -> File<O> {
+        File {
+            name,
+            shape: Vec::new(),
+            part: Part::Text { put },
             held: None,
         }
     }
@@ -258,7 +283,7 @@ where
             "no input is set, the directory a loading step reads its files from".to_owned(),
         ));
     };
-    for file in files {
+    for file in files.filter(|f| !matches!(f.part, Part::Text { .. })) {
         check_file(input, file.name, &file.shape, refused)?;
     }
     Ok(())
@@ -323,7 +348,7 @@ pub(crate) fn load<S: Entry>(
                 })?;
                 set(out, shared, value)?;
             }
-            (Part::Device { .. } | Part::Own, _) => {}
+            (Part::Device { .. } | Part::Own | Part::Text { .. }, _) => {}
         }
     }
     Ok(())
@@ -384,10 +409,33 @@ pub(crate) fn write<S: Entry>(
                 fb_io::npy::write_npy(&path, &file.shape, &host)?;
             }
             (Part::Record { get, .. }, _) => write_json(&path, &get(out, shared))?,
+            (Part::Text { put }, _) => write_renamed(&path, |w| put(out, shared, w))?,
             (Part::Device { .. } | Part::Own, _) => {}
         }
     }
     Ok(())
+}
+
+/// A text file to `path` from `put`, under a temporary name beside it,
+/// `<name>.tmp`, then renamed over it, with no fsync, as
+/// [`write_json`] writes.
+///
+/// # Errors
+/// `Io`, naming the file, for a write that fails; `put`'s other errors.
+fn write_renamed(path: &Path, put: impl FnOnce(&mut dyn Write) -> Status) -> Status {
+    let io = |message: String| Error::io(format!("cannot write '{}': {message}", path.display()));
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = Path::new(&temporary);
+    let file = std::fs::File::create(temporary).map_err(|e| io(e.to_string()))?;
+    let mut w = std::io::BufWriter::new(file);
+    put(&mut w).map_err(|e| match e.kind {
+        ErrorKind::Io => io(e.message),
+        _ => e,
+    })?;
+    w.flush().map_err(|e| io(e.to_string()))?;
+    drop(w);
+    std::fs::rename(temporary, path).map_err(|e| io(e.to_string()))
 }
 
 /// The fields `R` a load of step `S` reads of its record `file`, from the

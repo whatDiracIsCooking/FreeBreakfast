@@ -64,17 +64,18 @@
 //!
 //! **Its files** (`docs/step_files.md`, "Files"): `localization.json`,
 //! `mode` and `exponent`, which are a report's, and `functional_before`,
-//! `functional_after` and `sweeps` ([`Record`]), each double in its
-//! shortest round-trip form; and `localized_orbitals.npy`, `C_local`,
-//! `n_ao × n_alpha`, the host copy's bytes: one list, which the generic
-//! write writes at the step's end when it writes (by default), and the
-//! generic load reads in place of the sweeps, the report's fields never
-//! read back. `mem_budget` refuses a `localization.json` that is not the
+//! `functional_after`, `sweeps` and `orbital_energies`, each column's
+//! `G_ii` ([`record::Record`]), each double in its shortest round-trip form;
+//! `localized_orbitals.npy`, `C_local`, `n_ao × n_alpha`, the host copy's
+//! bytes; and `localization.molden`, a report ([`record::molden`]): one list,
+//! which the generic write writes at the step's end when it writes (by
+//! default), and the generic load reads in place of the sweeps, the
+//! report's fields and the Molden text never read back. `mem_budget` refuses a `localization.json` that is not the
 //! record, so a dry budget does too.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
-//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) on the host, `L` before and after and the sweeps, summed over the blocks | each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
+//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, `L` before and after and the sweeps, summed over the blocks | each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
 
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -87,8 +88,6 @@ use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
     pm_schedule_len, pm_sweep,
 };
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -97,6 +96,9 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_record};
 
 pub mod options;
+mod record;
+
+use record::{MOLDEN, ORBITALS, RECORD, Record, molden, record, set_record};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -105,6 +107,7 @@ pub struct LocalizationStep;
 /// The localized orbitals and what the loop measured.
 pub struct LocalizationOutput {
     c_host: HeapSlab<f64>,
+    energies: HeapSlab<f64>,
     before: f64,
     after: f64,
     sweeps: usize,
@@ -117,6 +120,13 @@ impl LocalizationOutput {
     #[must_use]
     pub fn c(&self) -> &[f64] {
         &self.c_host
+    }
+
+    /// `⟨i|F|i⟩` of each localized orbital, hartree, in `C_local`'s column
+    /// order: the sort key, ascending within each block.
+    #[must_use]
+    pub fn orbital_energies(&self) -> &[f64] {
+        &self.energies
     }
 
     /// The localized columns: `n_alpha`, a closed shell's `n_beta`.
@@ -143,46 +153,6 @@ impl LocalizationOutput {
     pub fn sweeps(&self) -> usize {
         self.sweeps
     }
-}
-
-/// `localization.json`'s name.
-const RECORD: &str = "localization.json";
-/// `C_local`'s file, `n_ao × n_alpha`.
-const ORBITALS: &str = "localized_orbitals.npy";
-
-/// The fields of `localization.json` a load reads: the `Output`'s scalars.
-/// The file's `mode` and `exponent` are a report's, never read back.
-#[derive(Deserialize)]
-struct Record {
-    functional_before: f64,
-    functional_after: f64,
-    sweeps: usize,
-}
-
-/// `localization.json` built from the `Output`'s scalars and the table.
-fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::Value {
-    json!({
-        "mode": "pipek_mezey",
-        "exponent": shared.options::<LocalizationStep>().exponent,
-        "functional_before": out.functional_before(),
-        "functional_after": out.functional_after(),
-        "sweeps": out.sweeps(),
-    })
-}
-
-/// `localization.json`'s three fields read back into `out`.
-///
-/// # Errors
-/// `InvalidConfig` for a record that does not parse.
-fn set_record(out: &mut LocalizationOutput, _: &Shared, record: serde_json::Value) -> Status {
-    let record: Record = serde_json::from_value(record)
-        .map_err(|e| Error::config(format!("[scf.localization] load = true: '{RECORD}' {e}")))?;
-    (out.before, out.after, out.sweeps) = (
-        record.functional_before,
-        record.functional_after,
-        record.sweeps,
-    );
-    Ok(())
 }
 
 /// One block's layout at `n` AOs, `n_atom` atoms and width `m`, the
@@ -299,7 +269,8 @@ pub(crate) struct Block<'a, S, I> {
 }
 
 /// Localize one block of C, and write its sorted columns
-/// into `c_host` (`n × m`): the module doc's
+/// into `c_host` (`n × m`), and their `⟨i|F|i⟩` into `energies` (`m`)
+/// where it is given: the module doc's
 /// loop, on gpu0's guarded stream.
 ///
 /// # Errors
@@ -308,6 +279,10 @@ pub(crate) struct Block<'a, S, I> {
 #[requires(
     le!(block.n * block.m, c_host.len()),
     "localize_block: c_host holds n × m"
+)]
+#[debug_requires(
+    energies.as_ref().is_none_or(|e| e.len() >= block.m),
+    "localize_block: energies holds m"
 )]
 #[requires(
     le!(block.n * block.m, block.c.len()),
@@ -321,6 +296,7 @@ pub(crate) fn localize_block<S, I>(
     spans: BlockSpans,
     block: &Block<'_, S, I>,
     c_host: &mut [f64],
+    mut energies: Option<&mut [f64]>,
 ) -> Result<BlockInfo>
 where
     S: DeviceSlice<f64>,
@@ -470,6 +446,9 @@ where
     let key = |j: i32| h_scalars[1 + j as usize * (m + 1)];
     order.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
     for (j, &from) in order.iter().enumerate() {
+        if let Some(energies) = energies.as_deref_mut() {
+            energies[j] = key(from);
+        }
         let from = from as usize;
         c_host[j * n..(j + 1) * n].copy_from_slice(&h_t[from * n..(from + 1) * n]);
     }
@@ -512,6 +491,7 @@ impl Step<MainBus> for LocalizationStep {
         budget.locks([LockId::Gpu(GPU0)]);
         Ok(LocalizationOutput {
             c_host: budget.heap(n * dims.n_alpha),
+            energies: budget.heap(dims.n_alpha),
             before: 0.0,
             after: 0.0,
             sweeps: 0,
@@ -552,6 +532,7 @@ impl Step<MainBus> for LocalizationStep {
                     m,
                 },
                 &mut out.c_host[n * b0..n * b1],
+                Some(&mut out.energies[b0..b1]),
             )?;
             out.before += info.before;
             out.after += info.after;
@@ -592,7 +573,11 @@ impl Entry for LocalizationStep {
         let shape = Vec::from([dims.n_ao, dims.n_alpha]);
         let get: HostArray<LocalizationOutput> = (|o| &o.c_host, |o| &mut o.c_host);
         let c = File::host(ORBITALS, shape, false, get);
-        Vec::from([File::record(RECORD, record, set_record), c])
+        Vec::from([
+            File::record(RECORD, record, set_record),
+            c,
+            File::text(MOLDEN, molden),
+        ])
     }
 
     fn lines(out: &LocalizationOutput, _: &Shared) -> Vec<String> {
@@ -740,6 +725,7 @@ pub(crate) mod tests {
                     m,
                 },
                 &mut out.c_host,
+                None,
             )?;
             out.info = Some(info);
             Ok(())

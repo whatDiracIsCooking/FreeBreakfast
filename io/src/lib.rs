@@ -5,6 +5,7 @@
 //! |---|---|
 //! | [`xyz`] | an XYZ geometry, in Angstrom, read into a `Molecule` in bohr |
 //! | [`npy`] | NumPy's `.npy` format, float64 held column-major, both directions |
+//! | [`molden`] | a molecule's atoms, its spherical basis and a set of orbitals as Molden text, write-only |
 //! | [`basis`] | the BSE JSON reader, and the compiled-in sets of `data/basis/` and `data/aux_basis/` by name |
 //! | [`sad`] | the SAD stamps of `data/sad/` compiled in, found by basis-set name and atomic number |
 //!
@@ -14,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod molden;
 pub mod npy;
 pub mod sad;
 pub mod xyz;
