@@ -382,6 +382,7 @@ dependencies = [
 name = "fb-orbital-opt"
 version = "0.1.0"
 dependencies = [
+ "contracts",
  "fb-core",
  "fb-core-gpu",
  "fb-recipes",

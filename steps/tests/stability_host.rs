@@ -181,7 +181,7 @@ fn the_scratch_is_exact_at(dir: &std::path::Path, roots: usize) {
     for _ in 0..w {
         let _ = device.span::<f64>(n * n);
     }
-    let block = fb_scf::davidson_block(vo, roots);
+    let block = fb_orbital_opt::follow::davidson_block(vo, roots);
     let _ = device.span::<f64>(vo * block);
     let subspace = (8 * roots).max(24).min(vo);
     assert_eq!(subspace > 64, roots == 9, "one case a side of 64");

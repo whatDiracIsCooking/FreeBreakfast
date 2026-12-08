@@ -1,6 +1,6 @@
 [package]
 name = "fb-orbital-opt"
-description = "orbital_opt/gpu: the orbitals' direct minimisation on gpu0, geometric direct minimisation's rotation, pseudo-canonical frame, L-BFGS history and line search, and the `[scf] algorithm` that selects it; under the SCF's loop, which it knows nothing of, and over no J/K pass"
+description = "orbital_opt/gpu: the orbitals' optimisation on gpu0, geometric direct minimisation's rotation, pseudo-canonical frame, L-BFGS history and line search, the trust-region augmented Hessian, the instability follow's Davidson, and the `[scf] algorithm` that selects them; under the SCF's loop, which it knows nothing of, and over no J/K pass"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,13 +9,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# TRAH's and the follow's contracts.
+contracts.workspace = true
 # The layout's spans and the step scratch GDM's tenants are carved from
 # (budget); gpu0's guarded BLAS and eigensolve, the copies and the turn's
 # read (device).
 fb-core-gpu.workspace = true
 # The error value.
 fb-core.workspace = true
-# The recipes' inverse square root, on a GPU's guard: the preconditioner.
+# The recipes' inverse square root, on a GPU's guard: the preconditioner;
+# the block Davidson of the follow and of TRAH, and the operator it takes.
 fb-recipes.workspace = true
 # The line search's lines.
 log.workspace = true

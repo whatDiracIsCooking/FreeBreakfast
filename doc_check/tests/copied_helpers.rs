@@ -149,7 +149,10 @@ const COPIES: &[(&str, &[&str])] = &[
     ),
     (
         "subspace",
-        &["scf/gpu/src/follow.rs", "steps/src/steps/stability.rs"],
+        &[
+            "orbital_opt/gpu/src/follow.rs",
+            "steps/src/steps/stability.rs",
+        ],
     ),
     (
         "sum_rule",

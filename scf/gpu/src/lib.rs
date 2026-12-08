@@ -146,7 +146,7 @@
 //! diagonal ([`Davidson`], its vectors the caller's step scratch). The
 //! Hessian's CPHF and the stability check of `fb-steps` both apply M
 //! through it; the check runs the Davidson on it, preconditioned by
-//! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`]. At
+//! `(ε_a − ε_i)⁻¹` above [`DENOMINATOR_FLOOR`](fb_orbital_opt::DENOMINATOR_FLOOR). At
 //! [`OrbitalHessian::triplet_weights`] the same product is the real
 //! triplet Hessian `M_T`, the RHF → UHF instability operator, whose G has
 //! no Coulomb term (`G_T = −½ K`); the check's `[stability] kind =
@@ -181,9 +181,10 @@
 //! are in the [`layout()`] only with the option on.
 //!
 //! **`"trah"` and `"diis+trah"`: the trust-region augmented Hessian**
-//! (Helmich-Paris, J. Chem. Phys. 154, 164104 (2021); the module
-//! `trah`) in GDM's place, after the same hand-off. A macro-iteration at
-//! a reference, GDM's pseudo-canonical orbitals of its Fock build, finds
+//! (Helmich-Paris, J. Chem. Phys. 154, 164104 (2021);
+//! [`fb_orbital_opt::trah`]) in GDM's place, after the same hand-off. A
+//! macro-iteration at a reference, GDM's pseudo-canonical orbitals of its
+//! Fock build, finds
 //! the lowest eigenpair of the augmented Hessian `[[0, fᵀ], [f, M]]`,
 //! `f = F_ai` and M the [`OrbitalHessian`] there, by the [`Davidson`]
 //! (each product one J/K pass; its tolerance a tenth of the turn's
@@ -216,7 +217,8 @@
 //! whatever `[scf] algorithm`: an energy descent, which cannot climb back
 //! to the saddle point it left; DIIS can, and does at F2 at 3.0 Å (6 mEh
 //! under the saddle point's energy, then back up to it). Its convergence
-//! tests are the loop's. At most [`MAX_FOLLOWS`] follows; a line search
+//! tests are the loop's. At most
+//! [`MAX_FOLLOWS`](fb_orbital_opt::follow::MAX_FOLLOWS) follows; a line search
 //! that finds no lower energy ends them (the loop resumes by `[scf]
 //! algorithm` from the converged orbitals and publishes them), and so
 //! does a follow whose converged energy is not lower by more than
@@ -250,24 +252,21 @@ macro_rules! solver_flag {
 mod cphf;
 mod diis;
 mod driver;
-mod follow;
 mod gaps;
 mod layout;
 mod open;
 mod orbital_hessian;
 mod roothaan;
-mod trah;
 mod turn;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
+use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
 use serde::Deserialize;
 
 pub use cphf::{Cphf, Product, System};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
-pub use fb_orbital_opt::DENOMINATOR_FLOOR;
-pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};
 pub use gaps::gaps;
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};

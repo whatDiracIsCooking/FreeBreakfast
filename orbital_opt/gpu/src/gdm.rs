@@ -1,7 +1,7 @@
 //! Geometric direct minimisation (Van Voorhis and Head-Gordon, Mol. Phys.
 //! 100, 1713 (2002)) of the closed-shell energy: `[scf] algorithm =
 //! "gdm"` from the guess's Roothaan step, or `"diis+gdm"` after a DIIS
-//! phase (the crate doc's "`[scf] algorithm`").
+//! phase (`fb-scf`'s crate doc's "`[scf] algorithm`").
 //!
 //! **The variables** are the occupied-virtual rotation κ, `n_vir × n_occ`,
 //! about the reference orbitals `C_ref`: `C = C_ref exp(K)`,

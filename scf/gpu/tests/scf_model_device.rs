@@ -32,8 +32,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{Density, JkSum};
+use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
-use fb_scf::{Accelerator, Follow, Loop, Outcome, ScfLayout, Start, layout};
+use fb_scf::{Accelerator, Loop, Outcome, ScfLayout, Start, layout};
 
 /// The allocation record: every `run` the wrapper calls in this binary is
 /// watched (`docs/memory.md`, "The budget").
@@ -581,7 +582,7 @@ fn falling_trials_follow_to_the_most_follows() {
         o.energy
     );
     assert!(o.converged);
-    assert_eq!(o.follows, fb_scf::MAX_FOLLOWS);
+    assert_eq!(o.follows, fb_orbital_opt::follow::MAX_FOLLOWS);
     for &(lambda, lowered) in &o.followed {
         assert!(lambda < -1e-5, "{lambda}");
         assert!((lowered - drop).abs() < 1e-6, "{lowered} against {drop}");

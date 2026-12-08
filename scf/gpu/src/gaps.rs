@@ -4,7 +4,7 @@
 use contracts::debug_requires;
 use fb_core::le;
 
-use crate::DENOMINATOR_FLOOR;
+use fb_orbital_opt::DENOMINATOR_FLOOR;
 
 /// RHF's orbital-energy gaps `ε_a − ε_i` into `gaps` and the
 /// preconditioner `(ε_a − ε_i)⁻¹` into `inverse`, each at `a + n_vir i`,

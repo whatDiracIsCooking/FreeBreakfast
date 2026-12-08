@@ -1,9 +1,14 @@
-//! The orbitals' direct minimisation on gpu0: geometric direct
-//! minimisation ([`gdm`]), its rotation `C = C_ref exp(K)`, its
+//! The orbitals' second-order and direct optimisation on gpu0: geometric
+//! direct minimisation ([`gdm`]), its rotation `C = C_ref exp(K)`, its
 //! pseudo-canonical frame, its L-BFGS history and its line search, and
-//! `[scf] algorithm` ([`gdm::Algorithm`]), which selects it. The SCF's
-//! loop in `fb-scf` drives it turn by turn, with the energy, the Fock
-//! matrix and the orbitals of its own J/K pass; this crate runs no J/K
+//! `[scf] algorithm` ([`gdm::Algorithm`]), which selects it or the
+//! trust-region augmented Hessian ([`trah`]); and `[scf]
+//! follow_instability`'s Davidson for the orbital Hessian's lowest pairs
+//! ([`follow`]), with the start and block the stability check shares. The
+//! SCF's loop in `fb-scf` drives them turn by turn, with the energy, the
+//! Fock matrix and the orbitals of its own J/K pass, and hands TRAH and
+//! the follow the orbital Hessian's product as a
+//! [`LinearOperator`](fb_recipes::LinearOperator); this crate runs no J/K
 //! pass and knows nothing of the loop, the bus or a step.
 //!
 //! **One crate, not a module of `fb-scf`** (`docs/testing.md`,
@@ -15,7 +20,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod follow;
 pub mod gdm;
+pub mod trah;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 

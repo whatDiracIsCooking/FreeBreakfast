@@ -1501,7 +1501,7 @@ pub struct ScfTable {
     /// eigenvector by GDM's rotation and line search, and the loop resumed
     /// from them by GDM, its history reset, whatever `algorithm` (an
     /// energy descent, which cannot climb back to the saddle point as DIIS
-    /// can), at most `fb_scf::MAX_FOLLOWS` times, until a follow does not
+    /// can), at most `fb_orbital_opt::follow::MAX_FOLLOWS` times, until a follow does not
     /// lower the energy. Each follow is logged and kept in `scf.json`'s `follows`.
     /// The closed shell's, through the fitted ERI: refused `Unsupported` at
     /// a multiplicity above 1 and beside `[eri] mode = "conventional"`.
