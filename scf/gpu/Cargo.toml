@@ -1,6 +1,6 @@
 [package]
 name = "fb-scf"
-description = "scf/gpu: the SCF's loop on the GPUs, RHF and ROHF over a J/K pass it is handed, with DIIS and EDIIS on the Fock matrix: its layout, its turn, its outcome; under the scf step, which it knows nothing of"
+description = "scf/gpu: the SCF's loop on the GPUs, RHF and ROHF over a J/K pass it is handed, with DIIS and EDIIS on the Fock matrix: its layout, its turn, its outcome; the orbital Hessian and the CPHF's system over it; under the scf step, which it knows nothing of"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -17,6 +17,8 @@ contracts.workspace = true
 fb-core-gpu.workspace = true
 # The error value.
 fb-core.workspace = true
+# The orbital basis a CPHF system's fitted J/K pass is handed.
+fb-basis.workspace = true
 # The recipes' inverse square root, on a GPU's guard, the block
 # Davidson of the follow and of TRAH, and the DIIS cursor, its ring and
 # its solves' ceilings.
@@ -33,7 +35,6 @@ serde.workspace = true
 # EDIIS's model energy over real J/K passes (`ediis_device.rs`): the
 # water's geometry and bases, its basis sets by name, and the fit's
 # metric on the host.
-fb-basis.workspace = true
 fb-io.workspace = true
 fb-integrals-host.workspace = true
 # The card held by one case at a time (`scf_model_device.rs`).

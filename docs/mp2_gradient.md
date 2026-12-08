@@ -619,7 +619,7 @@ the floor costs those cheap sweeps; one above it costs fp64 sweeps.
 | Piece | Where | Issue |
 |---|---|---|
 | The references and their generator | `steps/tests/data/mp2_gradient_reference.py`, `mp2_gradient.json` | #2591 |
-| The CPHF's operator as one function | `fb-steps`, `steps/src/steps/cphf.rs` | #2592 |
+| The CPHF's operator as one function | `fb-scf`, `scf/gpu/src/cphf.rs` | #2592, moved by #2878 |
 | The density phase and its kernel | `fb-mp2` (`mp2/gpu`, `mp2/kernels/`) | #2593 |
 | Λ, a three-index density against AO B | `fb-integrals`, `integrals/gpu/src/df_eri/`, beside `transform.rs` | #2594 |
 | Pass two over a store of k columns and Coulomb pairs | `fb-integrals`, `integrals/gpu/src/df_eri/gradient.rs` | #2595 |
