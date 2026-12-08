@@ -7,7 +7,8 @@ free-breakfast is a GPU-first quantum-chemistry codebase in Rust, targeting
 workspace (`README.md` is the front page, `docs/crates.md` has every crate
 and what it ports, `docs/build.md` how it is built by hand, "Working on
 the crates" below how it is worked on, `docs/` the design; `docs/design.md`
-indexes the design docs); `tests/pytest/`, `tools/` and `devtools/` are a
+indexes the design docs, and `docs/step.tmp.md` is the step's home: what a
+step is and how one is written); `tests/pytest/`, `tools/` and `devtools/` are a
 Python tooling layer around it, not a shippable package. `examples/` holds
 one config per calculation for the `free-breakfast` binary, each run through
 it by `fb-steps`' tests.

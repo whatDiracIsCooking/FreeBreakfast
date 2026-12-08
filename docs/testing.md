@@ -306,9 +306,10 @@ most of their card time:
 
 ## The steps' tests
 
-The step layer ([`programming_model.md`](programming_model.md), "Steps
-on rustflow") is tested at the same tiers and levels, with facilities of
-its own. Most of `fb-steps`' test targets say their tier in their name:
+The steps ([`step.tmp.md`](step.tmp.md), whose "What the steps crate
+tests" says what a step's tests cover and where a computation's numbers
+are tested instead) are tested at the same tiers and levels, with
+facilities of their own. Most of `fb-steps`' test targets say their tier in their name:
 `*_host.rs` touches no device and is tier 3, `*_device.rs` is tier 4,
 each case `#[ignore = "tier 4: needs a GPU"]`, and a case that needs two
 real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
@@ -316,8 +317,8 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 | Facility | What it is | What it tests |
 |---|---|---|
 | A dry budget | Setup and budget mode with `Backing::Dry`: every `mem_budget` runs, nothing is allocated, no device is touched | Tier 3. Every length a step asks for, the table, the packed offsets, the locks declared, and each refusal (a step limit under its least, a step that reads one the config left out), on molecules of any size: gly10's whole budget is exact with no card |
-| The NaN fill | `[resources] nan_fill`: the wrapper fills each lease's host and device regions with `0xFF` before `run` | A step that relies on what its scratch held on entry, or reads a region before the copy or kernel that writes it has run, gives NaN instead of a stale right answer |
-| The allocation record | `fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs | A `run` that takes 1 MiB from the plain heap fails the execute, named ([`memory.md`](memory.md), "The budget") |
+| The NaN fill | `[resources] nan_fill`: the wrapper fills each lease's host and device regions with `0xFF` before the body | A step that relies on what its scratch held on entry, or reads a region before the copy or kernel that writes it has run, gives NaN instead of a stale right answer |
+| The allocation record | `fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs | A body that takes 1 MiB from the plain heap fails the execute, named ([`memory.md`](memory.md), "The budget") |
 | Forced batches | A step limit at its least, or twice it, from the config | Every ring buffer reused many times a pass on a molecule as small as water; the many-batch path against the default run at the energy's bar |
 | A ring of one | `[eri] ring = 1` | The rings' events and waits against the unoverlapped order |
 | Logical GPUs | `[resources] devices = [0, 0]`: two GPU indices on one device | Tier 4. The all-GPU paths without a second card: the device made current in each thread of a fan-out, the lock order across GPUs, the reduction onto gpu0, a ring per GPU. Real GPUs are tier 5 |
@@ -325,9 +326,9 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 | Recorded references | The first Rust path's results, run once before its crates were deleted and committed under `steps/tests/data/` with their writer, card and revision (`old_path.json`, `old_path_h2o_*.npy`; `old_path.json` names the writer and its revision) | The steps' energies, S, H and the metric against those recorded values (`recorded_device.rs`) |
 | A replay | `Run::replay` | The same energy from the carried orbitals, and the allocation count unchanged |
 | The executor's width | `[resources] host_task_threads` at 2 and at 8 | The same energy, and no starvation with workers waiting on locks |
-| A round trip | `steps/tests/common/mod.rs::round_trip` ([`step_files.md`](step_files.md), "The round-trip tests"): one helper, used by one test per step, every step (the overlap's first). It runs the calculation with the step's `write` on into a directory, keeping the step's host bytes, then loads the step in a fresh plan with `input` set to that directory | The loaded `Output` against the run's bitwise wherever it is read from a file, since both sides are one run's bytes; what a load rebuilds (the SCF's D) at the step's own bar; one downstream product at its own bar, which shows every reader is satisfied (none for a step nothing reads, `gradient` and `hessian`); a missing file and a wrong shape each a config error at setup |
+| A round trip | `steps/tests/common/mod.rs::round_trip` ([`step_files.md`](step_files.md), "The round-trip tests"): one helper, used by one test per step, every step (the overlap's first). It runs the step's request with its `write` on into a directory, keeping the step's host bytes, then loads the step in a fresh plan with `input` set to that directory | The loaded `Output` against the run's bitwise wherever it is read from a file, since both sides are one run's bytes; what a load rebuilds (the SCF's D) at the step's own bar; one downstream product at its own bar, which shows every reader is satisfied (none for a step nothing reads, `gradient` and `hessian`); a missing file and a wrong shape each a config error at setup |
 | A leak case | `steps/tests/leak_device.rs`: one chain, water in STO-3G fitted over STO-3G, run four times in one process, each pass a whole run made and torn down, and what the process holds read after the first complete pass, which pays for the context, the libraries' code and any static cache, and after the last. The budget's live bytes are `fb_core_gpu::budget::live_bytes`, on the host and per device, counted as each buffer is made and dropped, in a test build alone (`fb-core-gpu`'s `test-support` feature) | Tier 4. That a run torn down gives back every byte its budget allocated, exactly, on the host and every device; that this process's VRAM (amdgpu's fdinfo, unread on CUDA) grows at most the driver's 2 MiB allocation granularity, and its resident set at most glibc's 64 MiB retained-arena bound; and that a planted leak, a test-only step forgetting a buffer of each kind, fails the same check. A cache that keeps a run's memory, #1248's, fails it. A leak case is an ordinary assertion, not a trip case, and its chain stays under the gates' 1.5 s |
-| Loaded upstream | `steps/tests/data/runs/<case>/`: one run directory per reference case, written by the tree's own binary from `<case>.toml` beside it at the tight convergence the references take (1e-12 Eh, a commutator of 1e-10), its card and revision in `provenance.json`; `steps/tests/common/mod.rs::loaded(case, calculation)` builds a case's config from it, `input` the directory and `load = true` on every step upstream of the one tested whose files it holds | A downstream step's numbers without its upstream's card time: the gradient's, the Hessian's and the localization's cases load the SCF. `steps/tests/runs_device.rs` guards each directory against the tree: an SCF seeded from its `orbitals.npy` converges within 2 iterations to its recorded energy at 1e-9 Eh, and a planted copy with one coefficient moved is found stale, an ordinary assertion |
+| Loaded upstream | `steps/tests/data/runs/<case>/`: one run directory per reference case, written by the tree's own binary from `<case>.toml` beside it at the tight convergence the references take (1e-12 Eh, a commutator of 1e-10), its card and revision in `provenance.json`; `steps/tests/common/mod.rs::loaded(case, tables)` builds the config of the run `tables` request over a case from it, `input` the directory and `load = true` on every step upstream of the one tested whose files it holds | A downstream step's numbers without its upstream's card time: the gradient's, the Hessian's and the localization's cases load the SCF. `steps/tests/runs_device.rs` guards each directory against the tree: an SCF seeded from its `orbitals.npy` converges within 2 iterations to its recorded energy at 1e-9 Eh, and a planted copy with one coefficient moved is found stale, an ordinary assertion |
 
 **A case that tests a step loads every step upstream of it that has
 files**, from its run directory, through `common::loaded`: today the SCF,
@@ -347,19 +348,12 @@ sets, the integrals or the SCF that moves a directory's orbitals fails its
 guard, whose message is the command that writes it again
 ([`step_files.md`](step_files.md), "The tests' run directories").
 
-**A step's tests cover the wrapper; the numbers are the crate's.**
-`fb-steps`' tests cover what a step adds to the code it calls: the
-budget's lengths, the locks and placement, the config's refusals, the
-load and write round trip, the DAG's wiring, and one chain run per
-target at its bar. A computation's numbers against a reference live in
-the crate that computes them, fed by committed arrays, with no
-dev-dependency on `fb-scf` ([`step.tmp.md`](step.tmp.md), "What the
-steps crate tests"). So a test file that runs a chain through
-`fb_steps::run` stays in `fb-steps`, and one that calls a crate's API
-directly, through a probe step of its own, belongs to that crate: the
-`EriManager`'s device cases are `fb-integrals`' `tests/`, and a file
-holding both splits, as `df_gradient_device.rs` did, its two chain runs
-staying. Nothing checks the split yet.
+**A step's tests cover the wrapper; the numbers are the crate's**
+([`step.tmp.md`](step.tmp.md), "What the steps crate tests"). A test
+file that calls a crate's API directly, through a probe step of its own,
+belongs to that crate: the `EriManager`'s device cases are
+`fb-integrals`' `tests/`, and a file holding both splits, as
+`df_gradient_device.rs` did, its two chain runs staying.
 
 **The bars are fixed by analysis and compared in one run**, as everywhere
 ("Correctness"): 1e-9 Eh between two converged energies
@@ -369,7 +363,7 @@ point), 1e-10 of the largest element for B between two rings, 1e-12 of
 the largest element for a host-built matrix against the device's.
 
 **A type-level rule's test is its `compile_fail` doctest**, with its
-error code: a `run` that keeps a handle past its guard, a recipe handed a
+error code: a body that keeps a handle past its guard, a recipe handed a
 step's stream, a download's `Pending` asked for a second upload, a whole
 buffer reached beside its tenant.
 

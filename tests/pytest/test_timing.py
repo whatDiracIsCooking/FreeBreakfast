@@ -1,7 +1,8 @@
 """devtools/timing.py's rule, over committed fixture `timing.json` triples
 and run logs (tests/pytest/data/timing/): a step over 1 s fails more than
 10% above both mains, the mains 10% apart void it, a step under 1 s never
-fails, and a candidate's batch widths that differ from main's fail. One
+fails, a candidate's batch widths that differ from main's fail, and a step the
+candidate adds or drops fails unless `--changed` names it. One
 call each, exact outcomes; nothing here builds or needs a card."""
 
 from __future__ import annotations
@@ -188,3 +189,58 @@ def test_compare_exits_by_the_verdict(tmp_path: Path) -> None:
     record = tmp_path / "candidate" / "fbf_output" / "timing.json"
     record.write_text(json.dumps(json.loads(record.read_text()) | {"profile": "debug"}))
     assert timing.main(["compare", *runs]) == 2
+
+
+def _records(case: str) -> list:
+    """`case`'s triple, every run's log widths.log, as `Record`s to edit."""
+    return [
+        timing.Record(
+            timing.load_timing(_DATA / case / f"{role}.json"),
+            timing.load_widths(_DATA / "widths.log"),
+        )
+        for role in ("main", "candidate", "main_again")
+    ]
+
+
+def test_a_step_added_or_dropped_on_purpose_passes_where_named() -> None:
+    # The candidate adds `mp2` and drops `mp2_pairs`, with its width line:
+    # unnamed, each fails; named with --changed, each passes.
+    main, candidate, again = _records("same")
+    candidate.times["mp2"] = 2.0
+    del candidate.times["mp2_pairs"]
+    del candidate.widths["mp2_pairs"]
+    v = timing.compare(main, candidate, again)
+    assert (v.failed, v.void, v.code) == (
+        [
+            "mp2_pairs: not in candidate",
+            "mp2_pairs: widths differ from main's",
+            "mp2: not in main, main again",
+        ],
+        [],
+        1,
+    )
+    v = timing.compare(main, candidate, again, ("mp2", "mp2_pairs"))
+    assert (v.failed, v.void, v.code) == ([], [], 0)
+
+
+def test_a_named_step_in_one_main_alone_still_fails() -> None:
+    # --changed names what the candidate adds or drops; a step the mains
+    # disagree on is no such change.
+    main, candidate, again = _records("same")
+    del again.times["mp2_density"]
+    v = timing.compare(main, candidate, again, ("mp2_density",))
+    assert (v.failed, v.code) == (["mp2_density: not in main again"], 1)
+
+
+def test_compare_takes_changed_on_the_command_line(tmp_path: Path) -> None:
+    for role in ("main", "candidate", "main_again"):
+        run = tmp_path / role
+        (run / "fbf_output").mkdir(parents=True)
+        record = json.loads((_DATA / "same" / f"{role}.json").read_text())
+        if role == "candidate":
+            record["steps"] = [s for s in record["steps"] if s["name"] != "eri"]
+        (run / "fbf_output" / "timing.json").write_text(json.dumps(record))
+        shutil.copy(_DATA / "widths.log", run / "run.log")
+    runs = [str(tmp_path / r) for r in ("main", "candidate", "main_again")]
+    assert timing.main(["compare", *runs]) == 1
+    assert timing.main(["compare", *runs, "--changed", "eri"]) == 0

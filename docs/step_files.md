@@ -7,20 +7,19 @@ the config keys that ask for either. Each rule it states has a row in
 
 ## The idea
 
-This refines what a step is ([`programming_model.md`](programming_model.md),
-"Steps on rustflow"). A step has a name, an optional config table under
-that name, and a fixed set of files that determines its `Output`. A step
-either **runs** or **loads** its files from a previous run and skips its
-work. Either way it finishes with the same two postconditions: its
-`Output` is filled so every reader is satisfied, and the files it writes
-are complete in the output directory. That gives granular testing (load a
-step's upstream, test the step) and a checkpoint (a run's output is an
-input for the next).
+A step computes or loads its files from a previous run, and either way
+ends with its `Output` filled for every reader and the files it writes
+complete; its file list, its `compute`, `load` and `write`, and which the
+wrapper calls, are [`step.tmp.md`](step.tmp.md)'s ("What a step is",
+"compute, load and write", "The file list"). That gives granular testing
+(load a step's upstream, test the step) and a checkpoint (a run's output
+is an input for the next). This page is what each step's files are, and
+the rules a write and a load keep.
 
 Every step implements both, with no exceptions and no list of loadable
 steps. Each step's table takes the same two booleans, `load` and `write`.
-There are no write levels, only each step's default: the steps with
-results write, the rest do not.
+There are no write levels, only each step's default, which follows its
+kind ([`step.tmp.md`](step.tmp.md), "Targets and intermediates").
 
 ## Config
 
@@ -263,14 +262,12 @@ load.
 - **By the step's `write`, after its body** ([`step.tmp.md`](step.tmp.md),
   "compute, load and write"): the wrapper calls it where the step writes
   and its `compute` or `load` did not fail, so a failed step writes
-  nothing. A converted step declares its files as one list
-  (`Entry::files`, a `File` each: a host array, a device array, a JSON
-  record) and its `write` is the generic one of `steps/src/files.rs`,
-  which writes each host array as it is held and downloads a device
-  array through the step's pinned staging; a step not yet converted
-  declares its files as its own and writes them inside its `compute`.
-  The ERI's `write` is its own over its list, each slab from its host
-  rows as they lie.
+  nothing. A step declares its files as one list (`Entry::files`, a
+  `File` each: a host array, a device array, a JSON record) and its
+  `write` is the generic one of `steps/src/files.rs`, which writes each
+  host array as it is held and downloads a device array through the
+  step's pinned staging. The ERI's `write` is its own over its list
+  (`files::own`), each slab from its host rows as they lie.
 - **B is written from the host slab**, and the conventional slabs from
   theirs, in one sequential write a file at the end of the ERI's run. With `[eri] write` the slab is whole ("B's layout"):
   the build places nothing on the device and lands every row on the host,
@@ -285,16 +282,14 @@ load.
   setup refuses.
 - **The step's `load` does the load**, in place of its `compute`, which
   the wrapper picks where the step loads, filling the same buffers the
-  work fills: a converted step's is the generic one of
-  `steps/src/files.rs`, reading each file of its list into the part of
-  the `Output` it holds, but where the step rebuilds a part, as the
-  host-built steps upload theirs and the SCF rebuilds D after the generic
-  load; the ERI's `load` is its manager's, reading each file of its list
-  into its slab; a step not yet converted loads in its `compute`, which
-  branches on it. A host step's square file is read into its packed
-  staging as the build fills it, with no square copy unless the step
-  writes ("Rules that change"). A converted step never asks the run
-  whether it loads (`Config::loads`, `Shared::loads`): its setup
+  work fills: the generic one of `steps/src/files.rs`, reading each file
+  of its list into the part of the `Output` it holds, but where the step
+  rebuilds a part, as the host-built steps upload theirs and the SCF
+  rebuilds D after the generic load; the ERI's `load` is its manager's,
+  reading each file of its list into its slab. A host step's square file
+  is read into its packed staging as the build fills it, with no square
+  copy unless the step writes ("Rules that change"). A step never asks
+  the run whether it loads (`Config::loads`, `Shared::loads`): its setup
   refusals of a load beside another key read the `load` key of its own
   table, or of another step's, from the options
   (`shared.options::<S>().load`), as the MP2 steps', `cubic`'s and the
@@ -425,12 +420,13 @@ the largest file of a run and its load changes the host slab's budget
 What this design changed in the rules before it.
 
 - **Every step implements load and names its files.** The `Entry` trait's
-  files have no default and `plan` adds only a step that implements it, so a
-  step without them does not compile; its load is its `run`.
-- **A step's `run` writes its files at its end and may read them from
-  disk.** The rule that no step's `run` allocates or waits on the disk
-  for its products is retired: `Run::write` writes the run's record
-  alone, `timing.json`.
+  files have no default and `plan` adds only a step that implements it,
+  and `flow::Step`'s `load` and `write` have none either, so a step
+  without them does not compile.
+- **A step writes its files at its end and may read them from disk**, in
+  its `write` and its `load`. The rule that no step allocates or waits on
+  the disk for its products is retired: `Run::write` writes the run's
+  record alone, `timing.json`.
 - **`host_copy` exists for a step that writes its files**, no longer for
   the calculation alone, nor for a load. A load that does not write reads
   into the buffer the build fills: the overlap, the core Hamiltonian and
@@ -445,7 +441,6 @@ What this design changed in the rules before it.
 
 ## Postponed
 
-- **Step options in the step tables**, beyond `load` and `write`.
 - **A restart key** that loads every step whose files are in `input`, and
   a key that turns on every step's `write`. Both are sugar.
 - **Hard-linking loaded files** into `output` instead of writing them

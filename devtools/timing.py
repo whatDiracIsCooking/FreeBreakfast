@@ -4,8 +4,9 @@ a PR of the refactor"): a chain timed per step from `timing.json` on one
 card, main, the candidate, main again.
 
   devtools/timing.py run <main-rev> <candidate-rev> [--config TOML]...
-                         [--out DIR] [-j N]
+                         [--changed STEP]... [--out DIR] [-j N]
   devtools/timing.py compare <main> <candidate> <main-again>
+                             [--changed STEP]...
 
 `run` checks each revision out clean, detached, in a checkout of its own
 under the primary checkout's .temp/timing/ (`main` and `candidate`, kept
@@ -16,9 +17,13 @@ tree), builds the CMake project there by the `cuda` preset and the release
 run main, candidate, main. Each run is a directory of its own under --out
 (default .temp/timing/runs/<stamp>): the config copied in with its `xyz`
 made absolute, the binary's output as `run.log`, and its `fbf_output`.
---config defaults to both of gly5's chains beside this script,
-timing_gly5_hessian.toml and timing_gly5_mp2_gradient.toml. The backend is
-CUDA: the check is one card's, and `cuda` is the preset it builds.
+--config defaults to both of gly5's chains, timing_gly5_hessian.toml and
+timing_gly5_mp2_gradient.toml. A config given by a bare file name is each
+revision's own, `devtools/<name>` in its checkout, so a revision is timed
+under the config its binary reads (a config key the candidate renamed or
+refused is spelt each side's way); a config given as a path is the same
+file for both. The backend is CUDA: the check is one card's, and `cuda` is
+the preset it builds.
 
 `compare` applies the rule to three runs already made, each a run
 directory (its `fbf_output/timing.json` and `run.log`).
@@ -41,7 +46,11 @@ hessian_response's lines of its batches; not the scope timings, `step
 the line's form shares, nor the Hessian steps' notice of the gradient's
 largest component, a number from the run's state), and FAILS where the
 candidate's differ from main's; where the two mains' differ, that is VOID too. A step
-in one run and not another FAILS.
+in one run and not another FAILS, unless it is named by --changed (once
+per step, each with its issue in the PR that names it): a step the
+candidate adds on purpose, in the candidate alone, or drops on purpose, in
+both mains alone, is then neither timed nor its widths compared. A named
+step in all three runs is held to the rule as any other.
 
 Exit 0 pass, 1 a failure or a void step, 2 could not run (a checkout,
 build or run failed, a timing.json missing, a debug build's record, or a
@@ -65,10 +74,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LIB_SH = REPO_ROOT / "devtools" / "lib.sh"
-CONFIGS = (
-    REPO_ROOT / "devtools" / "timing_gly5_hessian.toml",
-    REPO_ROOT / "devtools" / "timing_gly5_mp2_gradient.toml",
-)
+CONFIGS = ("timing_gly5_hessian.toml", "timing_gly5_mp2_gradient.toml")
 PRESET = "cuda"
 BACKEND = "cuda"
 ROLES = ("main", "candidate", "main again")
@@ -169,8 +175,11 @@ class Verdict:
         return 1 if self.failed or self.void else 0
 
 
-def compare(main: Record, candidate: Record, again: Record) -> Verdict:
-    """The rule (the module doc) over main, the candidate and main again."""
+def compare(
+    main: Record, candidate: Record, again: Record, changed: tuple[str, ...] = ()
+) -> Verdict:
+    """The rule (the module doc) over main, the candidate and main again;
+    `changed` the steps the candidate adds or drops on purpose."""
     out = Verdict()
     runs = (main, candidate, again)
     names = list(main.times)
@@ -184,7 +193,14 @@ def compare(main: Record, candidate: Record, again: Record) -> Verdict:
         t = [r.times.get(name) for r in runs]
         shown = " ".join(f"{x:>9.3f}s" if x is not None else f"{'-':>10}" for x in t)
         m1, c, m2 = t
-        if m1 is None or c is None or m2 is None:
+        on_purpose = name in changed and (
+            (m1 is None and m2 is None and c is not None)
+            or (m1 is not None and m2 is not None and c is None)
+        )
+        if on_purpose:
+            verdict = f"ok ({'added' if c is not None else 'dropped'}, --changed)"
+            ratio = f"{'-':>9}"
+        elif m1 is None or c is None or m2 is None:
             missing = ", ".join(ROLES[i] for i, x in enumerate(t) if x is None)
             verdict = f"FAIL: not in {missing}"
             out.failed.append(f"{name}: not in {missing}")
@@ -203,7 +219,9 @@ def compare(main: Record, candidate: Record, again: Record) -> Verdict:
             else:
                 verdict = "ok"
         out.lines.append(f"{name:<24} {shown} {ratio}  {verdict}")
-        out.lines += width_lines(name, [r.widths.get(name, []) for r in runs], out)
+        out.lines += width_lines(
+            name, [r.widths.get(name, []) for r in runs], out, on_purpose
+        )
     for name in [n for r in runs for n in r.widths]:
         if name in names:
             continue
@@ -217,10 +235,13 @@ def compare(main: Record, candidate: Record, again: Record) -> Verdict:
     return out
 
 
-def width_lines(name: str, widths: list[list[str]], out: Verdict) -> list[str]:
+def width_lines(
+    name: str, widths: list[list[str]], out: Verdict, on_purpose: bool = False
+) -> list[str]:
     """A step's width lines, once where the three runs logged the same, else
     each run's; a candidate's that differ from main's fail, mains' that
-    differ from each other void the step."""
+    differ from each other void the step, unless the candidate adds or drops
+    the step on purpose."""
     m1, c, m2 = widths
     if m1 == c == m2:
         return [f"    widths: {w}" for w in m1]
@@ -229,6 +250,8 @@ def width_lines(name: str, widths: list[list[str]], out: Verdict) -> list[str]:
         lines += [f"    widths ({role}): {w}" for w in ws] or [
             f"    widths ({role}): (none logged)"
         ]
+    if on_purpose:
+        return lines
     if c != m1:
         lines.append("    FAIL: the candidate's widths differ from main's")
         out.failed.append(f"{name}: widths differ from main's")
@@ -362,10 +385,7 @@ def held(plan: Path) -> int:
 
 
 def run_set(args: argparse.Namespace) -> int:
-    configs = [Path(c).resolve() for c in args.config] or list(CONFIGS)
-    for c in configs:
-        if not c.is_file():
-            raise CannotRun(f"{c}: no such config")
+    configs = args.config or list(CONFIGS)
     primary = primary_root()
     base = primary / ".temp" / "timing"
     out = (
@@ -383,19 +403,28 @@ def run_set(args: argparse.Namespace) -> int:
         ),
     }
     binaries = {}
+    sides: dict[str, list[Path]] = {}
     for role, sha in shas.items():
         tree = base / role
         say(f"timing: {role} = {sha[:12]}, checked out clean in {tree}")
         checkout(primary, tree, sha)
+        sides[role] = [
+            tree / "devtools" / c if Path(c).name == c else Path(c).resolve()
+            for c in configs
+        ]
+        for c in sides[role]:
+            if not c.is_file():
+                raise CannotRun(f"{c}: no such config")
         began = time.monotonic()
         binaries[role] = build(tree, args.jobs, out / f"build-{role}.log")
         say(f"timing: {role} built in {time.monotonic() - began:.0f} s")
     plan = []
-    for config in configs:
-        chain = out / config.stem
+    for i, config in enumerate(configs):
+        chain = out / Path(config).stem
         for role, key in zip(ROLES, ("main", "candidate", "main"), strict=True):
             run = chain / role.replace(" ", "_")
-            plan.append([str(binaries[key]), str(stage(config, run)), str(run)])
+            staged = stage(sides[key][i], run)
+            plan.append([str(binaries[key]), str(staged), str(run)])
     (out / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
     rc = subprocess.run(
         ["bash", "-c", '. "$0" && with_gpu_card "$1" "${@:2}"', str(LIB_SH), BACKEND]
@@ -411,12 +440,15 @@ def run_set(args: argparse.Namespace) -> int:
         raise CannotRun(f"the set stopped (exit {rc}); its runs are under {out}")
     code = 0
     for config in configs:
-        chain = out / config.stem
+        chain = out / Path(config).stem
         say(
-            f"\ntiming: {config.stem}: main {shas['main'][:12]}, candidate "
+            f"\ntiming: {chain.name}: main {shas['main'][:12]}, candidate "
             f"{shas['candidate'][:12]}, runs under {chain}"
         )
-        verdict = compare(*(load_run(chain / r.replace(" ", "_")) for r in ROLES))
+        verdict = compare(
+            *(load_run(chain / r.replace(" ", "_")) for r in ROLES),
+            tuple(args.changed),
+        )
         say(*verdict.lines, sep="\n")
         code = max(code, verdict.code)
     say(f"\ntiming: {'PASS' if code == 0 else 'FAIL or VOID'} (exit {code})")
@@ -436,12 +468,22 @@ def main(argv: list[str] | None = None) -> int:
         "--config",
         action="append",
         default=[],
-        help="a chain's config (repeatable); default gly5's two beside this script",
+        help="a chain's config (repeatable): a bare name each revision's own "
+        "devtools/<name>, a path the same file for both; default gly5's two",
     )
+
     r.add_argument("--out", help="the runs' directory, which must not exist")
     r.add_argument("-j", "--jobs", default=str(os.cpu_count() or 1))
     c = sub.add_parser("compare", help="the rule over three run directories")
     c.add_argument("runs", nargs=3, type=Path, metavar="RUN")
+    for sub_parser in (r, c):
+        sub_parser.add_argument(
+            "--changed",
+            action="append",
+            default=[],
+            metavar="STEP",
+            help="a step the candidate adds or drops on purpose (repeatable)",
+        )
     h = sub.add_parser("held", help=argparse.SUPPRESS)
     h.add_argument("plan", type=Path)
     args = parser.parse_args(argv)
@@ -449,7 +491,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "held":
             return held(args.plan)
         if args.command == "compare":
-            verdict = compare(*(load_run(run) for run in args.runs))
+            verdict = compare(
+                *(load_run(run) for run in args.runs), tuple(args.changed)
+            )
             say(*verdict.lines, sep="\n")
             return verdict.code
         return run_set(args)

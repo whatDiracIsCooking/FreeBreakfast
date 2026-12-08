@@ -2,7 +2,7 @@
 
 We design a feature as a DAG of steps before we write it as code. A node is
 a step: one config table, the `Output` it owns, its `mem_budget` and its
-`run`. An edge is an `Output` one step produces and another reads. The
+`compute` ([`step.tmp.md`](step.tmp.md), "What a step is"). An edge is an `Output` one step produces and another reads. The
 executor runs the DAG twice, once to budget and once to compute; the steps
 only compute.
 
@@ -42,102 +42,22 @@ whatever room the DAG leaves.
 The layer is `fb-core-gpu`'s `flow` module, over its `budget` and `device`;
 its streams, locks and handles are [`gpu_layer.md`](gpu_layer.md)'s, "The runtime".
 
-**A step is one config table, one slot, `mem_budget` and `run`.** A
-`Step` is a unit struct named by value. Its `Output` is what outlives its
-`run`, behind a lock used plainly: the owner writes, a reader reads. Its
-`mem_budget` allocates the `Output` through a `Budget`, declares its
-scratch and the locks its `run` takes, and reads only what setup filled
-([`memory.md`](memory.md), "The budget"). Its `run` is handed the
-`Output`, a `View`, the guards the wrapper took (`Held`), its streams
-(`StepStreams`) and its scratch (`Lease`), and no `Budget` and no bus.
-
-**A step has a name, an optional table under that name, and its files;
-it runs or it loads.** This refines the sentence above
-([`step_files.md`](step_files.md), "The idea"). The table is named as the step is, the name stdout and
-`timing.json` print, and none is required. A step's fixed set of files
-determines its `Output`: on `load` its `run` reads them from the run's
-`input` directory and fills the same buffers its work fills, skipping the
-work; on `write` it writes them into `output` at its own end. Either way
-it finishes with its `Output` filled for every reader and the files it
-writes complete. Every step implements both, the trait holding it, and
-neither changes the plan, nor its `mem_budget` but the ERI's, whose host
-slab is whole with `[eri] write` or `load` ("The EriManager").
-
-**The declaration is the edge.** A step names the steps it reads as a
-tuple, `Step::Reads`. The builder makes the DAG's edges from those tuples
-and nothing else, and `View::read` compiles only for a step in the
-reader's tuple, so a read with no edge behind it does not build. A step
-the config does not ask for is not in the DAG, and `Dag::build` refuses a
-step that reads one, naming both, before anything is budgeted; so is a
-step added twice, and a cycle.
+**A step is [`step.tmp.md`](step.tmp.md)'s**: what it is ("What a step
+is"), its trait, item by item, `compute`, `load` and `write` among them
+("The trait, item by item"), the declaration that is the edge ("The
+unchanged items"), and the wrapper every body is entered and left by,
+with the locks as rustflow semaphores on the step's task ("The wrapper
+and the locks"). This section is the layer under them: the graph the
+steps make and how it runs.
 
 **One graph, two modes.** `Plan::budget` runs every step's `mem_budget`
 over the DAG's edges on rustflow's `Executor`, then one final node,
 `Ledger::finish` ([`memory.md`](memory.md), "The final node").
-`Plan::execute` runs every `run` over the same edges, allocates nothing
-budgeted, and may be called again: a replay writes into the same buffers
-and the same scratch regions. A step's inner work is plain code inside its
-`run`: rustflow schedules the outer graph and nothing inside a step.
-
-**The locks are rustflow semaphores on the step's task.** Each lock a
-step's `mem_budget` declared (the GPUs' and the managers') is a semaphore
-of one, and the step's task names its semaphores: it takes them all or
-none, in rank order (`LockId`'s derived order: every manager, then the
-GPUs by index), before its body, and gives them back after it, which is
-after the wrapper's step-end sync, never before. The executor parks a step
-whose lock is held, so no worker waits on a lock, and no worker runs a
-step below a lock it holds. **The lock level is the step's:** a task
-inside a step takes no lock, and a graph a step runs by corun, a
-manager's per-GPU work among them, runs under the locks its step holds.
-The budget's packer counts on it: steps under one manager's lock never
-run at once, so their scratch may share bytes ([`memory.md`](memory.md),
-"Step scratch"). **No blocking GPU mutex in a step that waits by corun:**
-a worker that waits by corun may run another ready task on its own stack,
-and were that task to block on a mutex held further down the same stack,
-the thread would never return; with the locks as semaphores no task
-blocks on one.
-
-`Mutex<GpuResources>` stays, for the `&mut` access a GPU's handles need,
-and is never contended: the semaphore is what orders steps. The wrapper's
-take of a lock is a `try_lock`, and a take that finds it held is a hole in
-the semaphores, counted on the run's `Locks` (`contended_takes`, zero) and
-logged before it blocks as a plain lock would.
-
-**The wrapper.** Every `run` is entered and left by one function a step
-cannot skip, inside its task's semaphores:
-
-1. Make the step's device current: gpu0's for a GPU step, and each thread
-   of a fan-out makes its own GPU's current.
-2. Take the locks its `mem_budget` declared, in rank order, each
-   uncontended, and bind a GPU's handle workspace the first time its lock
-   is taken.
-3. In the ledger's NaN mode, fill the lease: its host regions, and its
-   device regions on the step's first stream on each GPU, that stream
-   joined into the GPU's stream when the step holds its lock and the
-   step's other streams forked from it, with no host wait. A fill that
-   fails is synchronized as in step 5 and the locks released before its
-   error returns, so the lock's next holder finds nothing in flight.
-4. Call `run` with the held guards.
-5. Join every stream the step has on a GPU into that GPU's stream when
-   the step holds it, else into the step's first stream there, and
-   synchronize that one stream: one host wait per GPU, failed or not.
-6. Release the locks; the task then gives back their semaphores.
-
-A step's streams are `ForkStream`s ([`gpu_layer.md`](gpu_layer.md), "The
-runtime"), so its `run` orders them against each other and the
-GPU's stream with the same fork and join.
-
-So a finished node is finished device work, and the edges order
-everything between steps with no event between them. Each execute
-records every step's acquisitions in its `StepTime`: the locks in the
-order taken, and when it held them all and when it began to release them.
-A step waits for a lock before its body begins, so a wait, or an overlap,
-is read off two steps' `began`, `held`, `released` and `ended`. **Nothing takes a
-lock inside `run`:** a step reaches a GPU's handles only through the
-guards in its `Held`, and `Locks` gives no path to a `Mutex`; its one
-locking method, `query`, takes a `Budget`, which only `mem_budget` holds.
-A step that declares a GPU's lock it does not run on is refused in budget
-mode.
+`Plan::execute` runs every step's wrapper, its `compute` or `load` and
+its `write`, over the same edges, allocates nothing budgeted, and may be
+called again: a replay computes into the same buffers and the same scratch
+regions. A step's inner work is plain code inside its body: rustflow
+schedules the outer graph and nothing inside a step.
 
 **A failed step fails its successors and nothing else.** The wrapper
 keeps a failed flag per node; a node with a failed predecessor is skipped
@@ -256,7 +176,7 @@ stays in its module's crate.
   event, its eigenvectors and work buffer in its device scratch; it reads
   the solver's flag on the host after its last enqueue
   ([`gpu_layer.md`](gpu_layer.md), "The runtime").
-- **The SCF is one all-GPU step whose loop is plain code in `run`.** The
+- **The SCF is one all-GPU step whose loop is plain code in `compute`.** The
   loop is its own crate's, `fb-scf` at `scf/gpu`, and `ScfStep` a thin
   wrapper over it, as `CoreHamiltonianStep` is over `fb-integrals-host`:
   the crate takes gpu0's device buffers (S, H, X, the guess's density or
@@ -605,7 +525,7 @@ stays in its module's crate.
   resident at 12 bytes an element; the loop is 1.6 and 1.7 times faster,
   half its turns still fp64, one turn more than the fp64 loop's.
 - **The localization is a gpu0 step under gpu0's lock whose sweep loop
-  is plain code in `run`.** It reads the overlap's S and the SCF's C and
+  is plain code in `compute`.** It reads the overlap's S and the SCF's C and
   orbital energies, and rotates each block of occupied columns by
   Pipek-Mezey sweeps on the population tensor; each turn reads `L`, the
   turn's orbitals `C U` and the sort key `diag(Uᵀ diag(ε) U)`, each
@@ -710,7 +630,7 @@ beside the code, on the items' rustdoc pages, each with its figures
   on every GPU the ERI buffer, its pinned staging and its resident rows
   of B
   ([`memory.md`](memory.md), "The budget"). They are summed with every
-  other `Output`, for the whole calculation. `eri`'s `run` factors the
+  other `Output`, for the whole calculation. `eri`'s `compute` factors the
   metric, builds B and fills the manager. With a generated aux set
   (`[eri] aux_basis = "acCD"`) it logs the factor's pivots `L_ii²` at
   `info`, read off L's diagonal with no second factorization: their
@@ -895,7 +815,7 @@ None of it past the chain is built.
 |---|---|
 | Every length is counted before anything runs | Already so: `cpp-final:src/pipeline/shape` and `footprint` size every step from its dimensions at plan time, AVAS included. A size known only at run time is allocated at its bound ([`memory.md`](memory.md), "Batched only") |
 | One config table, one slot, one instance per step | The C++ step contract (`kTable`, `kKeys`). Two states' gradients for an MECI, or a QD pair's, live inside one step |
-| Nothing is allocated in `run` | Steps sized from footprints already allocate up front |
+| Nothing is allocated in a step's body | Steps sized from footprints already allocate up front |
 | A library-using step holds its GPUs for its whole run | Two heavy steps on one GPU time-slice anyway |
 | Every GPU step is batched and spans every GPU | A cost of each port, not a limit of the model |
 
@@ -1060,21 +980,21 @@ documents.
 
 | Word | Means |
 |---|---|
-| **step** | One node of the outer graph: a type with `mem_budget` and `run`, one config table and one slot. Something is its own step only if another step reads its `Output`, its `Output` carries over a replay, or it has a config table of its own. It has a name and an optional table under that name, holding `load` and `write`. Not built yet: a fixed set of files that determines its `Output`; it runs or it loads ([`step_files.md`](step_files.md), "The idea") |
+| **step** | One node of the outer graph: a type with `mem_budget`, `compute`, `load` and `write`, one config table and one slot; it computes or it loads its files ([`step.tmp.md`](step.tmp.md), "What a step is") |
 | **load** | Not built yet: a step filling its `Output` from its files in a previous run's `input` directory in place of its work, by its table's `load` ([`step_files.md`](step_files.md), "Loading") |
-| **inner task** | A unit of a step's own work inside `run`: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
+| **inner task** | A unit of a step's own work inside its body: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
 | **node** | A node of the outer graph; one per step, plus budget mode's final node |
-| **wrapper** | The one generic function around every step's `mem_budget` and `run`: it makes the device current, takes the step's locks, calls the body, syncs, and releases |
+| **wrapper** | The one generic function around every step's body: it makes the device current, takes the step's locks, calls `compute` or `load`, then `write`, syncs, and releases ([`step.tmp.md`](step.tmp.md), "The wrapper and the locks") |
 | **`Output`** | What a step leaves on the MainBus: what other steps read, or what carries over a replay |
 | **MainBus** | The one shared object: the config, `Dims`, the caps and counters, each GPU's `GpuResources`, and one slot per step |
 | **slot** | A step's `RwLock<Option<Output>>` on the MainBus. Used only in this sense |
-| **View** | What `run` receives in place of the bus: the shared setup and the `Output`s the step declared it reads, and nothing else |
+| **View** | What the body receives in place of the bus: the shared setup and the `Output`s the step declared it reads, and nothing else |
 | **`Dims`** | Every count setup makes: `n_atom`, `n_ao`, `n_aux`, `n_occ`, and every array length a step needs |
 | **setup** | Before the DAG: parse the config, the geometry and the bases on the host, fill `Dims`, make each GPU's `GpuResources`. Not budgeted |
 | **budget mode** | The DAG run once with each node calling `mem_budget`: count, check, allocate. Then the final node |
 | **dry budget** | Budget mode with no buffer allocated: setup and budget mode, exact lengths and the budget table, and no execute mode. Over `Backing::Cards` the configured cards' handles are made and their caps and solvers' work buffers read, so the table is the run's; over `Backing::Dry` no device is behind it. What `--budget-only` asks for, on the cards where one is visible ([`memory.md`](memory.md), "The final node") |
 | **final node** | The last node of budget mode: packs step scratch, checks the totals, prints the budget table, accepts or refuses |
-| **execute mode** | The same DAG with each node calling `run`. Allocates nothing |
+| **execute mode** | The same DAG with each node calling `compute` or `load`, then `write`. Allocates nothing |
 | **replay** | Execute mode again at the same `Dims` (a geometry optimization, AIMD), in the same buffers |
 
 **Memory**
@@ -1088,16 +1008,16 @@ documents.
 | **step limit** | A step's own bound on its batch memory; it picks the batch width. The cap still admits or refuses. For `eri`, `[eri] mem_per_gpu` |
 | **flag** | The shared over-budget flag: set by the first over-cap charge, read by the final node |
 | **budget table** | One row per step and kind, plus the packed scratch, the lower bound, the handle workspace and the caps. Logged every run, printed whole on a refusal |
-| **step scratch** | Memory a step uses during its `run` and nothing reads afterwards |
+| **step scratch** | Memory a step uses during its body and nothing reads afterwards |
 | **slab** | One allocation of one kind on one GPU (or the host): a `HeapSlab<T>`, an `Output`'s buffer, or the scratch slab the final node packs |
 | **region** | One step's part of the scratch slab, at an offset fixed by the final node |
 | **layout** | A step's function from `Dims` and its options to the offsets of its **tenants**, the pieces its region holds |
 | **tenant** | One typed piece a region or an `Output`'s buffer holds, carved by a `Span` of a layout. Its type is named by kind, then home: a lease's are `DeviceScratch` and `PinnedScratch`, an `Output` buffer's `DeviceTenant` and `PinnedTenant`. Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
-| **lease** | The borrow of its region that `run` receives, for the length of `run` |
+| **lease** | The borrow of its region that the body receives, for the length of the body |
 | **closure** | The DAG's transitive closure: which steps a path orders. Two regions may overlap only if the closure orders their steps |
 | **lower bound** | The heaviest set of mutually unordered scratch declarations: no packing does better |
 | **sum, fold** | For a calculation: every buffer alive at once (sum), and the peak with bytes reused perfectly (fold) |
-| **allocation record** | The global allocator's record of large heap allocations made during `run`, checked in the test tiers |
+| **allocation record** | The global allocator's record of large heap allocations made during a body, checked in the test tiers |
 
 **GPUs**
 
@@ -1151,7 +1071,7 @@ rayon task per center writing a disjoint run of rows of a packed triangle.
 They run on rayon's threads, called from inside one step, a second pool
 beside the executor with a thread count of its own. Stealing there moves
 no work between steps: the rayon tasks start and finish inside one step's
-`run`, and each integral's
+`compute`, and each integral's
 `the_thread_count_does_not_change_a_bit` holds the triangle bitwise the same
 on one thread as on eight. One crate may name rayon, `fb-integrals-host`
 under `integrals/`, and it splits the work in two. Its `pool` module
@@ -1175,7 +1095,7 @@ threads are then the executor's and the pool's beside the main thread,
 which `steps/tests/steps_threads.rs` counts exactly after a device-free
 run and again after the plan drops. Each integral writes its triangle into a
 caller's slice (`overlap_into` and its kin), so a host step builds it in its
-pinned staging and its `run` allocates nothing of its size
+pinned staging and its `compute` allocates nothing of its size
 ([`memory.md`](memory.md), "The budget").
 
 **The executor, and its fan-out.** The step DAG runs on rustflow's
@@ -1386,16 +1306,15 @@ pass.
 ## Granularity
 
 A step is the smallest unit with its own budget and no host sync inside its
-`run`. A launch is below the line: a launch wrapper allocates nothing and
-syncs nothing. A computation that must wait for part of itself on the host
-is two steps, the wait the edge between them, which the wrapper's sync after
-`run` provides. The exceptions are named, each an `allow` at its call: a
-step reading a solver's flag after its last enqueue, a step's `write`
-reading a device array for its file after the step's last enqueue (the
-generic write's download, `steps/src/files.rs`), the `EriManager`'s
-ring waiting on one ring buffer's copy, and a loop deciding on the host reading
-its turn's scalars once per turn ([`rules.md`](rules.md), "Design"). A chain
-of launches on one stream is not a sync, so it stays one step.
+body ([`step.tmp.md`](step.tmp.md), "What a step is", which says why a
+computation that waits on the host for part of itself is two steps). A
+launch is below the line: a launch wrapper allocates nothing and syncs
+nothing. The named exceptions are each an `allow` at its call: a step
+reading a solver's flag after its last enqueue, a step's `write` reading a
+device array for its file after the step's last enqueue (the generic
+write's download, `steps/src/files.rs`), the `EriManager`'s ring waiting
+on one ring buffer's copy, and a loop deciding on the host reading its
+turn's scalars once per turn ([`rules.md`](rules.md), "Design").
 
 ## Open questions
 
