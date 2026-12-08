@@ -102,9 +102,9 @@ fn the_table_beside_a_calculation_without_an_scf_is_refused() {
     }
 }
 
-/// `max_order` outside 1 to 3 and an origin that is not finite are
-/// refused at setup, `InvalidConfig` naming the key at the table's line;
-/// 1 and 3 pass.
+/// `max_order` outside 1 to 3, an origin that is not finite and
+/// `moment_matrices` beside `write = false` are refused at setup,
+/// `InvalidConfig` naming the key at the table's line; 1 and 3 pass.
 #[test]
 fn an_order_outside_one_to_three_and_a_non_finite_origin_are_refused() {
     let line = water("rhf", "").matches('\n').count() + 1;
@@ -113,6 +113,10 @@ fn an_order_outside_one_to_three_and_a_non_finite_origin_are_refused() {
         ("max_order = 4\n", "[multipoles] max_order = 4"),
         ("origin = [0.0, nan, 0.0]\n", "[multipoles] origin"),
         ("origin = [inf, 0.0, 0.0]\n", "[multipoles] origin"),
+        (
+            "moment_matrices = true\nwrite = false\n",
+            "[multipoles] moment_matrices = true",
+        ),
     ] {
         let config = parse(&water("rhf", &format!("[multipoles]\n{tail}")));
         let Err(error) = MainBus::setup(config, Backing::Dry) else {
@@ -139,7 +143,8 @@ fn an_order_outside_one_to_three_and_a_non_finite_origin_are_refused() {
 /// The step's scratch, dry: the largest order's moment matrices, `n_ao²`
 /// a component (3, 6 and 10 at orders 1, 2 and 3), one pinned region on
 /// gpu0, and no device region; the device total is the plan's without
-/// the step.
+/// the step. Under `moment_matrices` every order's matrices are the
+/// `Output`'s, on the heap, and the step has no scratch.
 #[test]
 fn the_steps_scratch_is_the_largest_orders_matrices() {
     let budgeted = |text: &str| {
@@ -173,6 +178,11 @@ fn the_steps_scratch_is_the_largest_orders_matrices() {
             "order {order}: no device memory"
         );
     }
+    let kept = budgeted(&water("rhf", "[multipoles]\nmoment_matrices = true\n"));
+    assert!(
+        !(kept.bus().ledger().regions().iter()).any(|r| r.step == "multipoles"),
+        "no scratch beside the kept matrices"
+    );
 }
 
 /// A load's refusals at the dry budget, `InvalidConfig` naming
