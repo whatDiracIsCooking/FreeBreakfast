@@ -738,4 +738,4 @@ What the tables say:
 | `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2633 |
 | `mp2_hessian`, the config, the example | `fb-steps`, `steps/src/steps/mp2_hessian.rs`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
 | The timings | this page, "What a run measured" | #2635 |
-| The dipole derivative and the intensities | `fb-steps`: the field's columns in `hessian_response.rs`, K^F and the field's terms in `mp2_hessian_response.rs`, the sum and `harmonic.rs`'s analysis in `mp2_hessian.rs` | #2636 |
+| The dipole derivative and the intensities | `fb-steps`: the field's columns in `hessian_response.rs`, K^F and the field's terms in `mp2_hessian_response.rs`, the sum and the call of `fb_recipes::harmonic`'s analysis (`recipes/gpu/src/harmonic.rs`, moved by #2872) in `mp2_hessian.rs` | #2636 |
