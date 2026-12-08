@@ -13,18 +13,18 @@ use fb_integrals::df_eri::{Density, JkSum};
 use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
 use crate::diis::drop_the_guess;
-use crate::follow::{FollowSpans, MAX_FOLLOWS, davidson_start};
 use crate::layout::{HostEnds, ScfLayout};
 use crate::open::{Open, Pass, spin_densities};
 use crate::orbital_hessian::{HessianSpans, OrbitalHessian};
 use crate::roothaan::closed_density;
-use crate::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 use crate::turn::Turn;
 use crate::{Accelerator, GPU0, OP_N, Options};
+use fb_orbital_opt::follow::{FollowSpans, MAX_FOLLOWS, davidson_start};
 use fb_orbital_opt::gdm::{
     Algorithm, Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar,
     shortened,
 };
+use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the C++ floor. The SAD density's
@@ -468,7 +468,7 @@ impl<'a> Loop<'a> {
                 };
                 fp32 = false;
 
-                // TRAH to convergence (the module `trah`): fp64 passes, at
+                // TRAH to convergence (`fb_orbital_opt::trah`): fp64 passes, at
                 // C's occupied columns; after a follow, GDM's descent
                 // whatever the algorithm (the crate doc's).
                 if let (true, false, Some((t, p))) =

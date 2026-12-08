@@ -18,7 +18,7 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_recipes::davidson::Davidson;
-use fb_scf::{OrbitalHessian, davidson_block, davidson_start};
+use fb_scf::OrbitalHessian;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -43,8 +43,8 @@ use crate::write::write_json;
 /// ```
 ///
 /// by [`fb_recipes::davidson::Davidson`], preconditioned by `(ε_a − ε_i)⁻¹` (a pair at or
-/// under [`fb_scf::DENOMINATOR_FLOOR`] unscaled), from
-/// [`fb_scf::davidson_start`]'s block (the smallest gaps' unit vectors and
+/// under [`fb_orbital_opt::DENOMINATOR_FLOOR`] unscaled), from
+/// [`fb_orbital_opt::follow::davidson_start`]'s block (the smallest gaps' unit vectors and
 /// one all-pairs vector, which no symmetry block misses; its extra pairs
 /// carried in the subspace, never reported), until each residual `‖M x − λ x‖` is at or
 /// under `[stability] tolerance`, or until the lowest Ritz value is under
@@ -196,7 +196,7 @@ struct Tenants {
     half: Span<f64>,
     sums: Vec<Span<f64>>,
     /// The Ritz vectors, `n_vir n_occ` × the Davidson's block
-    /// ([`fb_scf::davidson_block`]).
+    /// ([`fb_orbital_opt::follow::davidson_block`]).
     vectors: Span<f64>,
     davidson: Davidson,
 }
@@ -221,7 +221,7 @@ impl Tenants {
         let (constants, h_constants) = (device.span(2 * vo), pinned.span(2 * vo));
         let (left, half) = (device.span(n * o * w), device.span(n * o * w));
         let sums = (0..w).map(|_| device.span(n * n)).collect();
-        let block = davidson_block(vo, roots);
+        let block = fb_orbital_opt::follow::davidson_block(vo, roots);
         let vectors = device.span(vo * block);
         let s = subspace(vo, roots);
         let davidson = Davidson::new(&mut device, &mut pinned, vo, block, s, lwork)?;
@@ -390,7 +390,7 @@ impl Step<MainBus> for StabilityStep {
         let start = {
             let (gaps, inverse) = h_constants.split_at_mut(vo);
             fb_scf::gaps(&eps[..n], o, (&mut *gaps, &mut *inverse));
-            davidson_start(gaps, inverse, k)
+            fb_orbital_opt::follow::davidson_start(gaps, inverse, k)
         };
         drop(
             held.gpu(GPU0)

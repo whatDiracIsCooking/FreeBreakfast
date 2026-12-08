@@ -37,7 +37,9 @@ fb-mp2.workspace = true
 # The SCF's loop, which the scf step runs, and the open shell's spin
 # densities, which the guess from orbitals forms.
 fb-scf.workspace = true
-# `[scf] algorithm`, which the scf table reads.
+# `[scf] algorithm`, which the scf table reads; the follow's settings and
+# its cap, and the Davidson's block and start the stability check shares;
+# the CPHF's pair floor.
 fb-orbital-opt.workspace = true
 # The ERI step's count of the shell pairs the screen dropped.
 log.workspace = true

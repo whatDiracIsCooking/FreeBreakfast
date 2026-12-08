@@ -46,7 +46,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_scf::{Follow, MAX_FOLLOWS, Options, Outcome, Start};
+use fb_orbital_opt::follow::{Follow, MAX_FOLLOWS};
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
@@ -65,7 +65,7 @@ pub struct ScfStep;
 /// The converged run's products.
 pub struct ScfOutput {
     /// The loop's record.
-    outcome: Outcome,
+    outcome: fb_scf::Outcome,
     /// C, ε and D on gpu0.
     c: DeviceBuf<f64>,
     epsilon: DeviceBuf<f64>,
@@ -448,7 +448,7 @@ impl Step<MainBus> for ScfStep {
         lock_eri_and_every_gpu(budget);
         let on_gpu0 = |len: usize| budget.device(GPU0, len);
         Ok(ScfOutput {
-            outcome: Outcome::default(),
+            outcome: fb_scf::Outcome::default(),
             c: on_gpu0(n * n),
             epsilon: on_gpu0(n),
             d: on_gpu0(n * n),
@@ -525,7 +525,7 @@ impl Step<MainBus> for ScfStep {
             for (into, f) in followed.iter_mut().zip(&record.follows) {
                 *into = (f.eigenvalue, f.energy_drop);
             }
-            out.outcome = Outcome {
+            out.outcome = fb_scf::Outcome {
                 follows: record.follows.len(),
                 followed,
                 energy: record.energy,
@@ -547,10 +547,10 @@ impl Step<MainBus> for ScfStep {
         let guess = fresh.then(|| view.read(GuessStep));
         let start = match guess.as_ref() {
             Some(guess) => match guess.c() {
-                Some(c) => Start::Orbitals(c),
-                None => Start::Density(guess.d()),
+                Some(c) => fb_scf::Start::Orbitals(c),
+                None => fb_scf::Start::Density(guess.d()),
             },
-            None => Start::Replay,
+            None => fb_scf::Start::Replay,
         };
         let o = &mut out.outcome;
         // The J/K pass is the ERI step's, in either mode.
@@ -683,8 +683,8 @@ fn pass_width(shared: &Shared, n_gpus: usize, most: usize, what: &str) -> Result
 
 /// The loop's options: the `[scf]` table's keys, checked by its parser,
 /// `[eri] fp32_copy`, and `[scf] follow_instability`'s `follow`.
-fn options_of(table: &ScfTable, shared: &Shared, follow: Option<Follow>) -> Options {
-    Options {
+fn options_of(table: &ScfTable, shared: &Shared, follow: Option<Follow>) -> fb_scf::Options {
+    fb_scf::Options {
         max_iterations: table.max_iterations,
         energy_tolerance: table.energy_tolerance,
         commutator_tolerance: table.commutator_tolerance,

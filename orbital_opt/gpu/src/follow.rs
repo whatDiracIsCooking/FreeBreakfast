@@ -1,15 +1,15 @@
 //! `[scf] follow_instability`: after convergence, the lowest eigenpairs of
 //! the closed shell's orbital Hessian at the converged orbitals, by the
-//! [`Davidson`] over [`OrbitalHessian`]'s product (the stability check's
-//! solve, inside the loop), and the follow's record (the crate doc's
-//! "`[scf] follow_instability`"). The line search along the eigenvector is
-//! the driver's, over GDM's rotation.
+//! [`Davidson`] over `fb_scf::OrbitalHessian`'s product (the stability
+//! check's solve, inside the loop), and the follow's record (`fb-scf`'s
+//! crate doc's "`[scf] follow_instability`"). The line search along the
+//! eigenvector is `fb-scf`'s driver's, over GDM's rotation.
 //!
 //! [`Follower::lowest`] is the hook a second-order loop calls for the
 //! Hessian's lowest pairs at its own orbitals: it is handed M as a
 //! [`LinearOperator`], its diagonal's floored inverse on gpu0 and the
 //! start the loop chose from the diagonal on the host (RHF's
-//! [`gaps`](crate::gaps), then [`davidson_start`]), and runs the
+//! `fb_scf::gaps`, then [`davidson_start`]), and runs the
 //! Davidson, its vectors in the loop's scratch.
 
 use contracts::debug_requires;
@@ -50,7 +50,7 @@ pub struct Follow {
 /// the Ritz vectors; pinned, the eigenvalues' and the residuals' host
 /// ends; and the block's column indices. M's product and its diagonal are
 /// the loop's.
-pub(crate) struct FollowSpans {
+pub struct FollowSpans {
     dims: (usize, usize),
     follow: Follow,
     davidson: Davidson,
@@ -81,7 +81,7 @@ impl FollowSpans {
         lt!(0, o) && lt!(o, n),
         "an occupied and a virtual orbital, as GDM's spans refused"
     )]
-    pub(crate) fn new(
+    pub fn new(
         dev: &mut Layout,
         pin: &mut Layout,
         (n, o): (usize, usize),
@@ -112,7 +112,7 @@ impl FollowSpans {
     }
 
     /// The tenants, carved from `scratch` once a run.
-    pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Follower<'a> {
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Follower<'a> {
         let pin = |span| scratch.pinned(GPU0, span);
         Follower {
             dims: self.dims,
@@ -128,17 +128,18 @@ impl FollowSpans {
 
 /// [`Follower::lowest`]'s Davidson: the eigenvalues ascending, the
 /// largest residual and the iterations, or its failure to converge.
-pub(crate) type Lowest<'s> = Result<(&'s [f64], f64, usize)>;
+pub type Lowest<'s> = Result<(&'s [f64], f64, usize)>;
 
 /// The follow's tenants for one run ([`FollowSpans::carve`]).
-pub(crate) struct Follower<'a> {
+pub struct Follower<'a> {
     dims: (usize, usize),
-    pub(crate) follow: Follow,
+    /// The settings, the roots at most the rotations.
+    pub follow: Follow,
     solver: Eigensolver<'a>,
     /// The block's column indices, `0..k`: a product's `columns`.
     columns: Vec<usize>,
     /// The Ritz vectors, `n_vir n_occ` each: the lowest first.
-    pub(crate) vectors: DeviceScratch<'a, f64>,
+    pub vectors: DeviceScratch<'a, f64>,
     h_values: PinnedScratch<'a, f64>,
     h_residuals: PinnedScratch<'a, f64>,
 }
@@ -148,7 +149,7 @@ impl Follower<'_> {
     /// the caller's `op`, at the canonical orbitals the caller formed its
     /// diagonal at: the Davidson from `start`, [`davidson_start`]'s block
     /// over the gaps `ε_a − ε_i` and their floored inverse (RHF's
-    /// [`gaps`](crate::gaps)), preconditioned by that inverse on gpu0,
+    /// `fb_scf::gaps`), preconditioned by that inverse on gpu0,
     /// `prec`, each product one of `op`'s over the columns asked, fp64.
     /// The eigenvalues ascending, the largest residual and the iterations,
     /// the eigenvectors in [`Follower::vectors`], or the Davidson's failure
@@ -165,7 +166,7 @@ impl Follower<'_> {
             && eq!(prec.len(), (self.dims.0 - self.dims.1) * self.dims.1),
         "the start holds the roots within the block, and prec every pair"
     )]
-    pub(crate) fn lowest(
+    pub fn lowest(
         &mut self,
         held: &mut Held<'_>,
         op: &mut impl LinearOperator,
@@ -219,9 +220,9 @@ const START_UNITS: usize = 3;
 /// they leave a pair out. The stability check's and the follow's layout.
 ///
 /// ```
-/// assert_eq!(fb_scf::davidson_block(95, 1), 4);
-/// assert_eq!(fb_scf::davidson_block(95, 5), 6);
-/// assert_eq!(fb_scf::davidson_block(2, 1), 2);
+/// assert_eq!(fb_orbital_opt::follow::davidson_block(95, 1), 4);
+/// assert_eq!(fb_orbital_opt::follow::davidson_block(95, 5), 6);
+/// assert_eq!(fb_orbital_opt::follow::davidson_block(2, 1), 2);
 /// ```
 #[must_use]
 pub fn davidson_block(vo: usize, roots: usize) -> usize {
@@ -242,7 +243,7 @@ pub fn davidson_block(vo: usize, roots: usize) -> usize {
 /// ```
 /// let gaps = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
 /// let inverse = gaps.map(|g| 1.0 / g);
-/// let (units, scale) = fb_scf::davidson_start(&gaps, &inverse, 1);
+/// let (units, scale) = fb_orbital_opt::follow::davidson_start(&gaps, &inverse, 1);
 /// assert_eq!(units, [5, 1, 3]);
 /// let rest: f64 = [0, 2, 4].iter().map(|&i| inverse[i] * inverse[i]).sum();
 /// assert_eq!(scale, Some(1.0 / rest.sqrt()));

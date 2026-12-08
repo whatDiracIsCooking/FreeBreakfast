@@ -5,8 +5,9 @@
 //! a dry budget's is.
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
-use fb_scf::{Accelerator, Follow, Options, layout};
+use fb_scf::{Accelerator, Options, layout};
 
 /// The step's defaults (`fb_steps::ScfTable`'s), DIIS and no follow.
 fn options() -> Options {

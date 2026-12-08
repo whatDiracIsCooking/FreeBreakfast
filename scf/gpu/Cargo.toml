@@ -19,15 +19,16 @@ fb-core-gpu.workspace = true
 fb-core.workspace = true
 # The orbital basis a CPHF system's fitted J/K pass is handed.
 fb-basis.workspace = true
-# The recipes' inverse square root, on a GPU's guard, the block
-# Davidson of the follow and of TRAH, and the DIIS cursor, its ring and
-# its solves' ceilings.
+# The recipes on a GPU's guard: the inverse square root, the CPHF's
+# preconditioned conjugate gradient and the operator it takes, and the
+# DIIS cursor, its ring and its solves' ceilings.
 fb-recipes.workspace = true
 # What a J/K pass is given and fills: the densities, the sums, the
 # pass's stage times.
 fb-integrals.workspace = true
-# GDM: its spans, tenants and host side, which the loop drives turn by
-# turn, `[scf] algorithm`, and the CPHF's pair floor, re-exported.
+# GDM, TRAH and the follow: their spans, tenants and host sides, which
+# the loop drives turn by turn, `[scf] algorithm`, and the CPHF's pair
+# floor.
 fb-orbital-opt.workspace = true
 # The turn's line and the guess's factor's.
 log.workspace = true

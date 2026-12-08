@@ -1,7 +1,7 @@
 //! The trust-region augmented Hessian SCF (Helmich-Paris, J. Chem. Phys.
 //! 154, 164104 (2021)) of the closed-shell energy: `[scf] algorithm =
 //! "trah"` from the guess's Roothaan step, or `"diis+trah"` after a DIIS
-//! phase (the crate doc's "`[scf] algorithm`").
+//! phase (`fb-scf`'s crate doc's "`[scf] algorithm`").
 //!
 //! **A macro-iteration** is taken at a reference: orbitals made
 //! pseudo-canonical in their own Fock build, so the orbital Hessian's
@@ -16,8 +16,8 @@
 //! column, plus the gradient's row and column, and the [`Davidson`] finds
 //! its lowest eigenpair `(μ, (v₀, v))` from the unit vector of the head,
 //! preconditioned by `[1, (ε_a − ε_i)⁻¹]` (a pair at or under
-//! [`DENOMINATOR_FLOOR`] given 0), to a residual [`MICRO_SHARE`] of the turn's `‖e‖` in at most
-//! [`MAX_MICRO`] products: the micro-iterations. `μ ≤ 0`, and below M's
+//! [`DENOMINATOR_FLOOR`] given 0), to a residual `MICRO_SHARE` of the turn's `‖e‖` in at most
+//! `MAX_MICRO` products: the micro-iterations. `μ ≤ 0`, and below M's
 //! lowest eigenvalue, so `x = v / v₀ = −(M − μ)⁻¹ f` descends whatever
 //! M's inertia: past a saddle point, along its negative curvature.
 //!
@@ -30,7 +30,7 @@
 //! head row h), the scaled problem is `G + (α − 1)(h gᵀ + g hᵀ)`,
 //! `g = G h` the gradient's column projected (V holds the head's unit
 //! vector, its start, and never collapses), an `m × m` matrix on the
-//! host, m at most [`MAX_MICRO`]. When the α = 1 step `‖x‖` is within
+//! host, m at most `MAX_MICRO`. When the α = 1 step `‖x‖` is within
 //! the trust radius h it is the step; otherwise α is bisected until
 //! `‖x‖ = h`, `‖x‖² = (1 − u₀²) / (α u₀)²` of the unit Ritz vector,
 //! `u₀ = hᵀy`. The step κ is that Ritz vector's tail over `α u₀`,
@@ -46,7 +46,7 @@
 //! searched again in the same subspace at [`SHRINK`] of its length, no
 //! Davidson again; an accepted one updates h by the ratio `r` of the
 //! actual to the predicted change, [`SHRINK`] of the step under
-//! [`POOR`], [`GROW`] above [`GOOD`] to at most [`MAX_RADIUS`], and is
+//! `POOR`, `GROW` above `GOOD` to at most `MAX_RADIUS`, and is
 //! the next reference.
 //!
 //! **Host reads**: a trial's one, its energy, residual and GDM's flags;
@@ -65,23 +65,23 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver, ascending, jacobi};
 
+use crate::gdm::GdmTenants;
 use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T};
-use fb_orbital_opt::gdm::GdmTenants;
 
 /// The trust radius of the first step, `‖κ‖_F` in radians: under GDM's
 /// largest rotation of 0.5 rad in κ's largest singular value.
-pub(crate) const INITIAL_RADIUS: f64 = 0.4;
+pub const INITIAL_RADIUS: f64 = 0.4;
 
 /// The largest trust radius: three-quarters of the rotation's series'
 /// accurate range of 1.5 rad in κ's largest singular value, which `‖κ‖_F`
 /// bounds.
 const MAX_RADIUS: f64 = 1.0;
 
-/// A rejected step, and an accepted one under [`POOR`], leave the radius
+/// A rejected step, and an accepted one under `POOR`, leave the radius
 /// at this share of the step's length.
-pub(crate) const SHRINK: f64 = 0.7;
+pub const SHRINK: f64 = 0.7;
 
-/// An accepted step above [`GOOD`] grows the radius by this factor.
+/// An accepted step above `GOOD` grows the radius by this factor.
 const GROW: f64 = 1.2;
 
 /// The ratio of the actual to the predicted change under which the model
@@ -110,7 +110,7 @@ const ALPHA_TOLERANCE: f64 = 1e-10;
 /// the eigenvector and the preconditioner; pinned, the eigenvalue's and
 /// the trial's flags' host ends. M's product and its diagonal are the
 /// loop's.
-pub(crate) struct TrahSpans {
+pub struct TrahSpans {
     dims: (usize, usize),
     davidson: Davidson,
     vectors: Span<f64>,
@@ -122,10 +122,10 @@ pub(crate) struct TrahSpans {
 impl TrahSpans {
     /// TRAH's spans at `n` AOs and `o` occupied orbitals, after the loop's
     /// in `dev` and `pin`. Its extents fit the BLAS's `i32` wherever GDM's
-    /// do, which [`layout`](crate::layout) lays out first: the subspace's
+    /// do, which `fb_scf::layout` lays out first: the subspace's
     /// `16 (n_vir n_occ + 1)` is under GDM's history's `18 n_vir n_occ`
     /// from 8 rotations on, and at most 64 below. The subspace, at most
-    /// [`MAX_MICRO`], is under the Davidson's syevd path, so `lwork` is
+    /// `MAX_MICRO`, is under the Davidson's syevd path, so `lwork` is
     /// asked for nothing.
     ///
     /// # Errors
@@ -134,7 +134,7 @@ impl TrahSpans {
         lt!(0, o) && lt!(o, n),
         "an occupied and a virtual orbital, as GDM's spans refused"
     )]
-    pub(crate) fn new(
+    pub fn new(
         dev: &mut Layout,
         pin: &mut Layout,
         (n, o): (usize, usize),
@@ -154,7 +154,7 @@ impl TrahSpans {
     }
 
     /// The tenants, carved from `scratch` once a run.
-    pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Trah<'a> {
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Trah<'a> {
         let dev = |span| scratch.device(GPU0, span);
         Trah {
             dims: self.dims,
@@ -168,12 +168,12 @@ impl TrahSpans {
 }
 
 /// TRAH's tenants for one run ([`TrahSpans::carve`]).
-pub(crate) struct Trah<'a> {
+pub struct Trah<'a> {
     dims: (usize, usize),
     solver: Eigensolver<'a>,
     /// The step's Ritz vector, `(u₀, u)` ([`Trah::within`]): the step's
     /// direction is its tail.
-    pub(crate) vectors: DeviceScratch<'a, f64>,
+    pub vectors: DeviceScratch<'a, f64>,
     prec: DeviceScratch<'a, f64>,
     /// The eigenvalue and its residual.
     h_values: PinnedScratch<'a, f64>,
@@ -183,23 +183,24 @@ pub(crate) struct Trah<'a> {
 /// A macro-iteration's Davidson, on the host; its subspace, which the
 /// step is searched in, stays in the solver ([`Trah::within`]).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Newton {
+pub struct Newton {
     /// The augmented Hessian's lowest eigenvalue μ, in M's units.
-    pub(crate) mu: f64,
-    /// The micro-iterations, and the eigenpair's residual.
-    pub(crate) micro: usize,
-    pub(crate) residual: f64,
+    pub mu: f64,
+    /// The micro-iterations.
+    pub micro: usize,
+    /// The eigenpair's residual.
+    pub residual: f64,
 }
 
 /// A step in a trust radius ([`Trah::within`]).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Scaled {
+pub struct Scaled {
     /// The factor on the Ritz vector's tail: `κ = t u`.
-    pub(crate) t: f64,
+    pub t: f64,
     /// `‖κ‖`.
-    pub(crate) length: f64,
+    pub length: f64,
     /// The model's change of the energy along κ, hartree.
-    pub(crate) predicted: f64,
+    pub predicted: f64,
 }
 
 /// The step at the trust radius `radius` from a subspace's projected
@@ -293,7 +294,7 @@ fn step((m, g, head): (usize, &[f64], &[f64]), radius: f64, y: &mut [f64]) -> Re
 
 /// The trust radius after an accepted step `step` of ratio `ratio`, from
 /// `radius` (the module doc's "The step is searched").
-pub(crate) fn updated(radius: f64, step: &Scaled, ratio: f64) -> f64 {
+pub fn updated(radius: f64, step: &Scaled, ratio: f64) -> f64 {
     if ratio < POOR {
         SHRINK * step.length
     } else if ratio > GOOD {
@@ -314,7 +315,7 @@ impl Trah<'_> {
     ///
     /// # Panics
     /// If an earlier read failed, which took the flags' host end with it.
-    pub(crate) fn read<'q>(
+    pub fn read<'q>(
         &mut self,
         gpu: &mut GpuResources,
         g: &GdmTenants<'_>,
@@ -360,7 +361,7 @@ impl Trah<'_> {
         le!((self.dims.0 - self.dims.1) * self.dims.1, gaps.len()),
         "the gaps hold every pair"
     )]
-    pub(crate) fn solve(
+    pub fn solve(
         &mut self,
         held: &mut Held<'_>,
         op: &mut impl LinearOperator,
@@ -487,12 +488,7 @@ impl Trah<'_> {
     /// # Errors
     /// An enqueue's failure; `Numerical` for a Ritz vector with no head,
     /// which no step divides, or a radius no finite level shift reaches.
-    pub(crate) fn within(
-        &mut self,
-        gpu: &GpuResources,
-        newton: &Newton,
-        radius: f64,
-    ) -> Result<Scaled> {
+    pub fn within(&mut self, gpu: &GpuResources, newton: &Newton, radius: f64) -> Result<Scaled> {
         let mut y = [0.0; MAX_MICRO];
         let s = step(self.solver.projected(), radius, &mut y)?;
         let (m, _, _) = self.solver.projected();
