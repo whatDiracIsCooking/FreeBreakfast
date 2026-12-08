@@ -100,8 +100,9 @@ pub(crate) struct Row {
         expect(dead_code, reason = "closure planning and the write default read it")
     )]
     pub(crate) kind: StepKind,
-    /// The names of the steps it reads, its `Reads`.
-    pub(crate) reads: fn() -> Vec<&'static str>,
+    /// The names of the steps it reads, its `Reads`, each with whether
+    /// the read is optional.
+    pub(crate) reads: fn() -> Vec<(&'static str, bool)>,
     /// [`Entry::lines`] of its `Output` in a plan, then [`Entry::timed`]
     /// of its row among the run's times.
     pub(crate) lines: fn(&Plan<MainBus>, &[StepTime]) -> Vec<String>,
@@ -170,15 +171,18 @@ steps! {
     mp2::hessian::sum::Mp2HessianStep,
 }
 
-/// The row of the planned step named `name` that reads `reads`: by name,
-/// and of the two multipoles types the one with those reads.
+/// The row of the planned step named `name` whose edges are `reads`: by
+/// name, and of the two multipoles types the one with those reads, every
+/// required read among them and each of them a read of the row (an
+/// optional one an edge only where its step is planned).
 fn row(name: &str, reads: &[&str]) -> Option<&'static Row> {
-    let mut reads = reads.to_vec();
-    reads.sort_unstable();
     STEPS.iter().find(|r| {
-        let mut of_row = (r.reads)();
-        of_row.sort_unstable();
-        r.name == name && of_row == reads
+        let of_row = (r.reads)();
+        r.name == name
+            && of_row
+                .iter()
+                .all(|&(n, optional)| optional || reads.contains(&n))
+            && reads.iter().all(|n| of_row.iter().any(|&(m, _)| m == *n))
     })
 }
 
