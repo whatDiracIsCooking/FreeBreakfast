@@ -1948,6 +1948,65 @@ even where every reduce is ordered. That promise is a test here:
   (`steps/tests/steps_host.rs`'s gly10 case holds it exact). A change that
   grows it is a diff in the PR, read in review.
 
+### Timing a step at molecule scale
+
+A step timed at molecule scale by hand, past the SCF, pays the whole SCF
+from SAD first unless the run starts nearer: #2112's gly20 run spent
+223 s of SCF to time a 13 s step, and #2120's 431 s for a 125 s gradient
+pass with the SCF loosened to stop early. The SCF's own files are the
+nearer start ([`step_files.md`](step_files.md), "The guess's paths"):
+
+1. **Converge each molecule once at the defaults**, gly10, gly20 and gly30
+   from `tests/data/` in cc-pVDZ / cc-pVDZ-JKFIT, the release binary, its
+   `output` a directory outside the tree under the gitignored `.temp/`
+   (`.temp/densities/gly20`, say). Its `orbitals.npy`, `n_ao²` float64,
+   is 4 MiB at gly10, 16 MiB at gly20 and 35 MiB at gly30, too large to
+   commit and the writer's code's alone. Any run whose SCF converged at
+   the defaults serves, a SAD-started timing run among them.
+2. **Time later runs from it**: `input` that directory and `[guess] type
+   = "orbitals"`, every tolerance at its default. The SCF then starts
+   from the converged density and stops in a few turns; nothing about the
+   step timed changes, since it reads the converged SCF either way.
+   Where the run's SCF does not matter at all, `[scf] load = true`
+   instead skips it. gly20's gradient on one RTX A6000, the release
+   binary, one run each (#2129): from SAD, 19 iterations and 803 s of
+   process wall, the SCF's 583 s of it; seeded, 2 iterations, 59 s and
+   272 s; loaded, 214 s. `eri` (121 s) and `df_gradient` (88–90 s) were
+   the same in all three.
+
+```toml
+# .temp/densities/gradient_gly20.toml; paths are the config's directory's
+input  = "gly20"                       # the converged run's output
+output = "gradient_gly20"
+
+[molecule]
+xyz = "../../tests/data/gly20.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[guess]
+type = "orbitals"                      # D from input's orbitals.npy
+
+[scf]                                  # defaults: no loosened tolerance
+
+[gradient]
+```
+
+The seed is held to nothing: a seed from older code still converges, in
+more turns, so it is rewritten only when the converged SCF moves (the
+basis, the geometry, the SCF's defaults), to keep the turns few. A loaded
+SCF is the writer's, so a run that loads it times nothing the SCF's code
+changed since. **What it cannot
+give** is any number of the SCF from its usual start: the SCF's wall
+time, its iteration count, `jk_passes`, the run's wall time as a user
+sees it, and a landed row that quotes them, such as `docs/gradient.md`'s
+gly10 row ("What the gradient measures"). Those start from SAD, at the
+defaults.
+
 ## Fuzzing
 
 The best fuzz target in the tree is the packing (`fb_core::pack`). It is
