@@ -206,8 +206,8 @@ as in `as_mut_ptr`, so a call takes a device end's address through
 `as_ptr` first: the refusal is located at the line that called the
 `Stream` copy or the BLAS call, not at the trait's wrapper. The other traits
 with more than one implementor promise nothing a contract can read: a
-step's `run` and `mem_budget` return a GPU outcome and device buffers;
-its `Entry` names what its `run` writes and what its
+step's `compute`, `load` and `mem_budget` return a GPU outcome and device
+buffers; its `Entry` names what its `write` writes and what its
 `Output` says, relations to another function no postcondition of theirs
 sees; and the sealed launch traits are constants and a kernel's status.
 

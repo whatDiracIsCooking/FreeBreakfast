@@ -272,8 +272,8 @@ backends, so CUDA runs it too. `fb-doc-check` holds it
 `trsm`, `potrs` or `getrs`.
 
 **A GPU's library handles are its `GpuResources`, made in setup.** One
-per GPU, behind a `Mutex` whose guard a step's `run` is handed, never made
-inside a `run`; its stream is set once, at creation, and its BLAS workspace,
+per GPU, behind a `Mutex` whose guard a step's body and its `write` are handed,
+never made inside a step; its stream is set once, at creation, and its BLAS workspace,
 which cuBLAS and hipBLAS would otherwise allocate for themselves, is a
 `DeviceBuf` the final node allocates and binds once, kept until the handles
 are destroyed, so a run allocates nothing through a library either
@@ -583,7 +583,7 @@ The query is a plain host function in the same header, pure in its
 dimensions, and it returns the bytes of one buffer the wrapper partitions
 internally, with each piece aligned as the kernel
 needs. The step's `mem_budget` calls it and declares that amount as
-scratch, `run` carves it from its `Lease`, and the wrapper receives one pointer and its length. A size that is a fixed
+scratch, the body carves it from its `Lease`, and the wrapper receives one pointer and its length. A size that is a fixed
 constant is exported as a constant instead, and the bindings carry it across.
 
 **Pure in dimensions means two things.** First, no runtime call inside: the
@@ -908,10 +908,10 @@ GPUs onto one of them.
   waits made so far, every `Stream::sync` and every `Event::sync` (so
   every `Pending::sync`, which is its event's), and the time blocked in
   them, a difference over a span being one step's. In this layer a host
-  sync is the step wrapper's, after `run`, a copy's `Pending`'s
+  sync is the step wrapper's, after the body and `write`, a copy's `Pending`'s
   (`Pending::sync`), and a host's wait on one point of a stream
   (`Event::sync`); each call into the runtime's sync carries an
-  `allow` of `disallowed_methods` naming that. Inside a step's `run` a
+  `allow` of `disallowed_methods` naming that. Inside a step's body a
   host sync is allowed at one site, a step reading a solver's flag after
   its last enqueue (the orthogonalizer's syevd `info`, through its
   download's `Pending`): it waits for no part of the step still to come, and
@@ -920,8 +920,8 @@ GPUs onto one of them.
   it waits on one ring buffer's copies' `Pending` before it reads or
   rewrites that ring buffer's host end, each ring buffer on a stream of its
   own, so the wait covers that ring buffer's copies alone and never a GPU's stream or the device, and it
-  joins its streams before `run` (or a method such as `build_jk`, called
-  from a reader's `run`) returns (`fb_integrals::df_eri::EriManager`, its build's ring
+  joins its streams before the step's body (or a method such as `build_jk`,
+  called from a reader's body) returns (`fb_integrals::df_eri::EriManager`, its build's ring
   and a J/K pass's; `fb_mp2::PairPhase::run_share`, whose one pinned staging
   buffer is a ring of one on the fork stream its caller hands it: each
   block of the host's `B_ia` is copied into it and uploaded there, forked
@@ -954,7 +954,7 @@ GPUs onto one of them.
   which shell pairs get cells (`fb_integrals::df_eri::EriManager`,
   `[eri] schwarz_threshold`); at a threshold of 0 it reads nothing. The call
   carries an `allow` naming it. A loop
-  inside `run` that decides on the host is the third: once per turn,
+  inside a step's body that decides on the host is the third: once per turn,
   after the turn's last enqueue, it reads that turn's scalars through
   their downloads' joined `Pending` (`Pending::sync`), which waits for the turn it
   reads and for no part of a turn still to come, and enqueues nothing

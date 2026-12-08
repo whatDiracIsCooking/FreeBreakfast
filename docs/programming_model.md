@@ -102,8 +102,7 @@ stays in its module's crate.
   will read from. Every step may have a table named as it is, holding
   `load` and `write` (a step's own options too, for the tables above), a
   table for a step the plan does not hold refused at its line and a
-  spelled table planning nothing. A step acts on `load` and `write` once
-  its issue names its files, the overlap and the guess so far
+  spelled table planning nothing. Every step acts on `load` and `write`
   ([`step_files.md`](step_files.md), "Config").
 - **There is no `calculation` key**: one is refused by name at its line,
   the message naming the tables that replace its value. A table names no
@@ -115,7 +114,7 @@ stays in its module's crate.
   allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[scf.localization]`
   out of range, or `[gradient]` beside an open shell, is
   refused naming the key, the file and the table's line. The
-  `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
+  `free-breakfast` binary is `fb-steps`' own: a config through `fb_steps::run`, its
   record written by `Run::write` and each step's files by the step, its
   `main` the one boundary
   ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command

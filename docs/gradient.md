@@ -782,7 +782,7 @@ which asks for the terms apart: the pass split, and the six terms
 written; beside it, as for each of the three steps' tables, `load` and
 `write` ([`step_files.md`](step_files.md), "Config"). There are no batch
 keys: the batch width comes from the budget. `[scf]` and
-`[eri]` keep their defaults: nothing in them depends on `calculation`.
+`[eri]` keep their defaults: nothing in them depends on the property requested.
 An `[eri] mem_per_gpu` whose ERI buffer holds no gradient batch of one
 aux shell is refused when `df_gradient` is budgeted, `Unsupported` naming
 the key and its value, so `--budget-only` says so before the SCF runs
@@ -879,7 +879,7 @@ two's; `EriManager::three_center_least` is the bytes a plan hands the
 manager for a batch of one aux shell, `EriManager::three_center_fits`
 its refusal, and `EriManager::three_center_scratch` the records, the
 pairs' vectors and the accumulators in the caller's scratch. A lease's
-carves last its step's `run`, so each call takes a `ResidentScratch`,
+carves last one call of its step's body, so each call takes a `ResidentScratch`,
 carved by its first call past the bytes the caller names, `(0, 0)` or
 another call's scratch at the start of the step's regions, and reused by
 every later one ([`memory.md`](memory.md), "Step scratch"): one step

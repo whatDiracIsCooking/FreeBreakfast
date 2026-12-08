@@ -9,10 +9,10 @@ its C++-to-Rust table in its doc comment. The
 fourth, timing, is new: the C++ tree has no timing infrastructure beyond two
 files that pair `steady_clock` reads by hand.
 
-The unit is a *step*, and the one function around its `run` is the
-*wrapper* ([`programming_model.md`](programming_model.md), "Steps on
-rustflow"). "What a step says", next, is the layer's timing, memory,
-logging and failure; the sections after it are the rules under them.
+The unit is a *step*, and the one function around its body, `compute`
+or `load`, and its `write` is the *wrapper* ([`step.tmp.md`](step.tmp.md),
+"The wrapper and the locks"). "What a step says", next, is the layer's
+timing, memory, logging and failure; the sections after it are the rules under them.
 
 ## What a step says
 
@@ -20,17 +20,17 @@ A step says nothing about itself by default: the wrapper and the plan do
 it.
 
 **Time.** `Plan::execute` returns one `StepTime` per step: the time inside
-`run`, the time inside the wrapper's sync and release, when the node
+its body, the time inside its `write`, the time inside the wrapper's sync
+and release, when the node
 began and ended from the execute's start, the locks the wrapper took in
 the order it took them, and when it held them all and when it began to
 release them. A step's task holds its locks' semaphores before its body
-begins ([`programming_model.md`](programming_model.md), "Steps on
-rustflow"), so a step waits for a lock before it begins: two holders of
-one lock show disjoint spans from `began` to `ended`, and a wait, or an
+begins ([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"), so a
+step waits for a lock before it begins: two holders of one lock show disjoint spans from `began` to `ended`, and a wait, or an
 overlap, is read off two steps' `began`, `held`, `released` and `ended`.
 `fb_steps::Run` keeps them beside the wall time of setup, of
-budget mode and of execute mode. These are host times: a step's `run`
-enqueues, so its `run` time is its enqueueing and whatever host waits it
+budget mode and of execute mode. These are host times: a step's body
+enqueues, so its body's time is its enqueueing and whatever host waits it
 makes, and the device's share shows in the wrapper's sync. A step whose
 loop decides on the host times it as any step times anything, by scopes
 ("Scopes", below): the SCF's loop is its `loop` scope, whose row has its
@@ -43,8 +43,8 @@ wrote at its end: the profile that
 built the binary, setup's, budget mode's and execute mode's times, and
 each step's `StepTime` with its scopes ("Scopes", below), every time
 integer nanoseconds and each lock by its rank's name; its rustdoc is the
-schema. A step's `run` is the time inside its body, `compute` or `load`,
-and its `write` the time inside its write, apart from the body's and
+schema. A step's `run` (`StepTime::run`) is the time inside its body,
+`compute` or `load`, and its `write` the time inside its write, apart from the body's and
 zero for a step that does not write ([`step.tmp.md`](step.tmp.md),
 "compute, load and write"); the binary's line of each step's times
 shows both, and `devtools/timing.py` times a step as `run` + `write` +
@@ -65,14 +65,14 @@ printing the table to stdout.
 **Memory.** The budget table is the memory diagnostic
 ([`memory.md`](memory.md), "The final node"): logged at `info` on every
 accepted plan, and the whole of a refusal's message. After an execute it
-carries the plain heap's peak growth as its unbudgeted row. `run`
+carries the plain heap's peak growth as its unbudgeted row. `fb_steps::run`
 writes the table as budget mode left it, before any execute, as
 `budget.txt`: the text `--budget-only` prints.
 
 **Logging.** A step's line names the step (`step 'eri': ...`,
 `scf: ...`), by hand. The wrapper sets a step context on the thread
-around `run`, and a fan-out carries it, but for timing alone ("Scopes",
-below): the host integrals' pool runs on threads the wrapper does not
+around its body and its `write`, and a fan-out carries it, but for timing
+alone ("Scopes", below): the host integrals' pool runs on threads the wrapper does not
 own, so a log line cannot rely on it, and names its step itself. A
 scope's lines, which the collector writes, name the step from it. The levels
 are the table's below: a result and each SCF iteration at `info`, a batch
@@ -94,9 +94,9 @@ width of one at `warn`, a skipped step at `debug`.
   in its topological order, any other on that error's context, so the
   report is the same at every executor width ("One worker fails", below).
 - **A step that failed is still synced.** The wrapper synchronizes every
-  stream the step has and each held GPU's stream whether `run` returned
-  an error or not, then releases the locks, so a failed step leaves no
-  device work behind its guard.
+  stream the step has and each held GPU's stream whether its body or its
+  `write` returned an error or not, then releases the locks, so a failed
+  step leaves no device work behind its guard.
 - **A panic inside a step is the run's error** where the build unwinds:
   rustflow reports it from the wait, and the plan returns it as an error
   naming the panic's message. A release build aborts at the panic
@@ -123,7 +123,7 @@ let _scope = scope!(info, "response");    // a phase the user should see
 `Instant` reads, at stage granularity, and the host waits over its life,
 the difference of `sync_meter`'s count and blocked time, which are the
 process's, so a concurrent step's waits count too. No scope ends in a sync
-by default: a step's `run` has no internal host sync, a sync per scope
+by default: a step's body has no internal host sync, a sync per scope
 would time a slower run than the one users get, and a sync's failure
 cannot be returned from a drop. A scope around GPU work therefore reads
 as its enqueueing plus the host waits the step makes; the device's share
@@ -153,7 +153,7 @@ enough.
 
 **The collector.** A scope's drop records into its step's scope tree, not
 into a log line. The step wrapper sets a thread-local step context around
-`run`, and `fb_core_gpu::flow::fan_out` carries it across: each of its
+its body and its `write`, and `fb_core_gpu::flow::fan_out` carries it across: each of its
 threads gets the caller's context with the scope open at the call as its
 parent, tagged with the GPU's index, on one GPU as on several. The same
 name under the same parent is one row, a count, a total and its host waits, so a scope in
@@ -252,7 +252,7 @@ step-end line of each row is at its level, a line per drop at `trace`, and
 `timing.json` holds every row at every level.
 
 **The run's level is a key of its config.** `log_level`, at the top of the
-config beside `calculation`, takes the table's six levels or `"off"`, and
+config beside `input` and `output`, takes the table's six levels or `"off"`, and
 is `"info"` when absent; any other value is refused as the config is read,
 naming the key, the file and the line (`InvalidConfig`). The binary sets
 it as the config is read, before setup and before any step, so a trace
@@ -317,7 +317,7 @@ keeps the backend's code itself too, not just its text:
 ### Allocation is a planning-time error
 
 A run allocates nothing: a step's `mem_budget` allocates through a
-`Budget`, and `run` is handed none ([`memory.md`](memory.md), "The
+`Budget`, and `compute`, `load` and `write` are handed none ([`memory.md`](memory.md), "The
 budget"). So no `Allocation` error is met while a plan executes, and there
 is no retry to attempt there; the C++ tree's rule that a failed create or
 allocation aborts (`CreatePolicy`) carries over unchanged, and the
@@ -355,7 +355,7 @@ was lost rather than listing the same code once per step.
 
 A fault in a kernel is reported at the next sync on its stream, not at the
 launch that caused it. Its origin is therefore the sync point. The wrapper
-syncs every stream a step has after its `run`, so a fault names the step
+syncs every stream a step has after its body and its `write`, so a fault names the step
 that enqueued it, unless the step itself synced first (a loop deciding on
 the host), where it names the step and that sync.
 
