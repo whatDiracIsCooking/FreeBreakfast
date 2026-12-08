@@ -22,10 +22,12 @@ type BudgetFn<B> = Arc<dyn Fn(&B, Demand) -> Status + Send + Sync>;
 type DemandsFn<B> = fn(&B, &mut Vec<(&'static str, Demand)>);
 type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
 
-/// What one `run` inside the wrapper leaves for the execute's record.
+/// What one body inside the wrapper leaves for the execute's record.
 struct Ran {
-    /// The time inside `run`.
+    /// The time inside `compute` or `load`.
     run: Duration,
+    /// The time inside `write`, zero for a step that does not write.
+    write: Duration,
     /// The time inside the wrapper's sync and release.
     sync: Duration,
     /// The locks taken, in the order taken.
@@ -34,7 +36,7 @@ struct Ran {
     held: Instant,
     /// When their release began.
     released: Instant,
-    /// The scopes `run` closed.
+    /// The scopes the body and the write closed.
     scopes: Vec<ScopeTime>,
 }
 
@@ -77,8 +79,11 @@ fn budget_body<B: Bus, S: Step<B>>(bus: &B, demand: Demand) -> Status {
     Ok(())
 }
 
-/// Execute mode's body of `S`: its `run` inside the wrapper, the time
-/// inside `run` and inside the wrapper's sync and release, and the locks.
+/// Execute mode's body of `S`: inside the wrapper, its `load` where the
+/// bus says it loads, else its `compute`, then, where that returned
+/// without error and the bus says it writes, its `write` on a lease taken
+/// again; the time inside the body, inside `write` and inside the
+/// wrapper's sync and release, and the locks.
 ///
 /// # Panics
 /// If the step was not budgeted, which [`Plan::execute`]'s check of an
@@ -89,10 +94,11 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     let streams = streams
         .as_ref()
         .unwrap_or_else(|| panic!("step '{}' runs before it was budgeted", S::NAME));
-    // The lease lives for this call and no longer.
-    let mut lease = bus.ledger().lease(S::NAME);
+    let ledger = bus.ledger();
+    // The body's lease, for the body alone.
+    let mut first = ledger.lease(S::NAME);
     let placement = S::placement(bus.shared());
-    let mut held = acquire(bus, S::NAME, placement, streams, &mut lease)?;
+    let mut held = acquire(bus, S::NAME, placement, streams, &mut first)?;
     let mut output = slot.output.write().unwrap_or_else(PoisonError::into_inner);
     let output = output
         .as_mut()
@@ -101,17 +107,36 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
         bus,
         step: PhantomData::<S>,
     };
-    let start = Instant::now();
+    let (loads, writes) = (bus.loads(S::NAME), bus.writes(S::NAME));
+    let (mut run, mut write) = (Duration::ZERO, Duration::ZERO);
+    // The write's lease: the step's region leased again, nothing carved.
+    let mut lease = None;
     // Watched by the allocation record, when the binary installs it (the
     // test tiers): one allocation past its threshold on the plain heap is
     // large host data, which belongs in a `HeapSlab`.
     // Inside a step context, so its scopes record into its rows.
     let ((ran, largest), scopes) = collect(S::NAME, bus.sync_stages(), || {
-        AllocationRecord::watch(|| S::compute(output, &view, &mut held, streams, &lease))
+        AllocationRecord::watch(|| {
+            let start = Instant::now();
+            let body = if loads {
+                S::load(output, &view, &mut held, streams, &first)
+            } else {
+                S::compute(output, &view, &mut held, streams, &first)
+            };
+            run = start.elapsed();
+            drop(first);
+            if body.is_err() || !writes {
+                return body;
+            }
+            let scratch = lease.insert(ledger.lease(S::NAME));
+            let start = Instant::now();
+            let wrote = S::write(output, &view, &mut held, streams, scratch);
+            write = start.elapsed();
+            wrote
+        })
     });
-    let run = start.elapsed();
     // The wrapper's sync, then the locks: a finished node is finished
-    // device work, whether `run` failed or not.
+    // device work, whether the body failed or not.
     let start = Instant::now();
     let (locks, held_at) = (held.taken().to_vec(), held.held_at);
     let (left, released) = release(streams, held);
@@ -119,9 +144,12 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // scratch refilled at once, as the next holder of those bytes would
     // fill it, while its copies may still be queued behind the delay.
     #[cfg(feature = "test-support")]
-    if crate::flow::controls::skipping() && bus.ledger().nan_fill() {
-        lease.fill_host();
+    if crate::flow::controls::skipping() && ledger.nan_fill() {
+        lease
+            .get_or_insert_with(|| ledger.lease(S::NAME))
+            .fill_host();
     }
+    drop(lease);
     ran?;
     left?;
     if let Some(largest) = largest {
@@ -136,6 +164,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     }
     Ok(Ran {
         run,
+        write,
         sync: start.elapsed(),
         locks,
         held: held_at,
@@ -252,8 +281,11 @@ impl<B: Bus> Dag<B> {
 pub struct StepTime {
     /// The step.
     pub name: &'static str,
-    /// The time inside `run`.
+    /// The time inside the body, `compute` or `load`.
     pub run: Duration,
+    /// The time inside `write`, apart from the body's: zero for a step
+    /// that does not write, or whose body failed.
+    pub write: Duration,
     /// The time inside the wrapper's sync and release.
     pub sync: Duration,
     /// When the node's body began, from the start of the execute: after
@@ -273,8 +305,9 @@ pub struct StepTime {
     /// When it began to release them, after the step-end sync: two holders
     /// of one lock hold it over disjoint `held..released` spans.
     pub released: Duration,
-    /// The scopes `run` closed ([`scope!`](crate::scope)), a parent before
-    /// its children; host times inside [`Self::run`], so the top-level
+    /// The scopes the body and `write` closed ([`scope!`](crate::scope)), a
+    /// parent before its children; host times inside [`Self::run`] and
+    /// [`Self::write`], so the top-level
     /// rows of one thread sum to no more than it.
     pub scopes: Vec<ScopeTime>,
 }
@@ -294,6 +327,7 @@ impl RunState {
             .map(|name| StepTime {
                 name,
                 run: Duration::ZERO,
+                write: Duration::ZERO,
                 sync: Duration::ZERO,
                 began: Duration::ZERO,
                 ended: Duration::ZERO,
@@ -474,7 +508,8 @@ impl<B: Bus> Plan<B> {
         state.take_error(&self.rank).map_or(Ok(()), Err)
     }
 
-    /// Execute mode: every step's `run` inside the wrapper, its task
+    /// Execute mode: every step's body (`compute`, or `load` where the bus
+    /// says it loads) and `write` inside the wrapper, its task
     /// holding a semaphore of one for each lock the step declared, taken
     /// all or none in rank order before the body and given back after the
     /// wrapper's release, so two steps on one lock never run at once and
@@ -483,7 +518,7 @@ impl<B: Bus> Plan<B> {
     /// step fails the steps that read it, directly or not, and nothing
     /// else. Allocates nothing budgeted. May be called again: a replay
     /// writes into the same buffers and the same scratch regions. In a
-    /// binary that installs the [`AllocationRecord`], a step whose `run`
+    /// binary that installs the [`AllocationRecord`], a step whose body
     /// made one allocation past [`RECORD_THRESHOLD`] on the thread running
     /// it fails, and the execute's peak heap growth is kept for the
     /// ledger's table ([`crate::budget::Ledger::measure_execute`]).
@@ -527,6 +562,7 @@ impl<B: Bus> Plan<B> {
                         times[i] = StepTime {
                             name,
                             run: ran.run,
+                            write: ran.write,
                             sync: ran.sync,
                             began,
                             ended,

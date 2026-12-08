@@ -165,6 +165,14 @@ def test_a_step_is_its_run_and_sync() -> None:
     )
 
 
+def test_a_step_is_its_run_write_and_sync() -> None:
+    # The candidate of `same` times scf's write apart from its body, 300 ms
+    # and 150 ms where the mains' records, from before `write`, have 450 ms
+    # of body: the same step time.
+    candidate = timing.load_timing(_DATA / "same" / "candidate.json")
+    assert candidate == pytest.approx(timing.load_timing(_DATA / "same" / "main.json"))
+
+
 def test_compare_exits_by_the_verdict(tmp_path: Path) -> None:
     # The command line over run directories: exit 1 on the failing triple,
     # 2 on a debug build's record.

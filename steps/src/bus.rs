@@ -3099,6 +3099,17 @@ impl Bus for MainBus {
     fn sync_stages(&self) -> bool {
         self.shared.config.sync_stages
     }
+
+    /// `Shared::loads`: the step's table sets `load`, on the plan's
+    /// first execute alone.
+    fn loads(&self, step: &'static str) -> bool {
+        self.shared.loads(step)
+    }
+
+    /// [`Config::writes`]: the step's table's `write`, else its default.
+    fn writes(&self, step: &'static str) -> bool {
+        self.shared.config.writes(step)
+    }
 }
 
 /// `Option<S>` in a step's `Reads` is an optional read of `S`: an edge

@@ -376,7 +376,7 @@ fn symmetric_product(n: usize, n_occ: usize, scale: f64, y: &[f64], c: &[f64], m
 /// Its seven terms' files (the module doc's "Its files").
 impl Entry for OneElectronCubicStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        cube_files(&ONE_ELECTRON, dims)
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(cube_files(&ONE_ELECTRON, dims))
     }
 }

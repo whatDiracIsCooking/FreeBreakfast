@@ -362,10 +362,10 @@ the folded bytes on `Budget` are settled ("Demands and requests").
 | `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand from its `Budget` (#2908), and in milestone 2 the folded request |
 | `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), `mp2_pairs` declaring them; the request milestone 2; `eri`'s `mem_budget` still calls into its other readers' modules |
 | The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | milestone 2; today `keeps_stacks` and `[hessian] first_order_fock` |
-| `compute` | `flow::Step` | The step's work | milestone 2; today the work branch of `run` |
-| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | milestone 2; today the load branch of `run` |
-| `write` | `flow::Step` | Its files written from its `Output` | milestone 2; today inside `run`, at its end |
-| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | milestone 2; today `Entry::files`, names and shapes, with no default, with each step's own load and write code |
+| `compute` | `flow::Step` | The step's work | today (#2907) |
+| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | today (#2907); a step not yet converted takes the default, its `compute`, which branches on its load |
+| `write` | `flow::Step` | Its files written from its `Output` | today (#2907); a step not yet converted takes the default, nothing, and writes inside its `compute` |
+| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | today (#2907), `Entry::files`, a `File` each, with no default; a step not yet converted declares its files as its own (`files::own`) |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | today `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning and the write default read it in milestone 2, and until then `calculation`'s rows and `Config::writes`' list decide |
 | `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps; the bound steps set the dotted name in milestone 2 |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today |
@@ -534,8 +534,15 @@ own options.
 
 ### compute, load and write
 
-State: milestone 2. Today one `run` branches on `Shared::loads`, and
-writes its files itself at its end, on both branches.
+State: today (#2907), with two transitional defaults the milestone's
+last conversion issue removes: `load` calls `compute` and `write` does
+nothing, so a step not yet converted still branches on its load and
+writes its files inside `compute`. Converted: `overlap`, `metric`,
+`core_hamiltonian`, `orthogonalizer`, `guess`, `hessian_shell`,
+`one_electron_gradient` and `one_electron_hessian`. The bus says which
+step loads and which writes (`Bus::loads`, `Bus::writes`, false by
+default; the `MainBus` answers from `Shared::loads` and
+`Config::writes`), so `flow` names no config.
 
 **The wrapper picks `compute` or `load`.** On a plan's first execute a
 step whose table sets `load` loads; any other step, and every step on a
@@ -568,12 +575,17 @@ nothing. A replay computes again and writes again.
   site as a solver's flag read after the last enqueue
   ([`gpu_layer.md`](gpu_layer.md), "The runtime").
 - **`write` relies on nothing scratch held when `compute` returned.** The
-  lease is its staging, no more.
+  lease is its staging, no more: the wrapper leases the step's region
+  again for it, nothing carved, so a write may carve what the body
+  carved. What the body enqueued may still be in flight, so a write's
+  device read first joins every stream of the step on that GPU into the
+  one it reads on (the generic write's `end_stream`).
 - **The GPUs are held through the write.** The default writes are n²
   arrays and small JSON; the big stores (`b.npy`, the MO store, the
   fitted pairs, the MP2 Γ) write only when asked.
 - **The write is timed apart from the work**, a field of the step's
-  timing row beside the body's and the sync's.
+  timing row beside the body's and the sync's: `StepTime::write`, zero
+  for a step that does not write, `write` in `timing.json`.
 
 Why not a write node after the step: the `Output` would stay alive and
 unmodified until written, raising the budget's peak exactly for the big
@@ -584,10 +596,22 @@ a file the blocking write would have saved.
 
 ### The file list
 
-State: milestone 2. Today `Entry::files` gives each file's name and
-shape, `plan` requires it of every step, and setup checks a loading
-step's files against it; but each step writes its own load and write
-code, and the larger steps their own record reader.
+State: today (#2907) for the list, `Entry::files` returning a
+`steps::files::File` each, and the generic `files::load` and
+`files::write`, which the eight converted steps use; the other steps
+declare their files as their own (`files::own`), name and shape alone,
+which the generic load and write pass by, until each converts.
+A `File` is one of: a host array of the `Output` (`File::host`, its two
+accessors and its order, C or Fortran), written as held and read in
+place; a device array (`File::device`, each GPU's copy from gpu0),
+downloaded from gpu0 through the step's pinned staging when written and
+uploaded to every copy when loaded, the staging declared by
+`files::declare_staging` in the step's `mem_budget`; and a JSON record,
+built from the `Output` and read back into it, which no converted step
+has yet. A host-built step (`overlap`, `metric`, `core_hamiltonian`,
+the SAD `guess`) declares its file as its host copy, kept when it
+writes, and keeps a `load` body of its own, which packs the file's
+triangle into its staging and uploads it: the rebuilt part.
 
 **A step's files are one declarative list**: each file's name, its shape
 from the dimensions and the options, and the accessor of the `Output`'s
@@ -672,7 +696,7 @@ them: [`hessian.md`](hessian.md), "The CPHF's product from the MO store";
 
 Every body is entered and left by one function a step cannot skip
 (today; [`programming_model.md`](programming_model.md), "Steps on
-rustflow"). With milestone 2's items in place, its order is:
+rustflow"). Its order, today (#2907):
 
 1. Make the step's device current.
 2. Hold the locks `mem_budget` declared, in rank order: every manager,

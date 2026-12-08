@@ -303,8 +303,8 @@ impl Step<MainBus> for Mp2LagrangianStep {
 /// The passes' batches and ℓ's largest element.
 impl Entry for Mp2LagrangianStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from(lagrangian_files(config, dims))
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from(lagrangian_files(config, dims)))
     }
 
     fn lines(out: &Mp2LagrangianOutput, _: &Shared) -> Vec<String> {

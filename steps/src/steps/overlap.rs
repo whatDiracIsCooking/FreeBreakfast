@@ -4,21 +4,25 @@
 //! step: it calls no library, takes no lock, and runs beside the GPU work.
 //!
 //! Its file is `overlap.npy`, S square, `n_ao × n_ao` float64
-//! (`docs/step_files.md`, "Files"), written at the step's end from its host
-//! copy when the step writes. A load packs its lower triangle into the
-//! staging the build fills, so the upload is the one a run makes: straight
-//! from the file when the step does not write, through the host copy when
-//! it does, so a loaded step writes the bytes it read
+//! (`docs/step_files.md`, "Files"), declared as S's host copy, which the
+//! step keeps when it writes ([`host_copy`](super::host_copy)) and the
+//! generic write writes from. Its load packs the file's lower triangle
+//! into the staging the build fills, so the upload is the one a run makes:
+//! straight from the file when the step does not write, through the host
+//! copy when it does, so a loaded step writes the bytes it read
 //! ([`read_triangle`](super::read_triangle)).
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, staging, triangle_len};
+use fb_core_gpu::budget::{
+    Budget, DeviceBuf, HeapSlab, Kind, Lease, PinnedScratch, staging, triangle_len,
+};
 use fb_core_gpu::flow::{
     Held, Placement, Slot, Step, StepStreams, View, unpack_lower_in_place, upload_triangle,
 };
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{Entry, GPU0, declare_triangles, host_copy, read_triangle, write_file};
+use crate::files::{self, File};
+use crate::steps::{Entry, GPU0, declare_triangles, host_copy, read_triangle};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -82,39 +86,79 @@ impl Step<MainBus> for OverlapStep {
         let shared = view.shared();
         let n = shared.dims.n_ao;
         let mut staged = scratch.pinned(GPU0, staging(triangle_len(n)).1);
-        match out.s_host.as_deref_mut() {
-            host if shared.loads(Self::NAME) => {
-                read_triangle::<Self>(shared, FILE, n, host, &mut staged[..triangle_len(n)])?;
-            }
-            host => {
-                shared.host_pool().install(|| {
-                    fb_integrals_host::s_overlap::overlap_into(&shared.basis, &mut staged);
-                });
-                if let Some(host) = host {
-                    host[..triangle_len(n)].copy_from_slice(&staged);
-                    unpack_lower_in_place(n, host);
-                }
-            }
+        shared.host_pool().install(|| {
+            fb_integrals_host::s_overlap::overlap_into(&shared.basis, &mut staged);
+        });
+        if let Some(host) = out.s_host.as_deref_mut() {
+            host[..triangle_len(n)].copy_from_slice(&staged);
+            unpack_lower_in_place(n, host);
         }
-        upload_triangle(
-            streams,
-            scratch,
-            n,
-            std::slice::from_mut(&mut out.s),
-            staged,
-            |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
-        )?;
-        match out.s_host() {
-            Some(s) => write_file::<Self>(shared, FILE, &[n, n], s),
-            None => Ok(()),
-        }
+        upload_s(n, out, streams, scratch, staged)
+    }
+
+    /// `overlap.npy` read into the staging the build fills, through the
+    /// host copy when the step writes (`read_triangle`), and uploaded.
+    fn load(
+        out: &mut OverlapOutput,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let n = shared.dims.n_ao;
+        let mut staged = scratch.pinned(GPU0, staging(triangle_len(n)).1);
+        let host = out.s_host.as_deref_mut();
+        read_triangle::<Self>(shared, FILE, n, host, &mut staged[..triangle_len(n)])?;
+        upload_s(n, out, streams, scratch, staged)
+    }
+
+    fn write(
+        out: &OverlapOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// `overlap.npy`.
+/// S's packed triangle of order `n` in `staged` uploaded to gpu0 and
+/// written out square there.
+///
+/// # Errors
+/// [`upload_triangle`]'s.
+fn upload_s(
+    n: usize,
+    out: &mut OverlapOutput,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+    staged: PinnedScratch<'_, f64>,
+) -> Status {
+    upload_triangle(
+        streams,
+        scratch,
+        n,
+        std::slice::from_mut(&mut out.s),
+        staged,
+        |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
+    )
+}
+
+/// `overlap.npy`, from S's host copy.
 impl Entry for OverlapStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
+    fn files(_: &Config, dims: &Dims) -> Vec<File<OverlapOutput>> {
+        let shape = Vec::from([dims.n_ao, dims.n_ao]);
+        Vec::from([File::<OverlapOutput>::host(
+            FILE,
+            shape,
+            false,
+            (
+                |o| o.s_host().unwrap_or_default(),
+                |o| o.s_host.as_deref_mut().unwrap_or_default(),
+            ),
+        )])
     }
 }

@@ -1,6 +1,6 @@
 //! The step wrapper's halves: the [`StepStreams`] budget mode makes for a
-//! step, and what is done around every `run` ([`acquire`], [`release`]),
-//! with the guards it hands `run` as a [`Held`].
+//! step, and what is done around every `compute` ([`acquire`], [`release`]),
+//! with the guards it hands `compute` as a [`Held`].
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
@@ -49,8 +49,8 @@ impl StepStreams {
     }
 }
 
-/// What `run` receives of the locks: the guards the wrapper took, in rank
-/// order, before `run`, and the step's device made current. `run` never
+/// What `compute` receives of the locks: the guards the wrapper took, in rank
+/// order, before `compute`, and the step's device made current. `compute` never
 /// sees a `Mutex`, so nothing takes a lock inside it.
 pub struct Held<'a> {
     _current: Option<ScopedDevice>,
@@ -166,7 +166,7 @@ pub(crate) fn make_streams<B: Bus>(
     })
 }
 
-/// Before every `run`: make the step's device current on this thread (gpu0's;
+/// Before every `compute`: make the step's device current on this thread (gpu0's;
 /// a fan-out's threads make their own current), take the step's declared
 /// locks in rank order, each uncontended since the step's task holds its
 /// semaphore, bind a GPU's handle workspace the first time its
@@ -265,7 +265,7 @@ fn fill(lease: &mut Lease<'_>, streams: &StepStreams, held: &Held<'_>) -> Status
     Ok(())
 }
 
-/// After every `run`, failed or not: join every stream the step has on a
+/// After every `compute`, failed or not: join every stream the step has on a
 /// GPU into that GPU's stream when the step holds it, else into its first
 /// stream there, and synchronize that one stream, one host wait per GPU,
 /// so that a finished node is finished device work; only then release the
@@ -274,7 +274,7 @@ fn fill(lease: &mut Lease<'_>, streams: &StepStreams, held: &Held<'_>) -> Status
 /// release began.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the step wrapper's sync after `run`, one per GPU, the step layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
+    reason = "the step wrapper's sync after `compute`, one per GPU, the step layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
 )]
 pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant) {
     let mut status = Ok(());
@@ -330,7 +330,7 @@ pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant
 /// alone (feature `test-support`): two switches. One makes the wrapper
 /// skip every sync and release the locks with the step's work still in
 /// flight; the other enqueues a long device-side delay on a host step's
-/// first stream on each GPU before its `run`, ahead of its uploads, so
+/// first stream on each GPU before its `compute`, ahead of its uploads, so
 /// that with the sync skipped the next step always runs before those
 /// copies, and with it kept always after. With the sync skipped in the
 /// ledger's NaN mode the wrapper also refills a step's host scratch with

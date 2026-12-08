@@ -129,8 +129,8 @@ fn go() -> Status {
             "ran"
         };
         println!(
-            "  {:<17} {how:<6} began {:>10.3?}  ended {:>10.3?}  run {:>10.3?}  wrapper sync {:>10.3?}",
-            step.name, step.began, step.ended, step.run, step.sync
+            "  {:<17} {how:<6} began {:>10.3?}  ended {:>10.3?}  run {:>10.3?}  write {:>10.3?}  wrapper sync {:>10.3?}",
+            step.name, step.began, step.ended, step.run, step.write, step.sync
         );
     }
     for line in run.report() {

@@ -15,23 +15,24 @@
 //!
 //! Its file is `metric.npy`, (P|Q) square, `n_aux × n_aux` float64, one
 //! file however many GPUs hold the `Output` (`docs/step_files.md`,
-//! "Files"), written at the step's end from its host copy when the step
-//! writes. A load packs its lower triangle into the staging the build
+//! "Files"), declared as its host copy, which the step keeps when it
+//! writes and the generic write writes from. Its load packs its lower triangle into the staging the build
 //! fills, so the upload to every GPU is the one a run makes: straight from
 //! the file when the step does not write, through the host copy when it
 //! does, so a loaded step writes the bytes it read
 //! ([`read_triangle`](super::read_triangle)).
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, staging, triangle_len};
+use fb_core_gpu::budget::{
+    Budget, DeviceBuf, HeapSlab, Kind, Lease, PinnedScratch, staging, triangle_len,
+};
 use fb_core_gpu::flow::{
     Held, Placement, Slot, Step, StepStreams, View, unpack_lower_in_place, upload_triangle,
 };
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{
-    Entry, GPU0, aux_basis, declare_triangles, host_copy, read_triangle, write_file,
-};
+use crate::files::{self, File};
+use crate::steps::{Entry, GPU0, aux_basis, declare_triangles, host_copy, read_triangle};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -104,40 +105,89 @@ impl Step<MainBus> for MetricStep {
         }
         let q = shared.dims.eri.n_aux;
         let mut staged = scratch.pinned(GPU0, staging(triangle_len(q)).1);
-        match out.host.as_deref_mut() {
-            host if shared.loads(Self::NAME) => {
-                read_triangle::<Self>(shared, FILE, q, host, &mut staged[..triangle_len(q)])?;
-            }
-            host => {
-                let aux = aux_basis::<Self>(shared)?;
-                shared
-                    .host_pool()
-                    .install(|| fb_integrals_host::df_metric::metric_into(aux, &mut staged));
-                if let Some(host) = host {
-                    host[..triangle_len(q)].copy_from_slice(&staged);
-                    unpack_lower_in_place(q, host);
-                }
-            }
+        let aux = aux_basis::<Self>(shared)?;
+        shared
+            .host_pool()
+            .install(|| fb_integrals_host::df_metric::metric_into(aux, &mut staged));
+        if let Some(host) = out.host.as_deref_mut() {
+            host[..triangle_len(q)].copy_from_slice(&staged);
+            unpack_lower_in_place(q, host);
         }
-        upload_triangle(
-            streams,
-            scratch,
-            q,
-            &mut out.gpus,
-            staged,
-            |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
-        )?;
-        match out.host.as_deref() {
-            Some(m) => write_file::<Self>(shared, FILE, &[q, q], m),
-            None => Ok(()),
+        upload_metric(q, out, streams, scratch, staged)
+    }
+
+    /// `metric.npy` read into the staging the build fills, through the
+    /// host copy when the step writes (`read_triangle`), and uploaded to
+    /// every GPU.
+    fn load(
+        out: &mut MetricOutput,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        if shared.config.conventional() {
+            return Ok(());
         }
+        let q = shared.dims.eri.n_aux;
+        let mut staged = scratch.pinned(GPU0, staging(triangle_len(q)).1);
+        let host = out.host.as_deref_mut();
+        read_triangle::<Self>(shared, FILE, q, host, &mut staged[..triangle_len(q)])?;
+        upload_metric(q, out, streams, scratch, staged)
+    }
+
+    /// `metric.npy`, but under the conventional ERI, which holds no
+    /// metric.
+    fn write(
+        out: &MetricOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        if view.shared().config.conventional() {
+            return Ok(());
+        }
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// `metric.npy`, one file for every GPU's copy.
+/// (P|Q)'s packed triangle of order `q` in `staged` uploaded to every GPU
+/// and written out square there.
+///
+/// # Errors
+/// [`upload_triangle`]'s.
+fn upload_metric(
+    q: usize,
+    out: &mut MetricOutput,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+    staged: PinnedScratch<'_, f64>,
+) -> Status {
+    upload_triangle(
+        streams,
+        scratch,
+        q,
+        &mut out.gpus,
+        staged,
+        |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
+    )
+}
+
+/// `metric.npy`, one file for every GPU's copy, from (P|Q)'s host copy.
 impl Entry for MetricStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_aux]))])
+    fn files(_: &Config, dims: &Dims) -> Vec<File<MetricOutput>> {
+        let shape = Vec::from([dims.eri.n_aux, dims.eri.n_aux]);
+        Vec::from([File::<MetricOutput>::host(
+            FILE,
+            shape,
+            false,
+            (
+                |o| o.host.as_deref().unwrap_or_default(),
+                |o| o.host.as_deref_mut().unwrap_or_default(),
+            ),
+        )])
     }
 }

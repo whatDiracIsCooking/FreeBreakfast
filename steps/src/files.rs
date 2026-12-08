@@ -1,0 +1,323 @@
+//! A step's files as one list (`docs/step.tmp.md`, "The file list"): each
+//! file's name, its shape and the part of the step's `Output` it holds,
+//! declared once in [`Entry::files`], and the one [`load`] and one
+//! [`write`] that walk it, in place of each step's own. Setup's check of a
+//! load ([`check_load`]) reads the names and shapes from the same list.
+//!
+//! The rules of `docs/step_files.md`, "Writing" and "Loading", stay: all
+//! or nothing, sizes checked at setup from headers alone, each file under
+//! a temporary name then renamed, no fsync. A file is written from the
+//! host bytes the step's `Output` holds, where it holds them (a host
+//! step's host copy, [`host_copy`](crate::steps::host_copy)); an array
+//! that lives only on a device is downloaded in [`write`], and only then.
+//!
+//! A step not yet converted declares its files as its own ([`own`]): its
+//! `compute` still branches on its load and writes them itself, and the
+//! generic load and write pass them by.
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::device::Stream;
+use fb_core_gpu::flow::{Held, StepStreams, View, upload};
+
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::registry::Entry;
+use crate::steps::{GPU0, check_file};
+use crate::write::write_json;
+
+/// One file of a step's set: its name, its shape from the dimensions and
+/// the options, and the part of the `Output` it holds.
+pub(crate) struct File<O> {
+    /// The file's name in `input` and `output`.
+    pub(crate) name: &'static str,
+    /// An array's shape, checked at setup from its header; empty for a
+    /// file that is no `.npy`, checked for its presence alone.
+    pub(crate) shape: Vec<usize>,
+    part: Part<O>,
+}
+
+/// What a [`File`] holds of the `Output`, and so how the generic load and
+/// write reach it.
+enum Part<O> {
+    /// A host array as it is held: written from it, read into it, in C
+    /// order where `c_order`, else Fortran order.
+    Host {
+        get: fn(&O) -> &[f64],
+        get_mut: fn(&mut O) -> &mut [f64],
+        c_order: bool,
+    },
+    /// One device array, each GPU's copy of it from gpu0, in Fortran
+    /// order: gpu0's downloaded through the step's pinned staging when
+    /// written ([`declare_staging`]), the file uploaded to every copy
+    /// from that staging when loaded.
+    Device {
+        get: fn(&O) -> &[DeviceBuf<f64>],
+        get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
+    },
+    /// A JSON record, built from the `Output` and read back into it.
+    #[expect(
+        dead_code,
+        reason = "the steps with a record convert in a later issue of the milestone"
+    )]
+    Record {
+        get: fn(&O, &Shared) -> serde_json::Value,
+        set: fn(&mut O, &Shared, serde_json::Value) -> Status,
+    },
+    /// The step's own: its `compute` loads and writes it.
+    Own,
+}
+
+/// A host array's two accessors of the `Output`: the write's and the
+/// load's.
+pub(crate) type HostArray<O> = (fn(&O) -> &[f64], fn(&mut O) -> &mut [f64]);
+
+impl<O> File<O> {
+    /// A host array of the `Output`, `get` for the write and `get_mut`
+    /// for the load, in Fortran order, or in C order where `c_order`.
+    pub(crate) fn host(
+        name: &'static str,
+        shape: Vec<usize>,
+        c_order: bool,
+        (get, get_mut): HostArray<O>,
+    ) -> File<O> {
+        let part = Part::Host {
+            get,
+            get_mut,
+            c_order,
+        };
+        File { name, shape, part }
+    }
+
+    /// A device array of the `Output`, its copy on each GPU from gpu0, in
+    /// Fortran order.
+    pub(crate) fn device(
+        name: &'static str,
+        shape: Vec<usize>,
+        get: fn(&O) -> &[DeviceBuf<f64>],
+        get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
+    ) -> File<O> {
+        let part = Part::Device { get, get_mut };
+        File { name, shape, part }
+    }
+}
+
+/// A step's files that its own `compute` loads and writes, by name and
+/// shape: the declaration of a step not yet converted.
+pub(crate) fn own<O>(files: impl IntoIterator<Item = (&'static str, Vec<usize>)>) -> Vec<File<O>> {
+    files
+        .into_iter()
+        .map(|(name, shape)| File {
+            name,
+            shape,
+            part: Part::Own,
+        })
+        .collect()
+}
+
+/// The elements of `shape`.
+fn elements(shape: &[usize]) -> usize {
+    shape.iter().product()
+}
+
+/// The pinned staging of `files`' device arrays on gpu0: a span a file,
+/// in the list's order, `None` for a file that is no device array.
+fn staging<O>(files: &[File<O>]) -> (Layout, Vec<Option<Span<f64>>>) {
+    let mut l = Layout::new();
+    let spans = (files.iter())
+        .map(|f| matches!(f.part, Part::Device { .. }).then(|| l.span(elements(&f.shape))))
+        .collect();
+    (l, spans)
+}
+
+/// Declare step `S`'s pinned staging of its device arrays on gpu0, for a
+/// step that loads or writes its files: the host end of each one's upload
+/// or download. A step with a device array in its files calls it in its
+/// `mem_budget`.
+pub(crate) fn declare_staging<S: Entry>(shared: &Shared, budget: &Budget<'_>) {
+    let config = &shared.config;
+    if config.loads(S::NAME) || config.writes(S::NAME) {
+        let bytes = staging(&S::files(config, &shared.dims)).0.bytes();
+        if bytes > 0 {
+            budget.scratch(GPU0, Kind::Pinned, bytes);
+        }
+    }
+}
+
+/// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
+/// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
+/// no `input`, a file of its list missing from `input`, and an array of
+/// the wrong shape, read from its header alone. Nothing beyond the sizes
+/// is checked. A step that does not load passes.
+///
+/// # Errors
+/// Those refusals.
+pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
+    let name = S::NAME;
+    if !config.loads(name) {
+        return Ok(());
+    }
+    let refused = |why: String| Error::config(format!("[{name}] load = true: {why}"));
+    let Some(input) = &config.input else {
+        return Err(refused(
+            "no input is set, the directory a loading step reads its files from".to_owned(),
+        ));
+    };
+    for file in S::files(config, dims) {
+        check_file(input, file.name, &file.shape, refused)?;
+    }
+    Ok(())
+}
+
+/// Step `S`'s load: each file of its list read from `input` into the
+/// part of `out` it holds, the buffers `compute` fills; a device array
+/// read into its pinned staging and uploaded from there to every GPU's
+/// copy on the step's streams. Setup checked each file's shape.
+///
+/// # Errors
+/// `Io` for a file gone or cut short since setup; `InvalidConfig` for a
+/// record that does not parse; an upload's failure.
+pub(crate) fn load<S: Entry>(
+    out: &mut S::Output,
+    view: &View<'_, MainBus, S>,
+    _: &mut Held<'_>,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+) -> Status {
+    let shared = view.shared();
+    let Some(input) = &shared.config.input else {
+        return Err(Error::config(format!(
+            "[{}] load = true with no input",
+            S::NAME
+        )));
+    };
+    let files = S::files(&shared.config, &shared.dims);
+    for (file, span) in files.iter().zip(staging(&files).1) {
+        let path = input.join(file.name);
+        match (&file.part, span) {
+            (
+                Part::Host {
+                    get_mut, c_order, ..
+                },
+                _,
+            ) => {
+                let data = get_mut(out);
+                if *c_order {
+                    fb_io::npy::read_npy_c_into(&path, &file.shape, data)?;
+                } else {
+                    fb_io::npy::read_npy_into(&path, &file.shape, data)?;
+                }
+            }
+            (Part::Device { get_mut, .. }, Some(span)) => {
+                let mut staged = scratch.pinned(GPU0, span);
+                fb_io::npy::read_npy_into(&path, &file.shape, &mut staged)?;
+                upload(streams, get_mut(out), staged)?;
+            }
+            (Part::Record { set, .. }, _) => {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+                let value = serde_json::from_str(&text).map_err(|e| {
+                    Error::config(format!(
+                        "[{}] load = true: '{}': {e}",
+                        S::NAME,
+                        path.display()
+                    ))
+                })?;
+                set(out, shared, value)?;
+            }
+            (Part::Device { .. } | Part::Own, _) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Step `S`'s write: each file of its list into `output` from the part
+/// of `out` it holds, under a temporary name then renamed, with no
+/// fsync; a device array downloaded from gpu0 into its pinned staging
+/// first, on the stream the step's work on gpu0 ends on, after every
+/// other stream of the step there joins it, and read on the host once
+/// that download is done: the write's named host wait
+/// (`docs/programming_model.md`, "Granularity"). Nothing with `output`
+/// unset (a test's).
+///
+/// # Errors
+/// `Io`, naming a file that cannot be written; a download's failure;
+/// `InvalidConfig` for a device array on a plan with no stream on gpu0.
+pub(crate) fn write<S: Entry>(
+    out: &S::Output,
+    view: &View<'_, MainBus, S>,
+    held: &mut Held<'_>,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+) -> Status {
+    let shared = view.shared();
+    let Some(dir) = &shared.config.output else {
+        return Ok(());
+    };
+    let files = S::files(&shared.config, &shared.dims);
+    for (file, span) in files.iter().zip(staging(&files).1) {
+        let path = dir.join(file.name);
+        match (&file.part, span) {
+            (Part::Host { get, c_order, .. }, _) => {
+                if *c_order {
+                    fb_io::npy::write_npy_c(&path, &file.shape, get(out))?;
+                } else {
+                    fb_io::npy::write_npy(&path, &file.shape, get(out))?;
+                }
+            }
+            (Part::Device { get, .. }, Some(span)) => {
+                let Some(gpu0) = get(out).first() else {
+                    return Err(Error::config(format!(
+                        "step '{}' writes {} with no copy of it on gpu0",
+                        S::NAME,
+                        file.name
+                    )));
+                };
+                let end = end_stream::<S>(held, streams)?;
+                let read = end.download(scratch.pinned(GPU0, span), gpu0)?;
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
+                )]
+                let host = read.sync()?;
+                fb_io::npy::write_npy(&path, &file.shape, &host)?;
+            }
+            (Part::Record { get, .. }, _) => write_json(&path, &get(out, shared))?,
+            (Part::Device { .. } | Part::Own, _) => {}
+        }
+    }
+    Ok(())
+}
+
+/// The stream step `S`'s work on gpu0 ends on: gpu0's own when the step
+/// holds its lock, else the step's first stream there, with every other
+/// stream of the step on gpu0 joined into it, so what is enqueued on it
+/// next runs after all the step enqueued there.
+///
+/// # Errors
+/// A join's failure; `InvalidConfig` with no stream of the step on gpu0.
+fn end_stream<'a, S: Entry>(
+    held: &'a mut Held<'_>,
+    streams: &'a StepStreams,
+) -> Result<&'a Stream> {
+    let sides = (streams.gpus().iter())
+        .find(|g| g.gpu() == GPU0)
+        .map_or(&[][..], |g| g.streams());
+    let end = if held.taken().contains(&LockId::Gpu(GPU0)) {
+        held.gpu(GPU0).stream()
+    } else {
+        let Some(first) = sides.first() else {
+            return Err(Error::config(format!(
+                "step '{}' downloads from gpu0 for its file with no stream there",
+                S::NAME
+            )));
+        };
+        first.stream()
+    };
+    for side in sides {
+        if !std::ptr::eq(side.stream(), end) {
+            side.record_join()?;
+            side.join_into(end)?;
+        }
+    }
+    Ok(end)
+}

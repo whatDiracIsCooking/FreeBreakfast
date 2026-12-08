@@ -18,15 +18,16 @@
 //! `orbitals.npy` missing or not square.
 //!
 //! Its file is `guess.npy`, D square, `n_ao × n_ao` float64
-//! (`docs/step_files.md`, "Files"), written at the step's end from its host
-//! copy when the step writes (from orbitals, D downloaded into it first).
-//! A load (`[guess] load = true`) reads it into
-//! that copy and the staging the SAD density would fill, so the upload is
-//! the one a run makes; a loaded step writes the bytes it read.
+//! (`docs/step_files.md`, "Files"), declared as D's host copy, which the
+//! step keeps when it writes and the generic write writes from (from
+//! orbitals, D downloaded into it by `compute`, the one download a
+//! `compute` makes for a file). A load (`[guess] load = true`) reads it
+//! into the staging the SAD density would fill and that copy, so the
+//! upload is the one a run makes; a loaded step writes the bytes it read.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, Span, staging,
+    Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, LockId, PinnedScratch, Span, staging,
 };
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, upload};
 use fb_io::sad::builtin_sad_density;
@@ -34,8 +35,9 @@ use fb_scf::{Open, OpenSpans, closed_density, spin_densities};
 use fb_stamps::SadStampLookup;
 
 use crate::bus::{Config, Dims, GuessType, MainBus, Shared};
+use crate::files::{self, File};
 use crate::steps::scf::ORBITALS;
-use crate::steps::{Entry, GPU0, check_file, host_copy, read_file, write_file};
+use crate::steps::{Entry, GPU0, check_file, host_copy, read_file};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -236,33 +238,70 @@ impl Step<MainBus> for GuessStep {
                     "[guess] type = \"orbitals\" forms D on a device",
                 ));
             }
-            orbitals_density(out, shared, held, scratch)?;
-            return match out.d_host() {
-                Some(d) => write_file::<Self>(shared, FILE, &[n, n], d),
-                None => Ok(()),
-            };
+            return orbitals_density(out, shared, held, scratch);
         }
         let mut staged = scratch.pinned(GPU0, staging(n * n).1);
-        if shared.loads(Self::NAME) {
-            read_file::<Self>(shared, FILE, &[n, n], &mut staged)?;
-        } else {
-            sad_density(shared, &mut staged)?;
-        }
-        if let Some(host) = out.d_host.as_mut() {
-            host.copy_from_slice(&staged[..n * n]);
-        }
-        upload(streams, std::slice::from_mut(&mut out.d), staged)?;
-        match out.d_host() {
-            Some(d) => write_file::<Self>(shared, FILE, &[n, n], d),
-            None => Ok(()),
-        }
+        sad_density(shared, &mut staged)?;
+        upload_d(out, streams, staged)
+    }
+
+    /// `guess.npy` read into the staging the SAD density fills, and
+    /// uploaded; `[guess] load` beside a `type` is refused at setup.
+    fn load(
+        out: &mut GuessOutput,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let n = shared.dims.n_ao;
+        let mut staged = scratch.pinned(GPU0, staging(n * n).1);
+        read_file::<Self>(shared, FILE, &[n, n], &mut staged)?;
+        upload_d(out, streams, staged)
+    }
+
+    fn write(
+        out: &GuessOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// `guess.npy`.
+/// D in `staged` copied into the host copy, when the step keeps one, and
+/// uploaded to gpu0.
+///
+/// # Errors
+/// [`upload`]'s.
+fn upload_d(
+    out: &mut GuessOutput,
+    streams: &StepStreams,
+    staged: PinnedScratch<'_, f64>,
+) -> Status {
+    if let Some(host) = out.d_host.as_mut() {
+        let len = host.len();
+        host.copy_from_slice(&staged[..len]);
+    }
+    upload(streams, std::slice::from_mut(&mut out.d), staged)
+}
+
+/// `guess.npy`, from D's host copy.
 impl Entry for GuessStep {
     type Options = ();
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
+    fn files(_: &Config, dims: &Dims) -> Vec<File<GuessOutput>> {
+        let shape = Vec::from([dims.n_ao, dims.n_ao]);
+        Vec::from([File::<GuessOutput>::host(
+            FILE,
+            shape,
+            false,
+            (
+                |o| o.d_host().unwrap_or_default(),
+                |o| o.d_host.as_deref_mut().unwrap_or_default(),
+            ),
+        )])
     }
 }

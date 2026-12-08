@@ -50,7 +50,7 @@ use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 use fb_core_gpu::flow::Step;
 use serde::de::DeserializeOwned;
 
-use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::bus::{MainBus, Shared};
 
 /// The registry's trait and kinds, which every step implements, beside
 /// what the steps share.
@@ -117,31 +117,6 @@ pub(crate) fn host_copy<S: Step<MainBus>>(
     shared.config.writes(S::NAME).then(|| budget.heap(len))
 }
 
-/// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
-/// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
-/// no `input`, a file missing from `input`,
-/// and an array of the wrong shape, read from its header alone. Nothing
-/// beyond the sizes is checked. A step that does not load passes.
-///
-/// # Errors
-/// Those refusals.
-pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
-    let name = S::NAME;
-    if !config.loads(name) {
-        return Ok(());
-    }
-    let refused = |why: String| Error::config(format!("[{name}] load = true: {why}"));
-    let Some(input) = &config.input else {
-        return Err(refused(
-            "no input is set, the directory a loading step reads its files from".to_owned(),
-        ));
-    };
-    for (file, shape) in S::files(config, dims) {
-        check_file(input, file, &shape, refused)?;
-    }
-    Ok(())
-}
-
 /// Setup's refusals of one file `input` must hold, each `refused` of its
 /// reason: `file` missing, and an `.npy` whose shape, read from its header
 /// alone, is not `shape`. A file that is no `.npy` is checked for its
@@ -194,7 +169,7 @@ pub(crate) fn write_file<S: Step<MainBus>>(
 }
 
 /// Step `S`'s file `file` from `input`, an array of `shape`, into `out`,
-/// for its load; setup checked the file's shape ([`check_load`]).
+/// for its load; setup checked the file's shape ([`check_load`](crate::files::check_load)).
 ///
 /// # Errors
 /// [`fb_io::npy::read_npy_into`]'s: `Io` for a file gone or cut short
@@ -211,7 +186,7 @@ pub(crate) fn read_file<S: Step<MainBus>>(
 /// Step `S`'s square file `file` of order `n` from `input`, loaded as its
 /// packed lower triangle into `staged`, the staging a host step's build
 /// fills ([`upload_triangle`](fb_core_gpu::flow::upload_triangle)); setup checked the file's shape
-/// ([`check_load`]). With a host copy (the step writes, [`host_copy`]) the
+/// ([`check_load`](crate::files::check_load)). With a host copy (the step writes, [`host_copy`]) the
 /// file is read into it whole, so the step writes the bytes it read, and
 /// the triangle packed from it; with none it is read straight into
 /// `staged` ([`fb_io::npy::read_npy_lower_into`]), no square copy held.

@@ -1069,7 +1069,7 @@ fn triple(
 /// Its two groups' files (the module doc's "Its files").
 impl Entry for CubicResponseStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        cube_files(&RESPONSE, dims)
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(cube_files(&RESPONSE, dims))
     }
 }

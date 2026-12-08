@@ -615,11 +615,11 @@ impl Entry for LocalizationStep {
     type Options = ();
     const KIND: StepKind = StepKind::Bound;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from([
             (RECORD, Vec::new()),
             (ORBITALS, Vec::from([dims.n_ao, dims.n_alpha])),
-        ])
+        ]))
     }
 
     fn lines(out: &LocalizationOutput, _: &Shared) -> Vec<String> {

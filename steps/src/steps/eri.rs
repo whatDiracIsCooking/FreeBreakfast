@@ -398,18 +398,16 @@ fn slab_len(dims: &Dims) -> usize {
 /// is read in.
 impl Entry for EriStep {
     type Options = ();
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         if !config.conventional() {
-            return Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))]);
+            return crate::files::own([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))]);
         }
         let held: &[Slab] = if dims.n_alpha > dims.n_beta {
             &[Slab::G, Slab::X]
         } else {
             &[Slab::G]
         };
-        (held.iter())
-            .map(|&s| (slab_file(s), Vec::from([slab_len(dims)])))
-            .collect()
+        crate::files::own((held.iter()).map(|&s| (slab_file(s), Vec::from([slab_len(dims)]))))
     }
 
     fn lines(eri: &Eri, _: &Shared) -> Vec<String> {

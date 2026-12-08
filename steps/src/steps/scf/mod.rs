@@ -332,7 +332,7 @@ impl Entry for ScfStep {
     type Options = ();
     const KIND: StepKind = StepKind::Energy;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let n = dims.n_ao;
         let mut files = Vec::from([
             (RECORD, Vec::new()),
@@ -342,7 +342,7 @@ impl Entry for ScfStep {
         if dims.n_alpha > dims.n_beta {
             files.push((FOCK, Vec::from([n, n])));
         }
-        files
+        crate::files::own(files)
     }
 
     fn lines(scf: &ScfOutput, shared: &Shared) -> Vec<String> {

@@ -207,8 +207,11 @@ impl Step<MainBus> for Mp2PairsStep {
 /// files").
 impl Entry for Mp2PairsStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::from([(PAIRS_RECORD, Vec::new()), (B_FILE, b_shape(config, dims))])
+    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+        crate::files::own(Vec::from([
+            (PAIRS_RECORD, Vec::new()),
+            (B_FILE, b_shape(config, dims)),
+        ]))
     }
 
     fn lines(out: &Mp2PairsOutput, shared: &Shared) -> Vec<String> {

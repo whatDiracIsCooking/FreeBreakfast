@@ -134,6 +134,7 @@
 #![forbid(unsafe_code)]
 
 mod bus;
+mod files;
 mod registry;
 mod steps;
 mod write;
@@ -377,14 +378,14 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 }
 
 /// `step` into `dag`, once its load passes setup's refusals
-/// ([`steps::check_load`]): only a step of the registry's
+/// ([`files::check_load`]): only a step of the registry's
 /// ([`registry::Entry`]), so one that names no files does not compile here,
 /// the trait's files having no default.
 ///
 /// # Errors
 /// Those refusals, `InvalidConfig`.
 fn add<S: Entry>(dag: &mut Dag<MainBus>, shared: &Shared, step: S) -> Result<()> {
-    steps::check_load::<S>(&shared.config, &shared.dims)?;
+    files::check_load::<S>(&shared.config, &shared.dims)?;
     dag.add(step);
     Ok(())
 }
