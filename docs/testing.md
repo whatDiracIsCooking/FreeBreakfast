@@ -347,6 +347,20 @@ sets, the integrals or the SCF that moves a directory's orbitals fails its
 guard, whose message is the command that writes it again
 ([`step_files.md`](step_files.md), "The tests' run directories").
 
+**A step's tests cover the wrapper; the numbers are the crate's.**
+`fb-steps`' tests cover what a step adds to the code it calls: the
+budget's lengths, the locks and placement, the config's refusals, the
+load and write round trip, the DAG's wiring, and one chain run per
+target at its bar. A computation's numbers against a reference live in
+the crate that computes them, fed by committed arrays, with no
+dev-dependency on `fb-scf` ([`step.tmp.md`](step.tmp.md), "What the
+steps crate tests"). So a test file that runs a chain through
+`fb_steps::run` stays in `fb-steps`, and one that calls a crate's API
+directly, through a probe step of its own, belongs to that crate: the
+`EriManager`'s device cases are `fb-integrals`' `tests/`, and a file
+holding both splits, as `df_gradient_device.rs` did, its two chain runs
+staying. Nothing checks the split yet.
+
 **The bars are fixed by analysis and compared in one run**, as everywhere
 ("Correctness"): 1e-9 Eh between two converged energies
 (`energy_tolerance` 1e-10 between two builds, and the commutator's 1e-7,
@@ -1227,8 +1241,8 @@ item's case its first name after the crate, which `fb-doc-check`'s
   narrowest batches and split, against the widest fused one;
   `the_pass_matches_the_gradients_difference_on_a_skew_water` is its
   family's representative. The check matches a case by its function
-  name, so `fb-steps`' `tests/df_gradient_device.rs`' case of the same
-  name, under the bar, is passed over with it.
+  name, so `tests/df_gradient_device.rs`' case of the same name, under
+  the bar, is passed over with it.
 - `fb-integrals`' `two_gpus_of_one_card_give_one_gpus_hessian`
   (`tests/df_hessian_device.rs`), the same pass on two logical GPUs of
   one card against one;
@@ -1272,7 +1286,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   nightly's debug build (#2670);
   `two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities` is its
   family's representative.
-- `fb-steps`' `pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces`
+- `fb-integrals`' `pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces`
   (`tests/df_gradient_device.rs`), the store's gradient pass split every
   way, at the narrowest batches and on two logical GPUs, against the
   fused one; `the_pass_matches_the_energys_difference_on_a_skew_water` is

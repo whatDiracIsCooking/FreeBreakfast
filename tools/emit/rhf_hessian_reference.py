@@ -12,9 +12,10 @@ response function, to 1e-12.
 It writes nothing, and nothing on main imports it: the scripts that did
 are at `cpp-final:tools/emit/` (`dipole_derivative_reference.py` the last).
 It is kept as the home of `FORMALDEHYDE_SKEW`, which the workspace's
-Hessian generators under `steps/tests/data/` (`hessian_reference.py`,
-`hessian_response_reference.py`, `df_hessian_reference.py`,
-`jk_derivative_reference.py`) cite as the skew formaldehyde they carry.
+Hessian generators, `steps/tests/data/`'s `hessian_reference.py` and
+`hessian_response_reference.py` and `integrals/gpu/tests/data/`'s
+`df_hessian_reference.py` and `jk_derivative_reference.py`, cite as the
+skew formaldehyde they carry.
 The Hessian's reference, PySCF's `df.hessian.rhf` whole and by term, is
 `steps/tests/data/hessian_reference.py`'s (`hessian.json`); its response
 part and CPHF solutions are `steps/tests/data/hessian_response_reference.py`'s;
