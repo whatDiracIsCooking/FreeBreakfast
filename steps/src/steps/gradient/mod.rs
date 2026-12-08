@@ -53,8 +53,8 @@ fn check_record<S: Entry, R: DeserializeOwned>(
 }
 
 /// What a sum step requests of the pass it reads, `df_gradient`'s and
-/// `df_hessian`'s [`Step::Request`] (`docs/step.tmp.md`, "Demands and
-/// requests"): the terms apart, the pass split into its Coulomb and
+/// `df_hessian`'s [`Step::Request`](fb_core_gpu::flow::Step::Request)
+/// (`docs/step.tmp.md`, "Demands and requests"): the terms apart, the pass split into its Coulomb and
 /// exchange parts, which `gradient` asks of `df_gradient` under
 /// `[gradient] terms` and `hessian` of both under `[hessian] terms`.
 /// Folded by union.
