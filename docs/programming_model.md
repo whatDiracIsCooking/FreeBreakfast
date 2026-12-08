@@ -616,9 +616,7 @@ stays in its module's crate.
 - **The stability check is an all-GPU step after the SCF whose Davidson
   is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, beside
   no `calculation` or `"rhf"`, `"localization"`, `"gradient"` or
-  `"hessian"`, closed shell only (setup refuses a multiplicity above 1,
-  `Unsupported`: the ROHF and UHF checks need the open-shell orbital
-  Hessian, not built). `[scf.stability] kind` picks the operator:
+  `"hessian"`. `[scf.stability] kind` picks the operator:
   `"singlet"` (the default) the real singlet orbital Hessian `A + B` at
   the SCF's orbitals (RHF → RHF), `fb_scf::OrbitalHessian`'s M, the
   operator the Hessian's CPHF solves with; `"triplet"` the real triplet
@@ -660,6 +658,21 @@ stays in its module's crate.
   ([`step_files.md`](step_files.md), "Files"). The product and the
   Davidson take the J/K pass and the operator as functions, so the SCF's
   loop can run them on its own buffers.
+  **At an open shell** the check is ROHF → ROHF, `kind = "singlet"`'s
+  (setup refuses `"triplet"` and `"both"` there, `Unsupported` at
+  `[molecule]`'s spin line: ROHF → UHF is not built): the lowest
+  eigenvalues of ROHF's orbital Hessian `M_RO`,
+  `fb_scf::OrbitalHessian::open`, the UHF Hessian restricted to the
+  rotations both spins share, closed → open (beta's), closed → virtual
+  (both spins', summed) and open → virtual (alpha's), PySCF's
+  `newton_ah.gen_g_hop_rohf` product (`stability.rohf_internal`
+  diagonalizes `2 M_RO`), with its gradient terms left out as there. A
+  column is two densities, alpha's and beta's, each a left factor against
+  the alpha orbitals so a pass shares one right factor; its spin Fock
+  matrices are formed once from the SCF's Roothaan matrix and one J/K pass
+  of `−½ K` of the open density; its preconditioner the orbital energies'
+  estimate `fb_scf::open_gaps`. The same product is what open-shell GDM,
+  TRAH and the follow would need; none is built.
 
 ### The EriManager
 

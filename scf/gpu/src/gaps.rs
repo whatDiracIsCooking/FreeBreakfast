@@ -44,3 +44,49 @@ pub fn gaps(epsilon: &[f64], o: usize, (gaps, inverse): (&mut [f64], &mut [f64])
         }
     }
 }
+
+/// ROHF's diagonal estimate and the preconditioner, its floored inverse
+/// as [`gaps`]'s, in the open orbital Hessian's layout
+/// ([`OrbitalHessian::open`](crate::OrbitalHessian::open)): beta's
+/// rotations from the open and virtual orbitals to the doubly occupied
+/// ones, then the open → virtual ones. The orbital energies `epsilon`
+/// are the Roothaan matrix's, `F_c = (F^α + F^β)/2` on each class's
+/// diagonal block, so closed → virtual is `2 (ε_a − ε_i)`, both spins'
+/// `F^σ_aa − F^σ_ii` summed, and closed → open and open → virtual `ε_t −
+/// ε_i` and `ε_a − ε_t`, one spin's each with `±δ` (`(F^α − F^β)/2`, of
+/// the open shell's exchange) left out: an estimate, for the
+/// Davidson's start and preconditioner alone.
+///
+/// ```
+/// // One doubly occupied, one singly, one virtual orbital.
+/// let epsilon = [-1.0, -0.25, 0.5];
+/// let (mut gaps, mut inverse) = ([0.0; 3], [0.0; 3]);
+/// fb_scf::open_gaps(&epsilon, (2, 1), (&mut gaps, &mut inverse));
+/// // closed → open, closed → virtual, open → virtual.
+/// assert_eq!(gaps, [0.75, 3.0, 0.75]);
+/// assert_eq!(inverse, [0.75_f64.recip(), 3.0_f64.recip(), 0.75_f64.recip()]);
+/// ```
+#[debug_requires(
+    le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, epsilon.len())
+        && le!(crate::OrbitalHessian::rotations((epsilon.len(), n_alpha, n_beta)), gaps.len())
+        && le!(crate::OrbitalHessian::rotations((epsilon.len(), n_alpha, n_beta)), inverse.len()),
+    "an open and a virtual orbital, and gaps and inverse hold every rotation"
+)]
+pub fn open_gaps(
+    epsilon: &[f64],
+    (n_alpha, n_beta): (usize, usize),
+    (gaps, inverse): (&mut [f64], &mut [f64]),
+) {
+    let n = epsilon.len();
+    let beta = (0..n_beta).flat_map(|i| {
+        (n_beta..n).map(move |p| {
+            let d = epsilon[p] - epsilon[i];
+            if p < n_alpha { d } else { 2.0 * d }
+        })
+    });
+    let alpha = (n_beta..n_alpha).flat_map(|t| (n_alpha..n).map(move |a| epsilon[a] - epsilon[t]));
+    for ((d, gap), inverse) in beta.chain(alpha).zip(gaps).zip(inverse) {
+        *gap = d;
+        *inverse = if d > DENOMINATOR_FLOOR { 1.0 / d } else { 1.0 };
+    }
+}

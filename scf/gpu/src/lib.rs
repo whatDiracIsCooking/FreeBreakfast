@@ -152,6 +152,8 @@
 //! no Coulomb term (`G_T = −½ K`); the check's `[scf.stability] kind =
 //! "triplet"` (or `"both"`) runs the Davidson on that, by the same
 //! preconditioner.
+//! At an open shell, [`OrbitalHessian::open`] is ROHF's Hessian, the
+//! check's there, preconditioned by [`open_gaps`]' estimate.
 //!
 //! **The CPHF's system over it**, `M U = B` on gpu0 ([`Cphf`], RHF's
 //! model of [`LinearOperator`](fb_recipes::LinearOperator)): M's product
@@ -267,7 +269,7 @@ use serde::Deserialize;
 pub use cphf::{Cphf, Product, System};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
-pub use gaps::gaps;
+pub use gaps::{gaps, open_gaps};
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};
 pub use orbital_hessian::OrbitalHessian;
