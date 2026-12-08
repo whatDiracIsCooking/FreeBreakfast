@@ -38,7 +38,7 @@ use fb_steps::{DEFAULT_MEM_PER_GPU, Dims, EriManager, EriStep, MainBus, plan};
 /// budgeted dry.
 fn budget(mem_per_gpu: u64, ring: usize) -> fb_core::error_handling::Status {
     let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     (eri.mem_per_gpu, eri.ring) = (Some(mem_per_gpu), ring);
     plan(MainBus::setup(config, Backing::Dry)?)?.budget(&Executor::new(2))
 }
@@ -84,7 +84,7 @@ fn a_ring_of_neither_one_nor_two_is_refused() {
 fn the_dry_budget_is_the_same_at_the_default_threshold_and_at_0() {
     let table = |threshold: Option<f64>| {
         let mut config = common::config("benzene.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-        let eri = config.eri.as_mut().unwrap();
+        let eri = config.options_mut::<EriStep>();
         assert_eq!(eri.schwarz_threshold, 1e-12, "the default");
         if let Some(t) = threshold {
             eri.schwarz_threshold = t;
@@ -113,7 +113,7 @@ fn the_dry_budget_is_the_same_at_the_default_threshold_and_at_0() {
 fn the_resident_rows_are_charged_to_eris_device_column() {
     let at = |mem: u64| {
         let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-        config.eri.as_mut().unwrap().mem_per_gpu = Some(mem);
+        config.options_mut::<EriStep>().mem_per_gpu = Some(mem);
         let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         plan.budget(&Executor::new(2)).unwrap();
         let eri = plan.output(EriStep);
@@ -166,7 +166,7 @@ fn the_resident_rows_are_charged_to_eris_device_column() {
 fn a_negative_or_nan_threshold_is_refused() {
     for t in [-1e-12, f64::NAN] {
         let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-        config.eri.as_mut().unwrap().schwarz_threshold = t;
+        config.options_mut::<EriStep>().schwarz_threshold = t;
         let Err(error) = MainBus::setup(config, Backing::Dry) else {
             panic!("a threshold of {t} is refused");
         };
@@ -280,7 +280,7 @@ fn two_40_gib_cards_keep_gly10_and_gly20_whole_and_gly30_in_part() {
 /// the GPU's resident rows and its device total.
 fn gly10_chain(mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Option<(usize, u64)> {
     let mut config = common::chain("gly10.xyz");
-    config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+    config.options_mut::<EriStep>().mem_per_gpu = mem_per_gpu;
     config.resources.device_cap_mib = cap_mib;
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     if let Err(error) = plan.budget(&Executor::new(2)) {
@@ -371,7 +371,7 @@ fn host_b(
     fp32: bool,
 ) -> (u64, u64, (usize, usize), u64, String) {
     let mut config = common::chain(xyz);
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     (eri.mem_per_gpu, eri.fp32_copy) = (mem_per_gpu, fp32);
     config.resources.device_cap_mib = cap_mib;
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
@@ -408,7 +408,7 @@ fn on_one_gpu_eris_heap_is_the_rows_that_stream() {
         let (_, row, (rows, q), ..) = host_b("benzene.xyz", None, None, fp32);
         assert_eq!(rows, q, "benzene, no cap: every row");
         let mut config = common::chain("benzene.xyz");
-        config.eri.as_mut().unwrap().fp32_copy = fp32;
+        config.options_mut::<EriStep>().fp32_copy = fp32;
         let all = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         all.budget(&Executor::new(2)).unwrap();
         all.bus().ledger().device_total(0) - q as u64 * row
@@ -767,7 +767,7 @@ fn the_fp32_copy_charges_half_again_b_and_its_resident_rows() {
     let table = |fp32: Option<bool>| {
         let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
         if let Some(on) = fp32 {
-            config.eri.as_mut().unwrap().fp32_copy = on;
+            config.options_mut::<EriStep>().fp32_copy = on;
         }
         let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
         plan.budget(&Executor::new(2)).unwrap();
@@ -796,7 +796,7 @@ fn heap_of(
     input: Option<&std::path::Path>,
 ) -> fb_core::error_handling::Result<(u64, u64, u64, Vec<usize>)> {
     let mut config = common::chain("h2o.xyz");
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     (eri.mem_per_gpu, eri.fp32_copy) = (mem_per_gpu, fp32);
     (eri.write, eri.load) = keys;
     config.resources.devices = vec![0; gpus];
@@ -892,7 +892,7 @@ fn a_loads_b_npy_is_the_two_bases_shape_at_any_threshold() {
     let (q, n_col) = (dims.eri.n_aux, dims.eri.n_col);
     let load = |threshold: Option<f64>| {
         let mut config = common::chain("h2o.xyz");
-        let eri = config.eri.as_mut().unwrap();
+        let eri = config.options_mut::<EriStep>();
         eri.load = true;
         if let Some(t) = threshold {
             eri.schwarz_threshold = t;

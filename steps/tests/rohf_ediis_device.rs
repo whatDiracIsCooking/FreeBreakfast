@@ -43,7 +43,7 @@ fn converges_to_pyscf_with_ediis(name: &str) {
         .unwrap_or_else(|| panic!("{name} is in the reference"));
     let reference = case["energy"].as_f64().unwrap();
     let mut config = common::reference_config(case, "ediis_");
-    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    config.options_mut::<ScfStep>().accelerator = Accelerator::EdiisCdiis;
     let run = run(config, Backing::Real).expect("the chain runs");
     let scf = run.plan.output(ScfStep);
     assert!(scf.converged(), "{name}: converged");

@@ -53,7 +53,7 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Calculation, Config, GradientStep, GradientTable, ScfStep, ScfTable, run};
+use fb_steps::{Calculation, Config, EriStep, GradientStep, GradientTable, ScfStep, ScfTable, run};
 use serde_json::Value;
 
 use common::dimer::{
@@ -114,8 +114,8 @@ fn config(case: &Value, full: bool) -> Config {
     let mut config = common::reference_config(case, "gradient_");
     config.calculation = Some(Calculation::Gradient);
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
-    let scf = config.scf.as_mut().unwrap();
+    config.options_mut::<EriStep>().schwarz_threshold = 0.0;
+    let scf = config.options_mut::<ScfStep>();
     scf.max_iterations = 200;
     scf.energy_tolerance = 1e-12;
     scf.commutator_tolerance = 1e-10;

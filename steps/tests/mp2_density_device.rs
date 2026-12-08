@@ -298,7 +298,7 @@ fn check_relaxed(name: &str, plan: &Plan<MainBus>) {
 fn waters_relaxed_density_with_fp32_early_sweeps_matches_pyscf() {
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 0);
-    config.eri.as_mut().expect("[eri] is filled in").fp32_copy = true;
+    config.options_mut::<EriStep>().fp32_copy = true;
     let plan = ran(config);
     let fp32 = plan.output(Mp2ResponseStep).fp32_sweeps();
     println!("water: {fp32} fp32 sweeps");

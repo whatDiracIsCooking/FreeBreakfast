@@ -34,7 +34,7 @@
 
 mod common;
 
-use fb_steps::{Calculation, Config, Mp2DfHessianStep};
+use fb_steps::{Calculation, Config, EriStep, Mp2DfHessianStep};
 use serde_json::Value;
 
 /// The bar on an element against the dense script's, of its largest.
@@ -123,7 +123,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {
     let want = plain.output(Mp2DfHessianStep).total().to_vec();
     let largest = common::max_abs(&want);
     let mut narrow = water(1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
+    narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let mut two = water(1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {

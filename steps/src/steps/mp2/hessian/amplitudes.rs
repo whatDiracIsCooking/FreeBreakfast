@@ -49,8 +49,7 @@ use crate::steps::mp2::gradient::Mp2DensityStep;
 use crate::steps::mp2::{Mp2PairsStep, orbitals};
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, read_file, table,
-    write_file,
+    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, read_file, write_file,
 };
 
 /// The metric factor's triangle.
@@ -701,7 +700,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             )));
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(config.eri.as_ref())?;
+        let eri = config.options::<EriStep>();
         let (n, q, x) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom);
         EriManager::derivatives_reach(&dims.eri)?;
         EriManager::transform_derivative_fits(&dims.eri, aux, (a, v), eri.mem_per_gpu)?;

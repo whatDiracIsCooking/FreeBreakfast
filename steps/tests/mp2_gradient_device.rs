@@ -92,13 +92,13 @@ fn ammonium() -> Config {
     let mut reference = case("nh4_ccpvdz");
     reference["multiplicity"] = 1.into();
     let mut config = common::reference_config(&reference, "mp2_gradient_");
-    let scf = config.scf.as_mut().unwrap();
+    let scf = config.options_mut::<ScfStep>();
     (
         scf.max_iterations,
         scf.energy_tolerance,
         scf.commutator_tolerance,
     ) = (200, 1e-12, 1e-10);
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
+    config.options_mut::<EriStep>().schwarz_threshold = 0.0;
     mp2_gradient(config, 0)
 }
 
@@ -249,7 +249,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
     let plain = ran(loaded("h2o_skew_ccpvdz", 1));
     let want = plain.output(Mp2GradientStep).total().to_vec();
     let mut narrow = loaded("h2o_skew_ccpvdz", 1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(least_eri(&narrow, 1));
+    narrow.options_mut::<EriStep>().mem_per_gpu = Some(least_eri(&narrow, 1));
     let (q, a, v) = {
         let d = &plain.bus().shared().dims;
         (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)

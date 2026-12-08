@@ -23,7 +23,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::sync_meter;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{EriStep, LocalizationTable, MainBus, ScfStep, run};
+use fb_steps::{EriStep, MainBus, ScfStep, run};
 
 /// Each read of several copies is one host wait: water on one GPU with
 /// its J/K passes in several aux batches through a ring of two, then on
@@ -38,9 +38,9 @@ fn each_read_of_several_copies_is_one_host_wait() {
         let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
         EriStep::least_mem_per_gpu(&bus.shared().dims, ring)
     };
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     (eri.mem_per_gpu, eri.ring) = (Some(at), ring);
-    config.localization = Some(LocalizationTable::default());
+    config.set_table("localization", "").unwrap();
     let (before, _) = sync_meter();
     {
         let one = run(config, Backing::Real).expect("the chain runs");

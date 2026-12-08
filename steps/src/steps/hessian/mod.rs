@@ -29,6 +29,7 @@ use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::cubic::CubicStep;
 use crate::steps::df_cubic::DfCubicStep;
+use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
 
 use sum::HessianStep;
@@ -44,7 +45,7 @@ use sum::HessianStep;
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, GradientStep, HessianStep};
+/// use fb_steps::{Config, GradientStep, HessianStep, ScfStep};
 ///
 /// let base = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
@@ -55,7 +56,7 @@ use sum::HessianStep;
 /// assert!(table.mo_store_product);
 /// assert_eq!(table.moment_derivatives, 1);
 /// assert_eq!(table.cross_pair_threshold, None);
-/// assert!(!config.options::<GradientStep>().terms && config.scf.is_some());
+/// assert!(!config.options::<GradientStep>().terms && config.requests::<ScfStep>());
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
 /// assert!(config.options::<HessianStep>().terms && config.options::<GradientStep>().terms);
@@ -309,7 +310,7 @@ pub(crate) fn read_square<S: Step<MainBus>>(shared: &Shared, file: &str, h: &mut
 ///
 /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
 pub(crate) fn eri_limit(shared: &Shared) -> u64 {
-    let set = shared.config.eri.as_ref().and_then(|eri| eri.mem_per_gpu);
+    let set = shared.options::<EriStep>().mem_per_gpu;
     let dims = &shared.dims;
     match (set, shared.aux.as_ref()) {
         (Some(limit), _) => limit,
@@ -337,7 +338,7 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
 ///
 /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
 pub(crate) fn cross_columns(shared: &Shared) -> usize {
-    let (Some(aux), Some(_)) = (shared.aux.as_ref(), shared.config.eri.as_ref()) else {
+    let Some(aux) = shared.aux.as_ref() else {
         return 0;
     };
     let dims = &shared.dims;

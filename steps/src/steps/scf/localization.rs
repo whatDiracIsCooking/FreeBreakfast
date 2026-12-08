@@ -92,13 +92,13 @@ use fb_localization_sys::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_file, read_record, table, write_file,
-};
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_file, read_record, write_file};
 use crate::write::write_json;
+
+pub mod options;
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -177,7 +177,7 @@ fn write_files(out: &LocalizationOutput, shared: &Shared) -> Status {
     else {
         return Ok(());
     };
-    let table = table::<LocalizationStep, _>(config.localization.as_ref())?;
+    let table = shared.options::<LocalizationStep>();
     write_file::<LocalizationStep>(shared, ORBITALS, &[shared.dims.n_ao, out.n_cols()], out.c())?;
     write_json(
         &dir.join(RECORD),
@@ -311,7 +311,7 @@ fn check_dims(dims: &Dims) -> Status {
 /// overlap, the uploaded input (C's block, `n × m`, then its `m` orbital
 /// energies) and the block's place.
 pub(crate) struct Block<'a, S, I> {
-    pub(crate) options: &'a LocalizationTable,
+    pub(crate) options: &'a options::LocalizationTable,
     pub(crate) s: &'a S,
     pub(crate) input: &'a I,
     /// AOs.
@@ -518,7 +518,6 @@ impl Step<MainBus> for LocalizationStep {
     }
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<LocalizationOutput> {
-        table::<Self, _>(shared.config.localization.as_ref())?;
         let dims = &shared.dims;
         check_dims(dims)?;
         if shared.config.loads(Self::NAME) {
@@ -550,7 +549,7 @@ impl Step<MainBus> for LocalizationStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let options = table::<Self, _>(shared.config.localization.as_ref())?;
+        let options = shared.options::<Self>();
         let dims = &shared.dims;
         let n = dims.n_ao;
         if shared.loads(Self::NAME) {
@@ -612,7 +611,7 @@ impl Step<MainBus> for LocalizationStep {
 /// One line, L after and before and the sweeps; the step writes its files
 /// itself, at its end.
 impl Entry for LocalizationStep {
-    type Options = ();
+    type Options = options::LocalizationTable;
     const KIND: StepKind = StepKind::Bound;
 
     fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
@@ -759,7 +758,7 @@ pub(crate) mod tests {
                 scratch,
                 spans,
                 &Block {
-                    options: shared.config.localization.as_ref().unwrap(),
+                    options: shared.options::<LocalizationStep>(),
                     s: &out.s,
                     input: &input,
                     n,

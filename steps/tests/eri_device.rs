@@ -59,7 +59,7 @@ fn screened(
     threshold: f64,
 ) -> (Vec<f64>, usize, (usize, f64), usize) {
     let mut config = common::config(xyz, "cc-pvdz", Some("cc-pvdz-jkfit"));
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     (eri.mem_per_gpu, eri.ring, eri.schwarz_threshold) = (mem_per_gpu, ring, threshold);
     let plan = plan(MainBus::setup(config, Backing::Real).unwrap()).unwrap();
     let executor = Executor::new(4);
@@ -158,7 +158,7 @@ fn a_one_gpu_build_places_the_resident_rows_on_the_card() {
     let _card = common::hold_the_card();
     let built = |mem_per_gpu: Option<u64>| {
         let mut config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
-        config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+        config.options_mut::<EriStep>().mem_per_gpu = mem_per_gpu;
         let mut dag = Dag::new();
         dag.add(MetricStep).add(EriStep);
         let plan = dag
@@ -210,7 +210,7 @@ fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
     let _card = common::hold_the_card();
     let budgeted = |backing: Backing| {
         let config = common::chain("h2o.xyz");
-        assert_eq!(config.eri.as_ref().unwrap().mem_per_gpu, None, "no key");
+        assert_eq!(config.options::<EriStep>().mem_per_gpu, None, "no key");
         let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
         let executor = Executor::new(4);
         plan.budget(&executor).unwrap();
@@ -262,7 +262,7 @@ fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
             .shared()
             .dims
             .clone();
-        config.eri.as_mut().unwrap().mem_per_gpu = Some(EriStep::least_mem_per_gpu(&dims, 2));
+        config.options_mut::<EriStep>().mem_per_gpu = Some(EriStep::least_mem_per_gpu(&dims, 2));
         let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
         let executor = Executor::new(4);
         plan.budget(&executor).unwrap();
@@ -361,7 +361,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
     let _card = common::hold_the_card();
     let at = |mem_per_gpu: u64| {
         let mut config = common::chain("h2o.xyz");
-        config.eri.as_mut().unwrap().mem_per_gpu = Some(mem_per_gpu);
+        config.options_mut::<EriStep>().mem_per_gpu = Some(mem_per_gpu);
         config
     };
     let rows_at = |mem_per_gpu: u64| {

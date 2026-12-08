@@ -1,0 +1,123 @@
+//! `[localization]`, the `localization` step's options
+//! ([`LocalizationTable`]), beside the step, in a module of its own since
+//! `localization.rs` is at its length's ceiling.
+
+use fb_core::error_handling::{Error, Result};
+use serde::Deserialize;
+
+use crate::bus::{Config, Dims};
+use crate::registry::{Entry, Table};
+use crate::steps::scf::localization::LocalizationStep;
+
+/// `[localization]`: Pipek-Mezey localization of the SCF's occupied
+/// orbitals, every key at its default when absent.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, LocalizationMode, LocalizationStep};
+///
+/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [localization]\nexponent = 4\n";
+/// let config = Config::parse(text, Path::new(".")).unwrap();
+/// let table = config.options::<LocalizationStep>();
+/// assert_eq!((table.mode, table.exponent, table.max_sweeps), (LocalizationMode::PipekMezey, 4, 64));
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LocalizationTable {
+    /// The localization: `"pipek_mezey"`, the default, over Mulliken
+    /// populations; `"ibo"` is read and refused `Unsupported` at setup.
+    pub mode: LocalizationMode,
+    /// The power `p` of `L_p = Σ_i Σ_A (Q^A_ii)^p`: 2, Pipek and Mezey's,
+    /// or 4, Knizia's IBO exponent. Default 2.
+    pub exponent: i32,
+    /// Sweeps before the step fails with `MaxIterationsExceeded`, each
+    /// visiting every orbital pair once; at least 1. Default 64.
+    pub max_sweeps: usize,
+    /// Converged when a sweep moves `L` by less than this, in units of
+    /// `L` (a sum of squared or fourth-power populations); non-negative.
+    /// Default 1e-10.
+    pub functional_tolerance: f64,
+    /// A pair whose gain in `L` does not exceed this is left alone, in
+    /// units of `L`; non-negative. Default 1e-14.
+    pub rotation_gain_threshold: f64,
+    /// Whether the `localization` step reads its files from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `localization` step writes its files at its end, `localization.json` and `localized_orbitals.npy`;
+    /// absent, the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Default for LocalizationTable {
+    fn default() -> Self {
+        LocalizationTable {
+            mode: LocalizationMode::PipekMezey,
+            exponent: 2,
+            max_sweeps: 64,
+            functional_tolerance: 1e-10,
+            rotation_gain_threshold: 1e-14,
+            load: false,
+            write: None,
+        }
+    }
+}
+
+impl Table for LocalizationTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the config asks for the localization, refuse a value out of
+    /// range: `Unsupported` for `mode = "ibo"`; `InvalidConfig`, naming
+    /// the key, for an exponent other than 2 or 4, a `max_sweeps` of 0, or
+    /// a tolerance that is negative or NaN.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        if !config.requests::<LocalizationStep>() {
+            return Ok(());
+        }
+        let at = config
+            .tables
+            .at(LocalizationStep::TABLE)
+            .unwrap_or_default();
+        if self.mode == LocalizationMode::Ibo {
+            return Err(Error::unsupported(format!(
+                "{at}: [localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, \
+                 not ported; \"pipek_mezey\" is the mode there is"
+            )));
+        }
+        if self.exponent != 2 && self.exponent != 4 {
+            return Err(Error::config(format!(
+                "{at}: [localization] exponent is {}, not 2 or 4",
+                self.exponent
+            )));
+        }
+        if self.max_sweeps == 0 {
+            return Err(Error::config(format!(
+                "{at}: [localization] max_sweeps is at least 1"
+            )));
+        }
+        let refused = |t: f64| t.is_nan() || t < 0.0;
+        if refused(self.functional_tolerance) || refused(self.rotation_gain_threshold) {
+            return Err(Error::config(format!(
+                "{at}: [localization] functional_tolerance and rotation_gain_threshold are \
+                 non-negative"
+            )));
+        }
+        Ok(())
+    }
+}
+/// `[localization] mode`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalizationMode {
+    /// `"pipek_mezey"`: Pipek-Mezey over Mulliken populations.
+    #[default]
+    PipekMezey,
+    /// `"ibo"`: intrinsic bond orbitals. Not ported, refused.
+    Ibo,
+}

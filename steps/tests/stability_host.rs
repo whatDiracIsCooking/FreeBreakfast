@@ -11,7 +11,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind, Layout};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_recipes::davidson::Davidson;
-use fb_steps::{Config, EriManager, MainBus, plan};
+use fb_steps::{Config, EriManager, EriStep, MainBus, plan};
 
 /// The ledger's alignment of a region.
 const ALIGN: u64 = 256;
@@ -165,7 +165,7 @@ fn the_scratch_is_exact_at(dir: &std::path::Path, roots: usize) {
     let dims = &shared.dims;
     let (n, o) = (dims.n_ao, dims.n_beta);
     let vo = (n - o) * o;
-    let eri = shared.config.eri.as_ref().unwrap();
+    let eri = shared.config.options::<EriStep>();
     let w = roots.min(EriManager::jk_densities(
         &dims.eri,
         (Some(o), 1),

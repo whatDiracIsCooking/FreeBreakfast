@@ -338,7 +338,7 @@ fn accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path() {
     .unwrap();
     let config = fb_steps::Config::read(&path).unwrap();
     assert_eq!(
-        config.eri.as_ref().unwrap().aux_basis.as_deref(),
+        config.options::<EriStep>().aux_basis.as_deref(),
         Some("acCD"),
         "passed on, not joined"
     );
@@ -728,10 +728,10 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let config = config.unwrap();
     let gradient = config.options::<fb_steps::GradientStep>();
     assert!(!gradient.terms);
-    let eri = config.eri.as_ref().unwrap();
+    let eri = config.options::<EriStep>();
     assert_eq!((eri.mem_per_gpu, eri.ring), (None, 2));
     assert_eq!(eri.schwarz_threshold, 1e-12);
-    let scf = config.scf.as_ref().expect("filled at its defaults");
+    let scf = config.options::<ScfStep>();
     assert_eq!((scf.max_iterations, scf.commutator_tolerance), (100, 1e-7));
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     let edges = plan.edges();

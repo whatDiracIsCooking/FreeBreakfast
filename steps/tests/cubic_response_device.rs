@@ -65,7 +65,7 @@ fn water(mem: Option<u64>) -> Config {
     config
         .options_mut::<fb_steps::HessianStep>()
         .first_order_fock = true;
-    config.eri.as_mut().expect("[eri]").mem_per_gpu = mem;
+    config.options_mut::<EriStep>().mem_per_gpu = mem;
     config
 }
 
@@ -233,7 +233,7 @@ fn gly5s_run_is_sized_within_the_key() {
                     aux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\nfirst_order_fock = true\n";
         let mut config = Config::parse(text, &common::geometry("")).unwrap();
         config.output = None;
-        config.eri.as_mut().unwrap().mem_per_gpu = mem;
+        config.options_mut::<EriStep>().mem_per_gpu = mem;
         config
     };
     for mem in [Some(4u64 << 30), None] {

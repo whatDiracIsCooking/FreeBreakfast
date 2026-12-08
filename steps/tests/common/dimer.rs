@@ -143,12 +143,12 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
             ..HessianTable::default()
         };
     }
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     if let Some(t) = schwarz {
         eri.schwarz_threshold = t;
     }
     if tight {
-        let scf = config.scf.as_mut().unwrap();
+        let scf = config.options_mut::<ScfStep>();
         scf.max_iterations = 200;
         scf.energy_tolerance = 1e-12;
         scf.commutator_tolerance = TIGHT_COMMUTATOR;

@@ -38,8 +38,8 @@ mod common;
 
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
-    Calculation, Config, HessianResponseStep, MainBus, Mp2DensityStep, Mp2HessianAmplitudesStep,
-    ScfStep,
+    Calculation, Config, EriStep, HessianResponseStep, MainBus, Mp2DensityStep,
+    Mp2HessianAmplitudesStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -257,7 +257,7 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part() {
     assert_eq!(plain.output(Mp2HessianAmplitudesStep).atoms(), 3);
     let want = arrays(&plain);
     let mut narrow = water(1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
+    narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let (q, a, v) = {
         let d = &plain.bus().shared().dims;
         (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)

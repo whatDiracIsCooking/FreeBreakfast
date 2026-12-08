@@ -13,9 +13,11 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 
-use crate::bus::{Config, Dims, EriMode, Shared};
+use crate::bus::{Config, Dims, Shared};
 use crate::registry::Table;
 use crate::steps::cubic::CubicStep;
+use crate::steps::eri::EriStep;
+use crate::steps::eri::options::EriMode;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::{Entry, input};
 
@@ -225,7 +227,7 @@ impl Table for CubicTable {
                 )));
             }
         }
-        if config.eri.as_ref().is_some_and(|e| e.mode == EriMode::Df) {
+        if config.written::<EriStep>() && config.options::<EriStep>().mode == EriMode::Df {
             let at = config.tables.at(CubicStep::TABLE).unwrap_or_default();
             EriManager::cubic_reach(&dims.eri)
                 .map_err(|e| e.with_context(format!("{at}: [cubic]")))?;

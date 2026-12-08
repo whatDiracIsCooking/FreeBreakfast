@@ -23,7 +23,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table, write_file,
+    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, write_file,
 };
 use crate::write::write_json;
 
@@ -133,7 +133,7 @@ impl Step<MainBus> for Mp2PairsStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2PairsOutput> {
         let (_, o, v) = orbitals_of::<Self>(shared)?;
         aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         let dims = &shared.dims;
         if shared.config.loads(Self::NAME) {
             read_record::<Self, PairsRecord>(shared, PAIRS_RECORD)?;

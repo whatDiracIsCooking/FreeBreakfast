@@ -31,7 +31,7 @@ use crate::steps::mp2::gradient::{Mp2DensityStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu};
 
 /// The response part's terms' names, in [`Mp2HessianResponseOutput::terms`]'
 /// order.
@@ -417,7 +417,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             )));
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(config.eri.as_ref())?;
+        let eri = config.options::<EriStep>();
         let (n, x) = (dims.n_ao, 3 * dims.n_atom);
         EriManager::derivatives_reach(&dims.eri)?;
         EriManager::lambda_derivative_fits(&dims.eri, aux, (a, v), 1, eri.mem_per_gpu)?;

@@ -18,7 +18,7 @@ use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_orbital_opt::gdm::Algorithm;
 use fb_scf::Accelerator;
-use fb_steps::{EriMode, MainBus, ScfTable, plan, run};
+use fb_steps::{EriMode, EriStep, MainBus, ScfStep, ScfTable, plan, run};
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
 /// the SCF's locks, and the SCF reads exactly the five steps it declares.
@@ -60,7 +60,7 @@ fn a_dry_budget_covers_the_whole_chain() {
 #[test]
 fn the_scf_without_the_eri_is_refused() {
     let mut config = common::config("h2o.xyz", "cc-pvdz", None);
-    config.scf = Some(ScfTable::default());
+    config.set_table("scf", "").unwrap();
     let refused = plan(MainBus::setup(config, Backing::Dry).unwrap())
         .err()
         .expect("scf reads eri")
@@ -105,7 +105,7 @@ fn scf_options_out_of_range_are_refused() {
     ];
     for (set, key) in cases {
         let mut config = common::chain("h2o.xyz");
-        set(config.scf.as_mut().unwrap());
+        set(config.options_mut::<ScfStep>());
         let error = run(config, Backing::Dry).err().expect("refused");
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(error.to_string().contains(key), "{key}: {error}");
@@ -149,19 +149,19 @@ fn scf_options_out_of_range_are_refused() {
         ),
     ] {
         let mut config = common::chain("h2o.xyz");
-        config.eri.as_mut().unwrap().fp32_copy = fp32;
+        config.options_mut::<EriStep>().fp32_copy = fp32;
         if triplet {
             config.molecule.multiplicity = 3;
         }
-        config.scf.as_mut().unwrap().algorithm = algorithm;
+        config.options_mut::<ScfStep>().algorithm = algorithm;
         let error = run(config, Backing::Dry).err().expect("refused");
         assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
         assert!(error.to_string().contains(key), "{key}: {error}");
     }
     for algorithm in [Algorithm::DiisGdm, Algorithm::DiisTrah] {
         let mut config = common::chain("h2o.xyz");
-        config.eri.as_mut().unwrap().fp32_copy = true;
-        config.scf.as_mut().unwrap().algorithm = algorithm;
+        config.options_mut::<EriStep>().fp32_copy = true;
+        config.options_mut::<ScfStep>().algorithm = algorithm;
         run(config, Backing::Dry).expect("the DIIS phase's fp32 passes are accepted");
     }
 }
@@ -176,9 +176,9 @@ fn trah_is_refused_beside_the_conventional_eri() {
         (Algorithm::DiisTrah, "diis+trah"),
     ] {
         let mut config = common::chain("h2o.xyz");
-        let eri = config.eri.as_mut().unwrap();
+        let eri = config.options_mut::<EriStep>();
         (eri.mode, eri.aux_basis) = (EriMode::Conventional, None);
-        config.scf.as_mut().unwrap().algorithm = algorithm;
+        config.options_mut::<ScfStep>().algorithm = algorithm;
         let error = run(config, Backing::Dry).err().expect("refused");
         assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
         let key =
@@ -212,7 +212,7 @@ fn trah_is_refused_beside_the_conventional_eri() {
 fn the_gdm_state_is_budgeted_only_with_the_option() {
     let scratch = |algorithm| {
         let mut config = common::chain("h2o.xyz");
-        config.scf.as_mut().unwrap().algorithm = algorithm;
+        config.options_mut::<ScfStep>().algorithm = algorithm;
         let run = run(config, Backing::Dry).expect("the plan is accepted");
         let dims = &run.plan.bus().shared().dims;
         let (n, o) = (dims.n_ao, dims.n_beta);
@@ -297,10 +297,10 @@ fn the_follow_is_refused_at_a_triplet_and_beside_the_conventional_eri() {
             config.molecule.multiplicity = 3;
         }
         if conventional {
-            let eri = config.eri.as_mut().unwrap();
+            let eri = config.options_mut::<EriStep>();
             (eri.mode, eri.aux_basis) = (EriMode::Conventional, None);
         }
-        config.scf.as_mut().unwrap().follow_instability = true;
+        config.options_mut::<ScfStep>().follow_instability = true;
         run(config, Backing::Dry)
     };
     for (triplet, conventional, key) in [
@@ -339,7 +339,7 @@ fn the_follow_is_refused_at_a_triplet_and_beside_the_conventional_eri() {
 fn the_follow_state_is_budgeted_only_with_the_option() {
     let scratch = |follow: bool| {
         let mut config = common::chain("h2o.xyz");
-        config.scf.as_mut().unwrap().follow_instability = follow;
+        config.options_mut::<ScfStep>().follow_instability = follow;
         let run = run(config, Backing::Dry).expect("the plan is accepted");
         let dims = &run.plan.bus().shared().dims;
         let (n, o) = (dims.n_ao, dims.n_beta);
@@ -417,7 +417,7 @@ fn the_ediis_state_is_budgeted_only_with_the_option() {
         if open {
             (config.molecule.charge, config.molecule.multiplicity) = (1, 2);
         }
-        let scf = config.scf.as_mut().unwrap();
+        let scf = config.options_mut::<ScfStep>();
         (scf.accelerator, scf.diis_history) = (accelerator, cap);
         let run = run(config, Backing::Dry).expect("the plan is accepted");
         let n = run.plan.bus().shared().dims.n_ao;

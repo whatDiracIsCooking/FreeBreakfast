@@ -33,15 +33,99 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, upload};
 use fb_io::sad::builtin_sad_density;
 use fb_scf::{Open, OpenSpans, closed_density, spin_densities};
 use fb_stamps::SadStampLookup;
+use serde::Deserialize;
 
-use crate::bus::{Config, Dims, GuessType, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
+use crate::registry::Table;
 use crate::steps::scf::ORBITALS;
 use crate::steps::{Entry, GPU0, check_file, host_copy, read_file};
 
 /// The step.
 #[derive(Clone, Copy)]
 pub struct GuessStep;
+
+/// `[guess]`: the SCF's starting density, the SAD density when the
+/// table or its `type` is absent, the density of an earlier run's SCF
+/// orbitals under `type = "orbitals"`, or the density a previous run wrote, its
+/// `guess.npy` read from `input` under `load` (`docs/step_files.md`, "The
+/// guess's paths"). An external density is loaded the same way, a float64
+/// `.npy` named `guess.npy`, `n_ao × n_ao` in the basis's spherical AO
+/// order; only its shape is checked (setup's refusals of a load).
+///
+/// Setup refuses `load = true` beside a spelled `type`, `InvalidConfig`
+/// at the table's line (`<file>:<line>: [guess] load = true beside type
+/// ...`): a loaded guess is read, not built. The `from` key of old is
+/// gone, refused as any unknown key is.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, GuessStep};
+///
+/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [guess]\nload = true\n";
+/// let config = Config::parse(text, Path::new("/data")).unwrap();
+/// let guess = config.options::<GuessStep>();
+/// assert!(guess.load && guess.r#type.is_none());
+/// let from = text.replace("load = true", "from = \"run/d.npy\"");
+/// assert!(Config::parse(&from, Path::new("/data")).is_err());
+/// ```
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuessTable {
+    /// The guess built: `"sad"`, the superposition of atomic densities
+    /// from the compiled-in stamps (or computed, for a basis that carries
+    /// none), or `"orbitals"`, the density of `input`'s `orbitals.npy`, an
+    /// earlier run's SCF orbitals, at this config's occupations. Absent,
+    /// `"sad"`; refused beside `load = true`.
+    pub r#type: Option<GuessType>,
+    /// Whether the `guess` step reads `guess.npy` from the run's input
+    /// instead of building its density. Default false.
+    #[serde(default)]
+    pub load: bool,
+    /// Whether the `guess` step writes `guess.npy` at its end; absent, the
+    /// step's default, true under `calculation = "guess"`, else false
+    /// ([`Config::writes`]). When it writes, the guess keeps a host copy
+    /// of its density.
+    pub write: Option<bool>,
+}
+
+/// `[guess] type`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuessType {
+    /// `"sad"`: the superposition of atomic densities.
+    #[default]
+    Sad,
+    /// `"orbitals"`: D formed on gpu0 by the SCF's own routine from
+    /// `input`'s `orbitals.npy`, C's first `n_alpha` and `n_beta` columns
+    /// at this config's occupations (`docs/step_files.md`, "The guess's
+    /// paths"). Setup refuses it with no `input`, and with `orbitals.npy`
+    /// missing or not `n_ao × n_ao`.
+    Orbitals,
+}
+
+impl Table for GuessTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Refuse `load = true` beside a spelled `type`.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        if self.load && self.r#type.is_some() {
+            return Err(Error::config(format!(
+                "{}: [guess] load = true beside type: a loaded guess is read from guess.npy, \
+                 not built",
+                config.tables.at(GuessStep::TABLE).unwrap_or_default()
+            )));
+        }
+        Ok(())
+    }
+}
 
 /// The guess density D on gpu0, and an open shell's orbitals from
 /// `orbitals.npy` beside it.
@@ -79,8 +163,7 @@ const FILE: &str = "guess.npy";
 /// Whether the guess is formed from `input`'s orbitals, `[guess] type =
 /// "orbitals"`.
 fn from_orbitals(shared: &Shared) -> bool {
-    let guess = shared.config.guess.as_ref();
-    guess.and_then(|g| g.r#type) == Some(GuessType::Orbitals)
+    shared.options::<GuessStep>().r#type == Some(GuessType::Orbitals)
 }
 
 /// The orbitals path's tenants, one layout for `mem_budget`'s declaration
@@ -291,7 +374,7 @@ fn upload_d(
 
 /// `guess.npy`, from D's host copy.
 impl Entry for GuessStep {
-    type Options = ();
+    type Options = GuessTable;
     fn files(_: &Config, dims: &Dims) -> Vec<File<GuessOutput>> {
         let shape = Vec::from([dims.n_ao, dims.n_ao]);
         Vec::from([File::<GuessOutput>::host(

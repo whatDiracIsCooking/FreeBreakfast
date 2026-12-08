@@ -39,7 +39,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::gradient::{Mp2DfGradientStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu};
 
 /// The cross terms' least batch: one column of the store and one of its
 /// partner ([`EriManager::hessian_least`] at two).
@@ -220,7 +220,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
             )));
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(config.eri.as_ref())?;
+        let eri = config.options::<EriStep>();
         EriManager::derivatives_reach(&dims.eri)?;
         let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, CROSS_COLUMNS).0;
         if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < cross as u64) {

@@ -236,7 +236,7 @@ fn water() -> (usize, usize, usize) {
 /// budget; `None` for a limit the plan refuses.
 fn resident_at(limit: u64) -> Option<usize> {
     let mut config = mp2("h2o_ccpvdz", Some(0));
-    config.eri.as_mut().unwrap().mem_per_gpu = Some(limit);
+    config.options_mut::<EriStep>().mem_per_gpu = Some(limit);
     let dry = run(config, Backing::Dry).ok()?;
     let eri = dry.plan.output(EriStep);
     Some(eri.fitted().unwrap().resident_rows()[0])
@@ -263,7 +263,7 @@ fn limit_holding(rows: usize) -> u64 {
 /// resident rows of B and the transform's aux batch.
 fn at_eri_limit(limit: u64) -> ([f64; 4], usize, usize) {
     let mut config = mp2("h2o_ccpvdz", Some(0));
-    config.eri.as_mut().unwrap().mem_per_gpu = Some(limit);
+    config.options_mut::<EriStep>().mem_per_gpu = Some(limit);
     let run = ran(config);
     let rows = run.plan.output(EriStep).fitted().unwrap().resident_rows()[0];
     let width = run.plan.output(Mp2PairsStep).aux_batch_width();

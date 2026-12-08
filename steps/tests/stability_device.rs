@@ -95,7 +95,7 @@ fn waters_lowest_eigenvalues_match_pyscf() {
         "roots = 3\nkind = \"both\"\n",
         "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
     );
-    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    let tolerance = config.options::<StabilityStep>().tolerance;
     let run = converged(config);
     let out = run.plan.output(StabilityStep);
     println!(
@@ -156,7 +156,7 @@ fn waters_nine_roots_take_the_syevd_path() {
         "roots = 9\n",
         "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
     );
-    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    let tolerance = config.options::<StabilityStep>().tolerance;
     let started = std::time::Instant::now();
     let run = converged(config);
     let dims = &run.plan.bus().shared().dims;
@@ -218,8 +218,8 @@ fn stretched_f2s_triplet_instability_matches_pyscf() {
         "kind = \"both\"\n",
         "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
     );
-    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
-    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    config.options_mut::<ScfStep>().accelerator = Accelerator::EdiisCdiis;
+    let tolerance = config.options::<StabilityStep>().tolerance;
     let run = converged(config);
     let out = run.plan.output(StabilityStep);
     let (energy, want_energy) = (
@@ -278,8 +278,8 @@ fn stretched_f2s_higher_solution_is_unstable() {
     let mut lowest = Vec::new();
     for accelerator in [Accelerator::Cdiis, Accelerator::EdiisCdiis] {
         let mut config = with_stability(xyz, "", "");
-        config.scf.as_mut().unwrap().accelerator = accelerator;
-        let tolerance = config.stability.as_ref().unwrap().tolerance;
+        config.options_mut::<ScfStep>().accelerator = accelerator;
+        let tolerance = config.options::<StabilityStep>().tolerance;
         let run = converged(config);
         let out = run.plan.output(StabilityStep);
         let out = out.singlet().unwrap();
@@ -321,7 +321,7 @@ fn gly10s_check_converges_at_the_defaults() {
     }
     let _card = common::hold_the_card();
     let config = with_stability("gly10.xyz", "", "");
-    let tolerance = config.stability.as_ref().unwrap().tolerance;
+    let tolerance = config.options::<StabilityStep>().tolerance;
     let run = converged(config);
     let out = run.plan.output(StabilityStep);
     let out = out.singlet().unwrap();

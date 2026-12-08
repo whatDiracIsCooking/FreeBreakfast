@@ -28,9 +28,7 @@ use fb_integrals::df_eri::EriManager;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table, write_file,
-};
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, write_file};
 
 /// The blocks' files, `(ij|Q)`, `(ai|Q)` and `(ab|Q)`.
 const FILES: [&str; 3] = ["mo_store_oo.npy", "mo_store_vo.npy", "mo_store_vv.npy"];
@@ -110,7 +108,7 @@ pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     else {
         return least;
     };
-    let ring = config.eri.as_ref().map_or(2, |eri| eri.ring);
+    let ring = config.options::<EriStep>().ring;
     let store = EriManager::mo_store_least(&shared.dims.eri, orbitals);
     let explicit = config
         .options::<crate::HessianStep>()
@@ -240,7 +238,7 @@ impl Step<MainBus> for MoStoreStep {
         }
         let (o, v) = orbitals(shared)?;
         aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         let dims = &shared.dims;
         EriManager::mo_store_fits(&dims.eri, (o, v), eri.mem_per_gpu)?;
         let q = dims.eri.n_aux;
@@ -397,7 +395,7 @@ mod tests {
     use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
     use fb_integrals::df_eri::pair_columns;
 
-    use crate::bus::{Config, ScfTable};
+    use crate::bus::Config;
     use crate::steps::core_hamiltonian::CoreHamiltonianStep;
     use crate::steps::guess::GuessStep;
     use crate::steps::metric::MetricStep;
@@ -414,7 +412,6 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&text, &dir).unwrap();
         config.output = None;
-        config.scf.get_or_insert_with(ScfTable::default);
         // The store is built where it is wanted (`wanted`).
         (config.set_table("hessian", "explicit_orbital_hessian = true")).unwrap();
         config

@@ -862,7 +862,7 @@ fn the_waters_e1_fit_terms_match_the_reference() {
         move |c: &mut fb_steps::Config| {
             c.input = Some(dir);
             c.set_table("hessian_response", "load = true").unwrap();
-            c.eri.as_mut().expect("[eri]").mem_per_gpu = Some(limit);
+            c.options_mut::<EriStep>().mem_per_gpu = Some(limit);
         }
     };
     let accepted = |limit| budgeted(true, edit(dir.clone(), limit), Backing::Dry).is_ok();

@@ -355,7 +355,7 @@ the folded bytes on `Budget` are settled ("Demands and requests").
 | `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease | today |
 | `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges | today |
 | `Option<S>` in `Reads` | `flow::Step` | An optional read | milestone 2 |
-| `Options` | `fb-steps`' | The step's table as a type | built for the tables of `load` and `write` alone (`StepTable`) and for `[gradient]`, `[hessian]` and `[cubic]`, `type Options: Table` on `Entry`; milestone 2 for the seven others with keys of their own, a field per table on `Config` today and `()` their `Options` |
+| `Options` | `fb-steps`' | The step's table as a type | built for the tables of `load` and `write` alone (`StepTable`) and for the nine with keys of their own but `[mp2]`, `type Options: Table` on `Entry`; milestone 2 for `[mp2]`, a field of `Config` today and `()` its `Options` |
 | `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | today |
 | `slot` | `flow::Step` | The step's slot on the bus | today |
 | `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
@@ -388,11 +388,11 @@ keep today's meaning ([`programming_model.md`](programming_model.md),
 ### Options
 
 State: built (#2906) for the tables of `load` and `write` alone, the
-three cubic part steps' among them, and (#2912) for `[gradient]`,
-`[hessian]` and `[cubic]`; the seven other tables with keys of their own
-(`guess`, `eri`, `scf`, `stability`, `localization`, `multipoles`,
-`mp2`) milestone 2, each still a field of `Config` with its row of the
-optional tables, and `()` its step's `Options` until it converts.
+three cubic part steps' among them, (#2912) for `[gradient]`,
+`[hessian]` and `[cubic]`, and (#2911) for `[guess]`, `[eri]`, `[scf]`,
+`[stability]`, `[localization]` and `[multipoles]`; `[mp2]` milestone 2,
+still a field of `Config` with its row of the optional tables, and `()`
+its step's `Options` until it converts.
 
 `type Options` is the step's table: a serde type whose fields are the
 step's keys, each documented with its default and unit, and whose
@@ -433,11 +433,18 @@ What #2906 settled:
   and reads or changes a key of a parsed one with
   `Config::options::<S>()` and `Config::options_mut::<S>()`, which leave
   whether it was written as it was. `Entry` is public in a private
-  module for that alone: no crate outside names it.
+  module for that alone: no crate outside names it. `written` and
+  `requests` are public for the same reason, a doc test or a test
+  outside asking what an `Option` on `Config` answered by being there.
 - **The table sits beside the step**, in the step's file, or where that
   file is at its length's ceiling (`doc_check/tests/step_file_length.rs`)
   in the module its family shares: `[hessian]` in `hessian/mod.rs`,
-  `[cubic]` in `cubes.rs`.
+  `[cubic]` in `cubes.rs`; or, where the step's file has no such module
+  beside it, in an `options` module of its own under the step's
+  directory: `[eri]` in `eri/options.rs`, `[scf]` in `scf/options.rs`,
+  `[localization]` in `scf/localization/options.rs`, `[stability]` in
+  `scf/stability/options.rs` and `[multipoles]`, both multipoles types'
+  `Options`, in `multipoles/options.rs`. `[guess]` is in `guess.rs`.
 
 ### Reads and the optional read
 

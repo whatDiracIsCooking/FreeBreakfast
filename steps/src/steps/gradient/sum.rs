@@ -34,12 +34,12 @@ pub struct GradientStep;
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, GradientStep};
+/// use fb_steps::{Config, GradientStep, ScfStep};
 ///
 /// let base = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(!config.options::<GradientStep>().terms && config.scf.is_some());
+/// assert!(!config.options::<GradientStep>().terms && config.requests::<ScfStep>());
 /// let text = format!("{base}[gradient]\nterms = true\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
 /// assert!(config.options::<GradientStep>().terms);

@@ -29,7 +29,7 @@ use crate::steps::gradient::{read_rows, write_rows};
 use crate::steps::mp2::hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table,
+    Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record,
 };
 use crate::write::write_json;
 
@@ -284,7 +284,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
             read_record::<Self, DfRecord>(shared, DF_RECORD)?;
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(config.eri.as_ref())?;
+        let eri = config.options::<EriStep>();
         let dims = &shared.dims;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         EriManager::derivatives_reach(&dims.eri)?;

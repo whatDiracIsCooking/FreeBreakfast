@@ -77,7 +77,7 @@ fn loaded(origin: &[f64]) -> Config {
     let mut config = Config::parse(&text, &common::runs()).unwrap();
     config.output = None;
     config.resources.nan_fill = true;
-    config.scf.as_mut().unwrap().load = true;
+    config.options_mut::<ScfStep>().load = true;
     config
 }
 

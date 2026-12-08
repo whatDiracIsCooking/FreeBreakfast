@@ -82,9 +82,7 @@ use crate::steps::hessian::{ORIGIN, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, table,
-};
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu};
 use crate::write::write_json;
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
@@ -601,7 +599,7 @@ fn fitted_passes(config: &Config) -> bool {
 /// [`EriManager::jk_least`]: crate::EriManager::jk_least
 pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -> (usize, usize) {
     let dims = &shared.dims;
-    let ring = shared.config.eri.as_ref().map_or(2, |eri| eri.ring);
+    let ring = shared.options::<EriStep>().ring;
     let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
     if !fitted_passes(&shared.config) {
         return run;
@@ -628,7 +626,7 @@ pub(crate) fn batch_least(shared: &Shared, aux: &fb_basis::BasisSet, s: usize) -
 ///
 /// [`EriManager::jk_densities`]: crate::EriManager::jk_densities
 pub(crate) fn atom_batch(shared: &Shared, n_gpus: usize) -> usize {
-    let (Some(aux), Some(eri)) = (shared.aux.as_ref(), shared.config.eri.as_ref()) else {
+    let (Some(aux), eri) = (shared.aux.as_ref(), shared.options::<EriStep>()) else {
         return 0;
     };
     let dims = &shared.dims;
@@ -830,7 +828,6 @@ impl Step<MainBus> for HessianResponseStep {
             read_record(shared)?;
         }
         let aux = aux_basis::<Self>(shared)?;
-        table::<EriStep, _>(shared.config.eri.as_ref())?;
         let dims = &shared.dims;
         EriManager::derivatives_reach(&dims.eri)?;
         let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
@@ -991,7 +988,7 @@ impl Step<MainBus> for HessianResponseStep {
         drop(gpu.stream().upload(&mut m1, h_m1)?);
         drop(gpu.stream().upload(&mut constants, h_small)?);
         let mut cphf = t.cphf.carve(scratch, gpu, eps)?;
-        let fp32 = shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
+        let fp32 = shared.options::<EriStep>().fp32_copy;
         let [l_eps, l_e] = small(o, w);
         let d_eps = part(&constants, 0, l_eps);
         let e = part(&constants, l_eps, l_e);
@@ -2102,7 +2099,7 @@ fn progress(args: std::fmt::Arguments<'_>) {
 /// ([`holds_first_derivatives`]).
 fn batch_line(shared: &Shared, atoms: usize) -> String {
     let n_atom = shared.dims.n_atom;
-    let set = shared.config.eri.as_ref().and_then(|eri| eri.mem_per_gpu);
+    let set = shared.options::<EriStep>().mem_per_gpu;
     let key = match set {
         Some(_) => String::from("[eri] mem_per_gpu"),
         None => format!(

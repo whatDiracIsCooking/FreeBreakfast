@@ -22,11 +22,14 @@ use fb_scf::OrbitalHessian;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::bus::{Config, Dims, MainBus, Shared, StabilityKind};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu};
 use crate::write::write_json;
+
+pub mod options;
+use options::StabilityKind;
 
 /// The RHF solution's stability check (`[stability]`): `stability`, after
 /// the SCF, closed shell only, on gpu0 under the [`EriManager`]'s lock
@@ -166,9 +169,10 @@ impl StabilityCheck {
 /// manager's least, which the `eri` step's only raises); 0 when it holds
 /// none.
 fn width(shared: &Shared, n_gpus: usize, roots: usize) -> usize {
-    let Some(eri) = shared.config.eri.as_ref() else {
+    if !shared.config.written::<EriStep>() {
         return 0;
-    };
+    }
+    let eri = shared.options::<EriStep>();
     let dims = &shared.dims;
     roots.min(EriManager::jk_densities(
         &dims.eri,
@@ -266,19 +270,18 @@ impl Step<MainBus> for StabilityStep {
     /// residuals and the pass's weights.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[stability]` or no `[eri]`, and, loading,
-    /// for a `stability.json` that is not the record at `kind` and
-    /// `roots`.
+    /// `InvalidConfig`, loading, for a `stability.json` that is not the
+    /// record at `kind` and `roots`.
     /// `Unsupported` beside `[eri] mode = "conventional"`, with no virtual
     /// orbital, past a 32-bit extent, and, naming `[eri] mem_per_gpu` and
     /// its value, when the ERI buffer it gives holds no pass of one left
     /// factor, so `--budget-only` and the plan refuse what the run would.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<StabilityOutput> {
-        let options = table::<Self, _>(shared.config.stability.as_ref())?;
+        let options = shared.options::<Self>();
         if shared.config.loads(Self::NAME) {
             read_record(shared, options.kind, options.roots)?;
         }
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         if shared.config.conventional() {
             return Err(Error::unsupported(format!(
                 "the {} step applies the orbital Hessian through the fitted ERI, which [eri] \
@@ -341,8 +344,7 @@ impl Step<MainBus> for StabilityStep {
     /// file; or, loading, the file in their place.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[stability]` or `[eri]`; the manager's
-    /// calls' and the copies' failures; the Davidson's
+    /// The manager's calls' and the copies' failures; the Davidson's
     /// `MaxIterationsExceeded` after `[stability] max_iterations`
     /// iterations and its `Numerical` when it stagnates or its syevd
     /// reports a flag, each naming the step. A file's `Io`.
@@ -357,7 +359,7 @@ impl Step<MainBus> for StabilityStep {
         if shared.loads(Self::NAME) {
             return load(out, shared);
         }
-        let options = table::<Self, _>(shared.config.stability.as_ref())?;
+        let options = shared.options::<Self>();
         let dims = &shared.dims;
         let basis = &shared.basis;
         let (n, o, k, w) = (dims.n_ao, dims.n_beta, options.roots, out.width);
@@ -569,10 +571,9 @@ fn read_record(shared: &Shared, kind: StabilityKind, roots: usize) -> Result<Rec
 /// again from what was read; setup checked the record.
 ///
 /// # Errors
-/// `InvalidConfig` with no `[stability]`; `Io` for a file gone since
-/// setup, or one that cannot be written.
+/// `Io` for a file gone since setup, or one that cannot be written.
 fn load(out: &mut StabilityOutput, shared: &Shared) -> Status {
-    let options = table::<StabilityStep, _>(shared.config.stability.as_ref())?;
+    let options = shared.options::<StabilityStep>();
     let record = read_record(shared, options.kind, options.roots)?;
     let pairs = [
         (out.singlet.as_mut(), record.singlet),
@@ -593,8 +594,7 @@ fn load(out: &mut StabilityOutput, shared: &Shared) -> Status {
 /// test's).
 ///
 /// # Errors
-/// `InvalidConfig` with no `[stability]`; `Io`, naming the file that
-/// cannot be written.
+/// `Io`, naming the file that cannot be written.
 fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
     let config = &shared.config;
     let Some(dir) = config
@@ -604,7 +604,7 @@ fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
     else {
         return Ok(());
     };
-    let options = table::<StabilityStep, _>(config.stability.as_ref())?;
+    let options = shared.options::<StabilityStep>();
     let mut record = json!({
         "kind": kind_name(options.kind),
         "stable": out.stable(),
@@ -624,7 +624,7 @@ fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
 
 /// `stability.json` (the module doc's "Its file").
 impl Entry for StabilityStep {
-    type Options = ();
+    type Options = options::StabilityTable;
     const KIND: StepKind = StepKind::Bound;
 
     fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
