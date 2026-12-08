@@ -21,8 +21,9 @@
 //!    five, and one atom three.
 //! 2. **On gpu0**, `P H_m P` with `P = 1 − Q Qᵀ`, as
 //!    `H_m − Q Uᵀ − U Qᵀ` at `T = H_m Q`, `S = Qᵀ T`, `U = T − ½ Q S`, then
-//!    the one `3 n_atom` eigensolve, `syevd`, and `W = Qᵀ V` of its
-//!    eigenvectors.
+//!    the one `3 n_atom` eigensolve, `syevd`, each eigenvector's sign by
+//!    [`orient_columns`], the SCF's orbitals' convention, not the solver's
+//!    run-dependent one, and `W = Qᵀ V` of the eigenvectors.
 //! 3. **On the host**, after one read of the eigenvalues, W and the
 //!    solver's flag: the k eigenvectors with the largest `|Wᵀ e_j|²`, those
 //!    inside Q's span, are the projected modes, whose eigenvalues are zero
@@ -60,6 +61,8 @@ use fb_core::types::Double3;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{GpuResources, part, part_mut, wwr_blas_operation};
+
+use crate::orient_columns;
 
 /// The GPU the analysis runs on: the privileged one.
 const GPU0: usize = 0;
@@ -161,7 +164,9 @@ impl Harmonic {
     /// displacements `L = M^(−1/2) V` in 1/√Da into its head, `3 n_atom`
     /// doubles a mode, column after column in the frequencies' order (the
     /// cubic force constants' transform, `docs/cubic.md`, "What a run
-    /// writes"). Everything on the device is on gpu0's stream; the call
+    /// writes"), each mode's sign the one [`orient_columns`] gives its
+    /// column of V, so a mode of a nondegenerate frequency takes one sign
+    /// on every run. Everything on the device is on gpu0's stream; the call
     /// enqueues every read before it waits on the first.
     ///
     /// # Errors
@@ -273,6 +278,10 @@ impl Harmonic {
             OP_N, OP_T, ni, ni, ki, -1.0, t_nk, ni, q_nk, ni, 1.0, &mut d_h, ni,
         )?;
         gpu.syevd(n, &mut d_h, &mut d_values, &mut d_work, &mut d_info)?;
+        // Each eigenvector's sign by the recipes' convention, not syevd's,
+        // which follows round-off from run to run (#2994), before anything
+        // reads V.
+        orient_columns(gpu, ni, ni, &mut d_h, ni)?;
         // W = Qᵀ V, k × n.
         let w_kn = &mut part_mut(&mut d_w, 0, k * n);
         gpu.gemm(
@@ -555,16 +564,20 @@ mod tests {
     struct Analysed {
         vibrations: Option<Vibrations>,
         frequencies: Vec<f64>,
+        /// L, `3 n_atom` doubles a mode.
+        modes: Vec<f64>,
     }
 
     #[derive(Clone, Copy)]
     struct Probe;
 
-    /// The analysis's layouts at syevd's `lwork`.
-    fn layouts(n_atom: usize, lwork: usize) -> (Layout, Layout, Harmonic) {
+    /// The analysis's layouts at syevd's `lwork`, and the pinned span V
+    /// comes down into.
+    fn layouts(n_atom: usize, lwork: usize) -> (Layout, Layout, Harmonic, Span<f64>) {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let harmonic = Harmonic::new(&mut device, &mut pinned, n_atom, lwork);
-        (device, pinned, harmonic)
+        let v = pinned.span(9 * n_atom * n_atom);
+        (device, pinned, harmonic, v)
     }
 
     impl Step<Run> for Probe {
@@ -586,13 +599,14 @@ mod tests {
             let lwork = probed
                 .locks
                 .query(budget, GPU0, |gpu0| gpu0.syevd_lwork(3 * n_atom))?;
-            let (device, pinned, _) = layouts(n_atom, lwork);
+            let (device, pinned, _, _) = layouts(n_atom, lwork);
             budget.scratch(GPU0, Kind::Device, device.bytes());
             budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
             budget.locks([LockId::Gpu(GPU0)]);
             Ok(Analysed {
                 vibrations: None,
                 frequencies: vec![0.0; 3 * n_atom],
+                modes: vec![0.0; 9 * n_atom * n_atom],
             })
         }
 
@@ -606,7 +620,7 @@ mod tests {
             let case = &view.shared().case;
             let gpu = held.gpu(GPU0);
             let n_atom = case.masses.len();
-            let (_, _, harmonic) = layouts(n_atom, gpu.syevd_lwork(3 * n_atom)?);
+            let (_, _, harmonic, v) = layouts(n_atom, gpu.syevd_lwork(3 * n_atom)?);
             out.vibrations = Some(harmonic.analyse(
                 gpu,
                 scratch,
@@ -614,7 +628,7 @@ mod tests {
                 &case.hessian,
                 &mut out.frequencies,
                 None,
-                None,
+                Some((v, &mut out.modes)),
             )?);
             Ok(())
         }
@@ -638,9 +652,9 @@ mod tests {
         }
     }
 
-    /// The analysis of `case` on device 0, NaN-filled: what it found and
-    /// its frequencies.
-    fn analyse(case: Case) -> (Vibrations, Vec<f64>) {
+    /// The analysis of `case` on device 0, NaN-filled: what it found, its
+    /// frequencies and its modes L.
+    fn analyse(case: Case) -> (Vibrations, Vec<f64>, Vec<f64>) {
         let devices = [0];
         let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
         let bus = Arc::new(Run {
@@ -660,15 +674,20 @@ mod tests {
         let out = plan.output(Probe);
         let vibrations = out.vibrations.unwrap();
         let frequencies = out.frequencies[..vibrations.modes].to_vec();
-        (vibrations, frequencies)
+        let n = out.frequencies.len();
+        let modes = out.modes[..n * vibrations.modes].to_vec();
+        (vibrations, frequencies, modes)
     }
 
-    /// Each frequency within the module's bar of PySCF's, and the
-    /// projected modes' eigenvalues within theirs.
+    /// Each frequency within the module's bar of PySCF's, the projected
+    /// modes' eigenvalues within theirs, and each mode's column of V,
+    /// `√m L`, signed by [`orient_columns`]' convention: its first element
+    /// within `10⁻⁶` of its largest magnitude positive.
     fn check(name: &str, modes: usize) {
         let case = case(name);
         let reference = case.frequencies.clone();
-        let (vibrations, frequencies) = analyse(case);
+        let masses = case.masses.clone();
+        let (vibrations, frequencies, l) = analyse(case);
         println!(
             "{name}: {frequencies:?} against {reference:?}; projected |λ| {:.1e} of the largest",
             vibrations.projected
@@ -686,14 +705,29 @@ mod tests {
             "{name}: projected {:e}",
             vibrations.projected
         );
+        let n = 3 * masses.len();
+        for (j, mode) in l.chunks_exact(n).enumerate() {
+            let v: Vec<f64> = (0..n).map(|x| mode[x] * masses[x / 3].sqrt()).collect();
+            let largest = v.iter().fold(0.0_f64, |a, e| a.max(e.abs()));
+            let sign = v
+                .iter()
+                .find(|e| e.abs() >= (1.0 - 1e-6) * largest)
+                .copied()
+                .unwrap_or(0.0);
+            assert!(
+                sign > 0.0,
+                "{name}: mode {j}'s sign element {sign} of {v:?}"
+            );
+        }
     }
 
     /// Water at its DF-RHF/cc-pVDZ minimum: PySCF's Hessian in, its three
     /// frequencies out within 1e-3 cm⁻¹ of `thermo.harmonic_analysis`'s at
     /// the same masses, and the six projected modes' eigenvalues under
-    /// 1e-10 of the largest. Catches a wrong mass, a wrong conversion, a
-    /// projection that leaves a rigid motion or drops an internal one, and
-    /// a mode taken for the wrong one. Needs a GPU.
+    /// 1e-10 of the largest, each mode signed by the recipes' convention.
+    /// Catches a wrong mass, a wrong conversion, a projection that leaves a
+    /// rigid motion or drops an internal one, a mode taken for the wrong
+    /// one, and a mode left with the solver's sign. Needs a GPU.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
     fn waters_frequencies_at_its_minimum_match_pyscfs() {
