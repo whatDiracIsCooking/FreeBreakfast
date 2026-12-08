@@ -77,7 +77,7 @@
 //! | [`OrthogonalizerStep`] | gpu0 | gpu0 | X = S^(-1/2) on gpu0 | the eigenvectors, a scaled copy, syevd's work and flag |
 //! | [`EriStep`] | every GPU, two ring streams each | the [`EriManager`]'s, every GPU's | [`Eri`]: the [`EriManager`], L on every GPU, B on the host heap, each GPU's ERI buffer and staging; or the [`ConventionalManager`], its slabs on the host heap, each GPU's resident rows, ERI buffer and staging | the shell and pair tables, the aux records, each class's records, the Cholesky tile and flag; the conventional build's ring |
 //! | [`ScfStep`] | every GPU, its loop on gpu0 | the [`EriManager`]'s, every GPU's | C, the orbital energies, D and the energy, on gpu0 and the host | on gpu0: J, K, F, the DIIS ring, syevd's work; the turn's pinned reads |
-//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps | on gpu0, sized by the occupied block: its input, `S C`, the population tensor and U with their pongs, the angles, the tables, G and `C U`; their pinned ends |
+//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` on the host, `L` before and after, the sweeps; under `livvo = true` the LIVVOs' same, each canonical virtual's `t_val` and each LIVVO's populations by atom and l ([`Livvo`]) | on gpu0: under `"ibo"` or `livvo` the IAOs' first; each occupied block's `S C`, population tensor and U with their pongs, angles, tables, G and `C U`, their pinned ends; under `livvo` last the LIVVOs': P and its eigenvectors, the VVOs, `S V`, Y, `diag(ε) Y`, G and W, `[V'; V'_IAO]` (`(n_ao + m) × v`, `m` MINAO's count), `V'_IAO`, the eigensolves' work and flags, and the sweeps' block over `n_ao + m` rows; the flags', Y's and the sorted `[L; L_IAO]`'s pinned ends |
 //! | [`StabilityStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each `[scf.stability] kind`'s (singlet, triplet) lowest eigenvalues of the RHF orbital Hessian, their residuals and the Davidson's record, on the host | on gpu0: the gaps and the preconditioner, the product's left factors, `G C_o` blocks and sums at the pass's width, the Ritz vectors and the Davidson's subspace; their pinned ends |
 //! | [`OneElectronGradientStep`] | host | none | `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear repulsion's derivative on the host, `n_atom × 3` each | W, `n_ao²`, pinned |
 //! | [`DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the pass's three-center term and the metric's weight W on the host, Coulomb's and exchange's apart under `[gradient] terms`; the fitted occupied pairs' store, `n_aux × n_occ²` | on every GPU, [`EriManager::gradient_scratch`]'s: the records, `Wᴷ`, d and the accumulators, each with its host end |
@@ -200,7 +200,7 @@ pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessi
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
 pub use steps::scf::localization::options::{LocalizationMode, LocalizationTable};
-pub use steps::scf::localization::{LocalizationOutput, LocalizationStep};
+pub use steps::scf::localization::{LocalizationOutput, LocalizationStep, livvo::Livvo};
 pub use steps::scf::options::ScfTable;
 pub use steps::scf::stability::options::{StabilityKind, StabilityTable};
 pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};

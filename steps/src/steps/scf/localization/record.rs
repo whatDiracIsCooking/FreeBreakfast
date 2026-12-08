@@ -4,6 +4,18 @@
 //! SCF's virtuals as Molden text, a report never read back; under
 //! `livvo = true`, the record's `livvo` object and
 //! `localization_livvo.molden`, the LIVVOs'.
+//!
+//! **The LIVVOs' bonds**, the C++ step's `livvo_bonds` (`cpp-final:src/analysis/bond`,
+//! Knizia's reading, J. Chem. Theory Comput. 9, 4834 (2013), section
+//! 3.2), are read off [`Livvo::populations`] as the record is built,
+//! a report's: a LIVVO's **centers** are the atoms holding at least
+//! [`CENTER`] of it, largest first, the largest whatever it holds; each
+//! with its `population` and its `character`, the s, p, d and f shares
+//! of that; and it is `"pi"` when every center is at least [`PI`] p, else
+//! `"sigma"` (Derricotte and Evangelista's rule, section 2.2). Both
+//! thresholds are the C++ step's reading choices: over MINAO a π*
+//! orbital's centers are all p, a carbon sp² hybrid 62–74 % p and a
+//! hydrogen none.
 
 use std::io::Write;
 
@@ -12,6 +24,7 @@ use fb_core::error_handling::{Error, Status};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::livvo::{Livvo, MOMENTA};
 use super::options::LocalizationMode;
 use super::{LocalizationOutput, LocalizationStep};
 use crate::bus::Shared;
@@ -25,6 +38,10 @@ pub(super) const ORBITALS: &str = "localized_orbitals.npy";
 pub(super) const MOLDEN: &str = "localization.molden";
 /// The LIVVOs as Molden text, the C++ step's name.
 pub(super) const LIVVO_MOLDEN: &str = "localization_livvo.molden";
+/// The least population of a LIVVO an atom holds to be one of its centers.
+pub(super) const CENTER: f64 = 0.1;
+/// The least p share of every center of a π LIVVO.
+pub(super) const PI: f64 = 0.9;
 
 /// The fields of `localization.json` a load reads: the `Output`'s scalars.
 /// The file's `mode` and `exponent` are a report's, never read back.
@@ -36,11 +53,17 @@ pub(super) struct Record {
     orbital_energies: Vec<f64>,
     /// Under `livvo = true`, the LIVVOs' fields and their coefficients,
     /// `orbitals`, `n_ao × v` in Fortran order: MINAO's count `v` is no
-    /// dimension setup knows, so no `.npy` it could check.
+    /// dimension setup knows, so no `.npy` it could check; with them each
+    /// canonical virtual's `valence_character` and each LIVVO's
+    /// `populations`, atom by atom, s, p, d, f.
     #[serde(default)]
     livvo: Option<Box<Record>>,
     #[serde(default)]
     orbitals: Vec<f64>,
+    #[serde(default)]
+    valence_character: Vec<f64>,
+    #[serde(default)]
+    populations: Vec<Vec<[f64; MOMENTA]>>,
 }
 
 /// The four fields of `out` a load reads.
@@ -63,10 +86,49 @@ pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::V
     });
     record["exponent"] = json!(options.exponent());
     if let Some(livvo) = out.livvo() {
-        record["livvo"] = fields(livvo);
-        record["livvo"]["orbitals"] = json!(livvo.c());
+        let orbitals = livvo.orbitals();
+        record["livvo"] = fields(orbitals);
+        record["livvo"]["orbitals"] = json!(orbitals.c());
+        record["livvo"]["valence_character"] = json!(livvo.valence_character());
+        let n_atom = shared.dims.n_atom;
+        let populations: Vec<Vec<&[f64]>> = (livvo.populations().chunks(MOMENTA * n_atom))
+            .map(|q| q.chunks(MOMENTA).collect())
+            .collect();
+        record["livvo"]["populations"] = json!(populations);
+        record["livvo"]["bonds"] = bonds(livvo, n_atom);
     }
     record
+}
+
+/// Each LIVVO's bond reading (the module doc's): its `kind` and its
+/// `centers`, each an `atom`, its `population` and its `character`.
+pub(super) fn bonds(livvo: &Livvo, n_atom: usize) -> serde_json::Value {
+    let reading = |q: &[f64]| {
+        let population = |a: usize| q[MOMENTA * a..MOMENTA * (a + 1)].iter().sum::<f64>();
+        let mut atoms: Vec<usize> = (0..n_atom).collect();
+        // Stable, so equal populations keep the molecule's order.
+        atoms.sort_by(|&a, &b| population(b).total_cmp(&population(a)));
+        let centers: Vec<(usize, f64, &[f64])> = (atoms.iter().enumerate())
+            .take_while(|&(k, &a)| k == 0 || population(a) >= CENTER)
+            .map(|(_, &a)| (a, population(a), &q[MOMENTA * a..MOMENTA * (a + 1)]))
+            .collect();
+        let pi = centers.iter().all(|&(_, p, by_l)| by_l[1] >= PI * p);
+        json!({
+            "kind": if pi { "pi" } else { "sigma" },
+            "centers": centers.iter().map(|&(atom, p, by_l)| json!({
+                "atom": atom,
+                "population": p,
+                "character": by_l.iter().map(|x| if p > 0.0 { x / p } else { 0.0 }).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        })
+    };
+    json!(
+        livvo
+            .populations()
+            .chunks(MOMENTA * n_atom)
+            .map(reading)
+            .collect::<Vec<_>>()
+    )
 }
 
 /// `localization.json`'s four fields read back into `out`, and under
@@ -75,10 +137,11 @@ pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::V
 /// # Errors
 /// `InvalidConfig` for a record that does not parse, whose orbital
 /// energies are not one a localized column, or, under `livvo = true`,
-/// with no `livvo` object of the LIVVOs' count.
+/// with no `livvo` object of the LIVVOs' count, a `valence_character`
+/// for each virtual and `populations` for each LIVVO and atom.
 pub(super) fn set_record(
     out: &mut LocalizationOutput,
-    _: &Shared,
+    shared: &Shared,
     record: serde_json::Value,
 ) -> Status {
     let refused =
@@ -86,13 +149,28 @@ pub(super) fn set_record(
     let record: Record = serde_json::from_value(record).map_err(|e| refused(e.to_string()))?;
     set(out, &record).map_err(refused)?;
     match (&mut out.livvo, record.livvo) {
-        (Some(livvo), Some(record)) if record.orbitals.len() == livvo.c_host.len() => {
-            livvo.c_host.copy_from_slice(&record.orbitals);
-            set(livvo, &record).map_err(|why| refused(format!("livvo: {why}")))
+        (Some(livvo), Some(record))
+            if record.orbitals.len() == livvo.orbitals.c_host.len()
+                && record.valence_character.len() == livvo.valence_character.len()
+                && record.populations.len() * MOMENTA * shared.dims.n_atom
+                    == livvo.populations.len()
+                && (record.populations.iter()).all(|q| q.len() == shared.dims.n_atom) =>
+        {
+            livvo.orbitals.c_host.copy_from_slice(&record.orbitals);
+            livvo
+                .valence_character
+                .copy_from_slice(&record.valence_character);
+            let from = record.populations.iter().flatten().flatten();
+            livvo
+                .populations
+                .iter_mut()
+                .zip(from)
+                .for_each(|(to, q)| *to = *q);
+            set(&mut livvo.orbitals, &record).map_err(|why| refused(format!("livvo: {why}")))
         }
         (Some(livvo), _) => Err(refused(format!(
-            "holds no livvo object of {} orbitals",
-            livvo.n_cols
+            "holds no livvo object of {} orbitals, their valence characters and populations",
+            livvo.orbitals.n_cols
         ))),
         (None, _) => Ok(()),
     }
@@ -173,7 +251,7 @@ pub(super) fn molden(out: &LocalizationOutput, shared: &Shared, w: &mut dyn Writ
 /// # Errors
 /// `fb_io::molden::write`'s.
 pub(super) fn livvo_molden(out: &LocalizationOutput, shared: &Shared, w: &mut dyn Write) -> Status {
-    let Some(livvo) = out.livvo() else {
+    let Some(livvo) = out.livvo().map(Livvo::orbitals) else {
         return Ok(());
     };
     fb_io::molden::write(

@@ -85,7 +85,7 @@
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
-//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, where the step writes the SCF's virtuals and their ε after them, `L` before and after and the sweeps, summed over the blocks; under `livvo`, the LIVVOs' same | under `"ibo"` or `livvo`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends; under `livvo`, last, the VVOs' and their block's ([`livvo`]) |
+//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, where the step writes the SCF's virtuals and their ε after them, `L` before and after and the sweeps, summed over the blocks; under `livvo`, the LIVVOs' same, each canonical virtual's `t_val` and each LIVVO's populations by atom and l ([`Livvo`]) | under `"ibo"` or `livvo`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends; under `livvo`, last, the VVOs', P's and G's eigensolves, `[V'; V'_IAO]` and their block's over `n_ao + m` rows, with Y's and the sorted `[L; L_IAO]`'s pinned ends ([`livvo`]) |
 
 use contracts::requires;
 use fb_basis::BasisSet;
@@ -109,14 +109,14 @@ use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_record};
 
 mod blocks;
 mod iao;
-mod livvo;
+pub mod livvo;
 pub mod options;
 mod record;
 
 pub(crate) use blocks::{Block, BlockInfo, BlockSpans, block_layout};
 use blocks::{blocks, check_dims};
 use iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
-use livvo::{livvo_layout, livvo_output, localize_virtuals};
+use livvo::{Livvo, livvo_layout, livvo_output, localize_virtuals};
 
 use record::{LIVVO_MOLDEN, MOLDEN, ORBITALS, RECORD, Record};
 use record::{livvo_molden, molden, record, set_record, virtuals};
@@ -135,7 +135,7 @@ pub struct LocalizationOutput {
     n_cols: usize,
     /// MINAO over the atoms, under `mode = "ibo"` or `livvo`.
     minimal: Option<Minimal>,
-    livvo: Option<Box<LocalizationOutput>>,
+    livvo: Option<Box<Livvo>>,
 }
 
 impl LocalizationOutput {
@@ -178,9 +178,9 @@ impl LocalizationOutput {
         self.sweeps
     }
 
-    /// Under `livvo = true`, the LIVVOs as this type holds them, `n_ao × v`.
+    /// Under `livvo = true`, the LIVVOs and their valence characters.
     #[must_use]
-    pub fn livvo(&self) -> Option<&LocalizationOutput> {
+    pub fn livvo(&self) -> Option<&Livvo> {
         self.livvo.as_deref()
     }
 }
@@ -671,6 +671,9 @@ pub(crate) mod tests {
     //! - each LIVVO's `⟨l|F|l⟩`, ascending, at `2 θ max|F_lk|`, `θ = 1e-5`
     //!   the rotation the populations' bar allows and `max|F_lk|` PySCF's
     //!   LIVVOs' largest coupling (0.07 to 0.09).
+    //! - each canonical virtual's `t_val` at `2e-10`, and each LIVVO's
+    //!   populations by angular momentum at the populations' bar and its
+    //!   bond reading exactly (`livvo_extras_match`).
     #![allow(
         clippy::disallowed_methods,
         reason = "a test reads its fixtures on the host, outside any step's body"
@@ -681,7 +684,7 @@ pub(crate) mod tests {
     )]
 
     use super::iao::IaoSpans;
-    use super::livvo::LivvoSpans;
+    use super::livvo::{LivvoSpans, MOMENTA};
     use super::*;
     use std::path::{Path, PathBuf};
 
@@ -705,7 +708,7 @@ pub(crate) mod tests {
         /// `C_IAO` of the fixture's C, `m_min × m`.
         c_iao: HeapSlab<f64>,
         /// Under `livvo`, the LIVVOs, and the IAOs, `n × m_min`.
-        livvo: Option<Box<LocalizationOutput>>,
+        livvo: Option<Box<Livvo>>,
         iao: HeapSlab<f64>,
     }
 
@@ -1250,10 +1253,11 @@ pub(crate) mod tests {
         for case in ["h2o", "ethylene"] {
             let want = &reference["cases"][case];
             let k = want["n_occ"].as_u64().unwrap() as usize;
-            let (guard, orthogonal, before, after, energies, pops) =
+            let ((guard, orthogonal, before, after, energies, pops), extras) =
                 probe(case, (4, "ibo", true), |out, shared| {
                     let n = shared.dims.n_ao;
-                    let livvo = out.livvo.as_ref().unwrap();
+                    let extras = out.livvo.as_ref().unwrap();
+                    let livvo = extras.orbitals();
                     let (v, l) = (livvo.n_cols(), livvo.c());
                     let minimal = out.minimal.as_ref().unwrap();
                     let mut s = fb_integrals_host::s_overlap::overlap(&shared.basis);
@@ -1270,13 +1274,22 @@ pub(crate) mod tests {
                     let mm = minimal.n();
                     let c_iao = mul(&out.iao, &mul(&s, l, (n, n, v), false), (mm, n, v), true);
                     let offsets = offsets(minimal, shared.dims.n_atom);
+                    let n_atom = shared.dims.n_atom;
                     (
-                        guard,
-                        orthogonal,
-                        livvo.functional_before(),
-                        livvo.functional_after(),
-                        livvo.orbital_energies().to_vec(),
-                        populations(&c_iao, mm, &offsets),
+                        (
+                            guard,
+                            orthogonal,
+                            livvo.functional_before(),
+                            livvo.functional_after(),
+                            livvo.orbital_energies().to_vec(),
+                            populations(&c_iao, mm, &offsets),
+                        ),
+                        (
+                            extras.valence_character().to_vec(),
+                            extras.populations().to_vec(),
+                            record::bonds(extras, n_atom),
+                            n_atom,
+                        ),
                     )
                 });
             assert!(
@@ -1334,7 +1347,80 @@ pub(crate) mod tests {
                 pop_miss <= 1e-5,
                 "{case}: populations {pops:?} vs {want_pops:?}"
             );
+            livvo_extras_match(case, want, extras);
         }
+    }
+
+    /// The canonical virtuals' `t_val` and each LIVVO's populations by
+    /// angular momentum and bond reading against the case's reference
+    /// `want`, `(t_val, populations, bonds, n_atom)` the probe's: the
+    /// module's bars (`livvo`'s "What they say about the virtuals").
+    /// `t_val` at `2e-10`: V's span is PySCF's to the `1e-10` that
+    /// `C_occᵀ S L` holds, and a squared projection on it moves by at most
+    /// twice the angle. Each reference LIVVO is matched to the nearest of
+    /// ours by its populations, at the populations' bar, `1e-5`, the
+    /// sweeps' own (their `functional_tolerance`); the reading, its kind
+    /// and its centers' atoms, is then the same, the reference standing
+    /// `1e-3` clear of either threshold. Catches a `t_val` off Y's rows
+    /// (another span, a column norm), populations over the wrong rows of
+    /// `[L; L_IAO]` or the wrong function's l, and a reading's threshold
+    /// or kind off the C++ step's.
+    fn livvo_extras_match(
+        case: &str,
+        want: &Value,
+        (t_val, pops, bonds, n_atom): (Vec<f64>, Vec<f64>, Value, usize),
+    ) {
+        let floats = |v: &Value| -> Vec<f64> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect()
+        };
+        let want_t = floats(&want["valence_character"]);
+        let t_miss = (t_val.iter().zip(&want_t))
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(
+            t_val.len() == want_t.len() && t_miss <= 2e-10,
+            "{case}: t_val {t_val:?} vs {want_t:?}"
+        );
+        let want_by_l: Vec<Vec<f64>> = (want["populations_by_l"].as_array().unwrap().iter())
+            .map(|j| j.as_array().unwrap().iter().flat_map(&floats).collect())
+            .collect();
+        let ours: Vec<&[f64]> = pops.chunks(MOMENTA * n_atom).collect();
+        let atoms = |bond: &Value| -> Vec<u64> {
+            let mut a: Vec<u64> = (bond["centers"].as_array().unwrap().iter())
+                .map(|c| c["atom"].as_u64().unwrap())
+                .collect();
+            a.sort_unstable();
+            a
+        };
+        let mut left: Vec<usize> = (0..ours.len()).collect();
+        let mut miss = 0.0_f64;
+        assert_eq!(ours.len(), want_by_l.len(), "{case}: the LIVVOs");
+        for (j, q) in want_by_l.iter().enumerate() {
+            let diff = |k: usize| {
+                (ours[k].iter().zip(q))
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f64::max)
+            };
+            let at = (0..left.len())
+                .min_by(|&a, &b| diff(left[a]).total_cmp(&diff(left[b])))
+                .unwrap();
+            let k = left.swap_remove(at);
+            miss = miss.max(diff(k));
+            let (ours, theirs) = (&bonds[k], &want["bonds"][j]);
+            assert!(
+                ours["kind"] == theirs["kind"] && atoms(ours) == atoms(theirs),
+                "{case}: LIVVO {k} reads {ours}, PySCF's {j} {theirs}"
+            );
+        }
+        println!("{case}: |dt_val| {t_miss:.1e}, |dQ by l| {miss:.1e}, bonds {bonds}");
+        assert!(
+            miss <= 1e-5,
+            "{case}: populations by l {pops:?} vs {want_by_l:?}"
+        );
     }
 
     /// The exponent each mode takes when the table writes none, 2 under

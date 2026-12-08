@@ -536,7 +536,10 @@ stays in its module's crate.
   `L` and the sweeps are summed over them. Under `livvo = true` a last
   block follows, the IAOs' span past the occupied columns, rotated first
   to diagonalize the Fock matrix within it from the SCF's virtual columns
-  and energies, so the same key is each LIVVO's `⟨l|F|l⟩`.
+  and energies, so the same key is each LIVVO's `⟨l|F|l⟩`; its rows
+  carry the LIVVOs' IAO coefficients under them, so the turn read brings
+  their populations down too, and the canonical virtuals' valence
+  characters come down with the eigensolves' flags.
 - **The stability check is an all-GPU step after the SCF whose Davidson
   is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, under
   any run's method. `[scf.stability] kind` picks the operator:
