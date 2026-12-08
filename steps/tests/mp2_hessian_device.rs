@@ -338,7 +338,7 @@ fn carbon_monoxides_hessian_matches_the_reference() {
 fn the_three_parts_sum_to_the_total() {
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 1);
-    config.hessian.as_mut().unwrap().terms = true;
+    config.options_mut::<fb_steps::HessianStep>().terms = true;
     let plan = common::planned_and_run(config);
     let h = plan.output(Mp2HessianStep);
     let names: Vec<&str> = h.terms().map(|(name, _)| name).collect();
@@ -537,7 +537,9 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
     let triangle = common::planned_and_run(loaded("h2o_skew_ccpvdz", 1));
     let held = |plan: &Plan<MainBus>| {
         let config = &plan.bus().shared().config;
-        config.hessian.as_ref().unwrap().explicit_orbital_hessian
+        config
+            .options::<fb_steps::HessianStep>()
+            .explicit_orbital_hessian
     };
     assert_eq!(
         held(&triangle),
@@ -546,7 +548,9 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
     );
     check("h2o_ccpvdz_fc", &triangle);
     let mut config = loaded("h2o_skew_ccpvdz", 1);
-    config.hessian.as_mut().unwrap().explicit_orbital_hessian = Some(false);
+    config
+        .options_mut::<fb_steps::HessianStep>()
+        .explicit_orbital_hessian = Some(false);
     let store = common::planned_and_run(config);
     assert_eq!(held(&store), Some(false));
     let [want, got] = [&triangle, &store].map(|p| p.output(Mp2HessianStep));

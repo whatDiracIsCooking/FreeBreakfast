@@ -173,7 +173,7 @@ fn config(case: &Value, name: &str) -> Config {
     let scf = config.scf.as_mut().unwrap();
     scf.commutator_tolerance /= TIGHT;
     scf.energy_tolerance /= TIGHT;
-    config.hessian.as_mut().unwrap().tolerance /= TIGHT;
+    config.options_mut::<fb_steps::HessianStep>().tolerance /= TIGHT;
     config
 }
 
@@ -402,12 +402,13 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     let mut config = common::reference_config(&stretched_dimer(), "dimer_");
     config.calculation = Some(Calculation::Cubic);
     // What a parsed `calculation = "cubic"` sets, set after the parse.
-    config.gradient = Some(GradientTable::default());
-    let mut hessian = HessianTable::default();
-    hessian.tolerance = common::TIGHT_CPHF;
-    hessian.first_order_fock = true;
-    config.hessian = Some(hessian);
-    config.cubic = Some(CubicTable::default());
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
+    *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
+        tolerance: common::TIGHT_CPHF,
+        first_order_fock: true,
+        ..HessianTable::default()
+    };
+    *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();
     if let Some(t) = t {
         config.eri.as_mut().unwrap().schwarz_threshold = t;
     }

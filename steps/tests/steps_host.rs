@@ -726,7 +726,7 @@ fn gradient_config(
 fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let (_, config) = gradient_config("h2o_gradient.toml", 1, "");
     let config = config.unwrap();
-    let gradient = config.gradient.as_ref().expect("filled at its defaults");
+    let gradient = config.options::<fb_steps::GradientStep>();
     assert!(!gradient.terms);
     let eri = config.eri.as_ref().unwrap();
     assert_eq!((eri.mem_per_gpu, eri.ring), (None, 2));
@@ -1564,12 +1564,12 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let (_, config) = hessian_config("h2o_hessian.toml", 1, "");
     let config = config.unwrap();
-    let table = config.hessian.as_ref().unwrap();
+    let table = config.options::<fb_steps::HessianStep>();
     assert_eq!(
         (table.terms, table.tolerance, table.max_iterations),
         (false, 1e-6, 100)
     );
-    assert!(!config.gradient.as_ref().expect("filled").terms);
+    assert!(!config.options::<fb_steps::GradientStep>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
     for step in [
@@ -1681,7 +1681,7 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
         (plan.bus().ledger().heap_total(), dims)
     };
     let (_, config) = hessian_config("h2o_hessian_terms.toml", 1, "[hessian]\nterms = true\n");
-    assert!(config.unwrap().gradient.unwrap().terms);
+    assert!(config.unwrap().options::<fb_steps::GradientStep>().terms);
     let (plain, dims) = heap("h2o_hessian_plain.toml", "");
     let (split, _) = heap("h2o_hessian_split.toml", "[hessian]\nterms = true\n");
     let (x, q) = (3 * dims.n_atom, dims.eri.n_aux);
@@ -1791,12 +1791,13 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
         let mut config = config.unwrap();
         if mp2 {
             config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
-            config.gradient = None;
             config.mp2 = Some(fb_steps::Mp2Table::default());
             // The stacks alone: unset, the chain takes the explicit
             // orbital Hessian's triangle too (`docs/mp2_hessian.md`,
             // "Config").
-            config.hessian.as_mut().unwrap().explicit_orbital_hessian = Some(false);
+            config
+                .options_mut::<fb_steps::HessianStep>()
+                .explicit_orbital_hessian = Some(false);
         }
         let mut dag = Dag::new();
         dag.add(OverlapStep)

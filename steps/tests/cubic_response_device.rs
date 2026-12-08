@@ -62,7 +62,9 @@ const WIDTHS_BAR: f64 = 1e-10;
 /// `[eri] mem_per_gpu` `mem`.
 fn water(mem: Option<u64>) -> Config {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.hessian.as_mut().expect("[hessian]").first_order_fock = true;
+    config
+        .options_mut::<fb_steps::HessianStep>()
+        .first_order_fock = true;
     config.eri.as_mut().expect("[eri]").mem_per_gpu = mem;
     config
 }

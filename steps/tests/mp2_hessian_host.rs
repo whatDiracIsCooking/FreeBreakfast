@@ -86,8 +86,7 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(!config.writes(step), "{step} writes by default");
     }
-    assert_eq!(config.hessian.as_ref().unwrap().tolerance, 1e-10);
-    assert!(config.gradient.is_none());
+    assert_eq!(config.options::<fb_steps::HessianStep>().tolerance, 1e-10);
     let plan = dry(config).expect("water's plan budgets");
     let steps: Vec<&str> = plan.edges().into_iter().map(|(name, _)| name).collect();
     for step in [
@@ -151,10 +150,16 @@ fn a_set_tolerance_is_kept() {
         );
         let config = config(&spelled).unwrap();
         let want: f64 = tolerance.parse().unwrap();
-        assert_eq!(config.hessian.unwrap().tolerance, want);
+        assert_eq!(config.options::<fb_steps::HessianStep>().tolerance, want);
     }
     let spelled = text("h2o.xyz", "", "", "[hessian]\nterms = true\n");
-    assert_eq!(config(&spelled).unwrap().hessian.unwrap().tolerance, 1e-10);
+    assert_eq!(
+        config(&spelled)
+            .unwrap()
+            .options::<fb_steps::HessianStep>()
+            .tolerance,
+        1e-10
+    );
 }
 
 /// Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, a

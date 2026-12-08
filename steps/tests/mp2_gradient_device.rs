@@ -74,7 +74,7 @@ fn case(name: &str) -> Value {
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) for every case but the skew ammonium, which has none.
 fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
     config.calculation = Some(Calculation::Mp2Gradient);
-    config.gradient = Some(GradientTable::default());
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
     config
 }
@@ -187,7 +187,7 @@ fn carbon_monoxides_gradient_matches_the_reference() {
 fn the_six_terms_sum_to_the_total() {
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 1);
-    config.gradient.as_mut().unwrap().terms = true;
+    config.options_mut::<fb_steps::GradientStep>().terms = true;
     let plan = ran(config);
     let g = plan.output(Mp2GradientStep);
     let names: Vec<&str> = g.terms().map(|(name, _)| name).collect();

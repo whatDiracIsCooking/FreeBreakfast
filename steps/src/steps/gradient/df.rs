@@ -144,7 +144,7 @@ impl Step<MainBus> for DfGradientStep {
     /// load beside `[gradient] terms`, and a `df_gradient.json` that is not
     /// the record, `InvalidConfig` naming `[df_gradient]`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
-        let options = table::<GradientStep, _>(shared.config.gradient.as_ref())?;
+        let options = shared.options::<GradientStep>();
         if options.terms && shared.config.writes(Self::NAME) {
             // Its files would hold Coulomb's parts alone, which a load
             // without the key would read as the fused ones.

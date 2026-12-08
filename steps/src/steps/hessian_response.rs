@@ -492,8 +492,11 @@ pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) 
     }
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
     let fits = triangle_fits(triangle(dims.eri.n_aux, (o, v)), host_cap);
-    if let Some(hessian) = config.hessian.as_mut() {
-        hessian.explicit_orbital_hessian.get_or_insert(fits);
+    if config.requests::<crate::HessianStep>() {
+        (config
+            .options_mut::<crate::HessianStep>()
+            .explicit_orbital_hessian)
+            .get_or_insert(fits);
     }
 }
 
@@ -505,11 +508,10 @@ pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) 
 /// past the host cap, naming the bytes of each and the cap's, so
 /// `--budget-only` refuses it before the SCF.
 fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
-    if !shared
-        .config
-        .hessian
-        .as_ref()
-        .is_some_and(|h| h.explicit_orbital_hessian == Some(true))
+    if shared
+        .options::<crate::HessianStep>()
+        .explicit_orbital_hessian
+        != Some(true)
     {
         return Ok(0);
     }
@@ -541,7 +543,7 @@ pub(crate) fn keeps_stacks(config: &Config) -> bool {
 /// first_order_fock`, which a calculation whose later step reads them
 /// sets. Off for `"hessian"` and `"mp2_hessian"`.
 pub(crate) fn keeps_first_order(config: &Config) -> bool {
-    config.hessian.as_ref().is_some_and(|h| h.first_order_fock)
+    config.options::<crate::HessianStep>().first_order_fock
 }
 
 /// The frozen orbitals of U's frozen-active block under `config`: `[mp2]
@@ -568,7 +570,7 @@ fn columns(highest: usize) -> usize {
 /// The highest order of the moments whose columns the run solves:
 /// `[hessian] moment_derivatives`, 1 without the table.
 fn highest(config: &Config) -> usize {
-    config.hessian.as_ref().map_or(1, |h| h.moment_derivatives)
+    config.options::<crate::HessianStep>().moment_derivatives
 }
 
 /// Whether a batch of the run makes fitted J/K passes over its response
@@ -804,7 +806,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// on the heap alone.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]` or no `[eri]`, `[hessian]
+    /// `InvalidConfig` with no `[eri]`, `[hessian]
     /// first_order_fock` beside `calculation = "mp2_hessian"`, and,
     /// loading, for a `hessian_response.json` that is not the record. `Unsupported`
     /// for a basis past the derivative kernels' momenta
@@ -816,7 +818,6 @@ impl Step<MainBus> for HessianResponseStep {
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
-        table::<Self, _>(shared.config.hessian.as_ref())?;
         let keep = keeps_stacks(&shared.config);
         let first = keeps_first_order(&shared.config);
         if keep && first {
@@ -897,7 +898,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// files in their place.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]` or `[eri]`; the manager's calls'
+    /// `InvalidConfig` with no `[eri]`; the manager's calls'
     /// and the copies' failures; the CPHF's `MaxIterationsExceeded` after
     /// `[hessian] max_iterations` sweeps of a batch, and its `Divergence`
     /// for a direction with `p·Mp ≤ 0`, worded as an unstable reference;
@@ -918,7 +919,7 @@ impl Step<MainBus> for HessianResponseStep {
             return load(out, shared);
         }
         let side = side(streams)?;
-        let options = table::<Self, _>(shared.config.hessian.as_ref())?;
+        let options = shared.options::<crate::HessianStep>();
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let basis = &shared.basis;
@@ -2475,7 +2476,7 @@ mod tests {
             MainBus::setup(config, Backing::Dry).unwrap()
         };
         let key = |bus: &MainBus| {
-            let hessian = bus.shared().config.hessian.as_ref().unwrap();
+            let hessian = bus.shared().config.options::<crate::HessianStep>();
             hessian.explicit_orbital_hessian
         };
         let bus = setup("mp2_hessian", "");
@@ -2491,9 +2492,13 @@ mod tests {
         let both = (store + blocks) as u64;
         for (cap, on) in [(both, true), (both - 1, false)] {
             let mut config = shared.config.clone();
-            config.hessian.as_mut().unwrap().explicit_orbital_hessian = None;
+            config
+                .options_mut::<crate::HessianStep>()
+                .explicit_orbital_hessian = None;
             resolve_explicit(&mut config, dims, cap);
-            let held = config.hessian.unwrap().explicit_orbital_hessian;
+            let held = config
+                .options::<crate::HessianStep>()
+                .explicit_orbital_hessian;
             assert_eq!(
                 held,
                 Some(on),
@@ -2526,12 +2531,12 @@ mod tests {
         use fb_core_gpu::flow::Bus;
 
         let mut config = mp2_benzene_config();
-        let hessian = config.hessian.as_mut().unwrap();
+        let hessian = config.options_mut::<crate::HessianStep>();
         (hessian.explicit_orbital_hessian, hessian.mo_store_product) = (explicit, product);
         config.resources.host_cap_mib = cap_mib;
         let run = crate::run(config, Backing::Dry)?;
         let shared = run.plan.bus().shared();
-        let held = shared.config.hessian.as_ref().unwrap();
+        let held = shared.config.options::<crate::HessianStep>();
         Ok((
             run.plan.bus().ledger().heap_total(),
             held.explicit_orbital_hessian,
@@ -2616,7 +2621,7 @@ mod tests {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
             let mut config = Config::parse(&text, &dir).unwrap();
             config.output = None;
-            config.hessian.as_mut().unwrap().first_order_fock = on;
+            config.options_mut::<crate::HessianStep>().first_order_fock = on;
             crate::run(config, Backing::Dry)
         };
         let off = planned("hessian", false).unwrap();

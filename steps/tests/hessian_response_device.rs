@@ -144,7 +144,9 @@ fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
         config.eri.as_mut().unwrap().mem_per_gpu = mem;
-        config.hessian.as_mut().unwrap().mo_store_product = mo_store_product;
+        config
+            .options_mut::<fb_steps::HessianStep>()
+            .mo_store_product = mo_store_product;
     });
     let scf = plan.output(ScfStep);
     let out = plan.output(HessianResponseStep);
@@ -316,7 +318,9 @@ fn waters_response_past_the_cap_builds_the_first_derivatives() {
     let run = "h2o_skew_ccpvdz";
     let gathered = executed(run, |_| {});
     let built = executed(run, |config| {
-        config.hessian.as_mut().unwrap().one_electron_bytes = Some(0);
+        config
+            .options_mut::<fb_steps::HessianStep>()
+            .one_electron_bytes = Some(0);
     });
     let shell = built.output(HessianShellStep);
     assert!(shell.overlap_first().is_empty() && shell.potential_first().is_empty());
@@ -362,13 +366,12 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
     let dir = common::fresh_output("hessian_response_device_stacks");
     let plan = executed("h2o_skew_ccpvdz", |config| {
         assert_eq!(
-            config.hessian.as_ref().unwrap().tolerance,
+            config.options::<fb_steps::HessianStep>().tolerance,
             common::TIGHT_CPHF
         );
         // `calculation = "mp2_hessian"`, `[mp2]` at its defaults: the
         // chemical core frozen.
         config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
-        config.gradient = None;
         config.mp2 = Some(Default::default());
         config.output = Some(dir.clone());
         config
@@ -471,7 +474,9 @@ fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
     let case = case("h2o");
     let plan = executed("h2o_skew_ccpvdz", |config| {
         config.eri.as_mut().unwrap().fp32_copy = true;
-        config.hessian.as_mut().unwrap().mo_store_product = false;
+        config
+            .options_mut::<fb_steps::HessianStep>()
+            .mo_store_product = false;
     });
     let out = plan.output(HessianResponseStep);
     let found = Found {

@@ -266,8 +266,8 @@ fn config(case: &Value, full: bool) -> Config {
     // from the SAD guess.
     let mut config = common::reference_config(case, "hessian_");
     config.calculation = Some(Calculation::Hessian);
-    config.hessian = Some(HessianTable::default());
-    config.gradient = Some(GradientTable::default());
+    *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     tight(&mut config);
     config
 }
@@ -293,8 +293,8 @@ fn hessian_on(
     let eri = config.eri.as_mut().unwrap();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
-    config.hessian.as_mut().unwrap().terms = terms;
-    config.gradient.as_mut().unwrap().terms = terms;
+    config.options_mut::<fb_steps::HessianStep>().terms = terms;
+    config.options_mut::<fb_steps::GradientStep>().terms = terms;
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     for line in run.report() {
         println!("{line}");
@@ -555,7 +555,7 @@ fn gradient(case: &Value) -> Vec<f64> {
     // FULL CHAIN: a displaced geometry, which no run directory holds.
     let mut config = common::reference_config(case, "hessian_difference_");
     config.calculation = Some(Calculation::Gradient);
-    config.gradient = Some(GradientTable::default());
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     tight(&mut config);
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     assert!(run.plan.output(ScfStep).converged());
@@ -977,7 +977,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     let case = case("h2o");
     let mut config = common::loaded(fixture(&case), Calculation::Hessian);
     let tolerance = tolerance.unwrap_or(HessianTable::default().tolerance);
-    let table = config.hessian.as_mut().unwrap();
+    let table = config.options_mut::<fb_steps::HessianStep>();
     table.tolerance = tolerance;
     table.moment_derivatives = highest;
     if stability {
@@ -1146,7 +1146,9 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
     let case = case("h2o");
     let reference = dipole_case("h2o");
     let mut config = config(&case, false);
-    config.hessian.as_mut().unwrap().moment_derivatives = 3;
+    config
+        .options_mut::<fb_steps::HessianStep>()
+        .moment_derivatives = 3;
     let found = hessian_on(config, &case, false, &[0], None, 2).0;
     let n_atom = case["atoms"].as_array().unwrap().len();
     let norms = flattened(&reference["moment_vo_norms"]);
@@ -1300,7 +1302,9 @@ const CARRY_BAR: f64 = 1e-10;
 fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() {
     let dir = common::fresh_output("hessian_device_first_order");
     let mut config = common::loaded(fixture(&case("h2o")), Calculation::Hessian);
-    config.hessian.as_mut().unwrap().first_order_fock = true;
+    config
+        .options_mut::<fb_steps::HessianStep>()
+        .first_order_fock = true;
     config.output = Some(dir.clone());
     config
         .set_table("hessian_response", "write = true")

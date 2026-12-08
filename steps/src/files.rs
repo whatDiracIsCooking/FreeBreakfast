@@ -26,8 +26,9 @@ use crate::steps::{GPU0, check_file};
 use crate::write::write_json;
 
 /// One file of a step's set: its name, its shape from the dimensions and
-/// the options, and the part of the `Output` it holds.
-pub(crate) struct File<O> {
+/// the options, and the part of the `Output` it holds. Public in a
+/// private module, as `Entry`, whose file list returns it, is.
+pub struct File<O> {
     /// The file's name in `input` and `output`.
     pub(crate) name: &'static str,
     /// An array's shape, checked at setup from its header; empty for a

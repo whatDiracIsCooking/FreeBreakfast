@@ -48,7 +48,7 @@ use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_file, read_record, table, write_file};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, read_file, read_record, write_file};
 use crate::write::write_json;
 
 /// The CPHF's tolerance under `[cubic]` when `[hessian] tolerance` is not
@@ -195,11 +195,11 @@ impl Step<MainBus> for CubicStep {
     /// groups on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[cubic]`, for a load beside `[cubic]
-    /// terms` and for a `cubic.json` that is not the record; `Unsupported`
-    /// for a tensor past a 32-bit index; syevd's size query's failure.
+    /// `InvalidConfig` for a load beside `[cubic] terms` and for a
+    /// `cubic.json` that is not the record; `Unsupported` for a tensor
+    /// past a 32-bit index; syevd's size query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
-        let options = table::<Self, _>(shared.config.cubic.as_ref())?;
+        let options = shared.options::<Self>();
         if shared.config.loads(Self::NAME) {
             if options.terms {
                 return Err(Error::config(
@@ -468,7 +468,7 @@ fn reduced(phi: f64, w: [f64; 3]) -> f64 {
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
 impl Entry for CubicStep {
-    type Options = ();
+    type Options = super::cubes::CubicTable;
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
@@ -644,10 +644,10 @@ mod tests {
             config
         };
         let set = config(&text(""));
-        let hessian = set.hessian.as_ref().unwrap();
+        let hessian = set.options::<crate::HessianStep>();
         assert_eq!((hessian.tolerance, hessian.first_order_fock), (1e-10, true));
         let kept = config(&format!("{}[hessian]\ntolerance = 1e-8\n", text("")));
-        assert_eq!(kept.hessian.unwrap().tolerance, 1e-8);
+        assert_eq!(kept.options::<crate::HessianStep>().tolerance, 1e-8);
 
         let run = crate::run(set, Backing::Dry).unwrap();
         let steps: Vec<&str> = run.plan.edges().into_iter().map(|(n, _)| n).collect();

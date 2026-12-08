@@ -121,7 +121,7 @@ fn df_hessian_layout(
             pinned.span(q),
         ]
     });
-    let threshold = (shared.config.hessian.as_ref()).and_then(|h| h.cross_pair_threshold);
+    let threshold = shared.options::<HessianStep>().cross_pair_threshold;
     let localizing = (gpu == GPU0 && threshold.is_some()).then(|| {
         let (n, o) = (dims.n_ao, dims.n_beta);
         Localizing {
@@ -337,7 +337,7 @@ impl Step<MainBus> for DfHessianStep {
     ///
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
-        let options = table::<HessianStep, _>(shared.config.hessian.as_ref())?;
+        let options = shared.options::<HessianStep>();
         let config = &shared.config;
         if options.terms && (config.writes(Self::NAME) || config.loads(Self::NAME)) {
             let key = if config.loads(Self::NAME) {
@@ -433,7 +433,7 @@ impl Step<MainBus> for DfHessianStep {
         let c = part(scf.c_device(), 0, n * o);
         let pair = (&h_d[..], part(scf.d_device(), 0, n * n));
         // The cross terms' factors: C, or localized, C U.
-        let threshold = (shared.config.hessian.as_ref()).and_then(|h| h.cross_pair_threshold);
+        let threshold = shared.options::<HessianStep>().cross_pair_threshold;
         let localized = match (localizing, threshold) {
             (Some(spans), Some(tau)) => {
                 let _stage = scope!(info, "localization");

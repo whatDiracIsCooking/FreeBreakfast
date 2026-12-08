@@ -142,7 +142,7 @@ fn forced(config: &Config, ring: usize) -> u64 {
 /// a batch and the J/K passes `hessian_response` made.
 fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    let hessian = config.hessian.as_mut().unwrap();
+    let hessian = config.options_mut::<fb_steps::HessianStep>();
     hessian.explicit_orbital_hessian = Some(key);
     // Against the fitted passes: `[hessian] mo_store_product` off.
     hessian.mo_store_product = false;

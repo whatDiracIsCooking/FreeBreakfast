@@ -51,7 +51,8 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
 /// mo_store_product` (`docs/hessian.md`, "The CPHF's product from the MO
 /// store").
 pub(crate) fn product(config: &Config) -> bool {
-    config.hessian.as_ref().is_some_and(|h| h.mo_store_product)
+    config.requests::<crate::HessianStep>()
+        && config.options::<crate::HessianStep>().mo_store_product
 }
 
 /// The context [`crate::run`] puts on the host cap's refusal of a plan
@@ -65,8 +66,10 @@ pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
     let bytes = EriManager::mo_store_lens(d.eri.n_aux, (o, v))
         .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)))
         .and_then(|len| len.checked_mul(size_of::<f64>()));
-    let explicit =
-        (shared.config.hessian.as_ref()).is_some_and(|h| h.explicit_orbital_hessian == Some(true));
+    let explicit = shared
+        .options::<crate::HessianStep>()
+        .explicit_orbital_hessian
+        == Some(true);
     format!(
         "[hessian] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
          orbitals takes {} bytes of the host heap with its build's chunk, in a plan past the \
@@ -87,9 +90,9 @@ pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
 /// whose products read it.
 pub(crate) fn wanted(config: &Config) -> bool {
     config
-        .hessian
-        .as_ref()
-        .is_some_and(|h| h.explicit_orbital_hessian == Some(true))
+        .options::<crate::HessianStep>()
+        .explicit_orbital_hessian
+        == Some(true)
         || product(config)
 }
 
@@ -110,9 +113,9 @@ pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let ring = config.eri.as_ref().map_or(2, |eri| eri.ring);
     let store = EriManager::mo_store_least(&shared.dims.eri, orbitals);
     let explicit = config
-        .hessian
-        .as_ref()
-        .is_some_and(|h| h.explicit_orbital_hessian == Some(true));
+        .options::<crate::HessianStep>()
+        .explicit_orbital_hessian
+        == Some(true);
     let hessian = if explicit {
         EriManager::orbital_hessian_least(orbitals, ring)
     } else {
@@ -394,7 +397,7 @@ mod tests {
     use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
     use fb_integrals::df_eri::pair_columns;
 
-    use crate::bus::{Config, HessianTable, ScfTable};
+    use crate::bus::{Config, ScfTable};
     use crate::steps::core_hamiltonian::CoreHamiltonianStep;
     use crate::steps::guess::GuessStep;
     use crate::steps::metric::MetricStep;
@@ -413,8 +416,7 @@ mod tests {
         config.output = None;
         config.scf.get_or_insert_with(ScfTable::default);
         // The store is built where it is wanted (`wanted`).
-        let hessian = config.hessian.insert(HessianTable::default());
-        hessian.explicit_orbital_hessian = Some(true);
+        (config.set_table("hessian", "explicit_orbital_hessian = true")).unwrap();
         config
     }
 
@@ -457,7 +459,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&text, &dir).unwrap();
         config.output = None;
-        config.hessian.as_mut().unwrap().mo_store_product = key;
+        config.options_mut::<crate::HessianStep>().mo_store_product = key;
         config.resources.host_cap_mib = cap_mib;
         config.resources.device_cap_mib = device_mib;
         let run = crate::run(config, Backing::Dry)?;

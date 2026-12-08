@@ -135,12 +135,13 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     } else {
         Calculation::Gradient
     });
-    config.gradient = Some(GradientTable::default());
+    *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     if hessian {
-        let mut table = HessianTable::default();
-        table.terms = true;
-        table.tolerance = super::TIGHT_CPHF;
-        config.hessian = Some(table);
+        *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
+            terms: true,
+            tolerance: super::TIGHT_CPHF,
+            ..HessianTable::default()
+        };
     }
     let eri = config.eri.as_mut().unwrap();
     if let Some(t) = schwarz {

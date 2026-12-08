@@ -43,7 +43,7 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, HessianTable, MainBus, Mp2Table, Run, ScfStep,
+    Calculation, Config, EriManager, EriStep, HessianStep, MainBus, Mp2Table, Run, ScfStep,
     ScfTable, plan, run,
 };
 
@@ -245,8 +245,8 @@ pub fn loaded(case: &str, calculation: Calculation) -> Config {
         .as_mut()
         .expect("a fixture's config has [scf]")
         .load = true;
-    if let Some(hessian) = config.hessian.as_mut() {
-        hessian.tolerance = TIGHT_CPHF;
+    if calculation == Calculation::Hessian {
+        config.options_mut::<HessianStep>().tolerance = TIGHT_CPHF;
     }
     config
 }
@@ -588,11 +588,7 @@ pub fn bytes_of(value: &str) -> u64 {
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) or a reference's.
 pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
     config.calculation = Some(Calculation::Mp2Hessian);
-    config.gradient = None;
-    config
-        .hessian
-        .get_or_insert_with(HessianTable::default)
-        .tolerance = TIGHT_CPHF;
+    config.options_mut::<HessianStep>().tolerance = TIGHT_CPHF;
     config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
     config
 }

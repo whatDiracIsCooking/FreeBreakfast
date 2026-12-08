@@ -59,7 +59,7 @@ fn water(frozen: usize) -> Config {
         frozen,
     );
     assert_eq!(
-        config.hessian.as_ref().unwrap().tolerance,
+        config.options::<fb_steps::HessianStep>().tolerance,
         common::TIGHT_CPHF
     );
     config

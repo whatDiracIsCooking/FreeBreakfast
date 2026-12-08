@@ -22,7 +22,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::log::LogLevel;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
 use fb_core_gpu::flow::{Bus, Locks, Reading, Slot, Step};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::EriDims;
 use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::pool::HostPool;
@@ -34,14 +34,14 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, Tables};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
-use crate::steps::cubic::CubicOutput;
+use crate::steps::cubic::{CubicOutput, CubicStep};
 use crate::steps::cubic_response::CubicResponseOutput;
 use crate::steps::df_cubic::DfCubicOutput;
 use crate::steps::gradient::df::DfGradientOutput;
-use crate::steps::gradient::sum::GradientOutput;
+use crate::steps::gradient::sum::{GradientOutput, GradientStep};
 use crate::steps::guess::GuessOutput;
 use crate::steps::hessian::df::DfHessianOutput;
-use crate::steps::hessian::sum::HessianOutput;
+use crate::steps::hessian::sum::{HessianOutput, HessianStep};
 use crate::steps::hessian_response::HessianResponseOutput;
 use crate::steps::metric::{MetricOutput, MetricStep};
 use crate::steps::mp2::gradient::{
@@ -173,22 +173,15 @@ pub struct Config {
     /// The RHF solution's internal stability check; absent, no
     /// `stability` step.
     pub stability: Option<StabilityTable>,
-    /// The closed-shell DF-RHF gradient; absent, no gradient steps.
-    pub gradient: Option<GradientTable>,
-    /// The closed-shell DF-RHF Hessian; absent, no Hessian steps, which
-    /// read the gradient's.
-    pub hessian: Option<HessianTable>,
-    /// The closed-shell DF-RHF cubic force constants; absent, no cubic
-    /// steps, which read the Hessian's.
-    pub cubic: Option<CubicTable>,
     /// The closed-shell DF-MP2 energy; absent, no MP2 steps.
     pub mp2: Option<Mp2Table>,
     /// The tables of the steps the registry parses
     /// (`crate::registry::Tables`), each its step's `Options`: `[overlap]`,
     /// `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`, the
     /// gradient's, the Hessian's, the cubic's, `[mo_store]` and the MP2
-    /// steps' own, each [`StepTable`]. Set in code by
-    /// [`Config::set_table`].
+    /// steps' own, [`StepTable`] where the step has no key of its own, and
+    /// `[gradient]`, `[hessian]` and `[cubic]`. Set in code by
+    /// [`Config::set_table`]; read by [`Config::options`].
     #[serde(skip)]
     pub(crate) tables: Tables,
     /// The SCF density's multipole moments; absent, no `multipoles` step.
@@ -267,7 +260,7 @@ pub struct MoleculeTable {
     /// Where the spin was set, `<file>:<line>`: `multiplicity`'s line,
     /// else `charge`'s, else the table's.
     #[serde(skip)]
-    at: String,
+    pub(crate) at: String,
 }
 
 /// `[molecule] multiplicity`'s default: a singlet.
@@ -381,10 +374,10 @@ pub enum Calculation {
     /// occupied orbitals.
     Localization,
     /// `"gradient"`: that SCF, closed-shell, then its analytic nuclear
-    /// gradient ([`GradientTable`]).
+    /// gradient ([`GradientTable`](crate::GradientTable)).
     Gradient,
     /// `"hessian"`: that gradient, then the analytic nuclear Hessian and
-    /// its harmonic frequencies ([`HessianTable`]).
+    /// its harmonic frequencies ([`HessianTable`](crate::HessianTable)).
     Hessian,
     /// `"mp2"`: that SCF, closed-shell, then its DF-MP2 correlation energy
     /// over the SCF's own fitted ERI ([`Mp2Table`]).
@@ -396,7 +389,8 @@ pub enum Calculation {
     /// Hessian and harmonic frequencies (`docs/mp2_hessian.md`).
     Mp2Hessian,
     /// `"cubic"`: that DF-RHF Hessian, then the analytic cubic force
-    /// constants, Cartesian and in the normal modes ([`CubicTable`],
+    /// constants, Cartesian and in the normal modes
+    /// ([`CubicTable`](crate::CubicTable),
     /// `docs/cubic.md`).
     Cubic,
 }
@@ -580,10 +574,11 @@ impl Calculation {
 /// (`crate::registry::Tables`). Parsing locates each one set at its line,
 /// refuses a table that is set and that `calculation` does not read, then
 /// meets each one it reads and is absent as `absent` says; setup calls
-/// each one's `check` in this order, then each parsed table's, the one
-/// place a table's values are refused, so a calculation's open shell is
-/// refused by its own table first: `[hessian]`'s before `[gradient]`'s.
-const OPTIONAL_TABLES: [OptionalTable; 10] = [
+/// each one's `check` in this order, then each parsed table's, the later
+/// step's first, the one place a table's values are refused, so a
+/// calculation's open shell is refused by its own table first:
+/// `[hessian]`'s before `[gradient]`'s.
+const OPTIONAL_TABLES: [OptionalTable; 7] = [
     OptionalTable {
         name: "guess",
         load: |c| c.guess.as_ref().is_some_and(|t| t.load),
@@ -675,88 +670,6 @@ const OPTIONAL_TABLES: [OptionalTable; 10] = [
         },
     },
     OptionalTable {
-        name: "cubic",
-        load: |c| c.cubic.as_ref().is_some_and(|t| t.load),
-        write: |c| c.cubic.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("hessian"),
-        span: |s| s.cubic.as_ref().map(toml::Spanned::span),
-        at: |c| c.cubic.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.cubic = Some(CubicTable::default())),
-        check: |c, d| c.cubic.as_ref().map_or(Ok(()), |t| t.check(c, d)),
-    },
-    OptionalTable {
-        name: "hessian",
-        load: |c| c.hessian.as_ref().is_some_and(|t| t.load),
-        write: |c| c.hessian.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("hessian"),
-        span: |s| s.hessian.as_ref().map(toml::Spanned::span),
-        at: |c| c.hessian.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.hessian = Some(HessianTable::default())),
-        check: |c, d| {
-            let Some(hessian) = &c.hessian else {
-                return Ok(());
-            };
-            hessian.check(&c.molecule, d)?;
-            // Under `"mp2_hessian"` the step's files are `[mp2_hessian]`'s;
-            // `[hessian]` gives the calculation the CPHF's keys and `terms`.
-            if c.calculation != Some(Calculation::Mp2Hessian) {
-                return Ok(());
-            }
-            if hessian.load || hessian.write.is_some() {
-                return Err(Error::config(format!(
-                    "{}: [hessian] load or write beside calculation = \"mp2_hessian\", \
-                     whose Hessian's files are [mp2_hessian]'s",
-                    hessian.at
-                )));
-            }
-            if hessian.moment_derivatives != 1 {
-                return Err(Error::unsupported(format!(
-                    "{}: [hessian] moment_derivatives = {} beside calculation = \
-                     \"mp2_hessian\", which forms no moment's derivative past the dipole's",
-                    hessian.at, hessian.moment_derivatives
-                )));
-            }
-            if hessian.cross_pair_threshold.is_some() {
-                return Err(Error::unsupported(format!(
-                    "{}: [hessian] cross_pair_threshold beside calculation = \
-                     \"mp2_hessian\", whose cross terms are over its separable density's \
-                     partnered factors, every pair",
-                    hessian.at
-                )));
-            }
-            Ok(())
-        },
-    },
-    OptionalTable {
-        name: "gradient",
-        load: |c| c.gradient.as_ref().is_some_and(|t| t.load),
-        write: |c| c.gradient.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("gradient"),
-        span: |s| s.gradient.as_ref().map(toml::Spanned::span),
-        at: |c| c.gradient.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.gradient = Some(GradientTable::default())),
-        // Under `"mp2_gradient"` the step's files are `[mp2_gradient]`'s:
-        // `[gradient]` gives the calculation its `terms` alone.
-        check: |c, d| match &c.gradient {
-            Some(gradient)
-                if c.calculation == Some(Calculation::Mp2Gradient)
-                    && (gradient.load || gradient.write.is_some()) =>
-            {
-                Err(Error::config(format!(
-                    "{}: [gradient] load or write beside calculation = \"mp2_gradient\", \
-                     whose gradient's files are [mp2_gradient]'s",
-                    gradient.at
-                )))
-            }
-            gradient => {
-                (gradient.as_ref()).map_or(Ok(()), |_| GradientTable::check(&c.molecule, d))
-            }
-        },
-    },
-    OptionalTable {
         name: "mp2",
         load: |c| c.mp2.as_ref().is_some_and(|t| t.load),
         write: |c| c.mp2.as_ref().and_then(|t| t.write),
@@ -783,7 +696,8 @@ const OPTIONAL_TABLES: [OptionalTable; 10] = [
 /// The table whose presence plans the step of the parsed step table
 /// `table` with no `calculation`, as an optional table's `planned_with`
 /// does: none for the one-electron steps and the orthogonalizer, which
-/// are always planned then.
+/// are always planned then, and for `[gradient]` and `[hessian]`, which
+/// plan their own.
 fn planned_with(table: &str) -> Option<&'static str> {
     match table {
         "metric" => Some("eri"),
@@ -792,6 +706,7 @@ fn planned_with(table: &str) -> Option<&'static str> {
             Some("hessian")
         }
         "one_electron_cubic" | "df_cubic" | "cubic_response" => Some("cubic"),
+        "cubic" => Some("hessian"),
         "mp2_pairs"
         | "mp2_density"
         | "mp2_lagrangian"
@@ -836,7 +751,8 @@ enum Absent {
 }
 
 /// The lines of `calculation`, of `[molecule]`'s spin keys and of the
-/// optional tables, read again with their spans.
+/// optional tables, read again with their spans, and `[hessian]`, whose
+/// spelled keys the cubic's and the MP2 Hessian's defaults keep.
 #[derive(Deserialize)]
 struct Spans {
     calculation: Option<toml::Spanned<toml::Value>>,
@@ -846,9 +762,7 @@ struct Spans {
     scf: Option<toml::Spanned<toml::Value>>,
     localization: Option<toml::Spanned<toml::Value>>,
     stability: Option<toml::Spanned<toml::Value>>,
-    gradient: Option<toml::Spanned<toml::Value>>,
     hessian: Option<toml::Spanned<toml::Value>>,
-    cubic: Option<toml::Spanned<toml::Value>>,
     mp2: Option<toml::Spanned<toml::Value>>,
     multipoles: Option<toml::Spanned<toml::Value>>,
 }
@@ -1719,332 +1633,6 @@ pub enum LocalizationMode {
     Ibo,
 }
 
-/// `[gradient]`: the analytic nuclear gradient of the closed-shell
-/// DF-RHF, every key at its default when absent (`docs/gradient.md`,
-/// "Config"). Setup refuses an open shell, `Unsupported` at the line of
-/// `[molecule]`'s spin: the gradient is the closed shell's. An unknown key
-/// is refused as parsing refuses one, naming it and its line.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::Config;
-///
-/// let base = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
-/// let text = format!("{base}[gradient]\nterms = true\n");
-/// assert!(Config::parse(&text, Path::new(".")).unwrap().gradient.unwrap().terms);
-/// let error = Config::parse(&format!("{base}[gradient]\nfused = true\n"), Path::new("."))
-///     .unwrap_err();
-/// assert!(error.message.starts_with("config:9: unknown field `fused`"), "{}", error.message);
-/// ```
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct GradientTable {
-    /// The terms apart: the gradient pass split into its Coulomb and
-    /// exchange parts, and `gradient.json` holding each of the six terms
-    /// beside their sum. Default false: one fused pass, the sum alone.
-    pub terms: bool,
-    /// Whether the `gradient` step reads its files from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `gradient` step writes its files at its end, `gradient.json` and `gradient.npy`;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl GradientTable {
-    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line.
-    fn check(molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: calculation = \"gradient\" is the \
-                 closed-shell DF-RHF gradient",
-                molecule.at, molecule.multiplicity
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[hessian]`: the analytic nuclear Hessian of the closed-shell DF-RHF,
-/// every key at its default when absent (`docs/hessian.md`, "Config").
-/// `calculation = "hessian"` reads it beside `[gradient]`, whose keys keep
-/// their defaults but for `terms`, which `[hessian] terms` turns on. The
-/// `hessian_response` step reads the CPHF's two keys. Setup refuses an
-/// open shell, `Unsupported` at the line of `[molecule]`'s spin, and a key
-/// out of range, `InvalidConfig` naming it; an unknown key is refused as
-/// parsing refuses one, naming it and its line.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::Config;
-///
-/// let base = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(base, Path::new(".")).unwrap();
-/// let table = config.hessian.unwrap();
-/// assert_eq!((table.terms, table.tolerance, table.max_iterations), (false, 1e-6, 100));
-/// assert_eq!(table.explicit_orbital_hessian, None);
-/// assert!(table.mo_store_product);
-/// assert_eq!(table.moment_derivatives, 1);
-/// assert_eq!(table.cross_pair_threshold, None);
-/// assert!(!config.gradient.unwrap().terms && config.scf.is_some());
-/// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
-///     .unwrap();
-/// assert!(config.hessian.unwrap().terms && config.gradient.unwrap().terms);
-/// let error = Config::parse(&format!("{base}[hessian]\ncphf = 1\n"), Path::new("."))
-///     .unwrap_err();
-/// assert!(error.message.starts_with("config:9: unknown field `cphf`"), "{}", error.message);
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct HessianTable {
-    /// The terms apart: `hessian.json` holding each of the five terms
-    /// beside their sum, the explicit pass split into its Coulomb and
-    /// exchange parts; it turns on `[gradient] terms`, whose split W the
-    /// explicit part reads. Default false: the sum alone.
-    pub terms: bool,
-    /// The CPHF's absolute tolerance on each column's residual norm,
-    /// positive. Default 1e-6: the Hessian's response term and the dipole
-    /// derivative read U in forms stationary in the solves, off by at most
-    /// `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, 4e-11 at 1e-6 and a gap of 0.1
-    /// hartree, against the 1e-7 and 1e-8 bars (`docs/hessian.md`, "The
-    /// bars").
-    pub tolerance: f64,
-    /// The most sweeps a batch of the CPHF takes, at least 1; a column
-    /// still above the tolerance after them fails the run with
-    /// `MaxIterationsExceeded`, naming the step. Default 100.
-    pub max_iterations: usize,
-    /// The CPHF's product from the explicit orbital Hessian, its
-    /// two-electron part `4 (ai|bj) − (ab|ij) − (aj|bi)` built once from
-    /// the MO store into a triangle on the host heap, `(n_vir n_occ)² / 2`
-    /// doubles, and each sweep a pass over it, in place of a pass over the
-    /// fitted tensor (`docs/hessian.md`, "The explicit orbital Hessian").
-    /// Set true, the plan refuses the store past the host cap, naming its
-    /// bytes; false, the products are `mo_store_product`'s. Absent, the
-    /// default: off under `calculation = "hessian"`, and under
-    /// `"mp2_hessian"`, whose CPHF stops at 1e-10, on where the triangle
-    /// and the MO store fit the host cap, else off
-    /// (`docs/mp2_hessian.md`, "Config").
-    pub explicit_orbital_hessian: Option<bool>,
-    /// The CPHF's products from the MO store: each sweep's `M U` and
-    /// G(D_S^x) contracted from its blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`,
-    /// the vir-occ and occ-occ blocks alone, in place of a J/K pass over
-    /// the fitted tensor that forms each density's whole `n_ao²` J and K
-    /// (`docs/hessian.md`, "The CPHF's product from the MO store"). The
-    /// `mo_store` step, which `hessian_response` asks the plan for, builds
-    /// the store for it, about one more packed B on the host heap.
-    /// `explicit_orbital_hessian` takes the sweeps' products before it.
-    /// Default true: a plan the host cap refuses with the store is refused,
-    /// `Allocation` naming the key, the store's bytes and the cap; false,
-    /// the fitted passes.
-    pub mo_store_product: bool,
-    /// The highest order of the moments whose derivatives by the nuclei
-    /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
-    /// intensities; 2 the quadrupole's too and 3 the octupole's, written
-    /// to `hessian.json` as `quadrupole_derivative` and
-    /// `octupole_derivative` (`docs/hessian.md`, "Intensities"). Each
-    /// order's moments are response columns of their own in the last
-    /// batch's CPHF, 6 more at 2 and 16 at 3, read in the stationary form
-    /// as the dipole's are. Default 1.
-    pub moment_derivatives: usize,
-    /// The most bytes of the one-electron second derivatives held at once
-    /// (`docs/hessian.md`, "The one-electron store"). Past it,
-    /// `hessian_shell` holds their first derivatives alone and
-    /// `one_electron_hessian` builds and contracts the second a run of
-    /// atoms at a time, each run's S, T and V within it (an atom past it a
-    /// run alone), in its pinned scratch, to the same Hessian; and the most
-    /// bytes of S's, T's and V's first derivatives held: past it
-    /// `hessian_shell` holds `M¹` alone of them and `hessian_response`
-    /// builds each batch's S^x, T^x and V^x. Absent, the whole store is
-    /// held when it fits the host cap, and otherwise the runs are of
-    /// 256 MiB. `one_electron_cubic` holds the first-order weights D^z
-    /// and W^z of as many coordinates at a time as fit the same bytes,
-    /// 256 MiB absent, one coordinate at the least.
-    pub one_electron_bytes: Option<u64>,
-    /// τ, the fitted pair norm `‖L⁻¹ (ij|P)‖` under which `df_hessian`'s
-    /// cross terms drop an occupied pair: set, positive, the cross terms
-    /// run over Pipek-Mezey orbitals sorted along the molecule's long
-    /// axis, each batch of columns over the rows that have a pair at or
-    /// past τ with one of its columns, gathered (`docs/hessian.md`, "The
-    /// passes", item 2). Absent, the default, every pair in the canonical
-    /// orbitals: no τ keeps a bar on every molecule, since the dropped
-    /// pairs' sum grows with its length and the pair norms do not bound
-    /// it (`docs/hessian.md`, "The bars").
-    pub cross_pair_threshold: Option<f64>,
-    /// Whether `hessian_response` keeps the first-order Fock matrix
-    /// `F^[x] = F^(x) + G(D^x)` and S^x whole in the MO basis, every block,
-    /// `D^x` the total first-order density, among its `Output` and files
-    /// (`docs/hessian.md`, "What it holds"): one more fitted J/K pass a
-    /// batch, and two `n_mo² × 3 n_atom` stacks on the host heap. A
-    /// calculation whose later step reads them sets it; set by hand, a
-    /// Hessian's run exports them. Refused beside `calculation =
-    /// "mp2_hessian"`, whose chain keeps F^(x) and G(D^x) apart. Default
-    /// false.
-    pub first_order_fock: bool,
-    /// Whether the `hessian` step reads its files from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `hessian` step writes its files at its end, `hessian.json` and `hessian.npy`;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl Default for HessianTable {
-    fn default() -> Self {
-        HessianTable {
-            terms: false,
-            tolerance: 1e-6,
-            max_iterations: 100,
-            explicit_orbital_hessian: None,
-            mo_store_product: true,
-            moment_derivatives: 1,
-            one_electron_bytes: None,
-            cross_pair_threshold: None,
-            first_order_fock: false,
-            load: false,
-            write: None,
-            at: String::new(),
-        }
-    }
-}
-
-impl HessianTable {
-    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line, and
-    /// a tolerance that is not a positive finite number, a
-    /// `max_iterations` of 0 or a `moment_derivatives` outside 1 to the
-    /// moment integrals' highest order, `InvalidConfig` naming the key.
-    fn check(&self, molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [hessian] is the closed-shell DF-RHF \
-                 Hessian",
-                molecule.at, molecule.multiplicity
-            )));
-        }
-        let at = &self.at;
-        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [hessian] tolerance = {}, which is not a positive finite number",
-                self.tolerance
-            )));
-        }
-        if self.max_iterations == 0 {
-            return Err(Error::config(format!(
-                "{at}: [hessian] max_iterations is at least 1"
-            )));
-        }
-        if let Some(tau) = self.cross_pair_threshold
-            && !(tau > 0.0 && tau.is_finite())
-        {
-            return Err(Error::config(format!(
-                "{at}: [hessian] cross_pair_threshold = {tau}, which is not a positive finite \
-                 number"
-            )));
-        }
-        let most = fb_integrals_host::r_moment::MAX_ORDER;
-        if !(1..=most).contains(&self.moment_derivatives) {
-            return Err(Error::config(format!(
-                "{at}: [hessian] moment_derivatives = {}, not between 1 (the dipole) and {most} \
-                 (the octupole)",
-                self.moment_derivatives
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[cubic]`: the analytic cubic force constants of the closed-shell
-/// DF-RHF, after the Hessian (`docs/cubic.md`, "Config"), every key at its
-/// default when absent. `calculation = "cubic"` reads it beside
-/// `[hessian]`, whose `first_order_fock` it sets and whose `tolerance`
-/// defaults to 1e-10 beside it, a set value kept: the 2n + 1 cubic is first
-/// order in the CPHF's residual (`docs/cubic.md`, "The CPHF's residual").
-/// Setup refuses, `Unsupported`: an open shell, at `[molecule]`'s spin
-/// line; a basis past the cubic kernels' reach
-/// ([`EriManager::cubic_reach`]); and `[hessian] cross_pair_threshold`,
-/// whose localized pairs the first-order stores do not take. `[hessian]
-/// first_order_fock = false` beside it is refused, `InvalidConfig`.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::Config;
-///
-/// let base = "calculation = \"cubic\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(!config.cubic.unwrap().terms);
-/// let hessian = config.hessian.unwrap();
-/// assert_eq!((hessian.tolerance, hessian.first_order_fock), (1e-10, true));
-/// let set = format!("{base}[hessian]\ntolerance = 1e-8\n[cubic]\nterms = true\n");
-/// let config = Config::parse(&set, Path::new(".")).unwrap();
-/// assert_eq!(config.hessian.unwrap().tolerance, 1e-8);
-/// assert!(config.cubic.unwrap().terms);
-/// ```
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct CubicTable {
-    /// The four groups E3, E2, E1 and E0 apart: `cubic.json`'s `terms`,
-    /// each group's norm and, where it has them, its Coulomb and exchange
-    /// parts', and `cubic_<group>.npy` beside the sum. Default false: the
-    /// sum alone.
-    pub terms: bool,
-    /// Whether the `cubic` step reads `cubic.npy` and `cubic.json` from
-    /// the run's input instead of summing the groups. Default false.
-    pub load: bool,
-    /// Whether the `cubic` step writes its files at its end; absent, the
-    /// step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl CubicTable {
-    /// Refuse an open shell and `[hessian] cross_pair_threshold`,
-    /// `Unsupported`, a basis past [`EriManager::cubic_reach`], and
-    /// `[hessian] first_order_fock = false`, `InvalidConfig`.
-    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [cubic] is the closed-shell DF-RHF cubic \
-                 force constants",
-                config.molecule.at, config.molecule.multiplicity
-            )));
-        }
-        let at = &self.at;
-        if let Some(hessian) = config.hessian.as_ref() {
-            if hessian.cross_pair_threshold.is_some() {
-                return Err(Error::unsupported(format!(
-                    "{}: [hessian] cross_pair_threshold beside [cubic], whose first-order \
-                     stores take every occupied pair",
-                    hessian.at
-                )));
-            }
-            if !hessian.first_order_fock {
-                return Err(Error::config(format!(
-                    "{}: [hessian] first_order_fock = false beside [cubic], whose steps read \
-                     its stacks",
-                    hessian.at
-                )));
-            }
-        }
-        if config.eri.as_ref().is_some_and(|e| e.mode == EriMode::Df) {
-            EriManager::cubic_reach(&dims.eri)
-                .map_err(|e| e.with_context(format!("{at}: [cubic]")))?;
-        }
-        Ok(())
-    }
-}
-
 /// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
 /// DF-RHF, over the SCF's own fitted ERI, every key at its default when
 /// absent (`docs/mp2.md`, "Config"). There is no aux basis of its own: the
@@ -2400,6 +1988,44 @@ impl Config {
         self.tables.at(S::TABLE).is_some()
     }
 
+    /// Whether the config asks for step `S`'s table: `calculation`'s row
+    /// reads it, or, with no `calculation`, the document wrote it
+    /// ([`Config::written`]).
+    pub(crate) fn requests<S: Entry>(&self) -> bool {
+        (self.calculation).map_or_else(|| self.written::<S>(), |c| c.row().1.contains(&S::TABLE))
+    }
+
+    /// Step `S`'s options, as [`Shared`]'s are read: the table as parsed,
+    /// as [`Config::set_table`] set it, or its defaults.
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use fb_steps::{Config, HessianStep};
+    ///
+    /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+    /// let mut config = Config::parse(text, Path::new(".")).unwrap();
+    /// assert_eq!(config.options::<HessianStep>().tolerance, 1e-6);
+    /// config.options_mut::<HessianStep>().tolerance = 1e-9;
+    /// assert_eq!(config.options::<HessianStep>().tolerance, 1e-9);
+    /// ```
+    ///
+    /// # Panics
+    /// For a step whose table is still a field of `Config`, which the
+    /// registry does not parse.
+    #[must_use]
+    pub fn options<S: Entry>(&self) -> &S::Options {
+        self.tables.get::<S>()
+    }
+
+    /// Step `S`'s options to change in place, as a test changes a key of
+    /// a parsed table; whether the document wrote the table is unchanged.
+    ///
+    /// # Panics
+    /// As [`Config::options`].
+    pub fn options_mut<S: Entry>(&mut self) -> &mut S::Options {
+        self.tables.get_mut::<S>()
+    }
+
     /// Step table `table` set in code, as a test builds a config: `keys`,
     /// TOML, parsed as the document's table of that name is, through the
     /// registry, in place of the table parsed or its defaults. No plan is
@@ -2435,7 +2061,7 @@ impl Config {
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
     /// table's `write` where spelled, else the step's default, true for
-    /// `scf`, `localization`, `stability`, `gradient`, `hessian`, `mp2` and the step
+    /// `scf`, `localization`, `stability`, `gradient`, `hessian`, `cubic`, `mp2` and the step
     /// `calculation` names (`overlap`, `guess`), and `mp2_gradient` under
     /// `"mp2_hessian"`, false for every other
     /// step and for a name with no table (`docs/step_files.md`, "What is
@@ -2456,7 +2082,10 @@ impl Config {
     #[must_use]
     pub fn writes(&self, step: &str) -> bool {
         let (writes, write) = match registry::parsed(step) {
-            Some(row) => (false, (row.write)(self)),
+            Some(row) => (
+                matches!(row.table, "gradient" | "hessian" | "cubic"),
+                (row.write)(self),
+            ),
             None => match OPTIONAL_TABLES.iter().find(|t| t.name == step) {
                 Some(table) => (table.writes, (table.write)(self)),
                 None => return false,
@@ -2577,15 +2206,15 @@ impl Config {
         if config.calculation.is_none() {
             // With no calculation the tables present plan the steps; a
             // step table whose step they do not plan is refused.
-            let span_of = |name: &str| {
-                OPTIONAL_TABLES
-                    .iter()
-                    .find(|t| t.name == name)
-                    .and_then(|t| (t.span)(&spans))
+            let written = |name: &str| {
+                config.tables.at(name).is_some()
+                    || (OPTIONAL_TABLES.iter())
+                        .find(|t| t.name == name)
+                        .is_some_and(|t| (t.span)(&spans).is_some())
             };
             for table in &OPTIONAL_TABLES {
                 if let (Some(span), Some(with)) = ((table.span)(&spans), table.planned_with)
-                    && span_of(with).is_none()
+                    && !written(with)
                 {
                     return Err(Error::config(format!(
                         "{file}:{}: [{}] is set, but no [{with}] plans its step",
@@ -2596,7 +2225,7 @@ impl Config {
             }
             for (table, at) in config.tables.written() {
                 if let Some(with) = planned_with(table)
-                    && span_of(with).is_none()
+                    && !written(with)
                 {
                     return Err(Error::config(format!(
                         "{at}: [{table}] is set, but no [{with}] plans its step"
@@ -2642,22 +2271,18 @@ impl Config {
         // `"mp2_hessian"` is first order in the CPHF's residual: its
         // tolerance's default is tighter (`docs/mp2_hessian.md`, "The
         // bars").
-        if config.calculation == Some(Calculation::Mp2Hessian)
-            && let Some(hessian) = config.hessian.as_mut()
-            && !(spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get("tolerance").is_some())
-        {
-            hessian.tolerance = crate::steps::mp2::hessian::CPHF_TOLERANCE;
+        let spelled =
+            |key: &str| (spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get(key).is_some());
+        if config.calculation == Some(Calculation::Mp2Hessian) && !spelled("tolerance") {
+            config.options_mut::<HessianStep>().tolerance =
+                crate::steps::mp2::hessian::CPHF_TOLERANCE;
         }
         // `[cubic]` reads `hessian_response`'s first-order stacks, and is
         // first order in the CPHF's residual: the flag set, the tolerance's
         // default tighter, each where not spelled (`docs/cubic.md`,
         // "Config").
-        if config.cubic.is_some()
-            && let Some(hessian) = config.hessian.as_mut()
-        {
-            let spelled = |key: &str| {
-                (spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get(key).is_some())
-            };
+        if config.requests::<CubicStep>() {
+            let hessian = config.options_mut::<HessianStep>();
             if !spelled("first_order_fock") {
                 hessian.first_order_fock = true;
             }
@@ -2666,10 +2291,11 @@ impl Config {
             }
         }
         // `[hessian] terms` reads the gradient pass's split W.
-        if config.hessian.as_ref().is_some_and(|h| h.terms)
-            && let Some(gradient) = config.gradient.as_mut()
+        if config.requests::<HessianStep>()
+            && config.requests::<GradientStep>()
+            && config.options::<HessianStep>().terms
         {
-            gradient.terms = true;
+            config.options_mut::<GradientStep>().terms = true;
         }
         Ok(config)
     }
@@ -2775,15 +2401,8 @@ impl Shared {
     /// Step `S`'s options (`docs/step.tmp.md`, "Options"): its table as
     /// the config wrote it, or its defaults where it did not
     /// ([`Config::written`]).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the steps with keys of their own read it as their tables convert"
-        )
-    )]
     pub(crate) fn options<S: Entry>(&self) -> &S::Options {
-        self.config.tables.get::<S>()
+        self.config.options::<S>()
     }
 
     /// The host integrals' pool, `[resources] host_compute_threads` threads: a host
@@ -2884,8 +2503,9 @@ impl MainBus {
     /// an `output` that exists, an `input` that is not a directory
     /// ([`Config::output`]). Then the readers' refusals;
     /// [`MoleculeTable::occupations`]'s; an
-    /// optional table's, [`GuessTable`]'s, [`GradientTable`]'s and
-    /// [`Mp2Table`]'s, and a
+    /// optional table's, [`GuessTable`]'s, [`Mp2Table`]'s and a step's
+    /// table's the registry parses, [`GradientTable`](crate::GradientTable)'s
+    /// among them, and a
     /// value of `[eri]`, `[scf]` or `[localization]` out of range, each at
     /// its table's line, before
     /// anything is allocated; a config
@@ -2924,7 +2544,7 @@ impl MainBus {
         for table in &OPTIONAL_TABLES {
             (table.check)(&config, &dims)?;
         }
-        for row in STEPS.iter().filter(|r| r.parsed) {
+        for row in STEPS.iter().rev().filter(|r| r.parsed) {
             (row.check)(&config, &dims)?;
         }
         let e_nuc = fb_basis::molecule::nuclear_repulsion_energy(&molecule);

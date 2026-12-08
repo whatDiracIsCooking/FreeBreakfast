@@ -33,7 +33,7 @@ use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, read_file, read_record, table, write_file};
+use crate::steps::{Entry, GPU0, StepKind, read_file, read_record, write_file};
 use crate::write::write_json;
 
 /// The three parts by name, in the order [`Mp2HessianOutput::terms`]
@@ -234,11 +234,11 @@ impl Step<MainBus> for Mp2HessianStep {
     /// and, under `[hessian] terms`, the three parts on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[hessian]`, and for a load beside
-    /// `[hessian] terms` or a `hessian.json` that is not the record;
-    /// syevd's size query's failure.
+    /// `InvalidConfig` for a load beside `[hessian] terms` or a
+    /// `hessian.json` that is not the record; syevd's size query's
+    /// failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianOutput> {
-        let options = table::<Self, _>(shared.config.hessian.as_ref())?;
+        let options = shared.options::<crate::HessianStep>();
         if shared.config.loads(Self::NAME) {
             if options.terms {
                 return Err(Error::config(

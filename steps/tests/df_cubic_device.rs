@@ -130,7 +130,9 @@ fn budgeted(
     backing: Backing,
 ) -> Result<(Plan<MainBus>, Executor)> {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.hessian.as_mut().expect("[hessian]").first_order_fock = true;
+    config
+        .options_mut::<fb_steps::HessianStep>()
+        .first_order_fock = true;
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)

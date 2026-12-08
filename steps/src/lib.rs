@@ -151,10 +151,9 @@ use crate::registry::Entry;
 
 pub use bus::MultipolesTable;
 pub use bus::{
-    BasisTable, Calculation, Config, CubicTable, Dims, EriMode, EriTable, GradientTable,
-    GuessTable, GuessType, HessianTable, LocalizationMode, LocalizationTable, MainBus,
-    MoleculeTable, Mp2Table, ResourcesTable, ScfTable, Shared, StabilityKind, StabilityTable,
-    StepTable,
+    BasisTable, Calculation, Config, Dims, EriMode, EriTable, GuessTable, GuessType,
+    LocalizationMode, LocalizationTable, MainBus, MoleculeTable, Mp2Table, ResourcesTable,
+    ScfTable, Shared, StabilityKind, StabilityTable, StepTable,
 };
 /// The conventional ERI's manager, `eri`'s with `[eri] mode =
 /// "conventional"` ([`Eri`]).
@@ -166,13 +165,15 @@ pub use fb_integrals::df_eri::{
     ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
+pub use steps::cubes::CubicTable;
 pub use steps::cubic::{CubicOutput, CubicStep};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
 pub use steps::eri::{Eri, EriStep};
 pub use steps::gradient::df::{DfGradientOutput, DfGradientStep};
-pub use steps::gradient::sum::{GradientOutput, GradientStep};
+pub use steps::gradient::sum::{GradientOutput, GradientStep, GradientTable};
 pub use steps::guess::{GuessOutput, GuessStep};
+pub use steps::hessian::HessianTable;
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
 pub use steps::hessian::sum::{HessianOutput, HessianStep};
 pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
@@ -294,13 +295,13 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             let fitted = [
                 (
                     DfGradientStep::NAME,
-                    config.gradient.is_some() && !mp2_gradient,
+                    config.requests::<GradientStep>() && !mp2_gradient,
                 ),
                 (
                     DfHessianStep::NAME,
-                    config.hessian.is_some() && !mp2_hessian,
+                    config.requests::<HessianStep>() && !mp2_hessian,
                 ),
-                (HessianResponseStep::NAME, config.hessian.is_some()),
+                (HessianResponseStep::NAME, config.requests::<HessianStep>()),
                 (Mp2DfGradientStep::NAME, mp2_gradient),
             ];
             if config.conventional()
@@ -317,7 +318,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             // (#2583). Its table requests nothing, and is refused where
             // nothing does (`docs/step.tmp.md`, "Reads and the optional
             // read").
-            let gradient = config.gradient.is_some() && !mp2_gradient;
+            let gradient = config.requests::<GradientStep>() && !mp2_gradient;
             if steps::mo_store::wanted(config) {
                 add(d, shared, MoStoreStep)?;
             } else if config.written::<MoStoreStep>() {
@@ -334,7 +335,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             // `"mp2_hessian"` takes the DF-RHF Hessian's response with its
             // whole stacks, and none of its other steps
             // (`docs/mp2_hessian.md`, "Steps").
-            if config.hessian.is_some() {
+            if config.requests::<HessianStep>() {
                 add(d, shared, HessianShellStep)?;
                 add(d, shared, HessianResponseStep)?;
                 if !mp2_hessian {
@@ -345,7 +346,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             }
             // The cubic after the Hessian, over its first-order stacks
             // (`docs/cubic.md`, "Steps").
-            if config.cubic.is_some() {
+            if config.requests::<CubicStep>() {
                 add(d, shared, OneElectronCubicStep)?;
                 add(d, shared, DfCubicStep)?;
                 add(d, shared, CubicResponseStep)?;
