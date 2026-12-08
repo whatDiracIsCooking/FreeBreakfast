@@ -1,7 +1,8 @@
 //! `ccsd RUN_DIR [--max-iterations N] [--diis-space N] [--check REF.json]
-//! [--gradient XYZ [--basis NAME] [--aux NAME]]`:
+//! [--gradient XYZ [--basis NAME] [--aux NAME] [--hessian]]`:
 //! the closed-shell DF-CCSD energy from a `free-breakfast` run's files,
-//! and with `--gradient` its analytic nuclear gradient.
+//! with `--gradient` its analytic nuclear gradient, and with `--hessian`
+//! its analytic nuclear Hessian too.
 //!
 //! `RUN_DIR` is the output of a run with `[mo_store] write = true` (see
 //! `water.toml`): its `scf.json` (the DF-RHF energy, `n_beta`),
@@ -12,8 +13,11 @@
 //! default). Every orbital is correlated (no frozen core). With `--check`,
 //! the MP2 and CCSD correlation energies are compared with the file's
 //! `mp2`, `ccsd` and `tolerance`, and the gradient with its `gradient` and
-//! `gradient_tolerance` when it has them; the exit status says whether
-//! everything is within its bar.
+//! `gradient_tolerance` when it has them, and the Hessian with its
+//! `hessian` and `hessian_tolerance`; the exit status says whether
+//! everything is within its bar. The Hessian also reads the run's own
+//! DF-RHF Hessian, `hessian.npy`, when there is one, and holds the SCF's
+//! Hessian by this crate's path to it.
 
 // The workspace's clippy.toml reaches this crate from the root: its
 // disallowed methods are rules for a step (no host sync inside one, memory
@@ -23,6 +27,7 @@
 mod ccsd;
 mod derivatives;
 mod gpu;
+mod hessian;
 mod lambda;
 mod npy;
 mod rdm;
@@ -145,6 +150,8 @@ fn run() -> Result<bool> {
     let mut xyz: Option<PathBuf> = None;
     let mut basis = "cc-pvdz".to_owned();
     let mut aux = "cc-pvdz-jkfit".to_owned();
+    let mut want_hessian = false;
+    let mut tight = false;
     while !args.is_empty() {
         let a = args.remove(0);
         let mut value = |name: &str| -> Result<String> {
@@ -162,14 +169,29 @@ fn run() -> Result<bool> {
             "--gradient" => xyz = Some(PathBuf::from(value(&a)?)),
             "--basis" => basis = value(&a)?,
             "--aux" => aux = value(&a)?,
+            "--hessian" => want_hessian = true,
+            "--tight" => tight = true,
             _ if a.starts_with("--") => return Err(format!("unknown flag {a}")),
             _ => dir = Some(PathBuf::from(a)),
         }
     }
     let dir = dir.ok_or(
         "usage: ccsd RUN_DIR [--max-iterations N] [--diis-space N] [--check REF.json] \
-         [--gradient XYZ [--basis NAME] [--aux NAME]]",
+         [--gradient XYZ [--basis NAME] [--aux NAME] [--hessian] [--tight]]",
     )?;
+    if want_hessian && xyz.is_none() {
+        return Err("--hessian takes --gradient XYZ".into());
+    }
+    // The Hessian's error is first order in the amplitudes' and Λ's
+    // residuals (its form holds L = E only where the amplitudes solve their
+    // equations, and drops L's gradient in t), so it converges both
+    // tighter; `--tight` does the same for a gradient alone, the
+    // finite-difference reference's (reference/hessian_reference.py).
+    let tight = tight || want_hessian;
+    if tight {
+        opt.amplitude_tolerance = opt.amplitude_tolerance.min(1e-10);
+        opt.energy_tolerance = opt.energy_tolerance.min(1e-12);
+    }
     let (x, e_scf) = read_inputs(&dir)?;
     println!(
         "nocc {} | nvir {} | naux {} | E(DF-RHF) = {e_scf:.12}",
@@ -224,6 +246,7 @@ fn run() -> Result<bool> {
             out,
             (&xyz, &basis, &aux),
             reference.as_deref(),
+            (want_hessian, tight),
         )?;
     }
     Ok(ok)
@@ -236,10 +259,18 @@ fn run() -> Result<bool> {
 /// binary's, so the two differ by the SCF's convergence and rounding.
 const SCF_GRADIENT_BAR: f64 = 1e-8;
 
+/// The bar the SCF's Hessian through this crate's path is held to against
+/// the run's `hessian.npy`, hartree/bohr²: the same DF-RHF Hessian by
+/// another assembly, each side's CPHF at 1e-10 and its terms' rounding.
+const SCF_HESSIAN_BAR: f64 = 1e-8;
+
 /// Λ, the densities, the response and the derivatives: the gradient at
 /// the converged amplitudes in `out`, printed, written to
 /// `RUN_DIR/ccsd_gradient.json`, and checked against `reference` where it
-/// has one. Whether the solves converged and every check passed.
+/// has one; with `want_hessian` the Hessian after it likewise, into
+/// `RUN_DIR/ccsd_hessian.json`. Whether the solves converged and every
+/// check passed.
+#[allow(clippy::too_many_lines)]
 fn gradient(
     gpu: &gpu::Gpu,
     dir: &Path,
@@ -247,6 +278,7 @@ fn gradient(
     out: ccsd::Outcome<'_>,
     (xyz, basis, aux): (&Path, &str, &str),
     reference: Option<&str>,
+    (want_hessian, tight): (bool, bool),
 ) -> Result<bool> {
     let start = std::time::Instant::now();
     let eps_dev = &out.eps;
@@ -256,7 +288,7 @@ fn gradient(
         (eps_dev, &x.eps),
         &out.t1,
         &out.t2,
-        (100, 8, 1e-9),
+        (100, 8, if tight { 1e-11 } else { 1e-9 }),
         |it, norm| println!("lambda {it:3}  |dl| = {norm:.3e}"),
     )?;
     let mut ok = lambda.converged;
@@ -272,11 +304,10 @@ fn gradient(
     );
     let d = rdm::one_particle(gpu, &out.t1, &out.t2, &lambda.l1, &lambda.l2)?;
     let gamma = rdm::two_particle(gpu, &out.t1, &out.t2, &lambda.l1, &lambda.l2, &d)?;
-    drop(lambda);
-    let (cc, hf, report) = response::relax(gpu, &out.eris, &x.eps, (&d, &gamma), out.ccsd, 1e-10)?;
+    let (cc, hf, report, zeroth) =
+        response::relax(gpu, &out.eris, &x.eps, (&d, &gamma), out.ccsd, 1e-10)?;
     drop((d, gamma));
     let partner = response::store_layout(gpu, &response::whole_b(gpu, &out.eris)?)?;
-    drop(out);
     gpu.sync()?;
     let time_densities = start.elapsed().as_secs_f64();
     println!(
@@ -298,8 +329,9 @@ fn gradient(
             x.nocc + x.nvir
         ));
     }
-    let terms = derivatives::gradients(&sys, &c, partner, &[&cc, &hf])?;
+    let integrals = derivatives::derivatives(&sys, &c, partner, &[&cc, &hf], want_hessian)?;
     let time_derivatives = start.elapsed().as_secs_f64();
+    let terms = &integrals.gradients;
     let (g_cc, g_hf) = (terms[0].total(), terms[1].total());
     println!("DF-CCSD gradient, hartree/bohr:");
     for (a, row) in g_cc.chunks(3).enumerate() {
@@ -348,6 +380,152 @@ fn gradient(
         ok &= pass;
         println!(
             "check gradient: |diff| {diff:.2e} {} {tol:.0e}",
+            if pass { "<=" } else { ">" }
+        );
+    }
+    if want_hessian {
+        let ground = hessian::Ground {
+            e: &out.eris,
+            eps: &x.eps,
+            eps_dev: &out.eps,
+            t1: &out.t1,
+            t2: &out.t2,
+            l1: &lambda.l1,
+            l2: &lambda.l2,
+            zeroth: &zeroth,
+        };
+        ok &= nuclear_hessian(gpu, dir, &sys, &ground, &integrals, reference)?;
+    }
+    Ok(ok)
+}
+
+/// The Hessian at the gradient's densities: printed, written to
+/// `RUN_DIR/ccsd_hessian.json` (symmetrized, with its parts as formed),
+/// the SCF's checked against the run's `hessian.npy` and the CCSD one
+/// against `reference`'s `hessian` where they are. Whether every check
+/// passed.
+#[allow(clippy::too_many_lines)]
+fn nuclear_hessian(
+    gpu: &gpu::Gpu,
+    dir: &Path,
+    sys: &derivatives::System,
+    ground: &hessian::Ground<'_, '_>,
+    integrals: &derivatives::Derivatives,
+    reference: Option<&str>,
+) -> Result<bool> {
+    let first = integrals.first.as_ref().ok_or("no first-order integrals")?;
+    let n_aux = sys.aux.nao_sphe() as usize;
+    let packed = fb_integrals_host::df_metric::metric(&sys.aux);
+    let mut metric = vec![0.0; n_aux * n_aux];
+    for p in 0..n_aux {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p * n_aux + r] = v;
+            metric[r * n_aux + p] = v;
+        }
+    }
+    let fit = hessian::Fit {
+        aux_atoms: sys.aux_atoms(),
+        metric,
+    };
+    let h = hessian::hessian(
+        gpu,
+        ground,
+        first,
+        [&integrals.explicit[0], &integrals.explicit[1]],
+        &fit,
+        &hessian::Tolerances {
+            cphf: 1e-10,
+            amplitudes: 1e-10,
+        },
+        |line| println!("{line}"),
+    )?;
+    let r = &h.report;
+    let n3 = 3 * sys.n_atom();
+    let transposed = |m: &[f64], k: usize| m[(k % n3) * n3 + k / n3];
+    let asymmetry = (0..n3 * n3)
+        .map(|k| (h.ccsd[k] - transposed(&h.ccsd, k)).abs())
+        .fold(0.0, f64::max);
+    let symmetric: Vec<f64> = (0..n3 * n3)
+        .map(|k| 0.5 * (h.ccsd[k] + transposed(&h.ccsd, k)))
+        .collect();
+    let mut sum_rule = 0.0f64;
+    for xx in 0..n3 {
+        for kk in 0..3 {
+            let s: f64 = (0..n3 / 3).map(|a| symmetric[xx * n3 + 3 * a + kk]).sum();
+            sum_rule = sum_rule.max(s.abs());
+        }
+    }
+    println!(
+        "hessian: CPHF at most {} sweeps, residual {:.1e} | f^x_ai {:.1e} | t^x at most {} \
+         iterations, |dt| {:.1e} | stencils {:.1e} | dPhi.t^x {:.1e} | response {:.3} s, \
+         pairs {:.3} s",
+        r.cphf.0,
+        r.cphf.1,
+        r.brillouin,
+        r.amplitudes.0,
+        r.amplitudes.1,
+        r.stencil,
+        r.stationarity,
+        r.time_response,
+        r.time_pairs
+    );
+    println!("DF-CCSD Hessian, hartree/bohr² (symmetrized):");
+    for row in symmetric.chunks(n3) {
+        let cells: Vec<String> = row.iter().map(|v| format!("{v:+.8}")).collect();
+        println!("  {}", cells.join(" "));
+    }
+    let largest = symmetric.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    println!("asymmetry {asymmetry:.1e} of max |H| {largest:.3e} | sum over atoms {sum_rule:.1e}");
+    let list = |v: &[f64]| {
+        v.iter()
+            .map(|x| format!("{x:.15e}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let names = [
+        "explicit",
+        "fit_cross",
+        "rotations_one",
+        "rotations_two",
+        "amplitudes",
+    ];
+    let parts: Vec<String> = names
+        .iter()
+        .zip(&h.parts)
+        .map(|(name, p)| format!("    \"{name}\": [{}]", list(p)))
+        .collect();
+    let json = format!(
+        "{{\n  \"hessian\": [{}],\n  \"asymmetry\": {asymmetry:.3e},\n  \"sum_rule\": \
+         {sum_rule:.3e},\n  \"parts\": {{\n{}\n  }}\n}}\n",
+        list(&symmetric),
+        parts.join(",\n")
+    );
+    let path = dir.join("ccsd_hessian.json");
+    std::fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+
+    let mut ok = true;
+    let run_hessian = dir.join("hessian.npy");
+    if run_hessian.exists() {
+        let (_, want) = npy::read(&run_hessian)?;
+        let diff = worst(&h.hf, &want);
+        let pass = diff <= SCF_HESSIAN_BAR;
+        ok &= pass;
+        println!(
+            "check scf hessian: |diff| {diff:.2e} {} {SCF_HESSIAN_BAR:.0e} against the run's",
+            if pass { "<=" } else { ">" }
+        );
+    }
+    if let Some(text) = reference
+        && text.contains("\"hessian\"")
+    {
+        let want = json_array(text, "hessian")?;
+        let tol = json_number(text, "hessian_tolerance")?;
+        let diff = worst(&symmetric, &want);
+        let pass = diff <= tol;
+        ok &= pass;
+        println!(
+            "check hessian: |diff| {diff:.2e} {} {tol:.0e}",
             if pass { "<=" } else { ">" }
         );
     }

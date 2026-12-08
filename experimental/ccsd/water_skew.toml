@@ -1,6 +1,6 @@
 # water.toml at a skewed water with no symmetry, so every component of
-# the gradient is checked, none zero by symmetry.
-calculation = "gradient"
+# the gradient and the Hessian are checked, none zero by symmetry.
+calculation = "hessian"
 output = ".run/water_skew"  # relative to this file; refused if it exists (run.sh clears it)
 
 [molecule]
@@ -20,3 +20,6 @@ commutator_tolerance = 1e-10
 
 [mo_store]
 write = true                  # mo_store_oo.npy, mo_store_vo.npy, mo_store_vv.npy
+
+[hessian]
+tolerance = 1e-10             # the CPHF's, as ccsd's own

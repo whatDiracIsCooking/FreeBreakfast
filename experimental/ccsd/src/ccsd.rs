@@ -100,6 +100,17 @@ impl<'g> Eris<'g> {
         let boo = gpu.upload(&[q, o, o], &x.b_oo)?;
         let bov = gpu.upload(&[q, o, v], &x.b_ov)?;
         let bvv = gpu.upload(&[q, v, v], &x.b_vv)?;
+        Self::from_blocks(gpu, boo, bov, bvv)
+    }
+
+    /// The seven blocks of `(pq|rs) = Σ_Q B_Q,pq B_Q,rs`, from B's three.
+    pub fn from_blocks(
+        gpu: &'g Gpu,
+        boo: Tensor<'g>,
+        bov: Tensor<'g>,
+        bvv: Tensor<'g>,
+    ) -> Result<Self> {
+        let (o, v) = (bov.dims[1], bov.dims[2]);
         let block = |spec: &str, l: &Tensor<'g>, r: &Tensor<'g>, dims: &[usize]| {
             let mut t = gpu.empty(dims)?;
             gpu.einsum(1.0, spec, l, r, 0.0, &mut t)?;
@@ -122,7 +133,7 @@ impl<'g> Eris<'g> {
 
 /// The correlation energy at `t1`, `t2`:
 /// `Σ τ_ijab [2 (ia|jb) − (ib|ja)]`.
-fn energy(gpu: &Gpu, e: &Eris<'_>, t1: &Tensor<'_>, t2: &Tensor<'_>) -> Result<f64> {
+pub fn energy(gpu: &Gpu, e: &Eris<'_>, t1: &Tensor<'_>, t2: &Tensor<'_>) -> Result<f64> {
     let tau = tau(gpu, t1, t2)?;
     let mut s = gpu.zeros(&[])?;
     gpu.einsum(2.0, "ijab,iajb->", &tau, &e.ovov, 0.0, &mut s)?;
@@ -144,11 +155,29 @@ pub fn add_symmetrized(gpu: &Gpu, s: f64, tmp: &Tensor<'_>, out: &mut Tensor<'_>
 }
 
 /// One Jacobi update: the new `t1`, `t2` from the old (PySCF's
-/// `rccsd.update_amps` at a canonical Fock matrix).
+/// `rccsd.update_amps` at a canonical Fock matrix): [`numerator`] over the
+/// denominators.
 fn update<'g>(
     gpu: &'g Gpu,
     e: &Eris<'_>,
     eps: &Tensor<'_>,
+    t1: &Tensor<'_>,
+    t2: &Tensor<'_>,
+) -> Result<(Tensor<'g>, Tensor<'g>)> {
+    let (mut t1n, mut t2n) = numerator(gpu, e, t1, t2)?;
+    gpu.divide_by_denominators(eps, &mut t1n, &mut t2n)?;
+    Ok((t1n, t2n))
+}
+
+/// The update's numerator N: every term of the amplitude equations but
+/// the Fock matrix's, so that at `f = diag(ε)` the residual is
+/// `R = N − D ∘ t`, D the denominators `ε_i − ε_a` and
+/// `ε_i + ε_j − ε_a − ε_b`. N is linear in the seven integral blocks of
+/// `e` (its B blocks are not read) and a polynomial of degree four in the
+/// amplitudes.
+pub fn numerator<'g>(
+    gpu: &'g Gpu,
+    e: &Eris<'_>,
     t1: &Tensor<'_>,
     t2: &Tensor<'_>,
 ) -> Result<(Tensor<'g>, Tensor<'g>)> {
@@ -256,8 +285,6 @@ fn update<'g>(
     add_symmetrized(gpu, -1.0, &tmp, &mut t2n)?;
     gpu.einsum(1.0, "bkci,kjac->ijab", &wvovo, t2, 0.0, &mut tmp)?;
     add_symmetrized(gpu, -1.0, &tmp, &mut t2n)?;
-
-    gpu.divide_by_denominators(eps, &mut t1n, &mut t2n)?;
     Ok((t1n, t2n))
 }
 
