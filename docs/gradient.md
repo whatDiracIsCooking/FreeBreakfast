@@ -806,16 +806,14 @@ Three steps of `fb-steps`, after the SCF:
   SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
   manager's lock and every GPU's; its scratch `gradient_scratch`'s bytes
   on every GPU, and the fitted pairs' store, W and the three-center
-  terms heap slabs of its `Output`. It reads `mo_store`, which every
-  plan with `df_gradient` holds, since a step's reads are its type's
-  ([`hessian.md`](hessian.md), "Steps"): where the store was built (a
-  Hessian's, by default) the pass takes A and u from its occupied block
-  and runs no pass one ("The passes"); where it was not (a gradient
-  alone, unless its `[mo_store]` table writes or loads the store, or a
-  Hessian whose plan fell back to the fitted passes),
-  `mo_store`'s `Output` is empty, it charged nothing and took no lock,
-  and pass one runs. Which it is comes from the graph and the store's
-  build, not from a key of its own. Its bytes are the same either way:
+  terms heap slabs of its `Output`. It reads `mo_store` optionally,
+  `Option<MoStoreStep>` ([`hessian.md`](hessian.md), "Steps";
+  [`step.tmp.md`](step.tmp.md), "Reads and the optional read"): where
+  the plan holds it (a Hessian's, by default) the pass takes A and u
+  from its occupied block and runs no pass one ("The passes"); where it
+  does not (a gradient alone, or a Hessian with `[hessian]
+  mo_store_product` and `explicit_orbital_hessian` off), pass one runs.
+  Which it is comes from the graph, not from a key of its own. Its bytes are the same either way:
   the fitted pairs, `naux × nocc²`, are its own, and A has no array
   beside them in either form.
 - **`gradient`**, a host step with no lock and no scratch:
