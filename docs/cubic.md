@@ -651,6 +651,7 @@ setup, budget mode and execute mode:
 |---|---|---|---|---|---|---|---|---|---|
 | water (3 atoms) | 24 / 116 / 5 | 0.029 s | 0.17 s | 0.055 s | 0.010 s | 0.63 s | 0.15 s | 0.001 s | 2.1 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 2.56 s | 0.77 s | 0.31 s | 15.6 s | 5.07 s | 0.010 s | 25.6 s |
+| gly5 (38 atoms), `[eri] mem_per_gpu = 4 GiB`, RTX A6000 | 379 / 1861 / 80 | 2 iterations, seeded | 308 s | not reached | 13.2 s | over 1,640 s, stopped | 1,639 s | not reached | stopped at 3,600 s |
 
 Benzene's `df_cubic` and `cubic_response` by group:
 
@@ -708,14 +709,45 @@ and the process's execute 48.0 s → 25.1 s. The 36 coordinates take six
 launch groups of six densities; `cubic.npy` moved by 4.1e-11 of its
 largest element, 1.35, the order of the kernels' adds.
 
+gly5 (`tests/data/gly5.xyz`) was timed on one RTX A6000 (sm_86, 48 GB),
+`devices = [0]`, the release binary at 0f9a67d8, on 2026-12-08 under the
+card's lock, at the keys above but `[eri] mem_per_gpu = 4 GiB`, its SCF
+seeded from a converged run's orbitals ([`testing.md`](testing.md),
+"Timing a step at molecule scale"), and stopped at a 60-minute cap. Its
+times are the steps' scope lines, which a stopped run prints where
+`timing.json` is never written. Its Hessian alone, `[scf]` with
+`[hessian]` at the CPHF's 1e-10 and the key unset, ran 329 s of
+execute: the CPHF 269 s in 25 sweeps, `df_hessian` 36.3 s.
+
+| gly5 | `[eri] mem_per_gpu` unset | 4 GiB |
+|---|---|---|
+| `hessian_response`: the CPHF, 25 sweeps; the derivative J/K | 294 s; 14.2 s | 294 s; 14.3 s |
+| `cubic_response`'s run, block of left factors, slab of `B^[z]` | 1 atom, 1, 1 atom | 6 atoms, 1, 1 atom |
+| E0's fit terms, and the time blocked in their syncs | **1,832 s**, 1,468 s | 687 s, 551 s |
+| E1's derivative J/K | 993 s | **946 s** |
+| E0's MO products; E1's one-electron terms | 5.5 s; 0.93 s | 5.4 s; 0.89 s |
+| `cubic_response` | 2,832 s | 1,639 s |
+| `df_cubic`'s run | 2 of 114 coordinates | 7 of 114 coordinates |
+| `df_cubic` when stopped | over 1,315 s | over 1,640 s |
+| Device memory above the idle card, its peak | 6.9 GiB | 9.5 GiB |
+
+The unset run was stopped at a 75-minute cap. Neither run finished
+`df_cubic`, so E3's fit part, E2's explicit passes and E1's fit terms
+have no time at gly5; the step outlasted all of `cubic_response` at
+4 GiB. 4 GiB's host resident set peaked at 8.2 GiB.
+
 ## Open
 
 - **The cost.** Benzene's `df_cubic` is 15.6 s, led by E2's six explicit
   passes, 10.4 s; then `cubic_response`'s E1 derivative J/K, 4.2 s, E3's
   explicit pass, 3.2 s, E1's fit terms, 1.3 s, and E0's fit terms,
-  0.87 s. E1's exchange is O(N⁶) and E2's passes O(N⁵), so the order may
-  turn at a larger molecule: gly5's run, once its plan fits, names what
-  leads at molecule scale (#2853).
+  0.87 s. At gly5 the order turns ("What a run measured", #2853):
+  `df_cubic` is past 22 to 27 minutes unfinished at runs of 2 and 7 of
+  the 114 coordinates, the longest step at either limit, its groups
+  untimed; of the groups that finished, E1's derivative J/K leads at
+  4 GiB, 946 s, and E0's fit terms with the key unset, 1,832 s; the CPHF
+  at 1e-10 is third, 294 s. Which of `df_cubic`'s groups leads, and why
+  it outruns benzene's ×22 per explicit pass, is the next run's.
 - **gly5's plan.** The packer overlaps the scratch of steps that hold
   the manager's lock (#2837), `df_cubic`'s and `cubic_response`'s among
   them, and the whole cubic plan for gly5 now fits the RTX 3080's device
@@ -732,7 +764,11 @@ largest element, 1.35, the order of the kernels' adds.
   before #2838; with the key unset it is still one atom, 4,447 transforms,
   about 1.9e14 multiply-adds, since the unset limit is raised to a run of
   one atom and no further. Column runs of C would not help: at the same
-  bytes they make the same transforms' products and calls.
+  bytes they make the same transforms' products and calls. Measured
+  (#2853): 1,832 s unset against 687 s at 4 GiB, 2.7× for the count's
+  4.9×, each about 80% blocked in its syncs; E0 alone costs the unset
+  run 19 minutes, so the unset limit's raise past a run of one atom is
+  owed, a default.
 - **The gate's budget.** The push gate's tier 4 on gfx1200 is past its
   five minutes since the cubic suites joined it, 324 s and 342 s at
   #2828 and #2829 (#2830).
