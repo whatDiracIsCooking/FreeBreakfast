@@ -108,6 +108,16 @@
 //!   density's term within 1e-11; and split on the first store, its two
 //!   terms the same. The two calls differ only by adding zeros and by the
 //!   order of the atomic adds, `√N ε`.
+//! - **The twin over an unfitted store** (#2938).
+//!   `EriManager::gradient_stores` against the hand sequence it replaces
+//!   (`fit`, the host's weight sum, `three_center`), a step each: on a
+//!   seeded `[S⁰ | T | Γ]` against `[T | 0 | 0]`, the MP2 Hessian's store
+//!   and tail, with the MP2 gradient's two pairs, split, the hand's `Wᴶ`
+//!   its `½ d dᵀ − ½ (d_rel dᵀ + d d_relᵀ)`; and on seven seeded stores
+//!   against partners of their own with no pair, fused, a fit a store.
+//!   The three-center terms within 1e-11, `√N ε` of the atomic adds; the
+//!   fitted store and each W within 1e-12 of its largest element, the
+//!   same products summed in another order, a few ε.
 
 #![allow(
     clippy::disallowed_macros,
@@ -202,6 +212,7 @@ struct Run {
     store: [Slot<StoreOutput>; 5],
     dens: Slot<DensOutput>,
     no_pair: Slot<NoPairOutput>,
+    stores: [Slot<StoresOutput>; 4],
 }
 
 impl Bus for Run {
@@ -595,6 +606,7 @@ fn run_on(
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
         no_pair: Slot::new(),
+        stores: std::array::from_fn(|_| Slot::new()),
     });
     if job == Job::Emulated && !bus.locks.emulate_fp64(53)? {
         println!("this backend has no fp64 emulation: the fit's product is native");
@@ -1272,6 +1284,7 @@ fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
         no_pair: Slot::new(),
+        stores: std::array::from_fn(|_| Slot::new()),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
@@ -1580,6 +1593,7 @@ fn water_run(devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
         no_pair: Slot::new(),
+        stores: std::array::from_fn(|_| Slot::new()),
     })
 }
 
@@ -2004,5 +2018,270 @@ fn pass_two_with_no_pair_is_the_pass_with_a_zero_pair() {
         let off = worst(got, want);
         println!("split, the {what} term: max |no pair − zero pair| = {off:.2e}");
         assert!(off <= SAME_BAR, "split, the {what} term: off by {off:e}");
+    }
+}
+
+/// What a probe of the twin over an unfitted store leaves
+/// ([`StoresProbe`]): its right factor and second density on gpu0, their
+/// staging, and on the host the fitted store, the three-center term, W and,
+/// with the pairs, the store's term and `Wᴷ` apart.
+struct StoresOutput {
+    r: DeviceBuf<f64>,
+    d2: DeviceBuf<f64>,
+    h_n2: Option<PinnedBuf<f64>>,
+    store: Vec<f64>,
+    three_center: Vec<f64>,
+    w: Vec<f64>,
+    exchange: [Vec<f64>; 2],
+}
+
+/// The densities of a stores probe: one with the pairs, [`DENSITIES`]
+/// with none.
+fn stores_densities(pairs: bool) -> usize {
+    if pairs { 1 } else { DENSITIES }
+}
+
+/// A stores probe's store and partner on `q` aux functions and `n`
+/// orbitals. With the pairs, the MP2 Hessian's: `[S⁰ | T | Γ]` seeded
+/// against `[T | 0 | 0]`, T the partner's first slab and S⁰ T plus a
+/// correction ([`store_and_partner`]); with none, [`DENSITIES`] seeded
+/// stores against partners of their own.
+fn stores_inputs(q: usize, n: usize, pairs: bool) -> (Vec<f64>, Vec<f64>) {
+    let per = N_OCC * n;
+    if pairs {
+        let (first, t) = store_and_partner(q, per);
+        let mut store = seeded(q, 3 * per, 29);
+        store[..q * per].copy_from_slice(&first);
+        store[q * per..2 * q * per].copy_from_slice(&t);
+        let mut partner = vec![0.0; 3 * q * per];
+        partner[..q * per].copy_from_slice(&t);
+        (store, partner)
+    } else {
+        store_and_partner(q, DENSITIES * per)
+    }
+}
+
+/// A reader of the manager that runs the gradient's second half over an
+/// unfitted store, by `EriManager::gradient_stores` when `TWIN` and by
+/// hand otherwise: with `PAIRS` the MP2 gradient's two pairs, `(d, D_rel)`
+/// and `(d_rel − d, D)`, d and d_rel seeded, split; without, no pair over
+/// [`DENSITIES`] stores, fused. A step each, since a call carves its
+/// scratch once a step.
+#[derive(Clone, Copy)]
+struct StoresProbe<const PAIRS: bool, const TWIN: bool>;
+
+impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN> {
+    const NAME: &'static str = match (PAIRS, TWIN) {
+        (true, true) => "twin, two pairs",
+        (true, false) => "by hand, two pairs",
+        (false, true) => "twin, no pair",
+        (false, false) => "by hand, no pair",
+    };
+    type Output = StoresOutput;
+    type Reads = (EriS,);
+
+    fn slot(bus: &Run) -> &Slot<StoresOutput> {
+        &bus.stores[2 * usize::from(PAIRS) + usize::from(TWIN)]
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoresOutput> {
+        let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
+        let fit = EriManager::fit_scratch(&s.dims, (0, 0));
+        let pairs = if PAIRS { 2 } else { 0 };
+        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, pairs, fit);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        let dens = stores_densities(PAIRS);
+        Ok(StoresOutput {
+            r: budget.device(0, n * n),
+            d2: budget.device(0, n * n),
+            h_n2: Some(budget.pinned(0, n * n)),
+            store: stores_inputs(q, n, PAIRS).0,
+            three_center: vec![0.0; dens * 3 * n_atom],
+            w: vec![0.0; dens * q * q],
+            exchange: if PAIRS {
+                [vec![0.0; 3 * n_atom], vec![0.0; q * q]]
+            } else {
+                [Vec::new(), Vec::new()]
+            },
+        })
+    }
+
+    fn run(
+        out: &mut StoresOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, N_OCC);
+        let mut h = out.h_n2.take().expect("the staging is home");
+        h.copy_from_slice(&factor_of(n));
+        let mut h = held.gpu(0).stream().upload(&mut out.r, h)?.sync()?;
+        h.copy_from_slice(&density_of(n));
+        out.h_n2 = Some(held.gpu(0).stream().upload(&mut out.d2, h)?.sync()?);
+        let partner = stores_inputs(q, n, PAIRS).1;
+        let (left, right) = (part(&out.r, 0, n * o), part(&out.r, 0, n * n));
+        // D_rel the right factor and D the second density: any `n_ao²`
+        // will do. d and d_rel seeded, and d_rel − d.
+        let (d_rel_density, density) = (part(&out.r, 0, n * n), part(&out.d2, 0, n * n));
+        let (d, d_rel) = (seeded(q, 1, 3), seeded(q, 1, 4));
+        let diff: Vec<f64> = d_rel.iter().zip(&d).map(|(r, d)| r - d).collect();
+        let pairs = if PAIRS {
+            Vec::from([(&d[..], d_rel_density), (&diff[..], density)])
+        } else {
+            Vec::new()
+        };
+        let manager = &view.read(EriS).manager;
+        let bases = (&s.basis, &s.aux);
+        let [g_k, w_k] = &mut out.exchange;
+        let apart = PAIRS.then_some((g_k.as_mut_slice(), w_k.as_mut_slice()));
+        if TWIN {
+            // Each pair beside its density's own fitted vector: D_rel's
+            // d_rel, D's d.
+            let coulomb: Vec<_> = pairs.iter().copied().zip([&d_rel[..], &d[..]]).collect();
+            return manager.gradient_stores(
+                &s.dims,
+                bases,
+                held,
+                scratch,
+                &coulomb,
+                (&mut out.store, &partner, left, right, -1.0),
+                GradientInto {
+                    three_center: &mut out.three_center,
+                    w: &mut out.w,
+                    exchange: apart,
+                },
+            );
+        }
+        // By hand: the fit a density, its tail with the last; the MP2
+        // gradient's Wᴶ; then pass two over the densities' slabs.
+        let per = q * o * n;
+        let dens = stores_densities(PAIRS);
+        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let g_k = match apart {
+            Some((g_k, w_k)) => {
+                manager.fit(
+                    &s.dims,
+                    held,
+                    &mut fit,
+                    usize::MAX,
+                    &mut out.store,
+                    &partner,
+                    w_k,
+                )?;
+                for (col, w) in out.w.chunks_mut(q).enumerate() {
+                    for (row, x) in w.iter_mut().enumerate() {
+                        *x = 0.5 * d[row] * d[col]
+                            - 0.5 * (d_rel[row] * d[col] + d[row] * d_rel[col]);
+                    }
+                }
+                Some(g_k)
+            }
+            None => {
+                for ((slab, of), w) in (out.store.chunks_exact_mut(per))
+                    .zip(partner.chunks_exact(per))
+                    .zip(out.w.chunks_exact_mut(q * q))
+                {
+                    manager.fit(&s.dims, held, &mut fit, usize::MAX, slab, of, w)?;
+                }
+                None
+            }
+        };
+        manager.three_center(
+            &s.dims,
+            bases,
+            held,
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, (0, 0))),
+            &pairs,
+            (&out.store[..per * dens], left, right, -1.0),
+            &mut out.three_center,
+            g_k,
+        )
+    }
+}
+
+/// `EriManager::gradient_stores` against the hand sequence it replaces, on
+/// water (`docs/mp2_gradient.md`, "The store"). With the MP2 gradient's two
+/// pairs over `[S⁰ | T | Γ]` against `[T | 0 | 0]`, split, and with no
+/// pair over seven stores, fused: each three-center term within 1e-11
+/// hartree/bohr, `√N ε` of the kernels' atomic adds, and the fitted store
+/// and each W, `Wᴷ` and `Wᴶ` apart or each density's sum, within 1e-12 of
+/// its largest element: the same products, `Wᴶ` summed pair by pair rather
+/// than in the MP2 gradient's closed form, a few ε.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_stores_twin_is_the_fit_the_weight_and_pass_two_by_hand() {
+    let bus = water_run(&[0], None);
+    let q = bus.shared.dims.n_aux;
+    let n_atom = bus.shared.basis.natoms() as usize;
+    let mut dag = Dag::new();
+    dag.add(EriS)
+        .add(StoresProbe::<true, true>)
+        .add(StoresProbe::<true, false>)
+        .add(StoresProbe::<false, true>)
+        .add(StoresProbe::<false, false>);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let relative = |what: &str, got: &[f64], want: &[f64]| {
+        let scale = largest(want);
+        assert!(scale > 1e-6, "{what} is not empty");
+        let off = worst(got, want) / scale;
+        println!("{what}: max |twin − hand| / largest = {off:.2e}");
+        assert!(
+            off <= 1e-12,
+            "{what}: off the hand's by {off:e} of its largest"
+        );
+    };
+    let absolute = |what: &str, got: &[f64], want: &[f64]| {
+        assert!(largest(want) > 1e-3, "{what} is not empty");
+        let off = worst(got, want);
+        println!("{what}: max |twin − hand| = {off:.2e}");
+        assert!(off <= SAME_BAR, "{what}: off the hand's by {off:e}");
+    };
+    let (twin, hand) = (
+        plan.output(StoresProbe::<true, true>),
+        plan.output(StoresProbe::<true, false>),
+    );
+    relative("two pairs, the fitted store", &twin.store, &hand.store);
+    absolute(
+        "two pairs, the pairs' term",
+        &twin.three_center,
+        &hand.three_center,
+    );
+    absolute(
+        "two pairs, the store's term",
+        &twin.exchange[0],
+        &hand.exchange[0],
+    );
+    relative("two pairs, Wᴶ", &twin.w, &hand.w);
+    relative("two pairs, Wᴷ", &twin.exchange[1], &hand.exchange[1]);
+    let (twin, hand) = (
+        plan.output(StoresProbe::<false, true>),
+        plan.output(StoresProbe::<false, false>),
+    );
+    relative("no pair, the fitted stores", &twin.store, &hand.store);
+    let len = 3 * n_atom;
+    for d in 0..DENSITIES {
+        absolute(
+            &format!("no pair, density {d}'s term"),
+            &twin.three_center[len * d..][..len],
+            &hand.three_center[len * d..][..len],
+        );
+        relative(
+            &format!("no pair, density {d}'s W"),
+            &twin.w[q * q * d..][..q * q],
+            &hand.w[q * q * d..][..q * q],
+        );
     }
 }
