@@ -79,14 +79,38 @@ budgeted, and may be called again: a replay writes into the same buffers
 and the same scratch regions. A step's inner work is plain code inside its
 `run`: rustflow schedules the outer graph and nothing inside a step.
 
+**The locks are rustflow semaphores on the step's task.** Each lock a
+step's `mem_budget` declared (the GPUs' and the managers') is a semaphore
+of one, and the step's task names its semaphores: it takes them all or
+none, in rank order (`LockId`'s derived order: every manager, then the
+GPUs by index), before its body, and gives them back after it, which is
+after the wrapper's step-end sync, never before. The executor parks a step
+whose lock is held, so no worker waits on a lock, and no worker runs a
+step below a lock it holds. **The lock level is the step's:** a task
+inside a step takes no lock, and a graph a step runs by corun, a
+manager's per-GPU work among them, runs under the locks its step holds.
+The budget's packer counts on it: steps under one manager's lock never
+run at once, so their scratch may share bytes ([`memory.md`](memory.md),
+"Step scratch"). **No blocking GPU mutex in a step that waits by corun:**
+a worker that waits by corun may run another ready task on its own stack,
+and were that task to block on a mutex held further down the same stack,
+the thread would never return; with the locks as semaphores no task
+blocks on one.
+
+`Mutex<GpuResources>` stays, for the `&mut` access a GPU's handles need,
+and is never contended: the semaphore is what orders steps. The wrapper's
+take of a lock is a `try_lock`, and a take that finds it held is a hole in
+the semaphores, counted on the run's `Locks` (`contended_takes`, zero) and
+logged before it blocks as a plain lock would.
+
 **The wrapper.** Every `run` is entered and left by one function a step
-cannot skip:
+cannot skip, inside its task's semaphores:
 
 1. Make the step's device current: gpu0's for a GPU step, and each thread
    of a fan-out makes its own GPU's current.
-2. Take the locks its `mem_budget` declared, in rank order (`LockId`'s
-   derived order: every manager, then the GPUs by index), and bind a
-   GPU's handle workspace the first time its lock is taken.
+2. Take the locks its `mem_budget` declared, in rank order, each
+   uncontended, and bind a GPU's handle workspace the first time its lock
+   is taken.
 3. In the ledger's NaN mode, fill the lease: its host regions, and its
    device regions on the step's first stream on each GPU, that stream
    joined into the GPU's stream when the step holds its lock and the
@@ -97,7 +121,7 @@ cannot skip:
 5. Join every stream the step has on a GPU into that GPU's stream when
    the step holds it, else into the step's first stream there, and
    synchronize that one stream: one host wait per GPU, failed or not.
-6. Release the locks.
+6. Release the locks; the task then gives back their semaphores.
 
 A step's streams are `ForkStream`s ([`gpu_layer.md`](gpu_layer.md), "The
 runtime"), so its `run` orders them against each other and the
@@ -106,8 +130,9 @@ GPU's stream with the same fork and join.
 So a finished node is finished device work, and the edges order
 everything between steps with no event between them. Each execute
 records every step's acquisitions in its `StepTime`: the locks in the
-order taken, whether one was found held so that the step waited, and when
-it held them all and when it began to release them. **Nothing takes a
+order taken, and when it held them all and when it began to release them.
+A step waits for a lock before its body begins, so a wait, or an overlap,
+is read off two steps' `began`, `held`, `released` and `ended`. **Nothing takes a
 lock inside `run`:** a step reaches a GPU's handles only through the
 guards in its `Held`, and `Locks` gives no path to a `Mutex`; its one
 locking method, `query`, takes a `Budget`, which only `mem_budget` holds.
@@ -1117,7 +1142,7 @@ crate refuses a build without it, and the workspace's
 the repository root gets it. The pool is one `fb_integrals_host::pool::HostPool`, its
 threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
 its steps") starts in setup with `[resources] host_compute_threads` threads: by
-default the host's `available_parallelism` less the executor's `host_task_threads`,
+default the host's `available_parallelism` less `host_task_threads`,
 floored at one, and 0 refused. Every host integral call
 from a step runs inside its `install`, so rayon's global pool is never
 built, and the pool's threads are joined when the bus drops. A run's
@@ -1131,14 +1156,20 @@ pinned staging and its `run` allocates nothing of its size
 **The executor, and its fan-out.** The step DAG runs on rustflow's
 `Executor` ("Steps on rustflow"): one per process, its thread count fixed at init from the config,
 a work-stealing scheduler whose stealing moves which thread runs a step,
-never where it runs, since a step's GPUs are fixed before budget mode.
+never where it runs, since a step's GPUs are fixed before budget mode,
+and `[resources] host_task_threads + G` workers wide, G the run's GPUs.
 rustflow brings `crossbeam-deque`, the second exception to "no pool crate", after rayon: `fb-core-gpu` is the one member that names rustflow, and its `flow`
 module re-exports `Executor`, so a crate above it reaches the executor only
-through it. A sync blocks its worker, so the width covers the GPU steps
-that can wait at once plus the CPU work, a handful of threads. An all-GPU
+through it. A device sync blocks the worker it runs on, so each GPU's
+waiting step has a worker of the G beside the host tasks'
+`host_task_threads`: a handful of threads. A step parked on a lock's
+semaphore holds no worker ("Steps on rustflow"). An all-GPU
 step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: one scoped
 thread per GPU for the length of the fan-out, each making its device
-current, joined before it returns, run inline for one GPU. It is the one
+current, joined before it returns, run inline for one GPU. Its threads block their
+worker without corunning, which is safe under the semaphores; their move
+onto a scoped task group of the executor is a later milestone's
+([`step.tmp.md`](step.tmp.md), "The wrapper and the locks"). It is the one
 place a step spawns, and the host integrals' rayon pool, called from a
 step, is the other pool beside the executor. Outside the layer, the host-only
 stamp generator `tools/stamps` runs each element's serial atomic SCF on scoped

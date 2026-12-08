@@ -484,18 +484,13 @@ fn the_wrapper_takes_a_declared_lock_and_its_holders_never_overlap() {
 }
 
 #[test]
-fn the_execute_records_each_acquisition_and_no_holder_waits_in_the_wrapper() {
-    // SPIKE: was `..._and_a_waiter_as_having_waited`. The lock is a
-    // semaphore on the step's task now, so the executor parks the second
-    // holder before its body and the wrapper's take never waits: no
-    // execute records a waiter, and no take is contended.
-    //
+fn the_execute_records_each_acquisition_and_no_take_is_contended() {
     // b and c declare the manager's lock and are ready together, once a
-    // is done; each holds it for its 2 ms sleep, so the second asks while
-    // the first holds it. Each execute's record: the lock in each holder's
-    // row and in no other, the holders' spans disjoint, and a waiter's ask
-    // inside another holder's span. Ten executes, so that a waiter is seen
-    // whichever order the workers take them in.
+    // is done; each holds it for its 2 ms sleep. The lock is a semaphore
+    // on each step's task, so the executor parks the second before its
+    // body: each execute's record has the lock in each holder's row and
+    // in no other, the holders' tasks disjoint, and the wrapper's take of
+    // the lock never contended.
     let plan = plan(bus(Spec {
         manager: vec![1, 2],
         ..Spec::default()
@@ -503,8 +498,6 @@ fn the_execute_records_each_acquisition_and_no_holder_waits_in_the_wrapper() {
     let executor = Executor::new(8);
     plan.budget(&executor).unwrap();
     let eri = [LockId::Manager(ManagerId::Eri)];
-    let mut waiters = 0;
-    let contended = crate::flow::contended_takes();
     for _ in 0..10 {
         let times = plan.execute(&executor).unwrap();
         let holders: Vec<_> = times.iter().filter(|t| !t.locks.is_empty()).collect();
@@ -516,32 +509,115 @@ fn the_execute_records_each_acquisition_and_no_holder_waits_in_the_wrapper() {
         for t in &times {
             assert!(t.began <= t.held && t.held <= t.released && t.released <= t.ended);
         }
-        for (i, x) in holders.iter().enumerate() {
-            assert_eq!(x.locks, eri);
-            for y in &holders[i + 1..] {
-                assert!(
-                    x.released <= y.held || y.released <= x.held,
-                    "{x:?} and {y:?} held the lock at once"
-                );
-            }
-            if x.waited {
-                waiters += 1;
-                assert!(
-                    holders
-                        .iter()
-                        .any(|o| o.name != x.name && o.held <= x.held && o.released >= x.began),
-                    "{x:?} waited with no other holder"
-                );
-            }
-        }
-        assert!(times.iter().all(|t| !t.waited || !t.locks.is_empty()));
+        let (x, y) = (holders[0], holders[1]);
+        assert_eq!((&x.locks[..], &y.locks[..]), (&eri[..], &eri[..]));
+        assert!(
+            x.ended <= y.began || y.ended <= x.began,
+            "{x:?} and {y:?} ran at once"
+        );
     }
-    assert_eq!(waiters, 0, "an execute recorded a wrapper wait");
-    assert_eq!(
-        crate::flow::contended_takes(),
-        contended,
-        "a contended take"
-    );
+    assert_eq!(plan.bus().locks.contended_takes(), 0, "a contended take");
+}
+
+/// Two steps on gpu0's lock and nothing else, `x` and `y`, unordered, on
+/// a real plan over device 0: each `run` holds the lock until the other
+/// has asked for it, the bus's contended takes past zero, or a second has
+/// passed.
+struct Pair {
+    ledger: Ledger,
+    locks: Locks,
+    slots: [Slot<()>; 2],
+}
+
+impl Bus for Pair {
+    type Shared = Pair;
+    fn shared(&self) -> &Pair {
+        self
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OnGpu0<const I: usize>;
+impl<const I: usize> Step<Pair> for OnGpu0<I> {
+    const NAME: &'static str = ["x", "y"][I];
+    type Output = ();
+    type Reads = ();
+    fn slot(bus: &Pair) -> &Slot<()> {
+        &bus.slots[I]
+    }
+    fn placement(_: &Pair) -> Placement {
+        Placement::Gpu0
+    }
+    fn mem_budget(_: &Pair, budget: &Budget<'_>) -> Result<()> {
+        budget.locks([LockId::Gpu(0)]);
+        Ok(())
+    }
+    fn run(
+        (): &mut (),
+        view: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while view.shared().locks.contended_takes() == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(())
+    }
+}
+
+/// The check of `docs/rules.md`'s semaphore row: two steps on one GPU
+/// lock, ready together on two workers. With the semaphores, the second
+/// is parked before its body, so neither check trips: no take is
+/// contended and the two tasks' spans are disjoint, whatever the timing,
+/// each `run` holding the lock its whole second. Without them (the
+/// plan's negative control) both trip by construction: the holder's `run`
+/// waits until the other's take has found the lock held, so that take is
+/// counted, and the other's task began before the holder's ended, two
+/// steps on gpu0 at once.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn two_steps_on_one_gpu_lock_never_run_at_once_and_without_the_semaphores_they_do() {
+    for semaphores in [true, false] {
+        let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+        let bus = Arc::new(Pair {
+            ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+            locks: Locks::new(&[0]),
+            slots: std::array::from_fn(|_| Slot::new()),
+        });
+        let mut dag = Dag::new();
+        dag.add(OnGpu0::<0>).add(OnGpu0::<1>);
+        let plan = dag.build(bus).unwrap();
+        let plan = if semaphores {
+            plan
+        } else {
+            plan.without_semaphores()
+        };
+        let executor = Executor::new(2);
+        plan.budget(&executor).unwrap();
+        let times = plan.execute(&executor).unwrap();
+        let (x, y) = (&times[0], &times[1]);
+        assert_eq!(
+            (&x.locks[..], &y.locks[..]),
+            (&[LockId::Gpu(0)][..], &[LockId::Gpu(0)][..])
+        );
+        let apart = x.ended <= y.began || y.ended <= x.began;
+        let contended = plan.bus().locks.contended_takes();
+        if semaphores {
+            assert_eq!(contended, 0, "a contended take");
+            assert!(apart, "{x:?} and {y:?} ran at once");
+        } else {
+            assert_eq!(contended, 1, "the control's take was not contended");
+            assert!(!apart, "the control's {x:?} and {y:?} ran apart");
+        }
+    }
 }
 
 #[test]

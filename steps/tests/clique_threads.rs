@@ -2,7 +2,7 @@
 //! library's, and no more (tier 5, `docs/programming_model.md`, "CPU
 //! workers"): beside `steps_threads.rs`, which counts a device-free run,
 //! water's chain over every visible device holds the executor's
-//! `host_task_threads`, the host integrals' `host_compute_threads` and two
+//! `host_task_threads` and one per GPU, the host integrals' `host_compute_threads` and two
 //! service threads per rank, and once the run drops only the one thread
 //! the library keeps for the process after its clique.
 //!
@@ -68,7 +68,7 @@ fn threads_without_the_runs() -> usize {
 }
 
 /// Water's converged chain on `devices`, on the executor's `THREADS` and
-/// the host pool's `HOST_THREADS`.
+/// one per device, and the host pool's `HOST_THREADS`.
 fn water(devices: Vec<i32>) -> fb_steps::Run {
     let mut config = common::chain("h2o.xyz");
     config.resources.devices = devices;
@@ -100,12 +100,12 @@ fn tier5_a_clique_run_holds_two_threads_a_rank_beside_its_configs() {
 
     for round in 0..2 {
         let run = water(all.clone());
-        let want = base + THREADS + HOST_THREADS + PER_RANK * n + KEPT;
+        let want = base + THREADS + n + HOST_THREADS + PER_RANK * n + KEPT;
         assert_eq!(
             settled_threads(want),
             want,
             "round {round}, the run alive on {n} devices ({base} before): the executor's \
-             {THREADS}, the host pool's {HOST_THREADS}, {PER_RANK} per rank and the {KEPT} \
+             {THREADS} and {n}, the host pool's {HOST_THREADS}, {PER_RANK} per rank and the {KEPT} \
              the library keeps"
         );
         drop(run);
@@ -117,7 +117,7 @@ fn tier5_a_clique_run_holds_two_threads_a_rank_beside_its_configs() {
         );
     }
     println!(
-        "clique_threads: {base} before, {THREADS} + {HOST_THREADS} + {PER_RANK} × {n} + {KEPT} \
+        "clique_threads: {base} before, {THREADS} + {n} + {HOST_THREADS} + {PER_RANK} × {n} + {KEPT} \
          in a run on {n} devices, {KEPT} kept after it"
     );
 }

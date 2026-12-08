@@ -14,7 +14,7 @@ use rustflow::prelude::{Executor, FlowBuilder, RunError, Task, Taskflow};
 use crate::budget::{AllocationRecord, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::scope::collect;
 use crate::flow::wrapper::{acquire, make_streams, release};
-use crate::flow::{Bus, Read, ReadSet, ScopeTime, Step, View, locked};
+use crate::flow::{Bus, MANAGERS, Read, ReadSet, ScopeTime, Step, View, locked, manager_index};
 
 type BudgetFn<B> = Arc<dyn Fn(&B) -> Status + Send + Sync>;
 type RunFn<B> = Arc<dyn Fn(&B) -> Result<Ran> + Send + Sync>;
@@ -27,8 +27,6 @@ struct Ran {
     sync: Duration,
     /// The locks taken, in the order taken.
     locks: Vec<LockId>,
-    /// Whether one of them was held by another step when asked for.
-    waited: bool,
     /// When the last was taken.
     held: Instant,
     /// When their release began.
@@ -101,7 +99,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // The wrapper's sync, then the locks: a finished node is finished
     // device work, whether `run` failed or not.
     let start = Instant::now();
-    let (locks, waited, held_at) = (held.taken().to_vec(), held.waited, held.held_at);
+    let (locks, held_at) = (held.taken().to_vec(), held.held_at);
     let (left, released) = release(streams, held);
     // The control with the sync skipped, in NaN mode: the step's host
     // scratch refilled at once, as the next holder of those bytes would
@@ -126,7 +124,6 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
         run,
         sync: start.elapsed(),
         locks,
-        waited,
         held: held_at,
         released,
         scopes,
@@ -225,6 +222,8 @@ impl<B: Bus> Dag<B> {
             nodes: Arc::new(self.nodes),
             preds: Arc::new(preds),
             rank,
+            #[cfg(test)]
+            semaphores: true,
         })
     }
 }
@@ -238,16 +237,17 @@ pub struct StepTime {
     pub run: Duration,
     /// The time inside the wrapper's sync and release.
     pub sync: Duration,
-    /// When the node began (before its locks), from the start of the
-    /// execute.
+    /// When the node's body began, from the start of the execute: after
+    /// its task took the semaphores of its locks, before the wrapper took
+    /// the locks themselves.
     pub began: Duration,
     /// When the wrapper's release returned.
     pub ended: Duration,
     /// The locks the wrapper took, in the order it took them: the rank.
+    /// A step parked on one held by another step waits before its body,
+    /// so an overlap, or a wait, is read off two steps' `began`, `held`,
+    /// `released` and `ended`.
     pub locks: Vec<LockId>,
-    /// Whether the wrapper found one of them held by another step, and so
-    /// waited for it.
-    pub waited: bool,
     /// When the wrapper held every one of them, from the start of the
     /// execute.
     pub held: Duration,
@@ -279,7 +279,6 @@ impl RunState {
                 began: Duration::ZERO,
                 ended: Duration::ZERO,
                 locks: Vec::new(),
-                waited: false,
                 held: Duration::ZERO,
                 released: Duration::ZERO,
                 scopes: Vec::new(),
@@ -324,6 +323,10 @@ pub struct Plan<B: Bus> {
     preds: Arc<Vec<Vec<usize>>>,
     /// Each step's place in the one topological order.
     rank: Vec<usize>,
+    /// Whether the execute's tasks take their locks' semaphores: off only
+    /// in the unit tests' control ([`Plan::without_semaphores`]).
+    #[cfg(test)]
+    semaphores: bool,
 }
 
 impl<B: Bus> Plan<B> {
@@ -339,6 +342,16 @@ impl<B: Bus> Plan<B> {
     /// If budget mode has not filled `step`'s slot.
     pub fn output<S: Step<B>>(&self, _step: S) -> Read<'_, S::Output> {
         S::slot(&self.bus).read(S::NAME)
+    }
+
+    /// The negative control of the semaphores, for the unit tests: the
+    /// plan's executes give no task a semaphore, so two steps on one lock
+    /// may be ready and on workers at once, the second blocked in the
+    /// wrapper's take.
+    #[cfg(test)]
+    pub(crate) fn without_semaphores(mut self) -> Self {
+        self.semaphores = false;
+        self
     }
 
     /// The steps and, for each, the steps it reads: the DAG's edges.
@@ -417,7 +430,11 @@ impl<B: Bus> Plan<B> {
         state.take_error(&self.rank).map_or(Ok(()), Err)
     }
 
-    /// Execute mode: every step's `run` inside the wrapper, a step with a
+    /// Execute mode: every step's `run` inside the wrapper, its task
+    /// holding a semaphore of one for each lock the step declared, taken
+    /// all or none in rank order before the body and given back after the
+    /// wrapper's release, so two steps on one lock never run at once and
+    /// the executor parks the second rather than block a worker; a step with a
     /// failed predecessor skipped and flagged failed in turn, so a failed
     /// step fails the steps that read it, directly or not, and nothing
     /// else. Allocates nothing budgeted. May be called again: a replay
@@ -440,27 +457,14 @@ impl<B: Bus> Plan<B> {
             ));
         }
         let state = RunState::new(self.nodes.iter().map(|n| n.name));
-        // SPIKE: each lock a step declares a semaphore of one its task
-        // acquires in rank order, so the executor parks a step whose lock
-        // is taken and the wrapper's take is never contended; a graph the
-        // step coruns (the ERI manager's J/K pass) never blocks a worker
-        // on a step's lock.
-        let gpu_sems: Vec<Arc<Semaphore>> = (0..ledger.gpus())
-            .map(|_| Arc::new(Semaphore::new(1)))
-            .collect();
-        let manager_sems: Vec<Arc<Semaphore>> = (0..crate::flow::MANAGERS)
-            .map(|_| Arc::new(Semaphore::new(1)))
-            .collect();
-        let mut flow = Taskflow::with_name("execute");
-        let mut tasks = Vec::with_capacity(self.nodes.len());
-        for (i, node) in self.nodes.iter().enumerate() {
+        let (mut flow, tasks) = self.flow("execute", |i| {
             let (bus, nodes, preds, state) = (
                 Arc::clone(&self.bus),
                 Arc::clone(&self.nodes),
                 Arc::clone(&self.preds),
                 Arc::clone(&state),
             );
-            let task = flow.emplace(move || {
+            Box::new(move || {
                 let name = nodes[i].name;
                 if preds[i]
                     .iter()
@@ -485,29 +489,42 @@ impl<B: Bus> Plan<B> {
                             held: since(ran.held),
                             released: since(ran.released),
                             locks: ran.locks,
-                            waited: ran.waited,
                             scopes: ran.scopes,
                         };
                     }
                     Err(e) => state.fail(i, e.with_context(format!("step '{name}'"))),
                 }
-            });
-            flow.task(task).name(node.name);
-            for lock in ledger.locks_of(node.name) {
-                let sem = match lock {
-                    LockId::Manager(id) => manager_sems.get(crate::flow::manager_index(id)),
-                    LockId::Gpu(g) => gpu_sems.get(g),
-                };
-                if let Some(sem) = sem {
-                    flow.task(task).acquire(sem).release(sem);
-                }
-            }
-            tasks.push(task);
-        }
-        for (i, of_node) in self.preds.iter().enumerate() {
-            for &p in of_node {
-                flow.task(tasks[p]).precede([tasks[i]]);
-            }
+            })
+        });
+        // Each lock a step declared is a semaphore of one its task takes,
+        // all or none in rank order, before its body, and gives back after
+        // it, so after the wrapper's step-end sync: the executor parks a
+        // step whose lock is held, no worker waits on a lock, and the
+        // wrapper's take of the lock is never contended. A graph a step
+        // coruns never blocks a worker on a lock its own stack holds.
+        let one = || Arc::new(Semaphore::new(1));
+        let gpus: Vec<Arc<Semaphore>> = (0..ledger.gpus()).map(|_| one()).collect();
+        let managers: [Arc<Semaphore>; MANAGERS] = std::array::from_fn(|_| one());
+        for (&task, node) in tasks.iter().zip(self.nodes.iter()) {
+            // Budget mode refused a GPU lock outside the step's GPUs, which
+            // are the ledger's (`make_streams`), so none is passed over.
+            let semaphores: Vec<&Arc<Semaphore>> = ledger
+                .locks_of(node.name)
+                .into_iter()
+                .filter_map(|lock| match lock {
+                    LockId::Manager(id) => managers.get(manager_index(id)),
+                    LockId::Gpu(g) => gpus.get(g),
+                })
+                .collect();
+            #[cfg(test)]
+            let semaphores = if self.semaphores {
+                semaphores
+            } else {
+                Vec::new()
+            };
+            flow.task(task)
+                .acquire_each(semaphores.iter().copied())
+                .release_each(semaphores.iter().copied());
         }
         // The plain heap's peak growth over the execute: the budget
         // table's unbudgeted row.

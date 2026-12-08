@@ -104,7 +104,7 @@
 //! The host steps build through `fb-integrals-host` inside
 //! [`Shared::host_pool`], the one pool beside the executor, started in setup
 //! with `[resources] host_compute_threads` threads (by default the host's
-//! parallelism less the executor's `host_task_threads`, floored at one) and joined
+//! parallelism less `host_task_threads`, floored at one) and joined
 //! when the bus drops; each writes its triangle into the step's pinned
 //! staging, so no `run` allocates one of its own (`docs/programming_model.md`,
 //! "CPU workers"; `docs/memory.md`, "The budget").
@@ -457,8 +457,8 @@ impl Run {
 
 /// The run of `config`: setup on `backing`, budget mode, and, unless the
 /// budget is dry ([`Backing::Dry`] or [`Backing::Cards`]), execute mode, over the run's one executor
-/// of `[resources] host_task_threads` workers, made here and nowhere else in the
-/// layer (`docs/programming_model.md`, "CPU workers"). Before execute mode
+/// of `[resources] host_task_threads` workers and one per GPU of the run, made here and nowhere
+/// else in the layer (`docs/programming_model.md`, "CPU workers"). Before execute mode
 /// it makes [`Config::output`], when set, and writes the record's first
 /// part into it: `budget.txt` and the copies of the config and the xyz
 /// file ([`Run::write`]). A dry budget writes nothing.
@@ -490,19 +490,11 @@ impl Run {
 /// `Io` naming the output directory or a file of the record that cannot
 /// be written, or the first failing step's error.
 pub fn run(config: Config, backing: Backing) -> Result<Run> {
-    // SPIKE: the executor is `host_task_threads + G` wide, G the run's GPU
-    // count (logical ones included): the threads today's fan-out spawns,
-    // since a device sync blocks the worker it runs on.
-    let gpus = config.resources.devices.len().max(1);
+    // A device sync blocks the worker it runs on, so each GPU's waiting
+    // step has a worker beside the host tasks' (`docs/programming_model.md`,
+    // "CPU workers").
+    let gpus = config.resources.devices.len();
     let executor = Executor::new(config.resources.host_task_threads + gpus);
-    // SPIKE: `FB_SPIKE_TRACE=<path>` attaches rustflow's Chrome trace
-    // observer and dumps it there after the run.
-    let trace = std::env::var_os("FB_SPIKE_TRACE").map(|path| {
-        (
-            path,
-            executor.make_observer(fb_core_gpu::flow::ChromeObserver::new()),
-        )
-    });
     let start = Instant::now();
     // `[hessian] mo_store_product` absent: a plan the host cap refuses with
     // the MO store, which is on the host heap, is planned once more without
@@ -586,17 +578,6 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         // record a killed run keeps.
         run.open_output()?;
         run.replay()?;
-        log::info!(
-            "spike: {} contended lock take(s), executor width {}",
-            fb_core_gpu::flow::contended_takes(),
-            run.executor.num_workers()
-        );
-    }
-    if let Some((path, observer)) = trace {
-        let dumped = std::fs::File::create(&path).and_then(|mut f| observer.dump(&mut f));
-        if let Err(e) = dumped {
-            log::warn!("spike: the trace to {}: {e}", path.display());
-        }
     }
     Ok(run)
 }
