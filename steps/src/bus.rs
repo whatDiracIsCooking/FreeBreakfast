@@ -613,7 +613,7 @@ pub struct BasisTable {
 /// `[eri] aux_basis`'s one value that is neither a name nor a path: the
 /// aux basis generated from the orbital one
 /// ([`EriTable::aux_basis`](crate::EriTable::aux_basis)).
-const ACCD: &str = "acCD";
+pub(crate) const ACCD: &str = "acCD";
 
 /// The acCD aux basis of `molecule`'s elements from their `orbital` shells
 /// ([`EriTable::aux_basis`](crate::EriTable::aux_basis)): each element

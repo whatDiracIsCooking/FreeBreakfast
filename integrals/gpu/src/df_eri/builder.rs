@@ -6,9 +6,9 @@
 //! screen there (`crate::records`); the metric's factor on the GPU's stream; `ring` the batches,
 //! each round its buffer in `EriManager::build`'s four moves (`launch` the
 //! cells and kernels, `fit` the fit, then the download, landed when the
-//! buffer comes round); then the gather weights and the factor's flag.
-//! `gpu_load` is a load's part, the factor, the weights and the flag
-//! alone, through the same functions.
+//! buffer comes round); then the gather weights, the factor's flag and
+//! its pivots. `gpu_load` is a load's part, the factor, the weights, the
+//! flag and the pivots alone, through the same functions.
 
 use std::ops::Range;
 
@@ -59,7 +59,8 @@ struct Records<'a> {
 /// resident rows) placed among them on the device and the rest on the
 /// host, and the gather weights a J/K pass reads. Returns the shell pairs the
 /// screen dropped, of all of them, and their bound
-/// (`BraRecords::dropped_bound`).
+/// (`BraRecords::dropped_bound`), and the factor's pivots
+/// ([`weights_and_flag`]).
 #[allow(
     clippy::too_many_arguments,
     clippy::type_complexity,
@@ -83,7 +84,7 @@ pub(crate) fn gpu_build(
         usize,
         Range<usize>,
     ),
-) -> Result<(usize, f64)> {
+) -> Result<((usize, f64), (f64, f64))> {
     let g = streams.gpu();
     let mut sl = scratch_layout(d);
     // The build's staging, after the rest of the scratch, as
@@ -115,7 +116,7 @@ pub(crate) fn gpu_build(
 
     // The metric's factor, on the GPU's stream before the loop: it
     // overlaps the first batch's kernels.
-    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag))?;
+    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag, sl.pivots))?;
 
     // The pair batches, through the ring.
     let staging = staging
@@ -134,15 +135,25 @@ pub(crate) fn gpu_build(
         mine,
         rows,
     )?;
-    let host = (sl.h_weights, sl.h_flag);
-    weights_and_flag(d, basis, gpu, st, scratch, (g, depth), host, &factored.1)?;
-    Ok(dropped)
+    let host = (sl.h_weights, sl.h_flag, sl.h_pivots);
+    let pivots = weights_and_flag(
+        d,
+        basis,
+        gpu,
+        st,
+        scratch,
+        (g, depth),
+        host,
+        (&factored.1, &factored.2),
+    )?;
+    Ok((dropped, pivots))
 }
 
 /// One GPU's part of B's load (`EriManager::load`): what the build does
 /// beside B, with no records, screen or batch. Its manager streams, made
 /// on its first build or load; the metric's factor into `l`; the gather
-/// weights a J/K pass reads; the factor's flag.
+/// weights a J/K pass reads; the factor's flag; its pivots
+/// ([`weights_and_flag`]), returned.
 #[allow(
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
@@ -157,12 +168,21 @@ pub(crate) fn gpu_load(
     l: &mut DeviceBuf<f64>,
     scratch: &Lease<'_>,
     depth: usize,
-) -> Result<()> {
+) -> Result<(f64, f64)> {
     let (g, sl) = (streams.gpu(), scratch_layout(d));
     fork_streams(gpu, st, depth);
-    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag))?;
-    let host = (sl.h_weights, sl.h_flag);
-    weights_and_flag(d, basis, gpu, st, scratch, (g, depth), host, &factored.1)
+    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag, sl.pivots))?;
+    let host = (sl.h_weights, sl.h_flag, sl.h_pivots);
+    weights_and_flag(
+        d,
+        basis,
+        gpu,
+        st,
+        scratch,
+        (g, depth),
+        host,
+        (&factored.1, &factored.2),
+    )
 }
 
 /// The manager's own streams on the GPU, `depth` of them, made on its
@@ -175,10 +195,12 @@ fn fork_streams(gpu: &GpuResources, st: &mut GpuState, depth: usize) {
 }
 
 /// The metric's factor, `L L^T = metric`, into `l` on the GPU's stream,
-/// in the step's scratch, `(tile, flag)` its spans: returns both, the
-/// flag for
-/// [`weights_and_flag`] to read.
-#[allow(clippy::type_complexity, reason = "the factor's two scratch tenants")]
+/// in the step's scratch, `(tile, flag, pivots)` its spans, then L's
+/// diagonal gathered into the pivots' span: a geam of the 1 × `n_aux`
+/// matrix at leading dimension `n_aux + 1` that starts at `L[0][0]`,
+/// which is L's diagonal. Returns the three, the flag and the diagonal
+/// for [`weights_and_flag`] to read.
+#[allow(clippy::type_complexity, reason = "the factor's three scratch tenants")]
 fn factor<'l>(
     d: &EriDims,
     metric: &DeviceBuf<f64>,
@@ -186,20 +208,31 @@ fn factor<'l>(
     l: &mut DeviceBuf<f64>,
     scratch: &'l Lease<'_>,
     g: usize,
-    (tile, flag): (Span<f64>, Span<i32>),
-) -> Result<(DeviceScratch<'l, f64>, DeviceScratch<'l, i32>)> {
+    (tile, flag, pivots): (Span<f64>, Span<i32>, Span<f64>),
+) -> Result<(
+    DeviceScratch<'l, f64>,
+    DeviceScratch<'l, i32>,
+    DeviceScratch<'l, f64>,
+)> {
     let mut tile = scratch.device(g, tile);
     let mut flag = scratch.device(g, flag);
+    let mut pivots = scratch.device(g, pivots);
     gpu.stream().copy_device(l, metric)?;
     fb_recipes::cholesky(gpu, d.n_aux, l, &mut tile, &mut flag)?;
-    Ok((tile, flag))
+    // n_aux² fits an i32 (the factor's contract), so n_aux + 1 does.
+    let (q, ld) = (d.n_aux as i32, d.n_aux as i32 + 1);
+    let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
+    gpu.geam(op_n, op_n, 1, q, 1.0, l, ld, 0.0, l, ld, &mut pivots, 1)?;
+    Ok((tile, flag, pivots))
 }
 
 /// The gather weights a J/K pass reads, written once into the ERI
-/// buffer, then the factor's `flag` read on the host after the GPU's last
-/// enqueue, each through its pinned span of `(h_weights, h_flag)`: a
-/// metric that is not positive definite is `Numerical`, naming the GPU
-/// `g` and the leading minor.
+/// buffer, then the factor's flag and diagonal, `(flag, pivots)`, read on
+/// the host after the GPU's last enqueue, each through its pinned span of
+/// `(h_weights, h_flag, h_pivots)`: a metric that is not positive
+/// definite is `Numerical`, naming the GPU `g` and the leading minor.
+/// Returns the least and the greatest pivot `L_ii²`
+/// ([`EriManager::metric_pivots`](super::EriManager::metric_pivots)).
 #[allow(
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
@@ -211,9 +244,9 @@ fn weights_and_flag(
     st: &mut GpuState,
     scratch: &Lease<'_>,
     (g, depth): (usize, usize),
-    (h_weights, h_flag): (Span<f64>, Span<i32>),
-    flag: &DeviceScratch<'_, i32>,
-) -> Result<()> {
+    (h_weights, h_flag, h_pivots): (Span<f64>, Span<i32>, Span<f64>),
+    (flag, pivots): (&DeviceScratch<'_, i32>, &DeviceScratch<'_, f64>),
+) -> Result<(f64, f64)> {
     // The gather weights a J/K pass reads, written once: 1 on a diagonal
     // pair's column, 2 on any other.
     // The weights are the pass layout's first region, at any density
@@ -224,22 +257,29 @@ fn weights_and_flag(
     let mut weights = st.buf.tenant(&jk.r.span::<f64>(jk.weights, d.n_col));
     drop(gpu.stream().upload(&mut weights, h_weights)?);
 
-    // The factorization's flag, read on the host after the GPU's last
-    // enqueue: the solver-flag site (docs/gpu_layer.md, "The
-    // runtime").
-    let h_flag = scratch.pinned(g, h_flag);
+    // The factorization's flag and its diagonal, read on the host after
+    // the GPU's last enqueue under one wait: the solver-flag site
+    // (docs/gpu_layer.md, "The runtime").
+    let (h_flag, h_pivots) = (scratch.pinned(g, h_flag), scratch.pinned(g, h_pivots));
+    let s = gpu.stream();
+    let both = s
+        .download(h_flag, flag)?
+        .join(s.download(h_pivots, pivots)?)?;
     #[allow(
         clippy::disallowed_methods,
         reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
     )]
-    let h_flag = gpu.stream().download(h_flag, flag)?.sync()?;
+    let (h_flag, h_pivots) = both.sync()?;
     if h_flag[0] != 0 {
         return Err(Error::numerical(format!(
             "eri: on gpu {g} the metric's leading minor {} is not positive",
             h_flag[0]
         )));
     }
-    Ok(())
+    Ok(h_pivots.iter().fold((f64::INFINITY, 0.0), |(lo, hi), l| {
+        let p = l * l;
+        (lo.min(p), hi.max(p))
+    }))
 }
 
 /// The aux records, `aux_dev`'s host end: each primitive's centre,

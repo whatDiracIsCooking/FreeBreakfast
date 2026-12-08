@@ -445,6 +445,9 @@ pub struct EriManager {
     /// The shell pairs the screen dropped in the last build, and their
     /// bound (`BraRecords::dropped_bound`).
     dropped: (usize, f64),
+    /// The least and the greatest pivot `L_ii²` of gpu0's factor in the
+    /// last build or load ([`Self::metric_pivots`]).
+    pivots: (f64, f64),
     /// The aux batch width the last gradient pass's second pass ran at, 0
     /// before one.
     pub(super) gradient_width: AtomicUsize,
@@ -646,6 +649,7 @@ impl EriManager {
             state: Mutex::new(gpus),
             passes: AtomicUsize::new(0),
             dropped: (0, 0.0),
+            pivots: (0.0, 0.0),
             gradient_width: AtomicUsize::new(0),
             hessian_columns: AtomicUsize::new(0),
         }
@@ -737,7 +741,8 @@ impl EriManager {
     /// forked from it, and after the last it writes
     /// the gather weights a J/K pass reads and checks the factorization's flag
     /// on the host: a metric that is not positive definite is a numerical
-    /// error naming the GPU and the leading minor.
+    /// error naming the GPU and the leading minor. Beside the flag it reads
+    /// the factor's diagonal, gpu0's kept as [`Self::metric_pivots`].
     ///
     /// **Largest kernel stack first.** A GPU launches its batches by their
     /// class's `(la + lb, la)`, descending, and each batch's aux momenta from
@@ -849,7 +854,7 @@ impl EriManager {
             .collect();
         // Whoever fans out, joins: every GPU's batches are in B, and its
         // streams joined, before this returns.
-        let dropped = fan_out(
+        let built = fan_out(
             work,
             |(((((gpu, streams), st), l), (rows, rows32)), (run, placed))| {
                 let mine = &all[run.clone()];
@@ -870,8 +875,9 @@ impl EriManager {
                 )
             },
         )?;
-        // Every GPU screens every pair alike; gpu0's count is the build's.
-        self.dropped = dropped[GPU0];
+        // Every GPU screens every pair alike and factors one metric;
+        // gpu0's count and pivots are the build's.
+        (self.dropped, self.pivots) = built[GPU0];
         Ok(())
     }
 
@@ -946,7 +952,7 @@ impl EriManager {
             .zip(state.iter_mut())
             .zip(self.l.iter_mut())
             .collect();
-        fan_out(work, |(((gpu, streams), st), l)| {
+        let pivots = fan_out(work, |(((gpu, streams), st), l)| {
             gpu_load(
                 d,
                 basis,
@@ -959,6 +965,7 @@ impl EriManager {
                 depth,
             )
         })?;
+        self.pivots = pivots[GPU0];
         Ok(())
     }
 
@@ -1116,6 +1123,19 @@ impl EriManager {
     #[must_use]
     pub fn dropped_bound(&self) -> f64 {
         self.dropped.1
+    }
+
+    /// The least and the greatest pivot `L_ii²` of the metric's Cholesky
+    /// factor `M = L Lᵀ`, from the last build or load, read off L's
+    /// diagonal on gpu0 with no second factorization. L is triangular, so
+    /// its diagonal is its eigenvalues, each within its singular values,
+    /// whose squares are M's eigenvalues: `λ_min(M) ≤ min L_ii²` and
+    /// `max L_ii² ≤ λ_max(M)`. Their ratio is so a lower bound on the
+    /// metric's 2-norm condition number, `max L_ii² / min L_ii² ≤ κ₂(M)`,
+    /// not that number: it can be far under it, never over.
+    #[must_use]
+    pub fn metric_pivots(&self) -> (f64, f64) {
+        self.pivots
     }
 
     /// The J/K passes [`Self::build_jk`] has finished since B was last

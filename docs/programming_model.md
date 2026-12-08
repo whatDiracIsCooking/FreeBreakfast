@@ -703,7 +703,11 @@ beside the code, on the items' rustdoc pages, each with its figures
   of B
   ([`memory.md`](memory.md), "The budget"). They are summed with every
   other `Output`, for the whole calculation. `eri`'s `run` factors the
-  metric, builds B and fills the manager.
+  metric, builds B and fills the manager. With a generated aux set
+  (`[eri] aux_basis = "acCD"`) it logs the factor's pivots `L_ii²` at
+  `info`, read off L's diagonal with no second factorization: their
+  ratio, max over min, is a lower bound on the metric's condition
+  number, never the number itself (`EriManager::metric_pivots`).
 - **Its readers declare it, like any `Output`.** The edge comes from the
   declaration. A reader that calls `build_jk` also declares the manager's
   lock and every GPU's, and the wrapper takes them, the manager's first.

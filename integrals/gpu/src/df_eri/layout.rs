@@ -285,7 +285,8 @@ pub(crate) fn jk_layout(
 
 /// The step's scratch on one GPU, laid out: the bra records' and the
 /// screen's (`RecordsLayout`), the aux records, the Cholesky tile and
-/// flag, and the gather weights.
+/// flag, the gather weights, and the factor's diagonal on the device and
+/// its host end.
 /// The bounds are laid out at every threshold, so the budget does not
 /// depend on it.
 pub(crate) struct ScratchLayout {
@@ -298,6 +299,8 @@ pub(crate) struct ScratchLayout {
     pub(crate) flag: Span<i32>,
     pub(crate) h_flag: Span<i32>,
     pub(crate) h_weights: Span<f64>,
+    pub(crate) pivots: Span<f64>,
+    pub(crate) h_pivots: Span<f64>,
 }
 
 pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
@@ -357,6 +360,8 @@ pub(crate) fn scratch_layout_past(d: &EriDims, past: (usize, usize)) -> ScratchL
         flag: dev.span(1),
         h_flag: pin.span(1),
         h_weights: pin.span(d.n_col),
+        pivots: dev.span(d.n_aux),
+        h_pivots: pin.span(d.n_aux),
         device: dev,
         pinned: pin,
     }
