@@ -133,7 +133,7 @@ pub(crate) fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
     let w = 3 * s;
     [
         q.checked_mul(o * o).and_then(|v| v.checked_mul(w)),
-        q.checked_mul(n).and_then(|v| v.checked_mul(b * o)),
+        n.checked_mul(o * w).and_then(|v| v.checked_mul(b)),
         n.checked_mul(o).and_then(|v| v.checked_mul(x)),
         n.checked_mul(n).and_then(|v| v.checked_mul(w)),
         x.checked_mul(x).and_then(|v| v.checked_mul(x)),
