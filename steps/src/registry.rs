@@ -9,8 +9,10 @@
 //!
 //! A step in the list cannot be without its files or its report, both
 //! items of [`Entry`], which the list requires; a step type that is not in
-//! the list reaches no plan, since [`plan`](crate::plan) adds only an
-//! [`Entry`] and the tests below hold every step type of the sources to
+//! the list reaches no plan, since [`plan`](crate::plan) adds only a row's
+//! step, the closure of the requests over the rows' reads ([`closure`]),
+//! in the list's order, which is so the DAG's, the budget table's and the
+//! report's, and the tests below hold every step type of the sources to
 //! its row. The run's report walks the plan's steps in the DAG's order and
 //! reads each one's row ([`reporters`]), so a step with nothing to say says
 //! nothing by its default.
@@ -33,7 +35,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fb_core::error_handling::Result;
-use fb_core_gpu::flow::{Bus, Plan, ReadSet, ScopeTime, Step, StepTime};
+use fb_core_gpu::flow::{Bus, Dag, Plan, ReadSet, ScopeTime, Step, StepTime};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -94,6 +96,14 @@ pub trait Entry: Step<MainBus> {
     /// [`load`](crate::files::load) and [`write`](crate::files::write)
     /// walk it.
     fn files(config: &Config, dims: &Dims) -> Vec<File<Self::Output>>;
+
+    /// The optional reads the step asks for from its own options, by
+    /// name (`docs/step.tmp.md`, "Reads and the optional read"), which the
+    /// closure then plans ([`closure`]); none by default. Each is an
+    /// optional read of the step's `Reads`.
+    fn requests(_shared: &Shared) -> Vec<&'static str> {
+        Vec::new()
+    }
 
     /// Its lines after execute mode, from its `Output`, which the binary
     /// prints after the run's times.
@@ -274,14 +284,15 @@ pub(crate) struct Row {
     /// Its table's [`Table::check`] in a config.
     pub(crate) check: fn(&Config, &Dims) -> Result<()>,
     /// Its [`Entry::KIND`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "closure planning and the write default read it")
-    )]
     pub(crate) kind: StepKind,
     /// The names of the steps it reads, its `Reads`, each with whether
     /// the read is optional.
     pub(crate) reads: fn() -> Vec<(&'static str, bool)>,
+    /// Its [`Entry::requests`].
+    pub(crate) requests: fn(&Shared) -> Vec<&'static str>,
+    /// The step into a DAG, once its load passes setup's refusals
+    /// ([`check_load`](crate::files::check_load)).
+    pub(crate) add: fn(&mut Dag<MainBus>, &Shared) -> Result<()>,
     /// [`Entry::lines`] of its `Output` in a plan, then [`Entry::timed`]
     /// of its row among the run's times.
     pub(crate) lines: fn(&Plan<MainBus>, &[StepTime]) -> Vec<String>,
@@ -312,6 +323,12 @@ macro_rules! steps {
             check: |c, d| c.tables.get::<$step>().check(c, d),
             kind: <$step as Entry>::KIND,
             reads: <<$step as Step<MainBus>>::Reads as ReadSet<MainBus>>::names,
+            requests: <$step as Entry>::requests,
+            add: |dag, shared| {
+                crate::files::check_load::<$step>(&shared.config, &shared.dims)?;
+                dag.add($step);
+                Ok(())
+            },
             lines: |plan, times| lines_of(plan, times, $step),
         }),+];
     };
@@ -328,6 +345,7 @@ steps! {
     scf::localization::LocalizationStep,
     scf::stability::StabilityStep,
     multipoles::MultipolesStep,
+    mp2::multipoles::Mp2MultipolesStep,
     mo_store::MoStoreStep,
     one_electron_gradient::OneElectronGradientStep,
     gradient::df::DfGradientStep,
@@ -348,7 +366,6 @@ steps! {
     mp2::gradient::Mp2ResponseStep,
     mp2::gradient::Mp2DfGradientStep,
     mp2::gradient::Mp2GradientStep,
-    mp2::multipoles::Mp2MultipolesStep,
     mp2::hessian::df::Mp2DfHessianStep,
     mp2::hessian::amplitudes::Mp2HessianAmplitudesStep,
     mp2::hessian::response::Mp2HessianResponseStep,
@@ -368,6 +385,38 @@ fn row(name: &str, reads: &[&str]) -> Option<&'static Row> {
                 .all(|&(n, optional)| optional || reads.contains(&n))
             && reads.iter().all(|n| of_row.iter().any(|&(m, _)| m == *n))
     })
+}
+
+/// Step `S`'s row: by name, and of the two multipoles types the one of
+/// `S`'s reads.
+pub(crate) fn of<S: Entry>() -> &'static Row {
+    let reads = <S::Reads as ReadSet<MainBus>>::names();
+    let found = STEPS
+        .iter()
+        .find(|r| r.name == S::NAME && (r.reads)() == reads);
+    found.unwrap_or_else(|| panic!("step '{}' is in the step list", S::NAME))
+}
+
+/// The plan of the requested steps `requested`, in the step list's order
+/// (`docs/step.tmp.md`, "Planning is one pass"): the requests and,
+/// repeatedly, every required read of a planned step and each optional
+/// read a planned step requests ([`Entry::requests`]). An optional read
+/// no planned step requests is not planned.
+pub(crate) fn closure(requested: &[&'static Row], shared: &Shared) -> Vec<&'static Row> {
+    let mut planned = requested.to_vec();
+    let mut next = 0;
+    while let Some(&row) = planned.get(next) {
+        let asked = (row.requests)(shared);
+        for (name, optional) in (row.reads)() {
+            if (!optional || asked.contains(&name)) && planned.iter().all(|r| r.name != name) {
+                planned.extend(named(name));
+            }
+        }
+        next += 1;
+    }
+    (STEPS.iter())
+        .filter(|r| planned.iter().any(|p| std::ptr::eq(*p, *r)))
+        .collect()
 }
 
 /// The rows of the steps in `plan`, in the DAG's order.
@@ -654,6 +703,31 @@ mod tests {
                 r.name
             );
         }
+    }
+
+    /// Each name a step's [`Entry::requests`](super::Entry::requests)
+    /// returns is an optional read of the step, every row asked under
+    /// every example's setup (`docs/rules.md`, "The step contract", the
+    /// optional read's row); `hessian_response` asks for the MO store
+    /// under the Hessian's.
+    #[test]
+    fn each_request_is_an_optional_read_of_its_step() {
+        let mut asked = 0;
+        for (name, text) in example_configs() {
+            let plan = planned(&text);
+            for r in STEPS {
+                for read in (r.requests)(plan.bus().shared()) {
+                    let reads = (r.reads)();
+                    assert!(
+                        reads.contains(&(read, true)),
+                        "{name}: {} asks for {read}",
+                        r.name
+                    );
+                    asked += 1;
+                }
+            }
+        }
+        assert!(asked > 0, "an example's step asks for an optional read");
     }
 
     /// The report of each example over a dry budget, its `Output`s as

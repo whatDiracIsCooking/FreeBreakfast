@@ -212,21 +212,18 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// demands of it.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, and for a write or a
-    /// load beside `[gradient] terms`. `Unsupported`: a basis
-    /// past the derivative kernels ([`EriManager::derivatives_reach`]); a
-    /// set `[eri] mem_per_gpu` under the least batch of a transform
-    /// ([`EriManager::transform_fits`]), of the Coulomb vector
-    /// ([`EriManager::coulomb_vector_fits`]), of pass two
-    /// ([`EriManager::three_center_fits`]) or of the fit, `2 n_aux`
-    /// doubles; S⁰ and T that with B_ia, Γ_ia and its transposed copy pass
-    /// the host cap, naming their bytes and the cap's, and naming
-    /// `mp2_df_hessian` when they hold its kept sides
-    /// (`calculation = "mp2_hessian"`: each slab `2 n_aux n_occ n_mo + n_aux
-    /// n_act n_vir`).
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first. `InvalidConfig` with no `[mp2]`
+    /// or no `[eri]`, and for a write or a load beside `[gradient] terms`. `Unsupported`: a basis
+    /// past the derivative kernels ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu`
+    /// under the least batch of a transform ([`EriManager::transform_fits`]), of the Coulomb vector
+    /// ([`EriManager::coulomb_vector_fits`]), of pass two ([`EriManager::three_center_fits`]) or of
+    /// the fit, `2 n_aux` doubles; S⁰ and T that with B_ia, Γ_ia and its transposed copy pass the
+    /// host cap, naming their bytes and the cap's, and naming `mp2_df_hessian` when they hold its
+    /// kept sides (`calculation = "mp2_hessian"`: each slab `2 n_aux n_occ n_mo + n_aux n_act
+    /// n_vir`).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DfGradientOutput> {
-        let (_, a, v) = orbitals_of::<Self>(shared)?;
-        let config = &shared.config;
+        shared.config.refuse_conventional(Self::NAME)?;
+        let (config, (_, a, v)) = (&shared.config, orbitals_of::<Self>(shared)?);
         refuse_beside_terms::<Self>(config, true)?;
         let aux = aux_basis::<Self>(shared)?;
         let eri = config.options::<EriStep>();

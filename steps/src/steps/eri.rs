@@ -70,7 +70,7 @@ pub struct EriStep;
 /// The `eri` step's `Output`: the manager `[eri] mode` asks for. The SCF's
 /// J/K passes go through [`Eri::build_jk`], one call in either mode; a step
 /// that needs the fitted tensor's derivatives reads
-/// [`Eri::fitted`], and the plan refuses it beside the conventional mode.
+/// [`Eri::fitted`], and its `mem_budget` refuses the conventional mode.
 pub enum Eri {
     /// `mode = "df"`, the default.
     Df(EriManager),

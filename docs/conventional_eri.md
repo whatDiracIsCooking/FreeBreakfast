@@ -280,8 +280,14 @@ other.
 Each at planning, before anything runs:
 
 - **`[eri] aux_basis` beside the mode**, which has no fitting set.
-- **A step that needs fitted derivatives**: `df_gradient`, the gradient,
-  the Hessian and its response, `Unsupported` naming the step.
+- **A step that needs fitted derivatives**: `df_gradient`, `df_hessian`,
+  `hessian_response` and `mp2_df_gradient`, each in its own `mem_budget`,
+  first, with one message, `Unsupported`: `the <step> step needs the
+  fitted ERI's derivatives, which [eri] mode = "conventional" has none
+  of`. The plan holds the step, and budget mode, so `--budget-only` too,
+  returns the first such step's refusal in the DAG's order, `df_gradient`'s
+  for a gradient or a Hessian; beside the mode `hessian_response` asks for
+  no MO store, which holds the fitted tensor's blocks.
 - **A basis past the mode's angular momentum**, naming the shell.
 - **An `[eri] mem_per_gpu` under the least**, naming the key, its value
   and the least.

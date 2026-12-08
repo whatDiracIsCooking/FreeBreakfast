@@ -118,7 +118,8 @@ Two rules keep the second table honest:
 
 State: milestone 2. Today `calculation` names what a run is for. The
 kind is built, `Entry::KIND`, a `StepKind`, an intermediate unless the
-step sets another, and nothing reads it yet but the registry's tests.
+step sets another; closure planning reads `Energy` for the run's method
+(#2922), and the write default does not read it yet.
 
 - **A target step** is what a user asks for: a method's energy, a property
   of the run's method, or a step bound to one method's solution.
@@ -156,11 +157,16 @@ Two facts of a method are all a step needs:
 ## Tables
 
 State: milestone 2. Today the top-level `calculation` key picks the steps
-and fills the tables it reads, `fb_steps::plan` is a hand-written chain of
-conditions over it, and a run with no `calculation` plans from the tables
-present ([`programming_model.md`](programming_model.md), "The MainBus and
-its steps"). The `calculation` key is removed. A config's tables are the
-request, and the plan is their closure over `Reads`.
+and fills the tables it reads, and a run with no `calculation` plans from
+the tables present ([`programming_model.md`](programming_model.md), "The
+MainBus and its steps"). `fb_steps::plan` is the closure of the requests
+over `Reads` (#2922), the key's targets and the tables present mapped onto
+requests by one function, `requests` in `steps/src/lib.rs`, with the flat
+property tables' `match` on the run's method; beside the MP2 energy alone
+`[multipoles]` stays the SCF's until the key goes, since only MP2's
+gradient chain plans its relaxed density. The `calculation` key is
+removed. A config's tables are the request, and the plan is their
+closure over `Reads`.
 
 ### The spelling
 
@@ -287,7 +293,11 @@ refusal moves out of `plan`'s list into each step that needs the fitted
 tensor's derivatives, in its `mem_budget`, with one message shape
 ([`conventional_eri.md`](conventional_eri.md), "What refuses the mode").
 The open-shell refusals stay in `fb-steps`' `bus` module until the third
-milestone, whose property impls take them.
+milestone, whose property impls take them. Built (#2922): `df_gradient`,
+`df_hessian`, `hessian_response` and `mp2_df_gradient` each return
+`Config::refuse_conventional`'s one message first, and beside the mode
+`hessian_response` asks for no MO store, which holds the fitted tensor's
+blocks, so a Hessian's refusal is `df_gradient`'s.
 
 ### A key lives with its step
 
@@ -482,7 +492,9 @@ wanted it, its readers testing for an empty `Output`.
 - **A reader requests the step from its own options, yes or no.**
   `hessian_response` requests the MO store from `mo_store_product` and
   `explicit_orbital_hessian`, so it knows whether the store is planned
-  without asking the plan. Until the registry refuses a table no reader
+  without asking the plan. The item is `fn requests(shared: &Shared) ->
+  Vec<&'static str>` of `Entry`, the optional reads it asks for by name,
+  none by default (#2922). Until the registry refuses a table no reader
   requested, `[mo_store]` writing or loading the store requests it too.
 - **A table for an optional step no reader requested is refused**, by
   rule 4: `[mo_store]` with no requesting reader.
@@ -709,11 +721,13 @@ State: the step list and the registry's rows today, holding each step's
 name, `TABLE`, kind, the names it reads, its report, which the run's
 report reads (`REPORTS` is gone), and its table's parse, defaults,
 `load`, `write` and check, which the config reads for the tables of
-`load` and `write` alone (#2906) and every other table (#2913); the rest
-milestone 2. A step is still listed by hand in one more place of
-`fb-steps`: its `add` call in `plan`, which takes an `Entry`, and the
-registry's tests hold every step type of the sources to
-one row of the list and every planned step to its row.
+`load` and `write` alone (#2906) and every other table (#2913), and its
+`Entry::requests` and its `add` into a DAG, which the closure reads
+(#2922): `plan`'s `add` calls are gone, and it adds the closure's rows in
+the list's order, so the list's order is the DAG's topological order, the
+budget table's rows and the report's lines. The registry's tests hold
+every step type of the sources to one row of the list and every planned
+step to its row.
 
 **One registry of steps, built from one step list**, replaces the three
 lists, `REPORTS`, the optional tables' rows and `plan`'s `add` calls.
@@ -729,8 +743,8 @@ outside the directory the 400-line cap scans.
 
 ## Planning is one pass
 
-State: built (#2905, #2909): `fb_steps::run` makes setup, the plan and
-the budget once; the refusal under an unset `[mp2] mem_per_gpu` names
+State: built (#2905, #2909, #2922): `fb_steps::run` makes setup, the plan
+and the budget once, the plan the closure of the requests; the refusal under an unset `[mp2] mem_per_gpu` names
 the key and the value `fitting_mem_per_gpu`
 (`steps/src/steps/mp2/hessian/mod.rs`) computes.
 

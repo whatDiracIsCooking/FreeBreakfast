@@ -829,6 +829,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// on the heap alone.
     ///
     /// # Errors
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first.
     /// `InvalidConfig` with no `[eri]`, both stacks requested at once, and,
     /// loading, for a `hessian_response.json` that is not the record. `Unsupported`
     /// for a basis past the derivative kernels' momenta
@@ -840,6 +841,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// `--budget-only` and the plan refuse what the run would refuse after
     /// the SCF.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianResponseOutput> {
+        shared.config.refuse_conventional(Self::NAME)?;
         let request = budget.request::<ResponseRequest>();
         let (keep, first) = (request.stacks, request.first_order);
         if keep && first {
@@ -2349,6 +2351,12 @@ impl Entry for HessianResponseStep {
     fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         let every = array_files(&ResponseRequest::default(), config, dims);
         crate::files::own(std::iter::once((RECORD, Vec::new())).chain(every))
+    }
+
+    /// The MO store where its options ask for it ([`mo_store::wanted`]).
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        let wanted = mo_store::wanted(&shared.config);
+        Vec::from_iter(wanted.then_some(MoStoreStep::NAME))
     }
 
     fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {

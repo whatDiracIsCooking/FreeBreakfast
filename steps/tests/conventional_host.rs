@@ -19,7 +19,7 @@ mod common;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Config, MainBus, plan, run};
+use fb_steps::{Config, MainBus, run};
 
 /// The config of water, or its cation, in cc-pVDZ with `calculation` and
 /// `[eri]`'s `eri` keys.
@@ -81,14 +81,14 @@ fn the_fp32_copy_is_kept_beside_the_mode() {
 }
 
 /// A plan with the gradient or the Hessian beside the mode is refused at
-/// planning, `Unsupported` naming the first step that needs the fitted
-/// derivatives.
+/// planning, in budget mode, `Unsupported` naming the first step that
+/// needs the fitted derivatives, whose `mem_budget` refuses the mode
+/// (`docs/rules.md`, "The step contract", the conventional refusal's row).
 #[test]
 fn the_gradient_and_the_hessian_are_refused_at_planning() {
     for calculation in ["gradient", "hessian"] {
         let config = water(calculation, false, "mode = \"conventional\"");
-        let bus = MainBus::setup(config, Backing::Dry).unwrap();
-        let e = plan(bus).err().expect("refused");
+        let e = run(config, Backing::Dry).err().expect("refused");
         println!("{calculation}: {}", e.message);
         assert_eq!(e.kind, ErrorKind::Unsupported);
         assert!(

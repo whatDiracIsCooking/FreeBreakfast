@@ -179,6 +179,7 @@ impl Step<MainBus> for DfHessianStep {
     /// manager's lock and every GPU's; the terms on the heap.
     ///
     /// # Errors
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first.
     /// `InvalidConfig` with no `[hessian]` or no `[eri]`, and for a write
     /// or a load beside `[hessian] terms`, whose three-center term no file
     /// tells from the fused one. `Unsupported` for a basis past the
@@ -190,6 +191,7 @@ impl Step<MainBus> for DfHessianStep {
     ///
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
+        shared.config.refuse_conventional(Self::NAME)?;
         let (terms, config) = (budget.request::<crate::Terms>().0, &shared.config);
         if terms && (config.writes(Self::NAME) || config.loads(Self::NAME)) {
             let key = if config.loads(Self::NAME) {
