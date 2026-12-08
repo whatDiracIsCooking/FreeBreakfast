@@ -118,12 +118,12 @@ emit/scf_reference.py
                   energies over this tree's data/basis files, the reference
                   the Scf step is tested against. Needs PySCF.
 emit/df_reference.py
-                  Write cpp-final:test/gtest/data/density_fitting/: libcint's spherical
-                  (P|Q) and (mn|P), PySCF's DF vj/vk of one density and its
-                  DF-RHF energies, over this tree's data/basis and
-                  data/aux_basis files, the reference density fitting is
-                  tested against; and its DF-ROHF energies into
-                  steps/tests/data/df_rohf.json. Needs PySCF.
+                  Write steps/tests/data/df_rohf.json: PySCF's DF-ROHF
+                  energies and orbital energies over this tree's data/basis
+                  and data/aux_basis files, the reference fb-steps' ROHF
+                  cases are tested against; and the home of the skew water
+                  and the DF-RHF helpers the other emitters import. Needs
+                  PySCF.
 emit/rhf_hessian_reference.py
                   Writes nothing, and nothing on main imports it: the
                   DF-RHF Hessian's shared pieces the C++ tree's Hessian
