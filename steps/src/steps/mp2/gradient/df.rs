@@ -21,18 +21,14 @@ use serde_json::json;
 
 use super::{
     Mp2DensityStep, Mp2ResponseStep, df_gradient_tenants, dim, fit_least, orbitals_of,
-    refuse_beside_terms, terms, write_files,
+    refuse_beside_terms, terms,
 };
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::{read_rows, write_rows};
-use crate::steps::mp2::hessian;
-use crate::steps::mp2::orbitals;
+use crate::steps::mp2::{hessian, orbitals, read_back};
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record,
-};
-use crate::write::write_json;
+use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// The `mp2_df_gradient` step: all-GPU under the manager's lock, reading
 /// the manager, the SCF, the density phase's Γ and the response's
@@ -148,41 +144,6 @@ struct DfRecord {
     aux_batch_width: usize,
 }
 
-/// `mp2_df_gradient`'s array files at `dims`, W_PQ's and the store's, each
-/// its name and its shape; the three-center term's is `n_atom × 3`.
-fn df_files(dims: &Dims) -> [(&'static str, Vec<usize>); 2] {
-    let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
-    [
-        (METRIC_WEIGHT_FILE, Vec::from([q, q])),
-        (STORE_FILE, Vec::from([q, o, n])),
-    ]
-}
-
-/// `mp2_df_gradient`'s files written at its end, when it writes.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_df_gradient(out: &Mp2DfGradientOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2DfGradientStep::NAME))
-    else {
-        return Ok(());
-    };
-    let [w, store] = df_files(&shared.dims);
-    write_rows::<Mp2DfGradientStep>(shared, THREE_CENTER_FILE, &out.three_center)?;
-    write_files::<Mp2DfGradientStep>(
-        shared,
-        &[(w.0, w.1, &out.w), (store.0, store.1, out.store())],
-    )?;
-    write_json(
-        &dir.join(DF_RECORD),
-        &json!({ "aux_batch_width": out.width }),
-    )
-}
-
 /// `scale` times Γ, laid out as B_ia (`n_aux × n_vir × n_act`), added
 /// into the active-virtual block of `store`, `n_aux × n_occ × n_mo`, at
 /// `(n_aux, frozen, n_act, n_vir)`.
@@ -251,9 +212,8 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// demands of it.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, for a write or a load
-    /// beside `[gradient] terms`, and for a load whose
-    /// `mp2_df_gradient.json` is not the record. `Unsupported`: a basis
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, and for a write or a
+    /// load beside `[gradient] terms`. `Unsupported`: a basis
     /// past the derivative kernels ([`EriManager::derivatives_reach`]); a
     /// set `[eri] mem_per_gpu` under the least batch of a transform
     /// ([`EriManager::transform_fits`]), of the Coulomb vector
@@ -268,9 +228,6 @@ impl Step<MainBus> for Mp2DfGradientStep {
         let (_, a, v) = orbitals_of::<Self>(shared)?;
         let config = &shared.config;
         refuse_beside_terms::<Self>(config, true)?;
-        if config.loads(Self::NAME) {
-            read_record::<Self, DfRecord>(shared, DF_RECORD)?;
-        }
         let aux = aux_basis::<Self>(shared)?;
         let eri = config.options::<EriStep>();
         let dims = &shared.dims;
@@ -351,12 +308,11 @@ impl Step<MainBus> for Mp2DfGradientStep {
     /// `L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ` into the partner; d and
     /// d_rel ([`EriManager::coulomb_vector`]) and Wᴶ; then pass two once
     /// ([`EriManager::three_center`]) over the store against C_occ and C at
-    /// the scale −1 and the pairs `(d, D_rel)` and `(d_rel − d, D)`. Or,
-    /// loading, the step's files in its place.
+    /// the scale −1 and the pairs `(d, D_rel)` and `(d_rel − d, D)`.
     ///
     /// # Errors
     /// The manager's, a gemm's or a copy's failure; the wrapper names the
-    /// step. A file's `Io`.
+    /// step.
     fn compute(
         out: &mut Mp2DfGradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -367,14 +323,6 @@ impl Step<MainBus> for Mp2DfGradientStep {
         let shared = view.shared();
         let dims = &shared.dims;
         let (frozen, a, v) = orbitals_of::<Self>(shared)?;
-        if shared.loads(Self::NAME) {
-            let [w, store] = df_files(dims);
-            read_rows::<Self>(shared, THREE_CENTER_FILE, &mut out.three_center)?;
-            read_file::<Self>(shared, w.0, &w.1, &mut out.w)?;
-            read_file::<Self>(shared, store.0, &store.1, &mut out.store[..out.len])?;
-            out.width = read_record::<Self, DfRecord>(shared, DF_RECORD)?.aux_batch_width;
-            return write_df_gradient(out, shared);
-        }
         let aux = aux_basis::<Self>(shared)?;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let n2 = n * n;
@@ -520,7 +468,27 @@ impl Step<MainBus> for Mp2DfGradientStep {
             ),
             transform.min(partner).min(w) == 1 && 1 < q,
         );
-        write_df_gradient(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2DfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2DfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -530,13 +498,32 @@ impl Step<MainBus> for Mp2DfGradientStep {
 /// Pass two's widest batch and whether the terms are apart.
 impl Entry for Mp2DfGradientStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        let mut files = Vec::from([
-            (DF_RECORD, Vec::new()),
-            (THREE_CENTER_FILE, Vec::from([dims.n_atom, 3])),
-        ]);
-        files.extend(df_files(dims));
-        crate::files::own(files)
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2DfGradientOutput>> {
+        let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
+        let three_center: HostArray<Mp2DfGradientOutput> =
+            (|out| &out.three_center, |out| &mut out.three_center);
+        let w: HostArray<Mp2DfGradientOutput> = (|out| &out.w, |out| &mut out.w);
+        let store: HostArray<Mp2DfGradientOutput> =
+            (|out| &out.store[..out.len], |out| &mut out.store[..out.len]);
+        Vec::from([
+            File::<Mp2DfGradientOutput>::record(
+                DF_RECORD,
+                |out, _| json!({ "aux_batch_width": out.width }),
+                |out, _, record| {
+                    let r: DfRecord = read_back::<Self, _>(DF_RECORD, record)?;
+                    out.width = r.aux_batch_width;
+                    Ok(())
+                },
+            ),
+            File::host(
+                THREE_CENTER_FILE,
+                Vec::from([dims.n_atom, 3]),
+                true,
+                three_center,
+            ),
+            File::host(METRIC_WEIGHT_FILE, Vec::from([q, q]), false, w),
+            File::host(STORE_FILE, Vec::from([q, o, n]), false, store),
+        ])
     }
 
     fn lines(out: &Mp2DfGradientOutput, shared: &Shared) -> Vec<String> {

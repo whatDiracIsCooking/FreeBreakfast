@@ -16,12 +16,15 @@ use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use super::{Mp2DfGradientStep, Mp2ResponseStep, refuse_beside_terms, terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::gradient::{FILE, RECORD, TERMS, read_rows, write_record};
+use crate::files::{self, File, HostArray};
+use crate::steps::gradient::{FILE, RECORD, TERMS};
+use crate::steps::mp2::read_back;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_record};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
 /// The `mp2_gradient` step: a host step with no lock.
 #[derive(Clone, Copy)]
@@ -84,23 +87,6 @@ struct GradientRecord {
     response_residual: f64,
 }
 
-/// `mp2_gradient`'s files into `output` when it writes, at its end,
-/// through [`write_record`]: `gradient.json` holds the two residuals.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_gradient(out: &Mp2GradientOutput, shared: &Shared) -> Status {
-    write_record::<Mp2GradientStep>(
-        shared,
-        out.total(),
-        out.terms.as_deref(),
-        &[
-            ("residual", out.residual),
-            ("response_residual", out.response_residual),
-        ],
-    )
-}
-
 impl Step<MainBus> for Mp2GradientStep {
     const NAME: &'static str = "mp2_gradient";
     type Output = Mp2GradientOutput;
@@ -116,13 +102,9 @@ impl Step<MainBus> for Mp2GradientStep {
     /// scratch kind.
     ///
     /// # Errors
-    /// `InvalidConfig` for a load beside `[gradient] terms`, and for a
-    /// `gradient.json` that is not the record.
+    /// `InvalidConfig` for a load beside `[gradient] terms`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2GradientOutput> {
         refuse_beside_terms::<Self>(&shared.config, false)?;
-        if shared.config.loads(Self::NAME) {
-            read_record::<Self, GradientRecord>(shared, RECORD)?;
-        }
         let n = shared.dims.n_ao;
         budget.scratch(GPU0, Kind::Pinned, staging(n * n).0.bytes());
         let len = 3 * shared.dims.n_atom;
@@ -137,11 +119,10 @@ impl Step<MainBus> for Mp2GradientStep {
     /// D_rel = D + P_AO into the pinned scratch; inside the host pool
     /// `fb-integrals-host`'s kinetic and potential gradients at D_rel, the
     /// overlap's at W, and `Σ W_PQ d(P|Q)/dR` at each W of the pass; then
-    /// each term and their sum. Or, loading, the step's files in its
-    /// place.
+    /// each term and their sum.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[eri]`. A file's `Io`.
+    /// `InvalidConfig` with no `[eri]`.
     fn compute(
         out: &mut Mp2GradientOutput,
         view: &View<'_, MainBus, Self>,
@@ -151,12 +132,6 @@ impl Step<MainBus> for Mp2GradientStep {
     ) -> Status {
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
-        if shared.loads(Self::NAME) {
-            read_rows::<Self>(shared, FILE, &mut out.total)?;
-            let record = read_record::<Self, GradientRecord>(shared, RECORD)?;
-            (out.residual, out.response_residual) = (record.residual, record.response_residual);
-            return write_gradient(out, shared);
-        }
         let scf = view.read(ScfStep);
         let response = view.read(Mp2ResponseStep);
         let pass = view.read(Mp2DfGradientStep);
@@ -213,7 +188,27 @@ impl Step<MainBus> for Mp2GradientStep {
         }
         out.residual = scf.residual();
         out.response_residual = response.residual();
-        write_gradient(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2GradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2GradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -224,11 +219,51 @@ impl Entry for Mp2GradientStep {
     type Options = crate::StepTable;
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from([
-            (RECORD, Vec::new()),
-            (FILE, Vec::from([dims.n_atom, 3])),
-        ]))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2GradientOutput>> {
+        let total: HostArray<Mp2GradientOutput> = (|out| &out.total, |out| &mut out.total);
+        Vec::from([
+            File::<Mp2GradientOutput>::record(
+                RECORD,
+                |out, shared| {
+                    let g = out.total();
+                    let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                    let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
+                    let n_atom = shared.dims.n_atom;
+                    let sum: Vec<f64> = (0..3)
+                        .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
+                        .collect();
+                    let mut record = json!({
+                        "sum_over_atoms": sum,
+                        "max_abs": largest,
+                        "rms": rms,
+                        "residual": out.residual,
+                        "response_residual": out.response_residual,
+                    });
+                    if out.terms.is_some() {
+                        let rows = |t: &[f64]| {
+                            Value::from(
+                                t.as_chunks::<3>()
+                                    .0
+                                    .iter()
+                                    .map(|r| r.to_vec())
+                                    .collect::<Vec<_>>(),
+                            )
+                        };
+                        record["terms"] = (out.terms())
+                            .map(|(name, t)| (name.to_owned(), rows(t)))
+                            .collect::<serde_json::Map<_, _>>()
+                            .into();
+                    }
+                    record
+                },
+                |out, _, record| {
+                    let r: GradientRecord = read_back::<Self, _>(RECORD, record)?;
+                    (out.residual, out.response_residual) = (r.residual, r.response_residual);
+                    Ok(())
+                },
+            ),
+            File::host(FILE, Vec::from([dims.n_atom, 3]), true, total),
+        ])
     }
 
     fn lines(out: &Mp2GradientOutput, _: &Shared) -> Vec<String> {

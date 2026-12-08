@@ -24,6 +24,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use super::amplitudes::Mp2HessianAmplitudesStep;
 use super::{dim, dot, dot_rows, fock_block, orbital_response, planned, response_atoms};
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::hessian_shell::HessianShellStep;
@@ -405,7 +406,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
                 Self::NAME
             )));
         }
-        if config.loads(Mp2ResponseStep::NAME) {
+        if config.options::<Mp2ResponseStep>().load {
             return Err(Error::config(format!(
                 "[mp2_response] load = true: the {} step reads G(P_AO), which a loaded \
                  mp2_response does not keep",
@@ -452,12 +453,10 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         })
     }
 
-    /// The calls and products of the struct's doc. Or, loading, the
-    /// step's file in their place.
+    /// The calls and products of the struct's doc.
     ///
     /// # Errors
-    /// The manager's, a gemm's, a trsm's or a copy's failure. A file's
-    /// `Io`.
+    /// The manager's, a gemm's, a trsm's or a copy's failure.
     #[allow(
         clippy::too_many_lines,
         reason = "the calls and products, in their order"
@@ -478,20 +477,6 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             )));
         };
         let x_all = 3 * dims.n_atom;
-        if shared.loads(Self::NAME) {
-            let input = shared.config.input.as_ref().ok_or_else(|| {
-                Error::config(format!("[{}] load = true with no input", Self::NAME))
-            })?;
-            let shape = [RESPONSE_TERMS.len(), x_all, x_all];
-            fb_io::npy::read_npy_c_into(&input.join(RESPONSE_FILE), &shape, &mut out.terms)?;
-            let shape = [RESPONSE_TERMS.len(), x_all + DIPOLE, DIPOLE];
-            fb_io::npy::read_npy_c_into(
-                &input.join(RESPONSE_FIELD_FILE),
-                &shape,
-                &mut out.field_terms,
-            )?;
-            return sum_and_write_response(out, shared);
-        }
         let aux = aux_basis::<Self>(shared)?;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let n2 = n * n;
@@ -839,15 +824,36 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             }
         }
         drop(stage);
-        sum_and_write_response(out, shared)
+        sum(out);
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2HessianResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)?;
+        sum(out);
+        Ok(())
+    }
+
+    fn write(
+        out: &Mp2HessianResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// The terms' sum, then the step's file when it writes.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn sum_and_write_response(out: &mut Mp2HessianResponseOutput, shared: &Shared) -> Status {
+/// The terms' sums, the part and its field's: the run's last work, and a
+/// load's, which reads the terms alone.
+fn sum(out: &mut Mp2HessianResponseOutput) {
     for (sum, terms) in [
         (&mut out.total, &out.terms),
         (&mut out.field, &out.field_terms),
@@ -858,23 +864,6 @@ fn sum_and_write_response(out: &mut Mp2HessianResponseOutput, shared: &Shared) -
             sum.iter_mut().zip(term).for_each(|(s, t)| *s += t);
         }
     }
-    let config = &shared.config;
-    match &config.output {
-        Some(dir) if config.writes(Mp2HessianResponseStep::NAME) => {
-            let x = 3 * shared.dims.n_atom;
-            fb_io::npy::write_npy_c(
-                &dir.join(RESPONSE_FILE),
-                &[RESPONSE_TERMS.len(), x, x],
-                &out.terms,
-            )?;
-            fb_io::npy::write_npy_c(
-                &dir.join(RESPONSE_FIELD_FILE),
-                &[RESPONSE_TERMS.len(), x + DIPOLE, DIPOLE],
-                &out.field_terms,
-            )
-        }
-        _ => Ok(()),
-    }
 }
 
 /// `mp2_response_hessian.npy`, the terms, and `mp2_response_field.npy`,
@@ -883,15 +872,22 @@ fn sum_and_write_response(out: &mut Mp2HessianResponseOutput, shared: &Shared) -
 /// The run width and the part's largest element.
 impl Entry for Mp2HessianResponseStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        let x = 3 * dims.n_atom;
-        crate::files::own(Vec::from([
-            (RESPONSE_FILE, Vec::from([RESPONSE_TERMS.len(), x, x])),
-            (
-                RESPONSE_FIELD_FILE,
-                Vec::from([RESPONSE_TERMS.len(), x + DIPOLE, DIPOLE]),
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2HessianResponseOutput>> {
+        let (x, terms) = (3 * dims.n_atom, RESPONSE_TERMS.len());
+        Vec::from([
+            File::<Mp2HessianResponseOutput>::host(
+                RESPONSE_FILE,
+                Vec::from([terms, x, x]),
+                true,
+                (|out| &out.terms, |out| &mut out.terms),
             ),
-        ]))
+            File::<Mp2HessianResponseOutput>::host(
+                RESPONSE_FIELD_FILE,
+                Vec::from([terms, x + DIPOLE, DIPOLE]),
+                true,
+                (|out| &out.field_terms, |out| &mut out.field_terms),
+            ),
+        ])
     }
 
     fn lines(out: &Mp2HessianResponseOutput, shared: &Shared) -> Vec<String> {

@@ -11,10 +11,11 @@
 //! the ERI buffer at the fold.
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), off by default, each
-//! written at the step's end when it writes, under a temporary name then
-//! renamed, and read in place of the work by its load, which writes the
-//! bytes it read; every array float64 in Fortran order, the slab's bytes
-//! as they are. Each step's module lists its own.
+//! step's one declared list, written from its `Output` at the step's end
+//! when it writes, under a temporary name then renamed, and read into the
+//! same `Output` by its load in place of the work; every array float64 in
+//! Fortran order but the three-center term's C, the slab's bytes as they
+//! are. Each step's module lists its own.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::flow::Step;
@@ -22,9 +23,9 @@ use fb_core_gpu::flow::Step;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals::df_eri::EriManager;
 
+use super::orbitals_of;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::mp2::orbitals;
-use crate::steps::write_file;
+use crate::registry::{Entry, Table};
 
 mod density;
 mod df;
@@ -53,16 +54,6 @@ pub(crate) fn passes(n_act: usize, n_vir: usize) -> [(usize, usize); 2] {
     [(n_vir, n_act), (n_act, n_vir)]
 }
 
-/// The frozen, the active occupied and the virtual orbitals of step `S`'s
-/// plan ([`orbitals`]).
-///
-/// # Errors
-/// `InvalidConfig` with no `[mp2]`.
-fn orbitals_of<S: Step<MainBus>>(shared: &Shared) -> Result<(usize, usize, usize)> {
-    orbitals(&shared.config, &shared.dims)
-        .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", S::NAME)))
-}
-
 /// The doubles of a slab laid out as B_ia, `n_aux × n_act × n_vir`, when
 /// `copies` of it fit the host cap together: `what`, a step's own, beside
 /// the ones the plan holds before it, B_ia the first. There is no
@@ -88,17 +79,6 @@ fn slab_len(shared: &Shared, (o, v): (usize, usize), copies: usize, what: &str) 
     }
 }
 
-/// `step`'s `files` into `output` when it writes, at its end, each an
-/// array of its shape.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_files<S: Step<MainBus>>(shared: &Shared, files: &[(&str, Vec<usize>, &[f64])]) -> Status {
-    files
-        .iter()
-        .try_for_each(|(file, shape, data)| write_file::<S>(shared, file, shape, data))
-}
-
 /// A gemm's dimension in step `S`.
 ///
 /// # Errors
@@ -119,8 +99,9 @@ fn terms(config: &Config) -> bool {
 ///
 /// # Errors
 /// `InvalidConfig`, naming the step's table.
-fn refuse_beside_terms<S: Step<MainBus>>(config: &Config, writes: bool) -> Status {
-    if terms(config) && (config.loads(S::NAME) || (writes && config.writes(S::NAME))) {
+fn refuse_beside_terms<S: Entry>(config: &Config, writes: bool) -> Status {
+    let load = config.options::<S>().load();
+    if terms(config) && (load || (writes && config.writes(S::NAME))) {
         return Err(Error::config(format!(
             "[{}] load or write beside [gradient] terms = true: its files hold the fused \
              terms alone",

@@ -16,11 +16,12 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_mp2::DensityPhase;
 
-use super::{orbitals_of, slab_len, write_files};
+use super::{orbitals_of, slab_len};
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, log_widths, read_file};
+use crate::steps::{Entry, log_widths};
 
 /// The `mp2_density` step: all-GPU, reading B_ia and the SCF's orbital
 /// energies. Its walk gives the pair energies too, which the chain's
@@ -135,32 +136,6 @@ fn density_tenants(phase: &DensityPhase, o: usize, v: usize) -> DensityTenants {
     }
 }
 
-/// `mp2_density`'s files under `config`, each its name and its shape.
-fn density_files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 3] {
-    let (_, o, v) = orbitals(config, dims).unwrap_or_default();
-    [
-        (GAMMA_FILE, Vec::from([dims.eri.n_aux, v, o])),
-        (P_IJ_FILE, Vec::from([o, o])),
-        (P_AB_FILE, Vec::from([v, v])),
-    ]
-}
-
-/// `mp2_density`'s three files written at its end when it writes.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_density(out: &Mp2DensityOutput, shared: &Shared) -> Status {
-    let [gamma, p_ij, p_ab] = density_files(&shared.config, &shared.dims);
-    write_files::<Mp2DensityStep>(
-        shared,
-        &[
-            (gamma.0, gamma.1, &out.gamma),
-            (p_ij.0, p_ij.1, &out.p_ij),
-            (p_ab.0, p_ab.1, &out.p_ab),
-        ],
-    )
-}
-
 impl Step<MainBus> for Mp2DensityStep {
     const NAME: &'static str = "mp2_density";
     /// The ring stream a GPU's share of the phase moves B_ia's blocks up
@@ -235,12 +210,12 @@ impl Step<MainBus> for Mp2DensityStep {
     /// count; and each GPU's pair energies read once after its last
     /// enqueue, gathered by pair ([`DensityPhase::gather`]) and summed in
     /// the one order ([`fb_mp2::sum`]), as `mp2` sums its own, for `mp2`
-    /// to take. Or, loading, the step's files in its place, and the pair
-    /// energies are not read: `mp2` walks them itself or loads its own.
+    /// to take. A load reads no pair energies: `mp2` walks them itself or
+    /// loads its own.
     ///
     /// # Errors
     /// A share's or a copy's failure, the first GPU's in GPU order;
-    /// `InvalidConfig` with no device. A file's `Io`.
+    /// `InvalidConfig` with no device.
     fn compute(
         out: &mut Mp2DensityOutput,
         view: &View<'_, MainBus, Self>,
@@ -251,13 +226,6 @@ impl Step<MainBus> for Mp2DensityStep {
         let shared = view.shared();
         let (frozen, o, v) = orbitals_of::<Self>(shared)?;
         out.walked = false;
-        if shared.loads(Self::NAME) {
-            let [gamma, p_ij, p_ab] = density_files(&shared.config, &shared.dims);
-            read_file::<Self>(shared, gamma.0, &gamma.1, &mut out.gamma)?;
-            read_file::<Self>(shared, p_ij.0, &p_ij.1, &mut out.p_ij)?;
-            read_file::<Self>(shared, p_ab.0, &p_ab.1, &mut out.p_ab)?;
-            return write_density(out, shared);
-        }
         if streams.gpus().is_empty() {
             return Err(Error::config("the mp2_density step runs on a device"));
         }
@@ -339,7 +307,29 @@ impl Step<MainBus> for Mp2DensityStep {
         phase.gather(&read, out.energy.pairs_mut());
         out.energy.finish(scf.energy());
         out.walked = true;
-        write_density(out, shared)
+        Ok(())
+    }
+
+    /// The three files read, and no pair energies: the step did not walk.
+    fn load(
+        out: &mut Mp2DensityOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        out.walked = false;
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2DensityOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -349,8 +339,28 @@ impl Step<MainBus> for Mp2DensityStep {
 /// The phase's blocks and the two traces; the energy is `mp2`'s report.
 impl Entry for Mp2DensityStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from(density_files(config, dims)))
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2DensityOutput>> {
+        let (_, o, v) = orbitals(config, dims).unwrap_or_default();
+        let blocks: [(&str, Vec<usize>, HostArray<Mp2DensityOutput>); 3] = [
+            (
+                GAMMA_FILE,
+                Vec::from([dims.eri.n_aux, v, o]),
+                (|out| &out.gamma, |out| &mut out.gamma),
+            ),
+            (
+                P_IJ_FILE,
+                Vec::from([o, o]),
+                (|out| &out.p_ij, |out| &mut out.p_ij),
+            ),
+            (
+                P_AB_FILE,
+                Vec::from([v, v]),
+                (|out| &out.p_ab, |out| &mut out.p_ab),
+            ),
+        ];
+        (blocks.into_iter())
+            .map(|(file, shape, access)| File::host(file, shape, false, access))
+            .collect()
     }
 
     fn lines(out: &Mp2DensityOutput, shared: &Shared) -> Vec<String> {

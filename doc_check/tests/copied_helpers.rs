@@ -92,13 +92,6 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "orbitals_of",
-        &[
-            "steps/src/steps/mp2/gradient/mod.rs",
-            "steps/src/steps/mp2/mod.rs",
-        ],
-    ),
-    (
         "order",
         &["core/gpu/src/device/gpu.rs", "recipes/gpu/src/launch.rs"],
     ),

@@ -6,7 +6,7 @@
 //! `b_occupied_virtual.npy`, B_ia, `n_aux × n_vir × n_occ` in Fortran
 //! order, the slab's bytes as they are, `n_occ` the active occupied
 //! orbitals; and `mp2_pairs.json`, `aux_batch_width`, the transform's aux
-//! batch.
+//! batch, which a load reads.
 //!
 //! [`EriManager`]: crate::EriManager
 
@@ -18,14 +18,12 @@ use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{orbitals, orbitals_of};
+use super::{orbitals, orbitals_of, read_back};
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, write_file,
-};
-use crate::write::write_json;
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// The `mp2_pairs` step: all-GPU, reading the manager and the SCF.
 #[derive(Clone, Copy)]
@@ -72,28 +70,6 @@ fn b_shape(config: &Config, dims: &Dims) -> Vec<usize> {
     Vec::from([dims.eri.n_aux, v, o])
 }
 
-/// `mp2_pairs`' files into `output` when it writes, at its end. Nothing
-/// with `output` unset.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_pairs_files(out: &Mp2PairsOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2PairsStep::NAME))
-    else {
-        return Ok(());
-    };
-    let shape = b_shape(config, &shared.dims);
-    write_file::<Mp2PairsStep>(shared, B_FILE, &shape, &out.b)?;
-    write_json(
-        &dir.join(PAIRS_RECORD),
-        &json!({ "aux_batch_width": out.width }),
-    )
-}
-
 impl Step<MainBus> for Mp2PairsStep {
     const NAME: &'static str = "mp2_pairs";
     type Output = Mp2PairsOutput;
@@ -125,8 +101,7 @@ impl Step<MainBus> for Mp2PairsStep {
     /// step makes at the least this step demands of it.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, and for an
-    /// `mp2_pairs.json` that is not the record. `Unsupported`:
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`. `Unsupported`:
     /// [`EriManager::transform_fits`]'s, a set `[eri] mem_per_gpu` under
     /// the transform's least; and a B_ia past the host cap, naming its
     /// bytes and the cap's, so `--budget-only` says so before the SCF.
@@ -136,9 +111,6 @@ impl Step<MainBus> for Mp2PairsStep {
         aux_basis::<Self>(shared)?;
         let eri = shared.options::<EriStep>();
         let dims = &shared.dims;
-        if shared.config.loads(Self::NAME) {
-            read_record::<Self, PairsRecord>(shared, PAIRS_RECORD)?;
-        }
         EriManager::transform_fits(&dims.eri, (o, v), eri.mem_per_gpu)?;
         let q = dims.eri.n_aux;
         let len = q.checked_mul(o).and_then(|len| len.checked_mul(v));
@@ -162,12 +134,11 @@ impl Step<MainBus> for Mp2PairsStep {
     }
 
     /// The transform at the SCF's C: the active occupied columns on the
-    /// left, the smaller block, and the virtual ones on the right; or,
-    /// loading, the step's files in its place.
+    /// left, the smaller block, and the virtual ones on the right.
     ///
     /// # Errors
     /// The transform's ([`EriManager::transform`]); the wrapper names the
-    /// step. A file's `Io`.
+    /// step.
     fn compute(
         out: &mut Mp2PairsOutput,
         view: &View<'_, MainBus, Self>,
@@ -178,12 +149,6 @@ impl Step<MainBus> for Mp2PairsStep {
         let shared = view.shared();
         let dims = &shared.dims;
         let (frozen, o, v) = orbitals_of::<Self>(shared)?;
-        if shared.loads(Self::NAME) {
-            let shape = b_shape(&shared.config, dims);
-            read_file::<Self>(shared, B_FILE, &shape, &mut out.b)?;
-            out.width = read_record::<Self, PairsRecord>(shared, PAIRS_RECORD)?.aux_batch_width;
-            return write_pairs_files(out, shared);
-        }
         let n = dims.n_ao;
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
@@ -200,7 +165,27 @@ impl Step<MainBus> for Mp2PairsStep {
             format_args!("one transform, its aux batches of at most {w} of the {q} rows"),
             w == 1 && w < q,
         );
-        write_pairs_files(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2PairsOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2PairsOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -208,11 +193,20 @@ impl Step<MainBus> for Mp2PairsStep {
 /// files").
 impl Entry for Mp2PairsStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from([
-            (PAIRS_RECORD, Vec::new()),
-            (B_FILE, b_shape(config, dims)),
-        ]))
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2PairsOutput>> {
+        let b: HostArray<Mp2PairsOutput> = (|out| &out.b, |out| &mut out.b);
+        Vec::from([
+            File::<Mp2PairsOutput>::record(
+                PAIRS_RECORD,
+                |out, _| json!({ "aux_batch_width": out.width }),
+                |out, _, record| {
+                    let r: PairsRecord = read_back::<Self, _>(PAIRS_RECORD, record)?;
+                    out.width = r.aux_batch_width;
+                    Ok(())
+                },
+            ),
+            File::host(B_FILE, b_shape(config, dims), false, b),
+        ])
     }
 
     fn lines(out: &Mp2PairsOutput, shared: &Shared) -> Vec<String> {

@@ -19,12 +19,11 @@ use fb_mp2::Lagrangian;
 
 use super::{Mp2DensityStep, orbitals_of, passes, slab_len};
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, write_file,
-};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// The `mp2_lagrangian` step: all-GPU under the manager's lock, reading
 /// the manager, the SCF and the density phase's `Output`.
@@ -137,46 +136,6 @@ const Y_OV_FILE: &str = "mp2_y_ov.npy";
 /// Y^vv's file, `n_vir × n_vir`.
 const Y_VV_FILE: &str = "mp2_y_vv.npy";
 
-/// `mp2_lagrangian`'s files under `config`, each its name and its shape,
-/// in the order [`lagrangian_arrays`] hands the arrays out.
-fn lagrangian_files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 7] {
-    let (_, a, v) = orbitals(config, dims).unwrap_or_default();
-    let (n, o) = (dims.n_ao, dims.n_beta);
-    [
-        (LAGRANGIAN_FILE, Vec::from([v, o])),
-        (P_OCCUPIED_FILE, Vec::from([o, o])),
-        (P_AO_FILE, Vec::from([n, n])),
-        (G_AO_FILE, Vec::from([n, n])),
-        (Y_OO_FILE, Vec::from([o, a])),
-        (Y_OV_FILE, Vec::from([o, v])),
-        (Y_VV_FILE, Vec::from([v, v])),
-    ]
-}
-
-/// The arrays of `out` its files hold, in [`lagrangian_files`]' order.
-fn lagrangian_arrays(out: &mut Mp2LagrangianOutput) -> [&mut [f64]; 7] {
-    [
-        &mut out.lagrangian,
-        &mut out.p_occupied,
-        &mut out.p_ao,
-        &mut out.g_ao,
-        &mut out.y_oo,
-        &mut out.y_ov,
-        &mut out.y_vv,
-    ]
-}
-
-/// `mp2_lagrangian`'s files written at its end, when it writes.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_lagrangian(out: &mut Mp2LagrangianOutput, shared: &Shared) -> Status {
-    let files = lagrangian_files(&shared.config, &shared.dims);
-    (files.iter().zip(lagrangian_arrays(out))).try_for_each(|((file, shape), data)| {
-        write_file::<Mp2LagrangianStep>(shared, file, shape, data)
-    })
-}
-
 impl Step<MainBus> for Mp2LagrangianStep {
     const NAME: &'static str = "mp2_lagrangian";
     type Output = Mp2LagrangianOutput;
@@ -249,11 +208,10 @@ impl Step<MainBus> for Mp2LagrangianStep {
     }
 
     /// [`Lagrangian::run`] over the manager's two passes and one J/K pass,
-    /// and the passes' batches logged. Or, loading, the step's files in
-    /// its place.
+    /// and the passes' batches logged.
     ///
     /// # Errors
-    /// [`Lagrangian::run`]'s; the wrapper names the step. A file's `Io`.
+    /// [`Lagrangian::run`]'s; the wrapper names the step.
     fn compute(
         out: &mut Mp2LagrangianOutput,
         view: &View<'_, MainBus, Self>,
@@ -264,13 +222,6 @@ impl Step<MainBus> for Mp2LagrangianStep {
         let shared = view.shared();
         let dims = &shared.dims;
         let (frozen, _, _) = orbitals_of::<Self>(shared)?;
-        if shared.loads(Self::NAME) {
-            let files = lagrangian_files(&shared.config, dims);
-            for ((file, shape), data) in files.iter().zip(lagrangian_arrays(out)) {
-                read_file::<Self>(shared, file, shape, data)?;
-            }
-            return write_lagrangian(out, shared);
-        }
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let scf = view.read(ScfStep);
         let density = view.read(Mp2DensityStep);
@@ -307,7 +258,27 @@ impl Step<MainBus> for Mp2LagrangianStep {
             ),
             w_o.min(w_v) == 1 && 1 < q,
         );
-        write_lagrangian(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2LagrangianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2LagrangianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -316,8 +287,49 @@ impl Step<MainBus> for Mp2LagrangianStep {
 /// The passes' batches and ℓ's largest element.
 impl Entry for Mp2LagrangianStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from(lagrangian_files(config, dims)))
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2LagrangianOutput>> {
+        let (_, a, v) = orbitals(config, dims).unwrap_or_default();
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let arrays: [(&str, Vec<usize>, HostArray<Mp2LagrangianOutput>); 7] = [
+            (
+                LAGRANGIAN_FILE,
+                Vec::from([v, o]),
+                (|out| &out.lagrangian, |out| &mut out.lagrangian),
+            ),
+            (
+                P_OCCUPIED_FILE,
+                Vec::from([o, o]),
+                (|out| &out.p_occupied, |out| &mut out.p_occupied),
+            ),
+            (
+                P_AO_FILE,
+                Vec::from([n, n]),
+                (|out| &out.p_ao, |out| &mut out.p_ao),
+            ),
+            (
+                G_AO_FILE,
+                Vec::from([n, n]),
+                (|out| &out.g_ao, |out| &mut out.g_ao),
+            ),
+            (
+                Y_OO_FILE,
+                Vec::from([o, a]),
+                (|out| &out.y_oo, |out| &mut out.y_oo),
+            ),
+            (
+                Y_OV_FILE,
+                Vec::from([o, v]),
+                (|out| &out.y_ov, |out| &mut out.y_ov),
+            ),
+            (
+                Y_VV_FILE,
+                Vec::from([v, v]),
+                (|out| &out.y_vv, |out| &mut out.y_vv),
+            ),
+        ];
+        (arrays.into_iter())
+            .map(|(file, shape, access)| File::host(file, shape, false, access))
+            .collect()
     }
 
     fn lines(out: &Mp2LagrangianOutput, _: &Shared) -> Vec<String> {

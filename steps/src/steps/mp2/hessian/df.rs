@@ -18,9 +18,8 @@
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), off by default:
 //! `mp2_explicit_hessian.npy`, the terms in [`Mp2DfHessianOutput::terms`]'
-//! order, `8 × 3 n_atom × 3 n_atom` in C order as they are held, written at
-//! the step's end when it writes, under a temporary name then renamed, and
-//! read in place of the work by its load, which writes the bytes it read.
+//! order, `8 × 3 n_atom × 3 n_atom` in C order as they are held, which its
+//! load reads and sums again.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
@@ -36,6 +35,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use super::planned;
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::gradient::{Mp2DfGradientStep, Mp2ResponseStep};
 use crate::steps::mp2::orbitals;
@@ -207,7 +207,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
                 Self::NAME
             )));
         }
-        if config.loads(Mp2DfGradientStep::NAME) && !config.loads(Self::NAME) {
+        if config.options::<Mp2DfGradientStep>().load && !config.options::<Self>().load {
             return Err(Error::config(format!(
                 "[{}] load = true beside [{}]: the sides it keeps for the Hessian are in no file",
                 Mp2DfGradientStep::NAME,
@@ -246,12 +246,11 @@ impl Step<MainBus> for Mp2DfHessianStep {
     /// [`EriManager::hessian`] over `mp2_df_gradient`'s store against C_occ
     /// and C at s = −1 and its pairs `(d, D_rel)` and `(d_rel − d, D)`,
     /// with the cross terms between `(c, C_occ, C, (d, D))` and
-    /// `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D′))`; then the sum. Or, loading, the
-    /// step's file in its place.
+    /// `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D′))`; then the sum.
     ///
     /// # Errors
     /// The manager's, a gemm's or a copy's failure; the wrapper names the
-    /// step. A file's `Io`.
+    /// step.
     fn compute(
         out: &mut Mp2DfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -262,14 +261,6 @@ impl Step<MainBus> for Mp2DfHessianStep {
         let shared = view.shared();
         let dims = &shared.dims;
         let x = 3 * dims.n_atom;
-        let shape = [TERMS.len(), x, x];
-        if shared.loads(Self::NAME) {
-            let input = shared.config.input.as_ref().ok_or_else(|| {
-                Error::config(format!("[{}] load = true with no input", Self::NAME))
-            })?;
-            fb_io::npy::read_npy_c_into(&input.join(FILE), &shape, &mut out.terms)?;
-            return sum_and_write(out, shared);
-        }
         let aux = aux_basis::<Self>(shared)?;
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let n2 = n * n;
@@ -400,7 +391,30 @@ impl Step<MainBus> for Mp2DfHessianStep {
             },
         )?;
         drop(terms);
-        sum_and_write(out, shared)
+        sum(out);
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2DfHessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)?;
+        sum(out);
+        Ok(())
+    }
+
+    fn write(
+        out: &Mp2DfHessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -410,24 +424,12 @@ fn split(terms: &mut [f64], len: usize) -> [&mut [f64]; 8] {
     std::array::from_fn(|_| parts.next().unwrap_or_default())
 }
 
-/// The total, the terms' sum, then the file into `output` when the step
-/// writes, at its end (`docs/step_files.md`, "Writing").
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn sum_and_write(out: &mut Mp2DfHessianOutput, shared: &Shared) -> Status {
+/// The total, the terms' sum: a run's last work, and a load's.
+fn sum(out: &mut Mp2DfHessianOutput) {
     let len = out.total.len().max(1);
     out.total.fill(0.0);
     for term in out.terms.chunks_exact(len) {
         out.total.iter_mut().zip(term).for_each(|(s, t)| *s += t);
-    }
-    let config = &shared.config;
-    match &config.output {
-        Some(dir) if config.writes(Mp2DfHessianStep::NAME) => {
-            let x = 3 * shared.dims.n_atom;
-            fb_io::npy::write_npy_c(&dir.join(FILE), &[TERMS.len(), x, x], &out.terms)
-        }
-        _ => Ok(()),
     }
 }
 
@@ -436,9 +438,10 @@ fn sum_and_write(out: &mut Mp2DfHessianOutput, shared: &Shared) -> Status {
 /// The explicit part's largest element.
 impl Entry for Mp2DfHessianStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        let x = 3 * dims.n_atom;
-        crate::files::own(Vec::from([(FILE, Vec::from([TERMS.len(), x, x]))]))
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2DfHessianOutput>> {
+        let (x, terms) = (3 * dims.n_atom, TERMS.len());
+        let held: HostArray<Mp2DfHessianOutput> = (|out| &out.terms, |out| &mut out.terms);
+        Vec::from([File::host(FILE, Vec::from([terms, x, x]), true, held)])
     }
 
     fn lines(out: &Mp2DfHessianOutput, _: &Shared) -> Vec<String> {

@@ -18,13 +18,13 @@ use fb_scf::{Cphf, OrbitalHessian};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Mp2DensityStep, Mp2LagrangianStep, dim, orbitals_of, write_files};
+use super::{Mp2DensityStep, Mp2LagrangianStep, dim, orbitals_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
-use crate::steps::mp2::Mp2Step;
+use crate::steps::mp2::{Mp2Step, read_back};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu, read_file, read_record};
-use crate::write::write_json;
+use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu};
 
 /// The `mp2_response` step: all-GPU under the manager's lock, its work on
 /// gpu0, reading the manager, the SCF, the density phase's `Output` and
@@ -147,46 +147,6 @@ struct ResponseRecord {
     sweeps: usize,
 }
 
-/// `mp2_response`'s array files at `dims`, each its name and its shape:
-/// z, P_AO and W.
-fn response_files(dims: &Dims) -> [(&'static str, Vec<usize>); 3] {
-    let (n, o) = (dims.n_ao, dims.n_beta);
-    [
-        (Z_FILE, Vec::from([n - o, o])),
-        (RELAXED_FILE, Vec::from([n, n])),
-        (W_FILE, Vec::from([n, n])),
-    ]
-}
-
-/// `mp2_response`'s files written at its end, when it writes: the three
-/// arrays and the record. Nothing with `output` unset.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_response(out: &Mp2ResponseOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2ResponseStep::NAME))
-    else {
-        return Ok(());
-    };
-    let [z, p_ao, w_ao] = response_files(&shared.dims);
-    write_files::<Mp2ResponseStep>(
-        shared,
-        &[
-            (z.0, z.1, &out.z),
-            (p_ao.0, p_ao.1, &out.p_ao),
-            (w_ao.0, w_ao.1, &out.w_ao),
-        ],
-    )?;
-    write_json(
-        &dir.join(RESPONSE_RECORD),
-        &json!({ "residual": out.residual, "sweeps": out.sweeps }),
-    )
-}
-
 /// The relaxed density in the MO basis into `into`, `n × n`: P⁰'s
 /// occupied block `p_occupied`, `o × o`, the virtual one `p_ab`, and `z`,
 /// `n_vir × o`, in the two blocks between them.
@@ -289,15 +249,11 @@ impl Step<MainBus> for Mp2ResponseStep {
     /// shared-factor density, which the manager's least holds.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]` or no `[eri]`, and for a load whose
-    /// `mp2_response.json` is not the record. `Unsupported` for an
+    /// `InvalidConfig` with no `[mp2]` or no `[eri]`. `Unsupported` for an
     /// `n_ao²` past a 32-bit index.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2ResponseOutput> {
         orbitals_of::<Self>(shared)?;
         aux_basis::<Self>(shared)?;
-        if shared.config.loads(Self::NAME) {
-            read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
-        }
         let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
         let keeps_g = crate::steps::mp2::hessian::planned(&shared.config);
         // What `Cphf::new` and the gemms take as 32-bit extents.
@@ -323,14 +279,13 @@ impl Step<MainBus> for Mp2ResponseStep {
     /// `[hessian] max_iterations`' default; one more J/K pass over z's
     /// block, the left factor `C_vir z` against C_occ; then
     /// [`relaxed_densities`] on gpu0 with no read between. z, P_AO and W
-    /// are read once after the last enqueue. Or, loading, the step's
-    /// files in its place.
+    /// are read once after the last enqueue.
     ///
     /// # Errors
     /// The solve's (`Cphf`'s system's):
     /// `MaxIterationsExceeded`, and `Divergence` for an unstable
     /// reference; the manager's, [`relaxed_densities`]', a gemm's or a
-    /// copy's failure; the wrapper names the step. A file's `Io`.
+    /// copy's failure; the wrapper names the step.
     fn compute(
         out: &mut Mp2ResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -345,16 +300,6 @@ impl Step<MainBus> for Mp2ResponseStep {
         let density = view.read(Mp2DensityStep);
         let lagrangian = view.read(Mp2LagrangianStep);
         let (p_occupied, p_ab) = (lagrangian.p_occupied(), density.p_ab());
-        if shared.loads(Self::NAME) {
-            let [z, p_ao, w_ao] = response_files(dims);
-            read_file::<Self>(shared, z.0, &z.1, &mut out.z)?;
-            read_file::<Self>(shared, p_ao.0, &p_ao.1, &mut out.p_ao)?;
-            read_file::<Self>(shared, w_ao.0, &w_ao.1, &mut out.w_ao)?;
-            let record = read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
-            (out.residual, out.sweeps) = (record.residual, record.sweeps);
-            relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
-            return write_response(out, shared);
-        }
         let options = shared.options::<Mp2Step>();
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
@@ -474,7 +419,35 @@ impl Step<MainBus> for Mp2ResponseStep {
         out.p_ao.copy_from_slice(&h_p_ao);
         out.w_ao.copy_from_slice(&h_w_ao);
         relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
-        write_response(out, shared)
+        Ok(())
+    }
+
+    /// The files read, then the relaxed density in the MO basis formed
+    /// from z and the blocks `mp2_lagrangian` and `mp2_density` hold, as
+    /// a run forms it; G(P_AO) is in no file.
+    fn load(
+        out: &mut Mp2ResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)?;
+        let (n, o) = (view.shared().dims.n_ao, view.shared().dims.n_beta);
+        let (lagrangian, density) = (view.read(Mp2LagrangianStep), view.read(Mp2DensityStep));
+        let (p_occupied, p_ab) = (lagrangian.p_occupied(), density.p_ab());
+        relaxed_mo(n, o, p_occupied, p_ab, &out.z, &mut out.p_mo);
+        Ok(())
+    }
+
+    fn write(
+        out: &Mp2ResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -484,10 +457,25 @@ impl Step<MainBus> for Mp2ResponseStep {
 /// The solve's sweeps, its true residual and z's largest element.
 impl Entry for Mp2ResponseStep {
     type Options = crate::StepTable;
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        let mut files = Vec::from([(RESPONSE_RECORD, Vec::new())]);
-        files.extend(response_files(dims));
-        crate::files::own(files)
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2ResponseOutput>> {
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let z: HostArray<Mp2ResponseOutput> = (|out| &out.z, |out| &mut out.z);
+        let p_ao: HostArray<Mp2ResponseOutput> = (|out| &out.p_ao, |out| &mut out.p_ao);
+        let w_ao: HostArray<Mp2ResponseOutput> = (|out| &out.w_ao, |out| &mut out.w_ao);
+        Vec::from([
+            File::<Mp2ResponseOutput>::record(
+                RESPONSE_RECORD,
+                |out, _| json!({ "residual": out.residual, "sweeps": out.sweeps }),
+                |out, _, record| {
+                    let r: ResponseRecord = read_back::<Self, _>(RESPONSE_RECORD, record)?;
+                    (out.residual, out.sweeps) = (r.residual, r.sweeps);
+                    Ok(())
+                },
+            ),
+            File::host(Z_FILE, Vec::from([n - o, o]), false, z),
+            File::host(RELAXED_FILE, Vec::from([n, n]), false, p_ao),
+            File::host(W_FILE, Vec::from([n, n]), false, w_ao),
+        ])
     }
 
     fn lines(out: &Mp2ResponseOutput, _: &Shared) -> Vec<String> {

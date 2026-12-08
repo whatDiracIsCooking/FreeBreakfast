@@ -42,6 +42,7 @@ use super::{
     Sizing, carry_back, dim, first_order_y, fock_block, orbital_response, shares_len, sizing,
 };
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::hessian_shell::HessianShellStep;
@@ -49,9 +50,7 @@ use crate::steps::metric::MetricStep;
 use crate::steps::mp2::gradient::Mp2DensityStep;
 use crate::steps::mp2::{Mp2PairsStep, orbitals};
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu, read_file, write_file,
-};
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, RIGHT, aux_basis, lock_eri_and_every_gpu};
 
 /// The metric factor's triangle.
 const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
@@ -330,43 +329,6 @@ fn tenants(dims: &Dims, (a, v): (usize, usize), sizing: &Sizing, gpu: usize) -> 
     t
 }
 
-/// The step's files at `config` and `dims`, each its name and its shape.
-fn files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 5] {
-    let (_, a, v) = orbitals(config, dims).unwrap_or_default();
-    let (n, x) = (dims.n_ao, 3 * dims.n_atom);
-    [
-        (ROWS_FILE, Vec::from([x, x])),
-        (P_IJ_FILE, Vec::from([a, a, x + DIPOLE])),
-        (P_AB_FILE, Vec::from([v, v, x + DIPOLE])),
-        (Y_FILE, Vec::from([n, a + v, x + DIPOLE])),
-        (ROTATED_FILE, Vec::from([n, v, x + DIPOLE])),
-    ]
-}
-
-/// The step's files written at its end, when it writes.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let [rows, p_ij, p_ab, y, rotated] = files(config, &shared.dims);
-    if let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2HessianAmplitudesStep::NAME))
-    {
-        fb_io::npy::write_npy_c(&dir.join(rows.0), &rows.1, &out.rows)?;
-    }
-    for ((file, shape), data) in [p_ij, p_ab, y, rotated].into_iter().zip([
-        &out.p_ij[..],
-        &out.p_ab[..],
-        &out.y[..],
-        &out.rotated[..],
-    ]) {
-        write_file::<Mp2HessianAmplitudesStep>(shared, file, &shape, data)?;
-    }
-    Ok(())
-}
 /// A pinned host end, home while no copy holds it.
 type Home<'a> = Option<PinnedScratch<'a, f64>>;
 
@@ -722,12 +684,11 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// The loop of the struct's doc, a batch of atoms at a time, each
     /// manager call's tenants carved by its first call and reused
     /// ([`ResidentScratch`]); before it, M¹ gathered on the host pool and
-    /// uploaded, the metric factored on gpu0 and `c_Γ = L⁻ᵀ Γ`. Or,
-    /// loading, the step's files in its place.
+    /// uploaded, the metric factored on gpu0 and `c_Γ = L⁻ᵀ Γ`.
     ///
     /// # Errors
     /// The manager's, the phase's, a gemm's, a trsm's or a copy's failure;
-    /// the wrapper names the step. A file's `Io`.
+    /// the wrapper names the step.
     #[allow(clippy::too_many_lines, reason = "the loop, in its order")]
     fn compute(
         out: &mut Mp2HessianAmplitudesOutput,
@@ -744,28 +705,6 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
                 Self::NAME
             )));
         };
-        if shared.loads(Self::NAME) {
-            let read = files(&shared.config, dims);
-            let into = [
-                &mut out.rows[..],
-                &mut out.p_ij[..],
-                &mut out.p_ab[..],
-                &mut out.y[..],
-                &mut out.rotated[..],
-            ];
-            for ((file, shape), data) in read.iter().zip(into) {
-                if *file == ROWS_FILE {
-                    let path = shared.config.input.as_ref().map(|dir| dir.join(file));
-                    let path = path.ok_or_else(|| {
-                        Error::config(format!("[{}] load = true with no input", Self::NAME))
-                    })?;
-                    fb_io::npy::read_npy_c_into(&path, shape, data)?;
-                } else {
-                    read_file::<Self>(shared, file, shape, data)?;
-                }
-            }
-            return write(out, shared);
-        }
         let aux = aux_basis::<Self>(shared)?;
         let (n, o, q, n_atom) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, dims.n_atom);
         let (qav, x_all) = (q * a * v, 3 * n_atom);
@@ -1258,7 +1197,27 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             )?;
         }
         drop(stage);
-        write(out, shared)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2HessianAmplitudesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2HessianAmplitudesOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
@@ -1267,8 +1226,38 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
 /// The batch, the phase's regime and the part's largest element.
 impl Entry for Mp2HessianAmplitudesStep {
     type Options = crate::StepTable;
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from(files(config, dims)))
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2HessianAmplitudesOutput>> {
+        let (_, a, v) = orbitals(config, dims).unwrap_or_default();
+        let (n, x) = (dims.n_ao, 3 * dims.n_atom);
+        let rows: HostArray<Mp2HessianAmplitudesOutput> = (|out| &out.rows, |out| &mut out.rows);
+        let stacks: [(&str, Vec<usize>, HostArray<Mp2HessianAmplitudesOutput>); 4] = [
+            (
+                P_IJ_FILE,
+                Vec::from([a, a, x + DIPOLE]),
+                (|out| &out.p_ij, |out| &mut out.p_ij),
+            ),
+            (
+                P_AB_FILE,
+                Vec::from([v, v, x + DIPOLE]),
+                (|out| &out.p_ab, |out| &mut out.p_ab),
+            ),
+            (
+                Y_FILE,
+                Vec::from([n, a + v, x + DIPOLE]),
+                (|out| &out.y, |out| &mut out.y),
+            ),
+            (
+                ROTATED_FILE,
+                Vec::from([n, v, x + DIPOLE]),
+                (|out| &out.rotated, |out| &mut out.rotated),
+            ),
+        ];
+        std::iter::once(File::host(ROWS_FILE, Vec::from([x, x]), true, rows))
+            .chain(
+                (stacks.into_iter())
+                    .map(|(file, shape, access)| File::host(file, shape, false, access)),
+            )
+            .collect()
     }
 
     fn lines(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Vec<String> {
