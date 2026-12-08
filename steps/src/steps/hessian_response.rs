@@ -795,8 +795,10 @@ impl Step<MainBus> for HessianResponseStep {
         let Some(aux) = shared.aux.as_ref() else {
             return;
         };
-        let run = Some(atom_batch(shared, gpus))
-            .filter(|&s| s > 0 && EriManager::derivatives_reach(&d.eri).is_ok())
+        // Past the derivative kernels no batch: the step refuses the basis.
+        let run = (EriManager::derivatives_reach(&d.eri).is_ok())
+            .then(|| atom_batch(shared, gpus))
+            .filter(|&s| s > 0)
             .map_or((0, 0), |s| batch_least(shared, aux, s));
         let orbitals = mo_store::orbitals(shared).ok();
         let explicit = config
