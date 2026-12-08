@@ -1425,7 +1425,7 @@ impl MainBus {
         let host_cap = caps.host.used;
         let ledger = Ledger::new(caps, backing, res.devices.clone(), res.nan_fill);
         let mut config = config;
-        crate::steps::hessian_response::resolve_explicit(&mut config, &dims, host_cap);
+        crate::steps::hessian_response::options::resolve_explicit(&mut config, &dims, host_cap);
         Ok(Arc::new(MainBus {
             shared: Shared {
                 config,
