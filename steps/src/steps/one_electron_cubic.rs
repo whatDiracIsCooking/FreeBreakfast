@@ -25,7 +25,7 @@
 //! walk ([`HessianLayout::contract_invariant`]'s "A run of weights a
 //! walk"), coordinate z's Hessian `⟨D^z, h^xy⟩` into slice z, the
 //! `(3 n_atom)²` values at `z (3 n_atom)²`. The run is the widest whose
-//! two weights fit `[hessian] one_electron_bytes`, or 256 MiB without it,
+//! two weights fit `[hessian_shell] one_electron_bytes`, or 256 MiB without it,
 //! one coordinate at the least. After the last run each term is summed
 //! over the three ways to split `(x, y, z)` into a pair and a single, in
 //! place, `T_zxy + T_xyz + T_yxz` written to every permutation of the
@@ -103,11 +103,14 @@ impl OneElectronCubicOutput {
 }
 
 /// The coordinates a run of weights holds: the most whose two weights,
-/// `n_ao²` doubles each, fit `[hessian] one_electron_bytes`, or
+/// `n_ao²` doubles each, fit `[hessian_shell] one_electron_bytes`, or
 /// [`RUN_BYTES`] without it, one at the least and `3 n_atom` at the most.
 fn weight_run(shared: &Shared) -> usize {
     let n = shared.dims.n_ao;
-    let bytes = (shared.options::<crate::HessianStep>().one_electron_bytes).unwrap_or(RUN_BYTES);
+    let bytes = (shared
+        .options::<crate::HessianShellStep>()
+        .one_electron_bytes)
+        .unwrap_or(RUN_BYTES);
     let per = (2 * n * n * size_of::<f64>()) as u64;
     let fits = usize::try_from(bytes / per.max(1)).unwrap_or(usize::MAX);
     fits.clamp(1, 3 * shared.dims.n_atom)

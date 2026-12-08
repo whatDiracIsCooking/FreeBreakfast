@@ -2,7 +2,7 @@
 //! its request type, and the CPHF's default tolerance a request lowers
 //! ([`TOLERANCE`]).
 
-/// `[hessian] tolerance`'s default, the CPHF's absolute tolerance where no
+/// `[scf.response] tolerance`'s default, the CPHF's absolute tolerance where no
 /// reader requests a tighter one.
 pub(crate) const TOLERANCE: f64 = 1e-6;
 
@@ -39,7 +39,7 @@ pub struct ResponseRequest {
     ///
     /// [`HessianResponseOutput::first_order`]: crate::HessianResponseOutput::first_order
     pub first_order: bool,
-    /// The most the CPHF's tolerance may be where `[hessian] tolerance` is
+    /// The most the CPHF's tolerance may be where `[scf.response] tolerance` is
     /// not set: 1e-10 from the DF-MP2 Hessian and from the cubic, each
     /// first order in the CPHF's residual.
     pub tolerance: Option<f64>,
@@ -54,7 +54,7 @@ impl ResponseRequest {
         tolerance: None,
     };
 
-    /// The CPHF's tolerance: `set`, `[hessian] tolerance`, as given; unset,
+    /// The CPHF's tolerance: `set`, `[scf.response] tolerance`, as given; unset,
     /// its default, 1e-6, lowered to the ceiling.
     #[must_use]
     pub fn tolerance(&self, set: Option<f64>) -> f64 {

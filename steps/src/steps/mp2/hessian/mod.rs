@@ -38,7 +38,7 @@ pub(crate) fn planned(config: &Config) -> bool {
 /// What the amplitudes' and the response's steps request of
 /// `hessian_response`: the whole stacks, U's frozen-active block and the
 /// field's columns kept, and the CPHF's tolerance at most 1e-10 where
-/// `[hessian] tolerance` is not set: the 2n+1 form drops z^x, so the
+/// `[scf.response] tolerance` is not set: the 2n+1 form drops z^x, so the
 /// Hessian is first order in the CPHF's residual, 2.9e-2 τ an element and
 /// 0.12 τ on the dipole derivative at a residual of norm τ on each column
 /// (`docs/mp2_hessian.md`, "The bars"), 3e-12 hartree/bohr² here.

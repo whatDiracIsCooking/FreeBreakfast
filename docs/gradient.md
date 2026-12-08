@@ -405,8 +405,8 @@ screened by Γ 36.3 % and 14.3 %, no pass one 24.1 % and 33.3 %, and
 (379 AOs, 1861 aux functions, 80 occupied orbitals), `calculation =
 "hessian"` on the RTX 3080 (CUDA), the release binary, one run each, on
 2026-12-05; `[eri]` at its defaults, `[scf]` loosened as above (stopped
-after 3 iterations) and `[hessian] tolerance = 1e-2`, which `df_gradient`
-does not read; not held to a bar. With the store built (`[hessian]
+after 3 iterations) and `[scf.response] tolerance = 1e-2`, which `df_gradient`
+does not read; not held to a bar. With the store built (`[scf.response]
 mo_store_product = true`) `df_gradient`'s `run` took 1.16 s, `fit` 0.09 s
 and `pass two` 1.06 s, and its `timing.json` holds no `pass one`; with
 the key false, the store not built and pass one run as before, 1.38 s:
@@ -811,7 +811,7 @@ Three steps of `fb-steps`, after the SCF:
   [`step.tmp.md`](step.tmp.md), "Reads and the optional read"): where
   the plan holds it (a Hessian's, by default) the pass takes A and u
   from its occupied block and runs no pass one ("The passes"); where it
-  does not (a gradient alone, or a Hessian with `[hessian]
+  does not (a gradient alone, or a Hessian with `[scf.response]
   mo_store_product` and `explicit_orbital_hessian` off), pass one runs.
   Which it is comes from the graph, not from a key of its own. Its bytes are the same either way:
   the fitted pairs, `naux × nocc²`, are its own, and A has no array

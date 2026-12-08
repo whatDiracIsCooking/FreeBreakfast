@@ -5,7 +5,7 @@
 //! heap beside AO B, which stays `eri`'s `Output`. It reads `eri` and
 //! `scf`. `df_gradient` and `hessian_response` read it optionally
 //! (`Option<MoStoreStep>`), and [`crate::plan`] plans it exactly where
-//! `hessian_response`'s options request it ([`wanted`]): `[hessian]
+//! `hessian_response`'s options request it ([`wanted`]): `[scf.response]
 //! mo_store_product` (the default) or `explicit_orbital_hessian`. Its
 //! `[mo_store]` table requests nothing: set where no option does, the plan
 //! refuses it. Where it is not planned `df_gradient` runs its pass one. A
@@ -46,16 +46,18 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
     ]
 }
 
-/// Whether `config` takes the CPHF's products from the store, `[hessian]
+/// Whether `config` takes the CPHF's products from the store, `[scf.response]
 /// mo_store_product` (`docs/hessian.md`, "The CPHF's product from the MO
 /// store").
 pub(crate) fn product(config: &Config) -> bool {
     config.requests::<crate::HessianStep>()
-        && config.options::<crate::HessianStep>().mo_store_product
+        && config
+            .options::<crate::HessianResponseStep>()
+            .mo_store_product
 }
 
 /// The context [`crate::run`] puts on the host cap's refusal of a plan
-/// with the store for `[hessian] mo_store_product`: the key, the store's
+/// with the store for `[scf.response] mo_store_product`: the key, the store's
 /// bytes with its build's chunk, the host cap's, and that the key off,
 /// with `explicit_orbital_hessian` where it is on, takes the fitted
 /// passes.
@@ -66,11 +68,11 @@ pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
         .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)))
         .and_then(|len| len.checked_mul(size_of::<f64>()));
     let explicit = shared
-        .options::<crate::HessianStep>()
+        .options::<crate::HessianResponseStep>()
         .explicit_orbital_hessian
         == Some(true);
     format!(
-        "[hessian] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
+        "[scf.response] mo_store_product = true: the MO store of {o} occupied and {v} virtual \
          orbitals takes {} bytes of the host heap with its build's chunk, in a plan past the \
          host cap's {} bytes; {} the fitted passes, without the store",
         bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
@@ -84,14 +86,14 @@ pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
 }
 
 /// Whether `hessian_response`'s options request the store, which
-/// [`crate::plan`] then plans: `[hessian] explicit_orbital_hessian`,
-/// whose triangle is built from it, or `[hessian] mo_store_product`,
+/// [`crate::plan`] then plans: `[scf.response] explicit_orbital_hessian`,
+/// whose triangle is built from it, or `[scf.response] mo_store_product`,
 /// whose products read it; never beside `[eri] mode = "conventional"`,
 /// which has no fitted tensor, so the response's own refusal is the
 /// plan's first.
 pub(crate) fn wanted(config: &Config) -> bool {
     let explicit = config
-        .options::<crate::HessianStep>()
+        .options::<crate::HessianResponseStep>()
         .explicit_orbital_hessian;
     (explicit == Some(true) || product(config)) && !config.conventional()
 }
@@ -231,7 +233,7 @@ impl Step<MainBus> for MoStoreStep {
             return Err(Error::unsupported(format!(
                 "the MO store of {o} occupied and {v} virtual orbitals over {q} aux functions \
                  takes {} bytes of the host heap with its build's chunk, past the host cap's {}; \
-                 turn off what wants it ([hessian] mo_store_product, on by default, and \
+                 turn off what wants it ([scf.response] mo_store_product, on by default, and \
                  explicit_orbital_hessian, [mo_store] write and load), and the CPHF runs over \
                  the fitted tensor",
                 bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
@@ -400,7 +402,7 @@ mod tests {
         let mut config = Config::parse(&text, &dir).unwrap();
         config.output = None;
         // The store is built where it is wanted (`wanted`).
-        (config.set_table("hessian", "explicit_orbital_hessian = true")).unwrap();
+        (config.set_table("scf.response", "explicit_orbital_hessian = true")).unwrap();
         config
     }
 
@@ -427,7 +429,7 @@ mod tests {
     const BENZENE: &str = "benzene.xyz";
 
     /// The Hessian of `tests/data`'s `xyz` in cc-pVDZ / cc-pVDZ-JKFIT,
-    /// `[hessian] mo_store_product` as given, at a host cap of `cap_mib`
+    /// `[scf.response] mo_store_product` as given, at a host cap of `cap_mib`
     /// and a device cap of `device_mib`, through [`crate::run`] dry: the
     /// host heap of the plan it accepted, or the refusal.
     fn hessian_plan(
@@ -443,7 +445,9 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&text, &dir).unwrap();
         config.output = None;
-        config.options_mut::<crate::HessianStep>().mo_store_product = key;
+        config
+            .options_mut::<crate::HessianResponseStep>()
+            .mo_store_product = key;
         config.resources.host_cap_mib = cap_mib;
         config.resources.device_cap_mib = device_mib;
         let run = crate::run(config, Backing::Dry)?;
@@ -468,7 +472,7 @@ mod tests {
         lo
     }
 
-    /// The check of `docs/rules.md`'s row of `[hessian] mo_store_product`:
+    /// The check of `docs/rules.md`'s row of `[scf.response] mo_store_product`:
     /// at the key's default, a host cap a MiB under the least that holds
     /// benzene's Hessian with the store is refused at planning time,
     /// `Allocation`, the message naming the key, the store's bytes with its
@@ -496,7 +500,10 @@ mod tests {
             fb_core::error_handling::ErrorKind::Allocation,
             "{text}"
         );
-        assert!(text.contains("[hessian] mo_store_product = true"), "{text}");
+        assert!(
+            text.contains("[scf.response] mo_store_product = true"),
+            "{text}"
+        );
         assert!(text.contains(&format!("takes {store} bytes")), "{text}");
         assert!(
             text.contains(&format!("host cap's {} bytes", under << 20)),
@@ -515,7 +522,7 @@ mod tests {
 
     /// The check of `docs/rules.md`'s optional-read row, the plan's part:
     /// water's gradient plans no `mo_store`, its `df_gradient` reading
-    /// `eri` and `scf` alone, nor its Hessian with `[hessian]
+    /// `eri` and `scf` alone, nor its Hessian with `[scf.response]
     /// mo_store_product = false`; the Hessian at the default plans it,
     /// both readers' edge to it. A `[mo_store]` beside the key off, which no
     /// reader requested, is refused, `InvalidConfig` naming the table.
@@ -543,7 +550,7 @@ mod tests {
         let gradient = edges("gradient", "");
         assert!(!planned(&gradient), "a gradient alone");
         assert_eq!(reads(&gradient, "df_gradient"), ["eri", "scf"]);
-        let off = edges("hessian", "[hessian]\nmo_store_product = false\n");
+        let off = edges("hessian", "[scf.response]\nmo_store_product = false\n");
         assert!(!planned(&off), "the key off");
         assert_eq!(
             reads(&off, "hessian_response"),
@@ -554,7 +561,7 @@ mod tests {
         assert!(reads(&hessian, "df_gradient").contains(&"mo_store"));
         assert!(reads(&hessian, "hessian_response").contains(&"mo_store"));
         let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
-                    name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\n\
+                    name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n\
                     mo_store_product = false\n[mo_store]\nwrite = true\n";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let bus = MainBus::setup(Config::parse(text, &dir).unwrap(), Backing::Dry).unwrap();

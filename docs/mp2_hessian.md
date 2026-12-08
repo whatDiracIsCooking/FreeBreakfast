@@ -15,7 +15,7 @@ rule it states has a row in [`rules.md`](rules.md), "The DF-MP2 Hessian".
 | Question | Decision | Why |
 |---|---|---|
 | The formulation | The 2n+1 form: the second derivative of the gradient's Lagrangian along the first-order orbital response U^x of the DF-RHF Hessian's CPHF and the first-order amplitudes, at the zeroth-order z and W. No `M z^x = …` is solved and no derivative of the CPHF's operator is applied to z | z^x enters only through `z^x·(M U^y − B^y)`, the CPHF's residual, so it drops at a converged U; the U^x the DF-RHF Hessian already solves is all the response it needs |
-| The CPHF's tolerance in this chain | The chain's readers of `hessian_response` request a ceiling of 1e-10 of it, which lowers `[hessian] tolerance`'s default from the DF-RHF Hessian's 1e-6 to 1e-10, a set value kept ([`step.tmp.md`](step.tmp.md), "Demands and requests") | Dropping z^x leaves the form first order in the CPHF's residual ("The bars"): at 1e-6 the dense check moves the dipole derivative by 1.2e-7 e, past the 1e-8 bar `hessian.md` holds it to |
+| The CPHF's tolerance in this chain | The chain's readers of `hessian_response` request a ceiling of 1e-10 of it, which lowers `[scf.response] tolerance`'s default from the DF-RHF Hessian's 1e-6 to 1e-10, a set value kept ([`step.tmp.md`](step.tmp.md), "Demands and requests") | Dropping z^x leaves the form first order in the CPHF's residual ("The bars"): at 1e-6 the dense check moves the dipole derivative by 1.2e-7 e, past the 1e-8 bar `hessian.md` holds it to |
 | The fit's gauge | The Hessian's parts are written with `r^x = L⁻¹ (T^x − M^x c)`, [`hessian.md`](hessian.md)'s, the fit's whole response; the half-gauge `B^[x]` enters only the first-order integrals `(ia\|jb)^x` the amplitudes read | In the half gauge the explicit part's separable terms are ±1.2e4 hartree/bohr² and the amplitudes' part ±185 on a water whose Hessian is 0.72: the metric's `L⁻¹ M^x L⁻ᵀ` is large where `r^x` is not. In r^x every part is under 1 |
 | A perturbation | Generic: a first-order `B_ia` and the first-order Fock matrix's active-occupied and virtual blocks. A nuclear coordinate and a field component are its two cases | One response phase and one loop serve the Hessian and the dipole derivative; a field has no derivative integrals and no fit response, only rotations |
 | The field's slot in the dipole derivative | The second perturbation: `H_(x, F_c)`, x a nuclear coordinate. No response phase runs for a field in the dipole derivative, and its amplitudes' part is zero; the polarizability, both slots a field, takes one response phase over the three components ("The polarizability") | The element is symmetric in its two slots at exact amplitudes and U, and at a CPHF residual the two agree too (the dense check, 2e-15). With the field second, its first-order amplitudes and Γ never enter: the response part reads the field's U^F, μ, G(D^F) and one `lambda` call's K^F beside the nuclear stacks, where the field first would cost three more response phases and the amplitudes' part's `fit` and pass two |
@@ -355,24 +355,24 @@ scf ─ hessian_response ──────────────────�
 
 `calculation = "mp2_hessian"` is the chain above, with `hessian_shell`
 and `mo_store` before `hessian_response`; with `[scf.stability]`, the SCF's
-stability check too. It reads `[mp2]`
-([`mp2_gradient.md`](mp2_gradient.md), "Config") and `[hessian]`'s
-`terms`, `tolerance` and `max_iterations`, and the keys of the steps it
-shares with the DF-RHF Hessian, `mo_store_product`,
-`explicit_orbital_hessian` and `one_electron_bytes`
+stability check too. It reads `[mp2]` and `[mp2_response]`
+([`mp2_gradient.md`](mp2_gradient.md), "Config"), `[hessian]`'s `terms`,
+and the tables of the steps it shares with the DF-RHF Hessian,
+`[scf.response]`'s `tolerance`, `max_iterations`, `mo_store_product` and
+`explicit_orbital_hessian` and `[hessian_shell]`'s `one_electron_bytes`
 ([`hessian.md`](hessian.md), "Config"); no new table, and no
 `[gradient]`, whose `terms` the gradient's chain does not split here.
 
 | Key | Default in this chain | Meaning |
 |---|---|---|
-| `[hessian] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars"): `mp2_hessian_amplitudes` and `mp2_hessian_response` request the ceiling of `hessian_response`, with the whole stacks they read. One the table sets is kept: at τ the Hessian moves by up to 2.9e-2 τ an element, under the 1e-7 bar for τ up to about 3e-6 |
-| `[hessian] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), off under `"hessian"`: unset here, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is refused, naming it and `mo_store_product`, the store's bytes and the cap ([`hessian.md`](hessian.md), "The CPHF's product from the MO store"). Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
+| `[scf.response] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars"): `mp2_hessian_amplitudes` and `mp2_hessian_response` request the ceiling of `hessian_response`, with the whole stacks they read. One the table sets is kept: at τ the Hessian moves by up to 2.9e-2 τ an element, under the 1e-7 bar for τ up to about 3e-6 |
+| `[scf.response] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), off under `"hessian"`: unset here, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is refused, naming it and `mo_store_product`, the store's bytes and the cap ([`hessian.md`](hessian.md), "The CPHF's product from the MO store"). Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
 | `[mp2] mem_per_gpu` | 2 GiB | The MP2 phases' grant on a GPU, `mp2_density`'s and the amplitudes' batch and phase ([`mp2_gradient.md`](mp2_gradient.md), "Config"). A plan a device cap refuses is refused, `Allocation`, never planned again ([`step.tmp.md`](step.tmp.md), "Planning is one pass"); unset, the refusal names the key and the most to set it to, `set [mp2] mem_per_gpu = N` or less, N the most of the default grant either phase takes less the bytes the plan is over, where N holds each phase's least (`fb_steps::run`). A plan at N may still be refused, naming the key again. Set, it is kept and a plan past the cap refused as any other |
 
 Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, and a `load`
 or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that
 table's line: the Hessian's files are the `mp2_hessian` step's table's,
-`[mp2_hessian]`. A `[hessian] moment_derivatives` other than 1 is refused
+`[mp2_hessian]`. A `[scf.response] moment_derivatives` other than 1 is refused
 `Unsupported`: no moment's derivative past the dipole's is formed. Each new
 step has its `[<step>]` table of `load` and `write`; `mp2_hessian`
 writes `hessian.npy` and `hessian.json` as the DF-RHF Hessian does
@@ -662,7 +662,7 @@ used 4.91 GiB`, the scratch packed at 2.71 GiB (`mp2_density` 1.77 GiB,
 **gly3's CPHF over the explicit orbital Hessian** (#2744): the same
 config, card and `[resources]`, the CUDA release binary at 587e310b
 (after #2743 and #2665), one run a column on 2026-12-05; before at the
-defaults then, the products the MO store's, and after with `[hessian]
+defaults then, the products the MO store's, and after with `[scf.response]
 explicit_orbital_hessian = true`, the path its unset default now takes
 here, the 350 MB triangle and the 262 MB store well inside the host cap.
 Both stop in 24 sweeps at a largest true residual of 1.00e-10, and their

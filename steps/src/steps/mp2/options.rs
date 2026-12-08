@@ -2,7 +2,9 @@
 //! module of its own since `energy.rs` and the family's `mod.rs` would pass
 //! the step files' length cap with it. It is the method's table: MP2's
 //! other steps read `frozen_core` and `mem_per_gpu` through
-//! `shared.options::<Mp2Step>()`.
+//! `shared.options::<Mp2Step>()`. `[mp2_response]`, the Z-vector's
+//! ([`Mp2ResponseTable`]), is here too, `gradient/response.rs` being at its
+//! length's ceiling.
 
 use fb_core::error_handling::{Error, Result};
 use serde::Deserialize;
@@ -11,6 +13,7 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::Mp2Step;
+use crate::steps::mp2::gradient::Mp2ResponseStep;
 
 /// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
 /// DF-RHF, over the SCF's own fitted ERI, every key at its default when
@@ -20,9 +23,9 @@ use crate::steps::mp2::Mp2Step;
 /// "conventional"`, `Unsupported` naming that key; a frozen count at or
 /// past the occupied orbitals, a basis with no virtual orbital and a
 /// `mem_per_gpu` under the pair phase's least, `InvalidConfig` naming the
-/// key, as is a `response_tolerance` that is not a positive finite number
-/// (`docs/mp2_gradient.md`, "Config"). An unknown key is refused as parsing refuses one, naming it and
-/// its line. `[scf]` keeps its defaults: the MP2 energy is first order in
+/// key. An unknown key is refused as parsing refuses one, naming it and
+/// its line; `response_tolerance` by name, the message saying it is
+/// `[mp2_response] tolerance` now. `[scf]` keeps its defaults: the MP2 energy is first order in
 /// the orbitals' error, so a run that wants it tight sets the SCF's
 /// tolerances.
 ///
@@ -34,7 +37,7 @@ use crate::steps::mp2::Mp2Step;
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let mp2 = config.options::<Mp2Step>();
-/// assert_eq!((mp2.frozen_core, mp2.response_tolerance), (None, 1e-10));
+/// assert_eq!((mp2.frozen_core, mp2.mem_per_gpu), (None, None));
 /// let frozen = |value: &str| {
 ///     let text = format!("{base}[mp2]\nfrozen_core = {value}\n");
 ///     Config::parse(&text, Path::new(".")).map(|c| c.options::<Mp2Step>().frozen_core)
@@ -47,8 +50,11 @@ use crate::steps::mp2::Mp2Step;
 /// let error = Config::parse(&format!("{base}[mp2]\naux_basis = \"x\"\n"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:9: unknown field `aux_basis`"), "{}", error.message);
+/// let error = Config::parse(&format!("{base}[mp2]\nresponse_tolerance = 1e-8\n"), Path::new("."))
+///     .unwrap_err();
+/// assert_eq!(error.message, "config:9: [mp2] response_tolerance is now [mp2_response] tolerance");
 /// ```
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Mp2Table {
     /// The occupied orbitals left out of the correlation, the lowest in
@@ -77,11 +83,6 @@ pub struct Mp2Table {
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
     /// [`run`]: crate::run
     pub mem_per_gpu: Option<u64>,
-    /// The DF-MP2 gradient's Z-vector's stopping rule, the `mp2_response`
-    /// step's: an absolute bound on the recurrence's residual norm, as
-    /// `[hessian] tolerance` is the CPHF's. Positive and finite. Default
-    /// 1e-10.
-    pub response_tolerance: f64,
     /// Whether the `mp2` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -127,18 +128,6 @@ fn frozen_core<'de, D: serde::Deserializer<'de>>(
     d.deserialize_any(Visitor)
 }
 
-impl Default for Mp2Table {
-    fn default() -> Self {
-        Mp2Table {
-            frozen_core: None,
-            mem_per_gpu: None,
-            response_tolerance: 1e-10,
-            load: false,
-            write: None,
-        }
-    }
-}
-
 impl Mp2Table {
     /// The occupied orbitals left out of the correlation at `dims`:
     /// `frozen_core`'s count, the chemical core's for `true`.
@@ -178,9 +167,8 @@ impl Table for Mp2Table {
     /// open shell, `Unsupported` at `[molecule]`'s spin line; the
     /// conventional ERI, `Unsupported` naming `[eri] mode`; a frozen count
     /// at or past the occupied orbitals, a basis with no virtual orbital, a
-    /// `mem_per_gpu` under the pair phase's least and a
-    /// `response_tolerance` that is not a positive finite number,
-    /// `InvalidConfig` naming the key; dimensions past the 32-bit extents
+    /// `mem_per_gpu` under the pair phase's least, `InvalidConfig` naming
+    /// the key; dimensions past the 32-bit extents
     /// the phase's products take, `Unsupported`.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.requests::<Mp2Step>() {
@@ -193,12 +181,6 @@ impl Table for Mp2Table {
             )));
         }
         let at = config.tables.at(Mp2Step::TABLE).unwrap_or_default();
-        if !(self.response_tolerance > 0.0 && self.response_tolerance.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [mp2] response_tolerance = {}, which is not a positive finite number",
-                self.response_tolerance
-            )));
-        }
         if config.conventional() {
             return Err(Error::unsupported(format!(
                 "{}: [eri] mode = \"conventional\": [mp2] reads the fitted ERI of the \
@@ -237,6 +219,72 @@ impl Table for Mp2Table {
             return Err(Error::config(format!(
                 "{at}: [mp2] mem_per_gpu = {limit} holds no pair block: two orbitals' blocks of \
                  B_ia and one pair's integrals need {least} bytes"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `[mp2_response]`: the DF-MP2 gradient's Z-vector, the `mp2_response`
+/// step's options ([`Mp2ResponseStep`](crate::Mp2ResponseStep)), every key
+/// at its default when absent (`docs/mp2_gradient.md`, "Config"). A
+/// tolerance that is not a positive finite number is refused by setup,
+/// `InvalidConfig` naming the key.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{Config, Mp2ResponseStep};
+///
+/// let base = "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<Mp2ResponseStep>().tolerance, 1e-10);
+/// let text = format!("{base}[mp2_response]\ntolerance = 1e-8\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<Mp2ResponseStep>().tolerance, 1e-8);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Mp2ResponseTable {
+    /// The Z-vector's stopping rule: an absolute bound on the
+    /// recurrence's residual norm, as `[scf.response] tolerance` is the
+    /// CPHF's. Positive and finite. Default 1e-10.
+    pub tolerance: f64,
+    /// Whether the `mp2_response` step reads its files from the run's
+    /// input instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `mp2_response` step writes its files at its end;
+    /// absent, the step's default, false ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Default for Mp2ResponseTable {
+    fn default() -> Self {
+        Mp2ResponseTable {
+            tolerance: 1e-10,
+            load: false,
+            write: None,
+        }
+    }
+}
+
+impl Table for Mp2ResponseTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Refuse a tolerance that is not a positive finite number,
+    /// `InvalidConfig` naming the key at the table's line.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
+            let at = config.tables.at(Mp2ResponseStep::TABLE).unwrap_or_default();
+            return Err(Error::config(format!(
+                "{at}: [mp2_response] tolerance = {}, which is not a positive finite number",
+                self.tolerance
             )));
         }
         Ok(())

@@ -25,7 +25,7 @@
 //!   largest element, the step's `P_AO`; PySCF's from
 //!   `data/mp2_gradient.json` (`data/mp2_gradient_reference.py`).
 //! - **The Z-vector's true residual `‖M z − ℓ‖`, 1e-9**: ten times
-//!   `[mp2] response_tolerance`'s default, for the recurrence's drift.
+//!   `[mp2_response] tolerance`'s default, for the recurrence's drift.
 //! - **The relaxed density in the MO basis carried to the AO one against
 //!   the step's `P_AO`, `2 n_ao² ε max|C|² max|P|`**.
 //!

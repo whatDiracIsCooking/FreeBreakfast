@@ -600,8 +600,10 @@ mod tests {
                 _ => StepKind::Intermediate,
             };
             assert_eq!(r.kind, kind, "{}", r.name);
-            let table = match kind {
-                StepKind::Bound => format!("scf.{}", r.name),
+            let table = match (kind, r.name) {
+                (StepKind::Bound, _) => format!("scf.{}", r.name),
+                // Bound to the SCF's solution, an intermediate all the same.
+                (_, "hessian_response") => "scf.response".to_owned(),
                 _ => r.name.to_owned(),
             };
             assert_eq!(r.table, table, "{}", r.name);

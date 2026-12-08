@@ -27,7 +27,7 @@ the names the cases read:
   `nh4` or `co`;
 - `mp2_density_<system>_epsilon.npy`: ε, `orbital_energies.npy`, nao;
 - `mp2_density_<case>_z.npy`: z, `mp2_z_vector.npy`, n_vir x n_occ
-  column-major, solved to `[mp2] response_tolerance`'s default, 1e-10, at
+  column-major, solved to `[mp2_response] tolerance`'s default, 1e-10, at
   that C; `<case>` is `mp2_gradient.json`'s name.
 
 Water's two frozen counts share one SCF: the frozen-core run loads the

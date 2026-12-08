@@ -97,7 +97,7 @@ is stationary in both solutions, off at second order. Symmetrized,
 at one product more than the plain form, none of it a pass: r is the
 solve's true residual, which its last product forms anyway. Its error is
 `−2 (e^x·M e^y + e^y·M e^x) = −4 r^x·M⁻¹ r^y`, at most
-`4 ‖r^x‖ ‖r^y‖ / λ_min(M)` an element, which is what `[hessian]
+`4 ‖r^x‖ ‖r^y‖ / λ_min(M)` an element, which is what `[scf.response]
 tolerance` is set from ("The bars"). U itself, written to disk and
 read by the dipole derivative, stays at that tolerance, off by `M⁻¹ r`:
 a reader at first order carries it ("Intensities").
@@ -306,10 +306,10 @@ solver's, and the system it carves solves any step's right-hand sides,
 **With `[eri] fp32_copy` a fitted CPHF's early sweeps are fp32**
 (#2765), as the DF-MP2 Z-vector's are ([`mp2_gradient.md`](mp2_gradient.md),
 "The Z-vector"). Where a sweep's product is the fitted J/K pass,
-`[hessian] mo_store_product = false`, and under `"mp2_hessian"` only where the triangle and the
+`[scf.response] mo_store_product = false`, and under `"mp2_hessian"` only where the triangle and the
 store's product are both off, the products are `build_jk`'s fp32 pass
 while some column's recurrence residual is above `1e-7 ‖B^x‖` and the
-tolerance, for at most half `[hessian] max_iterations`; then the batch
+tolerance, for at most half `[scf.response] max_iterations`; then the batch
 restarts from U, `r = B − M U` by one fp64 product over every column, and
 every later product, the true residuals' among them, is fp64
 (`recipes/gpu/src/pcg.rs`, "fp32 sweeps, then fp64 from a restart").
@@ -383,7 +383,7 @@ stacks hold F^(x) and G(D^x) apart, it is refused.
 
 The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
 no new limit is added: the atom batch is the widest whose derivative J/K
-run, and where the batch makes fitted passes (`[hessian]
+run, and where the batch makes fitted passes (`[scf.response]
 mo_store_product` off, or the whole stacks kept) its pass of `3 s`
 response densities at one aux row, fit the ERI
 buffer, which is the fastest ("The atom batch's width"), the cross terms' batch the widest run of occupied columns that
@@ -449,7 +449,7 @@ A run on one GPU is the same arithmetic.
 
 ### The explicit orbital Hessian
 
-An option, `[hessian] explicit_orbital_hessian`, off by default under
+An option, `[scf.response] explicit_orbital_hessian`, off by default under
 `calculation = "hessian"` (#2491) and on under `"mp2_hessian"` where the
 host holds it (#2744): the CPHF's product from the orbital Hessian
 written out, in place of a pass over the fitted tensor every sweep. With the diagonal left out,
@@ -502,7 +502,7 @@ n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at gly10.
 - **G(D_S^x) is not the triangle's.** Its product is the whole
   `n_ao × n_occ` block the closing products read, not the vir-occ block
   the triangle holds: it is the MO store's occ-occ and vir-occ products
-  with `[hessian] mo_store_product` (the default), else one fitted pass
+  with `[scf.response] mo_store_product` (the default), else one fitted pass
   a batch ("The CPHF's product from the MO store").
 - **The MP2 Hessian's default.** Under `calculation = "mp2_hessian"` the
   CPHF stops at 1e-10 ([`mp2_hessian.md`](mp2_hessian.md), "The bars"),
@@ -536,7 +536,7 @@ for it.
 
 ### The CPHF's product from the MO store
 
-`[hessian] mo_store_product`, on by default where the store fits
+`[scf.response] mo_store_product`, on by default where the store fits
 (#2483): the CPHF's product
 and G(D_S^x) contracted from the MO store's blocks
 ([`memory.md`](memory.md), "The MO store"), only the blocks the
@@ -612,19 +612,42 @@ then the Hessian. The gradient comes first for two reasons: its pass
 leaves the fitted pairs and W, which the explicit part reads, and its
 largest component says whether the frequencies are those of a stationary
 point. A multiplicity above 1 is refused in setup, as the gradient
-refuses it. An optional `[hessian]` table:
+refuses it. An optional `[hessian]` table, the `hessian` step's:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart: the `hessian` step requests the terms apart of `df_hessian` and of `df_gradient`, whose split W the explicit part then reads; `[gradient] terms` keeps its own value |
+| `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `"mp2_hessian"` |
+| `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K pass a batch, and no other plan keeps them |
+
+`cross_pair_threshold` is read by `df_hessian`, the one key of
+`[hessian]` another step reads, until the third milestone redraws that
+step and moves it to `[df_hessian]` ([`step.tmp.md`](step.tmp.md), "A
+key lives with its step").
+
+The CPHF's keys are `hessian_response`'s, in `[scf.response]`, the step
+being bound to the SCF's solution. The table tunes and plans nothing: it
+is read where the response is planned, under `"hessian"`, `"cubic"` and
+`"mp2_hessian"`, and refused elsewhere:
+
+| Key | Default | Meaning |
+|---|---|---|
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars"). A reader of the response may request a tighter ceiling, which lowers the default to it, a set value kept: 1e-10 under the cubic and the DF-MP2 Hessian ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
 | `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
-| `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `"mp2_hessian"` on where the triangle and the store fit the host cap |
-| `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `"mp2_hessian"` |
-| `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K pass a batch, and no other plan keeps them |
 | `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
+
+The one-electron store's bytes are `hessian_shell`'s, in
+`[hessian_shell]`, a tuning table as `[scf.response]` is:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
+
+Each of these keys under `[hessian]`, where it was, is refused by name
+at its line, `InvalidConfig`, the message saying where it went:
+`[hessian] tolerance is now [scf.response] tolerance`.
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
 `examples/hessian.toml` runs it on water.
@@ -653,7 +676,7 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   and M¹ uncontracted, by shell pair ("The one-electron store").
 - **`mo_store`**, on every GPU under the manager's lock: the MO store
   ([`memory.md`](memory.md), "The MO store"), planned exactly where it
-  is wanted: `hessian_response`'s options, `[hessian] mo_store_product`
+  is wanted: `hessian_response`'s options, `[scf.response] mo_store_product`
   (the default) or `explicit_orbital_hessian`, or `[mo_store]` writing
   or loading it. `df_gradient` and `hessian_response` read it as
   `Option<MoStoreStep>`, an optional read
@@ -680,7 +703,7 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
   right-hand sides a batch of atoms at a time, the CPHF, and the closing
   products. Its `Output` is `H_resp`, U on the host heap, each column's
   true residual, the most sweeps a batch took, the J/K passes and the
-  atoms a batch; with `[hessian] explicit_orbital_hessian`, the explicit
+  atoms a batch; with `[scf.response] explicit_orbital_hessian`, the explicit
   orbital Hessian's triangle, built from `mo_store`'s blocks before the
   first batch. U is an `Output` for its file,
   `orbital_response.npy`; the moments' derivatives read
@@ -765,7 +788,7 @@ run of atoms at a time (#2658), the batched path an O(N³) tensor has
 ([`memory.md`](memory.md), "Batched only"): V's store grows as `n_atom ×`
 kept pairs, 319 MB at gly5 ("The constants phase") and an estimated 2 to
 3 GB at gly10. When the seven stores together pass the host cap, or the
-second derivatives pass `[hessian] one_electron_bytes` when it is set,
+second derivatives pass `[hessian_shell] one_electron_bytes` when it is set,
 `hessian_shell` holds the first derivatives and M¹ alone, what
 `hessian_response` gathers whole, and `one_electron_hessian` builds S's,
 T's and V's second derivatives itself after the SCF, one run of atoms
@@ -1398,7 +1421,7 @@ does, as PySCF's. `∂μ/∂Q` is one gemm on gpu0 against the eigenvectors
 of the harmonic analysis, read with its eigenvalues.
 
 **The quadrupole's and the octupole's derivatives** (#2641), under
-`[hessian] moment_derivatives` 2 and 3, are the same four terms at orders
+`[scf.response] moment_derivatives` 2 and 3, are the same four terms at orders
 2 and 3, raw Cartesian moments about the same origin, each Cartesian
 power e of the order in `r_moment::components`' order, at `x = 3 A + k`,
 
@@ -1504,10 +1527,10 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
 | The dipole derivative against PySCF's (`steps/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
-| The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[hessian] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K pass's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
+| The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[scf.response] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K pass's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
 | The static polarizability against PySCF's dense solve of the same CPHF over the fit (`dipole_derivative_reference.py`, itself held to a finite field of its DF-RHF dipole within 1e-5 bohr³), the skew water and formaldehyde (`hessian_device.rs`, `polarizability_bar`) | `16 ‖μ_vo‖² τ / λ_min²` bohr³ plus `4 ‖r_Z‖² / λ_min`: the two codes' orbitals each off by a rotation of the SCF's commutator τ = 1e-10 over λ_min, through μ_vo and through M at about `8 ‖μ_vo‖² / λ_min` each, an estimate; the solve's at second order (the stationary form); 2.4e-8 and 2.3e-7 | the orbitals' at first order, the CPHF's at second; 1.1e-10 and 2.9e-10 measured on the gfx1200 | |
 | The skew water's quadrupole and octupole derivatives against PySCF's (`dipole_derivative_reference.py`), at `TIGHT_CPHF`, and their translation sum | the dipole's 1e-8 e scaled by the order's largest `‖M_e,vo‖` over the dipole's, plus U's first-order `4 ‖M_e,vo‖ τ / λ_min` at the reference's M: 2.0e-8 e bohr and 5.4e-8 e bohr²; the sum within 1e-8 plus that error over √n_atom | the dipole's terms through the moment integrals, and U read at first order, as it was read before #2699: since the stationary form ("Intensities") that term is a loose bound the case keeps unchanged; 7.5e-11 and 2.7e-10 measured on the RTX 3080 | |
-| The skew water's quadrupole and octupole derivatives at the default `[hessian] tolerance` against the same at 1e-10 (`hessian_device.rs`, #2699) | the dipole derivative's bar above at each order's own: `4 (‖r_Z^e‖ ‖r‖ + the tight run's) / λ_min` plus each run's rounding through `4 ‖M_e,vo‖ / λ_min` and `4 √(n_vir n_occ) ε ‖M_e,vo‖ ‖U‖`, `r_Z^e` and `‖M_e,vo‖` the order's largest | the stationary form's second-order bound; U read at first order would miss by `4 ‖M_e,vo‖ ‖r‖ / λ_min`, 7e-5 at the octupole | |
+| The skew water's quadrupole and octupole derivatives at the default `[scf.response] tolerance` against the same at 1e-10 (`hessian_device.rs`, #2699) | the dipole derivative's bar above at each order's own: `4 (‖r_Z^e‖ ‖r‖ + the tight run's) / λ_min` plus each run's rounding through `4 ‖M_e,vo‖ / λ_min` and `4 √(n_vir n_occ) ε ‖M_e,vo‖ ‖U‖`, `r_Z^e` and `‖M_e,vo‖` the order's largest | the stationary form's second-order bound; U read at first order would miss by `4 ‖M_e,vo‖ ‖r‖ / λ_min`, 7e-5 at the octupole | |
 | Water's IR intensities at its minimum against PySCF's `harmonic_analysis` modes and the same K | 1e-2 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)`: the modes turn by the Hessian's 1e-7 over the stretches' gap, 0.031 hartree/(bohr² Da), 3e-6, through `‖∂μ/∂x‖ / √m_H`, about 1.5 e/√Da, at `‖∂μ/∂Q‖` ≈ 0.3; 3e-3 | |
 
 The skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, g shells on the zinc and
@@ -1545,7 +1568,7 @@ fit but exchange, whose term is thirty times smaller.
 | `df_hessian` and `hessian`, the config, the products, the example; the masses and the harmonic analysis | `fb-steps`, `steps/src/steps/hessian/`, `bus.rs`, `examples/hessian.toml`; `fb-recipes`, `recipes/gpu/src/harmonic.rs`, moved by #2872, its own cases there; `fb-core`, `ISOTOPE_MASSES` (#2149, #2158); its cases `steps/tests/hessian_device.rs` and `steps/tests/examples.rs` |
 | The Hessian against a difference of the gradient, and water's frequencies | `steps/tests/hessian_device.rs` (#2160) |
 | The dipole integrals and their derivative contracted; the dipole derivative from U, the IR intensities | `fb-integrals-host`, `r_moment.rs`, `r_moment_gradient.rs`, their cases `integrals/host/tests/r_moment.rs` and `r_moment_gradient.rs`; `fb-steps`, `hessian/sum.rs`, and `fb-recipes`' `harmonic.rs`, its cases in `steps/tests/hessian_device.rs`; `fb-core`, `KM_PER_MOL_PER_E2_DALTON` (#2183) |
-| The quadrupole's and the octupole's derivatives, `[hessian] moment_derivatives` | `fb-steps`, `hessian/sum.rs` and `bus.rs`, its case in `steps/tests/hessian_device.rs` against `steps/tests/data/dipole_derivative_reference.py`'s orders 2 and 3 (#2641) |
+| The quadrupole's and the octupole's derivatives, `[scf.response] moment_derivatives` | `fb-steps`, `hessian/sum.rs` and `bus.rs`, its case in `steps/tests/hessian_device.rs` against `steps/tests/data/dipole_derivative_reference.py`'s orders 2 and 3 (#2641) |
 
 `experimental/one_electron_hessians` keeps its dipole and quadrupole
 Hessians and stays, as `one_electron_gradients` did.
@@ -1573,11 +1596,11 @@ the SCF and `df_gradient`. Water is `examples/water.xyz` and benzene is
 | water (3 atoms) | 24 / 116 / 5 | 0.027 s | 0.064 s | 0.004 s | 0.18 s | 0.22 s | 0.001 s | 3 atoms, 9 | 13 / 15 | 0.9 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 0.098 s | 0.13 s | 1.39 s | 4.04 s | 0.004 s | 12 atoms, 36 | 18 / 20 | 6.3 s |
 | gly5 (38 atoms), at #2187 | 379 / 1861 / 80 | 6.74 s | 1.85 s | 3.05 s | 65.9 s | 855.5 s | 0.026 s | 38 atoms, 114 | 21 / 23 | 932.8 s |
-| gly5, at #2484's default `[hessian] tolerance` of 1e-6 | 379 / 1861 / 80 | 6.62 s | 1.45 s | 3.42 s | 47.3 s | 545.3 s | 0.16 s | 38 atoms, 117 | 16 / 18 | 603 s |
-| gly5, `[hessian] explicit_orbital_hessian = true` (#2491) | 379 / 1861 / 80 | 6.59 s | 1.49 s | 0.29 s | 46.9 s | 74.4 s, `mo_store` 1.99 s besides | 0.17 s | 38 atoms, 117 | 16 / 1 | 134 s |
-| gly5, `[hessian] mo_store_product`, the default since #2483 | 379 / 1861 / 80 | 6.53 s | 1.43 s | 0.05 s | 47.1 s | 206.6 s, `mo_store` 1.81 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 266 s |
+| gly5, at #2484's default `[scf.response] tolerance` of 1e-6 | 379 / 1861 / 80 | 6.62 s | 1.45 s | 3.42 s | 47.3 s | 545.3 s | 0.16 s | 38 atoms, 117 | 16 / 18 | 603 s |
+| gly5, `[scf.response] explicit_orbital_hessian = true` (#2491) | 379 / 1861 / 80 | 6.59 s | 1.49 s | 0.29 s | 46.9 s | 74.4 s, `mo_store` 1.99 s besides | 0.17 s | 38 atoms, 117 | 16 / 1 | 134 s |
+| gly5, `[scf.response] mo_store_product`, the default since #2483 | 379 / 1861 / 80 | 6.53 s | 1.43 s | 0.05 s | 47.1 s | 206.6 s, `mo_store` 1.81 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 266 s |
 | gly5 at 3bf97772, the defaults (#2496) | 379 / 1861 / 80 | 6.58 s | 1.34 s | 0.05 s | 47.3 s | 207.4 s, `mo_store` 1.82 s besides | 0.17 s | 38 atoms, 117 | 16 / 0 | 267 s |
-| gly5 at 3bf97772, `[hessian] explicit_orbital_hessian = true` (#2496) | 379 / 1861 / 80 | 6.67 s | 1.38 s | 0.06 s | 47.3 s | 39.5 s, `mo_store` 1.84 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 99 s |
+| gly5 at 3bf97772, `[scf.response] explicit_orbital_hessian = true` (#2496) | 379 / 1861 / 80 | 6.67 s | 1.38 s | 0.06 s | 47.3 s | 39.5 s, `mo_store` 1.84 s besides | 0.16 s | 38 atoms, 117 | 16 / 0 | 99 s |
 | gly10 (73 atoms) at 3bf97772, `[resources] device_cap_mib = 7168` (#2496) | 734 / 3606 / 155 | 52.5 s | | 0.22 s | 866.4 s | not finished: the derivative J/K 257.0 s, then the first batch's G(D_S^x) and one sweep 12.5 s; by those, about 7,700 s | | 1 atom, 3 | stopped at 1 | about 8,900 s by the count |
 
 The gly5 row is the binary built from 87ac17de with #2187's change,
@@ -1603,7 +1626,7 @@ densities; the derivative J/K 15.2 s.
 
 The #2491 row is the release binary at 75ca0186, the same card, inputs
 and `[resources]`, under the card lock, one run on 2026-12-05, with
-`[hessian] explicit_orbital_hessian = true`; the key-off row beside it
+`[scf.response] explicit_orbital_hessian = true`; the key-off row beside it
 is #2484's, whose path this option leaves as it was. `mo_store` builds
 the 1.07 GB MO store in 1.99 s; the explicit orbital Hessian's 2.29 GB
 triangle is built in 16.6 s at aux batches of 236 rows. G(D_S^x), its
@@ -1632,7 +1655,7 @@ The #2496 rows are the release binary at 3bf97772 (the merge of #2483,
 after #2481, #2482, #2484, #2490, #2491, #2495, #2500, #2528, #2586,
 #2626 and #2629), the same card, inputs and `[resources]`, under the card
 lock, one run a row on 2026-12-05; every other key at its default, so
-`[hessian] tolerance` 1e-6 and `mo_store_product` on. At the defaults
+`[scf.response] tolerance` 1e-6 and `mo_store_product` on. At the defaults
 gly5's 267 s are `hessian_response` 207.4 s (78 %), its derivative J/K
 13.4 s and its response phase, G(D_S^x) and the CPHF's 16 sweeps and
 closing product from the MO store, 194.0 s (73 % of the run);
@@ -1656,7 +1679,7 @@ fitted passes, since removed, fired on that refusal too, and its line
 named the host cap, which the store is far inside; #2722.) A wider batch does not fit
 either: at `device_cap_mib = 8192` an `[eri] mem_per_gpu` of 6 GiB
 charges 8.53 GiB. So the gly10 row is at `[resources] device_cap_mib =
-7168`, one atom a batch, with `[hessian] max_iterations = 1` to stop the
+7168`, one atom a batch, with `[scf.response] max_iterations = 1` to stop the
 first batch after one sweep, and its CPHF is extrapolated from that
 batch. The SCF, its 19 iterations at 2.69 s each, is 52.5 s, the
 one-electron store's 10.6 s beside it; the 8.15 GiB MO store and the
@@ -1867,7 +1890,7 @@ the one-electron Hessian off the response's path is #2457's candidate
 Since #2500 the second derivatives are `hessian_shell`'s store, built
 beside the SCF ("The one-electron store"), and `one_electron_hessian`
 only contracts it. gly5 as above, at the change's rebase onto f1f2f1f4
-(so `[hessian] tolerance` at its 1e-6 default, which moves the CPHF and
+(so `[scf.response] tolerance` at its 1e-6 default, which moves the CPHF and
 the wall time, not the phase), the CUDA release binary on the RTX 3080,
 `log_level = "debug"` for the phase's scope, one run:
 
@@ -1904,7 +1927,7 @@ before the SCF; about 2.2 s left the response's path.
 
 So the candidate of #2648, ordering the one-electron Hessian off the
 response's path, is not built: nothing of it is left on that path. gly5
-as above, at 34303812, with `[hessian] tolerance = 1e-2` to stop the
+as above, at 34303812, with `[scf.response] tolerance = 1e-2` to stop the
 CPHF early (7 sweeps, which moves the wall time, not the phase),
 `log_level = "debug"` and the phase's fill, uploads and `Cphf::carve` in
 scopes of a local edit, one run on 2026-12-05; the times beside
@@ -1930,10 +1953,10 @@ derivative, which is now the store's, beside the SCF.
 A response pass, split by `build_jk`'s `contract` stages
 (`EriManager::build_jk`'s rustdoc): gly5 in cc-pVDZ / cc-pVDZ-JKFIT as above, the CUDA
 release binary of #2482 on 35cd9ccb, so after #2484 (the 1e-6
-tolerance and the stationary forms), #2491 (`[hessian]
+tolerance and the stationary forms), #2491 (`[scf.response]
 explicit_orbital_hessian`, off here) and #2500 and #2586 (the constants
 phase at 0.054 s). It ran on the RTX 3080 under the card lock, one run a
-column on 2026-12-05, with `sync_stages = true`, `[hessian] tolerance =
+column on 2026-12-05, with `sync_stages = true`, `[scf.response] tolerance =
 1e-2` to stop the CPHF after 7 sweeps, and the rest at the defaults and
 `[resources]` as above. All 1861 rows of B are resident at the defaults
 on this card, so `rows of B` is the gather from them and no upload.
@@ -1989,7 +2012,7 @@ fp64 the ratio is at most 2. The CPHF's 8 passes in fp32 took 6.25 s,
 against 154.4 s in fp64, in the same 7 sweeps to the same largest
 residual, 9.90e-3.
 
-With `[hessian] explicit_orbital_hessian = true` (#2491), the same run
+With `[scf.response] explicit_orbital_hessian = true` (#2491), the same run
 otherwise: G(D_S^x)'s pass is the fitted one above, 37.25 s; the
 triangle's build takes 16.5 s, and the CPHF's 8 products, each a pass
 over the 2.29 GB triangle streamed from the host, 2.14 s together,
@@ -2000,7 +2023,7 @@ stages of their own.
 
 gly5 as above, the CUDA release binary of #2765 on e1ee8a30, on the RTX
 3080 under the card lock, one run a column on 2026-12-05, `[eri]
-fp32_copy = true` in every column and **`[hessian] mo_store_product =
+fp32_copy = true` in every column and **`[scf.response] mo_store_product =
 false`**: at the default the sweeps' products are the MO store's, which
 make no J/K pass and take no fp32 sweep, so the key would leave the CPHF
 as it is. `[resources]` and every other key as in "What a run
@@ -2022,7 +2045,7 @@ for these three runs, not committed). Times are `timing.json`'s.
 
 The CPHF is **5.1 times** faster and the step 3.6 times. **The fp32
 phase ended on the tolerance, not on ρ**: at ρ = 1e-7 every column's
-fp32 recurrence reached `[hessian] tolerance` (1e-6 absolute, about
+fp32 recurrence reached `[scf.response] tolerance` (1e-6 absolute, about
 9e-6 of the largest ‖B^x‖) in the 16 sweeps the fp64 solve takes, and
 the restart's true residual followed it, so gly5's columns are still
 above the fp32 floor where they stop. One narrow fp64 sweep finished the
@@ -2046,7 +2069,7 @@ second order ("The bars").
 
 Where `df_hessian`'s time goes (#2495). gly5 as above, at 35cd9ccb with
 the stages this table reads (`EriManager::hessian`'s scopes),
-`sync_stages = true` and `[hessian] tolerance = 1e-2` to stop the CPHF
+`sync_stages = true` and `[scf.response] tolerance = 1e-2` to stop the CPHF
 early (`df_hessian` does not read it), the CUDA release binary on the
 RTX 3080 under the card lock, one run on 2026-12-05. Times are the
 step's scopes in `timing.json`; a kernel's time is its sum under `nsys`
@@ -2196,7 +2219,7 @@ gly10.
 What it would save, against today's gly5: the release binary at
 6a5f050f on the RTX 3080 under the card lock, one run on 2026-12-05,
 with gly5's inputs and `[resources]` as above, `sync_stages` on and
-`[hessian] tolerance = 1e-2`. `df_hessian` takes 39.38 s, the cross
+`[scf.response] tolerance = 1e-2`. `df_hessian` takes 39.38 s, the cross
 terms 27.89 s. The work by kept row is the following. `X L` 4.28 s,
 `Y and Z` 1.54 s, `M^x` 1.00 s, `trsm` 6.54 s and `Gram` 1.21 s come to
 14.57 s, 37.0 % of the step. `X` (11.67 s) and `X C` (1.51 s) scale with
@@ -2219,7 +2242,7 @@ count's own gly5 data at twelve columns a batch, τ = 3.2e-6 keeps
 and 70 %. The pair norm is not monotone in the distance, and one far
 pair past τ widens a batch's window to it. gly5 as above, the CUDA
 release binary at this change on the RTX 3080 under the card lock, one
-run each on 2026-12-05, `[hessian] tolerance = 1e-2`, the key absent
+run each on 2026-12-05, `[scf.response] tolerance = 1e-2`, the key absent
 against τ = 3.2e-6:
 
 | Scope (count) | Key absent | τ = 3.2e-6 |
@@ -2234,7 +2257,7 @@ against τ = 3.2e-6:
 The Hessians differ by 1.9e-10 hartree/bohr², the cross terms by
 1.9e-10 of 0.71: at gly5 the window drops almost nothing, as the count
 said. gly10 at τ = 3.2e-6, the same binary
-and card, one run, at `[resources] device_cap_mib = 7168` and `[hessian]
+and card, one run, at `[resources] device_cap_mib = 7168` and `[scf.response]
 max_iterations = 1` (the CPHF then fails after one sweep, after
 `df_hessian`): Pipek-Mezey in 6 sweeps, 0.085 s, and the window keeps
 16524 of 24025 pairs, 68.8 %, against the count's 70 %. `df_hessian`'s
@@ -2272,7 +2295,7 @@ absent by default, its measured point 3.2e-6.
 
 - **The wall time at molecule scale.** gly5 takes 267 s on the RTX
   3080 at the defaults, 194 s of it G(D_S^x) and the CPHF from the MO
-  store, and 99 s with `[hessian] explicit_orbital_hessian`, against
+  store, and 99 s with `[scf.response] explicit_orbital_hessian`, against
   933 s, the CPHF 833 s, at #2187 ("What a run measured"). gly10 does
   not run there: its least plan is past the card's defaulted cap, and at
   a written cap one atom a batch makes it about 2.5 hours, six times the

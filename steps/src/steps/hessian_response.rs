@@ -13,7 +13,7 @@
 //! - `orbital_response.npy`, the CPHF's solutions U, and
 //!   `cphf_right_hand_side.npy`, B, each `3 n_atom × n_occ × n_vir`,
 //!   element `[x][i][a]` the `(a, i)` of coordinate x. U is solved to
-//!   `[hessian] tolerance`, which the stationary forms let stay loose
+//!   `[scf.response] tolerance`, which the stationary forms let stay loose
 //!   (default 1e-6): a step that loads U and reads it at first order
 //!   carries that residual over M's smallest eigenvalue;
 //! - `cphf_residuals.npy`, each coordinate column's true residual,
@@ -26,7 +26,7 @@
 //!   response term `dipole_response` (`3 n_atom` rows of three), its
 //!   three columns' true residuals `dipole_residuals` and the static
 //!   polarizability `polarizability` (three rows of three), and under
-//!   `[hessian] moment_derivatives` 2 or 3 the quadrupole's and the
+//!   `[scf.response] moment_derivatives` 2 or 3 the quadrupole's and the
 //!   octupole's `quadrupole_response` and `octupole_response` (`3 n_atom`
 //!   rows of six and of ten) and `quadrupole_residuals` and
 //!   `octupole_residuals`, which a load reads;
@@ -54,6 +54,8 @@
 //! loads: `[hessian] terms` leaves the response part whole, and
 //! `tolerance` and `max_iterations` only bound the solve; the cubic's
 //! request adds its two files beside the rest.
+
+pub mod options;
 
 use std::ops::Range;
 
@@ -107,12 +109,12 @@ use crate::steps::{
 ///
 /// with `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)` and M_e the moment integrals
 /// of each Cartesian power e about the xyz frame's origin, the dipole's
-/// three and, under `[hessian] moment_derivatives` 2 or 3, the
+/// three and, under `[scf.response] moment_derivatives` 2 or 3, the
 /// quadrupole's six and the octupole's ten. `B̃^x·U^y + B̃^y·U^x` is the
 /// symmetrized form stationary in both solutions, and `d^x_e`, the moment
 /// derivative's response term (`docs/hessian.md`, "Intensities"), in U
 /// and Z: each is off its exact value at second order in the solves'
-/// errors, `−r^x·M⁻¹ r^y` and `−r_Z^e·M⁻¹ r^x`, so `[hessian] tolerance`
+/// errors, `−r^x·M⁻¹ r^y` and `−r_Z^e·M⁻¹ r^x`, so `[scf.response] tolerance`
 /// is set from that bound (`docs/hessian.md`, "The equations", "The
 /// bars"). The moments' columns, 3, 9 or 19, join the last batch's CPHF. Both
 /// response densities are
@@ -122,7 +124,7 @@ use crate::steps::{
 ///
 /// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,
 /// `3 s` coordinates: the widest whose derivative J/K run, and with
-/// `[hessian] mo_store_product` off or the whole stacks kept its pass of
+/// `[scf.response] mo_store_product` off or the whole stacks kept its pass of
 /// `3 s` response densities at one aux row, the ERI buffer `[eri]
 /// mem_per_gpu` gives holds, which the `eri` step makes the manager for. The run is four phases, every one on gpu0's stream:
 ///
@@ -137,7 +139,7 @@ use crate::steps::{
 ///    `T^x + V^x + J^(x) − ½ K^(x)` formed, and both carried to `Cᵀ X C_o`, which come down to
 ///    the host heap.
 /// 2. **G and B, a batch at a time**: the batch's `C_o S^x_oo` against C_o
-///    through one [`EriManager::build_jk`], or with `[hessian]
+///    through one [`EriManager::build_jk`], or with `[scf.response]
 ///    mo_store_product` (the default) `S^x_oo` through
 ///    [`EriManager::mo_occupied_product`] over the MO store's blocks,
 ///    `G_po = Cᵀ G C_o` to the heap, and B, one geam, one dgmm and one geam.
@@ -241,7 +243,7 @@ pub struct HessianResponseOutput {
     /// [`HessianResponseOutput::moment_response`] of each order, one
     /// after the other.
     moment_response: HeapSlab<f64>,
-    /// `[hessian] moment_derivatives`, the highest order solved.
+    /// `[scf.response] moment_derivatives`, the highest order solved.
     highest: usize,
     /// [`HessianResponseOutput::polarizability`].
     polarizability: [f64; DIPOLE * DIPOLE],
@@ -254,7 +256,7 @@ pub struct HessianResponseOutput {
     batch: String,
     /// The explicit orbital Hessian's two-electron part, its lower
     /// triangle in packed rows over the rotations `i + n_occ a`, with
-    /// `[hessian] explicit_orbital_hessian` ([`EriManager::orbital_hessian`]);
+    /// `[scf.response] explicit_orbital_hessian` ([`EriManager::orbital_hessian`]);
     /// empty without it.
     store: HeapSlab<f64>,
     /// [`HessianResponseOutput::stacks`]: S^x, F^(x) and G(D^x), `n_ao²` a
@@ -284,7 +286,7 @@ impl HessianResponseOutput {
     }
 
     /// The CPHF's solutions U, `n_vir n_occ × 3 n_atom` column-major,
-    /// `U^x_ai` at `a + n_vir i` of column `x`, solved to `[hessian]
+    /// `U^x_ai` at `a + n_vir i` of column `x`, solved to `[scf.response]
     /// tolerance`: off the exact solution by `M⁻¹` of its residual, which
     /// a reader at first order carries.
     #[must_use]
@@ -293,7 +295,7 @@ impl HessianResponseOutput {
     }
 
     /// Each coordinate column's true residual `‖M U^x − B^x‖`, `3 n_atom`,
-    /// at or under `[hessian] tolerance` up to the recurrence's drift.
+    /// at or under `[scf.response] tolerance` up to the recurrence's drift.
     #[must_use]
     pub fn residuals(&self) -> &[f64] {
         &self.residuals[..self.coordinates()]
@@ -303,7 +305,7 @@ impl HessianResponseOutput {
     /// moments of `order`, one a Cartesian power e in [`components`]'
     /// order, as [`HessianResponseOutput::residuals`]: three at the
     /// dipole, six at the quadrupole, ten at the octupole; empty past
-    /// `[hessian] moment_derivatives` or outside 1 to 3.
+    /// `[scf.response] moment_derivatives` or outside 1 to 3.
     ///
     /// [`components`]: fb_integrals_host::r_moment::components
     #[must_use]
@@ -321,7 +323,7 @@ impl HessianResponseOutput {
     /// adds to `∂M_e/∂x` (`docs/hessian.md`, "Intensities"), off its exact
     /// value by `−r_Z^e·M⁻¹ r^x`, second order in the two solves'
     /// residuals. The dipole's at order 1, `3 n_atom` rows of three; empty
-    /// past `[hessian] moment_derivatives` or outside 1 to 3.
+    /// past `[scf.response] moment_derivatives` or outside 1 to 3.
     ///
     /// [`components`]: fb_integrals_host::r_moment::components
     #[must_use]
@@ -335,6 +337,14 @@ impl HessianResponseOutput {
     /// moments'.
     fn coordinates(&self) -> usize {
         self.residuals.len() - columns(self.highest)
+    }
+
+    /// The highest order of the moments whose columns the run solved,
+    /// `[scf.response] moment_derivatives`: 1 the dipole's, 2 the
+    /// quadrupole's too, 3 the octupole's.
+    #[must_use]
+    pub fn highest(&self) -> usize {
+        self.highest
     }
 
     /// The columns of the moments of `order` among the run's
@@ -420,7 +430,7 @@ impl HessianResponseOutput {
         self.fp32_sweeps
     }
 
-    /// The J/K passes the step made: on the fitted passes (`[hessian]
+    /// The J/K passes the step made: on the fitted passes (`[scf.response]
     /// mo_store_product` off), one a batch for G(D_S^x), and one a sweep
     /// and one for the true residuals for each batch's CPHF; keeping the
     /// stacks or the first-order Fock matrix, one more a batch for
@@ -471,7 +481,7 @@ fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
 }
 
 /// Whether the triangle and the MO store it is built from fit the host
-/// cap together: where `[hessian] explicit_orbital_hessian` takes the
+/// cap together: where `[scf.response] explicit_orbital_hessian` takes the
 /// sweeps' products under `calculation = "mp2_hessian"` with the key
 /// unset ([`resolve_explicit`]), and past which the key set refuses.
 fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool {
@@ -481,7 +491,7 @@ fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool 
         .is_some_and(|both| both as u64 <= host_cap)
 }
 
-/// `[hessian] explicit_orbital_hessian` unset under `calculation =
+/// `[scf.response] explicit_orbital_hessian` unset under `calculation =
 /// "mp2_hessian"`, set by setup at `(n_occ, n_vir, n_aux)` and the host
 /// cap: on where the triangle and the MO store fit the cap, else off and
 /// the CPHF's products are `mo_store_product`'s (`docs/mp2_hessian.md`,
@@ -497,13 +507,13 @@ pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) 
     let fits = triangle_fits(triangle(dims.eri.n_aux, (o, v)), host_cap);
     if config.requests::<crate::HessianStep>() {
         (config
-            .options_mut::<crate::HessianStep>()
+            .options_mut::<HessianResponseStep>()
             .explicit_orbital_hessian)
             .get_or_insert(fits);
     }
 }
 
-/// The explicit orbital Hessian's triangle's doubles, with `[hessian]
+/// The explicit orbital Hessian's triangle's doubles, with `[scf.response]
 /// explicit_orbital_hessian` on; 0 with it off.
 ///
 /// # Errors
@@ -512,7 +522,7 @@ pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) 
 /// `--budget-only` refuses it before the SCF.
 fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
     if shared
-        .options::<crate::HessianStep>()
+        .options::<HessianResponseStep>()
         .explicit_orbital_hessian
         != Some(true)
     {
@@ -522,7 +532,7 @@ fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
     match sizes[0] {
         Some(len) if triangle_fits(sizes, shared.host_cap) => Ok(len),
         _ => Err(Error::unsupported(format!(
-            "[hessian] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied \
+            "[scf.response] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied \
              and {v} virtual orbitals takes {} bytes of the host heap and the MO store it is \
              built from {} more, past the host cap's {}; turn the key off, and the CPHF runs \
              over the fitted tensor",
@@ -556,13 +566,14 @@ fn columns(highest: usize) -> usize {
 }
 
 /// The highest order of the moments whose columns the run solves:
-/// `[hessian] moment_derivatives`, 1 without the table.
-fn highest(config: &Config) -> usize {
-    config.options::<crate::HessianStep>().moment_derivatives
+/// `[scf.response] moment_derivatives`, 1 without the table; the
+/// `hessian` step's budget reads it too.
+pub(crate) fn highest(config: &Config) -> usize {
+    config.options::<HessianResponseStep>().moment_derivatives
 }
 
 /// Whether a batch of the run makes fitted J/K passes over its response
-/// densities: `[hessian] mo_store_product` off, whose G(D_S^x) and CPHF
+/// densities: `[scf.response] mo_store_product` off, whose G(D_S^x) and CPHF
 /// products are such passes, or the whole stacks or the first-order Fock
 /// matrix requested ([`ResponseRequest`]), whose G(D^x) is one. Otherwise both are the MO
 /// store's (`docs/hessian.md`, "The CPHF's product from the MO store"),
@@ -785,7 +796,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// Its calls' least of the ERI buffer: a batch of `atom_batch`'s atoms
     /// (`batch_least`) at what its readers requested of it; the explicit
     /// orbital Hessian's and the products from the MO store where
-    /// `[hessian]`'s keys ask for them.
+    /// `[scf.response]`'s keys ask for them.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let (config, d, r) = (&shared.config, &shared.dims, on.requested());
         let Some(aux) = shared.aux.as_ref() else {
@@ -798,7 +809,7 @@ impl Step<MainBus> for HessianResponseStep {
             .map_or((0, 0), |s| batch_least(shared, &r, aux, s));
         let orbitals = mo_store::orbitals(shared).ok();
         let explicit = config
-            .options::<crate::HessianStep>()
+            .options::<HessianResponseStep>()
             .explicit_orbital_hessian
             == Some(true);
         let ring = config.options::<EriStep>().ring;
@@ -820,7 +831,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// the pinned staging); the manager's lock and every GPU's; and on the
     /// heap the response part, U, B and `B̃`, the residuals, the moments'
     /// response terms and the MO stacks over every coordinate; with
-    /// `[hessian] explicit_orbital_hessian` the explicit orbital Hessian's
+    /// `[scf.response] explicit_orbital_hessian` the explicit orbital Hessian's
     /// triangle, `n_vo (n_vo + 1) / 2` doubles at `n_vo = n_vir n_occ`;
     /// keeping the stacks ([`HessianResponseOutput::stacks`]), the three whole MO stacks,
     /// `n_ao² × 3 n_atom` each, and U's frozen-active block, `n_frozen
@@ -838,7 +849,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// for a basis past the derivative kernels' momenta
     /// ([`EriManager::derivatives_reach`]: g orbitals, l = 8 aux), with no
     /// virtual orbital, and, naming `[eri] mem_per_gpu` and its value, when the
-    /// ERI buffer it gives holds no batch of one atom; with `[hessian]
+    /// ERI buffer it gives holds no batch of one atom; with `[scf.response]
     /// explicit_orbital_hessian`, the triangle and the MO store past the
     /// host cap, naming their bytes and the cap's. So
     /// `--budget-only` and the plan refuse what the run would refuse after
@@ -929,7 +940,7 @@ impl Step<MainBus> for HessianResponseStep {
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the manager's calls'
     /// and the copies' failures; the CPHF's `MaxIterationsExceeded` after
-    /// `[hessian] max_iterations` sweeps of a batch, and its `Divergence`
+    /// `[scf.response] max_iterations` sweeps of a batch, and its `Divergence`
     /// for a direction with `p·Mp ≤ 0`, worded as an unstable reference;
     /// the wrapper names the step.
     #[allow(clippy::too_many_lines, reason = "the four phases, in order")]
@@ -945,7 +956,7 @@ impl Step<MainBus> for HessianResponseStep {
         let m = columns(out.highest);
         OrbitalHessian::weights(&mut out.weights, w + m);
         let side = side(streams)?;
-        let options = shared.options::<crate::HessianStep>();
+        let options = shared.options::<HessianResponseStep>();
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let basis = &shared.basis;
@@ -1321,7 +1332,7 @@ impl Step<MainBus> for HessianResponseStep {
             Some(&out.store[..])
         };
         // The CPHF's products and G(D_S^x) from the MO store, with
-        // `[hessian] mo_store_product`.
+        // `[scf.response] mo_store_product`.
         let mo_blocks = mo_store::product(&shared.config).then(blocks).transpose()?;
         let product = match (store, mo_blocks) {
             (Some(store), _) => Product::Triangle(store),
@@ -1935,7 +1946,7 @@ const RECORD: &str = "hessian_response.json";
 
 /// The fields of `hessian_response.json` a load reads: the CPHF's record,
 /// the dipole's response term, its columns' residuals and the
-/// polarizability; and under `[hessian] moment_derivatives` 2 or 3 the
+/// polarizability; and under `[scf.response] moment_derivatives` 2 or 3 the
 /// quadrupole's and the octupole's response terms and residuals, which a
 /// record written at a lower order leaves empty.
 #[derive(Deserialize)]
@@ -1974,7 +1985,7 @@ impl Record {
     /// `n_atom`.
     ///
     /// # Errors
-    /// `InvalidConfig`, naming `[hessian_response]` and the file, for a
+    /// `InvalidConfig`, naming `[scf.response]` and the file, for a
     /// response term of an order through `highest` that is not `3 n_atom`
     /// rows of its Cartesian powers, or its residuals not one a power: a
     /// record written at a lower order.
@@ -1985,7 +1996,7 @@ impl Record {
             let expected = nc * 3 * n_atom;
             if response.len() != expected || residuals.len() != nc {
                 return Err(Error::config(format!(
-                    "[hessian_response] load = true: '{RECORD}': {name}_response holds {} \
+                    "[scf.response] load = true: '{RECORD}': {name}_response holds {} \
                      values, not {expected}, or {name}_residuals {}, not {nc}",
                     response.len(),
                     residuals.len()
@@ -2032,7 +2043,7 @@ fn batch_line(shared: &Shared, request: &ResponseRequest, atoms: usize) -> Strin
     let built = if holds_first_derivatives(shared) {
         ""
     } else {
-        "; S^x, T^x and V^x built a batch at a time, past the host cap or [hessian] \
+        "; S^x, T^x and V^x built a batch at a time, past the host cap or [hessian_shell] \
          one_electron_bytes, where hessian_shell holds M¹ alone of the first derivatives"
     };
     format!(
@@ -2228,7 +2239,8 @@ fn pack_oo(stack: &[f64], (n, o): (usize, usize), range: Range<usize>, into: &mu
 /// where it asks the first-order Fock matrix, S^x's file the first of the
 /// stacks' where those are kept instead.
 impl Entry for HessianResponseStep {
-    type Options = crate::StepTable;
+    type Options = options::HessianResponseTable;
+    const TABLE: &'static str = "scf.response";
     fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
         type O = HessianResponseOutput;
         type Kept = Option<fn(&O) -> bool>;
@@ -2409,7 +2421,7 @@ mod tests {
 
     /// A batch's least in cc-pVDZ / cc-pVDZ-JKFIT, water at one atom and
     /// at every atom: with the products from the MO store, the default,
-    /// its derivative J/K run alone; with `[hessian] mo_store_product =
+    /// its derivative J/K run alone; with `[scf.response] mo_store_product =
     /// false`, and with the whole stacks requested beside `[mp2]`, the larger,
     /// device and pinned each, of the run and its pass of `3 s + 3`
     /// response densities at one aux row (`docs/hessian.md`, "What it
@@ -2447,7 +2459,7 @@ mod tests {
             println!("water, {s} atom(s): the run {run:?}, the pass {pass:?}");
             assert_eq!(store, run, "at {s} atoms");
             let fitted = (run.0.max(pass.0), run.1.max(pass.1));
-            let off = "[hessian]\nmo_store_product = false\n";
+            let off = "[scf.response]\nmo_store_product = false\n";
             assert_eq!(least(off, false, s).0, fitted, "the key off, at {s} atoms");
             assert_eq!(
                 least("", true, s).0,
@@ -2457,7 +2469,7 @@ mod tests {
         }
     }
 
-    /// `[hessian] explicit_orbital_hessian` unset is on under `calculation
+    /// `[scf.response] explicit_orbital_hessian` unset is on under `calculation
     /// = "mp2_hessian"` where the triangle and the MO store fit the host
     /// cap, to the byte, and off a byte under it; set, it is kept; under
     /// `"hessian"` it stays unset, off (`docs/mp2_hessian.md`, "Config").
@@ -2477,13 +2489,13 @@ mod tests {
             MainBus::setup(config, Backing::Dry).unwrap()
         };
         let key = |bus: &MainBus| {
-            let hessian = bus.shared().config.options::<crate::HessianStep>();
+            let hessian = bus.shared().config.options::<HessianResponseStep>();
             hessian.explicit_orbital_hessian
         };
         let bus = setup("mp2_hessian", "");
         assert_eq!(key(&bus), Some(true));
         assert_eq!(key(&setup("hessian", "")), None);
-        let off = "[hessian]\nexplicit_orbital_hessian = false\n";
+        let off = "[scf.response]\nexplicit_orbital_hessian = false\n";
         assert_eq!(key(&setup("mp2_hessian", off)), Some(false));
 
         let shared = bus.shared();
@@ -2494,11 +2506,11 @@ mod tests {
         for (cap, on) in [(both, true), (both - 1, false)] {
             let mut config = shared.config.clone();
             config
-                .options_mut::<crate::HessianStep>()
+                .options_mut::<HessianResponseStep>()
                 .explicit_orbital_hessian = None;
             resolve_explicit(&mut config, dims, cap);
             let held = config
-                .options::<crate::HessianStep>()
+                .options::<HessianResponseStep>()
                 .explicit_orbital_hessian;
             assert_eq!(
                 held,
@@ -2519,7 +2531,7 @@ mod tests {
         config
     }
 
-    /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
+    /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[scf.response]
     /// explicit_orbital_hessian` (absent for `None`) and `mo_store_product`
     /// as given, at a host cap of `cap_mib`, through [`crate::run`] dry:
     /// its host heap and the `explicit_orbital_hessian` the plan holds, or
@@ -2532,19 +2544,19 @@ mod tests {
         use fb_core_gpu::flow::Bus;
 
         let mut config = mp2_benzene_config();
-        let hessian = config.options_mut::<crate::HessianStep>();
+        let hessian = config.options_mut::<HessianResponseStep>();
         (hessian.explicit_orbital_hessian, hessian.mo_store_product) = (explicit, product);
         config.resources.host_cap_mib = cap_mib;
         let run = crate::run(config, Backing::Dry)?;
         let shared = run.plan.bus().shared();
-        let held = shared.config.options::<crate::HessianStep>();
+        let held = shared.config.options::<HessianResponseStep>();
         Ok((
             run.plan.bus().ledger().heap_total(),
             held.explicit_orbital_hessian,
         ))
     }
 
-    /// The check of `docs/rules.md`'s row of `[hessian] mo_store_product`
+    /// The check of `docs/rules.md`'s row of `[scf.response] mo_store_product`
     /// under `"mp2_hessian"`: at the defaults, a host cap a MiB under the
     /// least that holds benzene's plan, where the unset triangle is on and
     /// the store with it, is refused at planning time, `Allocation`, the
@@ -2590,7 +2602,7 @@ mod tests {
             EriManager::mo_store_lens(d.eri.n_aux, (d.n_beta, d.n_ao - d.n_beta)).unwrap();
         let store = 8 * (oo + vo + vv + chunk);
         for named in [
-            "[hessian] mo_store_product = true".to_owned(),
+            "[scf.response] mo_store_product = true".to_owned(),
             format!("takes {store} bytes"),
             format!("host cap's {} bytes", under << 20),
             "mo_store_product = false and explicit_orbital_hessian = false take the fitted \

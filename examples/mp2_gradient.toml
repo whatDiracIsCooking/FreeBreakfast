@@ -21,7 +21,6 @@ commutator_tolerance = 1e-10
 
 [mp2]                  # optional
 frozen_core = true     # default true: the chemical core by element
-response_tolerance = 1e-10   # default 1e-10: the Z-vector's stopping rule, an absolute bound on its residual
 
 [gradient]             # optional; its terms alone, the gradient's files being [mp2_gradient]'s
 terms = false          # default false: gradient.json holds each of the six terms too
@@ -34,7 +33,8 @@ write = false
 load = false
 write = false
 
-[mp2_response]         # load: read z, the relaxed and the energy-weighted densities; write: them, off by default
+[mp2_response]         # the Z-vector; load: read z, the relaxed and the energy-weighted densities; write: them, off by default
+tolerance = 1e-10      # default 1e-10: the Z-vector's stopping rule, an absolute bound on its residual
 load = false
 write = false
 

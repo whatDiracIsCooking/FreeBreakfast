@@ -9,7 +9,7 @@
 //! run wrote, read back with no arithmetic between them,
 //! `hessian_response.json`'s `sweeps` and `passes` are integers, and its
 //! moments' response terms and residuals, the dipole's, the quadrupole's
-//! and the octupole's under `[hessian] moment_derivatives = 3`, are
+//! and the octupole's under `[scf.response] moment_derivatives = 3`, are
 //! doubles written in their shortest round-tripping form and read back
 //! exactly (`float_roundtrip`). The MO
 //! stacks and B have no accessor: the helper holds the loaded run's
@@ -44,7 +44,7 @@ const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [resources]\nnan_fill = true\n";
 
 /// The key that adds the quadrupole's and the octupole's columns.
-const OCTUPOLE: &str = "[hessian]\nmoment_derivatives = 3\n";
+const OCTUPOLE: &str = "[scf.response]\nmoment_derivatives = 3\n";
 
 /// The step's files.
 const FILES: [&str; 8] = [
@@ -82,7 +82,7 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_hessian_response_gives_the_same_hessian() {
     let (ran, loaded) = common::round_trip::<HessianResponseStep>(
-        &format!("{WATER}{OCTUPOLE}[hessian_response]\n"),
+        &format!("{WATER}{OCTUPOLE}[scf.response]\n"),
         Backing::Real,
         "hessian_response_files_device",
         &FILES,
@@ -163,7 +163,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     }
     std::fs::write(input.join(FILES[0]), "{ \"sweeps\": 3 }\n").unwrap();
     let mut config = Config::parse(
-        &format!("{WATER}[hessian_response]\nload = true\n"),
+        &format!("{WATER}[scf.response]\nload = true\n"),
         &common::geometry(""),
     )
     .unwrap();
@@ -174,8 +174,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
     assert!(
-        error.message.starts_with("[hessian_response] load = true")
-            && error.message.contains(FILES[0]),
+        error.message.starts_with("[scf.response] load = true") && error.message.contains(FILES[0]),
         "{}",
         error.message
     );
@@ -186,7 +185,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     record.as_object_mut().unwrap().remove("octupole_response");
     std::fs::write(input.join(FILES[0]), record.to_string()).unwrap();
     let mut config = Config::parse(
-        &format!("{WATER}{OCTUPOLE}[hessian_response]\nload = true\n"),
+        &format!("{WATER}{OCTUPOLE}[scf.response]\nload = true\n"),
         &common::geometry(""),
     )
     .unwrap();

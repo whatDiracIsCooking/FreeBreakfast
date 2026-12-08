@@ -24,5 +24,5 @@ commutator_tolerance = 1e-10
 [mo_store]
 write = true                  # mo_store_oo.npy, mo_store_vo.npy, mo_store_vv.npy
 
-[hessian]
+[scf.response]
 tolerance = 1e-10             # the CPHF's, as ccsd's own

@@ -13,7 +13,7 @@
 //!
 //! - **U within 1e-8** of PySCF's, element by element, each orbital's sign
 //!   aligned to the reference's: both solves stop at a residual of 1e-10
-//!   (`[hessian] tolerance`, PySCF's 1e-12), and an error in U is at most
+//!   (`[scf.response] tolerance`, PySCF's 1e-12), and an error in U is at most
 //!   its residual over M's smallest eigenvalue, about the smallest
 //!   `ε_a − ε_i` (0.5 to 0.6 hartree here), so 2e-10; the SCF's commutator
 //!   of 1e-10 moves B, and so U, at first order by about as much.
@@ -23,7 +23,7 @@
 //!   integrals, as the gradient's 1e-8.
 //! - **H_resp's asymmetry within 1e-13 of its largest element**: it is
 //!   `R + Rᵀ`, symmetric by construction.
-//! - **The products are the MO store's** (`[hessian] mo_store_product`,
+//! - **The products are the MO store's** (`[scf.response] mo_store_product`,
 //!   on by default): the step makes no J/K pass. With the key off, on the
 //!   skew water, each sweep's product is one J/K pass (on a run of one
 //!   batch the passes are one for G(D_S^x), one a sweep and one for the
@@ -44,14 +44,14 @@
 //!   the tolerance through B.
 //! - **S^x, T^x and V^x built a batch at a time past the host cap**
 //!   (`docs/hessian.md`, "The one-electron store"), forced on the skew
-//!   water by `[hessian] one_electron_bytes = 0`, where `hessian_shell`
+//!   water by `[hessian_shell] one_electron_bytes = 0`, where `hessian_shell`
 //!   holds M¹ alone, against the gathered run within 1e-10 of max |H|,
 //!   the forced-batches bar: S's and T's built matrices are the gathered
 //!   ones' bits, V's differ by the rounding of its three parts' sum and
 //!   at most V's `dropped_bound`, both far under the bar.
 //!
 //! - **The whole stacks `calculation = "mp2_hessian"` keeps**, on the skew water
-//!   with its oxygen's 1s frozen, `[hessian_response] write` on: S^x's and
+//!   with its oxygen's 1s frozen, `[scf.response] write` on: S^x's and
 //!   F^(x)'s `(p, o)` blocks against the `C_o` stacks the step writes
 //!   (`overlap_derivative_mo.npy`, `fock_derivative_mo.npy`) within
 //!   `n_ao ε` of the stack's largest element, the same sums carried one
@@ -60,7 +60,7 @@
 //!   matrix. **The first-order Brillouin condition** on every coordinate,
 //!   `‖F^(x)_ai + G(D^x)_ai − ε_i S^x_ai + (ε_a − ε_i) U^x_ai‖ ≤ 1e-9`:
 //!   it is minus the CPHF's true residual `B^x − M U^x`, so its norm is
-//!   the column's, which the solve stops at `[hessian] tolerance` up to the
+//!   the column's, which the solve stops at `[scf.response] tolerance` up to the
 //!   recurrence's drift; the case holds that tolerance at
 //!   `common::TIGHT_CPHF`, 1e-10, so the bar is ten times it, the bound
 //!   `hessian.json`'s true residual is held to. **U's frozen-active
@@ -138,7 +138,7 @@ struct Found {
 }
 
 /// The chain and `hessian_response` on `case`, at `[eri] mem_per_gpu`
-/// `mem` (unset for `None`) and `[hessian] mo_store_product` as given: a plan of its own, the chain to the SCF,
+/// `mem` (unset for `None`) and `[scf.response] mo_store_product` as given: a plan of its own, the chain to the SCF,
 /// `hessian_shell` and the step, since `calculation = "hessian"` runs the
 /// gradient and the rest of the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
@@ -146,7 +146,7 @@ fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
         config.options_mut::<EriStep>().mem_per_gpu = mem;
         config
-            .options_mut::<fb_steps::HessianStep>()
+            .options_mut::<fb_steps::HessianResponseStep>()
             .mo_store_product = mo_store_product;
     });
     let scf = plan.output(ScfStep);
@@ -164,7 +164,7 @@ fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
 /// The SCF loaded from the run directory `run`, then `hessian_shell` and
 /// the step, under `calculation = "hessian"`'s config with `edit` applied,
 /// run once: a plan of its own, since the calculation runs the gradient
-/// and the rest of the Hessian beside it. Its `[hessian] tolerance` is
+/// and the rest of the Hessian beside it. Its `[scf.response] tolerance` is
 /// `common::TIGHT_CPHF`.
 fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
     let mut config = common::loaded(run, Calculation::Hessian);
@@ -299,7 +299,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
         off <= BATCH_BAR * largest,
         "one atom a batch off by {off:e}"
     );
-    // The fitted passes, `[hessian] mo_store_product = false`.
+    // The fitted passes, `[scf.response] mo_store_product = false`.
     let fitted = response(&case, None, false);
     let off = common::max_abs_difference(&fitted.h, &plain.h);
     println!(
@@ -317,7 +317,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
     );
 }
 
-/// The skew water with `[hessian] one_electron_bytes = 0`: `hessian_shell`
+/// The skew water with `[hessian_shell] one_electron_bytes = 0`: `hessian_shell`
 /// holds M¹ alone of the first derivatives, the step builds each batch's
 /// S^x, T^x and V^x and says so in its batch line, and H_resp is the
 /// gathered run's within [`BATCH_BAR`] of max |H|.
@@ -328,7 +328,7 @@ fn waters_response_past_the_cap_builds_the_first_derivatives() {
     let gathered = executed(run, |_| {});
     let built = executed(run, |config| {
         config
-            .options_mut::<fb_steps::HessianStep>()
+            .options_mut::<fb_steps::HessianShellStep>()
             .one_electron_bytes = Some(0);
     });
     let shell = built.output(HessianShellStep);
@@ -375,7 +375,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
     let dir = common::fresh_output("hessian_response_device_stacks");
     let plan = executed("h2o_skew_ccpvdz", |config| {
         assert_eq!(
-            config.options::<fb_steps::HessianStep>().tolerance,
+            config.options::<fb_steps::HessianResponseStep>().tolerance,
             Some(common::TIGHT_CPHF)
         );
         // `calculation = "mp2_hessian"`, `[mp2]` at its defaults: the
@@ -468,7 +468,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The skew water with `[eri] fp32_copy` on the fitted passes (`[hessian]
+/// The skew water with `[eri] fp32_copy` on the fitted passes (`[scf.response]
 /// mo_store_product = false`), at `common::TIGHT_CPHF`: the CPHF's early
 /// sweeps make fp32 J/K passes, then the solve restarts from U with one
 /// fp64 product and finishes in fp64 (`docs/hessian.md`, "The solver"),
@@ -483,7 +483,7 @@ fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
     let plan = executed("h2o_skew_ccpvdz", |config| {
         config.options_mut::<EriStep>().fp32_copy = true;
         config
-            .options_mut::<fb_steps::HessianStep>()
+            .options_mut::<fb_steps::HessianResponseStep>()
             .mo_store_product = false;
     });
     let out = plan.output(HessianResponseStep);

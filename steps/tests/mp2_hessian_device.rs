@@ -508,8 +508,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
         };
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
         assert!(
-            error.message.starts_with("[hessian_response] load = true")
-                && error.message.contains(file),
+            error.message.starts_with("[scf.response] load = true") && error.message.contains(file),
             "{}",
             error.message
         );
@@ -518,7 +517,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
 
 /// Water with its core frozen at the calculation's defaults, whose CPHF
 /// takes the explicit orbital Hessian's products where the host holds the
-/// triangle (`docs/mp2_hessian.md`, "Config"), against `[hessian]
+/// triangle (`docs/mp2_hessian.md`, "Config"), against `[scf.response]
 /// explicit_orbital_hessian = false`, the MO store's products: the
 /// Hessian and the dipole derivative within [`PLACEMENT_BAR`] of their
 /// largest elements, each run's CPHF at 1e-10 entering both first order,
@@ -538,7 +537,7 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
     let held = |plan: &Plan<MainBus>| {
         let config = &plan.bus().shared().config;
         config
-            .options::<fb_steps::HessianStep>()
+            .options::<fb_steps::HessianResponseStep>()
             .explicit_orbital_hessian
     };
     assert_eq!(
@@ -549,7 +548,7 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
     check("h2o_ccpvdz_fc", &triangle);
     let mut config = loaded("h2o_skew_ccpvdz", 1);
     config
-        .options_mut::<fb_steps::HessianStep>()
+        .options_mut::<fb_steps::HessianResponseStep>()
         .explicit_orbital_hessian = Some(false);
     let store = common::planned_and_run(config);
     assert_eq!(held(&store), Some(false));
