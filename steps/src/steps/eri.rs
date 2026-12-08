@@ -901,9 +901,11 @@ pub(crate) mod tests {
     /// Water's B at forced batches (the least `mem_per_gpu` of the ring of
     /// two: many pair batches through each ring buffer), NaN-filled, on
     /// the card: with the event before each fit, without it, and with it
-    /// restored. Without it the fit reads its tensor while the kernels on
-    /// the ring buffer's stream are still writing it, NaN from the fill or
-    /// the last batch's integrals, so B is wrong; restored, B is the first
+    /// restored. Without it the build enqueues each fit ahead of its
+    /// batch's kernels, which the ring buffer's stream holds behind the
+    /// fit ([`DROP_THE_FIT_EVENT`]): the fit reads its tensor before they
+    /// write it, never the batch's integrals, so B is wrong on every run,
+    /// by the streams' order and not by a race; restored, B is the first
     /// run's to the bar on B, 1e-10 of its largest element. The control
     /// asserts the failure.
     #[test]
