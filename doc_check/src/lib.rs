@@ -74,6 +74,8 @@
 //! - `tests/copied_helpers.rs`: no free function of the non-test code has
 //!   the name and signature of one in another file, but today's listed
 //!   copies, a list that only shrinks.
+//! - `tests/copied_data.rs`: every copy of reference data a data README
+//!   declares is its source's bytes.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
