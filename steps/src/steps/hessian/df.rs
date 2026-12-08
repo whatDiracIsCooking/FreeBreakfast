@@ -29,8 +29,9 @@ use crate::steps::scf::ScfStep;
 use crate::steps::scf::localization::block_layout;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 
+use super::pieces::{Localizing, localize};
 use super::sum::HessianStep;
-use super::{Localizing, cross_columns, eri_limit, localize, read_square, write_square};
+use super::{cross_columns, eri_limit, read_square, write_square};
 
 /// The three-center term's file.
 const THREE_CENTER: &str = "three_center_hessian.npy";
