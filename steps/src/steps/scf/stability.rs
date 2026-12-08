@@ -582,10 +582,8 @@ fn check_record(record: &Record, shared: &Shared) -> Status {
     Ok(())
 }
 
-/// `stability.json` read back into `out`, checked against the config.
-///
-/// # Errors
-/// [`check_record`]'s, and for a record that does not parse.
+/// `stability.json` read back into `out`, checked against the config: a
+/// record that does not parse is refused as [`check_record`]'s are.
 fn set_record(out: &mut StabilityOutput, shared: &Shared, record: serde_json::Value) -> Status {
     let record: Record = serde_json::from_value(record).map_err(|e| refused(&e.to_string()))?;
     check_record(&record, shared)?;
