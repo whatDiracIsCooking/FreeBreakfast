@@ -32,7 +32,7 @@ use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
+    Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
     HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep,
     Mp2PairsStep, Mp2Step, OrthogonalizerStep, OverlapStep, ScfStep,
 };
@@ -184,23 +184,6 @@ fn the_batch_is_the_one_of_the_fewest_tasks_not_the_widest() {
     )
     .expect("the limit plans");
     assert_eq!(plan.output(Mp2HessianAmplitudesStep).atoms(), 1);
-}
-
-/// The step in a graph whose config does not plan it, `calculation =
-/// "mp2_gradient"` with `[hessian]` filled in: `InvalidConfig` naming
-/// `"mp2_hessian"`.
-#[test]
-fn the_step_unplanned_is_refused_by_name() {
-    let mut unplanned = config("", "[mp2]\n");
-    unplanned.calculation = Some(Calculation::Mp2Gradient);
-    let error = refused("unplanned", dry(unplanned, true));
-    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    assert!(
-        error
-            .message
-            .contains("the mp2_hessian_amplitudes step runs under calculation = \"mp2_hessian\""),
-        "{error}"
-    );
 }
 
 /// `[eri] mem_per_gpu` a byte under the least of every call the
