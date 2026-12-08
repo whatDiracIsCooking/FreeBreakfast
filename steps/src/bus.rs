@@ -3014,9 +3014,6 @@ pub struct MainBus {
     pub(crate) mp2_hessian_response:
         Slot<crate::steps::mp2_hessian_response::Mp2HessianResponseOutput>,
     pub(crate) mp2_hessian: Slot<crate::steps::mp2_hessian::Mp2HessianOutput>,
-    /// The CPHF's tests' probe of the system with no `hessian_response`.
-    #[cfg(test)]
-    pub(crate) cphf_probe: Slot<crate::steps::cphf::tests::Solved>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,
@@ -3200,8 +3197,6 @@ impl MainBus {
             mp2_hessian_amplitudes: Slot::new(),
             mp2_hessian_response: Slot::new(),
             mp2_hessian: Slot::new(),
-            #[cfg(test)]
-            cphf_probe: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))
