@@ -309,10 +309,18 @@ fn several_gpus_give_benzenes_energy_on_one() {
 /// row's update and the next row's search over the step's few rows under
 /// the tree's uncontended lock, a `sync_meter` read, and the loop's
 /// statements between stages (the DIIS ring's advance, the pass's sums
-/// formed, a `Turn` built), a few microseconds each. The bar allows
-/// [`STAGE_GAP`] a boundary, at least ten times that, for a thread
-/// descheduled once on a shared box. The syncs move no number: each run's
-/// energy is the unmeasured run's at the energy bar.
+/// formed, a `Turn` built). Tier 4 builds this case unoptimized, where
+/// that is about ten microseconds a boundary, not the few of a release
+/// build; [`STAGE_GAP`] a boundary is five times it. No work waits
+/// between stages: every host wait of the loop, the second GPU's
+/// included, lies in one of its children (`reduce` joins the GPUs'
+/// fragments, the J/K pass's stages end over every GPU's stream, `read`
+/// takes the turn's one wait). So the gap is host code alone,
+/// and what else can land in it is the thread descheduled: a deschedule
+/// is not a per-boundary cost but one scheduler slice of whatever took
+/// the core, [`SLICE`], once a run on a shared box. The bar is the two,
+/// `STAGE_GAP · (Σ count + 1) + SLICE`. The syncs move no number: each
+/// run's energy is the unmeasured run's at the energy bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sync_stages_times_the_loop_by_stage() {
@@ -382,7 +390,7 @@ fn sync_stages_times_the_loop_by_stage() {
         }
         let sum: std::time::Duration = stages.iter().map(|r| r.total).sum();
         let boundaries = stages.iter().map(|r| r.count).sum::<u64>() + 1;
-        let bar = STAGE_GAP * u32::try_from(boundaries).unwrap();
+        let bar = STAGE_GAP * u32::try_from(boundaries).unwrap() + SLICE;
         println!(
             "devices {devices:?}, doublet {doublet}: the loop took {:.3?} in {turns} turns, its \
              stages {sum:.3?}, {:.3?} outside them over {boundaries} boundaries (bar {bar:.3?}); \
@@ -421,6 +429,13 @@ fn sync_stages_times_the_loop_by_stage() {
 /// The time a stage boundary may take outside every stage
 /// ([`sync_stages_times_the_loop_by_stage`]'s bar).
 const STAGE_GAP: std::time::Duration = std::time::Duration::from_micros(50);
+
+/// One scheduler slice, the time a descheduled thread waits for the task
+/// that took its core ([`sync_stages_times_the_loop_by_stage`]'s bar):
+/// Linux's EEVDF base slice, `sysctl_sched_base_slice`'s 0.75 ms scaled
+/// by `1 + ilog2(min(cpus, 8))`, 3 ms on any box of eight CPUs or more
+/// (`kernel/sched/fair.c`, `update_sysctl`).
+const SLICE: std::time::Duration = std::time::Duration::from_millis(3);
 
 /// The executor's worker count moves no result: water on one worker and on
 /// eight, NaN-filled, gives the same energy, so a step that read a slot
