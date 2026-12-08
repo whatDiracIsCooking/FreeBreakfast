@@ -1,6 +1,9 @@
 //! The localization step on an open shell (tier 4, one run per case):
 //! ROHF's doubly and singly occupied blocks each localized among itself
-//! by Pipek-Mezey over Mulliken populations, through [`fb_steps::run`]
+//! by Pipek-Mezey over Mulliken populations (`mode = "pipek_mezey"`) or,
+//! as intrinsic bond orbitals, over the populations of the intrinsic
+//! atomic orbitals of every occupied orbital, both blocks over one set
+//! (`mode = "ibo"`), through [`fb_steps::run`]
 //! with the SCF loaded from the case's run directory under
 //! `tests/data/runs` (`common::loaded`), converged there to a commutator of
 //! 1e-10, inside the bars' `τ_c`, against PySCF's localization of the same spaces of
@@ -10,7 +13,9 @@
 //! provenance inside (PySCF 2.14.0, `tools/emit/localization_reference.py`:
 //! the SCF at `conv_tol` 1e-12 and `conv_tol_grad` 1e-9, internally
 //! stable; each space's Pipek-Mezey at `conv_tol` 1e-12, alternated with
-//! PySCF's Jacobi stability check until stable). H₂O⁺, a doublet, whose
+//! PySCF's Jacobi stability check until stable; under `"ibo"` over
+//! `lo.iao.iao`'s IAOs over MINAO, Löwdin-orthonormalized, which
+//! `data/basis/minao.json` is bit for bit). H₂O⁺, a doublet, whose
 //! one singly occupied orbital has nothing to rotate with, and CH₂, a
 //! triplet, whose two are localized as a pair, at exponents 2 and 4. The
 //! geometries are in bohr and written out as an XYZ file in Angstrom, at
@@ -19,13 +24,15 @@
 //! **The bars, by analysis, one run each**, from
 //! `tests/data/localization_rohf_bars.json`, written by
 //! `open_localization_reference.py` beside it (its docstring has the
-//! analysis and the command; it first reproduces each space's L to 1e-9):
+//! analysis and the command; it first reproduces each space's L, and the
+//! IAO charges, to 1e-9), per mode and exponent:
 //!
 //! - L, summed over the blocks: `|L - L_ref| <= sens_l τ_c + 2 (τ_L +
 //!   τ_ref)`. The SCF stops at a residual under `τ_c`, the default
 //!   `commutator_tolerance` 1e-7, and the maximum moves with the spaces it
 //!   publishes at first order, by at most `sens_l` per unit of residual
-//!   (0.09 to 0.44 here); each block's localization stops within its last
+//!   (the IAOs following the occupied span under `"ibo"`); each block's
+//!   localization stops within its last
 //!   sweep's change of its maximum, `τ_L` the default
 //!   `functional_tolerance` 1e-10 and `τ_ref` PySCF's `conv_tol` 1e-12.
 //! - every population, each orbital's Mulliken population on each atom,
@@ -38,7 +45,21 @@
 //!   curvature (about 1e-5, the square root of the tolerance, as L is
 //!   quadratic there). A population is invariant under any transformation
 //!   within an atom's AOs, so PySCF's normalization and order need no
-//!   conversion.
+//!   conversion. Under `"ibo"` too these are the Mulliken populations of
+//!   the IBOs, which the reference records; L is over the IAOs'. A
+//!   block's orbitals whose L-populations lie wholly on one atom (H₂O⁺'s
+//!   O 1s and in-plane lone pair, under `"ibo"`) leave L exactly flat
+//!   along their rotations, so either code stops anywhere among them: the
+//!   bars' `one_atom` lists such a group's rows of the reference, and its
+//!   populations are compared as their sum, atom by atom, against the
+//!   columns the one-to-one match leaves over, at the same bar, which the
+//!   generator takes over those sums and the rotations left.
+//!
+//! The IAO charges are the IAOs' alone, invariant under the localization,
+//! and the step publishes no IAO: `the_ibos_match_pyscfs_over_minao`
+//! holds them, on PySCF's closed-shell C, at 1e-10. Here the IAOs of an
+//! open shell's every occupied column reach the test through L, over
+//! their populations, and through the IBOs they rotate to.
 //!
 //! Beside them, on the same run: `localized_orbitals.npy` the host copy's bits and
 //! `localization.json` the `Output`'s sums; the blocks unmixed,
@@ -95,27 +116,29 @@ fn at_exponent(list: &Value, exponent: i32) -> &Value {
         .unwrap_or_else(|| panic!("exponent {exponent} is in the reference"))
 }
 
-/// The localization's config of `case` at `exponent`, its SCF loaded from
-/// the case's run directory ([`common::loaded`]), with `[scf.localization]` at
-/// its defaults but the exponent.
-fn config(case: &Value, exponent: i32) -> Config {
+/// The localization's config of `case` in `mode` at `exponent`, its SCF
+/// loaded from the case's run directory ([`common::loaded`]), with
+/// `[scf.localization]` at its defaults but the mode and the exponent.
+fn config(case: &Value, mode: &str, exponent: i32) -> Config {
     let name = case["name"].as_str().unwrap();
-    let mut config = common::loaded(name, "[scf.localization]\n");
+    let table = format!("[scf.localization]\nmode = \"{mode}\"\n");
+    let mut config = common::loaded(name, &table);
     config.options_mut::<LocalizationStep>().exponent = Some(exponent);
     config
 }
 
-/// The case `name` at `exponent` on the card, held to the bars.
-fn localizes_like_pyscf(name: &str, exponent: i32) {
+/// The case `name` in `mode` (`"pipek_mezey"` or `"ibo"`, the reference's
+/// and the bars' key too) at `exponent` on the card, held to the bars.
+fn localizes_like_pyscf(name: &str, mode: &str, exponent: i32) {
     let reference = data("localization_rohf.json");
     let case = named(&reference["cases"], name);
-    let record = at_exponent(&case["pipek_mezey"], exponent);
+    let record = at_exponent(&case[mode], exponent);
     let bars = data("localization_rohf_bars.json");
-    let bars = at_exponent(&named(&bars["cases"], name)["exponents"], exponent);
+    let bars = at_exponent(&named(&bars["cases"], name)[mode], exponent);
     let bar = |key: &str| bars[key].as_f64().unwrap();
 
-    let dir = common::fresh_output(&format!("open_localization_{name}_{exponent}"));
-    let mut written = config(case, exponent);
+    let dir = common::fresh_output(&format!("open_localization_{name}_{mode}_{exponent}"));
+    let mut written = config(case, mode, exponent);
     written.output = Some(dir.clone());
     let run = run(written, Backing::Real).expect("the chain runs");
     run.write().unwrap();
@@ -166,18 +189,18 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
     let l_bar = bar("sens_l") * COMMUTATOR_TOLERANCE + LOCALIZATION_TOLERANCES;
     let l_miss = (after - l_ref).abs();
     println!(
-        "{name} p{exponent}: L {before:.12} -> {after:.12} in {} sweeps, against {l_ref:.12}: \
+        "{name} {mode} p{exponent}: L {before:.12} -> {after:.12} in {} sweeps, against {l_ref:.12}: \
          |dL| = {l_miss:.2e}, bar {l_bar:.2e}; residual {:.2e}",
         local.sweeps(),
         scf.residual()
     );
     assert!(
         l_miss <= l_bar,
-        "{name} p{exponent}: |dL| = {l_miss:e} over {l_bar:e}"
+        "{name} {mode} p{exponent}: |dL| = {l_miss:e} over {l_bar:e}"
     );
     assert!(
         before <= after && local.sweeps() >= 1,
-        "{name} p{exponent}: L {before} -> {after} in {} sweeps",
+        "{name} {mode} p{exponent}: L {before} -> {after} in {} sweeps",
         local.sweeps()
     );
 
@@ -239,8 +262,17 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
             range.len(),
             "{name}: the {space} block's width"
         );
+        // A one-atom group's rows, at most one group a space (the bars'
+        // generator's): held as a set, matched last.
+        let group: Vec<Vec<usize>> =
+            serde_json::from_value(bars["one_atom"][space].clone()).unwrap();
+        assert!(group.len() <= 1, "{name}: one one-atom group a space");
+        let group = group.concat();
         let mut free: Vec<usize> = range.collect();
         for (k, want) in theirs.iter().enumerate() {
+            if group.contains(&k) {
+                continue;
+            }
             let gap = |i: usize| max_abs_difference(&populations[i], want);
             let (at, best) = free
                 .iter()
@@ -251,13 +283,29 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
             worst = worst.max(best);
             assert!(
                 best <= q_bar,
-                "{name} p{exponent}: PySCF's {space} orbital {k} is {best:e} from ours, over \
+                "{name} {mode} p{exponent}: PySCF's {space} orbital {k} is {best:e} from ours, over \
                  {q_bar:e}"
             );
             free.remove(at);
         }
+        if !group.is_empty() {
+            let sum = |rows: Vec<&Vec<f64>>| -> Vec<f64> {
+                (0..offsets.len() - 1)
+                    .map(|a| rows.iter().map(|row| row[a]).sum())
+                    .collect()
+            };
+            let ours = sum(free.iter().map(|&i| &populations[i]).collect());
+            let want = sum(group.iter().map(|&k| &theirs[k]).collect());
+            let gap = max_abs_difference(&ours, &want);
+            worst = worst.max(gap);
+            assert!(
+                gap <= q_bar,
+                "{name} {mode} p{exponent}: the {space} block's one-atom orbitals {free:?} sum \
+                 {gap:e} from PySCF's {group:?}, over {q_bar:e}"
+            );
+        }
     }
-    println!("{name} p{exponent}: max |dQ| = {worst:.2e}, bar {q_bar:.2e}");
+    println!("{name} {mode} p{exponent}: max |dQ| = {worst:.2e}, bar {q_bar:.2e}");
 
     // The blocks unmixed: 2 C_d C_dᵀ + C_s C_sᵀ is the SCF's D.
     let d = scf.d();
@@ -276,7 +324,7 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
     }
     assert!(
         d_miss <= DENSITY_BAR * scale,
-        "{name} p{exponent}: max |D - 2 C_d C_dᵀ - C_s C_sᵀ| = {d_miss:e}"
+        "{name} {mode} p{exponent}: max |D - 2 C_d C_dᵀ - C_s C_sᵀ| = {d_miss:e}"
     );
 
     // Each block ascends in Σ_k (C_bᵀ S C_local)_ki² ε_k.
@@ -295,11 +343,11 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
                     .sum()
             })
             .collect();
-        println!("{name} p{exponent}: <i|F|i> = {key:.6?}");
+        println!("{name} {mode} p{exponent}: <i|F|i> = {key:.6?}");
         for i in 1..key.len() {
             assert!(
                 key[i] >= key[i - 1] - ORDER_MARGIN,
-                "{name} p{exponent}: <i|F|i> {key:?} does not ascend in the block {range:?}"
+                "{name} {mode} p{exponent}: <i|F|i> {key:?} does not ascend in the block {range:?}"
             );
         }
     }
@@ -309,14 +357,14 @@ fn localizes_like_pyscf(name: &str, exponent: i32) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_p2_localizes_like_pyscf() {
-    localizes_like_pyscf("h2o_cation_ccpvdz", 2);
+    localizes_like_pyscf("h2o_cation_ccpvdz", "pipek_mezey", 2);
 }
 
 /// H₂O⁺ at exponent 4. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_p4_localizes_like_pyscf() {
-    localizes_like_pyscf("h2o_cation_ccpvdz", 4);
+    localizes_like_pyscf("h2o_cation_ccpvdz", "pipek_mezey", 4);
 }
 
 /// Triplet CH₂ at exponent 2: two singly occupied orbitals localized as a
@@ -324,12 +372,41 @@ fn water_cation_p4_localizes_like_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ch2_triplet_p2_localizes_like_pyscf() {
-    localizes_like_pyscf("ch2_ccpvdz", 2);
+    localizes_like_pyscf("ch2_ccpvdz", "pipek_mezey", 2);
 }
 
 /// Triplet CH₂ at exponent 4. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ch2_triplet_p4_localizes_like_pyscf() {
-    localizes_like_pyscf("ch2_ccpvdz", 4);
+    localizes_like_pyscf("ch2_ccpvdz", "pipek_mezey", 4);
+}
+
+/// H₂O⁺'s IBOs at exponent 2. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_cation_ibo_p2_localizes_like_pyscf() {
+    localizes_like_pyscf("h2o_cation_ccpvdz", "ibo", 2);
+}
+
+/// H₂O⁺'s IBOs at exponent 4, Knizia's. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_cation_ibo_p4_localizes_like_pyscf() {
+    localizes_like_pyscf("h2o_cation_ccpvdz", "ibo", 4);
+}
+
+/// Triplet CH₂'s IBOs at exponent 2, its two singly occupied orbitals
+/// localized as a pair over the IAOs both blocks share. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ch2_triplet_ibo_p2_localizes_like_pyscf() {
+    localizes_like_pyscf("ch2_ccpvdz", "ibo", 2);
+}
+
+/// Triplet CH₂'s IBOs at exponent 4. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ch2_triplet_ibo_p4_localizes_like_pyscf() {
+    localizes_like_pyscf("ch2_ccpvdz", "ibo", 4);
 }
