@@ -19,10 +19,12 @@ so the rest of the method is as the Python tool had it.
 
 Each contracted function's coefficients are then signed so their
 largest-magnitude entry is positive (the first such on a tie), the
-convention `fb_stamps::accd::contracted_shells` fixes.
+convention `fb_stamps::accd::contracted_shells` fixes. BLAS and OpenMP are
+pinned to one thread, whatever the caller's `OMP_NUM_THREADS`, and nothing
+run-dependent (date, host) is written, so a rerun regenerates the file byte
+for byte.
 
-    OMP_NUM_THREADS=6 uv run --group tools \
-        python -m tools.emit.accd_contraction_reference
+    uv run --group tools python -m tools.emit.accd_contraction_reference
 
 from the repo root writes stamps/tests/data/accd_contraction.json. Re-run it
 to regenerate; the file is never hand-edited.
@@ -30,14 +32,21 @@ to regenerate; the file is never hand-edited.
 
 from __future__ import annotations
 
-import json
-import pathlib
+import os
 
-import numpy
-import pyscf
+# Before numpy loads its BLAS: one thread, so every reduction runs in one
+# order and the output is reproducible bit for bit.
+for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[variable] = "1"
 
-from tools.atomic_cd import eri_quartet
-from tools.emit import accd_method
+import json  # noqa: E402
+import pathlib  # noqa: E402
+
+import numpy  # noqa: E402
+import pyscf  # noqa: E402
+
+from tools.atomic_cd import eri_quartet  # noqa: E402
+from tools.emit import accd_method  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASES = ["cc-pVTZ", "aug-cc-pVTZ", "def2-TZVP"]
@@ -46,10 +55,7 @@ THRESHOLD = 1e-6
 CONTRACTION_THRESHOLD = 1e-6
 MAX_L = 6
 OUT = ROOT / "stamps" / "tests" / "data" / "accd_contraction.json"
-COMMAND = (
-    "OMP_NUM_THREADS=6 uv run --group tools "
-    "python -m tools.emit.accd_contraction_reference"
-)
+COMMAND = "uv run --group tools python -m tools.emit.accd_contraction_reference"
 
 _unscaled_inverse_sqrt = accd_method._inverse_sqrt
 

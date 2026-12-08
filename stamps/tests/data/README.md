@@ -58,8 +58,8 @@ aug-cc-pVTZ and def2-TZVP at the `*-acCD-6-6` settings (`--threshold` 1e-6,
 scaled to unit diagonal before its `eigh`. Unscaled, near-duplicate pivots
 leave the committed sets' coefficients good to about 1e-3 in the Coulomb
 norm, too coarse to test against. Written by
-`tools/emit/accd_contraction_reference.py`, which writes the same bytes on a
-rerun; `fb_stamps::accd`'s contraction is tested against it.
+`tools/emit/accd_contraction_reference.py`, which pins BLAS to one thread
+and so writes the same bytes on a rerun at any `OMP_NUM_THREADS`; `fb_stamps::accd`'s contraction is tested against it.
 
 | Key | Meaning |
 |---|---|
@@ -71,7 +71,7 @@ rerun; `fb_stamps::accd`'s contraction is tested against it.
 Regenerate, from the repo root, with:
 
 ```sh
-OMP_NUM_THREADS=6 uv run --group tools python -m tools.emit.accd_contraction_reference
+uv run --group tools python -m tools.emit.accd_contraction_reference
 ```
 
 ## `one_center_integrals.json`
