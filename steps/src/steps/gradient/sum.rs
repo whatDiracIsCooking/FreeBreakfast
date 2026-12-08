@@ -1,6 +1,9 @@
 //! `gradient` (`docs/gradient.md`, "Steps"), a host step: the metric's
 //! `Σ W d(P|Q)/dR` at the pass's W, the sum of every term with
-//! `one_electron_gradient`'s, and the products.
+//! `one_electron_gradient`'s, and the products. Where the plan holds
+//! `hessian_shell`, an optional read, the metric's term is its `M¹`
+//! contracted with W, and no integral is computed (`docs/hessian.md`,
+//! "The one-electron store").
 //!
 //! **Its files** (the parent module's "Their files"), on by default:
 //! `gradient.npy`, the total, and `gradient.json` ([`record`](super::record)),
@@ -11,11 +14,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
+use fb_integrals_host::df_metric_hessian::metric_first_contract;
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
+use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
 use crate::steps::scf::ScfStep;
@@ -146,7 +151,12 @@ struct Record {
 impl Step<MainBus> for GradientStep {
     const NAME: &'static str = "gradient";
     type Output = GradientOutput;
-    type Reads = (ScfStep, OneElectronGradientStep, DfGradientStep);
+    type Reads = (
+        ScfStep,
+        OneElectronGradientStep,
+        DfGradientStep,
+        Option<HessianShellStep>,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<GradientOutput> {
@@ -176,8 +186,9 @@ impl Step<MainBus> for GradientStep {
         })
     }
 
-    /// `Σ W d(P|Q)/dR` at each W of the pass inside the host pool, then
-    /// each term and their sum.
+    /// `Σ W d(P|Q)/dR` at each W of the pass inside the host pool, from
+    /// `hessian_shell`'s `M¹` where the plan holds it, then each term and
+    /// their sum.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`.
@@ -192,10 +203,15 @@ impl Step<MainBus> for GradientStep {
         let aux = aux_basis::<Self>(shared)?;
         let one = view.read(OneElectronGradientStep);
         let pass = view.read(DfGradientStep);
+        let store = view.read_optional(HessianShellStep);
+        let contract = |w: &[f64]| match &store {
+            Some(store) => metric_first_contract(aux, store.metric_first(), w),
+            None => metric_gradient(aux, w),
+        };
         let (metric, metric_k) = shared.host_pool().install(|| {
             (
-                metric_gradient(aux, pass.w()),
-                pass.exchange().map(|(_, w)| metric_gradient(aux, w)),
+                contract(pass.w()),
+                pass.exchange().map(|(_, w)| contract(w)),
             )
         });
         let len = out.total.len();

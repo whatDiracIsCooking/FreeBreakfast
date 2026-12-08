@@ -44,6 +44,10 @@
 //! element: S's, T's and `M¹`'s bitwise, V's at the rounding of its three
 //! parts' sum; and V's on the stretched dimer below, from the screened
 //! store against every pair's, within the dropped pairs' summed bound.
+//! Contracted with M, the gradient's contracted forms, `overlap_gradient`,
+//! `kinetic_gradient`, `potential_en_gradient` and `metric_gradient`, at
+//! `2 n u G` as the second derivatives' are, `G` the most an entry's
+//! terms reach together, `2 max |M| Σ |X|`.
 //!
 //! **V's kept pairs**, on a skew water dimer stretched to 30 bohr, whose
 //! map drops pairs: the Hessian from the screened store against the one
@@ -60,16 +64,21 @@ use common::{
 };
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::{
-    metric_derivative_into, metric_first_gather, metric_first_into, metric_first_len,
+    metric_derivative_into, metric_first_contract, metric_first_gather, metric_first_into,
+    metric_first_len,
 };
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
+use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
+use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
+use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 /// The seed of M.
@@ -479,6 +488,9 @@ fn the_thread_count_does_not_change_a_bit() {
             all.extend(contract(op, &layout, &x, &w));
             all.extend(x);
         }
+        let (layout, [s, _, v]) = first_stores(&basis, &charges, POTENTIAL_PAIR_BOUND);
+        all.extend(layout.contract_invariant_first(&s, &w));
+        all.extend(layout.contract_potential_en_first(&v, &w));
         all
     }));
 }
@@ -680,6 +692,127 @@ fn the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound() {
          {worst:.2e}, bar {bar:.2e}",
         screened.potential_first_len(),
         every.potential_first_len()
+    );
+    assert!(worst <= bar, "{worst:e} > {bar:e}");
+}
+
+/// The first derivatives' stores contracted with a random symmetric M
+/// against the contracted forms, `overlap_gradient`, `kinetic_gradient`,
+/// `potential_en_gradient` and `metric_gradient` (with the aux set
+/// cc-pVDZ-JKFIT), on the skew water in cc-pVDZ and cc-pVTZ and the skew
+/// ammonia in STO-3G, every V pair kept, each printed. The same terms
+/// summed in another order: each gradient entry is a sum over the `n²`
+/// entries of M meeting their pairs' derivatives, `n` the set's functions,
+/// so each side's rounding is at most `n u G` by the random-walk estimate
+/// the second derivatives' contractions take, and the bar is the two
+/// sides', `2 n u G`. Each store value meets one entry of M, weighted at
+/// most two, and reaches an entry at most once (S's, T's and M¹'s the
+/// bra's atom, negated the ket's; V's its part's atom), so `G` is
+/// `2 max |M| Σ |X|` over the store.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-08): the first derivatives' contractions"
+)]
+fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
+    let bar = |n: usize, m: &[f64], x: &[f64]| {
+        2.0 * n as f64 * f64::EPSILON / 2.0
+            * 2.0
+            * max_abs(m)
+            * x.iter().map(|v| v.abs()).sum::<f64>()
+    };
+    let check = |what: &str, got: &[f64], want: &[f64], bar: f64| {
+        let worst = got
+            .iter()
+            .zip(want)
+            .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
+        println!(
+            "{what}: max |g| {:.3e}, max |stored - direct| = {worst:.2e}, bar {bar:.2e}",
+            max_abs(want)
+        );
+        assert_eq!(got.len(), want.len(), "{what}");
+        assert!(worst <= bar, "{what}: {worst:e} > {bar:e}");
+    };
+    let cases = [
+        ("water cc-pvdz", skew_water(), "cc-pvdz"),
+        ("water cc-pvtz", skew_water(), "cc-pvtz"),
+        ("ammonia sto-3g", skew_ammonia(), "sto-3g"),
+    ];
+    for (key, m, set) in cases {
+        let basis = orbital(set, &m);
+        let charges = point_charges(&m);
+        let n = basis.nao_sphe() as usize;
+        let w = random_symmetric(SEED, n);
+        let (layout, [s, t, v]) = first_stores(&basis, &charges, 0.0);
+        let s_got = layout.contract_invariant_first(&s, &w);
+        check(
+            &format!("{key} S"),
+            &s_got,
+            &overlap_gradient(&basis, &w),
+            bar(n, &w, &s),
+        );
+        check(
+            &format!("{key} T"),
+            &layout.contract_invariant_first(&t, &w),
+            &kinetic_gradient(&basis, &w),
+            bar(n, &w, &t),
+        );
+        check(
+            &format!("{key} V"),
+            &layout.contract_potential_en_first(&v, &w),
+            &potential_en_gradient(&basis, &charges, &w),
+            bar(n, &w, &v),
+        );
+    }
+    let m = skew_water();
+    let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+        .expect("a carried set")
+        .primitive_normalized()
+        .place(&m)
+        .expect("the set covers water");
+    let n = aux.nao_sphe() as usize;
+    let w = random_symmetric(SEED, n);
+    let mut store = vec![0.0; metric_first_len(&aux)];
+    metric_first_into(&aux, &mut store);
+    check(
+        "water cc-pvdz-jkfit M¹",
+        &metric_first_contract(&aux, &store, &w),
+        &metric_gradient(&aux, &w),
+        bar(n, &w, &store),
+    );
+}
+
+/// V's first derivatives on the stretched dimer, contracted from the
+/// screened store against every pair's: an element a dropped pair leaves
+/// out is at most its bound, which counts the pair's weight in the
+/// contraction and its elements over the nuclei, and meets one entry of
+/// M, so the bar is `max |M|` times the dropped bound summed, an
+/// estimate.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-08): V's contraction's map"
+)]
+fn the_map_moves_a_contracted_first_derivative_by_at_most_its_dropped_bound() {
+    let dimer = stretched_dimer();
+    let basis = orbital("cc-pvdz", &dimer);
+    let charges = point_charges(&dimer);
+    let w = random_symmetric(SEED, basis.nao_sphe() as usize);
+    let (screened, [_, _, xs]) = first_stores(&basis, &charges, POTENTIAL_PAIR_BOUND);
+    let (every, [_, _, xe]) = first_stores(&basis, &charges, 0.0);
+    assert!(
+        screened.kept_pairs() < screened.pairs(),
+        "the map drops pairs"
+    );
+    let got = screened.contract_potential_en_first(&xs, &w);
+    let want = every.contract_potential_en_first(&xe, &w);
+    let bar = max_abs(&w) * screened.dropped_bound();
+    let worst = got
+        .iter()
+        .zip(&want)
+        .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
+    println!(
+        "stretched water dimer: V's gradient max |screened - every| = {worst:.2e}, bar {bar:.2e}"
     );
     assert!(worst <= bar, "{worst:e} > {bar:e}");
 }

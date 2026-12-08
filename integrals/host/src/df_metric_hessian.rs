@@ -5,7 +5,8 @@
 //! ([`metric_second_into`]), and its
 //! first derivative uncontracted, `M¹[k][P][Q] = ∂(P|Q)/∂A_k` with `A` the
 //! center of `P` ([`metric_derivative_into`]), from which the Hessian's
-//! cross terms form every `M^x c` and `M^x d`.
+//! cross terms form every `M^x c` and `M^x d`; and that store contracted
+//! with a matrix, the gradient's `Σ W d(P|Q)/dR` ([`metric_first_contract`]).
 //!
 //! **The integral** is [`metric_gradient`]'s, one order up: McMurchie-
 //! Davidson with one function per electron, directly in the solid
@@ -47,8 +48,9 @@ use rayon::prelude::*;
 
 use crate::boys::MAX_ORDER;
 use crate::df_metric_gradient::primitive_sum;
-use crate::gradients::{GradientShell, cartesian_block, gradient_shells};
+use crate::gradients::{GradientShell, cartesian_block, gradient_shells, per_atom};
 use crate::hermite::HermiteCoulomb;
+use crate::hessian_store::dot_block;
 use crate::shells::{harmonic_sum, l_max};
 
 /// `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` over the placed aux basis `aux`,
@@ -504,4 +506,83 @@ pub fn metric_first_gather(aux: &BasisSet, store: &[f64], out: &mut [f64]) {
             }
         }
     });
+}
+
+/// `Σ_PQ W_PQ ∂(P|Q)/∂R_Ak` from the store [`metric_first_into`] wrote,
+/// `store`, `n_atom × 3` at `3 A + k`, for the spherical `w`,
+/// `naux_sphe × naux_sphe` column-major, `(W + Wᵀ) / 2` alone reaching
+/// it: [`metric_gradient`]'s result from the store, to the rounding of
+/// the sums taken in another order. Each pair of shells on two atoms
+/// `a > b` dots its blocks with the same block of W, twice for both
+/// orders, onto `a`'s atom and, negated, onto `b`'s; a pair on one atom
+/// adds nothing. Its driver, one task per atom folded in the atoms'
+/// order, is the contracted form's: bitwise the same on any thread count.
+///
+/// ```
+/// use fb_integrals_host::df_metric_gradient::metric_gradient;
+/// use fb_integrals_host::df_metric_hessian::{
+///     metric_first_contract, metric_first_into, metric_first_len,
+/// };
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let n = aux.nao_sphe() as usize;
+/// let mut store = vec![0.0; metric_first_len(&aux)];
+/// metric_first_into(&aux, &mut store);
+/// let w = vec![1.0; n * n];
+/// let stored = metric_first_contract(&aux, &store, &w);
+/// for (a, b) in stored.iter().zip(&metric_gradient(&aux, &w)) {
+///     assert!((a - b).abs() <= 1e-12);
+/// }
+/// ```
+///
+/// [`metric_gradient`]: crate::df_metric_gradient::metric_gradient
+#[debug_requires(eq!(store.len(), metric_first_len(aux)), "store is metric_first_into's")]
+#[debug_requires(
+    eq!(Some(w.len()), (aux.nao_sphe() as usize).checked_mul(aux.nao_sphe() as usize)),
+    "w is naux_sphe × naux_sphe"
+)]
+#[must_use]
+pub fn metric_first_contract(aux: &BasisSet, store: &[f64], w: &[f64]) -> Vec<f64> {
+    let n = aux.nao_sphe() as usize;
+    let (shells, atoms) = gradient_shells(aux);
+    // Each shell b's first value in the store: its blocks against every
+    // a >= b, three each, one after another.
+    let mut first = Vec::with_capacity(shells.len());
+    let mut at = 0;
+    for b in &shells {
+        first.push(at);
+        at += 3 * (2 * b.l + 1) * (n - b.row0);
+    }
+    let mut g = vec![0.0; 3 * atoms.len()];
+    per_atom(
+        &shells,
+        &atoms,
+        false,
+        g.len(),
+        || (),
+        |(), x, a, b| {
+            let (nsa, nsb) = (2 * a.l + 1, 2 * b.l + 1);
+            // The shells b..a cover the rows from b's first to a's.
+            let at = first[b.index] + 3 * nsb * (a.row0 - b.row0);
+            for (k, block) in store[at..][..3 * nsa * nsb]
+                .chunks_exact(nsa * nsb)
+                .enumerate()
+            {
+                let v = 2.0 * dot_block(block, w, n, (a.row0, nsa), (b.row0, nsb));
+                x[3 * a.atom + k] += v;
+                x[3 * b.atom + k] -= v;
+            }
+        },
+        |_, x| {
+            for (to, from) in g.iter_mut().zip(x) {
+                *to += from;
+            }
+        },
+    );
+    g
 }

@@ -71,7 +71,8 @@ where it is formed: a host shell pair's derivative blocks with that pair's
 block of D, W or the metric weight, and a cell's d(mn|P)/dR with its block
 of Γ, in the thread that forms it, which adds its share of the
 `n_atom × 3` result atomically. Only the result and the weights are ever
-arrays.
+arrays. The gradient builds no store of its own; it reads the one a
+Hessian's run built for its response, where the plan holds it ("Steps").
 
 ### The passes
 
@@ -799,7 +800,8 @@ Three steps of `fb-steps`, after the SCF:
 
 - **`one_electron_gradient`**, a host step: at the converged
   closed-shell SCF, `Σ D dT`, `Σ D dV`, `−Σ W dS` and the nuclear
-  repulsion's derivative, each `n_atom × 3`, on the host pool. It takes no
+  repulsion's derivative, each `n_atom × 3`, on the host pool, from
+  `hessian_shell`'s first derivatives where the plan holds them (below). It takes no
   lock, so the executor runs it beside the device work.
 - **`df_gradient`**: the manager's gradient pass at the
   SCF's D and C_occ on gpu0, one exchange factor of scale −1, under the
@@ -816,8 +818,9 @@ Three steps of `fb-steps`, after the SCF:
   the fitted pairs, `naux × nocc²`, are its own, and A has no array
   beside them in either form.
 - **`gradient`**, a host step with no lock and no scratch:
-  `Σ W d(P|Q)` in the host pool at each W of the pass, the six terms, and
-  their sum. They are `steps/src/steps/gradient/df.rs` and `gradient/sum.rs`.
+  `Σ W d(P|Q)` in the host pool at each W of the pass, from
+  `hessian_shell`'s M¹ where the plan holds it (below), the six terms,
+  and their sum. They are `steps/src/steps/gradient/df.rs` and `gradient/sum.rs`.
 
 The one-electron and metric derivatives are contracted after the SCF, at
 the converged D and W and at the pass's W, never stored: no skeleton of
@@ -825,10 +828,15 @@ uncontracted S^x, T^x, V^x or (P|Q)^x is built beside the SCF. For one
 gradient a stored skeleton saves no wall time, since the host half
 already finishes beside the device half (31 s against 224 s at gly20 in
 the prototype), and V's stored operator part would cost more than
-contracting it. A Hessian's run stores them, in `hessian_shell` beside
-the SCF, for its response ([`hessian.md`](hessian.md), "The one-electron
-store"); its gradient's steps still contract their own, as they name no
-`hessian_shell` to read (#2678).
+contracting it, so a gradient alone plans no store. A Hessian's run
+stores them, in `hessian_shell` beside the SCF, for its response
+([`hessian.md`](hessian.md), "The one-electron store"), and its
+gradient's steps read that store optionally, `Option<HessianShellStep>`
+in `one_electron_gradient`'s and `gradient`'s `Reads`: where the plan
+holds it they contract its first derivatives with D and W and its M¹
+with the pass's W rather than form the integrals again (#2678), and
+where it does not, or the store holds no first derivatives past the
+host cap, they contract their own.
 
 ### The manager's call
 
