@@ -632,20 +632,18 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   resident either ([`hessian.md`](hessian.md), "The explicit orbital
   Hessian"): at gly5 a sweep's pass over the 2.29 GB triangle is short
   beside the fitted pass it replaces, so the remainder stays B's.
-- **Every block, where it is wanted.** `calculation = "hessian"` plans
-  `mo_store`, since `hessian_response` reads it, and the step builds all
-  three blocks only with `[hessian] mo_store_product` (on by default; a
-  plan the budget refuses with the store is planned once more without
-  it, the fitted passes:
-  the CPHF's products and G(D_S^x) read them, [`hessian.md`](hessian.md),
-  "The CPHF's product from the MO store"), with `[hessian]
-  explicit_orbital_hessian` or with its `[mo_store]` table writing or
-  loading them; elsewhere its `Output`
-  is empty and it charges and locks nothing. The vir-vir block is the
-  large one and only the response reads it, so a gradient alone does not
-  build the store unless its `[mo_store]` table writes or loads it: it
-  plans the step, since `df_gradient` reads it, and the step builds
-  nothing. The occupied block is the
+- **Every block, where it is wanted.** The plan holds `mo_store` exactly
+  where `hessian_response`'s options request it, and the step builds all
+  three blocks: with `[hessian] mo_store_product` (on by default; a plan
+  the host cap refuses with the store is refused, naming the key, the
+  store's bytes and the cap: the CPHF's products and G(D_S^x) read them,
+  [`hessian.md`](hessian.md), "The CPHF's product from the MO store") or
+  with `[hessian] explicit_orbital_hessian`. `df_gradient` and
+  `hessian_response` read it optionally, `Option<MoStoreStep>`
+  ([`step.tmp.md`](step.tmp.md), "Reads and the optional read"), so
+  where nothing requests it the plan does not hold it. The vir-vir block
+  is the large one and only the response reads it, so a gradient alone
+  plans no store. The occupied block is the
   gradient's `A` before its fit, held once: where a run built the
   store, the gradient reads `(ij|Q)` from it and skips its first pass
   (#2583, [`gradient.md`](gradient.md), "The passes"), rather than
@@ -655,8 +653,8 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   rows' bytes as they are, so numpy's transpose is PySCF's transformed
   `cderi` and a written store is a direct check against it
   ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table
-  holds `write` and `load`, under `calculation = "gradient"` or
-  `"hessian"`; it writes
+  holds `write` and `load`, under the Hessians' calculations, and is
+  refused where nothing requests the store; it writes
   nothing by default, and a load needs the SCF loaded from the same run,
   since the blocks are in its orbitals.
 - **What the plan refuses**: a set `[eri] mem_per_gpu` under the store's

@@ -26,7 +26,7 @@ write = false
 load = false
 write = false
 
-[mo_store]             # load: read the MO store's three blocks from the input, beside [scf] load; write: them, off by default; built when [hessian] mo_store_product, the explicit orbital Hessian or this table asks
+[mo_store]             # load: read the MO store's three blocks from the input, beside [scf] load; write: them, off by default; planned when [hessian] mo_store_product or the explicit orbital Hessian asks, refused where neither does
 load = false
 write = false
 
@@ -42,7 +42,7 @@ moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the
 one_electron_bytes = 268435456  # absent, the one-electron second derivatives are held whole when they fit the host cap, else built and contracted in runs of atoms of 256 MiB; set, held whole only within it, and S's, T's and V's first derivatives too, past it built by hessian_response
 explicit_orbital_hessian = false  # absent by default: off here, and under "mp2_hessian" on where it and the MO store fit the host cap; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
 cross_pair_threshold = 1e-6  # absent by default: df_hessian's cross terms over every occupied pair; set, over Pipek-Mezey orbitals sorted along the molecule, a batch's rows past the last pair whose fitted norm ||L^-1 (ij|P)|| reaches it dropped
-mo_store_product = true  # absent by default: on, and a plan the budget refuses with the MO store is planned once more without it, logged; true: the CPHF's products and G(D_S^x) from the store's blocks, refused past the cap; false: a J/K pass over the fitted tensor
+mo_store_product = true  # default true: the CPHF's products and G(D_S^x) from the MO store's blocks, a plan past the host cap with the store refused naming the key, its bytes and the cap; false: a J/K pass over the fitted tensor
 first_order_fock = false  # default false: true keeps S^x and the first-order Fock matrix F^[x] = F^(x) + G(D^x) whole in the MO basis, every block, in hessian_response and its files, one more J/K pass a batch; refused under "mp2_hessian"
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true
