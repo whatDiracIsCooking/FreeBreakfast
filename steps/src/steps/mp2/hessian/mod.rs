@@ -5,8 +5,7 @@
 //! `mp2_hessian`, their sum ([`sum`]).
 //!
 //! What the files share is here: whether the plan has them ([`planned`]),
-//! the CPHF's tolerance under it ([`CPHF_TOLERANCE`]), the ERI buffer's
-//! least for the amplitudes' and the response's calls ([`least`]), the
+//! the CPHF's tolerance under it ([`CPHF_TOLERANCE`]), the
 //! amplitudes' batch (`sizing`) and the `[mp2] mem_per_gpu` a device
 //! cap's refusal names ([`fitting_mem_per_gpu`]), and the orbital response
 //! and Fock blocks both parts form.
@@ -18,8 +17,10 @@ pub mod sum;
 
 use std::ops::Range;
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Ledger;
+use fb_core_gpu::device::Part;
+use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::{DensityPhase, PairPhase, ResponsePhase};
 
@@ -41,65 +42,6 @@ pub(crate) fn planned(config: &Config) -> bool {
 /// each column (`docs/mp2_hessian.md`, "The bars"), 3e-12 hartree/bohr²
 /// here.
 pub(crate) const CPHF_TOLERANCE: f64 = 1e-10;
-
-/// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
-/// least, `least` raised to the least batch of every call the step makes
-/// of the manager when the plan has it ([`planned`]) and the derivatives
-/// reach its basis, `least` as it is otherwise: the fitted derivative
-/// transform and the two rotations between the active occupied orbitals
-/// and the virtuals ([`EriManager::transform_derivative_least`],
-/// [`EriManager::transform_least`]), the three passes against B at either
-/// block on the right ([`EriManager::lambda_least`]), and pass two over a
-/// store of `n_vir` by
-/// `n_act` with one Coulomb pair on `n_gpus` GPUs
-/// ([`EriManager::three_center_least`]); and with `mp2_hessian_response`
-/// planned, its two derivative calls' (`response_least`).
-pub(crate) fn least(shared: &Shared, n_gpus: usize, least: (usize, usize)) -> (usize, usize) {
-    let d = &shared.dims;
-    let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
-        return least;
-    };
-    if !planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
-        return least;
-    }
-    [
-        EriManager::transform_derivative_least(&d.eri, aux, (a, v)),
-        EriManager::transform_least(&d.eri, (a, v)),
-        EriManager::lambda_least(&d.eri, (v, a)),
-        EriManager::lambda_least(&d.eri, (a, v)),
-        EriManager::three_center_least(&d.eri, aux, (v, a), 1, n_gpus),
-    ]
-    .into_iter()
-    .fold(response_least(shared, least), |l, call| {
-        (l.0.max(call.0), l.1.max(call.1))
-    })
-}
-
-/// The `(device, pinned)` bytes the ERI buffer and its staging hold for
-/// `mp2_hessian_response`'s two calls when the plan has it
-/// ([`planned`]): the store of Γ alone against the derivative
-/// integrals ([`EriManager::lambda_derivative_least`], `n_vir × n_act`, one
-/// pair of zeros), its fit, a column of the store and of its partner, and
-/// the derivative J/K at P's two factors of `n_mo`
-/// columns each, a run of one atom at one column of each, the least block
-/// its walk takes them in ([`EriManager::jk_derivative_least`]).
-fn response_least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
-    let d = &shared.dims;
-    let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
-        return least;
-    };
-    if !planned(&shared.config) || EriManager::derivatives_reach(&d.eri).is_err() {
-        return least;
-    }
-    let fit = 2 * d.eri.n_aux * size_of::<f64>();
-    [
-        EriManager::lambda_derivative_least(&d.eri, aux, (a, v), 1),
-        (fit, fit),
-        EriManager::jk_derivative_least(&d.eri, aux, 2, 1),
-    ]
-    .into_iter()
-    .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
-}
 
 /// The batch and the phases cut from `[mp2] mem_per_gpu`.
 #[derive(Clone, Copy)]
@@ -307,4 +249,87 @@ fn fock_block(
             out[i + m * j] = 0.5 * (tilde(p, q) + tilde(q, p));
         }
     }
+}
+
+/// The first-order Y of Γ^(x) `gx`, `n_aux n_act n_vir`, into `y`,
+/// `n_mo (n_act + n_vir)`: `Cᵀ Λ°` of `gx` against `C_vir`, then `Cᵀ Λᵛ`
+/// of it exchanged (into `exchanged`) against `C_act`, each an
+/// [`EriManager::lambda`] through `lambda`.
+///
+/// # Errors
+/// The manager's failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two back-transforms' inputs spelled out"
+)]
+pub(super) fn first_order_y(
+    manager: &EriManager,
+    shared: &Shared,
+    held: &mut Held<'_>,
+    (c, c_act, c_vir): (&[f64], Part<'_, f64>, Part<'_, f64>),
+    (q, a, v): (usize, usize, usize),
+    gx: &[f64],
+    (exchanged, lambda): (&mut [f64], &mut [f64]),
+    y: &mut [f64],
+) -> Status {
+    let (dims, n) = (&shared.dims, shared.dims.n_ao);
+    for i in 0..a {
+        for b in 0..v {
+            exchanged[q * (i + a * b)..][..q].copy_from_slice(&gx[q * (b + v * i)..][..q]);
+        }
+    }
+    manager.lambda(
+        &dims.eri,
+        &shared.basis,
+        held,
+        (gx, a),
+        (c_vir, v),
+        &mut lambda[..n * a],
+    )?;
+    carry_back(n, &c[..n * n], &lambda[..n * a], &mut y[..n * a]);
+    manager.lambda(
+        &dims.eri,
+        &shared.basis,
+        held,
+        (exchanged, v),
+        (c_act, a),
+        &mut lambda[..n * v],
+    )?;
+    carry_back(n, &c[..n * n], &lambda[..n * v], &mut y[n * a..]);
+    Ok(())
+}
+
+/// `Cᵀ Λ` on the host: `out`, `n × l` column-major, from the `n` columns
+/// of `c` and the `l` of `lambda`, each `n` long.
+pub(super) fn carry_back(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
+    for (l, column) in lambda.chunks_exact(n).enumerate() {
+        for (orbital, y) in c.chunks_exact(n).zip(&mut out[n * l..n * (l + 1)]) {
+            *y = orbital.iter().zip(column).map(|(c, x)| c * x).sum();
+        }
+    }
+}
+
+/// The run width of the two derivative calls at `shared` on `n_gpus`:
+/// `hessian_response`'s atom batch, one at the least.
+pub(super) fn response_atoms(shared: &Shared, n_gpus: usize) -> usize {
+    crate::steps::hessian_response::atom_batch(shared, n_gpus).max(1)
+}
+
+/// The sum of the elementwise products of `a` and `b`.
+pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// `Σ_pq a_pq ε_p b_pq`, `a` and `b` `n × n` column-major.
+pub(super) fn dot_rows(n: usize, eps: &[f64], a: &[f64], b: &[f64]) -> f64 {
+    a.chunks_exact(n)
+        .zip(b.chunks_exact(n))
+        .map(|(a, b)| {
+            a.iter()
+                .zip(b)
+                .zip(eps)
+                .map(|((x, y), e)| x * e * y)
+                .sum::<f64>()
+        })
+        .sum()
 }

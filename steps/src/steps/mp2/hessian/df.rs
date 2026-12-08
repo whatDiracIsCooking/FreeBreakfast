@@ -12,8 +12,9 @@
 //! hartree/bohr².
 //!
 //! `calculation = "mp2_hessian"` plans it ([`planned`]); with
-//! it `mp2_df_gradient` keeps what the step reads, and the `eri` step makes
-//! the ERI buffer at its least ([`least`]).
+//! it `mp2_df_gradient` keeps what the step reads, and the step demands
+//! its cross terms' least of the `eri` step, which makes the ERI buffer at
+//! it.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), off by default:
 //! `mp2_explicit_hessian.npy`, the terms in [`Mp2DfHessianOutput::terms`]'
@@ -24,7 +25,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, EriManager, HessianInto, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
@@ -44,23 +45,6 @@ use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu};
 /// The cross terms' least batch: one column of the store and one of its
 /// partner ([`EriManager::hessian_least`] at two).
 const CROSS_COLUMNS: usize = 2;
-
-/// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
-/// least, `least` raised to the cross terms' batch of one column a side
-/// ([`EriManager::hessian_least`] at two) when the plan has the step
-/// ([`planned`]) and the derivatives reach its basis; `least` as it is
-/// otherwise. The explicit pass's least is pass two's, which
-/// `mp2::gradient::least` folds in already.
-pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
-    let d = &shared.dims;
-    match shared.aux.as_ref() {
-        Some(aux) if planned(&shared.config) && EriManager::derivatives_reach(&d.eri).is_ok() => {
-            let cross = EriManager::hessian_least(&d.eri, aux, d.n_beta, CROSS_COLUMNS);
-            (least.0.max(cross.0), least.1.max(cross.1))
-        }
-        _ => least,
-    }
-}
 
 /// The terms' names, in [`Mp2DfHessianOutput::terms`]' order.
 const TERMS: [&str; 8] = [
@@ -184,12 +168,22 @@ impl Step<MainBus> for Mp2DfHessianStep {
         Placement::AllGpus
     }
 
+    /// The cross terms' least of the ERI buffer, one column a side
+    /// ([`EriManager::hessian_least`] at two).
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        if let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) {
+            let (device, pinned) = EriManager::hessian_least(&d.eri, aux, d.n_beta, CROSS_COLUMNS);
+            on.bytes(EriStep, device, pinned);
+        }
+    }
+
     /// The terms and their sum on the heap. On every GPU
     /// [`EriManager::hessian_scratch`]'s bytes at two pairs, and on gpu0
     /// beside them D̄, `C D̄`, D_rel, D′ and M¹ with their host ends and d′
     /// (`Tenants`). The manager's lock and every GPU's; the pass's and the
     /// cross terms' batches are tenants of the ERI buffer, which the `eri`
-    /// step makes at their least (`least`). What it reads of
+    /// step makes at the least the two steps demand. What it reads of
     /// `mp2_df_gradient`'s is charged there.
     ///
     /// # Errors

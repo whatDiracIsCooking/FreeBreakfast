@@ -5,8 +5,8 @@
 //! header; the spec is on [`Mp2HessianAmplitudesStep`]'s page.
 //!
 //! `calculation = "mp2_hessian"` plans it ([`planned`]), and
-//! `hessian_response` keeps its whole stacks for it; the `eri` step makes
-//! the ERI buffer at the step's least ([`least`](super::least)).
+//! `hessian_response` keeps its whole stacks for it; it demands its calls'
+//! least of the `eri` step, which makes the ERI buffer at it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, written
 //! at the step's end when it writes, under a temporary name then renamed,
@@ -29,17 +29,18 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
 };
-use fb_core_gpu::device::{
-    GpuResources, Part, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
-};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::device::{GpuResources, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CoulombPair, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_mp2::ResponsePhase;
 
-use super::{Sizing, dim, fock_block, orbital_response, planned, shares_len, sizing};
+use super::{
+    Sizing, carry_back, dim, first_order_y, fock_block, orbital_response, planned, shares_len,
+    sizing,
+};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
@@ -498,15 +499,6 @@ fn fit_coordinate<'a>(
     Ok(())
 }
 
-/// `Cᵀ Λ` on the host: `out`, `n × l` column-major, from the `n` columns
-/// of `c` and the `l` of `lambda`, each `n` long.
-fn carry_back(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
-    for (l, column) in lambda.chunks_exact(n).enumerate() {
-        for (orbital, y) in c.chunks_exact(n).zip(&mut out[n * l..n * (l + 1)]) {
-            *y = orbital.iter().zip(column).map(|(c, x)| c * x).sum();
-        }
-    }
-}
 /// One GPU's carved tenants of the phase.
 struct OnGpu<'a> {
     scratch: DeviceScratch<'a, f64>,
@@ -590,54 +582,6 @@ fn respond(
     Ok(())
 }
 
-/// The first-order Y of Γ^(x) `gx`, `n_aux n_act n_vir`, into `y`,
-/// `n_mo (n_act + n_vir)`: `Cᵀ Λ°` of `gx` against `C_vir`, then `Cᵀ Λᵛ`
-/// of it exchanged (into `exchanged`) against `C_act`, each an
-/// [`EriManager::lambda`] through `lambda`.
-///
-/// # Errors
-/// The manager's failure.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the two back-transforms' inputs spelled out"
-)]
-fn first_order_y(
-    manager: &EriManager,
-    shared: &Shared,
-    held: &mut Held<'_>,
-    (c, c_act, c_vir): (&[f64], Part<'_, f64>, Part<'_, f64>),
-    (q, a, v): (usize, usize, usize),
-    gx: &[f64],
-    (exchanged, lambda): (&mut [f64], &mut [f64]),
-    y: &mut [f64],
-) -> Status {
-    let (dims, n) = (&shared.dims, shared.dims.n_ao);
-    for i in 0..a {
-        for b in 0..v {
-            exchanged[q * (i + a * b)..][..q].copy_from_slice(&gx[q * (b + v * i)..][..q]);
-        }
-    }
-    manager.lambda(
-        &dims.eri,
-        &shared.basis,
-        held,
-        (gx, a),
-        (c_vir, v),
-        &mut lambda[..n * a],
-    )?;
-    carry_back(n, &c[..n * n], &lambda[..n * a], &mut y[..n * a]);
-    manager.lambda(
-        &dims.eri,
-        &shared.basis,
-        held,
-        (exchanged, v),
-        (c_act, a),
-        &mut lambda[..n * v],
-    )?;
-    carry_back(n, &c[..n * n], &lambda[..n * v], &mut y[n * a..]);
-    Ok(())
-}
-
 impl Step<MainBus> for Mp2HessianAmplitudesStep {
     const NAME: &'static str = "mp2_hessian_amplitudes";
     /// The ring stream a GPU's share of the response phase moves blocks up
@@ -662,6 +606,29 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         Placement::AllGpus
     }
 
+    /// Its calls' least of the ERI buffer: the derivative transform, the
+    /// rotations, the passes against B and pass two.
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        let (Some((_, a, v)), Some(aux), Ok(())) = (
+            orbitals(&shared.config, d),
+            &shared.aux,
+            EriManager::derivatives_reach(&d.eri),
+        ) else {
+            return;
+        };
+        let (device, pinned) = [
+            EriManager::transform_derivative_least(&d.eri, aux, (a, v)),
+            EriManager::transform_least(&d.eri, (a, v)),
+            EriManager::lambda_least(&d.eri, (v, a)),
+            EriManager::lambda_least(&d.eri, (a, v)),
+            EriManager::three_center_least(&d.eri, aux, (v, a), 1, gpus),
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
+    }
+
     /// The batch and the phases cut from `[mp2] mem_per_gpu`, the field's
     /// within the grant a whole batch's leaves. On the heap the part and
     /// the four stacks, `(3 n_atom)² + (3 n_atom + 3) (n_act² + n_vir² +
@@ -674,7 +641,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
     /// n_vir`, and the fit's product, `n_aux²`, with their host ends
     /// (`Tenants`). The manager's lock and
     /// every GPU's; the manager's calls' batches are tenants of the ERI
-    /// buffer, which the `eri` step makes at their least (`least`).
+    /// buffer, which the `eri` step makes at the least this step demands.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or no `[eri]`, under a calculation

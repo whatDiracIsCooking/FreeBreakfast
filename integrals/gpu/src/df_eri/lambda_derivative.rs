@@ -301,6 +301,16 @@ impl EriManager {
         eq!(store.slab.len() * dims.n_ao * dims.n_ao, dims.n_aux * store.left.len() * store.right.len()),
         "the store is n_aux × n_occ × k"
     )]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
+            Self::lambda_derivative_least(dims, bases.1, store, coulomb.len())
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
+            Self::lambda_derivative_least(dims, bases.1, store, coulomb.len())
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
     #[track_caller]
     pub fn lambda_derivative(
         &self,

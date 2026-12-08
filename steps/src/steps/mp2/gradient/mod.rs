@@ -6,8 +6,9 @@
 //!
 //! `calculation = "mp2_gradient"` plans the five after `mp2_pairs`, and
 //! no `mp2`: `mp2_density`'s walk gives the pair energies too, and it
-//! reports the energy (`planned`); the `eri` step then makes the ERI
-//! buffer at the least of their calls (`least`).
+//! reports the energy. The steps that call the ERI manager each declare
+//! their calls' least of it (`Step::demands`), and the `eri` step makes
+//! the ERI buffer at the fold.
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), off by default, each
 //! written at the step's end when it writes, under a temporary name then
@@ -17,9 +18,11 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::flow::Step;
+
+use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals::df_eri::EriManager;
 
-use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::mp2::orbitals;
 use crate::steps::write_file;
 
@@ -35,64 +38,15 @@ pub use lagrangian::{Mp2LagrangianOutput, Mp2LagrangianStep};
 pub use response::{Mp2ResponseOutput, Mp2ResponseStep};
 pub use sum::{Mp2GradientOutput, Mp2GradientStep};
 
-/// Whether `config` plans the DF-MP2 gradient's calls over the ERI
-/// buffer: `calculation = "mp2_gradient"`, and `"mp2_hessian"`, whose chain
-/// holds the gradient's.
-pub(crate) fn planned(config: &Config) -> bool {
-    matches!(
-        config.calculation,
-        Some(Calculation::Mp2Gradient | Calculation::Mp2Hessian)
-    )
-}
-
-/// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
-/// least, `least` raised to the least batch of every call the DF-MP2
-/// gradient makes of the manager when the plan has it ([`planned`]), and
-/// `least` as it is otherwise: the Lagrangian's two passes
-/// ([`EriManager::lambda_least`]); the store's two transforms, the blocks
-/// `n_mo` by `n_occ` ([`EriManager::transform_least`]); the fitted
-/// Coulomb vector ([`EriManager::coulomb_vector_least`]); the fit, a
-/// column of the store and of its partner, `2 n_aux` doubles; and pass two
-/// at k = `n_mo` and two Coulomb pairs on `n_gpus` GPUs
-/// ([`EriManager::three_center_least`]), for a basis the derivatives
-/// reach. The `eri` step hands the result to [`EriManager::new`]
-/// (`docs/mp2_gradient.md`, "What it holds").
-pub(crate) fn least(shared: &Shared, n_gpus: usize, least: (usize, usize)) -> (usize, usize) {
-    let d = &shared.dims;
-    let (Some((_, a, v)), Some(aux)) = (orbitals(&shared.config, d), shared.aux.as_ref()) else {
-        return least;
-    };
-    if !planned(&shared.config) {
-        return least;
-    }
-    let (n, o) = (d.n_ao, d.n_beta);
-    let fit = fit_least(d);
-    let [lambda_o, lambda_v] = passes(a, v).map(|blocks| EriManager::lambda_least(&d.eri, blocks));
-    let pass_two = if EriManager::derivatives_reach(&d.eri).is_ok() {
-        EriManager::three_center_least(&d.eri, aux, (o, n), 2, n_gpus)
-    } else {
-        (0, 0)
-    };
-    [
-        lambda_o,
-        lambda_v,
-        EriManager::transform_least(&d.eri, (n, o)),
-        EriManager::coulomb_vector_least(&d.eri),
-        (fit, fit),
-        pass_two,
-    ]
-    .into_iter()
-    .fold(least, |l, call| (l.0.max(call.0), l.1.max(call.1)))
-}
-
 /// The bytes of one column of a store and of its partner, `2 n_aux`
 /// doubles: the least the ERI buffer and its staging hold for
-/// [`EriManager::fit`].
+/// [`EriManager::fit`](crate::EriManager::fit).
 fn fit_least(dims: &Dims) -> usize {
     2 * dims.eri.n_aux * size_of::<f64>()
 }
 
-/// The Lagrangian's two calls of [`EriManager::lambda`] at `n_act` active
+/// The Lagrangian's two calls of
+/// [`EriManager::lambda`](crate::EriManager::lambda) at `n_act` active
 /// occupied orbitals and `n_vir` virtuals, each `(n_r, n_l)`: Λ°, Γ's
 /// virtual index back-transformed, and Λᵛ, its occupied one.
 pub(crate) fn passes(n_act: usize, n_vir: usize) -> [(usize, usize); 2] {
@@ -174,4 +128,45 @@ fn refuse_beside_terms<S: Step<MainBus>>(config: &Config, writes: bool) -> Statu
         )));
     }
     Ok(())
+}
+
+/// `mp2_df_gradient`'s scratch on gpu0, one layout for `mem_budget`'s
+/// declaration and `run`'s carving: the fit's and pass two's scratch at
+/// the start of each kind ([`EriManager::three_center_scratch`] past
+/// [`EriManager::fit_scratch`]), then D̄ in the MO basis, `C D̄` and D_rel
+/// on the device; pinned, D̄'s and D_rel's host ends.
+pub(super) struct DfGradientTenants {
+    pub(super) device: Layout,
+    pub(super) pinned: Layout,
+    /// The bytes every GPU declares: the fit's and pass two's.
+    pub(super) manager: (usize, usize),
+    pub(super) d_bar: Span<f64>,
+    pub(super) left: Span<f64>,
+    pub(super) d_rel: Span<f64>,
+    pub(super) h_d_bar: Span<f64>,
+    pub(super) h_d_rel: Span<f64>,
+}
+
+/// The layout at `dims`.
+pub(super) fn df_gradient_tenants(dims: &Dims) -> DfGradientTenants {
+    let n2 = dims.n_ao * dims.n_ao;
+    let manager = EriManager::three_center_scratch(
+        &dims.eri,
+        dims.n_atom,
+        2,
+        EriManager::fit_scratch(&dims.eri, (0, 0)),
+    );
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let _: Span<u8> = device.span(manager.0);
+    let _: Span<u8> = pinned.span(manager.1);
+    DfGradientTenants {
+        manager,
+        d_bar: device.span(n2),
+        left: device.span(n2),
+        d_rel: device.span(n2),
+        h_d_bar: pinned.span(n2),
+        h_d_rel: pinned.span(n2),
+        device,
+        pinned,
+    }
 }

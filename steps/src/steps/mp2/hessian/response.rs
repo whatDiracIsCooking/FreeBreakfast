@@ -4,8 +4,8 @@
 //! against the field. This module is private, so rustdoc publishes no page
 //! for this header; the spec is on [`Mp2HessianResponseStep`]'s page.
 //!
-//! `calculation = "mp2_hessian"` plans it ([`planned`]); the `eri` step
-//! makes the ERI buffer at its two calls' least (`response_least`).
+//! `calculation = "mp2_hessian"` plans it ([`planned`]); it demands its
+//! two calls' least of the `eri` step, which makes the ERI buffer at it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"): `mp2_response_hessian.npy`,
 //! the terms, `8 × 3 n_atom × 3 n_atom` in C order, and
@@ -16,13 +16,13 @@ use fb_core_gpu::budget::{
     Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
 use super::amplitudes::Mp2HessianAmplitudesStep;
-use super::{dim, fock_block, orbital_response, planned};
+use super::{dim, dot, dot_rows, fock_block, orbital_response, planned, response_atoms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
@@ -282,31 +282,6 @@ fn response_tenants(dims: &Dims, s: usize) -> ResponseTenants {
     }
 }
 
-/// The run width of the two derivative calls at `shared` on `n_gpus`:
-/// `hessian_response`'s atom batch, one at the least.
-fn response_atoms(shared: &Shared, n_gpus: usize) -> usize {
-    crate::steps::hessian_response::atom_batch(shared, n_gpus).max(1)
-}
-
-/// The sum of the elementwise products of `a` and `b`.
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-/// `Σ_pq a_pq ε_p b_pq`, `a` and `b` `n × n` column-major.
-fn dot_rows(n: usize, eps: &[f64], a: &[f64], b: &[f64]) -> f64 {
-    a.chunks_exact(n)
-        .zip(b.chunks_exact(n))
-        .map(|(a, b)| {
-            a.iter()
-                .zip(b)
-                .zip(eps)
-                .map(|((x, y), e)| x * e * y)
-                .sum::<f64>()
-        })
-        .sum()
-}
-
 /// `out += scale Aᵀ X B` on gpu0 for each of `count` `n × n` matrices of
 /// `x`, `(A, B)` the factors `(c, right)`, through `work`: two gemms a
 /// matrix.
@@ -378,6 +353,28 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         Placement::AllGpus
     }
 
+    /// Its calls' least of the ERI buffer: the store of Γ against the
+    /// derivative integrals, its fit, and the derivative J/K at P.
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let d = &shared.dims;
+        let (Some((_, a, v)), Some(aux), Ok(())) = (
+            orbitals(&shared.config, d),
+            &shared.aux,
+            EriManager::derivatives_reach(&d.eri),
+        ) else {
+            return;
+        };
+        let fit = 2 * d.eri.n_aux * size_of::<f64>();
+        let (device, pinned) = [
+            EriManager::lambda_derivative_least(&d.eri, aux, (a, v), 1),
+            (fit, fit),
+            EriManager::jk_derivative_least(&d.eri, aux, 2, 1),
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        on.bytes(EriStep, device, pinned);
+    }
+
     /// On the heap the terms and their sum, `8 (3 n_atom)²` doubles, the
     /// seven stacks, `7 n_mo² 3 n_atom` and the field's three columns of
     /// the first five, `15 n_mo²`, F̃'s two blocks, `(n_act² + n_vir²)
@@ -388,7 +385,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
     /// tenants of `ResponseTenants`, the run `s` `hessian_response`'s atom
     /// batch. The manager's lock and every GPU's; the two derivative calls'
     /// batches are tenants of the ERI buffer, which the `eri` step makes at
-    /// their least (`response_least`).
+    /// the least this step demands of it.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]` or `[eri]`, under a calculation

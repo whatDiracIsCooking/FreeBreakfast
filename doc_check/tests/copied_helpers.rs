@@ -74,7 +74,7 @@ const COPIES: &[(&str, &[&str])] = &[
         "dot",
         &[
             "orbital_opt/gpu/src/gdm.rs",
-            "steps/src/steps/mp2/hessian/response.rs",
+            "steps/src/steps/mp2/hessian/mod.rs",
         ],
     ),
     (
@@ -89,15 +89,6 @@ const COPIES: &[(&str, &[&str])] = &[
         &[
             "integrals/host/src/s_overlap.rs",
             "integrals/host/src/t_kinetic.rs",
-        ],
-    ),
-    (
-        "least",
-        &[
-            "steps/src/steps/mo_store.rs",
-            "steps/src/steps/mp2/gradient/mod.rs",
-            "steps/src/steps/mp2/hessian/df.rs",
-            "steps/src/steps/mp2/hessian/mod.rs",
         ],
     ),
     (
@@ -116,13 +107,6 @@ const COPIES: &[(&str, &[&str])] = &[
         &[
             "integrals/host/src/s_overlap.rs",
             "integrals/host/src/t_kinetic.rs",
-        ],
-    ),
-    (
-        "planned",
-        &[
-            "steps/src/steps/mp2/gradient/mod.rs",
-            "steps/src/steps/mp2/hessian/mod.rs",
         ],
     ),
     (

@@ -610,11 +610,9 @@ it** ([`step.tmp.md`](step.tmp.md), "Demands and requests").
   reader that set it (`fb_core_gpu::budget::Demand`). Then every
   `mem_budget`, each handed its fold on its `Budget`.
 - **The producer reads** `Budget::demand()` in `mem_budget`: zero and no
-  name where no reader declared. `eri` takes it as one more term of the
-  least it makes the manager at, beside the terms it still computes by
-  calling into downstream modules (#2914 moves those to their readers),
-  and its refusal of a set `[eri] mem_per_gpu` under the least names the
-  reader whose demand set it.
+  name where no reader declared. `eri` makes the manager at it and
+  imports no reader's module, and its refusal of a set `[eri]
+  mem_per_gpu` under the least names the reader whose demand set it.
 - **The manager checks.** The `EriManager` keeps the least it was made
   at, and each orbital-block call with a least-batch function (the
   transform, the three-index density against B, the fitted Coulomb
@@ -622,13 +620,17 @@ it** ([`step.tmp.md`](step.tmp.md), "Demands and requests").
   the MO store's two products) holds its own least within it, a debug
   contract: a reader that calls without declaring fails on water in every
   gate, where the default buffer, 2 GiB, would hold its batch and hide the
-  omission. The derivative calls, whose least is set by a batch their
-  caller picks or by the GPU count, are not yet checked. The
+  omission. A derivative call (the derivative J/K, transform and
+  three-index density, the three-centre pass and walk, the Hessian's
+  cross terms, the cubic's first order), whose batch its caller picks,
+  checks its least batch, one atom, one column, one GPU, and nothing
+  past the derivative kernels' reach, where it refuses. The
   `ConventionalManager` has no least-batch function: its build and J/K
   pass are sized at `new` from its own dimensions.
 
 `mp2_pairs` is the model reader: it declares the transform's least of the
-(active occupied, virtual) blocks, and `eri` no longer computes that term.
+(active occupied, virtual) blocks. Every other step that calls the
+manager declares its own calls' the same way.
 
 ## The MO store
 
