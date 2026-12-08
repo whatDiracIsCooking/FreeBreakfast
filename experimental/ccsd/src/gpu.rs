@@ -393,6 +393,55 @@ impl Gpu {
             &strides,
         )
     }
+
+    /// A copy of the block of `a` that starts at `at`, one offset an axis,
+    /// and spans `dims`: the inverse of [`Self::add_block`].
+    pub fn block<'g>(&'g self, a: &Tensor<'_>, at: &[usize], dims: &[usize]) -> Result<Tensor<'g>> {
+        let rank = a.dims.len();
+        if at.len() != rank || dims.len() != rank || rank > 4 {
+            return Err(format!("a block of rank {rank} at {at:?} of {dims:?}"));
+        }
+        for k in 0..rank {
+            if at[k] + dims[k] > a.dims[k] {
+                return Err(format!(
+                    "axis {k} spans {}..{} of {}",
+                    at[k],
+                    at[k] + dims[k],
+                    a.dims[k]
+                ));
+            }
+        }
+        let out = self.empty(dims)?;
+        let in_strides = row_major(&a.dims);
+        let out_strides = row_major(dims);
+        let offset: usize = at.iter().zip(&in_strides).map(|(x, s)| x * s).sum();
+        let (mut d, mut s, mut o) = ([0u64; 4], [0u64; 4], [0u64; 4]);
+        for k in 0..rank {
+            d[k] = dims[k] as u64;
+            s[k] = in_strides[k] as u64;
+            o[k] = out_strides[k] as u64;
+        }
+        // SAFETY: the block lies inside `a` (checked above), so its first
+        // element is in the buffer.
+        let first = unsafe { a.buf.ptr.add(offset) };
+        // SAFETY: `first` reaches every element of the block at `a`'s
+        // strides and `out` holds prod(dims) doubles; the arrays are 4 long.
+        launch("fb_ccsd_permute", unsafe {
+            fb_ccsd_permute(
+                self.stream,
+                rank as i32,
+                d.as_ptr(),
+                s.as_ptr(),
+                o.as_ptr(),
+                1.0,
+                first,
+                0.0,
+                out.buf.ptr,
+            )
+        })?;
+        Ok(out)
+    }
+
     /// `out = alpha · Σ a·b + beta · out`, a pairwise contraction spelled
     /// as numpy's einsum spells it, `"kcld,ilcd->ki"`. Each index is in
     /// exactly two of the three terms: in `a` and `out`, in `b` and `out`,

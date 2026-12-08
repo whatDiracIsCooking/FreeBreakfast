@@ -66,6 +66,25 @@ pub struct Report {
     pub residual: f64,
 }
 
+/// One set of relaxed densities kept on the device in the MO basis, for
+/// the Hessian ([`crate::hessian`]): D (`n × n`), Γ (`n⁴`, chemists'
+/// order, symmetrized) and W on the host, `n × n` row-major.
+pub struct Kept<'g> {
+    pub d: Tensor<'g>,
+    pub gamma: Tensor<'g>,
+    pub w: Vec<f64>,
+}
+
+/// What the Hessian reads of the zeroth order beside the densities: the
+/// whole fitted tensor B (`[Q][p][q]`), the core Hamiltonian in the MO
+/// basis `h = diag(ε) − G(D_HF)`, the CCSD set and the SCF's.
+pub struct Zeroth<'g> {
+    pub b: Tensor<'g>,
+    pub h: Tensor<'g>,
+    pub ccsd: Kept<'g>,
+    pub hf: Kept<'g>,
+}
+
 /// The whole fitted tensor `B[Q][p][q]` from the blocks.
 pub fn whole_b<'g>(gpu: &'g Gpu, e: &Eris<'_>) -> Result<Tensor<'g>> {
     let (q, o, v) = (e.bov.dims[0], e.bov.dims[1], e.bov.dims[2]);
@@ -79,7 +98,7 @@ pub fn whole_b<'g>(gpu: &'g Gpu, e: &Eris<'_>) -> Result<Tensor<'g>> {
 }
 
 /// `G(X) = J(X) − ½ K(X)` over the fit, `n × n`.
-fn g_of<'g>(gpu: &'g Gpu, b: &Tensor<'_>, x: &Tensor<'_>) -> Result<Tensor<'g>> {
+pub fn g_of<'g>(gpu: &'g Gpu, b: &Tensor<'_>, x: &Tensor<'_>) -> Result<Tensor<'g>> {
     let (q, n) = (b.dims[0], b.dims[1]);
     let mut d = gpu.empty(&[q])?;
     gpu.einsum(1.0, "Qrs,rs->Q", b, x, 0.0, &mut d)?;
@@ -92,7 +111,7 @@ fn g_of<'g>(gpu: &'g Gpu, b: &Tensor<'_>, x: &Tensor<'_>) -> Result<Tensor<'g>> 
 }
 
 /// `Γ3_Q,pq = Σ_rs Γ_pqrs B_Q,rs`.
-fn three_index<'g>(gpu: &'g Gpu, b: &Tensor<'_>, gamma: &Tensor<'_>) -> Result<Tensor<'g>> {
+pub fn three_index<'g>(gpu: &'g Gpu, b: &Tensor<'_>, gamma: &Tensor<'_>) -> Result<Tensor<'g>> {
     let mut g3 = gpu.empty(&b.dims)?;
     gpu.einsum(1.0, "pqrs,Qrs->Qpq", gamma, b, 0.0, &mut g3)?;
     Ok(g3)
@@ -128,7 +147,12 @@ fn electronic_energy(
 /// The two-particle density of a single determinant at the density X:
 /// `X_pq X_rs − ½ X_ps X_rq`, and the separable term of `D^z` against
 /// `D_HF` likewise.
-fn separable<'g>(gpu: &'g Gpu, x: &Tensor<'_>, y: &Tensor<'_>, scale: f64) -> Result<Tensor<'g>> {
+pub fn separable<'g>(
+    gpu: &'g Gpu,
+    x: &Tensor<'_>,
+    y: &Tensor<'_>,
+    scale: f64,
+) -> Result<Tensor<'g>> {
     let n = x.dims[0];
     let mut g = gpu.empty(&[n, n, n, n])?;
     gpu.einsum(scale, "pq,rs->pqrs", x, y, 0.0, &mut g)?;
@@ -162,7 +186,7 @@ fn hessian_product(gpu: &Gpu, e: &Eris<'_>, eps: &[f64], z: &[f64]) -> Result<Ve
 
 /// `A z = rhs` by conjugate gradients preconditioned by A's diagonal
 /// part, from zero, until the residual's norm is under `tolerance`.
-fn z_vector(
+pub fn z_vector(
     gpu: &Gpu,
     e: &Eris<'_>,
     eps: &[f64],
@@ -209,15 +233,16 @@ fn z_vector(
 }
 
 /// The relaxed CCSD densities, and the same three for the SCF alone
-/// (D_HF, `Γ_HF`, its W), which the run's own DF-RHF gradient checks.
-pub fn relax(
-    gpu: &Gpu,
+/// (D_HF, `Γ_HF`, its W), which the run's own DF-RHF gradient checks; and
+/// the same kept on the device for the Hessian.
+pub fn relax<'g>(
+    gpu: &'g Gpu,
     e: &Eris<'_>,
     eps: &[f64],
     (d, gamma): (&Tensor<'_>, &Tensor<'_>),
     e_corr: f64,
     tolerance: f64,
-) -> Result<(Densities, Densities, Report)> {
+) -> Result<(Densities, Densities, Report, Zeroth<'g>)> {
     let (o, v) = (e.bov.dims[1], e.bov.dims[2]);
     let n = o + v;
     let b = whole_b(gpu, e)?;
@@ -230,9 +255,10 @@ pub fn relax(
     drop(g_hf);
 
     // The reference: its Γ, Γ3 and F̃, and the identity's energies.
-    let gamma_hf = separable(gpu, &d_hf, &d_hf, 1.0)?;
+    let mut gamma_hf = separable(gpu, &d_hf, &d_hf, 1.0)?;
     let g3_hf = three_index(gpu, &b, &gamma_hf)?;
-    drop(gamma_hf);
+    // Kept for the Hessian, which reads Γ by its symmetries.
+    crate::rdm::symmetrize(gpu, &mut gamma_hf)?;
     let f_hf = generalized_fock(gpu, &b, &h, &d_hf, &g3_hf)?;
     let e_hf = electronic_energy(gpu, (&b, &h), &d_hf, &g3_hf)?;
     let g3 = three_index(gpu, &b, gamma)?;
@@ -281,7 +307,6 @@ pub fn relax(
     drop(half);
     crate::rdm::symmetrize(gpu, &mut gamma_rel)?;
     let g3_rel = three_index(gpu, &b, &gamma_rel)?;
-    drop(gamma_rel);
 
     // W.
     let g_z = gpu.download(&g_of(gpu, &b, &dz)?)?;
@@ -305,12 +330,12 @@ pub fn relax(
 
     let ccsd = Densities {
         d: gpu.download(&d_rel)?,
-        w,
+        w: w.clone(),
         gamma: store_layout(gpu, &g3_rel)?,
     };
     let hf = Densities {
         d: gpu.download(&d_hf)?,
-        w: w_hf,
+        w: w_hf.clone(),
         gamma: store_layout(gpu, &g3_hf)?,
     };
     let report = Report {
@@ -319,5 +344,19 @@ pub fn relax(
         sweeps,
         residual,
     };
-    Ok((ccsd, hf, report))
+    let zeroth = Zeroth {
+        b,
+        h,
+        ccsd: Kept {
+            d: d_rel,
+            gamma: gamma_rel,
+            w,
+        },
+        hf: Kept {
+            d: d_hf,
+            gamma: gamma_hf,
+            w: w_hf,
+        },
+    };
+    Ok((ccsd, hf, report, zeroth))
 }

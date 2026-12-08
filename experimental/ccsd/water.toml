@@ -1,8 +1,9 @@
 # The run that feeds ccsd: water's closed-shell DF-RHF in cc-pVDZ over
 # cc-pVDZ-JKFIT, converged tight, then the MO store written to disk.
-# "gradient" is the cheapest calculation that plans the mo_store step;
-# the gradient itself is a side product nobody reads here.
-calculation = "gradient"
+# "hessian" plans the mo_store step and writes the DF-RHF gradient and
+# Hessian beside it, gradient.npy and hessian.npy, which ccsd holds the
+# SCF's gradient and Hessian by its own path to.
+calculation = "hessian"
 output = ".run/water"  # relative to this file; refused if it exists (run.sh clears it)
 
 [molecule]
@@ -22,3 +23,6 @@ commutator_tolerance = 1e-10
 
 [mo_store]
 write = true                  # mo_store_oo.npy, mo_store_vo.npy, mo_store_vv.npy
+
+[hessian]
+tolerance = 1e-10             # the CPHF's, as ccsd's own
