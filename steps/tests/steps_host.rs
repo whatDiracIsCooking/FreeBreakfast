@@ -960,7 +960,9 @@ fn block_scratch(dev: &mut Layout, pin: &mut Layout, n: usize, n_atom: usize, m:
 /// A `"localization"` run's dry budget is exact, its arrays sized by the
 /// occupied blocks: water's five doubly occupied orbitals and its
 /// dication's four, each step's scratch the formula's, `C_local`
-/// `n_ao × n_beta` and its `n_beta` orbital energies on the host; and every other step's region
+/// `n_ao × n_beta` and its `n_beta` orbital energies on the host under
+/// `write = false` (a writing step holds every column, the Molden file's
+/// virtuals among them); and every other step's region
 /// the same for the two, since only the localization's budget reads more
 /// of the occupations than whether the shell is open
 /// (`docs/programming_model.md`, "The MainBus and its steps"). The water
@@ -973,7 +975,7 @@ fn a_localizations_dry_budget_is_exact_in_the_occupied_block() {
         let text = format!(
             "[molecule]\nxyz = \"h2o.xyz\"\ncharge = {charge}\nmultiplicity = {multiplicity}\n\
              [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n\
-             [scf.localization]\n"
+             [scf.localization]\nwrite = false\n"
         );
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let config = fb_steps::Config::parse(&text, &dir).unwrap();
