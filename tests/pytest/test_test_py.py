@@ -894,7 +894,7 @@ def test_ci_runs_tiers_1_to_3() -> None:
 def test_ci_syncs_the_numeric_group_and_each_skip_names_its_group() -> None:
     """A pytest case's group decides its home (#2812): CI's pytest jobs sync
     `numeric` (numpy alone), so a numpy case runs on every PR; `tools`
-    includes it, and a case needing PySCF or block2 names `tools`, the
+    includes it, and a case needing PySCF names `tools`, the
     nightly's."""
     text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     sync = "run: uv sync --frozen --group numeric\n"

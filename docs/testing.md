@@ -473,7 +473,7 @@ nothing; CI does.
 | tiers 1 to 3 (`cargo test` and `cargo doc -D warnings` over the link-free crates) | | | ✓ `link-free` |
 | tier 4 (clippy, rustdoc and every test of the affected crates that link, on a card) | | ✓ | |
 | fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test (3.11)`, `test (3.13)` |
-| the pytest cases that need the `tools` group (PySCF, block2) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
+| the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
 | slow pytest, the slow cargo cases, coverage | | | the nightly (`ci.yml`'s `slow`, and `test.py nightly` on this box) |
 
 | Gate | When | Runs | Budget |
@@ -486,7 +486,7 @@ nothing; CI does.
 every job's; a case that needs numpy alone imports it through
 `pytest.importorskip` naming the `numeric` group, which CI's `test` and
 `slow` jobs sync (`uv sync --frozen --group numeric`), so it runs on every
-PR. A case that needs PySCF or block2 names the `tools` group, which
+PR. A case that needs PySCF names the `tools` group, which
 includes `numeric`: its wheels are too heavy for a per-PR job, so CI skips
 it, by its reason under `-rs`, and its home is the nightly, which runs the
 whole suite in the box's virtualenv, synced `--group tools`. A skip there

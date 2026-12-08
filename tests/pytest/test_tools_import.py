@@ -17,11 +17,6 @@ it with the group for the whole answer::
 
     uv run --group tools pytest -rs tests/pytest/test_tools_import.py
 
-A module that imports block2 at load, itself or through a sibling, takes
-about 25 s to import (MKL's start), so its case is marked `slow`: the
-nightly's, off the gates' five-minute budget (docs/testing.md, "Slow
-cases"). Every other case imports in about a second and stays fast.
-
 A module that imports FelizJueves at load, itself or through a sibling,
 needs the Python FelizJueves itself requires (its PEP 695 generics are a
 SyntaxError before 3.12), read from deps/FelizJueves/pyproject.toml's
@@ -53,9 +48,6 @@ MODULES = sorted(
 # What the tree provides by bare name: `tools` itself and every module's
 # stem. A missing one of these is a broken import, never a missing group.
 OWN = {"tools"} | {path.stem for path in MODULES}
-
-# The packages whose import alone puts a case past the fast tier.
-SLOW_PACKAGES = {"block2", "pyblock2"}
 
 
 def load_imports(path: Path) -> set[str]:
@@ -90,22 +82,20 @@ def reaching(packages: set[str]) -> set[Path]:
         return [p for p in found if p.parent == path.parent] or found
 
     edges = {path: load_imports(path) for path in MODULES}
-    slow = {
+    reached = {
         p for p, names in edges.items() if {n.split(".")[0] for n in names} & packages
     }
     grew = True
     while grew:
         grew = False
         for path, names in edges.items():
-            if path not in slow and any(
-                q in slow for name in names for q in own(path, name)
+            if path not in reached and any(
+                q in reached for name in names for q in own(path, name)
             ):
-                slow.add(path)
+                reached.add(path)
                 grew = True
-    return slow
+    return reached
 
-
-SLOW = reaching(SLOW_PACKAGES)
 
 # The modules that load FelizJueves, and the oldest Python it supports, from
 # its own `requires-python` (a `>=X.Y` bound).
@@ -144,7 +134,7 @@ def module_name(path: Path) -> str:
 
 @pytest.mark.parametrize(
     "path",
-    [pytest.param(p, marks=pytest.mark.slow) if p in SLOW else p for p in MODULES],
+    MODULES,
     ids=[str(p.relative_to(TOOLS)) for p in MODULES],
 )
 def test_imports(path: Path) -> None:

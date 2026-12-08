@@ -287,7 +287,7 @@ runs too to save a CI round trip (ruff, the format checks, `cargo fmt
   `wwr-sys`, no kernel library's crate; found by `cargo tree`, never listed),
   then `cargo doc -D warnings` over the same members) and `test` (the fast
   pytest tier, with the `numeric` group, numpy, synced; a case that needs
-  the `tools` group's PySCF or block2 skips there and runs in the nightly).
+  the `tools` group's PySCF skips there and runs in the nightly).
 - **The push gate**, `devtools/test.py push`, which `git push` runs by
   pre-commit's pre-push stage: **tier 4 alone**, and only when the pushed
   range touches a workspace path (`devtools/test.py`'s `WORKSPACE_PATHS`:
