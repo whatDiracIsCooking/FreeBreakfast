@@ -235,7 +235,7 @@ heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 868.00 KiB, plain sum 2.34 MiB, lower bound 868.00 KiB (hessian_response)
   core_hamiltonian         2.50 KiB at offset 414.50 KiB
   df_gradient            348.25 KiB at offset 0 B
-  df_hessian             596.00 KiB at offset 0 B
+  df_hessian             595.00 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
   hessian                  3.00 KiB at offset 0 B
   hessian_response       868.00 KiB at offset 0 B
@@ -246,7 +246,7 @@ scratch device 0: packed 868.00 KiB, plain sum 2.34 MiB, lower bound 868.00 KiB 
 scratch pinned 0: packed 586.25 KiB, plain sum 1.16 MiB, lower bound 586.25 KiB (hessian_response + one_electron_gradient + one_electron_hessian)
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   df_gradient            128.25 KiB at offset 0 B
-  df_hessian             358.00 KiB at offset 0 B
+  df_hessian             357.00 KiB at offset 0 B
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   hessian                 22.25 KiB at offset 0 B
@@ -274,7 +274,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.35 MiB   602.25 KiB    10.12 KiB
 scratch (packed)         417.00 KiB    65.00 KiB            -
-  plain sum              587.00 KiB    99.50 KiB            -
+  plain sum              586.00 KiB    98.50 KiB            -
   lower bound            417.00 KiB    65.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -282,19 +282,19 @@ total                    131.04 MiB   667.25 KiB    10.12 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 417.00 KiB, plain sum 587.00 KiB, lower bound 417.00 KiB (core_hamiltonian + eri + orthogonalizer)
+scratch device 0: packed 417.00 KiB, plain sum 586.00 KiB, lower bound 417.00 KiB (core_hamiltonian + eri + orthogonalizer)
   core_hamiltonian         2.50 KiB at offset 414.50 KiB
   eri                    405.25 KiB at offset 0 B
-  localization             5.50 KiB at offset 0 B
+  localization             4.50 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer           9.25 KiB at offset 405.25 KiB
   overlap                  2.50 KiB at offset 405.25 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 65.00 KiB, plain sum 99.50 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+scratch pinned 0: packed 65.00 KiB, plain sum 98.50 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
-  localization             2.50 KiB at offset 0 B
+  localization             1.50 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer              256 B at offset 62.50 KiB
   overlap                  2.50 KiB at offset 62.50 KiB

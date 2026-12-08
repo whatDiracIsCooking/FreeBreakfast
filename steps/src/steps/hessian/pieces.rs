@@ -11,7 +11,7 @@ use fb_core_gpu::turn_read;
 use crate::bus::Shared;
 use crate::steps::scf::ScfOutput;
 use crate::steps::scf::localization::options::LocalizationTable;
-use crate::steps::scf::localization::{Block, BlockLayout, localize_block};
+use crate::steps::scf::localization::{Block, BlockSpans, localize_block};
 use crate::steps::{GPU0, OP_N, OP_T};
 
 /// gpu0's scratch for the cross terms' localized orbitals: the
@@ -20,7 +20,7 @@ use crate::steps::{GPU0, OP_N, OP_T};
 /// (`n_occ²`), and pinned, `C_loc`, W, U, U sorted, each orbital's
 /// centroid and its place on the axis, and the order.
 pub(crate) struct Localizing {
-    pub(crate) block: BlockLayout,
+    pub(crate) block: BlockSpans,
     pub(crate) c: Span<f64>,
     pub(crate) w: Span<f64>,
     pub(crate) u: Span<f64>,
@@ -59,21 +59,17 @@ pub(crate) fn localize<'l>(
     let (ni, oi) = (n as i32, o as i32);
     let mut options = LocalizationTable::default();
     (options.max_sweeps, options.functional_tolerance) = (1000, 1e-8);
-    let mut staged = scratch.pinned(GPU0, spans.block.h_input);
-    staged[..n * o].copy_from_slice(&scf.c()[..n * o]);
-    staged[n * o..].copy_from_slice(&scf.epsilon()[..o]);
-    let mut input = scratch.device(GPU0, spans.block.input);
-    drop(gpu.stream().upload(&mut input, staged)?);
     let mut h_c = scratch.pinned(GPU0, spans.h_c);
     localize_block(
         gpu,
         shared,
         scratch,
-        spans.block.spans,
+        spans.block,
         &Block {
             options: &options,
             s,
-            input: &input,
+            c: &part(scf.c_device(), 0, n * o),
+            epsilon: &part(scf.epsilon_device(), 0, o),
             n,
             m: o,
         },

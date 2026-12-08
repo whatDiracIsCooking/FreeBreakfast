@@ -2,11 +2,12 @@
 //! a module of its own since `mod.rs` is at its length's ceiling.
 
 use fb_core::error_handling::{Error, Result};
+use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
 use fb_scf::{Accelerator, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use serde::Deserialize;
 
-use crate::bus::{Config, Dims};
+use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
@@ -294,5 +295,30 @@ impl Table for ScfTable {
             )));
         }
         Ok(())
+    }
+}
+
+/// The loop's options: the `[scf]` table's keys, checked by its parser,
+/// `[eri] fp32_copy`, and `[scf] follow_instability`'s `follow`.
+pub(super) fn options_of(
+    table: &ScfTable,
+    shared: &Shared,
+    follow: Option<Follow>,
+) -> fb_scf::Options {
+    fb_scf::Options {
+        max_iterations: table.max_iterations,
+        energy_tolerance: table.energy_tolerance,
+        commutator_tolerance: table.commutator_tolerance,
+        diis_history: table.diis_history,
+        accelerator: table.accelerator,
+        cdiis_below: table.cdiis_below,
+        ediis_above: table.ediis_above,
+        fp32_until: table.fp32_until,
+        max_fp32_iterations: table.max_fp32_iterations,
+        fp32: shared.options::<EriStep>().fp32_copy,
+        algorithm: table.algorithm,
+        switch_below: table.switch_below,
+        max_diis_iterations: table.max_diis_iterations,
+        follow,
     }
 }

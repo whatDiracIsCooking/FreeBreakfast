@@ -65,7 +65,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
-use crate::steps::scf::options::ScfTable;
+use crate::steps::scf::options::{ScfTable, options_of};
 use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_record};
 
 /// The step.
@@ -200,6 +200,11 @@ impl ScfOutput {
     /// The orbitals on gpu0, `n_ao²` column-major: the host copy's bytes.
     pub(crate) fn c_device(&self) -> &DeviceBuf<f64> {
         &self.c
+    }
+
+    /// The orbital energies on gpu0, `n_ao` ascending: the host copy's bytes.
+    pub(crate) fn epsilon_device(&self) -> &DeviceBuf<f64> {
+        &self.epsilon
     }
 
     /// The density on gpu0, `n_ao²` column-major: the host copy's bytes.
@@ -678,25 +683,4 @@ fn pass_width(shared: &Shared, n_gpus: usize, most: usize, what: &str) -> Result
         )));
     }
     Ok(width)
-}
-
-/// The loop's options: the `[scf]` table's keys, checked by its parser,
-/// `[eri] fp32_copy`, and `[scf] follow_instability`'s `follow`.
-fn options_of(table: &ScfTable, shared: &Shared, follow: Option<Follow>) -> fb_scf::Options {
-    fb_scf::Options {
-        max_iterations: table.max_iterations,
-        energy_tolerance: table.energy_tolerance,
-        commutator_tolerance: table.commutator_tolerance,
-        diis_history: table.diis_history,
-        accelerator: table.accelerator,
-        cdiis_below: table.cdiis_below,
-        ediis_above: table.ediis_above,
-        fp32_until: table.fp32_until,
-        max_fp32_iterations: table.max_fp32_iterations,
-        fp32: shared.options::<EriStep>().fp32_copy,
-        algorithm: table.algorithm,
-        switch_below: table.switch_below,
-        max_diis_iterations: table.max_diis_iterations,
-        follow,
-    }
 }

@@ -910,11 +910,11 @@ fn a_derivative_past_its_kernels_momenta_is_refused_when_planned() {
 }
 
 /// The localization's scratch at `n` AOs, `n_atom` atoms and blocks of
-/// `widths` orbitals, `(device, pinned)` bytes: each block's in turn, the
-/// input, `S C`, the population tensor and its pong, U and its pong, the
-/// angles, the offsets, the schedule, `diag(ε) U`, `[L, G]` and `C U` on
-/// the device; the input, the offsets, the schedule, `[L, G]`, `C U` and
-/// the order pinned.
+/// `widths` orbitals, `(device, pinned)` bytes: each block's in turn,
+/// `S C`, the population tensor and its pong, U and its pong, the angles,
+/// the offsets, the schedule, `diag(ε) U`, `[L, G]` and `C U` on the
+/// device; the offsets, the schedule, `[L, G]`, `C U` and the order
+/// pinned. C and ε are the SCF's on gpu0, read in place.
 fn localization_scratch(n: usize, n_atom: usize, widths: &[usize]) -> (u64, u64) {
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     for &m in widths {
@@ -928,7 +928,6 @@ fn block_scratch(dev: &mut Layout, pin: &mut Layout, n: usize, n_atom: usize, m:
     let (nm, m2, tensor) = (n * m, m * m, n_atom * m * m);
     let pad = m + m % 2;
     let schedule = (pad - 1) * pad;
-    let _ = (dev.span::<f64>(nm + m), pin.span::<f64>(nm + m));
     let _ = (
         dev.span::<f64>(nm),
         dev.span::<f64>(tensor),
