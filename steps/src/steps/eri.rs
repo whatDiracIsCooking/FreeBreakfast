@@ -40,6 +40,7 @@ use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu};
 
 pub mod options;
+mod say;
 
 /// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
 /// `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
@@ -234,7 +235,7 @@ impl Step<MainBus> for EriStep {
                 m.build(&shared.dims.eri, &shared.basis, held, streams, scratch)?;
             }
         }
-        say(out, shared);
+        say::say(out, shared);
         Ok(())
     }
 
@@ -269,7 +270,7 @@ impl Step<MainBus> for EriStep {
             }
             Eri::Conventional(m) => m.load(streams, scratch, |slab, h| read(slab_file(slab), h))?,
         }
-        say(out, shared);
+        say::say(out, shared);
         Ok(())
     }
 
@@ -301,33 +302,6 @@ impl Step<MainBus> for EriStep {
             fb_io::npy::write_npy_c(&dir.join(file.name), &file.shape, &host)?;
         }
         Ok(())
-    }
-}
-
-/// The manager's resident rows and dropped shell pairs at `info`.
-fn say(eri: &Eri, shared: &Shared) {
-    match eri {
-        Eri::Df(m) => {
-            log::info!(
-                "step 'eri': {} of B's {} rows resident on the GPUs, {:?}",
-                m.resident_rows().iter().sum::<usize>(),
-                m.n_aux(),
-                m.resident_rows()
-            );
-            if m.dropped_pairs() > 0 {
-                log::info!(
-                    "step 'eri': [eri] schwarz_threshold drops {} of {} shell pairs",
-                    m.dropped_pairs(),
-                    shared.dims.eri.n_shell_pair
-                );
-            }
-        }
-        Eri::Conventional(m) => log::info!(
-            "step 'eri': the conventional ERI's {} of {} pair rows resident on the GPUs, {:?}",
-            m.resident_rows().iter().sum::<usize>(),
-            m.n_pp(),
-            m.resident_rows()
-        ),
     }
 }
 

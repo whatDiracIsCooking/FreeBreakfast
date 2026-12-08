@@ -176,9 +176,15 @@ fn the_water_dications_energy_matches_pyscfs() {
 /// set's SAD computed where the named one's is baked (the two within the
 /// stamps' 1e-9), so both loops converge to one stationary point, each a
 /// few 1e-11 from it (the module's bar), not along different batches.
+/// The generated set's run logs its metric's pivot ratio once, a finite
+/// lower bound on cond(M) of at least 1 (`EriManager::metric_pivots`),
+/// and the committed set's, named, does not.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_generated_aux_basis_gives_the_committed_sets_energy() {
+    let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("chain_device_accd.log");
+    let _ = std::fs::remove_file(&log);
+    fb_core::log::add_file_sink(&log).expect("the test's log opens");
     let orbital =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/basis/cc-pVDZ.json");
     let water = |basis: &str, aux: &str| {
@@ -197,6 +203,17 @@ fn a_generated_aux_basis_gives_the_committed_sets_energy() {
         (generated - committed).abs() < 1e-10,
         "{generated} against {committed}"
     );
+    fb_core::log::flush();
+    let text = std::fs::read_to_string(&log).expect("the test's log reads");
+    let ratios: Vec<f64> = text
+        .lines()
+        .filter_map(|l| l.split_once("; their ratio "))
+        .filter_map(|(_, rest)| rest.split_once(" is a lower bound on cond(M)"))
+        .map(|(ratio, _)| ratio.parse().expect("the ratio is a number"))
+        .collect();
+    println!("water, acCD: the metric's pivot ratio {ratios:?}");
+    assert_eq!(ratios.len(), 1, "logged once, by the generated set's run");
+    assert!(ratios[0].is_finite() && ratios[0] >= 1.0, "{ratios:?}");
 }
 
 /// Benzene and ethylene, whose DIIS subspace goes singular and restarts.
