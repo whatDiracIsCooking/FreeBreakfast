@@ -327,7 +327,7 @@ value in one place only: the final node refusing a plan over a cap, before
 anything is launched. It keeps the kind, and exit code 2, because it is the
 same failure reported earlier. Admission reads it in one place,
 `fb_steps::run`. Given the host cap's refusal of a plan with the MO store
-for `[hessian] mo_store_product`, it returns the refusal with the key,
+for `[scf.response] mo_store_product`, it returns the refusal with the key,
 the store's bytes and the cap on its context, and that the key off takes
 the fitted passes ([`hessian.md`](hessian.md), "The CPHF's product
 from the MO store"). Given a device cap's refusal under `calculation =

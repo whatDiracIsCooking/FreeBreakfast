@@ -1,8 +1,8 @@
-//! `[hessian] explicit_orbital_hessian` (`docs/hessian.md`, "The explicit
+//! `[scf.response] explicit_orbital_hessian` (`docs/hessian.md`, "The explicit
 //! orbital Hessian"): the CPHF's product from the explicit orbital
 //! Hessian's triangle in place of a pass over the fitted tensor.
 //!
-//! Each case but the files' sets `[hessian] mo_store_product = false`, so
+//! Each case but the files' sets `[scf.response] mo_store_product = false`, so
 //! the key is held against the fitted passes it replaces.
 //!
 //! - **The plan, with no device** (tier 3): water's Hessian with the key on
@@ -67,7 +67,7 @@ const SAME_BAR: f64 = 1e-10;
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                     [resources]\nnan_fill = true\n[hessian]\nexplicit_orbital_hessian = true\n";
+                     [resources]\nnan_fill = true\n[scf.response]\nexplicit_orbital_hessian = true\n";
 
 /// `calculation = "hessian"` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, the key
 /// as given, the host cap `host_mib`, budgeted dry: its host heap, or
@@ -76,7 +76,7 @@ const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
 fn dry(xyz: &str, key: bool, host_mib: Option<u64>) -> fb_core::error_handling::Result<u64> {
     let text = format!(
         "calculation = \"hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\nexplicit_orbital_hessian = {key}\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\nexplicit_orbital_hessian = {key}\n\
          mo_store_product = false\n"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
@@ -107,7 +107,7 @@ fn the_plan_charges_the_triangle_and_refuses_it_past_the_host_cap() {
     let (o, v): (usize, usize) = (80, 299);
     let n_vo = o * v;
     for named in [
-        String::from("[hessian] explicit_orbital_hessian"),
+        String::from("[scf.response] explicit_orbital_hessian"),
         format!("takes {} bytes of the host heap", 8 * n_vo * (n_vo + 1) / 2),
         format!("host cap's {}", cap << 20),
     ] {
@@ -142,9 +142,9 @@ fn forced(config: &Config, ring: usize) -> u64 {
 /// a batch and the J/K passes `hessian_response` made.
 fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    let hessian = config.options_mut::<fb_steps::HessianStep>();
+    let hessian = config.options_mut::<fb_steps::HessianResponseStep>();
     hessian.explicit_orbital_hessian = Some(key);
-    // Against the fitted passes: `[hessian] mo_store_product` off.
+    // Against the fitted passes: `[scf.response] mo_store_product` off.
     hessian.mo_store_product = false;
     config.resources.devices = devices.to_vec();
     let mem = at_least.then(|| forced(&config, ring));

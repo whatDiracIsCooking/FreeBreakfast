@@ -674,11 +674,11 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   beside the fitted pass it replaces, so the remainder stays B's.
 - **Every block, where it is wanted.** The plan holds `mo_store` exactly
   where `hessian_response`'s options request it, and the step builds all
-  three blocks: with `[hessian] mo_store_product` (on by default; a plan
+  three blocks: with `[scf.response] mo_store_product` (on by default; a plan
   the host cap refuses with the store is refused, naming the key, the
   store's bytes and the cap: the CPHF's products and G(D_S^x) read them,
   [`hessian.md`](hessian.md), "The CPHF's product from the MO store") or
-  with `[hessian] explicit_orbital_hessian`. `df_gradient` and
+  with `[scf.response] explicit_orbital_hessian`. `df_gradient` and
   `hessian_response` read it optionally, `Option<MoStoreStep>`
   ([`step.tmp.md`](step.tmp.md), "Reads and the optional read"), so
   where nothing requests it the plan does not hold it. The vir-vir block

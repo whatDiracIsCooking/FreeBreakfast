@@ -40,7 +40,7 @@
 //! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
 //! `scf`, `hessian_shell` and `mo_store`, which its options plan
-//! (`[hessian] mo_store_product`, the default, or
+//! (`[scf.response] mo_store_product`, the default, or
 //! `explicit_orbital_hessian`), and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[cubic]` (`calculation =
 //! "cubic"`), `cubic` reads `hessian`, `one_electron_cubic`, `df_cubic`
@@ -96,7 +96,7 @@
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
 //! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
-//! | [`MoStoreStep`] | every GPU, over the [`EriManager`]; planned where `hessian_response` requests it | the [`EriManager`]'s, every GPU's | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, for `[hessian] mo_store_product` or `explicit_orbital_hessian` | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
+//! | [`MoStoreStep`] | every GPU, over the [`EriManager`]; planned where `hessian_response` requests it | the [`EriManager`]'s, every GPU's | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, for `[scf.response] mo_store_product` or `explicit_orbital_hessian` | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x`, a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, which the fit's B, Γ and B̃^x take after it, and the fit's product, `n_aux²`, and pinned their host ends |
@@ -177,7 +177,9 @@ pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
 pub use steps::hessian::sum::{HessianOutput, HessianStep};
 pub use steps::hessian::{HessianTable, ResponseRequest};
+pub use steps::hessian_response::options::HessianResponseTable;
 pub use steps::hessian_response::{HessianResponseOutput, HessianResponseStep};
+pub use steps::hessian_shell::options::HessianShellTable;
 pub use steps::hessian_shell::{HessianShellOutput, HessianShellStep};
 pub use steps::metric::{MetricOutput, MetricStep};
 pub use steps::mo_store::{MoStoreOutput, MoStoreStep};
@@ -190,7 +192,7 @@ pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};
 pub use steps::mp2::hessian::response::{Mp2HessianResponseOutput, Mp2HessianResponseStep};
 pub use steps::mp2::hessian::sum::{Mp2HessianOutput, Mp2HessianStep};
 pub use steps::mp2::multipoles::Mp2MultipolesStep;
-pub use steps::mp2::options::Mp2Table;
+pub use steps::mp2::options::{Mp2ResponseTable, Mp2Table};
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
@@ -210,7 +212,7 @@ pub use steps::scf::{ScfOutput, ScfStep};
 /// closed over `Reads` through the registry of steps
 /// (`docs/step.tmp.md`, "Planning is one pass"): every required read of
 /// a planned step, and each optional read a planned step's options
-/// request (`hessian_response`'s MO store, `[hessian]
+/// request (`hessian_response`'s MO store, `[scf.response]
 /// mo_store_product`, the default, or `explicit_orbital_hessian`), in the
 /// step list's order. Each step is added once its load passes setup's
 /// refusals. A [`StepTable`] plans nothing: the plan is the same with or
@@ -265,7 +267,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
     // (`docs/step.tmp.md`, "Reads and the optional read").
     if config.written::<MoStoreStep>() && planned.iter().all(|r| r.name != MoStoreStep::NAME) {
         return Err(Error::config(
-            "[mo_store] is set, but no step requests the MO store: [hessian] \
+            "[mo_store] is set, but no step requests the MO store: [scf.response] \
              mo_store_product and explicit_orbital_hessian are off",
         ));
     }
@@ -460,7 +462,7 @@ impl Run {
 /// Setup, the plan and the budget are made once: a refusal of the budget
 /// is returned, never planned again (`docs/step.tmp.md`, "Planning is one
 /// pass"). Two of them say on their context what fits. The host cap's
-/// refusal of a plan with the MO store for `[hessian] mo_store_product`
+/// refusal of a plan with the MO store for `[scf.response] mo_store_product`
 /// names the key, the store's bytes and the cap (`docs/hessian.md`, "The
 /// CPHF's product from the MO store"). A device cap's under `calculation
 /// = "mp2_hessian"`, with `[mp2] mem_per_gpu` unset, names the key and
@@ -619,7 +621,7 @@ mod tests {
                     add(d, shared, MoStoreStep)?;
                 } else if config.written::<MoStoreStep>() {
                     return Err(Error::config(
-                        "[mo_store] is set, but no step requests the MO store: [hessian] \
+                        "[mo_store] is set, but no step requests the MO store: [scf.response] \
                          mo_store_product and explicit_orbital_hessian are off",
                     ));
                 }

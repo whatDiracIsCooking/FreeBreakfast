@@ -6,12 +6,12 @@
 //!   `hessian_shell`, `mo_store`, `hessian_response` and the four DF-MP2
 //!   Hessian steps, and none of the DF-RHF gradient's or Hessian's other
 //!   steps; `mp2_gradient` and `mp2_hessian` write by default and the other
-//!   steps do not; `[hessian] tolerance` is 1e-10 unless the table sets it;
+//!   steps do not; `[scf.response] tolerance` is 1e-10 unless the table sets it;
 //!   `mp2` reads `mp2_density`, whose walk gives the energy, and
 //!   `mp2_density` reads `scf` and `mp2_pairs` alone.
 //! - Setup refuses an open shell, `[eri] mode = "conventional"`, a
 //!   `[hessian] load` or `write`, whose files are `[mp2_hessian]`'s, a
-//!   `[hessian] moment_derivatives` past the dipole, and a `[gradient]`,
+//!   `[scf.response] moment_derivatives` past the dipole, and a `[gradient]`,
 //!   which the calculation does not read.
 //! - gly5 under a device cap 256 MiB under what its plan takes at the
 //!   defaults (#2757's overage on the RTX 3080): with `[mp2] mem_per_gpu`
@@ -86,7 +86,7 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(!config.writes(step), "{step} writes by default");
     }
-    let set = config.options::<fb_steps::HessianStep>().tolerance;
+    let set = config.options::<fb_steps::HessianResponseStep>().tolerance;
     let plan = dry(config).expect("water's plan budgets");
     let request = plan.request(HessianResponseStep);
     assert!(request.stacks && !request.first_order, "{request:?}");
@@ -146,7 +146,7 @@ fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     );
 }
 
-/// A `[hessian] tolerance` the table sets is kept, looser or tighter.
+/// A `[scf.response] tolerance` the table sets is kept, looser or tighter.
 #[test]
 fn a_set_tolerance_is_kept() {
     for tolerance in ["1e-6", "1e-12"] {
@@ -154,16 +154,16 @@ fn a_set_tolerance_is_kept() {
             "h2o.xyz",
             "",
             "",
-            &format!("[hessian]\ntolerance = {tolerance}\n"),
+            &format!("[scf.response]\ntolerance = {tolerance}\n"),
         );
         let config = config(&spelled).unwrap();
         let want: f64 = tolerance.parse().unwrap();
-        let set = config.options::<fb_steps::HessianStep>().tolerance;
+        let set = config.options::<fb_steps::HessianResponseStep>().tolerance;
         let request = dry(config).unwrap().request(HessianResponseStep);
         assert_eq!(request.tolerance(set), want);
     }
     let spelled = config(&text("h2o.xyz", "", "", "[hessian]\nterms = true\n")).unwrap();
-    let set = spelled.options::<fb_steps::HessianStep>().tolerance;
+    let set = spelled.options::<fb_steps::HessianResponseStep>().tolerance;
     let request = dry(spelled).unwrap().request(HessianResponseStep);
     assert_eq!(request.tolerance(set), 1e-10);
 }
@@ -195,7 +195,12 @@ fn setup_refuses_an_open_shell_the_conventional_mode_and_hessians_files() {
         );
     }
 
-    let spelled = text("h2o.xyz", "", "", "[hessian]\nmoment_derivatives = 2\n");
+    let spelled = text(
+        "h2o.xyz",
+        "",
+        "",
+        "[scf.response]\nmoment_derivatives = 2\n",
+    );
     let error = refused("moment_derivatives = 2", config(&spelled).and_then(dry));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("moment_derivatives = 2"), "{error}");

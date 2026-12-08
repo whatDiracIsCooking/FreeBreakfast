@@ -49,11 +49,11 @@ use common::max_abs_difference;
 const TERM_BAR: f64 = 1e-8;
 
 /// The chain to the SCF, loaded from the case's run directory, and the
-/// step, at `[hessian] one_electron_bytes`, executed, with its times.
+/// step, at `[hessian_shell] one_electron_bytes`, executed, with its times.
 fn executed(one_electron_bytes: Option<u64>) -> (Plan<MainBus>, Vec<StepTime>) {
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
     config
-        .options_mut::<fb_steps::HessianStep>()
+        .options_mut::<fb_steps::HessianShellStep>()
         .one_electron_bytes = one_electron_bytes;
     let mut dag = Dag::new();
     dag.add(OverlapStep)
@@ -130,7 +130,7 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
 }
 
 /// The path past the host cap (`docs/hessian.md`, "The one-electron
-/// store"), forced on the skew water by `[hessian] one_electron_bytes =
+/// store"), forced on the skew water by `[hessian_shell] one_electron_bytes =
 /// 0`: `hessian_shell` holds no second derivative and the step builds and
 /// contracts them an atom at a time, against the whole store's plan, each
 /// term within 1e-10 of its largest element, the forced-batches bar; the

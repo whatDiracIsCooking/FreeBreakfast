@@ -17,7 +17,7 @@
 //! about z's block's J/K pass. The orbitals and z are committed
 //! (`data/mp2_density_<system>_{c,epsilon}.npy`, `data/mp2_density_<case>_z.npy`,
 //! the tree's own converged DF-RHF, 1e-12 Eh and a commutator of 1e-10,
-//! and its own Z-vector at `[mp2] response_tolerance`'s default, written
+//! and its own Z-vector at `[mp2_response] tolerance`'s default, written
 //! by `data/mp2_density_reference.py`); no SCF converges and no solve runs
 //! here.
 //!
@@ -63,7 +63,7 @@
 //!   under it. The references were written with PySCF's Krylov floor
 //!   lowered (`docs/mp2_gradient.md`, "The bars").
 //! - **The Z-vector's true residual `‖M z − ℓ‖`, 1e-9**: ten times
-//!   `[mp2] response_tolerance`'s default, for the recurrence's drift and
+//!   `[mp2_response] tolerance`'s default, for the recurrence's drift and
 //!   the two runs' ℓ, which differ by rounding.
 //! - **The relaxed density in the MO basis carried to the AO one against
 //!   P_AO, `2 n_ao² ε max|C|² max|P|`**: each element is a sum of `n_ao²`

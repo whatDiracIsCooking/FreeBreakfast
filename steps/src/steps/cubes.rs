@@ -145,7 +145,7 @@ pub(crate) fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
 
 /// What each of the cubic's steps that reads `hessian_response`'s
 /// first-order stacks requests of it (`docs/cubic.md`, "Config"): S^x and
-/// `F^[x]` kept, and the CPHF's tolerance at most 1e-10 where `[hessian]
+/// `F^[x]` kept, and the CPHF's tolerance at most 1e-10 where `[scf.response]
 /// tolerance` is not set (`docs/cubic.md`, "The CPHF's residual"): the
 /// 2n + 1 cubic moves at first order in the residual, by at most
 /// `12 τ ‖B^yz‖ / λ_min(M)`, about `600 τ` on a molecule: 6e-8 of an

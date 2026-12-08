@@ -139,9 +139,11 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     if hessian {
         *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
             terms: true,
-            tolerance: Some(super::TIGHT_CPHF),
             ..HessianTable::default()
         };
+        config
+            .options_mut::<fb_steps::HessianResponseStep>()
+            .tolerance = Some(super::TIGHT_CPHF);
     }
     let eri = config.options_mut::<EriStep>();
     if let Some(t) = schwarz {

@@ -24,7 +24,7 @@ row in [`rules.md`](rules.md), "The cubic force constants".
 | The fit | Robust: the fitted coefficients d and c_ij are stationary parameters of the energy, and their first-order responses d^x and c^x_ij enter as U^x does | The energy is then linear in each integral, h, S's connection aside, (mn\|P) and (P\|Q), so each group is integral derivatives at a weight. With the fit relaxed instead, the explicit third and second derivatives carry the fit's cross terms, products such as `R^xy_ij · M⁻¹ R^z_ij`, which need a second-derivative store uncontracted in P for every pair of coordinates, never formed. The two partitions differ by 0.15 on the model, the sums agree |
 | How the terms are grouped | By the order of the integral derivative a term contracts: E3 the third derivatives at the gradient's weights, E2 the second at first-order weights, E1 the first at products of two first-order quantities, E0 none ("The equations") | Each group is one kind of pass: E3 the third-derivative kernels once, E2 the Hessian's passes at first-order weights a coordinate at a time, E1 first-derivative walks, E0 BLAS over the MO stacks |
 | The orbitals' connection | The symmetric one, `C(δ) = C Σ(δ)^{-1/2} exp(−κ(δ))`, Σ the MO overlap and κ antisymmetric with vir-occ blocks alone | It is the Hessian's: U^x's occ-occ block `−½ S^x` is that connection's first order. S^xyz and S^xy then enter only through W and W^z |
-| The CPHF's tolerance | The cubic's steps request a ceiling of 1e-10 of `hessian_response`, which lowers `[hessian] tolerance`'s default to it, a set value kept; no `[cubic]` key for it | The 2n + 1 cubic is first order in the CPHF's residual ("The CPHF's residual"); 1e-6 leaves 1e-5 on an element. This is the DF-MP2 Hessian's precedent ([`mp2_hessian.md`](mp2_hessian.md), "The decisions"), a reader's request folded by the planner ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
+| The CPHF's tolerance | The cubic's steps request a ceiling of 1e-10 of `hessian_response`, which lowers `[scf.response] tolerance`'s default to it, a set value kept; no `[cubic]` key for it | The 2n + 1 cubic is first order in the CPHF's residual ("The CPHF's residual"); 1e-6 leaves 1e-5 on an element. This is the DF-MP2 Hessian's precedent ([`mp2_hessian.md`](mp2_hessian.md), "The decisions"), a reader's request folded by the planner ([`step.tmp.md`](step.tmp.md), "Demands and requests") |
 | Which blocks of the first-order matrices are read | U^x's vir-occ block, S^x whole, F^[x] = F^(x) + G(D^x) on its occupied columns (vir-occ and occ-occ) | The equations read no other block: F^[x]'s vir-vir block is never contracted, which `hessian_response` keeps anyway where the cubic's steps request its first-order stacks (#2797, #2919), the cubic's reads its occupied columns |
 | Translational invariance | Used wherever it removes work in the host integrals; the three-centre kernel's form is the probe's (#2795) | As the gradient's and the Hessian's ("Translational invariance") |
 | The reference | A Richardson central difference of the analytic DF-RHF Hessian, generated and committed with its generator (`tools/emit/rhf_cubic_reference.py`, #2796), loaded by the device test, never recomputed | The policy of the derivative tests; PySCF has no analytic cubic, and the analytic Hessian is held to PySCF's at 1e-7 ([`hessian.md`](hessian.md), "The bars") |
@@ -211,7 +211,7 @@ pass's own, summed on the host in GPU order.
 - E2's one-electron part: `hessian_shell`'s second-derivative store
   contracted with `C D^z Cᵀ` and `C W^z Cᵀ` for a run of z a walk over
   the store (#2801), slice z of the accumulator, the run's weights
-  within `[hessian] one_electron_bytes` (256 MiB unset); then each term
+  within `[hessian_shell] one_electron_bytes` (256 MiB unset); then each term
   summed over the three splits in place, so the step's E2 terms are the
   group's, symmetric. Where the plan holds no store, its runs are built
   and contracted a run of atoms at a time, as `one_electron_hessian`
@@ -462,10 +462,10 @@ Under `calculation = "cubic"`, the cubic's steps that read
 `hessian_response` request of it its first-order stacks and a CPHF
 tolerance of at most 1e-10 ("The CPHF's residual"), folded by the
 planner (`REQUEST` in `steps/src/steps/cubes.rs`; [`step.tmp.md`](step.tmp.md),
-"Demands and requests"): unset, `[hessian] tolerance` is 1e-10; a set
+"Demands and requests"): unset, `[scf.response] tolerance` is 1e-10; a set
 value is kept. `[hessian] first_order_fock` is no key, refused by name,
-`InvalidConfig`. `[scf]`, `[eri]`, `[gradient]` and the rest of
-`[hessian]` keep their defaults.
+`InvalidConfig`. `[scf]`, `[eri]`, `[gradient]`, `[hessian]` and the
+rest of `[scf.response]` keep their defaults.
 `examples/cubic.toml` runs it on water (#2806).
 
 ### Steps

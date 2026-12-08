@@ -104,8 +104,8 @@ impl Mp2ResponseOutput {
         &self.g_ao
     }
 
-    /// The true residual `‖M z − ℓ‖`, at or under `[mp2]
-    /// response_tolerance` up to the recurrence's drift.
+    /// The true residual `‖M z − ℓ‖`, at or under `[mp2_response]
+    /// tolerance` up to the recurrence's drift.
     #[must_use]
     pub fn residual(&self) -> f64 {
         self.residual
@@ -126,7 +126,7 @@ impl Mp2ResponseOutput {
     }
 }
 
-/// The sweeps the Z-vector's solve is allowed, `[hessian]
+/// The sweeps the Z-vector's solve is allowed, `[scf.response]
 /// max_iterations`' default: the system is the CPHF's, at one column.
 const MAX_SWEEPS: usize = 100;
 
@@ -275,8 +275,8 @@ impl Step<MainBus> for Mp2ResponseStep {
     }
 
     /// [`x_without_z`] on the host; `M z = ℓ` from zero through the CPHF's
-    /// system (`Cphf`), to `[mp2] response_tolerance` within 100 sweeps,
-    /// `[hessian] max_iterations`' default; one more J/K pass over z's
+    /// system (`Cphf`), to `[mp2_response] tolerance` within 100 sweeps,
+    /// `[scf.response] max_iterations`' default; one more J/K pass over z's
     /// block, the left factor `C_vir z` against C_occ; then
     /// [`relaxed_densities`] on gpu0 with no read between. z, P_AO and W
     /// are read once after the last enqueue.
@@ -300,7 +300,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         let density = view.read(Mp2DensityStep);
         let lagrangian = view.read(Mp2LagrangianStep);
         let (p_occupied, p_ab) = (lagrangian.p_occupied(), density.p_ab());
-        let options = shared.options::<Mp2Step>();
+        let tolerance = shared.options::<Self>().tolerance;
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
@@ -363,7 +363,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             (manager, &dims.eri, &shared.basis),
             orbitals,
             (&l, &mut z),
-            (options.response_tolerance, MAX_SWEEPS, fp32),
+            (tolerance, MAX_SWEEPS, fp32),
             std::slice::from_mut(&mut out.residual),
         )?;
         stage.end([held.gpu(GPU0).stream()])?;
@@ -456,7 +456,7 @@ impl Step<MainBus> for Mp2ResponseStep {
 ///
 /// The solve's sweeps, its true residual and z's largest element.
 impl Entry for Mp2ResponseStep {
-    type Options = crate::StepTable;
+    type Options = crate::Mp2ResponseTable;
     fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2ResponseOutput>> {
         let (n, o) = (dims.n_ao, dims.n_beta);
         let z: HostArray<Mp2ResponseOutput> = (|out| &out.z, |out| &mut out.z);

@@ -8,7 +8,7 @@
 //! - Water with its core frozen: the three steps in the budget's table,
 //!   the density phase resident in one block, Γ_ia, the transposed Γ and
 //!   the blocks' shares charged to the heap.
-//! - `[mp2] response_tolerance` parsed, 1e-10 when absent, and one that
+//! - `[mp2_response] tolerance` parsed, 1e-10 when absent, and one that
 //!   is not a positive finite number refused by setup, `InvalidConfig`
 //!   naming the key.
 //! - A `[mp2] mem_per_gpu` that holds the pair phase and not the density
@@ -130,23 +130,23 @@ fn waters_steps_budget_with_the_core_frozen() {
     );
 }
 
-/// `[mp2] response_tolerance` is the Z-vector's stopping rule: 1e-10 when
+/// `[mp2_response] tolerance` is the Z-vector's stopping rule: 1e-10 when
 /// absent, the value spelled when set, and a value that is not a positive
 /// finite number refused by setup, `InvalidConfig` naming the key and its
 /// line, whatever the plan.
 #[test]
 fn the_response_tolerance_is_parsed_and_a_non_positive_one_refused() {
     let default = config("h2o.xyz", "", "[mp2]\n");
-    assert_eq!(default.options::<Mp2Step>().response_tolerance, 1e-10);
-    let set = config("h2o.xyz", "", "[mp2]\nresponse_tolerance = 1e-8\n");
-    assert_eq!(set.options::<Mp2Step>().response_tolerance, 1e-8);
+    assert_eq!(default.options::<Mp2ResponseStep>().tolerance, 1e-10);
+    let set = config("h2o.xyz", "", "[mp2]\n[mp2_response]\ntolerance = 1e-8\n");
+    assert_eq!(set.options::<Mp2ResponseStep>().tolerance, 1e-8);
     dry(set).expect("a positive tolerance plans");
     for value in ["0.0", "-1e-10", "nan", "inf"] {
-        let tables = format!("[mp2]\nresponse_tolerance = {value}\n");
+        let tables = format!("[mp2]\n[mp2_response]\ntolerance = {value}\n");
         let error = refused(value, dry(config("h2o.xyz", "", &tables)));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(
-            error.message.contains("[mp2] response_tolerance = ")
+            error.message.contains("[mp2_response] tolerance = ")
                 && error
                     .message
                     .contains("which is not a positive finite number")

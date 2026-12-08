@@ -870,10 +870,10 @@ fn hessian_example() {
     assert_eq!(json["sum_rule"].as_f64().unwrap(), sum_rule);
     let cphf = &json["cphf"];
     assert!(cphf["sweeps"].as_u64().unwrap() > 0, "{text}");
-    // `[hessian] mo_store_product`, the default: the products are the MO
+    // `[scf.response] mo_store_product`, the default: the products are the MO
     // store's, no J/K pass.
     assert_eq!(cphf["passes"].as_u64().unwrap(), 0, "{text}");
-    // The example's `[hessian] tolerance`, the default 1e-6.
+    // The example's `[scf.response] tolerance`, the default 1e-6.
     assert!(cphf["residual"].as_f64().unwrap() <= 1e-6, "{text}");
     let frequencies: Vec<f64> = json["frequencies"]
         .as_array()

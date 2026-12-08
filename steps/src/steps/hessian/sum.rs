@@ -1,6 +1,6 @@
 //! `hessian` on gpu0 (`docs/hessian.md`, "Steps"): the metric's
 //! `Σ W d²(P|Q)` at the pass's W, the sum of the five terms, its
-//! symmetrized form, the dipole derivative and, under `[hessian]
+//! symmetrized form, the dipole derivative and, under `[scf.response]
 //! moment_derivatives`, the quadrupole's and the octupole's, the harmonic
 //! analysis with the IR intensities and the products.
 //!
@@ -42,7 +42,7 @@ use super::{ORIGIN, sum_rule};
 /// the host pool, the five terms and their sum H, H's asymmetry, its
 /// symmetrized form `(H + Hᵀ) / 2`, exactly symmetric, and the
 /// translational sum rule over the first index; the dipole derivative
-/// `∂μ/∂x` and under `[hessian] moment_derivatives` the quadrupole's and
+/// `∂μ/∂x` and under `[scf.response] moment_derivatives` the quadrupole's and
 /// the octupole's, each from U's stationary form with its own response
 /// columns (`docs/hessian.md`, "Intensities"), on the host; then
 /// the harmonic analysis of that form with the IR intensities, its one
@@ -74,7 +74,7 @@ pub struct HessianOutput {
     terms: Option<HeapSlab<f64>>,
     frequencies: HeapSlab<f64>,
     /// [`HessianOutput::moment_derivative`] of each order, 1 to 3, empty
-    /// past `[hessian] moment_derivatives`.
+    /// past `[scf.response] moment_derivatives`.
     derivatives: [HeapSlab<f64>; 3],
     intensities: HeapSlab<f64>,
     modes: usize,
@@ -133,7 +133,7 @@ impl HessianOutput {
     /// bohr^(order − 1)), `3 n_atom × n_c` at `n_c x + c`, the electrons'
     /// charge −1 and the nuclei's Z: order 1 is
     /// [`Self::dipole_derivative`], 2 the quadrupole's (`n_c` = 6) and 3
-    /// the octupole's (10). Empty for an order past `[hessian]
+    /// the octupole's (10). Empty for an order past `[scf.response]
     /// moment_derivatives` or outside 1 to 3.
     ///
     /// [`components`]: fb_integrals_host::r_moment::components
@@ -358,7 +358,7 @@ impl Step<MainBus> for HessianStep {
 
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
     /// `3 n_atom`), then the moments' derivatives' (the integrals of one
-    /// order at a time, `n_c n_ao²` at `[hessian] moment_derivatives`'
+    /// order at a time, `n_c n_ao²` at `[scf.response] moment_derivatives`'
     /// order), and gpu0's lock; the Hessian, the frequencies, each formed
     /// order's moment derivative and, under `[hessian] terms`, the five
     /// terms on the heap.
@@ -380,7 +380,7 @@ impl Step<MainBus> for HessianStep {
         }
         let n_atom = shared.dims.n_atom;
         let x = 3 * n_atom;
-        let highest = options.moment_derivatives;
+        let highest = crate::steps::hessian_response::highest(&shared.config);
         let lwork = shared.syevd_lwork(budget, x)?;
         let (device, pinned, _, _) = harmonic_layout(&shared.dims, lwork, highest);
         budget.scratch(GPU0, Kind::Device, device.bytes());
@@ -539,7 +539,7 @@ fn finish(
     out.polarizability
         .copy_from_slice(response.polarizability());
 
-    let highest = shared.options::<HessianStep>().moment_derivatives;
+    let highest = response.highest();
     let lwork = held.gpu(GPU0).syevd_lwork(x)?;
     let (_, _, harmonic, infrared) = harmonic_layout(&shared.dims, lwork, highest);
     let moments_scope = scope!("moment derivatives");

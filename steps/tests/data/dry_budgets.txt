@@ -1,0 +1,781 @@
+== conventional_rhf.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        7.33 MiB    87.95 MiB          0 B
+guess                      4.50 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              7.35 MiB    87.95 MiB     9.19 KiB
+scratch (packed)         223.50 KiB     2.44 MiB            -
+  plain sum              334.75 KiB     2.45 MiB            -
+  lower bound            223.50 KiB     2.44 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                703.12 KiB            -            -
+total                    136.26 MiB    90.39 MiB     9.19 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 223.50 KiB, plain sum 334.75 KiB, lower bound 223.50 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 221.00 KiB
+  eri                    211.75 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 211.75 KiB
+  overlap                  2.50 KiB at offset 211.75 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 2.44 MiB, plain sum 2.45 MiB, lower bound 2.44 MiB (core_hamiltonian + eri + guess + overlap)
+  core_hamiltonian         4.75 KiB at offset 2.43 MiB
+  eri                      2.43 MiB at offset 0 B
+  guess                    4.50 KiB at offset 2.43 MiB
+  orthogonalizer              256 B at offset 2.43 MiB
+  overlap                  2.50 KiB at offset 2.43 MiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 12 of 12 units, 703.12 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 361200, its first 45150 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== conventional_rohf.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        7.33 MiB    87.95 MiB          0 B
+guess                      4.50 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                       13.69 KiB            -     9.19 KiB
+outputs (sum)              7.36 MiB    87.95 MiB     9.19 KiB
+scratch (packed)         223.50 KiB     2.44 MiB            -
+  plain sum              367.00 KiB     2.46 MiB            -
+  lower bound            223.50 KiB     2.44 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                  1.37 MiB            -            -
+total                    136.95 MiB    90.39 MiB     9.19 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 223.50 KiB, plain sum 367.00 KiB, lower bound 223.50 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 221.00 KiB
+  eri                    211.75 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 211.75 KiB
+  overlap                  2.50 KiB at offset 211.75 KiB
+  scf                    141.00 KiB at offset 0 B
+scratch pinned 0: packed 2.44 MiB, plain sum 2.46 MiB, lower bound 2.44 MiB (core_hamiltonian + eri + guess + overlap)
+  core_hamiltonian         4.75 KiB at offset 2.43 MiB
+  eri                      2.43 MiB at offset 0 B
+  guess                    4.50 KiB at offset 2.43 MiB
+  orthogonalizer              256 B at offset 2.43 MiB
+  overlap                  2.50 KiB at offset 2.43 MiB
+  scf                     18.75 KiB at offset 0 B
+remainder device 0: eri takes 12 of 12 units, 1.37 MiB
+heap of eri: 0 bytes, 0 B, held of a slab of 361200, its first 45150 rows on a device
+heap of eri: 0 bytes, 0 B, held of a slab of 361200, its first 45150 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== cubic.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+cubic                             -            -    34.88 KiB
+cubic_response                    -            -    11.39 KiB
+df_cubic                          -            -    34.17 KiB
+df_gradient                       -            -   127.85 KiB
+df_hessian                        -            -     1.90 KiB
+eri                        2.96 MiB     1.37 MiB          0 B
+gradient                          -            -         72 B
+guess                      4.50 KiB            -            -
+hessian                           -            -       1008 B
+hessian_response                  -            -   129.54 KiB
+hessian_shell                     -            -   382.48 KiB
+metric                   105.12 KiB            -            -
+mo_store                          -            -   305.86 KiB
+one_electron_cubic                -            -    39.87 KiB
+one_electron_gradient             -            -        288 B
+one_electron_hessian              -            -     2.53 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              3.09 MiB     1.37 MiB     1.06 MiB
+scratch (packed)           2.68 MiB     4.11 MiB            -
+  plain sum                7.19 MiB     5.83 MiB            -
+  lower bound              2.68 MiB     4.11 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    134.06 MiB     5.49 MiB     1.06 MiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 2.68 MiB, plain sum 7.19 MiB, lower bound 2.68 MiB (df_cubic + hessian)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  cubic                   26.75 KiB at offset 0 B
+  cubic_response           2.10 MiB at offset 0 B
+  df_cubic                 2.68 MiB at offset 0 B
+  df_gradient            347.25 KiB at offset 0 B
+  df_hessian             587.25 KiB at offset 0 B
+  eri                    404.25 KiB at offset 0 B
+  hessian                  3.00 KiB at offset 2.68 MiB
+  hessian_response       916.75 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 4.11 MiB, plain sum 5.83 MiB, lower bound 4.11 MiB (df_cubic + hessian + one_electron_cubic)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  cubic                   15.25 KiB at offset 0 B
+  cubic_response         583.50 KiB at offset 0 B
+  df_cubic                 4.00 MiB at offset 0 B
+  df_gradient            127.50 KiB at offset 0 B
+  df_hessian             352.00 KiB at offset 0 B
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  hessian                 22.25 KiB at offset 4.09 MiB
+  hessian_response       576.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  one_electron_cubic      89.25 KiB at offset 4.00 MiB
+  one_electron_gradient     4.50 KiB at offset 4.09 MiB
+  one_electron_hessian     4.50 KiB at offset 4.10 MiB
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: cubic: Gpu(0), cubic_response: Gpu(0), cubic_response: Manager(Eri), df_cubic: Gpu(0), df_cubic: Manager(Eri), df_gradient: Gpu(0), df_gradient: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== gradient.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+df_gradient                       -            -   233.05 KiB
+eri                        2.22 MiB   602.25 KiB          0 B
+gradient                          -            -        504 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+one_electron_gradient             -            -        288 B
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB   243.01 KiB
+scratch (packed)         416.00 KiB   132.00 KiB            -
+  plain sum              927.75 KiB   228.25 KiB            -
+  lower bound            416.00 KiB   132.00 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.04 MiB   734.25 KiB   243.01 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 927.75 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  df_gradient            347.25 KiB at offset 0 B
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 132.00 KiB, plain sum 228.25 KiB, lower bound 132.00 KiB (df_gradient + one_electron_gradient)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  df_gradient            127.50 KiB at offset 0 B
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  one_electron_gradient     4.50 KiB at offset 127.50 KiB
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: df_gradient: Gpu(0), df_gradient: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== guess.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+guess                      4.50 KiB            -     4.50 KiB
+outputs (sum)              4.50 KiB          0 B     4.50 KiB
+scratch (packed)                0 B     4.50 KiB            -
+  plain sum                     0 B     4.50 KiB            -
+  lower bound                   0 B     4.50 KiB            -
+blas workspace           128.00 MiB            -            -
+total                    128.00 MiB     4.50 KiB     4.50 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch pinned 0: packed 4.50 KiB, plain sum 4.50 KiB, lower bound 4.50 KiB (guess)
+  guess                    4.50 KiB at offset 0 B
+locks declared: none
+== hessian.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+df_gradient                       -            -   233.05 KiB
+df_hessian                        -            -     2.53 KiB
+eri                        2.96 MiB     1.37 MiB          0 B
+gradient                          -            -         72 B
+guess                      4.50 KiB            -            -
+hessian                           -            -     4.15 KiB
+hessian_response                  -            -    48.54 KiB
+hessian_shell                     -            -   382.48 KiB
+metric                   105.12 KiB            -            -
+mo_store                          -            -   305.86 KiB
+one_electron_gradient             -            -        288 B
+one_electron_hessian              -            -     2.53 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              3.09 MiB     1.37 MiB   988.67 KiB
+scratch (packed)         867.25 KiB   585.25 KiB            -
+  plain sum                2.34 MiB     1.16 MiB            -
+  lower bound            867.25 KiB   585.25 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    132.22 MiB     1.95 MiB   988.67 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 867.25 KiB, plain sum 2.34 MiB, lower bound 867.25 KiB (hessian_response)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  df_gradient            347.25 KiB at offset 0 B
+  df_hessian             595.00 KiB at offset 0 B
+  eri                    404.25 KiB at offset 0 B
+  hessian                  3.00 KiB at offset 0 B
+  hessian_response       867.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 585.25 KiB, plain sum 1.16 MiB, lower bound 585.25 KiB (hessian_response + one_electron_gradient + one_electron_hessian)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  df_gradient            127.50 KiB at offset 0 B
+  df_hessian             357.00 KiB at offset 0 B
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  hessian                 22.25 KiB at offset 0 B
+  hessian_response       576.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  one_electron_gradient     4.50 KiB at offset 576.25 KiB
+  one_electron_hessian     4.50 KiB at offset 580.75 KiB
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: df_gradient: Gpu(0), df_gradient: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== localization.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+localization                      -            -        960 B
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB    10.12 KiB
+scratch (packed)         416.00 KiB    65.00 KiB            -
+  plain sum              586.00 KiB    98.75 KiB            -
+  lower bound            416.00 KiB    65.00 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.04 MiB   667.25 KiB    10.12 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 586.00 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  localization             5.50 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 98.75 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  localization             2.50 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), localization: Gpu(0), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== mixed.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB     9.19 KiB
+scratch (packed)         497.50 KiB   114.50 KiB            -
+  plain sum              662.00 KiB   177.75 KiB            -
+  lower bound            497.50 KiB   114.50 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                437.72 KiB            -            -
+total                    131.27 MiB   716.75 KiB     9.19 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 497.50 KiB, plain sum 662.00 KiB, lower bound 497.50 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 495.00 KiB
+  eri                    485.75 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 485.75 KiB
+  overlap                  2.50 KiB at offset 485.75 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 114.50 KiB, plain sum 177.75 KiB, lower bound 114.50 KiB (core_hamiltonian + eri + guess + overlap)
+  core_hamiltonian         4.75 KiB at offset 102.75 KiB
+  eri                    102.75 KiB at offset 0 B
+  guess                    4.50 KiB at offset 107.50 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 112.00 KiB
+  overlap                  2.50 KiB at offset 112.00 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 3864 bytes, 437.72 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 149408, its first 116 rows on a device
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== mp2.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+mp2                               -            -        256 B
+mp2_pairs                         -            -    68.88 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB    78.31 KiB
+scratch (packed)         416.00 KiB    69.50 KiB            -
+  plain sum              695.00 KiB   165.75 KiB            -
+  lower bound            416.00 KiB    69.50 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.04 MiB   671.75 KiB    78.31 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 695.00 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  mp2                    114.50 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 69.50 KiB, plain sum 165.75 KiB, lower bound 69.50 KiB (mp2)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  mp2                     69.50 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), mp2: Gpu(0), mp2_pairs: Gpu(0), mp2_pairs: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== mp2_gradient.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+mp2                               -            -        256 B
+mp2_density                       -            -    75.02 KiB
+mp2_df_gradient                   -            -   324.51 KiB
+mp2_gradient                      -            -         72 B
+mp2_lagrangian                    -            -    87.44 KiB
+mp2_pairs                         -            -    68.88 KiB
+mp2_response                      -            -    14.24 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB   579.59 KiB
+scratch (packed)         477.00 KiB   207.50 KiB            -
+  plain sum                1.27 MiB   495.00 KiB            -
+  lower bound            477.00 KiB   207.50 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.10 MiB   809.75 KiB   579.59 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 477.00 KiB, plain sum 1.27 MiB, lower bound 477.00 KiB (mp2 + mp2_df_gradient)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  mp2                    114.50 KiB at offset 362.50 KiB
+  mp2_density            186.50 KiB at offset 0 B
+  mp2_df_gradient        362.50 KiB at offset 0 B
+  mp2_lagrangian          18.75 KiB at offset 0 B
+  mp2_response            37.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 207.50 KiB, plain sum 495.00 KiB, lower bound 207.50 KiB (mp2 + mp2_df_gradient)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  mp2                     69.50 KiB at offset 138.00 KiB
+  mp2_density            141.25 KiB at offset 0 B
+  mp2_df_gradient        138.00 KiB at offset 0 B
+  mp2_gradient             4.50 KiB at offset 0 B
+  mp2_lagrangian          14.25 KiB at offset 0 B
+  mp2_response            31.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), mp2: Gpu(0), mp2_density: Gpu(0), mp2_df_gradient: Gpu(0), mp2_df_gradient: Manager(Eri), mp2_lagrangian: Gpu(0), mp2_lagrangian: Manager(Eri), mp2_pairs: Gpu(0), mp2_pairs: Manager(Eri), mp2_response: Gpu(0), mp2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== mp2_hessian.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.96 MiB     1.37 MiB          0 B
+guess                      4.50 KiB            -            -
+hessian_response                  -            -   246.45 KiB
+hessian_shell                     -            -   382.48 KiB
+metric                   105.12 KiB            -            -
+mo_store                          -            -   305.86 KiB
+mp2                               -            -        256 B
+mp2_density                       -            -    75.02 KiB
+mp2_df_gradient                   -            -   679.76 KiB
+mp2_df_hessian                    -            -     5.70 KiB
+mp2_gradient                      -            -         72 B
+mp2_hessian                       -            -     7.45 KiB
+mp2_hessian_amplitudes            -            -     1.83 MiB
+mp2_hessian_response              -            -   637.45 KiB
+mp2_lagrangian                    -            -    87.44 KiB
+mp2_pairs                         -            -    68.88 KiB
+mp2_response                      -            -    18.74 KiB
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              3.09 MiB     1.37 MiB     4.30 MiB
+scratch (packed)           3.65 MiB     1.93 MiB            -
+  plain sum                7.42 MiB     3.90 MiB            -
+  lower bound              3.65 MiB     1.93 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    135.03 MiB     3.30 MiB     4.30 MiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 3.65 MiB, plain sum 7.42 MiB, lower bound 3.65 MiB (mp2 + mp2_hessian_amplitudes)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  hessian_response       916.75 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  mp2                    114.50 KiB at offset 3.54 MiB
+  mp2_density            186.50 KiB at offset 916.75 KiB
+  mp2_df_gradient        362.50 KiB at offset 0 B
+  mp2_df_hessian         610.75 KiB at offset 0 B
+  mp2_hessian              3.00 KiB at offset 0 B
+  mp2_hessian_amplitudes     3.54 MiB at offset 0 B
+  mp2_hessian_response     1.12 MiB at offset 0 B
+  mp2_lagrangian          18.75 KiB at offset 0 B
+  mp2_response            37.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 1.93 MiB, plain sum 3.90 MiB, lower bound 1.93 MiB (mp2 + mp2_gradient + mp2_hessian_amplitudes)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  hessian_response       576.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  mp2                     69.50 KiB at offset 1.86 MiB
+  mp2_density            141.25 KiB at offset 576.25 KiB
+  mp2_df_gradient        138.00 KiB at offset 0 B
+  mp2_df_hessian         371.00 KiB at offset 0 B
+  mp2_gradient             4.50 KiB at offset 1.92 MiB
+  mp2_hessian              2.25 KiB at offset 0 B
+  mp2_hessian_amplitudes     1.86 MiB at offset 0 B
+  mp2_hessian_response   650.00 KiB at offset 0 B
+  mp2_lagrangian          14.25 KiB at offset 0 B
+  mp2_response            31.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), hessian_response: Gpu(0), hessian_response: Manager(Eri), mo_store: Gpu(0), mo_store: Manager(Eri), mp2: Gpu(0), mp2_density: Gpu(0), mp2_df_gradient: Gpu(0), mp2_df_gradient: Manager(Eri), mp2_df_hessian: Gpu(0), mp2_df_hessian: Manager(Eri), mp2_hessian: Gpu(0), mp2_hessian_amplitudes: Gpu(0), mp2_hessian_amplitudes: Manager(Eri), mp2_hessian_response: Gpu(0), mp2_hessian_response: Manager(Eri), mp2_lagrangian: Gpu(0), mp2_lagrangian: Manager(Eri), mp2_pairs: Gpu(0), mp2_pairs: Manager(Eri), mp2_response: Gpu(0), mp2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== multipoles.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+multipoles                        -            -        456 B
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB     9.63 KiB
+scratch (packed)         416.00 KiB    65.00 KiB            -
+  plain sum              580.50 KiB   141.25 KiB            -
+  lower bound            416.00 KiB    65.00 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.04 MiB   667.25 KiB     9.63 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 580.50 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 141.25 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  multipoles              45.00 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== overlap.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+overlap                    4.50 KiB            -     4.50 KiB
+outputs (sum)              4.50 KiB          0 B     4.50 KiB
+scratch (packed)           2.50 KiB     2.50 KiB            -
+  plain sum                2.50 KiB     2.50 KiB            -
+  lower bound              2.50 KiB     2.50 KiB            -
+blas workspace           128.00 MiB            -            -
+total                    128.01 MiB     2.50 KiB     4.50 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 2.50 KiB, plain sum 2.50 KiB, lower bound 2.50 KiB (overlap)
+  overlap                  2.50 KiB at offset 0 B
+scratch pinned 0: packed 2.50 KiB, plain sum 2.50 KiB, lower bound 2.50 KiB (overlap)
+  overlap                  2.50 KiB at offset 0 B
+locks declared: none
+== resources.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.51 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.64 MiB   602.25 KiB     9.19 KiB
+scratch (packed)         416.00 KiB    65.00 KiB            -
+  plain sum              580.50 KiB    96.25 KiB            -
+  lower bound            416.00 KiB    65.00 KiB            -
+blas workspace           128.00 MiB            -            -
+total                    131.04 MiB   667.25 KiB     9.19 KiB
+cap used                   4.00 GiB            -            -
+cap as written             4.00 GiB            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 580.50 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 96.25 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== rhf.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.35 MiB   602.25 KiB     9.19 KiB
+scratch (packed)         416.00 KiB    65.00 KiB            -
+  plain sum              580.50 KiB    96.25 KiB            -
+  lower bound            416.00 KiB    65.00 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.04 MiB   667.25 KiB     9.19 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 580.50 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 96.25 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== rohf.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.24 MiB   615.75 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                       13.69 KiB            -     9.19 KiB
+outputs (sum)              2.37 MiB   615.75 KiB     9.19 KiB
+scratch (packed)         416.00 KiB    65.00 KiB            -
+  plain sum              612.75 KiB   105.25 KiB            -
+  lower bound            416.00 KiB    65.00 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.06 MiB   680.75 KiB     9.19 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 612.75 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    141.00 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 105.25 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                     18.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== stability.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+stability                         -            -         48 B
+outputs (sum)              2.35 MiB   602.25 KiB     9.23 KiB
+scratch (packed)         416.00 KiB    65.00 KiB            -
+  plain sum              646.50 KiB   102.75 KiB            -
+  lower bound            416.00 KiB    65.00 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.04 MiB   667.25 KiB     9.23 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 646.50 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+  stability               66.00 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 102.75 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+  stability                6.50 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri), stability: Gpu(0), stability: Manager(Eri)
+== two_gpus.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0     device 1     pinned 1         heap
+core_hamiltonian           4.50 KiB            -            -            -            -
+eri                        1.17 MiB   310.47 KiB     1.17 MiB   310.47 KiB   291.81 KiB
+guess                      4.50 KiB            -            -            -            -
+metric                   105.12 KiB            -   105.12 KiB            -            -
+orthogonalizer             4.50 KiB            -            -            -            -
+overlap                    4.50 KiB            -            -            -            -
+scf                        9.19 KiB            -            -            -     9.19 KiB
+outputs (sum)              1.30 MiB   310.47 KiB     1.28 MiB   310.47 KiB   301.00 KiB
+scratch (packed)         416.00 KiB    65.00 KiB   404.25 KiB    21.25 KiB            -
+  plain sum              580.50 KiB    96.25 KiB   457.50 KiB    21.25 KiB            -
+  lower bound            416.00 KiB    65.00 KiB   404.25 KiB    21.25 KiB            -
+blas workspace           128.00 MiB            -   128.00 MiB            -            -
+remainder                145.91 KiB            -   145.91 KiB            -            -
+total                    129.85 MiB   375.47 KiB   129.81 MiB   331.72 KiB   301.00 KiB
+total, given back        129.85 MiB   375.47 KiB   129.81 MiB   331.72 KiB     9.19 KiB
+cap used                       none            -         none            -            -
+cap as written              default            -      default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 416.00 KiB, plain sum 580.50 KiB, lower bound 416.00 KiB (core_hamiltonian + eri + orthogonalizer)
+  core_hamiltonian         2.50 KiB at offset 413.50 KiB
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 404.25 KiB
+  overlap                  2.50 KiB at offset 404.25 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 65.00 KiB, plain sum 96.25 KiB, lower bound 65.00 KiB (core_hamiltonian + guess + metric + overlap)
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     21.25 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+scratch device 1: packed 404.25 KiB, plain sum 457.50 KiB, lower bound 404.25 KiB (eri)
+  eri                    404.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+scratch pinned 1: packed 21.25 KiB, plain sum 21.25 KiB, lower bound 21.25 KiB (eri)
+  eri                     21.25 KiB at offset 0 B
+remainder device 0: eri takes 58 of 58 units of 2576 bytes, 145.91 KiB
+remainder device 1: eri takes 58 of 58 units of 2576 bytes, 145.91 KiB
+heap of eri: 298816 bytes, 291.81 KiB, given back by its run
+locks declared: eri: Gpu(0), eri: Gpu(1), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Gpu(1), scf: Manager(Eri)

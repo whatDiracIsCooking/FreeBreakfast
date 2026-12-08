@@ -156,16 +156,20 @@ fn flattened(v: &Value) -> Vec<f64> {
 
 /// The case `name`'s config, its xyz written to a directory of the
 /// target's scratch, `calculation = "cubic"` prepended, its `[scf]` and
-/// `[hessian]` tolerances divided by [`TIGHT`], writing nothing.
+/// `[scf.response]` tolerances divided by [`TIGHT`], writing nothing. The
+/// reference's config is spelled as at its revision, the CPHF's keys in
+/// `[hessian]`, which they have left for `[scf.response]`; it is read in
+/// today's spelling, the same keys and values.
 fn config(case: &Value, name: &str) -> Config {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cubic_device_{name}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("molecule.xyz"), case["xyz"].as_str().unwrap()).unwrap();
     // FULL CHAIN: the reference's own config at tighter tolerances, an
     // SCF no run directory holds, and the chain whole is the subject.
+    let spelled = case["config"].as_str().unwrap();
     let text = format!(
         "calculation = \"cubic\"\n{}",
-        case["config"].as_str().unwrap()
+        spelled.replace("[hessian]\n", "[scf.response]\n")
     );
     let mut config = Config::parse(&text, &dir).unwrap();
     config.output = None;
@@ -173,7 +177,7 @@ fn config(case: &Value, name: &str) -> Config {
     let scf = config.options_mut::<ScfStep>();
     scf.commutator_tolerance /= TIGHT;
     scf.energy_tolerance /= TIGHT;
-    let hessian = config.options_mut::<fb_steps::HessianStep>();
+    let hessian = config.options_mut::<fb_steps::HessianResponseStep>();
     hessian.tolerance = Some(hessian.tolerance.unwrap_or(1e-10) / TIGHT);
     config
 }
@@ -404,10 +408,8 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     config.calculation = Some(Calculation::Cubic);
     // What a parsed `calculation = "cubic"` sets, set after the parse.
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
-    *config.options_mut::<fb_steps::HessianStep>() = HessianTable {
-        tolerance: Some(common::TIGHT_CPHF),
-        ..HessianTable::default()
-    };
+    *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
+    config.options_mut::<HessianResponseStep>().tolerance = Some(common::TIGHT_CPHF);
     *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();
     if let Some(t) = t {
         config.options_mut::<EriStep>().schwarz_threshold = t;

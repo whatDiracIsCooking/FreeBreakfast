@@ -344,6 +344,18 @@ three steps today. In milestone 2:
   and requests"), and a value the user set is kept. `Options` stays a
   plain `Default`.
 
+**Built (#2923).** The three tables' `Options` are
+`HessianResponseTable` (`[scf.response]`), `HessianShellTable`
+(`[hessian_shell]`) and `Mp2ResponseTable` (`[mp2_response]`), each in
+an `options` module beside its step; the sum reads the moments' order
+from `HessianResponseOutput::highest`, and its budget, which has no
+`Output` to read, from `[scf.response]`. A moved key is refused by
+`fb-steps`' `bus` module from one list beside the retired keys', the
+old table, the key and its new spelling, at the key's line:
+`config:<line>: [hessian] tolerance is now [scf.response] tolerance`.
+Where a calculation does not read a dotted table, its refusal names the
+dotted table, not the head it made.
+
 ## The trait, item by item
 
 A step implements two traits, split by what each may name, and no more.

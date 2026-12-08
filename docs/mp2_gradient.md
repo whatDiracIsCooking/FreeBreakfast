@@ -13,7 +13,7 @@ has a row in [`rules.md`](rules.md), "The DF-MP2 gradient".
 
 | Question | Decision | Why |
 |---|---|---|
-| The config | `calculation = "mp2_gradient"`, reading the `[mp2]` table (`frozen_core`, `mem_per_gpu`, and the Z-vector's `response_tolerance`) and `[gradient]`'s `terms`; the gradient's files are the `mp2_gradient` step's table's, `[mp2_gradient]` | No new options table and no new aux set: the steps read the SCF's `EriManager` ([`mp2.md`](mp2.md), "The energy"). A step's files are its own table's ([`step_files.md`](step_files.md), "Config"), so `[gradient]`'s `load` and `write`, the DF-RHF `gradient` step's, are refused beside the calculation rather than read for another step |
+| The config | `calculation = "mp2_gradient"`, reading the `[mp2]` table (`frozen_core`, `mem_per_gpu`), `[mp2_response]` (the Z-vector's `tolerance`) and `[gradient]`'s `terms`; the gradient's files are the `mp2_gradient` step's table's, `[mp2_gradient]` | No new method table and no new aux set: the steps read the SCF's `EriManager` ([`mp2.md`](mp2.md), "The energy"). A step's files are its own table's ([`step_files.md`](step_files.md), "Config"), so `[gradient]`'s `load` and `write`, the DF-RHF `gradient` step's, are refused beside the calculation rather than read for another step |
 | The three-center term | One pass two over the total Γ, no HF fast path beside a general one. Pass two's store is `n_aux × n_occ × k` against a right factor of k columns, with a list of Coulomb pairs. The DF-RHF gradient is k = `n_occ` with one pair; this chain is k = `n_mo` with two | The gradient is linear in Γ, so `ssgeri3` is swept once. `df_gradient` as a step does not run in this chain |
 | The density phase's walk | By occupied block I over every active orbital, not `I ≥ J` (#2664) | P_ij's share of a row needs the row's tiles against every block J together ("The amplitudes and the densities"), and a tile formed once is held by the one task that formed it. The `I ≥ J` walk forms a tile for one of its two rows, so the other's P_ij share wants it formed again, every ordered tile as this walk forms them, or held across tasks, the whole t, `n_act² n_vir²` doubles, 32.5 GiB at gly10. Its Γ_J written by two tasks would reduce as the pair phase's energies do, a share a block pair added on the host in pair order, but no flop is saved for it to serve. The only tile a row holds twice is in its own diagonal block, `w / (2 n_act)` of V's gemms, under 1 % of the phase at gly10's widths of 4 to 6. Each Γ_I is one task's and written once, so the result does not depend on the GPU count by construction |
 | What the Lagrangian reads | AO B, in two passes of one call, with no `(ab\|Q)` store and not #2490's MO store | Reading the MO store where a run has built it is a later change |
@@ -330,17 +330,19 @@ of the SCF's density and of the relaxed one, `D + P_AO`, from the same
 moment matrices after `mp2_response` (`multipoles.json`'s `scf` and `mp2`
 records, [`step_files.md`](step_files.md), "Files"). `"mp2"` has no
 relaxed density, and its `multipoles.json` holds the SCF's record alone. It reads `[mp2]` ([`mp2.md`](mp2.md),
-"Config") with one more key, and `[gradient]`'s `terms`, `load` and
-`write` ([`gradient.md`](gradient.md), "Config"):
+"Config"), `[mp2_response]`, the `mp2_response` step's, and `[gradient]`'s
+`terms`, `load` and `write` ([`gradient.md`](gradient.md), "Config"):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[mp2] response_tolerance` | 1e-10 | The Z-vector's stopping rule, an absolute bound on the recurrence's residual norm, as the CPHF's is |
+| `[mp2_response] tolerance` | 1e-10 | The Z-vector's stopping rule, an absolute bound on the recurrence's residual norm, as the CPHF's is |
 
 Setup refuses what `"mp2"` and `"gradient"` refuse, a
-`response_tolerance` that is not positive, `InvalidConfig` naming the
-key, and a `load` or `write` in `[gradient]`, `InvalidConfig` at that
-table's line. Each of the five steps has its `[<step>]` table of `load`
+`[mp2_response] tolerance` that is not positive, `InvalidConfig` naming
+the key, and a `load` or `write` in `[gradient]`, `InvalidConfig` at
+that table's line. `[mp2] response_tolerance`, where the key was, is
+refused by name at its line, saying it is `[mp2_response] tolerance`
+now ([`step.tmp.md`](step.tmp.md), "A key lives with its step"). Each of the five steps has its `[<step>]` table of `load`
 and `write`; `mp2_gradient` writes `gradient.npy` and `gradient.json` as
 the RHF gradient does ([`gradient.md`](gradient.md), "What a run
 writes"), with the response's residual beside the SCF's as

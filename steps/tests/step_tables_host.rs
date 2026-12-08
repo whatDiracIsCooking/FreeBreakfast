@@ -20,10 +20,11 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, DfGradientStep, DfHessianStep, EriStep, GradientStep, GuessStep,
-    HessianResponseStep, HessianShellStep, HessianStep, LocalizationStep, MainBus, MetricStep,
-    MoStoreStep, Mp2DensityStep, Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep,
-    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep,
-    Mp2PairsStep, Mp2ResponseStep, Mp2Step, MultipolesStep, OneElectronGradientStep,
+    HessianResponseStep, HessianResponseTable, HessianShellStep, HessianShellTable, HessianStep,
+    HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep,
+    Mp2DfGradientStep, Mp2DfHessianStep, Mp2GradientStep, Mp2HessianAmplitudesStep,
+    Mp2HessianResponseStep, Mp2HessianStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep,
+    Mp2ResponseTable, Mp2Step, Mp2Table, MultipolesStep, OneElectronGradientStep,
     OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
@@ -60,7 +61,10 @@ const STEPS: [&str; 29] = [
     <Mp2HessianStep as Step<MainBus>>::NAME,
 ];
 
-/// The steps whose table holds `load` and `write` alone, new with them.
+/// The steps whose table was new with `load` and `write`, each read where
+/// its step is planned and planning nothing; `hessian_response`'s,
+/// `[scf.response]`, `hessian_shell`'s and `mp2_response`'s tune their
+/// steps too, the rest hold `load` and `write` alone.
 const STEP_TABLES: [&str; 21] = [
     "overlap",
     "core_hamiltonian",
@@ -134,6 +138,16 @@ fn bases() -> Vec<(Option<&'static str>, String)> {
     bases
 }
 
+/// The table of the step named `step`: its name, but the steps bound to
+/// the SCF's solution, whose tables are dotted under `[scf]`.
+fn table(step: &str) -> String {
+    match step {
+        "stability" | "localization" => format!("scf.{step}"),
+        "hessian_response" => "scf.response".to_owned(),
+        _ => step.to_owned(),
+    }
+}
+
 /// The workspace's `tests/data`, which `h2o.xyz` is read against.
 fn dir() -> PathBuf {
     common::geometry("h2o.xyz").parent().unwrap().to_owned()
@@ -162,10 +176,7 @@ fn every_planned_step_has_a_table() {
     for (calculation, base) in bases().into_iter().filter(|(c, _)| c.is_some()) {
         for step in planned(&base) {
             assert!(STEPS.contains(&step), "{step} is no step of the list");
-            let table = match step {
-                "stability" | "localization" => format!("scf.{step}"),
-                _ => step.to_owned(),
-            };
+            let table = table(step);
             // `[eri]`, which the base spells, takes the key in place.
             let header = format!("[{table}]\n");
             let text = if base.contains(&header) {
@@ -179,14 +190,14 @@ fn every_planned_step_has_a_table() {
     }
 }
 
-/// A step's table holds `load` and `write` alone: another key, even one
-/// of another table's, is refused at its line.
+/// A step's table refuses a key it does not hold, even one of another
+/// table's, at its line.
 #[test]
 fn a_step_table_holds_load_and_write_alone() {
     let base = format!("calculation = \"hessian\"\n{MOLECULE}{ERI}");
     let line = base.matches('\n').count() + 2;
     for step in STEP_TABLES {
-        let text = format!("{base}[{step}]\nfp32_copy = true\n");
+        let text = format!("{base}[{}]\nfp32_copy = true\n", table(step));
         let error = Config::parse(&text, &dir()).unwrap_err();
         assert!(
             error
@@ -251,7 +262,8 @@ fn each_step_table_is_read_where_its_step_is_planned() {
         let steps = planned(&base);
         let line = base.matches('\n').count() + 1;
         for step in STEP_TABLES {
-            let text = format!("{base}[{step}]\nload = true\nwrite = true\n");
+            let table = table(step);
+            let text = format!("{base}[{table}]\nload = true\nwrite = true\n");
             if steps.contains(&step) {
                 let config = parse(&text);
                 assert!(config.loads(step) && config.writes(step), "{text}");
@@ -260,7 +272,7 @@ fn each_step_table_is_read_where_its_step_is_planned() {
                 assert!(
                     error
                         .message
-                        .starts_with(&format!("config:{line}: [{step}] is set")),
+                        .starts_with(&format!("config:{line}: [{table}] is set")),
                     "{calculation:?}: {}",
                     error.message
                 );
@@ -279,7 +291,7 @@ fn a_step_table_plans_nothing() {
         let steps = planned(&base);
         let mut text = base.clone();
         for step in STEP_TABLES.iter().filter(|s| steps.contains(s)) {
-            text.push_str(&format!("[{step}]\nwrite = true\n"));
+            text.push_str(&format!("[{}]\nwrite = true\n", table(step)));
         }
         // `calculation = "guess"` plans the guess alone, which has none.
         if text == base {
@@ -287,4 +299,165 @@ fn a_step_table_plans_nothing() {
         }
         assert_eq!(planned(&text), steps, "{calculation:?}");
     }
+}
+
+/// A key lives in the table of the step that reads it (`docs/rules.md`,
+/// "The step contract", the keys' row): `[scf.response]` parses beside a
+/// key of `[scf]`, each its own; a top-level `[hessian_response]` is
+/// refused at its line, giving the dotted spelling; and each key moved
+/// out of `[hessian]` and `[mp2]` parses in its new table and is refused
+/// under its old one at its line, the message naming the new table and
+/// key, not an unknown field.
+#[test]
+fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
+    let hessian = format!("calculation = \"hessian\"\n{MOLECULE}{ERI}");
+    let text = format!("{hessian}[scf]\nmax_iterations = 7\n[scf.response]\nmax_iterations = 9\n");
+    let config = parse(&text);
+    assert_eq!(config.options::<ScfStep>().max_iterations, 7);
+    assert_eq!(config.options::<HessianResponseStep>().max_iterations, 9);
+    let line = hessian.matches('\n').count() + 1;
+    let error = Config::parse(&format!("{hessian}[hessian_response]\n"), &dir()).unwrap_err();
+    assert_eq!(
+        error.message,
+        format!("config:{line}: [hessian_response] is spelled [scf.response]")
+    );
+
+    let mp2 = format!("calculation = \"mp2_hessian\"\n{MOLECULE}{ERI}");
+    // Each moved key: the base it is read under, its old table and key,
+    // its new table and key, a value off the default, and the new table's
+    // options and defaults, as `Debug` prints them.
+    type Options = fn(&Config) -> [String; 2];
+    let response: Options = |c| {
+        let table = c.options::<HessianResponseStep>();
+        [table, &HessianResponseTable::default()].map(|t| format!("{t:?}"))
+    };
+    let shell: Options = |c| {
+        let table = c.options::<HessianShellStep>();
+        [table, &HessianShellTable::default()].map(|t| format!("{t:?}"))
+    };
+    let mp2_response: Options = |c| {
+        let table = c.options::<Mp2ResponseStep>();
+        [table, &Mp2ResponseTable::default()].map(|t| format!("{t:?}"))
+    };
+    for (base, old, old_key, new, new_key, value, options) in [
+        (
+            &hessian,
+            "hessian",
+            "tolerance",
+            "scf.response",
+            "tolerance",
+            "1e-8",
+            response,
+        ),
+        (
+            &hessian,
+            "hessian",
+            "max_iterations",
+            "scf.response",
+            "max_iterations",
+            "9",
+            response,
+        ),
+        (
+            &hessian,
+            "hessian",
+            "mo_store_product",
+            "scf.response",
+            "mo_store_product",
+            "false",
+            response,
+        ),
+        (
+            &hessian,
+            "hessian",
+            "explicit_orbital_hessian",
+            "scf.response",
+            "explicit_orbital_hessian",
+            "true",
+            response,
+        ),
+        (
+            &hessian,
+            "hessian",
+            "moment_derivatives",
+            "scf.response",
+            "moment_derivatives",
+            "2",
+            response,
+        ),
+        (
+            &hessian,
+            "hessian",
+            "one_electron_bytes",
+            "hessian_shell",
+            "one_electron_bytes",
+            "0",
+            shell,
+        ),
+        (
+            &mp2,
+            "mp2",
+            "response_tolerance",
+            "mp2_response",
+            "tolerance",
+            "1e-8",
+            mp2_response,
+        ),
+    ] {
+        let config = parse(&format!("{base}[{new}]\n{new_key} = {value}\n"));
+        let [set, default] = options(&config);
+        assert_ne!(set, default, "[{new}] {new_key} = {value}");
+        assert_eq!(
+            format!("{:?}", config.options::<HessianStep>()),
+            format!("{:?}", HessianTable::default())
+        );
+        assert_eq!(
+            format!("{:?}", config.options::<Mp2Step>()),
+            format!("{:?}", Mp2Table::default())
+        );
+        let text = format!("{base}[{old}]\n{old_key} = {value}\n");
+        let error = Config::parse(&text, &dir()).unwrap_err();
+        let line = base.matches('\n').count() + 2;
+        assert_eq!(
+            error.message,
+            format!("config:{line}: [{old}] {old_key} is now [{new}] {new_key}")
+        );
+    }
+}
+
+/// Every example's budget table over a dry plan, line for line as before
+/// the keys moved (`steps/tests/data/dry_budgets.txt`, written from main
+/// at c5f04cd1 with each example in its spelling then): the same steps
+/// at the same lengths, the `host:` line, which reads the machine's free
+/// memory, left out. `FB_WRITE_DRY_BUDGETS=1` writes the file instead.
+#[test]
+fn every_examples_dry_budget_is_as_before() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&examples)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .collect();
+    names.sort();
+    let mut text = String::new();
+    for path in names {
+        let mut config = Config::read(&path).unwrap();
+        config.output = None;
+        let run = fb_steps::run(config, Backing::Dry).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy();
+        text.push_str(&format!("== {name}\n"));
+        // The host line weighs the plan against the machine's free memory.
+        for line in run.table.lines().filter(|l| !l.starts_with("host:")) {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let golden =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry_budgets.txt");
+    if std::env::var_os("FB_WRITE_DRY_BUDGETS").is_some_and(|v| v == "1") {
+        std::fs::write(&golden, &text).unwrap();
+        return;
+    }
+    let before = std::fs::read_to_string(&golden).unwrap();
+    assert!(text == before, "the dry budgets moved:\n{text}");
 }

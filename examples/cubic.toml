@@ -14,10 +14,10 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"
 
-[eri]                  # required by "cubic"; [scf], [gradient] and the rest of [hessian] keep their defaults
+[eri]                  # required by "cubic"; [scf], [gradient], [hessian] and the rest of [scf.response] keep their defaults
 aux_basis = "cc-pvdz-jkfit"
 
-[hessian]              # optional
+[scf.response]         # optional, the Hessian's CPHF
 tolerance = 1e-10      # unset, 1e-10 here (1e-6 under "hessian"): the cubic's steps request it, first order in the CPHF's residual
 
 [one_electron_cubic]   # load: read E3's and E2's one-electron terms from the input's files; write: them, off by default

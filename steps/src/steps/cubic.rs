@@ -604,10 +604,10 @@ mod tests {
         };
         assert_eq!(request, first);
         let shared = fb_core_gpu::flow::Bus::shared(&**run.plan.bus());
-        let set = shared.options::<crate::HessianStep>().tolerance;
+        let set = shared.options::<crate::HessianResponseStep>().tolerance;
         assert_eq!(request.tolerance(set), 1e-10, "unset: the tightest ceiling");
-        let kept = config(&format!("{}[hessian]\ntolerance = 1e-8\n", text("")));
-        let set = kept.options::<crate::HessianStep>().tolerance;
+        let kept = config(&format!("{}[scf.response]\ntolerance = 1e-8\n", text("")));
+        let set = kept.options::<crate::HessianResponseStep>().tolerance;
         assert_eq!(request.tolerance(set), 1e-8, "set: as given");
 
         let refused = |t: String, kind: ErrorKind, key: &str| {

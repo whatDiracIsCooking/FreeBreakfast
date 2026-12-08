@@ -43,8 +43,8 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, HessianStep, MainBus, Mp2Step, Run, ScfStep, plan,
-    run,
+    Calculation, Config, EriManager, EriStep, HessianResponseStep, MainBus, Mp2Step, Run, ScfStep,
+    plan, run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -64,7 +64,7 @@ static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::Allo
 /// within a few 1e-11 (`chain_device.rs`).
 pub const ENERGY_BAR: f64 = 1e-9;
 
-/// The CPHF tolerance the reference cases keep, `[hessian] tolerance`
+/// The CPHF tolerance the reference cases keep, `[scf.response] tolerance`
 /// before the stationary forms loosened its default (`docs/hessian.md`,
 /// "The bars"): U is held to PySCF's at first order in it, and the
 /// stretched dimer's bars carry each column's residual through U.
@@ -244,7 +244,7 @@ pub fn loaded(case: &str, calculation: Calculation) -> Config {
     );
     config.options_mut::<ScfStep>().load = true;
     if calculation == Calculation::Hessian {
-        config.options_mut::<HessianStep>().tolerance = Some(TIGHT_CPHF);
+        config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
     }
     config
 }
@@ -592,7 +592,7 @@ pub fn bytes_of(value: &str) -> u64 {
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) or a reference's.
 pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
     config.calculation = Some(Calculation::Mp2Hessian);
-    config.options_mut::<HessianStep>().tolerance = Some(TIGHT_CPHF);
+    config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }

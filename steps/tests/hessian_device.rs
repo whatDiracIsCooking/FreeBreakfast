@@ -947,10 +947,10 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
 
 /// What a Hessian run left for the CPHF's default against a tight solve:
 /// the response part H_resp and the moments' derivatives through
-/// `[hessian] moment_derivatives`, the largest coordinate residual and
+/// `[scf.response] moment_derivatives`, the largest coordinate residual and
 /// each order's moments' largest, the most sweeps a batch took, and the
 /// singlet orbital Hessian's lowest eigenvalue less its Davidson
-/// residual, when the run checked its stability; at `[hessian]
+/// residual, when the run checked its stability; at `[scf.response]
 /// tolerance`. And what the bar's rounding reads: `√(n_aux n_ao²)`, the
 /// length of the J/K pass's sums behind each element of `M U`; `n_vir
 /// n_occ`, a column's; the largest `‖U^x‖`; the largest `ε_a − ε_i`, M's
@@ -970,15 +970,15 @@ struct Solved {
     norms: Vec<f64>,
 }
 
-/// The skew water's Hessian at `[hessian] tolerance` `tolerance`, or at
-/// its default for `None`, and `[hessian] moment_derivatives` `highest`,
+/// The skew water's Hessian at `[scf.response] tolerance` `tolerance`, or at
+/// its default for `None`, and `[scf.response] moment_derivatives` `highest`,
 /// its SCF loaded, with the stability check when `stability`.
 fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved {
     let case = case("h2o");
     let mut config = common::loaded(fixture(&case), Calculation::Hessian);
     // A Hessian alone requests no ceiling: the default, 1e-6, where unset.
     let tolerance = fb_steps::ResponseRequest::default().tolerance(tolerance);
-    let table = config.options_mut::<fb_steps::HessianStep>();
+    let table = config.options_mut::<fb_steps::HessianResponseStep>();
     table.tolerance = Some(tolerance);
     table.moment_derivatives = highest;
     if stability {
@@ -1050,7 +1050,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
 
 /// **The CPHF at its default tolerance against a tight solve** (#2484,
 /// #2662, `docs/hessian.md`, "The bars"): the skew water's response part
-/// H_resp and dipole derivative with `[hessian] tolerance` at its default
+/// H_resp and dipole derivative with `[scf.response] tolerance` at its default
 /// against the same at [`common::TIGHT_CPHF`], one run each. They are what
 /// reads the tolerance: the other four terms and the dipole derivative's
 /// host terms take no U, and the explicit pass's atomic sums move them
@@ -1124,7 +1124,7 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative
     assert!(!d_off.is_nan() && d_off <= d_bar, "{report}");
 }
 
-/// The skew water's quadrupole and octupole derivatives, `[hessian]
+/// The skew water's quadrupole and octupole derivatives, `[scf.response]
 /// moment_derivatives = 3`, its SCF loaded and the CPHF at
 /// [`common::TIGHT_CPHF`], against PySCF's
 /// (`data/dipole_derivative_reference.py`), and their translational sum
@@ -1148,7 +1148,7 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
     let reference = dipole_case("h2o");
     let mut config = config(&case, false);
     config
-        .options_mut::<fb_steps::HessianStep>()
+        .options_mut::<fb_steps::HessianResponseStep>()
         .moment_derivatives = 3;
     let found = hessian_on(config, &case, false, &[0], None, 2).0;
     let n_atom = case["atoms"].as_array().unwrap().len();
@@ -1208,8 +1208,8 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
 
 /// **The quadrupole's and the octupole's derivatives at the CPHF's
 /// default against a tight solve** (#2699, `docs/hessian.md`,
-/// "Intensities", "The bars"): the skew water's, `[hessian]
-/// moment_derivatives = 3`, its SCF loaded, at the default `[hessian]
+/// "Intensities", "The bars"): the skew water's, `[scf.response]
+/// moment_derivatives = 3`, its SCF loaded, at the default `[scf.response]
 /// tolerance` against the same at [`common::TIGHT_CPHF`], one run each.
 /// Each order's moments are response columns of their own, read in the
 /// stationary form as the dipole's are, so the bar is the dipole's of

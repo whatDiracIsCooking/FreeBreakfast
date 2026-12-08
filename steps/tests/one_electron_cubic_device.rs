@@ -20,7 +20,7 @@
 //!   step has no truncation and its error is rounding: a Hessian of
 //!   elements of a few to ten hartree/bohr² at the displaced weights,
 //!   about `n_ao² ε` of it, 1e-12, summed over three splits.
-//! - **The batched store**, `[hessian] one_electron_bytes = 0`: the
+//! - **The batched store**, `[hessian_shell] one_electron_bytes = 0`: the
 //!   second derivatives built and contracted one atom at a time and the
 //!   weights one coordinate at a time, against the whole store's run
 //!   within 1e-10 of each term's largest element. The key also builds
@@ -257,7 +257,8 @@ fn the_skew_waters_one_electron_cubic_terms_match_their_definitions() {
 fn the_batched_store_gives_the_whole_stores_terms() {
     let (whole, _) = executed(|_| {});
     let (batched, _) = executed(|c| {
-        c.options_mut::<fb_steps::HessianStep>().one_electron_bytes = Some(0);
+        c.options_mut::<fb_steps::HessianShellStep>()
+            .one_electron_bytes = Some(0);
     });
     assert!(
         batched.output(HessianShellStep).kinetic().is_empty(),

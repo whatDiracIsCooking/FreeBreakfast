@@ -84,9 +84,9 @@ fn the_pass_reports_its_three_passes_and_their_stages() {
 }
 
 /// Water's `calculation = "hessian"`, whose plan builds the MO store
-/// (`[hessian] mo_store_product`, the default): `df_gradient`'s rows are
+/// (`[scf.response] mo_store_product`, the default): `df_gradient`'s rows are
 /// the fit and pass two alone, no `pass one`, the pass taking A and u from
-/// the store's occupied block; `[hessian] tolerance` loosened, since the
+/// the store's occupied block; `[scf.response] tolerance` loosened, since the
 /// response after it is not what is read. No time is held to a bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -95,7 +95,7 @@ fn a_hessian_runs_its_gradient_from_the_mo_store_with_no_pass_one() {
     // and the rows are its `df_gradient`'s.
     let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                [hessian]\ntolerance = 1e-2\n";
+                [scf.response]\ntolerance = 1e-2\n";
     let geometries = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let mut config = fb_steps::Config::parse(text, &geometries).unwrap();
     config.output = None;

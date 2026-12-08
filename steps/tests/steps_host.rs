@@ -571,10 +571,10 @@ fn an_optional_tables_refusal_names_the_file_and_the_tables_line() {
         ),
         (
             "hessian_iterations.toml",
-            format!("{eri}[scf]\n[hessian]\nmax_iterations = 0\n"),
+            format!("{eri}[scf]\n[scf.response]\nmax_iterations = 0\n[hessian]\n"),
             8,
             ErrorKind::InvalidConfig,
-            "[hessian] max_iterations is at least 1",
+            "[scf.response] max_iterations is at least 1",
         ),
         (
             "metric_conventional.toml",
@@ -1455,8 +1455,8 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     // A store not held whole has no files to write.
     let error = hessian_shell_plan(
         "benzene.xyz",
-        "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\none_electron_bytes = 0\n\
-         [hessian_shell]\nwrite = true\n",
+        "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[hessian]\n[hessian_shell]\n\
+         one_electron_bytes = 0\nwrite = true\n",
     )
     .budget(&Executor::new(2))
     .unwrap_err();
@@ -1464,7 +1464,7 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     assert!(error.message.contains("load or write"), "{}", error.message);
 }
 
-/// `calculation = "hessian"` with `[hessian] one_electron_bytes = 0`,
+/// `calculation = "hessian"` with `[hessian_shell] one_electron_bytes = 0`,
 /// dry, the path past the host cap the key forces on the water: an atom
 /// a run (`HessianLayout::batches`), `hessian_shell`'s heap short of the
 /// second derivatives' `2 invariant_len + potential_len` doubles and S's,
@@ -1485,7 +1485,7 @@ fn past_the_cap_one_electron_hessian_builds_the_second_derivatives_a_run_at_a_ti
         plan
     };
     let whole = budgeted("");
-    let runs = budgeted("[hessian]\none_electron_bytes = 0\n");
+    let runs = budgeted("[hessian_shell]\none_electron_bytes = 0\n");
     let shared = runs.bus().shared();
     let layout = HessianLayout::new(
         &shared.basis,
@@ -1583,11 +1583,9 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let (_, config) = hessian_config("h2o_hessian.toml", 1, "");
     let config = config.unwrap();
-    let table = config.options::<fb_steps::HessianStep>();
-    assert_eq!(
-        (table.terms, table.tolerance, table.max_iterations),
-        (false, None, 100)
-    );
+    let table = config.options::<fb_steps::HessianResponseStep>();
+    assert_eq!((table.tolerance, table.max_iterations), (None, 100));
+    assert!(!config.options::<fb_steps::HessianStep>().terms);
     assert!(!config.options::<fb_steps::GradientStep>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
@@ -1675,7 +1673,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let [st, v] = dims.hessian_shell;
     let [st1, v1, m1] = dims.hessian_shell_first;
     let store = 2 * st + v + 2 * st1 + v1 + m1;
-    // The MO store's blocks and its build's chunk, `[hessian]
+    // The MO store's blocks and its build's chunk, `[scf.response]
     // mo_store_product`'s by default.
     let mo_store: usize = EriManager::mo_store_lens(q, (o, n - o)).map_or(0, |l| l.iter().sum());
     let heap = 4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store + mo_store;
@@ -1751,12 +1749,16 @@ fn the_hessians_refusals() {
     let at = format!("{}:11: unknown field `term`", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
 
-    let (path, config) = hessian_config("h2o_hessian_zero.toml", 1, "[hessian]\ntolerance = 0.0\n");
+    let (path, config) = hessian_config(
+        "h2o_hessian_zero.toml",
+        1,
+        "[scf.response]\ntolerance = 0.0\n",
+    );
     let Err(error) = MainBus::setup(config.unwrap(), Backing::Dry) else {
         panic!("a tolerance of 0");
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    let at = format!("{}:10: [hessian] tolerance = 0", path.display());
+    let at = format!("{}:10: [scf.response] tolerance = 0", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
 
     let (_, config) = hessian_config("h2o_hessian_two.toml", 1, "[resources]\ndevices = [0, 0]\n");
@@ -1817,7 +1819,7 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
             // orbital Hessian's triangle too (`docs/mp2_hessian.md`,
             // "Config").
             config
-                .options_mut::<fb_steps::HessianStep>()
+                .options_mut::<fb_steps::HessianResponseStep>()
                 .explicit_orbital_hessian = Some(false);
         }
         let mut dag = Dag::new();
@@ -2091,17 +2093,18 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
     );
 }
 
-/// `[hessian]`'s values refused at their line: a `cross_pair_threshold`
-/// not positive and a `moment_derivatives` past the octupole
-/// `InvalidConfig`; and a `cross_pair_threshold` beside `calculation =
-/// "mp2_hessian"`, whose cross terms are over every pair, `Unsupported`.
+/// The Hessian's values refused at their line: a `[hessian]
+/// cross_pair_threshold` not positive and a `[scf.response]
+/// moment_derivatives` past the octupole `InvalidConfig`; and a
+/// `cross_pair_threshold` beside `calculation = "mp2_hessian"`, whose
+/// cross terms are over every pair, `Unsupported`.
 #[test]
 fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
     for (what, calculation, key, kind, names) in [
         (
             "a negative threshold",
             "hessian",
-            "cross_pair_threshold = -1.0",
+            "[hessian]\ncross_pair_threshold = -1.0",
             ErrorKind::InvalidConfig,
             &[
                 "[hessian] cross_pair_threshold = -1",
@@ -2111,14 +2114,14 @@ fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
         (
             "the hexadecapole",
             "hessian",
-            "moment_derivatives = 4",
+            "[scf.response]\nmoment_derivatives = 4",
             ErrorKind::InvalidConfig,
-            &["[hessian] moment_derivatives = 4, not between 1"][..],
+            &["[scf.response] moment_derivatives = 4, not between 1"][..],
         ),
         (
             "a threshold under the MP2 Hessian",
             "mp2_hessian",
-            "cross_pair_threshold = 1e-6",
+            "[hessian]\ncross_pair_threshold = 1e-6",
             ErrorKind::Unsupported,
             &["[hessian] cross_pair_threshold beside calculation = \"mp2_hessian\""][..],
         ),
@@ -2127,7 +2130,7 @@ fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
             &format!("h2o_hessian_{}.toml", what.replace(' ', "_")),
             calculation,
             None,
-            &format!("[hessian]\n{key}\n"),
+            &format!("{key}\n"),
         );
         refused_naming(what, config, kind, names);
     }
@@ -2151,7 +2154,7 @@ fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
         (
             "the MO store",
             "hessian",
-            "[hessian]\nmo_store_product = true\n",
+            "[scf.response]\nmo_store_product = true\n",
             &[
                 "the mo_store step needs an occupied and a virtual orbital",
                 "1 of 1",

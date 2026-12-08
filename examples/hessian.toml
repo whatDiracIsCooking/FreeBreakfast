@@ -15,6 +15,7 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 
 [hessian_shell]        # the one-electron second derivatives by shell pair, built beside the SCF; load: read them from the input's files; write: them, off by default
+one_electron_bytes = 268435456  # absent, the one-electron second derivatives are held whole when they fit the host cap, else built and contracted in runs of atoms of 256 MiB; set, held whole only within it, and S's, T's and V's first derivatives too, past it built by hessian_response
 load = false
 write = false
 
@@ -26,22 +27,21 @@ write = false
 load = false
 write = false
 
-[mo_store]             # load: read the MO store's three blocks from the input, beside [scf] load; write: them, off by default; planned when [hessian] mo_store_product or the explicit orbital Hessian asks, refused where neither does
+[mo_store]             # load: read the MO store's three blocks from the input, beside [scf] load; write: them, off by default; planned when [scf.response] mo_store_product or the explicit orbital Hessian asks, refused where neither does
 load = false
 write = false
 
-[hessian_response]     # load: read the response part, U, B, the residuals, the MO stacks and hessian_response.json from the input; write: them, off by default
+[scf.response]         # the Hessian's CPHF, hessian_response's table; load: read the response part, U, B, the residuals, the MO stacks and hessian_response.json from the input; write: them, off by default
+tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, the default
+max_iterations = 100   # the most CPHF sweeps a batch takes, the default
+moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
+explicit_orbital_hessian = false  # absent by default: off here, and under "mp2_hessian" on where it and the MO store fit the host cap; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
+mo_store_product = true  # default true: the CPHF's products and G(D_S^x) from the MO store's blocks, a plan past the host cap with the store refused naming the key, its bytes and the cap; false: a J/K pass over the fitted tensor
 load = false
 write = false
 
 [hessian]              # optional
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
-tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, the default
-max_iterations = 100   # the most CPHF sweeps a batch takes, the default
-moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
-one_electron_bytes = 268435456  # absent, the one-electron second derivatives are held whole when they fit the host cap, else built and contracted in runs of atoms of 256 MiB; set, held whole only within it, and S's, T's and V's first derivatives too, past it built by hessian_response
-explicit_orbital_hessian = false  # absent by default: off here, and under "mp2_hessian" on where it and the MO store fit the host cap; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
 cross_pair_threshold = 1e-6  # absent by default: df_hessian's cross terms over every occupied pair; set, over Pipek-Mezey orbitals sorted along the molecule, a batch's rows past the last pair whose fitted norm ||L^-1 (ij|P)|| reaches it dropped
-mo_store_product = true  # default true: the CPHF's products and G(D_S^x) from the MO store's blocks, a plan past the host cap with the store refused naming the key, its bytes and the cap; false: a J/K pass over the fitted tensor
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default
 write = true

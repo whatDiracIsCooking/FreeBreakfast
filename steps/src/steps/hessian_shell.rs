@@ -17,7 +17,7 @@
 //! "The threads").
 //!
 //! **Past the host cap** (`docs/hessian.md`, "The one-electron store"),
-//! or past `[hessian] one_electron_bytes` when it is set, the step holds
+//! or past `[hessian_shell] one_electron_bytes` when it is set, the step holds
 //! the first derivatives and `M¹` alone, what `hessian_response` gathers,
 //! and builds no second derivative: `one_electron_hessian` builds and
 //! contracts them a run of atoms at a time ([`second_derivative_runs`]),
@@ -37,6 +37,8 @@
 //! the geometry, at the same threshold, and the generic load reads the
 //! stores in place of the build. A step that holds no second or no first derivative has no
 //! files: its plan's `load` or `write` is refused.
+
+pub mod options;
 
 use std::ops::Range;
 
@@ -162,7 +164,7 @@ fn bytes(lengths: &[usize]) -> Option<u64> {
         .and_then(|len| len.checked_mul(size_of::<f64>() as u64))
 }
 
-/// The most a run of the second derivatives holds with `[hessian]
+/// The most a run of the second derivatives holds with `[hessian_shell]
 /// one_electron_bytes` absent, bytes: 256 MiB, under gly5's whole store
 /// (335 MB) and about a tenth of gly10's.
 pub(crate) const RUN_BYTES: u64 = 256 << 20;
@@ -171,13 +173,13 @@ pub(crate) const RUN_BYTES: u64 = 256 << 20;
 /// second derivatives in, `layout`'s at the run's limit
 /// ([`HessianLayout::batches`]), or `None` when this step holds them
 /// whole: every store fits the host cap, and the second derivatives
-/// `[hessian] one_electron_bytes` when it is set (the module doc's "Past
+/// `[hessian_shell] one_electron_bytes` when it is set (the module doc's "Past
 /// the host cap").
 pub(crate) fn second_derivative_runs(
     shared: &Shared,
     layout: &HessianLayout,
 ) -> Option<Vec<Range<usize>>> {
-    let limit = shared.options::<crate::HessianStep>().one_electron_bytes;
+    let limit = shared.options::<HessianShellStep>().one_electron_bytes;
     let lengths = lengths(&shared.dims);
     let whole = bytes(&lengths).is_some_and(|b| b <= shared.host_cap)
         && limit.is_none_or(|l| bytes(&lengths[..3]).is_some_and(|b| b <= l));
@@ -190,12 +192,12 @@ pub(crate) fn second_derivative_runs(
 
 /// Whether the step holds S's, T's and V's first derivatives, which
 /// `hessian_response` gathers: they and `M¹` fit the host cap, and S's,
-/// T's and V's `[hessian] one_electron_bytes` when it is set. Otherwise
+/// T's and V's `[hessian_shell] one_electron_bytes` when it is set. Otherwise
 /// the step holds `M¹` alone of the first derivatives and the response
 /// builds each batch's S^x, T^x and V^x (the module doc's "Past the host
 /// cap"). The second derivatives leave first ([`second_derivative_runs`]).
 pub(crate) fn holds_first_derivatives(shared: &Shared) -> bool {
-    let limit = shared.options::<crate::HessianStep>().one_electron_bytes;
+    let limit = shared.options::<HessianShellStep>().one_electron_bytes;
     let lengths = lengths(&shared.dims);
     bytes(&lengths[3..]).is_some_and(|b| b <= shared.host_cap)
         && limit.is_none_or(|l| bytes(&lengths[3..6]).is_some_and(|b| b <= l))
@@ -215,7 +217,7 @@ impl Step<MainBus> for HessianShellStep {
     /// doubles of the second derivatives, `2 first_len +
     /// potential_first_len + metric_first_len` of the first, and the
     /// layout, laid out here from the basis and the geometry. No scratch.
-    /// Past the host cap, or `[hessian] one_electron_bytes`, the second
+    /// Past the host cap, or `[hessian_shell] one_electron_bytes`, the second
     /// derivatives' three are empty, and further past it the first
     /// derivatives' three of S, T and V too (the module doc's "Past the
     /// host cap").
@@ -254,7 +256,7 @@ impl Step<MainBus> for HessianShellStep {
             return Err(Error::unsupported(format!(
                 "[{}] load or write: its store of {st} values of S and of T and {v} of V, and of \
                  {st1} and {v1} of their first derivatives, is past the host cap's {} bytes or \
-                 [hessian] one_electron_bytes, so the step holds no whole store to read or write",
+                 [hessian_shell] one_electron_bytes, so the step holds no whole store to read or write",
                 Self::NAME,
                 shared.host_cap
             )));
@@ -363,7 +365,7 @@ impl Step<MainBus> for HessianShellStep {
 
 /// The stores' files (the module doc's "Its files"), each one-dimensional.
 impl Entry for HessianShellStep {
-    type Options = crate::StepTable;
+    type Options = options::HessianShellTable;
     fn files(_: &Config, dims: &Dims) -> Vec<File<HessianShellOutput>> {
         let stores: [HostArray<HessianShellOutput>; 7] = [
             (|o| &o.overlap, |o| &mut o.overlap),
