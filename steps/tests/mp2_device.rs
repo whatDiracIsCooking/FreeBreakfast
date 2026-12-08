@@ -84,7 +84,7 @@ fn case(name: &str) -> Value {
 /// `frozen_core` as given (`None` is `true`).
 fn mp2(fixture: &str, frozen_core: Option<usize>) -> Config {
     let mut config = common::loaded(fixture, Calculation::Mp2);
-    config.mp2.as_mut().expect("[mp2] is filled in").frozen_core = frozen_core;
+    config.options_mut::<Mp2Step>().frozen_core = frozen_core;
     config
 }
 
@@ -321,7 +321,7 @@ fn pair_blocks_of_two_resident_and_streamed_give_one_energy() {
     for (resident, doubles) in [(true, q * o * v + block), (false, 4 * q * v + block)] {
         let mut config = mp2("h2o_ccpvdz", Some(0));
         let limit = (8 * doubles) as u64;
-        config.mp2.as_mut().unwrap().mem_per_gpu = Some(limit);
+        config.options_mut::<Mp2Step>().mem_per_gpu = Some(limit);
         let run = ran(config);
         let out = run.plan.output(Mp2Step);
         println!(
@@ -351,7 +351,7 @@ fn pair_blocks_of_two_resident_and_streamed_give_one_energy() {
 fn pair_phase_on(devices: &[i32], limit: Option<u64>) -> ([f64; 4], Vec<f64>, (usize, bool)) {
     let mut config = mp2("h2o_ccpvdz", Some(0));
     config.resources.devices = devices.to_vec();
-    config.mp2.as_mut().unwrap().mem_per_gpu = limit;
+    config.options_mut::<Mp2Step>().mem_per_gpu = limit;
     let run = ran(config);
     let mut regions: Vec<_> = (run.plan.bus().ledger().regions().into_iter())
         .filter(|r| r.step == "mp2")

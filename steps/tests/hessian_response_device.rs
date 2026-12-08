@@ -87,7 +87,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
-    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2Step, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 use serde_json::Value;
 
@@ -372,7 +373,6 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
         // `calculation = "mp2_hessian"`, `[mp2]` at its defaults: the
         // chemical core frozen.
         config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
-        config.mp2 = Some(Default::default());
         config.output = Some(dir.clone());
         config
             .set_table("hessian_response", "write = true")
@@ -382,7 +382,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
     let dims = &shared.dims;
     let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
     let (v, n2) = (n - o, n * n);
-    let nf = shared.config.mp2.as_ref().unwrap().frozen(dims);
+    let nf = shared.config.options::<Mp2Step>().frozen(dims);
     assert_eq!(nf, 1, "water's chemical core");
     let eps = plan.output(ScfStep).epsilon().to_vec();
     let out = plan.output(HessianResponseStep);

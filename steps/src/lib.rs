@@ -151,8 +151,8 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 use crate::registry::Entry;
 
 pub use bus::{
-    BasisTable, Calculation, Config, Dims, MainBus, MoleculeTable, Mp2Table, ResourcesTable,
-    Shared, StepTable,
+    BasisTable, Calculation, Config, Dims, MainBus, MoleculeTable, ResourcesTable, Shared,
+    StepTable,
 };
 /// The conventional ERI's manager, `eri`'s with `[eri] mode =
 /// "conventional"` ([`Eri`]).
@@ -189,6 +189,7 @@ pub use steps::mp2::hessian::df::{Mp2DfHessianOutput, Mp2DfHessianStep};
 pub use steps::mp2::hessian::response::{Mp2HessianResponseOutput, Mp2HessianResponseStep};
 pub use steps::mp2::hessian::sum::{Mp2HessianOutput, Mp2HessianStep};
 pub use steps::mp2::multipoles::Mp2MultipolesStep;
+pub use steps::mp2::options::Mp2Table;
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
@@ -359,7 +360,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             // `mp2` wherever `[mp2]` is: in the gradient's chain it reads
             // `mp2_density` optionally and takes its walk's energy
             // (`docs/mp2_gradient.md`, "Steps").
-            if config.mp2.is_some() {
+            if config.requests::<Mp2Step>() {
                 add(d, shared, Mp2PairsStep)?;
                 add(d, shared, Mp2Step)?;
             }

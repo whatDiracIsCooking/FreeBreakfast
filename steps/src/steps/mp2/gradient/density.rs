@@ -20,7 +20,7 @@ use super::{orbitals_of, slab_len, write_files};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, log_widths, read_file, table};
+use crate::steps::{Entry, log_widths, read_file};
 
 /// The `mp2_density` step: all-GPU, reading B_ia and the SCF's orbital
 /// energies. Its walk gives the pair energies too, which the chain's
@@ -194,7 +194,7 @@ impl Step<MainBus> for Mp2DensityStep {
     /// cap, naming its bytes and the cap's: there is no disk-backed slab.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2DensityOutput> {
         let (_, o, v) = orbitals_of::<Self>(shared)?;
-        let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+        let options = shared.options::<Mp2Step>();
         let q = shared.dims.eri.n_aux;
         let least = DensityPhase::least_bytes(q, o, v);
         let limit = options.grant(least);
@@ -265,7 +265,7 @@ impl Step<MainBus> for Mp2DensityStep {
         let b_ia = pairs.b();
         let eps_host = &scf.epsilon()[frozen..frozen + o + v];
         let phase = out.phase;
-        let options = table::<Mp2Step, _>(shared.config.mp2.as_ref())?;
+        let options = shared.options::<Mp2Step>();
         let w = phase.width();
         log_widths::<Self>(
             format_args!(

@@ -43,7 +43,7 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, HessianStep, MainBus, Mp2Table, Run, ScfStep, plan,
+    Calculation, Config, EriManager, EriStep, HessianStep, MainBus, Mp2Step, Run, ScfStep, plan,
     run,
 };
 
@@ -593,7 +593,7 @@ pub fn bytes_of(value: &str) -> u64 {
 pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
     config.calculation = Some(Calculation::Mp2Hessian);
     config.options_mut::<HessianStep>().tolerance = TIGHT_CPHF;
-    config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
+    config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }
 
@@ -615,7 +615,7 @@ pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
     let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
     let shared = bus.shared();
     let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
-    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
+    let frozen = shared.config.options::<Mp2Step>().frozen(d);
     let (n, o) = (d.n_ao, d.n_beta);
     let (a, v) = (o - frozen, n - o);
     [

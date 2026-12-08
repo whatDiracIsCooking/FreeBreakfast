@@ -548,9 +548,10 @@ pub(crate) fn keeps_first_order(config: &Config) -> bool {
 /// The frozen orbitals of U's frozen-active block under `config`: `[mp2]
 /// frozen_core`'s count when the plan keeps the stacks, else none.
 fn frozen(config: &Config, dims: &Dims) -> usize {
-    match config.mp2.as_ref() {
-        Some(mp2) if keeps_stacks(config) => mp2.frozen(dims),
-        _ => 0,
+    if keeps_stacks(config) {
+        config.options::<crate::Mp2Step>().frozen(dims)
+    } else {
+        0
     }
 }
 
@@ -2405,7 +2406,6 @@ mod tests {
     /// holds"). Here the run is the larger of the two, so the three agree.
     #[test]
     fn a_batch_s_least_holds_a_pass_only_where_the_batch_makes_one() {
-        use crate::bus::Mp2Table;
         use fb_core_gpu::budget::Backing;
         use fb_core_gpu::flow::Bus;
 
@@ -2418,7 +2418,7 @@ mod tests {
             let mut config = Config::parse(&text, &dir).unwrap();
             config.output = None;
             if mp2 {
-                config.mp2 = Some(Mp2Table::default());
+                config.set_table("mp2", "").unwrap();
             }
             let bus = MainBus::setup(config, Backing::Dry).unwrap();
             let shared = bus.shared();

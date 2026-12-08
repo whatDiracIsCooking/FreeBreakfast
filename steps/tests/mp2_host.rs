@@ -74,7 +74,7 @@ fn frozen_core_resolves_to_a_count() {
         let keyed = dry(&format!("[mp2]\nfrozen_core = {spelled}\n")).unwrap();
         let counted = dry(&format!("[mp2]\nfrozen_core = {count}\n")).unwrap();
         let shared = keyed.plan.bus().shared();
-        let table = shared.config.mp2.as_ref().unwrap();
+        let table = shared.config.options::<Mp2Step>();
         assert_eq!(table.frozen(&shared.dims), count, "{spelled}");
         assert_eq!(keyed.plan.output(Mp2Step).frozen(), count, "{spelled}");
         let plan = |run: &Run| {

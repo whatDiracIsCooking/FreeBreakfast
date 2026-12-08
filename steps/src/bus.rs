@@ -48,7 +48,7 @@ use crate::steps::mp2::gradient::{
     Mp2DensityOutput, Mp2DfGradientOutput, Mp2GradientOutput, Mp2LagrangianOutput,
     Mp2ResponseOutput,
 };
-use crate::steps::mp2::{Mp2Output, Mp2PairsOutput};
+use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::one_electron_cubic::OneElectronCubicOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
@@ -161,15 +161,13 @@ pub struct Config {
     pub molecule: MoleculeTable,
     /// The orbital basis.
     pub basis: BasisTable,
-    /// The closed-shell DF-MP2 energy; absent, no MP2 steps.
-    pub mp2: Option<Mp2Table>,
     /// The tables of the steps the registry parses
     /// (`crate::registry::Tables`), each its step's `Options`: `[overlap]`,
     /// `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`, the
     /// gradient's, the Hessian's, the cubic's, `[mo_store]` and the MP2
     /// steps' own, [`StepTable`] where the step has no key of its own, and
     /// `[guess]`, `[eri]`, `[scf]`, `[scf.localization]`, `[scf.stability]`,
-    /// `[multipoles]`, `[gradient]`, `[hessian]` and `[cubic]`. Set in code
+    /// `[multipoles]`, `[gradient]`, `[hessian]`, `[cubic]` and `[mp2]`. Set in code
     /// by [`Config::set_table`]; read by [`Config::options`].
     #[serde(skip)]
     pub(crate) tables: Tables,
@@ -328,7 +326,7 @@ impl MoleculeTable {
 /// first_order_fock`, whose stacks its steps read, and defaults `[hessian]
 /// tolerance` to 1e-10, a set value kept (`docs/cubic.md`, "Config").
 ///
-/// An optional table it reads is at its defaults when absent. Parsing
+/// A table it reads is at its defaults when absent. Parsing
 /// refuses, `InvalidConfig`, naming the file and the line: a table it
 /// does not read, at the table's line; a missing `[eri]`, at
 /// `calculation`'s.
@@ -367,7 +365,7 @@ pub enum Calculation {
     /// its harmonic frequencies ([`HessianTable`](crate::HessianTable)).
     Hessian,
     /// `"mp2"`: that SCF, closed-shell, then its DF-MP2 correlation energy
-    /// over the SCF's own fitted ERI ([`Mp2Table`]).
+    /// over the SCF's own fitted ERI ([`Mp2Table`](crate::Mp2Table)).
     Mp2,
     /// `"mp2_gradient"`: that DF-MP2 energy, then its analytic nuclear
     /// gradient, frozen core included (`docs/mp2_gradient.md`).
@@ -383,7 +381,7 @@ pub enum Calculation {
 }
 
 impl Calculation {
-    /// Its row: its name in the config and the optional tables it reads,
+    /// Its row: its name in the config and the tables it reads,
     /// each step's it plans.
     fn row(self) -> (&'static str, &'static [&'static str]) {
         match self {
@@ -555,33 +553,10 @@ impl Calculation {
     }
 }
 
-/// The optional tables with options of their own still on [`Config`],
-/// each one's row, beside its fields in [`Config`] and [`Spans`]; a
-/// step's table the registry parses has none
-/// (`crate::registry::Tables`). Parsing locates each one set at its line,
-/// refuses a table that is set and that `calculation` does not read, then
-/// meets each one it reads and is absent as `absent` says; setup calls
-/// each one's `check` in this order, then each parsed table's, the later
-/// step's first, the one place a table's values are refused, so a
-/// calculation's open shell is refused by its own table first:
-/// `[hessian]`'s before `[gradient]`'s.
-const OPTIONAL_TABLES: [OptionalTable; 1] = [OptionalTable {
-    name: "mp2",
-    load: |c| c.mp2.as_ref().is_some_and(|t| t.load),
-    write: |c| c.mp2.as_ref().and_then(|t| t.write),
-    writes: true,
-    planned_with: Some("mp2"),
-    span: |s| s.mp2.as_ref().map(toml::Spanned::span),
-    at: |c| c.mp2.as_mut().map(|t| &mut t.at),
-    absent: Absent::Default(|c| c.mp2 = Some(Mp2Table::default())),
-    check: |c, d| c.mp2.as_ref().map_or(Ok(()), |t| t.check(c, d)),
-}];
-
 /// The table whose presence plans the step of the parsed step table
-/// `table` with no `calculation`, as an optional table's `planned_with`
-/// does: none for the one-electron steps and the orthogonalizer, which
-/// are always planned then, and for `[gradient]` and `[hessian]`, which
-/// plan their own.
+/// `table` with no `calculation`: none for the one-electron steps and the
+/// orthogonalizer, which are always planned then, and for `[gradient]`,
+/// `[hessian]` and `[mp2]`, which plan their own.
 fn planned_with(table: &str) -> Option<&'static str> {
     match table {
         "metric" => Some("eri"),
@@ -605,40 +580,14 @@ fn planned_with(table: &str) -> Option<&'static str> {
     }
 }
 
-/// An optional table: its name in the config, the step's, its `load`
-/// (false when absent) and `write` as spelled, whether its step writes by default, the table
-/// whose presence plans its step with no `calculation` (none: the step is
-/// always planned then), its span in the text (none when it is absent),
-/// where its parsed table keeps its `<file>:<line>`, what an absent one
-/// means to a calculation that reads it, and its check, which refuses a
-/// value out of range at that line.
-struct OptionalTable {
-    name: &'static str,
-    load: fn(&Config) -> bool,
-    write: fn(&Config) -> Option<bool>,
-    writes: bool,
-    planned_with: Option<&'static str>,
-    span: fn(&Spans) -> Option<std::ops::Range<usize>>,
-    at: fn(&mut Config) -> Option<&mut String>,
-    absent: Absent,
-    check: fn(&Config, &Dims) -> Result<()>,
-}
-
-/// What an absent optional table means to a calculation that reads it.
-enum Absent {
-    /// The table at its defaults, filled in.
-    Default(fn(&mut Config)),
-}
-
-/// The lines of `calculation`, of `[molecule]`'s spin keys and of the
-/// optional tables, read again with their spans, and `[hessian]`, whose
-/// spelled keys the cubic's and the MP2 Hessian's defaults keep.
+/// The lines of `calculation` and of `[molecule]`'s spin keys, read again
+/// with their spans, and `[hessian]`, whose spelled keys the cubic's and
+/// the MP2 Hessian's defaults keep.
 #[derive(Deserialize)]
 struct Spans {
     calculation: Option<toml::Spanned<toml::Value>>,
     molecule: toml::Spanned<MoleculeSpans>,
     hessian: Option<toml::Spanned<toml::Value>>,
-    mp2: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -696,227 +645,6 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
         })
         .collect();
     BasisStamp::new(element_shells, "")
-}
-
-/// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
-/// DF-RHF, over the SCF's own fitted ERI, every key at its default when
-/// absent (`docs/mp2.md`, "Config"). There is no aux basis of its own: the
-/// steps read the `eri` step's manager. Setup refuses, each at its line: an
-/// open shell, `Unsupported` at `[molecule]`'s spin; `[eri] mode =
-/// "conventional"`, `Unsupported` naming that key; a frozen count at or
-/// past the occupied orbitals, a basis with no virtual orbital and a
-/// `mem_per_gpu` under the pair phase's least, `InvalidConfig` naming the
-/// key, as is a `response_tolerance` that is not a positive finite number
-/// (`docs/mp2_gradient.md`, "Config"). An unknown key is refused as parsing refuses one, naming it and
-/// its line. `[scf]` keeps its defaults: the MP2 energy is first order in
-/// the orbitals' error, so a run that wants it tight sets the SCF's
-/// tolerances.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::Config;
-///
-/// let base = "calculation = \"mp2\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(base, Path::new(".")).unwrap();
-/// let mp2 = config.mp2.unwrap();
-/// assert_eq!((mp2.frozen_core, mp2.response_tolerance), (None, 1e-10));
-/// let frozen = |value: &str| {
-///     let text = format!("{base}[mp2]\nfrozen_core = {value}\n");
-///     Config::parse(&text, Path::new(".")).map(|c| c.mp2.unwrap().frozen_core)
-/// };
-/// assert_eq!(frozen("true").unwrap(), None);
-/// assert_eq!(frozen("false").unwrap(), Some(0));
-/// assert_eq!(frozen("2").unwrap(), Some(2));
-/// let error = frozen("-1").unwrap_err();
-/// assert!(error.message.starts_with("config:9: invalid value: integer `-1`"), "{}", error.message);
-/// let error = Config::parse(&format!("{base}[mp2]\naux_basis = \"x\"\n"), Path::new("."))
-///     .unwrap_err();
-/// assert!(error.message.starts_with("config:9: unknown field `aux_basis`"), "{}", error.message);
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Mp2Table {
-    /// The occupied orbitals left out of the correlation, the lowest in
-    /// energy: `true`, the default, the chemical core counted from the
-    /// elements ([`Dims::n_core`]), held as `None`; `false`, none, the
-    /// all-electron calculation, held as `Some(0)`; an integer N, the
-    /// lowest N, `Some(N)`. A count at or past the occupied orbitals is
-    /// refused.
-    #[serde(deserialize_with = "frozen_core")]
-    pub frozen_core: Option<usize>,
-    /// The pair phase's device scratch on a GPU, bytes: the step limit the
-    /// occupied block's width and the regime are chosen within
-    /// ([`fb_mp2::PairPhase::new`]): B_ia resident when it fits beside one
-    /// orbital's V, streamed two blocks at a time otherwise. The step
-    /// declares what the phase takes of it, and the `eri` step's resident
-    /// rows of B take what the device cap then leaves. Under the phase's
-    /// least ([`fb_mp2::PairPhase::least_bytes`]) the plan is refused.
-    /// Absent, the larger of [`DEFAULT_MEM_PER_GPU`] and that least, which
-    /// refuses no plan for its own sake; under `calculation =
-    /// "mp2_hessian"`, a plan a device cap refuses is refused, never
-    /// planned again, its message naming this key and the most to set it
-    /// to, the MP2 phases' grant lowered by the bytes the plan is over
-    /// ([`run`], `docs/mp2_hessian.md`, "Config"). Set, it is kept as
-    /// given.
-    ///
-    /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
-    /// [`run`]: crate::run
-    pub mem_per_gpu: Option<u64>,
-    /// The DF-MP2 gradient's Z-vector's stopping rule, the `mp2_response`
-    /// step's: an absolute bound on the recurrence's residual norm, as
-    /// `[hessian] tolerance` is the CPHF's. Positive and finite. Default
-    /// 1e-10.
-    pub response_tolerance: f64,
-    /// Whether the `mp2` step reads its files from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `mp2` step writes its files at its end, `mp2.json` and
-    /// `pair_energies.npy`; absent, the step's default, true
-    /// ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-/// `[mp2] frozen_core`'s value: `true` is `None`, the chemical core;
-/// `false` is `Some(0)`; a count N is `Some(N)`. Anything else is refused
-/// naming what the key takes.
-fn frozen_core<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Option<usize>, D::Error> {
-    struct Visitor;
-    impl serde::de::Visitor<'_> for Visitor {
-        type Value = Option<usize>;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("true, false or a count of frozen orbitals")
-        }
-
-        fn visit_bool<E: serde::de::Error>(
-            self,
-            core: bool,
-        ) -> std::result::Result<Self::Value, E> {
-            Ok(if core { None } else { Some(0) })
-        }
-
-        fn visit_i64<E: serde::de::Error>(self, n: i64) -> std::result::Result<Self::Value, E> {
-            usize::try_from(n)
-                .map(Some)
-                .map_err(|_| E::invalid_value(serde::de::Unexpected::Signed(n), &self))
-        }
-
-        fn visit_u64<E: serde::de::Error>(self, n: u64) -> std::result::Result<Self::Value, E> {
-            usize::try_from(n)
-                .map(Some)
-                .map_err(|_| E::invalid_value(serde::de::Unexpected::Unsigned(n), &self))
-        }
-    }
-    d.deserialize_any(Visitor)
-}
-
-impl Default for Mp2Table {
-    fn default() -> Self {
-        Mp2Table {
-            frozen_core: None,
-            mem_per_gpu: None,
-            response_tolerance: 1e-10,
-            load: false,
-            write: None,
-            at: String::new(),
-        }
-    }
-}
-
-impl Mp2Table {
-    /// The occupied orbitals left out of the correlation at `dims`:
-    /// `frozen_core`'s count, the chemical core's for `true`.
-    #[must_use]
-    pub fn frozen(&self, dims: &Dims) -> usize {
-        self.frozen_core.unwrap_or(dims.n_core)
-    }
-
-    /// The pair phase's limit at `dims`, bytes ([`Mp2Table::grant`] at its
-    /// least).
-    pub(crate) fn limit(&self, dims: &Dims) -> u64 {
-        let (o, v) = (
-            dims.n_beta.saturating_sub(self.frozen(dims)),
-            dims.n_ao.saturating_sub(dims.n_beta),
-        );
-        self.grant(fb_mp2::PairPhase::least_bytes(dims.eri.n_aux, o, v))
-    }
-
-    /// The limit of an MP2 phase whose least is `least` bytes:
-    /// `mem_per_gpu`, or unset the larger of the default and `least`.
-    pub(crate) fn grant(&self, least: usize) -> u64 {
-        self.mem_per_gpu
-            .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least as u64))
-    }
-
-    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line;
-    /// the conventional ERI, `Unsupported` naming `[eri] mode`; a frozen
-    /// count at or past the occupied orbitals, a basis with no virtual
-    /// orbital, a `mem_per_gpu` under the pair phase's least and a
-    /// `response_tolerance` that is not a positive finite number,
-    /// `InvalidConfig` naming the key; dimensions past the 32-bit extents
-    /// the phase's products take, `Unsupported`.
-    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [mp2] is the closed-shell DF-MP2",
-                config.molecule.at, config.molecule.multiplicity
-            )));
-        }
-        let at = &self.at;
-        if !(self.response_tolerance > 0.0 && self.response_tolerance.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [mp2] response_tolerance = {}, which is not a positive finite number",
-                self.response_tolerance
-            )));
-        }
-        if config.conventional() {
-            return Err(Error::unsupported(format!(
-                "{}: [eri] mode = \"conventional\": [mp2] reads the fitted ERI of the \
-                 preceding SCF, which the mode has not",
-                config.tables.at(EriStep::TABLE).unwrap_or_default()
-            )));
-        }
-        let (frozen, n_occ) = (self.frozen(dims), dims.n_beta);
-        if frozen >= n_occ {
-            let spelled = match self.frozen_core {
-                None => "true".to_owned(),
-                Some(n) => n.to_string(),
-            };
-            return Err(Error::config(format!(
-                "{at}: [mp2] frozen_core = {spelled} freezes {frozen} of the {n_occ} occupied \
-                 orbitals, which leaves none to correlate"
-            )));
-        }
-        let (q, o, v) = (dims.eri.n_aux, n_occ - frozen, dims.n_ao - n_occ);
-        if v == 0 {
-            return Err(Error::config(format!(
-                "{at}: [mp2]: the basis has no virtual orbital to correlate into"
-            )));
-        }
-        if [q, o, v, dims.n_ao]
-            .iter()
-            .any(|&e| i32::try_from(e).is_err())
-        {
-            return Err(Error::unsupported(format!(
-                "{at}: [mp2]: {q} aux functions, {o} occupied and {v} virtual orbitals are past \
-                 the 32-bit extents the pair phase's products take"
-            )));
-        }
-        let least = fb_mp2::PairPhase::least_bytes(q, o, v) as u64;
-        if let Some(limit) = self.mem_per_gpu.filter(|&limit| limit < least) {
-            return Err(Error::config(format!(
-                "{at}: [mp2] mem_per_gpu = {limit} holds no pair block: two orbitals' blocks of \
-                 B_ia and one pair's integrals need {least} bytes"
-            )));
-        }
-        Ok(())
-    }
 }
 
 /// The `Options` of a step that has no options of its own, its table
@@ -1014,10 +742,9 @@ impl Default for ResourcesTable {
 
 impl Config {
     /// Parse `text`, resolving a relative `input`, `output` and
-    /// `[molecule] xyz` against `dir`, and fill the optional tables
-    /// `calculation` reads at their defaults. A refusal, and a later one of
-    /// `[molecule]`'s spin or of an optional table, names the line as
-    /// `config:<line>`.
+    /// `[molecule] xyz` against `dir`, each table absent at its defaults. A
+    /// refusal, and a later one of `[molecule]`'s spin or of a table,
+    /// names the line as `config:<line>`.
     ///
     /// # Errors
     /// `InvalidConfig`, `config:<line>: ...` with the parser's message: a
@@ -1038,13 +765,7 @@ impl Config {
     /// none (`docs/step_files.md`, "Config").
     #[must_use]
     pub fn loads(&self, step: &str) -> bool {
-        if let Some(row) = registry::named(step) {
-            return (row.load)(self);
-        }
-        OPTIONAL_TABLES
-            .iter()
-            .find(|t| t.name == step)
-            .is_some_and(|t| (t.load)(self))
+        registry::named(step).is_some_and(|row| (row.load)(self))
     }
 
     /// Whether the document wrote step `S`'s table, which the registry
@@ -1075,8 +796,7 @@ impl Config {
     /// ```
     ///
     /// # Panics
-    /// For a step whose table is still a field of `Config`, which the
-    /// registry does not parse.
+    /// For a step type outside the registry's list, which has no table.
     #[must_use]
     pub fn options<S: Entry>(&self) -> &S::Options {
         self.tables.get::<S>()
@@ -1106,17 +826,15 @@ impl Config {
     /// config.set_table("overlap", "write = true").unwrap();
     /// assert!(config.writes("overlap") && !config.loads("overlap"));
     /// assert!(config.set_table("overlap", "fp32_copy = true").is_err());
-    /// assert!(config.set_table("mp2", "load = true").is_err());
+    /// assert!(config.set_table("no_such_step", "load = true").is_err());
     /// ```
     ///
     /// # Errors
-    /// `InvalidConfig`: a table the registry does not parse (one whose
-    /// options are still a field of `Config`), and the table's own
-    /// refusals, an unknown key among them.
+    /// `InvalidConfig`: a table no step of the registry has, and the
+    /// table's own refusals, an unknown key among them.
     pub fn set_table(&mut self, table: &str, keys: &str) -> Result<()> {
         let refused = |why: String| Error::config(format!("[{table}] set in code: {why}"));
-        let row = registry::parsed(table)
-            .ok_or_else(|| refused("no step's table the registry parses".to_owned()))?;
+        let row = registry::parsed(table).ok_or_else(|| refused("no step's table".to_owned()))?;
         let value = toml::de::DeTable::parse(keys).map_err(|e| refused(e.to_string()))?;
         let (span, value) = (value.span(), toml::de::DeValue::Table(value.into_inner()));
         (self
@@ -1160,13 +878,11 @@ impl Config {
                         | "hessian"
                         | "cubic"
                         | "multipoles"
+                        | "mp2"
                 ),
                 (row.write)(self),
             ),
-            None => match OPTIONAL_TABLES.iter().find(|t| t.name == step) {
-                Some(table) => (table.writes, (table.write)(self)),
-                None => return false,
-            },
+            None => return false,
         };
         // `"mp2_hessian"` writes the gradient of its chain too, as
         // `"hessian"` does.
@@ -1193,7 +909,7 @@ impl Config {
     }
 
     /// [`Config::parse`], its refusals, `[molecule]`'s spin and the
-    /// optional tables located in `file`.
+    /// tables located in `file`.
     fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Config> {
         let line = |offset: usize| text[..offset].matches('\n').count() + 1;
         let located = |e: toml::de::Error| {
@@ -1239,7 +955,7 @@ impl Config {
                     if error.message.contains("unknown field")
                         && error.message.contains("`calculation`")
                     {
-                        for row in STEPS.iter().filter(|r| r.parsed) {
+                        for row in STEPS {
                             error.message.push_str(&format!(", `{}`", row.table));
                         }
                     }
@@ -1284,34 +1000,12 @@ impl Config {
         {
             join(aux);
         }
-        for table in &OPTIONAL_TABLES {
-            if let (Some(span), Some(at)) = ((table.span)(&spans), (table.at)(&mut config)) {
-                *at = format!("{file}:{}", line(span.start));
-            }
-        }
         if config.calculation.is_none() {
             // With no calculation the tables present plan the steps; a
             // step table whose step they do not plan is refused.
-            let written = |name: &str| {
-                config.tables.at(name).is_some()
-                    || (OPTIONAL_TABLES.iter())
-                        .find(|t| t.name == name)
-                        .is_some_and(|t| (t.span)(&spans).is_some())
-            };
-            for table in &OPTIONAL_TABLES {
-                if let (Some(span), Some(with)) = ((table.span)(&spans), table.planned_with)
-                    && !written(with)
-                {
-                    return Err(Error::config(format!(
-                        "{file}:{}: [{}] is set, but no [{with}] plans its step",
-                        line(span.start),
-                        table.name
-                    )));
-                }
-            }
             for (table, at) in config.tables.written() {
                 if let Some(with) = planned_with(table)
-                    && !written(with)
+                    && config.tables.at(with).is_none()
                 {
                     return Err(Error::config(format!(
                         "{at}: [{table}] is set, but no [{with}] plans its step"
@@ -1321,16 +1015,6 @@ impl Config {
         }
         if let Some(calculation) = config.calculation {
             let (name, reads) = calculation.row();
-            for table in &OPTIONAL_TABLES {
-                if let Some(span) = (table.span)(&spans).filter(|_| !reads.contains(&table.name)) {
-                    return Err(Error::config(format!(
-                        "{file}:{}: [{}] is set, but calculation = \"{name}\" does not \
-                         read it",
-                        line(span.start),
-                        table.name
-                    )));
-                }
-            }
             if let Some((table, at)) = config.tables.written().find(|(t, _)| !reads.contains(t)) {
                 return Err(Error::config(format!(
                     "{at}: [{table}] is set, but calculation = \"{name}\" does not read it"
@@ -1343,14 +1027,6 @@ impl Config {
                      default",
                     line(offset)
                 )));
-            }
-            for table in OPTIONAL_TABLES.iter().filter(|t| reads.contains(&t.name)) {
-                if (table.span)(&spans).is_some() {
-                    continue;
-                }
-                match table.absent {
-                    Absent::Default(fill) => fill(&mut config),
-                }
             }
         }
         // `"mp2_hessian"` is first order in the CPHF's residual: its
@@ -1587,9 +1263,8 @@ impl MainBus {
     /// First, `InvalidConfig` naming the key: an `input` that is `output`,
     /// an `output` that exists, an `input` that is not a directory
     /// ([`Config::output`]). Then the readers' refusals;
-    /// [`MoleculeTable::occupations`]'s; an
-    /// optional table's, [`Mp2Table`]'s, and a step's table's the registry
-    /// parses, [`GuessTable`](crate::GuessTable)'s and
+    /// [`MoleculeTable::occupations`]'s; a step's table's,
+    /// [`Mp2Table`](crate::Mp2Table)'s, [`GuessTable`](crate::GuessTable)'s and
     /// [`GradientTable`](crate::GradientTable)'s among them, and a
     /// value of `[eri]`, `[scf]` or `[scf.localization]` out of range, each at
     /// its table's line, before
@@ -1624,10 +1299,7 @@ impl MainBus {
             _ => None,
         };
         let dims = Dims::count(&molecule, &basis, aux.as_ref(), occupations);
-        for table in &OPTIONAL_TABLES {
-            (table.check)(&config, &dims)?;
-        }
-        for row in STEPS.iter().rev().filter(|r| r.parsed) {
+        for row in STEPS.iter().rev() {
             (row.check)(&config, &dims)?;
         }
         let e_nuc = fb_basis::molecule::nuclear_repulsion_energy(&molecule);
@@ -1662,7 +1334,7 @@ impl MainBus {
             if config.requests::<LocalizationStep>() {
                 fb_localization_sys::check_library().map_err(Error::gpu)?;
             }
-            if config.mp2.is_some() {
+            if config.requests::<Mp2Step>() {
                 fb_mp2::check_library().map_err(Error::gpu)?;
             }
             let seen = fb_core_gpu::device::device_count()?;
@@ -1825,32 +1497,13 @@ impl<S: Step<MainBus>> Reading<MainBus> for Option<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Calculation, OPTIONAL_TABLES};
-    use crate::registry::STEPS;
+    use super::Calculation;
 
-    /// A step whose table the registry parses has no row left in
-    /// [`OPTIONAL_TABLES`], and every other step's table has one
-    /// (`docs/rules.md`, "The step contract", the tables' row).
+    /// Every table a calculation reads is a step's table, so parsing
+    /// locates it, it is at its defaults when absent, and setup checks it
+    /// (`docs/rules.md`, "The step contract", the registry's row).
     #[test]
-    fn a_converted_step_has_no_optional_table() {
-        for row in STEPS {
-            let optional = OPTIONAL_TABLES.iter().any(|t| t.name == row.table);
-            assert_eq!(optional, !row.parsed, "[{}]", row.table);
-        }
-        for table in &OPTIONAL_TABLES {
-            assert!(
-                STEPS.iter().any(|r| r.table == table.name && !r.parsed),
-                "[{}] is no unconverted step's table",
-                table.name
-            );
-        }
-    }
-
-    /// Every table a calculation reads is a row of [`OPTIONAL_TABLES`] or
-    /// a table the registry parses, so parsing locates it, fills or
-    /// refuses it when absent, and setup checks it.
-    #[test]
-    fn every_table_a_calculation_reads_is_an_optional_table() {
+    fn every_table_a_calculation_reads_is_a_steps_table() {
         use Calculation::{
             Cubic, Gradient, Guess, Hessian, Localization, Mp2, Mp2Gradient, Mp2Hessian, Overlap,
             Rhf,
@@ -1870,9 +1523,8 @@ mod tests {
             let (name, reads) = calculation.row();
             for read in reads {
                 assert!(
-                    OPTIONAL_TABLES.iter().any(|t| t.name == *read)
-                        || crate::registry::parsed(read).is_some(),
-                    "calculation = \"{name}\" reads [{read}], no table's row"
+                    crate::registry::parsed(read).is_some(),
+                    "calculation = \"{name}\" reads [{read}], no step's table"
                 );
             }
         }

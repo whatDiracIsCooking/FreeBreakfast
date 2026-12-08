@@ -74,7 +74,7 @@ fn case(name: &str) -> Value {
 /// "mp2_gradient"`, so the ERI buffer holds the Lagrangian's passes.
 fn loaded(fixture: &str, frozen: usize) -> Config {
     let mut config = common::loaded(fixture, Calculation::Mp2);
-    config.mp2.as_mut().expect("[mp2] is filled in").frozen_core = Some(frozen);
+    config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config.calculation = Some(Calculation::Mp2Gradient);
     config
 }
@@ -114,7 +114,7 @@ fn ran(config: Config) -> Plan<MainBus> {
 fn counts(plan: &Plan<MainBus>) -> (usize, usize, usize, usize, usize) {
     let shared = plan.bus().shared();
     let d = &shared.dims;
-    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
+    let frozen = shared.config.options::<Mp2Step>().frozen(d);
     (
         d.n_ao,
         d.eri.n_aux,

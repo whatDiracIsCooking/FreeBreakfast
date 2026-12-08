@@ -19,7 +19,7 @@ use super::gradient::Mp2DensityStep;
 use super::{Energy, Mp2PairsStep, orbitals, orbitals_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, StepKind, log_widths, table};
+use crate::steps::{Entry, StepKind, log_widths};
 
 /// The `mp2` step: all-GPU, reading B_ia and the SCF's orbital energies,
 /// and `mp2_density`'s energy where it is planned.
@@ -169,7 +169,7 @@ impl Step<MainBus> for Mp2Step {
     /// block, which setup refuses first, and for an `mp2.json` that is not
     /// the record.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2Output> {
-        let options = table::<Self, _>(shared.config.mp2.as_ref())?;
+        let options = shared.options::<Self>();
         let (_, o, v) = orbitals_of::<Self>(shared)?;
         if shared.config.loads(Self::NAME) {
             Energy::check_record::<Self>(shared)?;
@@ -242,7 +242,7 @@ impl Step<MainBus> for Mp2Step {
         let b_ia = pairs.b();
         let eps_host = &scf.epsilon()[frozen..frozen + o + v];
         let phase = out.phase;
-        let options = table::<Self, _>(shared.config.mp2.as_ref())?;
+        let options = shared.options::<Self>();
         let (w, blocks) = (phase.width(), o.div_ceil(phase.width()));
         log_widths::<Self>(
             format_args!(
@@ -314,7 +314,7 @@ impl Step<MainBus> for Mp2Step {
 ///
 /// The energies, the SCS one beside them, and the frozen orbitals.
 impl Entry for Mp2Step {
-    type Options = ();
+    type Options = super::options::Mp2Table;
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {

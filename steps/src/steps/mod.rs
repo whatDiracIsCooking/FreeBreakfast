@@ -68,14 +68,6 @@ pub(crate) const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LE
 /// `dgmm`'s diagonal on the right: `A diag(x)`.
 pub(crate) const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
-/// Step `S`'s table of the config, named as the step is.
-///
-/// # Errors
-/// `InvalidConfig` when the config has no such table.
-pub(crate) fn table<S: Step<MainBus>, T>(table: Option<&T>) -> Result<&T> {
-    table.ok_or_else(|| Error::config(format!("the {} step runs with [{}]", S::NAME, S::NAME)))
-}
-
 /// `[eri]`'s aux basis, which step `S` reads.
 ///
 /// # Errors

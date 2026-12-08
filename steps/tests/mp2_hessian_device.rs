@@ -78,7 +78,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
     Calculation, Config, EriStep, HessianResponseStep, MainBus, Mp2DfHessianStep,
-    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, ScfStep,
+    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, Mp2Step, ScfStep,
 };
 use serde_json::Value;
 
@@ -387,7 +387,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
         let d = &plain.bus().shared().dims;
         (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)
     };
-    narrow.mp2.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_mp2(q, a, v));
+    narrow.options_mut::<Mp2Step>().mem_per_gpu = Some(common::mp2_hessian_least_mp2(q, a, v));
     let mut two = loaded("h2o_skew_ccpvdz", 1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {

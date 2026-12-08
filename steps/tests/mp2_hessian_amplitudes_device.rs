@@ -39,7 +39,7 @@ mod common;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
     Calculation, Config, EriStep, HessianResponseStep, MainBus, Mp2DensityStep,
-    Mp2HessianAmplitudesStep, ScfStep,
+    Mp2HessianAmplitudesStep, Mp2Step, ScfStep,
 };
 use serde_json::Value;
 
@@ -96,7 +96,7 @@ fn orbital_response(plan: &Plan<MainBus>, x: usize) -> Vec<f64> {
     let shared = plan.bus().shared();
     let d = &shared.dims;
     let (n, o) = (d.n_ao, d.n_beta);
-    let nf = shared.config.mp2.as_ref().unwrap().frozen(d);
+    let nf = shared.config.options::<Mp2Step>().frozen(d);
     let v = n - o;
     let response = plan.output(HessianResponseStep);
     let (cphf, fa) = (response.u(), response.frozen_active());
@@ -170,7 +170,7 @@ fn waters_first_order_density_and_amplitudes_part_match_the_references() {
         let shared = plan.bus().shared();
         let d = &shared.dims;
         let (n, o, x_all) = (d.n_ao, d.n_beta, 3 * d.n_atom);
-        let nf = shared.config.mp2.as_ref().unwrap().frozen(d);
+        let nf = shared.config.options::<Mp2Step>().frozen(d);
         assert_eq!(nf, frozen);
         let (a, v) = (o - nf, n - o);
         let out = plan.output(Mp2HessianAmplitudesStep);
@@ -262,7 +262,7 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part() {
         let d = &plain.bus().shared().dims;
         (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)
     };
-    narrow.mp2.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_mp2(q, a, v));
+    narrow.options_mut::<Mp2Step>().mem_per_gpu = Some(common::mp2_hessian_least_mp2(q, a, v));
     let mut two = water(1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("one atom a batch", narrow), ("two GPUs", two)] {

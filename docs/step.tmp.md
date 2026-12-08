@@ -361,7 +361,7 @@ the folded bytes on `Budget` are settled ("Demands and requests").
 | `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease | today |
 | `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges | today |
 | `Option<S>` in `Reads` | `flow::Step` | An optional read | milestone 2 |
-| `Options` | `fb-steps`' | The step's table as a type | built for the tables of `load` and `write` alone (`StepTable`) and for the nine with keys of their own but `[mp2]`, `type Options: Table` on `Entry`; milestone 2 for `[mp2]`, a field of `Config` today and `()` its `Options` |
+| `Options` | `fb-steps`' | The step's table as a type | built: `type Options: Table` on `Entry`, `StepTable` for the tables of `load` and `write` alone, every table with keys of its own its step's type, `[mp2]` the last (#2913) |
 | `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | today |
 | `slot` | `flow::Step` | The step's slot on the bus | today |
 | `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
@@ -395,10 +395,10 @@ keep today's meaning ([`programming_model.md`](programming_model.md),
 
 State: built (#2906) for the tables of `load` and `write` alone, the
 three cubic part steps' among them, (#2912) for `[gradient]`,
-`[hessian]` and `[cubic]`, and (#2911) for `[guess]`, `[eri]`, `[scf]`,
-`[scf.stability]`, `[scf.localization]` and `[multipoles]`; `[mp2]` milestone 2,
-still a field of `Config` with its row of the optional tables, and `()`
-its step's `Options` until it converts.
+`[hessian]` and `[cubic]`, (#2911) for `[guess]`, `[eri]`, `[scf]`,
+`[scf.stability]`, `[scf.localization]` and `[multipoles]`, and (#2913) for
+`[mp2]`: every table is its step's `Options`, and the optional tables'
+registry in `bus` is gone.
 
 `type Options` is the step's table: a serde type whose fields are the
 step's keys, each documented with its default and unit, and whose
@@ -449,8 +449,14 @@ What #2906 settled:
   beside it, in an `options` module of its own under the step's
   directory: `[eri]` in `eri/options.rs`, `[scf]` in `scf/options.rs`,
   `[scf.localization]` in `scf/localization/options.rs`, `[scf.stability]` in
-  `scf/stability/options.rs` and `[multipoles]`, both multipoles types'
-  `Options`, in `multipoles/options.rs`. `[guess]` is in `guess.rs`.
+  `scf/stability/options.rs`, `[multipoles]`, both multipoles types'
+  `Options`, in `multipoles/options.rs`, and `[mp2]` in
+  `mp2/options.rs`, since `energy.rs` and the family's `mod.rs` would
+  each pass the cap with it. `[guess]` is in `guess.rs`.
+- **`[mp2]` is the method's table.** `frozen_core` and `mem_per_gpu`,
+  which every MP2 step reads, are `Mp2Step`'s `Options`, and the other
+  steps read them through `shared.options::<Mp2Step>()`; their own
+  tables hold `load` and `write` alone (`StepTable`).
 
 ### Reads and the optional read
 
@@ -664,10 +670,10 @@ State: the step list and the registry's rows today, holding each step's
 name, `TABLE`, kind, the names it reads, its report, which the run's
 report reads (`REPORTS` is gone), and its table's parse, defaults,
 `load`, `write` and check, which the config reads for the tables of
-`load` and `write` alone (#2906); the rest milestone 2. A step is still
-listed by hand in two more places of `fb-steps`: its row of the optional
-tables in the `bus` module and its `add` call in `plan`, which takes an
-`Entry`, and the registry's tests hold every step type of the sources to
+`load` and `write` alone (#2906) and every other table (#2913); the rest
+milestone 2. A step is still listed by hand in one more place of
+`fb-steps`: its `add` call in `plan`, which takes an `Entry`, and the
+registry's tests hold every step type of the sources to
 one row of the list and every planned step to its row.
 
 **One registry of steps, built from one step list**, replaces the three

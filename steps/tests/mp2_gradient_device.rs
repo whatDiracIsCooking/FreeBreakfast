@@ -43,7 +43,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{
     Calculation, Config, EriManager, EriStep, GradientTable, MainBus, Mp2DensityStep,
-    Mp2DfGradientStep, Mp2GradientStep, Mp2Table, ScfStep, plan,
+    Mp2DfGradientStep, Mp2GradientStep, Mp2Step, ScfStep, plan,
 };
 use serde_json::Value;
 
@@ -75,7 +75,7 @@ fn case(name: &str) -> Value {
 fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
     config.calculation = Some(Calculation::Mp2Gradient);
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
-    config.mp2.get_or_insert_with(Mp2Table::default).frozen_core = Some(frozen);
+    config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }
 
@@ -221,7 +221,7 @@ fn least_eri(config: &Config, gpus: usize) -> u64 {
     let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
     let shared = bus.shared();
     let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
-    let frozen = shared.config.mp2.as_ref().unwrap().frozen(d);
+    let frozen = shared.config.options::<Mp2Step>().frozen(d);
     let (n, o) = (d.n_ao, d.n_beta);
     let (a, v) = (o - frozen, n - o);
     [
@@ -254,7 +254,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
         let d = &plain.bus().shared().dims;
         (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)
     };
-    narrow.mp2.as_mut().unwrap().mem_per_gpu =
+    narrow.options_mut::<Mp2Step>().mem_per_gpu =
         Some(fb_mp2::DensityPhase::least_bytes(q, a, v) as u64);
     let mut two = loaded("h2o_skew_ccpvdz", 1);
     two.resources.devices = vec![0, 0];
