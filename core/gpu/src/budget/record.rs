@@ -1,18 +1,18 @@
 //! The allocation record (`docs/memory.md`, "The budget"): a global
 //! allocator over the system's that records, and never refuses, what
 //! the plain heap is asked for. A test binary installs it; the step
-//! wrapper watches each `run` and fails a step that made one allocation
-//! past [`RECORD_THRESHOLD`], and an execute's peak heap growth is the
-//! budget table's unbudgeted row.
+//! wrapper watches each body and `write` and fails a step that made one
+//! allocation past [`RECORD_THRESHOLD`], and an execute's peak heap growth
+//! is the budget table's unbudgeted row.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-/// One allocation inside a watched `run` past this many bytes, 1 MiB, is
-/// large host data, which belongs in a `HeapSlab` on the bus: small host
-/// scratch, a `Vec` that lives within a `run`, stays under it.
+/// One allocation inside a watched body or `write` past this many bytes,
+/// 1 MiB, is large host data, which belongs in a `HeapSlab` on the bus:
+/// small host scratch, a `Vec` that lives within a body, stays under it.
 pub const RECORD_THRESHOLD: usize = 1 << 20;
 
 /// Whether any allocation came through the record: a binary that does

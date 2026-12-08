@@ -125,7 +125,7 @@ impl Remainder {
     }
 }
 
-/// Heap bytes a step declared its `run` gives back, and how many of them
+/// Heap bytes a step declared its body gives back, and how many of them
 /// the final node found the plan lets it.
 struct Give {
     step: &'static str,
@@ -217,7 +217,7 @@ pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Ledger {
     /// An empty ledger over `caps`, one gpu per entry of `physical` (the
     /// device each gpu is on; two gpus may name one device). With
-    /// `nan_fill`, the wrapper fills each lease with NaN before `run`.
+    /// `nan_fill`, the wrapper fills each lease with NaN before the body.
     #[debug_requires(eq!(caps.device.len(), physical.len()), "one device cap per gpu")]
     #[must_use]
     pub fn new(caps: Caps, backing: Backing, physical: Vec<i32>, nan_fill: bool) -> Ledger {
@@ -265,7 +265,7 @@ impl Ledger {
         &self.caps
     }
 
-    /// Whether the wrapper fills each lease with NaN before `run`.
+    /// Whether the wrapper fills each lease with NaN before the body.
     #[must_use]
     pub fn nan_fill(&self) -> bool {
         self.nan_fill
@@ -284,7 +284,7 @@ impl Ledger {
     }
 
     /// The allocations this ledger has made: the same before and after an
-    /// execute, since `run` has no `Budget`.
+    /// execute, since a body has no `Budget`.
     #[must_use]
     pub fn allocations(&self) -> u64 {
         self.allocations.load(Ordering::Acquire)
@@ -311,7 +311,7 @@ impl Ledger {
         self.heap.load(Ordering::Acquire)
     }
 
-    /// The heap bytes the final node found `step`'s `run` gives back
+    /// The heap bytes the final node found `step`'s body gives back
     /// ([`Budget::give_back`]): what it declared, or, where it claimed
     /// remainders ([`Budget::remainder`]), at most the bytes they were
     /// granted. The same on a dry budget as on the run held to the same
@@ -847,7 +847,7 @@ impl Ledger {
     }
 
     /// `step`'s lease: its region of every slab, for the length of one
-    /// `run`. The wrapper makes it; a step is handed a reference.
+    /// body. The wrapper makes it; a step is handed a reference.
     ///
     /// # Panics
     /// Before the final node, on a dry or refused budget, or while `step`

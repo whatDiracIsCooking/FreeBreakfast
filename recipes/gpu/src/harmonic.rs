@@ -45,7 +45,7 @@
 //! by about 1e-8 of itself from this one's CODATA 2018.
 //!
 //! **Its arrays are the caller's step scratch**, laid out by
-//! [`Harmonic::new`] in `mem_budget` and again in `run`: on gpu0, H_m (then
+//! [`Harmonic::new`] in `mem_budget` and again in the body: on gpu0, H_m (then
 //! the eigenvectors), Q, T (then U), S, the eigenvalues, W, syevd's work,
 //! its flag, the mass-weighted dipole derivative and `∂μ/∂Q`; pinned, H_m's,
 //! Q's and the dipole derivative's host ends and the read's.
@@ -91,7 +91,7 @@ pub struct Vibrations {
 }
 
 /// An analysis's tenants of the caller's scratch, for `n_atom` atoms: the
-/// one layout `mem_budget` declares and `run` carves.
+/// one layout `mem_budget` declares and the body carves.
 pub struct Harmonic {
     n: usize,
     hessian: Span<f64>,

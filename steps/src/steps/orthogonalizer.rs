@@ -43,7 +43,7 @@ impl OrthogonalizerOutput {
 }
 
 /// The step's device scratch, one layout: `mem_budget` declares its
-/// bytes, `run` carves its spans.
+/// bytes, the body carves its spans.
 struct DeviceLayout {
     bytes: usize,
     vectors: Span<f64>,

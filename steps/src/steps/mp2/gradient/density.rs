@@ -103,7 +103,7 @@ const P_IJ_FILE: &str = "mp2_density_occupied.npy";
 const P_AB_FILE: &str = "mp2_density_virtual.npy";
 
 /// `mp2_density`'s scratch on each GPU, the same on every one, one layout
-/// for `mem_budget`'s declaration and `run`'s carving: the active orbital
+/// for `mem_budget`'s declaration and the body's carving: the active orbital
 /// energies, the phase's scratch and the pair energies on the device;
 /// pinned, the energies' and the pair energies' host ends and the phase's
 /// staging and landing.

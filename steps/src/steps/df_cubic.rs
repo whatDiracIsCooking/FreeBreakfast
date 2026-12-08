@@ -162,7 +162,7 @@ fn second(x: usize, w: usize) -> usize {
 /// Hessian's resident scratch at two Coulomb pairs, the fitted derivative
 /// transform's past it (whose records the three-centre walk reads too)
 /// and the cubic pass's at one pair past that; then on gpu0 its own. One
-/// layout for `mem_budget`'s declaration and `run`'s carving.
+/// layout for `mem_budget`'s declaration and the body's carving.
 struct Tenants {
     device: Layout,
     pinned: Layout,

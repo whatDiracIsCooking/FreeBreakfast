@@ -10,13 +10,13 @@
 //! coordinates' right-hand sides, and a Z-vector equation with its one.
 //!
 //! **Its scratch is the caller's step scratch**, laid out by [`Cphf::new`]
-//! in `mem_budget` and again in `run`, as [`Pcg::new`] lays out the
+//! in `mem_budget` and again in the body, as [`Pcg::new`] lays out the
 //! solver's, which it holds: on gpu0, for blocks of at most `k` columns,
 //! the product's left factors `2 C_v U` and its half-transformed `G C_o`,
 //! `n_ao n_occ k` each, a J/K pass's `k` sums of `n_ao²` (one, for a
 //! system whose products make no pass: [`Cphf::for_store`]), and the
 //! diagonal, `ε_a − ε_i` then its floored inverse, `n_vir n_occ` each, with its
-//! pinned host end; then the solver's. `run` carves them once
+//! pinned host end; then the solver's. the body carves them once
 //! ([`Cphf::carve`], which also uploads the diagonal) and the [`System`]
 //! it gets solves block after block in them. Between solves the left
 //! factors, the half-transformed block and the sums are the caller's to
@@ -41,7 +41,7 @@ use crate::{GPU0, OrbitalHessian, gaps};
 
 /// The CPHF's tenants of the caller's scratch on gpu0, for blocks of at
 /// most `k` columns at `n` AOs and `o` occupied orbitals: the one layout
-/// `mem_budget` declares and `run` carves.
+/// `mem_budget` declares and the body carves.
 pub struct Cphf {
     n: usize,
     o: usize,
@@ -53,7 +53,7 @@ pub struct Cphf {
     pcg: Pcg,
 }
 
-/// The CPHF's tenants carved from a lease for one `run` ([`Cphf::carve`]),
+/// The CPHF's tenants carved from a lease for one body ([`Cphf::carve`]),
 /// the diagonal on the device: it solves block after block in them.
 pub struct System<'a> {
     n: usize,
@@ -147,7 +147,7 @@ impl Cphf {
         }
     }
 
-    /// The tenants carved from `scratch` on gpu0, once for the `run`, and
+    /// The tenants carved from `scratch` on gpu0, once for the body, and
     /// the diagonal of the orbital energies `eps`, `n` of them ascending,
     /// uploaded on `gpu`'s stream: `ε_a − ε_i` at `a + n_vir i`, and the
     /// preconditioner, its floored inverse ([`gaps`]). The upload's `Pending` is

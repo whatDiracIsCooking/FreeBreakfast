@@ -220,7 +220,7 @@ fn element(
 }
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
-/// and `run`'s carving: `lambda_derivative`'s records at the start of
+/// and the body's carving: `lambda_derivative`'s records at the start of
 /// each kind ([`EriManager::gradient_scratch`]), then the fit's
 /// ([`EriManager::fit_scratch`]) and the derivative J/K's
 /// ([`EriManager::transform_derivative_scratch`]); then M¹, `R = ½ C P`, `S C`, four

@@ -167,9 +167,9 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     left?;
     if let Some(largest) = largest {
         return Err(Error::config(format!(
-            "step '{}' made one allocation of {} on the plain heap in its run, past the \
-             allocation record's {}: large host data is a HeapSlab its mem_budget makes \
-             (docs/memory.md, \"The budget\")",
+            "step '{}' made one allocation of {} on the plain heap in its body or its write, \
+             past the allocation record's {}: large host data is a HeapSlab its mem_budget \
+             makes (docs/memory.md, \"The budget\")",
             S::NAME,
             bytes(largest as u64),
             bytes(RECORD_THRESHOLD as u64)

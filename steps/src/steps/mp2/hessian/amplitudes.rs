@@ -241,7 +241,7 @@ impl Mp2HessianAmplitudesOutput {
     }
 }
 /// The step's scratch on GPU `gpu`, one layout for `mem_budget`'s
-/// declaration and `run`'s carving: at the start of each kind pass two's,
+/// declaration and the body's carving: at the start of each kind pass two's,
 /// then on gpu0 the transform's records; then the phase's
 /// scratch and staging, the orbital energies and a batch's Fock blocks;
 /// and on gpu0 M¹, L, the tile and flag of its factorization, `c_Γ`, Z,

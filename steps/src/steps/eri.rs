@@ -55,7 +55,7 @@ mod say;
 /// that least is refused there, `Unsupported` naming the key, its value,
 /// the bytes and the reader whose demand set them, before the manager is
 /// made.
-/// Its `run` builds it: the density-fitted manager from the metric and
+/// Its body builds it: the density-fitted manager from the metric and
 /// the aux basis, [`EriManager::build`] factoring the metric on every GPU
 /// and building the fitted tensor B, and that page is the build's spec;
 /// or, with `[eri] load`, `b.npy` from `input` and the metric:
@@ -387,7 +387,7 @@ pub(crate) mod tests {
     )]
     #![allow(
         clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's run"
+        reason = "a test's host data, outside any step's body"
     )]
 
     use super::*;

@@ -17,7 +17,7 @@
 //! table, the `Output`, the files and the step's report.
 //!
 //! **What is an `Output` and what is scratch.** C, the orbital energies, D
-//! and the energy outlive the `run`. F, J, K, the DIIS ring and syevd's
+//! and the energy outlive the body. F, J, K, the DIIS ring and syevd's
 //! work buffer die with it: one region of gpu0's scratch, laid out by
 //! [`fb_scf::layout`], and the host's reads one region of gpu0's pinned
 //! scratch.

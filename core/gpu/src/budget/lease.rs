@@ -1,5 +1,5 @@
-//! A step's scratch for one `run`: the [`Layout`] `mem_budget` and `run`
-//! share, the [`Lease`] the wrapper lends, and the tenants carved from it.
+//! A step's scratch for one body: the [`Layout`] `mem_budget` and the
+//! body share, the [`Lease`] the wrapper lends, and the tenants carved from it.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -59,8 +59,8 @@ impl<T> Span<T> {
 }
 
 /// A step's region of one slab, laid out: the one function `mem_budget`
-/// and `run` share. `mem_budget` declares [`Layout::bytes`]; `run` carves
-/// the spans.
+/// and the body share. `mem_budget` declares [`Layout::bytes`]; the body
+/// carves the spans.
 #[derive(Debug, Default)]
 pub struct Layout {
     bytes: usize,
@@ -102,7 +102,7 @@ impl Layout {
 }
 
 /// A host step's staging, one layout for `mem_budget`'s declaration and
-/// `run`'s carving: `len` doubles, the host end of its upload
+/// the body's carving: `len` doubles, the host end of its upload
 /// ([`flow::upload`](crate::flow::upload)), or a packed triangle's device
 /// end ([`flow::upload_triangle`](crate::flow::upload_triangle)).
 #[must_use]
@@ -128,7 +128,8 @@ pub(crate) struct LeaseRegion {
     pub(crate) host: bool,
 }
 
-/// A step's scratch for the length of one `run`: its region of each slab.
+/// A step's scratch for the length of one body, `compute` or `load`, or
+/// of its `write`: its region of each slab.
 /// It borrows from the ledger, and what it carves borrows from it, so
 /// nothing carved can be stored in an `Output`, which is `'static`:
 ///
@@ -188,9 +189,9 @@ impl Lease<'_> {
     /// The step's remainder on `gpu`, as elements of `T`: the memory the
     /// final node granted its claim
     /// ([`Budget::remainder`](crate::budget::Budget::remainder)), moved
-    /// out for the step's `Output` to own from its first `run`, as a GPU's
+    /// out for the step's `Output` to own from its first body, as a GPU's
     /// handles take their workspace. `None` on every later call, with no
-    /// claim, or when the cap left no unit; a `run` allocates nothing by
+    /// claim, or when the cap left no unit; a body allocates nothing by
     /// it, the final node did.
     ///
     /// # Panics
@@ -202,20 +203,20 @@ impl Lease<'_> {
 
     /// The step's next heap slab of `T` the final node made, in the order
     /// it declared them ([`Budget::heap_past`](crate::budget::Budget::heap_past)),
-    /// moved out for its `Output` to own from its first `run`, as
+    /// moved out for its `Output` to own from its first body, as
     /// [`Lease::remainder`] is. `None` on every later call, with none
-    /// declared, or on a plan that allocates nothing; a `run` allocates
+    /// declared, or on a plan that allocates nothing; a body allocates
     /// nothing by it, the final node did.
     #[must_use]
     pub fn heap<T: Plain>(&self) -> Option<HeapSlab<T>> {
         self.ledger.take_heap(&self.step)
     }
 
-    /// The heap bytes the final node found the step's `run` gives back
+    /// The heap bytes the final node found the step's body gives back
     /// ([`Budget::give_back`](crate::budget::Budget::give_back)): what the
-    /// step declared, or the part of it the plan's remainders hold. The run acts on
-    /// this and decides nothing itself, so it does what the budget table
-    /// printed.
+    /// step declared, or the part of it the plan's remainders hold. The body acts
+    /// on this and decides nothing itself, so it does what the budget
+    /// table printed.
     #[must_use]
     pub fn given_back(&self) -> u64 {
         self.ledger.given_back(&self.step)
@@ -339,7 +340,7 @@ impl Lease<'_> {
     }
 }
 
-/// A tenant of a step's device scratch, for the length of its `run`.
+/// A tenant of a step's device scratch, for the length of its body.
 /// Tenant types are named by kind, then home: `…Scratch` a lease's, as
 /// this and [`PinnedScratch`]; `…Tenant` an `Output` buffer's
 /// ([`DeviceTenant`](crate::budget::DeviceTenant)).
@@ -386,7 +387,7 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
     }
 }
 
-/// A tenant of a step's pinned scratch, for the length of its `run`: a
+/// A tenant of a step's pinned scratch, for the length of its body: a
 /// host slice, and the host end of a copy, taken by value as a
 /// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's `Pending` dropped
 /// unsynced leaks it at no cost: its bytes stay carved, so no tenant meets them,

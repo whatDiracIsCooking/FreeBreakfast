@@ -109,7 +109,7 @@ impl Mp2Output {
 }
 
 /// The step's scratch on each GPU, the same on every one, one layout for
-/// `mem_budget`'s declaration and `run`'s carving: the active orbital energies, the phase's scratch
+/// `mem_budget`'s declaration and the body's carving: the active orbital energies, the phase's scratch
 /// and the pair energies on the device; pinned, the energies' and the pair
 /// energies' host ends and the phase's staging.
 struct Tenants {

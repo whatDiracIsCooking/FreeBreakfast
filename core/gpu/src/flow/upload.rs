@@ -163,7 +163,7 @@ mod tests {
     #[test]
     #[allow(
         clippy::disallowed_macros,
-        reason = "a test's matrices, outside any step's run"
+        reason = "a test's matrices, outside any step's body"
     )]
     fn the_triangle_unpacks_in_place() {
         let entry = |p: usize, q: usize| (p.max(q) * 100 + p.min(q)) as f64;

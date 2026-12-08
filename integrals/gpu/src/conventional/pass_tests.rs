@@ -28,7 +28,7 @@
 )]
 #![allow(
     clippy::disallowed_macros,
-    reason = "a test's small host arrays, outside any step's run"
+    reason = "a test's small host arrays, outside any step's body"
 )]
 
 use std::ops::Range;

@@ -1,6 +1,6 @@
 //! The MainBus: the config, what setup derives from it, the ledger, the
 //! locks (each GPU's `GpuResources` and each manager's lock), and one slot
-//! per step. A deliberate god object; a step's `run` is handed a View of
+//! per step. A deliberate god object; a step's body is handed a View of
 //! it and the guards the wrapper took, never the bus.
 //!
 //! Setup is the unbudgeted host phase: it parses the config, the geometry
@@ -418,7 +418,7 @@ pub struct ResourcesTable {
     /// available memory at setup less its margin.
     pub host_cap_mib: Option<u64>,
     /// Test mode: the wrapper fills each scratch lease with NaN before
-    /// `run`.
+    /// the body.
     pub nan_fill: bool,
     /// K's products in a J/K pass, every `f64` syrk of the run, emulated
     /// on the integer tensor cores with at most this many mantissa bits
@@ -896,7 +896,7 @@ impl Shared {
     /// Whether the step named `step` loads in this execute mode: its
     /// table's `load` ([`Config::loads`]), on the plan's first execute
     /// alone; a later one, a replay's, runs it (`docs/step_files.md`,
-    /// "Loading"). Its `run` then reads its files from `input` into the
+    /// "Loading"). Its body, `load`, then reads its files from `input` into the
     /// buffers its work fills.
     #[must_use]
     pub(crate) fn loads(&self, step: &str) -> bool {

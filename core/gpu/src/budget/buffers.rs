@@ -372,7 +372,7 @@ impl<T: Plain> HeapSlab<T> {
     /// Give the pages of the slab's elements `range` back to the system
     /// and keep the slab: its length and addresses hold, every element in
     /// a page given back reads zero, and a page is the host's again at its
-    /// next write. What a step's `run` calls on bytes its `mem_budget`
+    /// next write. What a step's body calls on bytes its `mem_budget`
     /// declared ([`Budget::give_back`](crate::budget::Budget::give_back))
     /// once nothing reads them, so a replay that writes them again
     /// allocates nothing. The bytes given back: the whole pages inside the

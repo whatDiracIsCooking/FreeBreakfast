@@ -227,12 +227,12 @@ impl Ledger {
                     give.bytes,
                     bytes(give.bytes),
                     if give.given == give.bytes {
-                        "given back by its run".to_owned()
+                        "given back by its body".to_owned()
                     } else if give.given == 0 {
                         format!("kept: {}", why.join(", "))
                     } else {
                         format!(
-                            "{} bytes, {}, given back by its run, the rest kept: {}",
+                            "{} bytes, {}, given back by its body, the rest kept: {}",
                             give.given,
                             bytes(give.given),
                             why.join(", ")

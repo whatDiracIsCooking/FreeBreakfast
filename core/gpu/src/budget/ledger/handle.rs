@@ -162,7 +162,7 @@ impl Budget<'_> {
     /// its addresses the rows' as for any slab, and touches the held part's
     /// pages alone, as [`Budget::heap`] touches a slab's; the first rows'
     /// pages are never touched, and given back should the allocator have
-    /// touched them. The step's first `run` takes it ([`Lease::heap`]);
+    /// touched them. The step's first body takes it ([`Lease::heap`]);
     /// what this returns is an empty slab to stand in for it until then.
     /// A step whose rows are not a slab's first, or whose remainder's
     /// units are not its rows, declares its slab with [`Budget::heap`].
@@ -214,9 +214,9 @@ impl Budget<'_> {
     }
 
     /// Declare `bytes` of step scratch on `gpu`: memory the step needs
-    /// during its `run` and nothing reads afterwards. Records a row,
+    /// during its body and nothing reads afterwards. Records a row,
     /// rounded up to the slab's alignment; charges and allocates nothing.
-    /// The final node packs it, and `run` is lent the region. Calls for one
+    /// The final node packs it, and the body is lent the region. Calls for one
     /// gpu and kind add up.
     ///
     /// # Panics
@@ -247,7 +247,7 @@ impl Budget<'_> {
     /// node, with every other charge of the gpu counted (the `Output`s,
     /// the packed scratch, the handle workspace), grants the whole units
     /// the cap still holds; [`Ledger::remainder`] is the grant, and the
-    /// step's first `run` takes the memory ([`Lease::remainder`]). The
+    /// step's first body takes the memory ([`Lease::remainder`]). The
     /// grant is a function of the cap and the other charges alone, so it
     /// is the same under any budget order, and on a dry budget held to
     /// the run's cap.
@@ -289,13 +289,13 @@ impl Budget<'_> {
     /// the most leading units whose bytes together the cap still holds.
     /// What a unit is home to is counted as the step's heap declarations
     /// count it: rows past a slab's placed rows ([`Budget::heap_past`]),
-    /// where a [`Budget::remainder`] unit is one row, and bytes its `run`
+    /// where a [`Budget::remainder`] unit is one row, and bytes its body
     /// gives back ([`Budget::give_back`]), where a [`Budget::remainder`]
     /// unit is its own bytes. So a step whose rows are of unequal length
     /// and whose device holds them in another layout than the heap's
     /// states each unit's device bytes and its heap rows or bytes apart.
     /// [`Ledger::remainder`] is the granted units' bytes, and the step's
-    /// first `run` takes them as one buffer ([`Lease::remainder`]). An
+    /// first body takes them as one buffer ([`Lease::remainder`]). An
     /// empty `units` claims nothing: no unit is granted, no other step's
     /// claim on `gpu` is refused for it, and the step's give-backs are
     /// those of a step with no claim there.
@@ -363,17 +363,17 @@ impl Budget<'_> {
         });
     }
 
-    /// Declare that the step's `run` gives `bytes` of the heap it charged
+    /// Declare that the step's body gives `bytes` of the heap it charged
     /// back to the system once nothing reads them
     /// ([`HeapSlab::give_back`]): a build's transient, whose home for the
     /// calculation is elsewhere. Nothing is charged less: the bytes stay
     /// in the heap's sum and against the host cap, since the build holds
     /// them, so no plan is accepted for it. The final node decides how
-    /// many the run gives back: all of them, or, where the step claimed
+    /// many the body gives back: all of them, or, where the step claimed
     /// remainders ([`Budget::remainder`]), whose units are their home, at
     /// most the bytes those were granted, the rest kept. [`Ledger::given_back`] is the
     /// decision, the same under any budget order and on a dry budget held
-    /// to the run's caps, and the step's `run` reads it from its lease
+    /// to the run's caps, and the step's body reads it from its lease
     /// ([`Lease::given_back`]). Calls add up.
     ///
     /// ```
@@ -413,7 +413,7 @@ impl Budget<'_> {
     }
 
     /// Declare the locks the step takes: the wrapper takes them in rank
-    /// order before `run` and releases them after the step-end sync. A step
+    /// order before the body and releases them after the step-end sync. A step
     /// that calls the library on a GPU declares that GPU's lock; a reader
     /// that calls a manager's methods declares the manager's.
     ///

@@ -156,7 +156,7 @@ pub(crate) fn localize<'l>(
         *v = j as i32;
     }
     // Unstable, ties broken by the index: a stable sort's buffer would be
-    // an allocation in `run`.
+    // an allocation in the body.
     order.sort_unstable_by(|&a, &b| {
         (cent[3 * o + a as usize].total_cmp(&cent[3 * o + b as usize])).then(a.cmp(&b))
     });

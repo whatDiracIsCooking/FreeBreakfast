@@ -112,7 +112,7 @@ fn refuse_beside_terms<S: Entry>(config: &Config, writes: bool) -> Status {
 }
 
 /// `mp2_df_gradient`'s scratch on gpu0, one layout for `mem_budget`'s
-/// declaration and `run`'s carving: the fit's and pass two's scratch at
+/// declaration and the body's carving: the fit's and pass two's scratch at
 /// the start of each kind ([`EriManager::three_center_scratch`] past
 /// [`EriManager::fit_scratch`]), then D̄ in the MO basis, `C D̄` and D_rel
 /// on the device; pinned, D̄'s and D_rel's host ends.
