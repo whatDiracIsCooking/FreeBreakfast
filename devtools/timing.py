@@ -33,7 +33,9 @@ is for: a refactor's regressions are structural (a pass walked twice, a
 narrowed batch, a lost overlap), each tens of percent of a step. Beside
 the times it prints each step's batch widths and pass counts as the run
 logged them (the `step '<name>': ...` lines of `log_widths`, and
-hessian_response's lines of its batches), and FAILS where the candidate's
+hessian_response's lines of its batches; not the scope timings, `step
+'<name>': <scope>: <n> ×, <time>; <n> syncs, <time> blocked`, a wall time
+the line's form shares), and FAILS where the candidate's
 differ from main's; where the two mains' differ, that is VOID too. A step
 in one run and not another FAILS.
 
@@ -76,8 +78,12 @@ BAR = 0.10
 # The width lines: fb-steps' `log_widths` (`step '<name>': ...`), and
 # hessian_response's own `progress` lines that name its batches (its atom
 # batch, the explicit orbital Hessian's aux batches); its CPHF sweep lines
-# are a solver's convergence, not a width, and are left out.
+# are a solver's convergence, not a width, and are left out. So are the
+# scope timings (fb-core-gpu's flow::scope), which share the `step '<name>':`
+# form but carry a wall time and a sync count: `<scope>: <n> ×, <time>; <n>
+# syncs, <time> blocked`.
 STEP_LINE = re.compile(r"\] step '([^']+)': (.*)$")
+SCOPE_LINE = re.compile(r": \d+ ×, \S+; \d+ syncs, \S+ blocked$")
 RESPONSE_LINE = re.compile(r"\] (hessian_response): (.*batches.*)$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -117,12 +123,14 @@ def load_timing(path: Path) -> dict[str, float]:
 
 def load_widths(path: Path) -> dict[str, list[str]]:
     """Each step's width lines from a run's log, in the order it logged
-    them, the log's stamp and colour stripped."""
+    them, the log's stamp and colour stripped; a scope timing is none."""
     if not path.is_file():
         raise CannotRun(f"{path}: no run log")
     widths: dict[str, list[str]] = {}
     for line in path.read_text(errors="replace").splitlines():
-        line = ANSI.sub("", line)
+        line = ANSI.sub("", line).rstrip()
+        if SCOPE_LINE.search(line):
+            continue
         m = STEP_LINE.search(line) or RESPONSE_LINE.search(line)
         if m:
             widths.setdefault(m.group(1), []).append(m.group(2).strip())

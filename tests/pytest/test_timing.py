@@ -97,6 +97,35 @@ def test_the_width_lines_read() -> None:
     }
 
 
+def test_the_scope_timings_are_no_widths(tmp_path: Path) -> None:
+    # flow::scope's summary lines share the `step '<name>':` form but carry
+    # a wall time and a sync count; a nested one is indented and may name
+    # its GPU. Only the width lines are kept.
+    log = tmp_path / "run.log"
+    stamp = "[2026-12-08 06:50:00.000] [4101] [info]"
+    log.write_text(
+        "\n".join(
+            [
+                f"{stamp} [mod.rs:105] step 'df_hessian': the cross terms in 7 "
+                "batches of at most 12 of the 80 occupied columns",
+                f"{stamp} [scope.rs:182] step 'df_hessian': three-center and "
+                "cross terms: 1 ×, 32.923s; 5982 syncs, 22.113s blocked",
+                f"{stamp} [scope.rs:182] step 'hessian_response':   derivative "
+                "J/K (gpu1): 12 ×, 13.898ms; 814 syncs, 125.250µs blocked",
+                f"{stamp} [hessian_response.rs:900] hessian_response: the atom "
+                "batches of at most 8 of the 38 atoms",
+            ]
+        )
+        + "\n"
+    )
+    assert timing.load_widths(log) == {
+        "df_hessian": [
+            "the cross terms in 7 batches of at most 12 of the 80 occupied columns"
+        ],
+        "hessian_response": ["the atom batches of at most 8 of the 38 atoms"],
+    }
+
+
 def test_a_step_is_its_run_and_sync() -> None:
     times = timing.load_timing(_DATA / "same" / "main.json")
     assert times == pytest.approx(
