@@ -33,7 +33,7 @@ use crate::steps::mp2::gradient::Mp2ResponseStep;
 /// use std::path::Path;
 /// use fb_steps::{Config, Mp2Step};
 ///
-/// let base = "calculation = \"mp2\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let mp2 = config.options::<Mp2Step>();
@@ -46,13 +46,13 @@ use crate::steps::mp2::gradient::Mp2ResponseStep;
 /// assert_eq!(frozen("false").unwrap(), Some(0));
 /// assert_eq!(frozen("2").unwrap(), Some(2));
 /// let error = frozen("-1").unwrap_err();
-/// assert!(error.message.starts_with("config:9: invalid value: integer `-1`"), "{}", error.message);
+/// assert!(error.message.starts_with("config:8: invalid value: integer `-1`"), "{}", error.message);
 /// let error = Config::parse(&format!("{base}[mp2]\naux_basis = \"x\"\n"), Path::new("."))
 ///     .unwrap_err();
-/// assert!(error.message.starts_with("config:9: unknown field `aux_basis`"), "{}", error.message);
+/// assert!(error.message.starts_with("config:8: unknown field `aux_basis`"), "{}", error.message);
 /// let error = Config::parse(&format!("{base}[mp2]\nresponse_tolerance = 1e-8\n"), Path::new("."))
 ///     .unwrap_err();
-/// assert_eq!(error.message, "config:9: [mp2] response_tolerance is now [mp2_response] tolerance");
+/// assert_eq!(error.message, "config:8: [mp2] response_tolerance is now [mp2_response] tolerance");
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -73,8 +73,7 @@ pub struct Mp2Table {
     /// rows of B take what the device cap then leaves. Under the phase's
     /// least ([`fb_mp2::PairPhase::least_bytes`]) the plan is refused.
     /// Absent, the larger of [`DEFAULT_MEM_PER_GPU`] and that least, which
-    /// refuses no plan for its own sake; under `calculation =
-    /// "mp2_hessian"`, a plan a device cap refuses is refused, never
+    /// refuses no plan for its own sake; beside `[hessian]`, a plan a device cap refuses is refused, never
     /// planned again, its message naming this key and the most to set it
     /// to, the MP2 phases' grant lowered by the bytes the plan is over
     /// ([`run`], `docs/mp2_hessian.md`, "Config"). Set, it is kept as
@@ -171,7 +170,7 @@ impl Table for Mp2Table {
     /// the key; dimensions past the 32-bit extents
     /// the phase's products take, `Unsupported`.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.requests::<Mp2Step>() {
+        if !config.written::<Mp2Step>() {
             return Ok(());
         }
         if dims.n_alpha != dims.n_beta {
@@ -235,7 +234,7 @@ impl Table for Mp2Table {
 /// use std::path::Path;
 /// use fb_steps::{Config, Mp2ResponseStep};
 ///
-/// let base = "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// assert_eq!(config.options::<Mp2ResponseStep>().tolerance, 1e-10);

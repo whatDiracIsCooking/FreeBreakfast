@@ -1,4 +1,4 @@
-//! `calculation = "gradient"` on a card (tier 4): the whole DF-RHF
+//! `[scf]` with `[gradient]` on a card (tier 4): the whole DF-RHF
 //! gradient, term by term, against PySCF's `df.grad.rhf` over the same
 //! documents and geometry, the `df_rhf` cases of `tests/data/gradient.json`
 //! (written by `tools/emit/gradient_reference.py`, its provenance inside;
@@ -53,7 +53,7 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Calculation, Config, EriStep, GradientStep, GradientTable, ScfStep, ScfTable, run};
+use fb_steps::{Config, EriStep, GradientStep, GradientTable, ScfStep, ScfTable, run};
 use serde_json::Value;
 
 use common::dimer::{
@@ -107,12 +107,12 @@ struct Found {
 /// run directory's was.
 fn config(case: &Value, full: bool) -> Config {
     if !full {
-        return common::loaded(case["name"].as_str().unwrap(), Calculation::Gradient);
+        return common::loaded(case["name"].as_str().unwrap(), "[gradient]\n");
     }
     // FULL CHAIN: the family's representative, the gradient on the chain
     // from the SAD guess.
     let mut config = common::reference_config(case, "gradient_");
-    config.calculation = Some(Calculation::Gradient);
+    config.set_table("gradient", "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.options_mut::<EriStep>().schwarz_threshold = 0.0;
     let scf = config.options_mut::<ScfStep>();

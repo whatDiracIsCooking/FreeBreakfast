@@ -3,7 +3,6 @@
 # scf.json, orbitals.npy and orbital_energies.npy, as rhf.toml does, then
 # localization.json and localized_orbitals.npy, beside budget.txt and
 # timing.json.
-calculation = "localization"   # the chain to the SCF, then the localization
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -11,10 +10,10 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"
 
-[eri]                  # required by "localization"
+[eri]                  # required: aux_basis has no default
 aux_basis = "cc-pvdz-jkfit"
 
-[scf.localization]         # every key optional; these are the defaults
+[scf.localization]         # the localization after the SCF; makes [scf], the run's method; every key optional, these are the defaults
 mode = "pipek_mezey"          # the only mode ported; "ibo" is refused
 max_sweeps = 64               # sweeps before MaxIterationsExceeded
 functional_tolerance = 1e-10  # |dL| over a sweep under which it converged

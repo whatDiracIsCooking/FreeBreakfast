@@ -1,7 +1,7 @@
 //! `hessian_response`'s files on a card (tier 4): its round trip through
 //! `common::round_trip` (`docs/step_files.md`, "The round-trip tests"),
 //! water's DF-RHF Hessian in cc-pVDZ over cc-pVDZ-JKFIT under
-//! `calculation = "hessian"`, under the NaN fill and the allocation record
+//! `[scf]` with `[hessian]`, under the NaN fill and the allocation record
 //! every test binary of the steps installs (`tests/common`).
 //!
 //! **The bars, by analysis, one run.** What a load reads from a file is
@@ -39,7 +39,7 @@ const SAME_BAR: f64 = 1e-10;
 
 /// Water's Hessian calculation, every table but the step's.
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
@@ -81,9 +81,10 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
 /// octupole's response term, is refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_loaded_hessian_response_gives_the_same_hessian() {
     let (ran, loaded) = common::round_trip::<HessianResponseStep>(
-        &format!("{WATER}{OCTUPOLE}"),
+        &format!("{WATER}[hessian]\n{OCTUPOLE}"),
         Backing::Real,
         "hessian_response_files_device",
         &FILES,
@@ -164,7 +165,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     }
     std::fs::write(input.join(FILES[0]), "{ \"sweeps\": 3 }\n").unwrap();
     let mut config = Config::parse(
-        &format!("{WATER}[scf.response]\nload = true\n"),
+        &format!("{WATER}[hessian]\n[scf.response]\nload = true\n"),
         &common::geometry(""),
     )
     .unwrap();
@@ -186,7 +187,7 @@ fn waters_loaded_hessian_response_gives_the_same_hessian() {
     record.as_object_mut().unwrap().remove("octupole_response");
     std::fs::write(input.join(FILES[0]), record.to_string()).unwrap();
     let mut config = Config::parse(
-        &format!("{WATER}{OCTUPOLE}load = true\n"),
+        &format!("{WATER}[hessian]\n{OCTUPOLE}load = true\n"),
         &common::geometry(""),
     )
     .unwrap();

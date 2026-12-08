@@ -20,12 +20,12 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{Config, DEFAULT_MEM_PER_GPU, EriStep, HessianResponseStep, MainBus, plan};
 
-/// `calculation = "hessian"` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT on one
+/// `[scf]` with `[hessian]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT on one
 /// GPU, `[eri] mem_per_gpu` as given, the device cap `cap_mib`, budgeted
 /// dry.
 fn hessian(xyz: &str, mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Result<Plan<MainBus>> {
     let text = format!(
-        "calculation = \"hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
+        "[scf]\n[hessian]\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();

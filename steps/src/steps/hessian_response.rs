@@ -47,7 +47,7 @@
 //!   `first_order_fock_whole_mo.npy`, each `3 n_atom × n_mo × n_mo`,
 //!   element `[x][q][p]` the `(p, q)` of coordinate x.
 //!
-//! Every other calculation's set is the eight above.
+//! Every other run's set is the eight above.
 //!
 //! The batch width and the J/K weights are rebuilt, as a run makes them.
 //! No option changes what the files hold beyond what a stale config
@@ -161,8 +161,7 @@ use crate::steps::{
 ///    E)`, `E_ij = ε_i + ε_j`, then `H_resp = R + Rᵀ` with `R = −2 P + Q`,
 ///    symmetric by construction.
 ///
-/// **The whole stacks, when the plan asks** (`calculation =
-/// "mp2_hessian"`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
+/// **The whole stacks, when the plan asks** (`[mp2]` with `[hessian]`, the DF-MP2 Hessian's chain, `docs/mp2_hessian.md`,
 /// "The first-order response"): S^x, F^(x) and G(D^x) carried to
 /// `Cᵀ X C`, `n_mo × n_mo` a coordinate, `D^x = D_U^x − D_S^x` the total
 /// first-order density, and U's frozen-active block
@@ -178,7 +177,7 @@ use crate::steps::{
 /// gives G(D^x), carried likewise; and the frozen-active block is formed
 /// on the host from the stacks after the last batch. Each is its own
 /// turn, and no device or pinned byte is added: the carries go through
-/// the AO stacks' space and a pass's sums. Any other calculation charges
+/// the AO stacks' space and a pass's sums. Any other run charges
 /// and computes none of it.
 ///
 /// **The first-order Fock matrix, where the cubic requests it**
@@ -369,7 +368,7 @@ impl HessianResponseOutput {
     /// S^x, the skeleton F^(x) and G(D^x) at the total first-order density
     /// `D^x = D_U^x − D_S^x`, whole in the MO basis: each `n_mo n_mo × 3
     /// n_atom` column-major, `X^x_pq = C_pᵀ X C_q` at `p + n_mo q` of column
-    /// x. Kept under `calculation = "mp2_hessian"`, the DF-MP2 Hessian's
+    /// x. Kept under `[mp2]` with `[hessian]`, the DF-MP2 Hessian's
     /// chain (`docs/mp2_hessian.md`, "What it holds"); empty otherwise.
     #[must_use]
     pub fn stacks(&self) -> [&[f64]; 3] {
@@ -482,7 +481,7 @@ fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
 
 /// Whether the triangle and the MO store it is built from fit the host
 /// cap together: where `[scf.response] explicit_orbital_hessian` takes the
-/// sweeps' products under `calculation = "mp2_hessian"` with the key
+/// sweeps' products under `[mp2]` with `[hessian]` with the key
 /// unset ([`resolve_explicit`]), and past which the key set refuses.
 fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool {
     store
@@ -2411,7 +2410,7 @@ mod tests {
 
         let least = |hessian: &str, mp2: bool, s: usize| {
             let text = format!(
-                "calculation = \"hessian\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
+                "[scf]\n[hessian]\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
                  name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{hessian}"
             );
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -2447,19 +2446,20 @@ mod tests {
         }
     }
 
-    /// `[scf.response] explicit_orbital_hessian` unset is on under `calculation
-    /// = "mp2_hessian"` where the triangle and the MO store fit the host
+    /// `[scf.response] explicit_orbital_hessian` unset is on under `[mp2]`
+    /// with `[hessian]` where the triangle and the MO store fit the host
     /// cap, to the byte, and off a byte under it; set, it is kept; under
-    /// `"hessian"` it stays unset, off (`docs/mp2_hessian.md`, "Config").
+    /// `[scf]` with `[hessian]` it stays unset, off (`docs/mp2_hessian.md`, "Config").
     #[test]
     fn the_mp2_hessian_takes_the_triangle_where_the_host_holds_it() {
         use fb_core_gpu::budget::Backing;
         use fb_core_gpu::flow::Bus;
 
-        let setup = |calculation: &str, hessian: &str| {
+        let setup = |method: &str, hessian: &str| {
             let text = format!(
-                "calculation = \"{calculation}\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
-                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{hessian}"
+                "[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
+                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[{method}]\n\
+                 [hessian]\n{hessian}"
             );
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
             let mut config = Config::parse(&text, &dir).unwrap();
@@ -2470,11 +2470,11 @@ mod tests {
             let hessian = bus.shared().config.options::<HessianResponseStep>();
             hessian.explicit_orbital_hessian
         };
-        let bus = setup("mp2_hessian", "");
+        let bus = setup("mp2", "");
         assert_eq!(key(&bus), Some(true));
-        assert_eq!(key(&setup("hessian", "")), None);
+        assert_eq!(key(&setup("scf", "")), None);
         let off = "[scf.response]\nexplicit_orbital_hessian = false\n";
-        assert_eq!(key(&setup("mp2_hessian", off)), Some(false));
+        assert_eq!(key(&setup("mp2", off)), Some(false));
 
         let shared = bus.shared();
         let dims = &shared.dims;
@@ -2501,7 +2501,7 @@ mod tests {
     /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT at the
     /// defaults, writing nothing.
     fn mp2_benzene_config() -> Config {
-        let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
+        let text = "[mp2]\n[hessian]\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(text, &dir).unwrap();
@@ -2535,7 +2535,7 @@ mod tests {
     }
 
     /// The check of `docs/rules.md`'s row of `[scf.response] mo_store_product`
-    /// under `"mp2_hessian"`: at the defaults, a host cap a MiB under the
+    /// under `[mp2]` with `[hessian]`: at the defaults, a host cap a MiB under the
     /// least that holds benzene's plan, where the unset triangle is on and
     /// the store with it, is refused at planning time, `Allocation`, the
     /// message naming both keys, the store's bytes and the cap, and that
@@ -2604,7 +2604,7 @@ mod tests {
         use fb_core_gpu::budget::Backing;
         use fb_core_gpu::flow::Bus;
 
-        let text = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+        let text = "[scf]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(text, &dir).unwrap();

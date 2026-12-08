@@ -1,6 +1,6 @@
 //! `mp2_df_hessian` on a card (tier 4, `docs/mp2_hessian.md`, "The
 //! Hessian", "The bars"): the DF-MP2 Hessian's explicit part through
-//! `calculation = "mp2_hessian"`'s own plan, against the dense
+//! `[mp2]` with `[hessian]`'s own plan, against the dense
 //! script's (`data/mp2_hessian_dense.py`, `data/mp2_hessian_terms.json`:
 //! every equation of the page in NumPy over PySCF's integrals and the same
 //! fit).
@@ -34,7 +34,7 @@
 
 mod common;
 
-use fb_steps::{Calculation, Config, EriStep, Mp2DfHessianStep};
+use fb_steps::{Config, EriStep, Mp2DfHessianStep};
 use serde_json::Value;
 
 /// The bar on an element against the dense script's, of its largest.
@@ -60,13 +60,10 @@ fn reference(frozen: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The skew water's config under `calculation = "mp2_hessian"`, its SCF
+/// The skew water's config under `[mp2]` with `[hessian]`, its SCF
 /// loaded, `frozen` orbitals out of the correlation.
 fn water(frozen: usize) -> Config {
-    common::mp2_hessian(
-        common::loaded("h2o_skew_ccpvdz", Calculation::Hessian),
-        frozen,
-    )
+    common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", "[hessian]\n"), frozen)
 }
 
 /// The explicit part, every electron correlated and oxygen's 1s frozen,

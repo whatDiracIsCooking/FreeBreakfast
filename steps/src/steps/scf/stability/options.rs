@@ -13,9 +13,8 @@ use crate::steps::scf::stability::StabilityStep;
 /// lowest eigenvalues of the real singlet orbital Hessian (RHF → RHF), the
 /// triplet one (RHF → UHF), or both, at the converged orbitals
 /// ([`StabilityStep`](crate::StabilityStep)), every key at its default
-/// when absent. Its presence plans the `stability` step, beside no
-/// `calculation` or `calculation = "rhf"`, `"localization"`, `"gradient"`
-/// or `"hessian"`. At an open shell the check is ROHF → ROHF, `kind =
+/// when absent. Its presence plans the `stability` step under any run's
+/// method, and makes `[scf]`. At an open shell the check is ROHF → ROHF, `kind =
 /// "singlet"`'s; setup refuses `"triplet"` and `"both"` there,
 /// `Unsupported` at the line of `[molecule]`'s spin: ROHF → UHF is not
 /// built. A key out of range is
@@ -25,7 +24,7 @@ use crate::steps::scf::stability::StabilityStep;
 /// use std::path::Path;
 /// use fb_steps::{Config, StabilityKind, StabilityStep};
 ///
-/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// assert!(!config.written::<StabilityStep>());
@@ -33,7 +32,7 @@ use crate::steps::scf::stability::StabilityStep;
 /// let table = config.options::<StabilityStep>();
 /// assert_eq!((table.roots, table.tolerance, table.max_iterations), (5, 1e-5, 100));
 /// assert_eq!(table.kind, StabilityKind::Singlet);
-/// let gradient = base.replace("\"rhf\"", "\"gradient\"") + "[scf.stability]\nkind = \"both\"\n";
+/// let gradient = format!("{base}[gradient]\n[scf.stability]\nkind = \"both\"\n");
 /// let config = Config::parse(&gradient, Path::new(".")).unwrap();
 /// assert_eq!(config.options::<StabilityStep>().kind, StabilityKind::Both);
 /// ```

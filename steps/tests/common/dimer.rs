@@ -10,8 +10,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals::df_eri::{EriDims, pair_columns};
 use fb_steps::{
-    Calculation, EriStep, GradientStep, GradientTable, HessianResponseStep, HessianStep,
-    HessianTable, ScfStep, run,
+    EriStep, GradientStep, GradientTable, HessianResponseStep, HessianStep, HessianTable, ScfStep,
+    run,
 };
 use serde_json::{Value, json};
 
@@ -130,11 +130,8 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     // FULL CHAIN: the screen and the SCF's tolerances are what these cases
     // compare, so each run converges its own SCF under them.
     let mut config = super::reference_config(&stretched_dimer(), "dimer_");
-    config.calculation = Some(if hessian {
-        Calculation::Hessian
-    } else {
-        Calculation::Gradient
-    });
+    let table = if hessian { "hessian" } else { "gradient" };
+    config.set_table(table, "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     if hessian {
         *config.options_mut::<fb_steps::HessianStep>() = HessianTable {

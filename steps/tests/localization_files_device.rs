@@ -1,7 +1,7 @@
 //! The localization's files on a card (tier 4): its round trip through
 //! `common::round_trip` (`docs/step_files.md`, "The round-trip tests"),
 //! water's DF-RHF in cc-pVDZ over cc-pVDZ-JKFIT under
-//! `calculation = "localization"`, under the NaN fill and the allocation
+//! `[scf.localization]`, under the NaN fill and the allocation
 //! record every test binary of the steps installs (`tests/common`).
 //!
 //! **The bar, by analysis, one run: bitwise.** Everything the loaded
@@ -25,10 +25,12 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, LocalizationStep, run};
 
 /// Water's localization, its table last.
-// FULL CHAIN: a round trip, which runs the chain to write its files.
-const LOCALIZATION: &str = "calculation = \"localization\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-                            [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                            [resources]\nnan_fill = true\n[scf.localization]\n";
+const LOCALIZATION: &str = concat!(
+    "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n",
+    "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\nnan_fill = true\n",
+    // FULL CHAIN: a round trip, which runs the chain to write its files.
+    "[scf.localization]\n",
+);
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
@@ -43,6 +45,7 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// a dry setup, naming the table and the file.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_localization_round_trips_through_its_files() {
     let (ran, loaded) = common::round_trip::<LocalizationStep>(
         LOCALIZATION,
@@ -91,7 +94,7 @@ fn waters_localization_round_trips_through_its_files() {
     .unwrap();
     std::fs::write(input.join("localization.json"), "{ \"sweeps\": 1 }\n").unwrap();
     let mut config = Config::parse(
-        &format!("{LOCALIZATION}load = true\n"),
+        &format!("{LOCALIZATION}[scf.localization]\nload = true\n"),
         &common::geometry(""),
     )
     .unwrap();

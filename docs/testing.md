@@ -1178,17 +1178,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `matches_the_difference_of_the_hessian_is_symmetric_and_sums_to_zero`,
   the water's, is its family's representative.
 - `fb-steps`' `the_skew_water_in_cc_pvtz_matches_pyscf`
-  (`tests/hessian_device.rs`), `calculation = "hessian"` on the skew water
+  (`tests/hessian_device.rs`), `[scf]` with `[hessian]` on the skew water
   in cc-pVTZ / cc-pVTZ-JKFIT against PySCF's `df.hessian.rhf`, the whole
   chain over the larger sets; `the_skew_water_in_cc_pvdz_matches_pyscf` is
   its family's representative.
 - `fb-steps`' `zinc_hydride_in_cc_pvtz_matches_pyscf`
-  (`tests/gradient_device.rs`), `calculation = "gradient"` on a skew ZnH2
+  (`tests/gradient_device.rs`), `[scf]` with `[gradient]` on a skew ZnH2
   in cc-pVTZ / cc-pVTZ-acCD-6-6 against PySCF's `df.grad.rhf`, g orbital
   shells and l = 7 and 8 in the fitting set; `water_in_cc_pvdz_matches_pyscf`
   is its family's representative.
 - `fb-steps`' `the_skew_zinc_hydride_in_cc_pvtz_matches_pyscf`
-  (`tests/hessian_device.rs`), `calculation = "hessian"` on the same ZnH2
+  (`tests/hessian_device.rs`), `[scf]` with `[hessian]` on the same ZnH2
   against PySCF's `df.hessian.rhf`, the whole chain over its sets;
   `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
   representative.
@@ -1199,7 +1199,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `water_first_order_slices_match_the_hessians_difference_at_any_run_width`
   is its family's representative.
 - `fb-steps`' `the_skew_formaldehyde_in_cc_pvtz_matches_the_hessians_difference`
-  (`tests/cubic_device.rs`), `calculation = "cubic"` on the skew
+  (`tests/cubic_device.rs`), `[scf]` with `[cubic]` on the skew
   formaldehyde in cc-pVTZ / cc-pVTZ-JKFIT against #2796's Richardson
   difference of the Hessian along three directions, the whole chain over
   f orbital and g aux shells; `the_skew_water_matches_the_hessians_difference`
@@ -1314,46 +1314,44 @@ item's case its first name after the crate, which `fb-doc-check`'s
   default loop's; `trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`
   is its family's representative.
 - `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part`
-  (`tests/mp2_df_hessian_device.rs`), `calculation = "mp2_hessian"`'s
+  (`tests/mp2_df_hessian_device.rs`), `[mp2]` with `[hessian]`'s
   chain three times, at the least `[eri] mem_per_gpu`
   and on two logical GPUs of one card against the plain run;
   `waters_explicit_part_matches_the_dense_script` is its family's
   representative.
 - `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part`
-  (`tests/mp2_hessian_amplitudes_device.rs`), `calculation =
-  "mp2_hessian"`'s chain three times, at one atom a batch with the
+  (`tests/mp2_hessian_amplitudes_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at one atom a batch with the
   least `[mp2]` and `[eri] mem_per_gpu` and on two logical GPUs of one
   card against the plain run;
   `waters_first_order_density_and_amplitudes_part_match_the_references` is
   its family's representative.
 - `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_response_part`
-  (`tests/mp2_hessian_response_device.rs`), `calculation =
-  "mp2_hessian"`'s chain three times, at the least `[eri] mem_per_gpu`
+  (`tests/mp2_hessian_response_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at the least `[eri] mem_per_gpu`
   and on two logical GPUs of one card against the plain run;
   `waters_response_part_matches_the_dense_script_and_sums_symmetric` is its
   family's representative.
 - `fb-steps`' `ammoniums_hessian_matches_the_reference`
-  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` over the
+  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over the
   skew ammonium from its SCF; `waters_hessian_matches_the_reference` is
   its family's representative, and `examples.rs`' `mp2_hessian_example`,
   the example's chain through the binary, its end-to-end level's
   representative.
 - `fb-steps`' `carbon_monoxides_hessian_matches_the_reference`
-  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` over
+  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over
   carbon monoxide in cc-pVTZ, its f shells through every derivative call;
   `waters_hessian_matches_the_reference` is its family's representative.
 - `fb-steps`' `the_narrowest_batches_and_two_gpus_give_the_plain_hessian`
-  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` on water
+  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   three times, at the least `[eri]` and `[mp2] mem_per_gpu` and on two
   logical GPUs of one card against the plain run;
   `waters_hessian_matches_the_reference` is its family's representative.
 - `fb-steps`' `a_loaded_hessian_response_gives_the_same_hessian`
-  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` on water
+  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   twice, the second loading `hessian_response` from the first's files;
   `waters_hessian_with_its_core_frozen_matches_the_reference` is its
   family's representative.
 - `fb-steps`' `the_default_triangle_gives_the_mo_store_s_hessian`
-  (`tests/mp2_hessian_device.rs`), `calculation = "mp2_hessian"` on water
+  (`tests/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` on water
   twice, its CPHF over the explicit orbital Hessian, the default, and
   over the MO store;
   `waters_hessian_with_its_core_frozen_matches_the_reference` is its

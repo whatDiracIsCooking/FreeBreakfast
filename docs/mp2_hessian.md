@@ -1,6 +1,6 @@
 # Rust rebuild: the DF-MP2 Hessian
 
-This page is the design of record for `calculation = "mp2_hessian"`, the
+This page is the design of record for `[mp2]` with `[hessian]`, the
 analytic nuclear Hessian of the closed-shell DF-MP2 energy at a converged
 DF-RHF, frozen core included, over the SCF's own fit, with its harmonic
 frequencies and IR intensities. It is written before the code, as
@@ -353,7 +353,7 @@ scf ─ hessian_response ──────────────────�
 
 ## Config
 
-`calculation = "mp2_hessian"` is the chain above, with `hessian_shell`
+`[mp2]` with `[hessian]` is the chain above, with `hessian_shell`
 and `mo_store` before `hessian_response`; with `[scf.stability]`, the SCF's
 stability check too. It reads `[mp2]` and `[mp2_response]`
 ([`mp2_gradient.md`](mp2_gradient.md), "Config"), `[hessian]`'s `terms`,
@@ -366,10 +366,10 @@ and the tables of the steps it shares with the DF-RHF Hessian,
 | Key | Default in this chain | Meaning |
 |---|---|---|
 | `[scf.response] tolerance` | 1e-10 | The CPHF's stopping rule, as in the DF-RHF Hessian; tighter by default here because the form is first order in its residual ("The bars"): `mp2_hessian_amplitudes` and `mp2_hessian_response` request the ceiling of `hessian_response`, with the whole stacks they read. One the table sets is kept: at τ the Hessian moves by up to 2.9e-2 τ an element, under the 1e-7 bar for τ up to about 3e-6 |
-| `[scf.response] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), off under `"hessian"`: unset here, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is refused, naming it and `mo_store_product`, the store's bytes and the cap ([`hessian.md`](hessian.md), "The CPHF's product from the MO store"). Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
+| `[scf.response] explicit_orbital_hessian` | on where the host holds it | The CPHF's products a pass over the explicit orbital Hessian's triangle ([`hessian.md`](hessian.md), "The explicit orbital Hessian"), off under `[scf]` with `[hessian]`: unset here, setup turns it on where the triangle and the MO store fit the host cap together, else off, the products the store's; a plan the host cap refuses with it is refused, naming it and `mo_store_product`, the store's bytes and the cap ([`hessian.md`](hessian.md), "The CPHF's product from the MO store"). Set, it is kept. At 1e-10 the sweeps are the response phase, and the triangle's are the cheaper ("What a run measured") |
 | `[mp2] mem_per_gpu` | 2 GiB | The MP2 phases' grant on a GPU, `mp2_density`'s and the amplitudes' batch and phase ([`mp2_gradient.md`](mp2_gradient.md), "Config"). A plan a device cap refuses is refused, `Allocation`, never planned again ([`step.tmp.md`](step.tmp.md), "Planning is one pass"); unset, the refusal names the key and the most to set it to, `set [mp2] mem_per_gpu = N` or less, N the most of the default grant either phase takes less the bytes the plan is over, where N holds each phase's least (`fb_steps::run`). A plan at N may still be refused, naming the key again. Set, it is kept and a plan past the cap refused as any other |
 
-Setup refuses what `"mp2_gradient"` and `"hessian"` refuse, and a `load`
+Setup refuses what `[mp2]` with `[gradient]` and `[scf]` with `[hessian]` refuse, and a `load`
 or `write` in `[hessian]` or `[gradient]`, `InvalidConfig` at that
 table's line: the Hessian's files are the `mp2_hessian` step's table's,
 `[mp2_hessian]`. A `[scf.response] moment_derivatives` other than 1 is refused
@@ -380,7 +380,7 @@ writes `hessian.npy` and `hessian.json` as the DF-RHF Hessian does
 record `z_vector` beside the CPHF's, `terms` the three parts here
 (`explicit`, `amplitudes`, `response`) and its `intensities`,
 `dipole_derivative` and `polarizability`; `mp2_gradient` writes the gradient's two files
-as under `"mp2_gradient"`, and the other steps' files are off by
+as under `[mp2]` with `[gradient]`, and the other steps' files are off by
 default. Under this calculation `hessian_response`'s files also hold the
 whole stacks, the frozen-active block and the field's three columns it
 keeps for this chain's request, so a load of it resumes the chain past it
@@ -460,7 +460,7 @@ the `terms` split of the explicit part, which are the pieces' own cases.
 
 ## What a run measured
 
-`calculation = "mp2_hessian"` as it is on main at 7c3dca27, before the
+`[mp2]` with `[hessian]` as it is on main at 7c3dca27, before the
 dipole derivative's field columns (#2636): glycine, gly3 and gly5 in
 cc-pVDZ / cc-pVDZ-JKFIT, the core frozen, `[hessian] terms = true` and
 `sync_stages = true`, every other key at its default (the SCF converged
@@ -476,7 +476,7 @@ from `budget.txt`, at 7c3dca27: #2666 has since packed `mp2`'s and
 are built from it: its first residue, or first three, and the
 C-terminal OH of its fifth residue translated by the difference of the
 two residues' carbonyl carbons (the odd residues share an orientation).
-The DF-RHF Hessian beside each is `calculation = "hessian"` on the same
+The DF-RHF Hessian beside each is `[scf]` with `[hessian]` on the same
 binary, card and geometry at its defaults ([`hessian.md`](hessian.md),
 "What a run measured", has gly5's, 267 s).
 

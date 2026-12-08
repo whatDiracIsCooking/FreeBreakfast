@@ -1,4 +1,4 @@
-//! `calculation = "mp2"` on a card (tier 4, `docs/mp2.md`, "The bars"):
+//! `[mp2]` on a card (tier 4, `docs/mp2.md`, "The bars"):
 //! the closed-shell DF-MP2 energy against PySCF's `mp.dfmp2.DFMP2` over
 //! the SCF's own fit, `data/mp2.json` (written by `data/mp2_reference.py`
 //! over the tree's own basis documents), and water's energy at every
@@ -59,7 +59,7 @@ mod common;
 
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Calculation, Config, EriStep, Mp2PairsStep, Mp2Step, Run, ScfStep, run};
+use fb_steps::{Config, EriStep, Mp2PairsStep, Mp2Step, Run, ScfStep, run};
 use serde_json::Value;
 
 /// The bar against PySCF, hartree.
@@ -83,7 +83,7 @@ fn case(name: &str) -> Value {
 /// The MP2 calculation over the run directory `fixture`, its SCF loaded,
 /// `frozen_core` as given (`None` is `true`).
 fn mp2(fixture: &str, frozen_core: Option<usize>) -> Config {
-    let mut config = common::loaded(fixture, Calculation::Mp2);
+    let mut config = common::loaded(fixture, "[mp2]\n");
     config.options_mut::<Mp2Step>().frozen_core = frozen_core;
     config
 }
@@ -425,12 +425,12 @@ fn tier5_two_devices_give_one_gpus_pair_energies() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_steps_round_trip_through_their_files() {
     let _card = common::hold_the_card();
-    let base = "calculation = \"mp2\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
+    let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
                 \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
     let bits = |a: &[f64]| a.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
 
     let (first, loaded) = common::round_trip::<Mp2PairsStep>(
-        &format!("{base}[mp2_pairs]\n"),
+        &format!("{base}[mp2]\n[mp2_pairs]\n"),
         Backing::Real,
         "mp2_device_pairs",
         &["mp2_pairs.json", "b_occupied_virtual.npy"],
@@ -476,9 +476,12 @@ fn the_steps_round_trip_through_their_files() {
 fn the_gradients_chain_takes_the_energy_from_mp2_density() {
     let _card = common::hold_the_card();
     let written = |gradient: bool, name: &str| {
-        let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Mp2);
+        let mut config = common::loaded("h2o_skew_ccpvdz", "[mp2]\n");
         if gradient {
-            config.calculation = Some(Calculation::Mp2Gradient);
+            if !config.written::<fb_steps::Mp2Step>() {
+                config.set_table("mp2", "").unwrap();
+            }
+            config.set_table("gradient", "").unwrap();
             *config.options_mut::<fb_steps::GradientStep>() = fb_steps::GradientTable::default();
         }
         config.sync_stages = true;

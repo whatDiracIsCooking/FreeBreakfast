@@ -85,8 +85,8 @@ pub struct GuessTable {
     #[serde(default)]
     pub load: bool,
     /// Whether the `guess` step writes `guess.npy` at its end; absent, the
-    /// step's default, true under `calculation = "guess"`, else false
-    /// ([`Config::writes`]). When it writes, the guess keeps a host copy
+    /// step's default, true where `[guess]` is the request, in a run with
+    /// no method table, else false ([`Config::writes`]). When it writes, the guess keeps a host copy
     /// of its density.
     pub write: Option<bool>,
 }

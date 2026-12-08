@@ -1,13 +1,13 @@
 //! `[scf.response]`, the `hessian_response` step's options
 //! ([`HessianResponseTable`]), beside the step, in a module of its own
 //! since `hessian_response.rs` is at its length's ceiling, with setup's
-//! default of `explicit_orbital_hessian` under `"mp2_hessian"`
+//! default of `explicit_orbital_hessian` under `[mp2]` with `[hessian]`
 //! ([`resolve_explicit`]).
 
 use fb_core::error_handling::{Error, Result};
 use serde::Deserialize;
 
-use crate::bus::{Calculation, Config, Dims};
+use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::hessian_response::HessianResponseStep;
 
@@ -17,8 +17,7 @@ use crate::steps::hessian_response::HessianResponseStep;
 /// response is bound to the SCF's solution, so its table is dotted under
 /// `[scf]` (`docs/step.tmp.md`, "A key lives with its step"); it is an
 /// intermediate, so the table tunes and plans nothing: it is read where
-/// `[hessian]`, `[cubic]` or `calculation = "mp2_hessian"` plans the
-/// response, and refused where nothing does. A key out of range is
+/// `[hessian]` or `[cubic]` plans the response, under the SCF or MP2,, and refused where nothing does. A key out of range is
 /// `InvalidConfig` naming it; an unknown key is refused as parsing refuses
 /// one, naming it and its line.
 ///
@@ -26,7 +25,7 @@ use crate::steps::hessian_response::HessianResponseStep;
 /// use std::path::Path;
 /// use fb_steps::{Config, HessianResponseStep};
 ///
-/// let base = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.options::<HessianResponseStep>();
@@ -41,7 +40,7 @@ use crate::steps::hessian_response::HessianResponseStep;
 ///     .unwrap_err();
 /// assert_eq!(
 ///     error.message,
-///     "config:9: [hessian] tolerance is now [scf.response] tolerance"
+///     "config:8: [hessian] tolerance is now [scf.response] tolerance"
 /// );
 /// ```
 #[derive(Clone, Debug, Deserialize)]
@@ -68,8 +67,8 @@ pub struct HessianResponseTable {
     /// fitted tensor (`docs/hessian.md`, "The explicit orbital Hessian").
     /// Set true, the plan refuses the store past the host cap, naming its
     /// bytes; false, the products are `mo_store_product`'s. Absent, the
-    /// default: off under `calculation = "hessian"`, and under
-    /// `"mp2_hessian"`, whose CPHF stops at 1e-10, on where the triangle
+    /// default: off under the SCF's `[hessian]`, and under MP2's, whose
+    /// CPHF stops at 1e-10, on where the triangle
     /// and the MO store fit the host cap, else off
     /// (`docs/mp2_hessian.md`, "Config").
     pub explicit_orbital_hessian: Option<bool>,
@@ -129,7 +128,7 @@ impl Table for HessianResponseTable {
     /// Refuse a tolerance that is not a positive finite number, a
     /// `max_iterations` of 0 or a `moment_derivatives` outside 1 to the
     /// moment integrals' highest order, `InvalidConfig` naming the key;
-    /// beside `calculation = "mp2_hessian"` a `moment_derivatives` past 1,
+    /// under MP2's `[hessian]` a `moment_derivatives` past 1,
     /// `Unsupported`.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         let at = config
@@ -157,10 +156,10 @@ impl Table for HessianResponseTable {
                 self.moment_derivatives
             )));
         }
-        if config.calculation == Some(Calculation::Mp2Hessian) && self.moment_derivatives != 1 {
+        if crate::steps::mp2::hessian::planned(config) && self.moment_derivatives != 1 {
             return Err(Error::unsupported(format!(
-                "{at}: [scf.response] moment_derivatives = {} beside calculation = \
-                 \"mp2_hessian\", which forms no moment's derivative past the dipole's",
+                "{at}: [scf.response] moment_derivatives = {} under [mp2] with [hessian], \
+                 which forms no moment's derivative past the dipole's",
                 self.moment_derivatives
             )));
         }
@@ -168,24 +167,22 @@ impl Table for HessianResponseTable {
     }
 }
 
-/// `[scf.response] explicit_orbital_hessian` unset under `calculation =
-/// "mp2_hessian"`, set by setup at `(n_occ, n_vir, n_aux)` and the host
+/// `[scf.response] explicit_orbital_hessian` unset under `[mp2]` with
+/// `[hessian]`, set by setup at `(n_occ, n_vir, n_aux)` and the host
 /// cap: on where the triangle and the MO store fit the cap, else off and
 /// the CPHF's products are `mo_store_product`'s (`docs/mp2_hessian.md`,
 /// "Config"). The chain's CPHF stops at 1e-10 in half again the DF-RHF
 /// Hessian's sweeps, and a sweep over the triangle streams it where one
 /// from the store contracts every aux row. A key set, and any other
-/// calculation's, is left as it is: unset is off there.
+/// run's, is left as it is: unset is off there.
 pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
     if !crate::steps::mp2::hessian::planned(config) {
         return;
     }
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
     let fits = super::triangle_fits(super::triangle(dims.eri.n_aux, (o, v)), host_cap);
-    if config.requests::<crate::HessianStep>() {
-        (config
-            .options_mut::<HessianResponseStep>()
-            .explicit_orbital_hessian)
-            .get_or_insert(fits);
-    }
+    (config
+        .options_mut::<HessianResponseStep>()
+        .explicit_orbital_hessian)
+        .get_or_insert(fits);
 }

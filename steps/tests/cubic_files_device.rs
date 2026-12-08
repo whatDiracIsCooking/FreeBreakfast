@@ -1,7 +1,7 @@
 //! The cubic's three part steps' files on a card (tier 4): each one's
 //! round trip through `common::round_trip` (`docs/step_files.md`, "The
 //! round-trip tests"), water's DF-RHF cubic in cc-pVDZ over cc-pVDZ-JKFIT
-//! under `calculation = "cubic"`, under the NaN fill and the allocation
+//! under `[scf]` with `[cubic]`, under the NaN fill and the allocation
 //! record every test binary of the steps installs (`tests/common`).
 //!
 //! **The bars, by analysis, one run each.** What a load reads from a file
@@ -34,7 +34,7 @@ const SAME_BAR: f64 = 1e-10;
 
 /// Water's cubic calculation, every table but the step's.
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-const WATER: &str = "calculation = \"cubic\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n";
 
@@ -47,9 +47,10 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// the ran output `(3 n_atom)³` in C order holding the ran term's bytes,
 /// the loaded terms bitwise, and the cubic after the load at
 /// [`SAME_BAR`].
+// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn round_trip<S: Step<MainBus>>(name: &str, files: &[&str], terms: impl Fn(&Run) -> Vec<Vec<f64>>) {
     let (ran, loaded) = common::round_trip::<S>(
-        &format!("{WATER}[{}]\n", S::NAME),
+        &format!("{WATER}[cubic]\n[{}]\n", S::NAME),
         Backing::Real,
         name,
         files,

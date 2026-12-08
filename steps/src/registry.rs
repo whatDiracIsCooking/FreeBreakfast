@@ -638,7 +638,7 @@ mod tests {
         .expect("the config");
         assert_eq!(config.options::<ScfStep>().max_iterations, 7);
         assert_eq!(config.options::<StabilityStep>().roots, 3);
-        assert!(config.requests::<ScfStep>() && config.requests::<StabilityStep>());
+        assert!(config.written::<ScfStep>() && config.written::<StabilityStep>());
         assert_eq!(config.tables.at("scf.stability"), Some("config:9"));
 
         let config = Config::parse(
@@ -651,9 +651,9 @@ mod tests {
             config.options::<ScfStep>().max_iterations,
             ScfTable::default().max_iterations
         );
-        assert!(config.requests::<ScfStep>() && config.requests::<LocalizationStep>());
+        assert!(config.written::<ScfStep>() && config.written::<LocalizationStep>());
         assert_eq!(config.tables.at("scf"), Some("config:7"));
-        assert!(!config.requests::<StabilityStep>());
+        assert!(!config.written::<StabilityStep>());
 
         let text = format!("{base}[scf.stability]\n[scf]\nzz_unknown = 1\n");
         let error = Config::parse(&text, Path::new(".")).expect_err("refused");
@@ -684,9 +684,8 @@ mod tests {
     /// by one of them.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {
-        let mp2_multipoles = "calculation = \"mp2_gradient\"\n[molecule]\nxyz = \"water.xyz\"\n\
-                              [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                              [multipoles]\n";
+        let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[mp2]\n[multipoles]\n";
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
         let mut planned_rows = Vec::new();

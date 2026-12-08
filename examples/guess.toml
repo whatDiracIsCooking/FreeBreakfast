@@ -1,6 +1,5 @@
 # The SAD initial-guess density D of water in cc-pVDZ, from the compiled-in
 # atomic stamps. Writes guess.npy, budget.txt and timing.json.
-calculation = "guess"  # the guess step alone
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -8,7 +7,7 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
 
-[guess]
+[guess]                # no method table: the guess step alone, the run's request
 type = "sad"           # the default; "orbitals" forms D from the input's orbitals.npy; either refused beside load = true
-load = false           # load: read guess.npy, a density D, from the input; write: guess.npy, on as the step calculation names
+load = false           # load: read guess.npy, a density D, from the input; write: guess.npy, on where it is the request
 write = true

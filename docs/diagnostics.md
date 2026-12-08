@@ -330,8 +330,7 @@ same failure reported earlier. Admission reads it in one place,
 for `[scf.response] mo_store_product`, it returns the refusal with the key,
 the store's bytes and the cap on its context, and that the key off takes
 the fitted passes ([`hessian.md`](hessian.md), "The CPHF's product
-from the MO store"). Given a device cap's refusal under `calculation =
-"mp2_hessian"` with `[mp2] mem_per_gpu` unset, it returns the refusal
+from the MO store"). Given a device cap's refusal under `[mp2]` with `[hessian]` with `[mp2] mem_per_gpu` unset, it returns the refusal
 with the key and the most to set it to on its context
 ([`mp2_hessian.md`](mp2_hessian.md), "Config"). It plans nothing again
 for either ([`step.tmp.md`](step.tmp.md), "Planning is one pass").

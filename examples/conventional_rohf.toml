@@ -1,7 +1,6 @@
 # The ROHF energy of the water cation, a doublet, in cc-pVDZ over the
 # conventional ERI, from the SAD guess: the open shell keeps X beside G for
 # its spin term. Writes what rohf.toml writes.
-calculation = "rhf"    # the SCF step: ROHF at a multiplicity above 1
 
 [molecule]
 xyz = "water_cation.xyz"
@@ -13,3 +12,5 @@ name = "cc-pvdz"
 
 [eri]
 mode = "conventional"
+
+[scf]                  # the SCF: the run's method, its energy requested; ROHF at a multiplicity above 1

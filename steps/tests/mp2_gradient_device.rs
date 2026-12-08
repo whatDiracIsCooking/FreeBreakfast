@@ -1,4 +1,4 @@
-//! `calculation = "mp2_gradient"` on a card (tier 4, `docs/mp2_gradient.md`,
+//! `[mp2]` with `[gradient]` on a card (tier 4, `docs/mp2_gradient.md`,
 //! "The bars"): the closed-shell DF-MP2 gradient through the calculation's
 //! own plan, `mp2_df_gradient` and `mp2_gradient` after the chain, against
 //! the generated Richardson references of `data/mp2_gradient.json`
@@ -42,8 +42,8 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, GradientTable, MainBus, Mp2DensityStep,
-    Mp2DfGradientStep, Mp2GradientStep, Mp2Step, ScfStep, plan,
+    Config, EriManager, EriStep, GradientTable, MainBus, Mp2DensityStep, Mp2DfGradientStep,
+    Mp2GradientStep, Mp2Step, ScfStep, plan,
 };
 use serde_json::Value;
 
@@ -69,11 +69,14 @@ fn case(name: &str) -> Value {
         .clone()
 }
 
-/// `config` as `calculation = "mp2_gradient"`, `frozen` orbitals out of
+/// `config` as `[mp2]` with `[gradient]`, `frozen` orbitals out of
 /// the correlation, `[gradient]` at its defaults.
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) for every case but the skew ammonium, which has none.
 fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
-    config.calculation = Some(Calculation::Mp2Gradient);
+    if !config.written::<fb_steps::Mp2Step>() {
+        config.set_table("mp2", "").unwrap();
+    }
+    config.set_table("gradient", "").unwrap();
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
@@ -81,7 +84,7 @@ fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
 
 /// The config over the run directory `fixture`, its SCF loaded.
 fn loaded(fixture: &str, frozen: usize) -> Config {
-    mp2_gradient(common::loaded(fixture, Calculation::Mp2), frozen)
+    mp2_gradient(common::loaded(fixture, "[mp2]\n"), frozen)
 }
 
 /// The skew ammonium's config, its SCF run at the fixtures' tolerances,

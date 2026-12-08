@@ -1,7 +1,6 @@
 # The closed-shell RHF energy of water in cc-pVDZ over the conventional
 # (full four-index) ERI, from the SAD guess: no aux basis, the integrals
 # exact where the DF-RHF's are fitted. Writes what rhf.toml writes.
-calculation = "rhf"    # the chain to the SCF; ROHF at a multiplicity above 1
 
 [molecule]
 xyz = "water.xyz"
@@ -13,3 +12,5 @@ name = "cc-pvdz"
 mode = "conventional"         # "df" by default; aux_basis is refused beside this
 schwarz_threshold = 1e-12     # the default: a task whose bound product is under it is dropped; 0 keeps all
 # mem_per_gpu = 268435456     # each GPU's ERI buffer and resident rows of the slabs, bytes
+
+[scf]                  # the SCF: the run's method, its energy requested; ROHF at a multiplicity above 1

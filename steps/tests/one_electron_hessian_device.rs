@@ -8,7 +8,7 @@
 //! `tests/data/one_electron_hessian.json`, written by
 //! `tests/data/one_electron_hessian_reference.py`. The test builds its own
 //! plan, the chain to the SCF and the step after it, which
-//! `calculation = "hessian"` runs beside the gradient and the rest of the
+//! `[scf]` with `[hessian]` runs beside the gradient and the rest of the
 //! Hessian.
 //!
 //! **The bar, one run.** Every element of each term within 1e-8
@@ -38,7 +38,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan, StepTime};
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
+    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
     OneElectronHessianStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
@@ -51,7 +51,7 @@ const TERM_BAR: f64 = 1e-8;
 /// The chain to the SCF, loaded from the case's run directory, and the
 /// step, at `[hessian_shell] one_electron_bytes`, executed, with its times.
 fn executed(one_electron_bytes: Option<u64>) -> (Plan<MainBus>, Vec<StepTime>) {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     config
         .options_mut::<fb_steps::HessianShellStep>()
         .one_electron_bytes = one_electron_bytes;

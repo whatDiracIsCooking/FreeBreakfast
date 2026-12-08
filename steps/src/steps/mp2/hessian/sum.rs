@@ -5,7 +5,7 @@
 //! spec is on [`Mp2HessianStep`]'s page.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), on by default under
-//! `calculation = "mp2_hessian"`, read in place of the sum by its load:
+//! `[mp2]` with `[hessian]`, read in place of the sum by its load:
 //! `hessian.npy`, the symmetrized total, symmetric, so its Fortran order is
 //! its rows', and `hessian.json`, as the DF-RHF Hessian's
 //! (`docs/hessian.md`, "What a run writes"), whose `asymmetry`, `sum_rule`

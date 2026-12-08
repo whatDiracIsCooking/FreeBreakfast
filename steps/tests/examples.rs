@@ -183,7 +183,7 @@ fn the_binary_says_whether_a_step_ran_or_loaded() {
     let load = cwd.join("load.toml");
     std::fs::write(
         &load,
-        "calculation = \"overlap\"\ninput = \"recorded\"\noutput = \"loaded\"\n\
+        "input = \"recorded\"\noutput = \"loaded\"\n\
          [molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [overlap]\nload = true\n",
     )
@@ -238,7 +238,7 @@ fn guess_example() {
     std::fs::write(
         &loaded,
         format!(
-            "calculation = \"guess\"\ninput = \"{}\"\n[molecule]\nxyz = \"water.xyz\"\n\
+            "input = \"{}\"\n[molecule]\nxyz = \"water.xyz\"\n\
              [basis]\nname = \"cc-pvdz\"\n[guess]\nload = true\n",
             dir.display()
         ),
@@ -969,53 +969,51 @@ fn the_old_keys_are_unknown() {
     for (name, config, key, line) in [
         (
             "refused_basis_set",
-            format!("calculation = \"overlap\"\n{molecule}[basis_set]\nbasis = \"sto-3g\"\n"),
+            format!("{molecule}[basis_set]\nbasis = \"sto-3g\"\n"),
             "basis_set",
-            4,
+            3,
         ),
         (
             "refused_num_gpus",
-            format!(
-                "calculation = \"overlap\"\nnum_gpus = 2\n{molecule}[basis]\nname = \"sto-3g\"\n"
-            ),
+            format!("num_gpus = 2\n{molecule}[basis]\nname = \"sto-3g\"\n"),
             "num_gpus",
-            2,
+            1,
         ),
         (
             "refused_memory",
             format!(
-                "calculation = \"overlap\"\n{molecule}[basis]\nname = \"sto-3g\"\n[memory]\n\
+                "{molecule}[basis]\nname = \"sto-3g\"\n[memory]\n\
                  max_host_mem = \"32GiB\"\n"
             ),
             "memory",
-            6,
+            5,
         ),
         (
             "refused_threads",
             format!(
-                "calculation = \"overlap\"\n{molecule}[basis]\nname = \"sto-3g\"\n[resources]\n\
+                "{molecule}[basis]\nname = \"sto-3g\"\n[resources]\n\
                  threads = 4\n"
             ),
             "threads",
-            7,
+            6,
         ),
         (
             "refused_host_threads",
             format!(
-                "calculation = \"overlap\"\n{molecule}[basis]\nname = \"sto-3g\"\n[resources]\n\
+                "{molecule}[basis]\nname = \"sto-3g\"\n[resources]\n\
                  host_threads = 2\n"
             ),
             "host_threads",
-            7,
+            6,
         ),
         (
             "refused_replicated",
             format!(
-                "calculation = \"rhf\"\n{molecule}[basis]\nname = \"sto-3g\"\n[scf]\n\
+                "{molecule}[basis]\nname = \"sto-3g\"\n[scf]\n\
                  replicated = true\n"
             ),
             "replicated",
-            7,
+            6,
         ),
     ] {
         refused_on_reading(
@@ -1036,10 +1034,10 @@ fn the_old_keys_are_unknown() {
 fn an_unknown_log_level_is_refused() {
     refused_on_reading(
         "refused_log_level",
-        "calculation = \"overlap\"\nlog_level = \"verbose\"\n[molecule]\nxyz = \"water.xyz\"\n\
+        "log_level = \"verbose\"\n[molecule]\nxyz = \"water.xyz\"\n\
          [basis]\nname = \"sto-3g\"\n",
         &[
-            "config.toml:2: log_level = \"verbose\" is not a level: \"trace\", \"debug\"",
+            "config.toml:1: log_level = \"verbose\" is not a level: \"trace\", \"debug\"",
             "\"off\"",
         ],
     );
@@ -1057,8 +1055,8 @@ fn a_trace_run_writes_each_scope_as_it_drops() {
     let path = cwd.join("config.toml");
     std::fs::write(
         &path,
-        "calculation = \"hessian\"\nlog_level = \"trace\"\n[molecule]\nxyz = \"water.xyz\"\n\
-         [basis]\nname = \"sto-3g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n",
+        "log_level = \"trace\"\n[molecule]\nxyz = \"water.xyz\"\n\
+         [basis]\nname = \"sto-3g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[hessian]\n",
     )
     .unwrap();
     let out = free_breakfast(&cwd, &path);
@@ -1195,7 +1193,7 @@ fn budget_only_with_a_card_visible_reads_it() {
 fn a_failed_setup_writes_nothing() {
     refused_on_reading(
         "refused_spin",
-        "calculation = \"overlap\"\n[molecule]\nxyz = \"water.xyz\"\nmultiplicity = 2\n\
+        "[overlap]\n[molecule]\nxyz = \"water.xyz\"\nmultiplicity = 2\n\
          [basis]\nname = \"sto-3g\"\n",
         &["multiplicity = 2 is impossible for 10 electrons"],
     );
@@ -1215,25 +1213,16 @@ fn no_run_writes_into_the_tree() {
     assert!(!data("fbf_output").exists());
 }
 
-/// A table beside a calculation that does not read it is refused at the
-/// table's line, and `"rhf"` with no `[eri]` at `calculation`'s.
+/// The retired `calculation` key is refused as the binary reads it, at
+/// its line, naming the tables that replace its value (`docs/step.tmp.md`,
+/// "Tables").
 #[test]
-fn a_table_the_calculation_does_not_read_is_refused() {
+fn the_calculation_key_is_refused() {
     let base = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n";
     refused_on_reading(
-        "refused_stray_table",
-        &format!("calculation = \"overlap\"\n{base}[scf]\nmax_iterations = 3\n"),
-        &["config.toml:6: [scf] is set, but calculation = \"overlap\" does not read it"],
-    );
-    refused_on_reading(
-        "refused_stray_eri",
-        &format!("calculation = \"guess\"\n{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n"),
-        &["config.toml:6: [eri] is set, but calculation = \"guess\""],
-    );
-    refused_on_reading(
-        "refused_no_eri",
-        &format!("\ncalculation = \"rhf\"\n{base}"),
-        &["config.toml:2: calculation = \"rhf\" needs [eri]"],
+        "refused_calculation",
+        &format!("\ncalculation = \"gradient\"\n{base}"),
+        &["config.toml:2: calculation is no key: the run is its tables, [scf] and [gradient] here"],
     );
 }
 
@@ -1247,7 +1236,7 @@ fn a_table_the_calculation_does_not_read_is_refused() {
 fn too_few_iterations_exits_max_iterations_exceeded() {
     let cwd = refused(
         "failed_max_iterations",
-        "calculation = \"rhf\"\n[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
+        "[scf]\n[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\nmax_iterations = 2\n",
         ErrorKind::MaxIterationsExceeded,
         &["2 iterations"],
@@ -1336,7 +1325,7 @@ const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 fn every_key_is_set_by_an_example() {
     let accepted = accepted_keys();
     assert!(
-        accepted.contains("calculation")
+        accepted.contains("log_level")
             && accepted.contains("scf.diis_history")
             && accepted.contains("resources.devices"),
         "{accepted:?}"

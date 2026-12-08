@@ -3,7 +3,6 @@
 # the gradient's products, as gradient.toml does, then hessian.npy
 # (3 n_atom x 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom
 # order) and hessian.json, beside budget.txt and timing.json.
-calculation = "hessian"   # the chain to the SCF, the gradient, then the Hessian; a closed shell only
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -11,8 +10,10 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"
 
-[eri]                  # required by "hessian"; [eri], [scf] and [gradient] keep their defaults
+[eri]                  # required: aux_basis has no default; [gradient] keeps its defaults
 aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the run's method, its keys at their defaults
 
 [hessian_shell]        # the one-electron second derivatives by shell pair, built beside the SCF; load: read them from the input's files; write: them, off by default
 one_electron_bytes = 268435456  # absent, the one-electron second derivatives are held whole when they fit the host cap, else built and contracted in runs of atoms of 256 MiB; set, held whole only within it, and S's, T's and V's first derivatives too, past it built by hessian_response
@@ -35,12 +36,12 @@ write = false
 tolerance = 1e-6       # the CPHF's tolerance on each column's residual norm, the default
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
-explicit_orbital_hessian = false  # absent by default: off here, and under "mp2_hessian" on where it and the MO store fit the host cap; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
+explicit_orbital_hessian = false  # absent by default: off here, and under [mp2] on where it and the MO store fit the host cap; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
 mo_store_product = true  # default true: the CPHF's products and G(D_S^x) from the MO store's blocks, a plan past the host cap with the store refused naming the key, its bytes and the cap; false: a J/K pass over the fitted tensor
 load = false
 write = false
 
-[hessian]              # optional
+[hessian]              # requests the Hessian of the run's method: the chain to the SCF, the gradient, then the Hessian; a closed shell only
 terms = true           # default false: hessian.json holds each of the five terms too, and [gradient] terms turns on
 cross_pair_threshold = 1e-6  # absent by default: df_hessian's cross terms over every occupied pair; set, over Pipek-Mezey orbitals sorted along the molecule, a batch's rows past the last pair whose fitted norm ||L^-1 (ij|P)|| reaches it dropped
 load = false           # load: read hessian.npy and hessian.json from the input; write: them, on by default

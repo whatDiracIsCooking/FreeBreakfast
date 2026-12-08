@@ -925,17 +925,18 @@ fn a_loads_b_npy_is_the_two_bases_shape_at_any_threshold() {
     std::fs::remove_dir_all(&input).unwrap();
 }
 
-/// `calculation` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, `[eri]` at `ring`
-/// and `mem_per_gpu`, `tables` after it, run on a dry budget.
+/// The run the TOML tables `request` ask for over `xyz` in cc-pVDZ /
+/// cc-pVDZ-JKFIT, `[eri]` at `ring` and `mem_per_gpu`, `tables` after
+/// it, on a dry budget.
 fn dry_run(
-    (calculation, xyz): (&str, &str),
+    (request, xyz): (&str, &str),
     (ring, mem_per_gpu): (usize, u64),
     tables: &str,
 ) -> fb_core::error_handling::Result<fb_steps::Run> {
     let text = format!(
-        "calculation = \"{calculation}\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
+        "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nring = {ring}\nmem_per_gpu = \
-         {mem_per_gpu}\n{tables}"
+         {mem_per_gpu}\n{request}{tables}"
     );
     let mut config = fb_steps::Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
@@ -947,7 +948,7 @@ fn dry_run(
 /// byte under it is refused by `eri`'s budget, `Unsupported` naming the
 /// key, its value and the bytes, and the least itself plans.
 fn a_byte_under_is_refused(case: (&str, &str), ring: usize, tables: &str, least: usize) {
-    let (calculation, xyz) = case;
+    let (request, xyz) = case;
     let dims = MainBus::setup(
         common::config(xyz, "cc-pvdz", Some("cc-pvdz-jkfit")),
         Backing::Dry,
@@ -963,7 +964,7 @@ fn a_byte_under_is_refused(case: (&str, &str), ring: usize, tables: &str, least:
     );
     let error = dry_run(case, (ring, least - 1), tables)
         .err()
-        .unwrap_or_else(|| panic!("{calculation} over {xyz} a byte under {least}"));
+        .unwrap_or_else(|| panic!("{request} over {xyz} a byte under {least}"));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
     let named = format!("[eri] mem_per_gpu = {}: the plan's calls", least - 1);
     assert!(error.message.contains(&named), "{}", error.message);
@@ -973,7 +974,7 @@ fn a_byte_under_is_refused(case: (&str, &str), ring: usize, tables: &str, least:
         error.message
     );
     dry_run(case, (ring, least), tables)
-        .unwrap_or_else(|e| panic!("{calculation} over {xyz} at {least}: {}", e.message));
+        .unwrap_or_else(|e| panic!("{request} over {xyz} at {least}: {}", e.message));
 }
 
 // The plan's other calls of the manager (the orbital-block transform, the
@@ -992,25 +993,25 @@ fn a_limit_under_the_three_center_derivatives_least_is_refused_by_eri() {
     let bus = MainBus::setup(config, Backing::Dry).unwrap();
     let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
     let least = EriManager::three_center_least(&d.eri, aux, (d.n_beta, d.n_ao), 2, 1).0;
-    a_byte_under_is_refused(("mp2_gradient", "h2o.xyz"), 1, "", least);
+    a_byte_under_is_refused(("[mp2]\n[gradient]\n", "h2o.xyz"), 1, "", least);
 }
 
-/// `calculation = "mp2_hessian"` on water: `[eri] mem_per_gpu` a byte
+/// `[mp2]` with `[hessian]` on water: `[eri] mem_per_gpu` a byte
 /// under the least of every call of its plan (the gradient's chain's,
 /// `hessian_response`'s and the three parts', the DF-MP2 Hessian's cross
 /// terms' `EriManager::hessian_least` at a column a side among them) is
 /// refused, `Unsupported` naming the key and its value, and the least
-/// itself is accepted: the fold holds every call the calculation makes.
+/// itself is accepted: the fold holds every call the plan makes.
 /// Since the derivative J/K at P's least is a block of one column a factor
 /// (#2746), the largest is `hessian_response`'s batch of one atom, whose
 /// own budget refuses the byte under before `eri`'s does.
 #[test]
 fn a_limit_under_the_mp2_hessians_least_is_refused() {
-    let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
+    let text = "[mp2]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
                 \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
     let config = fb_steps::Config::parse(text, &common::geometry("")).unwrap();
     let least = common::mp2_hessian_least_eri(&config, 1);
-    let case = ("mp2_hessian", "h2o.xyz");
+    let case = ("[mp2]\n[hessian]\n", "h2o.xyz");
     let error = dry_run(case, (2, least - 1), "")
         .err()
         .expect("a byte under is refused");

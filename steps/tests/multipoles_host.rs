@@ -1,11 +1,10 @@
-//! The `multipoles` step with no device: `[multipoles]` read beside every
-//! calculation that runs the SCF and refused at its line beside one that
-//! does not, its keys refused out of range at setup, the step planned
-//! after the SCF only when the table is set, its scratch budgeted
-//! exactly, and its load's refusals of a record taken about another origin
-//! or to another order; and the MP2 record planned beside
-//! `"mp2_gradient"` alone, its load refusing a file without it
-//! (`docs/step_files.md`, "Files").
+//! The `multipoles` step with no device: `[multipoles]` read under every
+//! run's method and refused at its line with no method table, its keys
+//! refused out of range at setup, the step planned after the SCF only
+//! when the table is set, its scratch budgeted exactly, and its load's
+//! refusals of a record taken about another origin or to another order;
+//! and the MP2 record planned under `[mp2]`, its load refusing a file
+//! without it (`docs/step_files.md`, "Files").
 
 #![allow(
     clippy::disallowed_macros,
@@ -22,22 +21,23 @@ use fb_steps::{Config, MainBus, MultipolesStep, plan};
 /// The ledger's alignment of a region.
 const ALIGN: u64 = 256;
 
-/// The calculations that run the SCF, each of which reads `[multipoles]`.
-const SCF_CALCULATIONS: [&str; 6] = [
-    "rhf",
-    "localization",
-    "gradient",
-    "hessian",
-    "mp2",
-    "mp2_gradient",
+/// The requests of the runs with a method, each of which reads
+/// `[multipoles]`.
+const METHOD_RUNS: [&str; 6] = [
+    "[scf]\n",
+    "[scf.localization]\n",
+    "[scf]\n[gradient]\n",
+    "[scf]\n[hessian]\n",
+    "[mp2]\n",
+    "[mp2]\n[gradient]\n",
 ];
 
-/// Water in cc-pVDZ over cc-pVDZ-JKFIT under `calculation`, and the TOML
-/// `tail` after.
-fn water(calculation: &str, tail: &str) -> String {
+/// Water in cc-pVDZ over cc-pVDZ-JKFIT with the tables `request`, and the
+/// TOML `tail` after.
+fn water(request: &str, tail: &str) -> String {
     format!(
-        "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
-         name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tail}"
+        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+         name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{request}{tail}"
     )
 }
 
@@ -59,44 +59,42 @@ fn planned(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Beside every calculation that runs the SCF the table is read and plans
-/// `multipoles` after `scf`; without it no calculation plans the step.
+/// Under every run's method the table is read and plans `multipoles`
+/// after `scf`; without it no run plans the step. Under the MP2 energy
+/// alone it plans the relaxed density's chain too, `mp2_density`,
+/// `mp2_lagrangian` and `mp2_response`, which MP2's moments read.
 #[test]
-fn the_step_is_planned_after_the_scf_beside_every_scf_calculation() {
-    for calculation in SCF_CALCULATIONS {
-        let without = planned(&water(calculation, ""));
-        assert!(
-            !without.contains(&"multipoles"),
-            "{calculation}: {without:?}"
-        );
-        let with = planned(&water(calculation, "[multipoles]\n"));
+fn the_step_is_planned_after_the_scf_under_every_method() {
+    for request in METHOD_RUNS {
+        let without = planned(&water(request, ""));
+        assert!(!without.contains(&"multipoles"), "{request}: {without:?}");
+        let with = planned(&water(request, "[multipoles]\n"));
         let at = |step: &str| with.iter().position(|s| *s == step);
         let (Some(scf), Some(multipoles)) = (at("scf"), at("multipoles")) else {
-            panic!("{calculation}: {with:?}");
+            panic!("{request}: {with:?}");
         };
-        assert!(scf < multipoles, "{calculation}: {with:?}");
-        assert_eq!(
-            with.len(),
-            without.len() + 1,
-            "{calculation}: one step more"
-        );
+        assert!(scf < multipoles, "{request}: {with:?}");
+        let more = if request == "[mp2]\n" { 4 } else { 1 };
+        assert_eq!(with.len(), without.len() + more, "{request}: {with:?}");
     }
 }
 
-/// Beside a calculation with no SCF, `"overlap"` or `"guess"`, the table
-/// is refused at its line, `InvalidConfig`.
+/// Beside `[overlap]` or `[guess]`, with no method table, the table is
+/// refused at its line, `InvalidConfig`, naming the fix.
 #[test]
-fn the_table_beside_a_calculation_without_an_scf_is_refused() {
-    for calculation in ["overlap", "guess"] {
+fn the_table_with_no_method_table_is_refused() {
+    for request in ["overlap", "guess"] {
         let text = format!(
-            "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
-             name = \"cc-pvdz\"\n[multipoles]\nmax_order = 1\n"
+            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+             name = \"cc-pvdz\"\n[{request}]\n[multipoles]\nmax_order = 1\n"
         );
-        let error = Config::parse(&text, &common::geometry("")).unwrap_err();
-        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{calculation}");
+        let bus = MainBus::setup(parse(&text), Backing::Dry).unwrap();
+        let error = plan(bus).err().expect("refused");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{request}");
         assert!(
-            error.message.starts_with("config:6: [multipoles] is set"),
-            "{calculation}: {}",
+            error.message.starts_with("config:6: [multipoles] asks for")
+                && error.message.ends_with("add [scf]"),
+            "{request}: {}",
             error.message
         );
     }
@@ -107,7 +105,7 @@ fn the_table_beside_a_calculation_without_an_scf_is_refused() {
 /// `InvalidConfig` naming the key at the table's line; 1 and 3 pass.
 #[test]
 fn an_order_outside_one_to_three_and_a_non_finite_origin_are_refused() {
-    let line = water("rhf", "").matches('\n').count() + 1;
+    let line = water("[scf]\n", "").matches('\n').count() + 1;
     for (tail, named) in [
         ("max_order = 0\n", "[multipoles] max_order = 0"),
         ("max_order = 4\n", "[multipoles] max_order = 4"),
@@ -118,7 +116,7 @@ fn an_order_outside_one_to_three_and_a_non_finite_origin_are_refused() {
             "[multipoles] moment_matrices = true",
         ),
     ] {
-        let config = parse(&water("rhf", &format!("[multipoles]\n{tail}")));
+        let config = parse(&water("[scf]\n", &format!("[multipoles]\n{tail}")));
         let Err(error) = MainBus::setup(config, Backing::Dry) else {
             panic!("{tail} is refused");
         };
@@ -133,7 +131,7 @@ fn an_order_outside_one_to_three_and_a_non_finite_origin_are_refused() {
     }
     for order in [1, 3] {
         let config = parse(&water(
-            "rhf",
+            "[scf]\n",
             &format!("[multipoles]\nmax_order = {order}\n"),
         ));
         assert!(MainBus::setup(config, Backing::Dry).is_ok(), "{order}");
@@ -152,11 +150,11 @@ fn the_steps_scratch_is_the_largest_orders_matrices() {
         plan.budget(&Executor::new(2)).unwrap();
         plan
     };
-    let without = budgeted(&water("rhf", ""));
+    let without = budgeted(&water("[scf]\n", ""));
     let n = without.bus().shared().dims.n_ao;
     for (order, components) in [(1, 3), (2, 6), (3, 10)] {
         let with = budgeted(&water(
-            "rhf",
+            "[scf]\n",
             &format!("[multipoles]\nmax_order = {order}\n"),
         ));
         let ledger = with.bus().ledger();
@@ -178,7 +176,7 @@ fn the_steps_scratch_is_the_largest_orders_matrices() {
             "order {order}: no device memory"
         );
     }
-    let kept = budgeted(&water("rhf", "[multipoles]\nmoment_matrices = true\n"));
+    let kept = budgeted(&water("[scf]\n", "[multipoles]\nmoment_matrices = true\n"));
     assert!(
         !(kept.bus().ledger().regions().iter()).any(|r| r.step == "multipoles"),
         "no scratch beside the kept matrices"
@@ -208,7 +206,7 @@ fn a_load_refuses_a_record_of_another_origin_or_order() {
     let tail = "[multipoles]\norigin = [0.25, -0.5, 1.0]\nload = true\n";
     let budget = |json: serde_json::Value| {
         std::fs::write(dir.join("multipoles.json"), json.to_string()).unwrap();
-        let mut config = parse(&water("rhf", tail));
+        let mut config = parse(&water("[scf]\n", tail));
         config.input = Some(dir.clone());
         let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
         plan.budget(&Executor::new(2))
@@ -229,18 +227,16 @@ fn a_load_refuses_a_record_of_another_origin_or_order() {
     }
 }
 
-/// The MP2 record is planned with the relaxed density alone: beside
-/// `calculation = "mp2_gradient"` the step reads `scf` and
-/// `mp2_response` and its budgeted `Output` holds the `mp2` record;
-/// beside `"mp2"`, which has no relaxed density, and every other SCF
-/// calculation it reads `scf` alone and holds none, the config not refused.
+/// The MP2 record is planned under the MP2 method alone: under `[mp2]`,
+/// with or without `[gradient]`, the step reads `scf` and `mp2_response`
+/// and its budgeted `Output` holds the `mp2` record; under the SCF it reads
+/// `scf` alone and holds none.
 #[test]
-fn the_mp2_record_is_planned_beside_mp2_gradient_alone() {
-    for calculation in SCF_CALCULATIONS {
-        let plan = plan(
-            MainBus::setup(parse(&water(calculation, "[multipoles]\n")), Backing::Dry).unwrap(),
-        )
-        .unwrap();
+fn the_mp2_record_is_planned_under_mp2() {
+    for request in METHOD_RUNS {
+        let plan =
+            plan(MainBus::setup(parse(&water(request, "[multipoles]\n")), Backing::Dry).unwrap())
+                .unwrap();
         let reads = plan
             .edges()
             .into_iter()
@@ -249,19 +245,19 @@ fn the_mp2_record_is_planned_beside_mp2_gradient_alone() {
             .unwrap();
         plan.budget(&Executor::new(2)).unwrap();
         let mp2 = plan.output(MultipolesStep).mp2().is_some();
-        if calculation == "mp2_gradient" {
-            assert_eq!(reads, ["scf", "mp2_response"], "{calculation}");
-            assert!(mp2, "{calculation}: the mp2 record");
+        if request.starts_with("[mp2]") {
+            assert_eq!(reads, ["scf", "mp2_response"], "{request}");
+            assert!(mp2, "{request}: the mp2 record");
         } else {
-            assert_eq!(reads, ["scf"], "{calculation}");
-            assert!(!mp2, "{calculation}: no mp2 record");
+            assert_eq!(reads, ["scf"], "{request}");
+            assert!(!mp2, "{request}: no mp2 record");
         }
     }
 }
 
-/// Beside `"mp2_gradient"` a load refuses a `multipoles.json` with no
+/// Under `[mp2]` with `[gradient]` a load refuses a `multipoles.json` with no
 /// `mp2` record, `InvalidConfig` naming `[multipoles]` and the record,
-/// and passes one that holds it; beside `"rhf"` the SCF's record alone
+/// and passes one that holds it; under `[scf]` the SCF's record alone
 /// passes.
 #[test]
 fn an_mp2_gradient_load_refuses_a_file_without_the_mp2_record() {
@@ -273,16 +269,16 @@ fn an_mp2_gradient_load_refuses_a_file_without_the_mp2_record() {
     };
     let orders =
         serde_json::json!({ "dipole": order(3), "quadrupole": order(6), "octupole": order(10) });
-    let budget = |calculation: &str, json: &serde_json::Value| {
+    let budget = |request: &str, json: &serde_json::Value| {
         std::fs::write(dir.join("multipoles.json"), json.to_string()).unwrap();
-        let mut config = parse(&water(calculation, "[multipoles]\nload = true\n"));
+        let mut config = parse(&water(request, "[multipoles]\nload = true\n"));
         config.input = Some(dir.clone());
         let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
         plan.budget(&Executor::new(2))
     };
     let scf = serde_json::json!({ "origin": [0.0, 0.0, 0.0], "max_order": 3, "scf": orders });
-    budget("rhf", &scf).expect("the SCF's record beside rhf");
-    let error = budget("mp2_gradient", &scf).expect_err("no mp2 record");
+    budget("[scf]\n", &scf).expect("the SCF's record beside rhf");
+    let error = budget("[mp2]\n[gradient]\n", &scf).expect_err("no mp2 record");
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
     assert!(
         error.message.starts_with("[multipoles] load = true:")
@@ -292,5 +288,5 @@ fn an_mp2_gradient_load_refuses_a_file_without_the_mp2_record() {
     );
     let mut both = scf.clone();
     both["mp2"] = orders;
-    budget("mp2_gradient", &both).expect("both records beside mp2_gradient");
+    budget("[mp2]\n[gradient]\n", &both).expect("both records beside mp2_gradient");
 }

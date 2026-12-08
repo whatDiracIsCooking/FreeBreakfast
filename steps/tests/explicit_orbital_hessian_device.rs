@@ -50,9 +50,8 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
-    HessianStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Run, ScfStep,
-    plan, run,
+    Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep, HessianStep,
+    MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Run, ScfStep, plan, run,
 };
 use serde_json::Value;
 
@@ -65,17 +64,17 @@ const SAME_BAR: f64 = 1e-10;
 /// Water's Hessian calculation with the key on, every table but
 /// `[mo_store]` last.
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-const WATER: &str = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                      [resources]\nnan_fill = true\n[scf.response]\nexplicit_orbital_hessian = true\n";
 
-/// `calculation = "hessian"` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, the key
+/// `[scf]` with `[hessian]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, the key
 /// as given, the host cap `host_mib`, budgeted dry: its host heap, or
 /// the refusal.
 // FULL CHAIN: a dry plan, which runs nothing: its budget alone.
 fn dry(xyz: &str, key: bool, host_mib: Option<u64>) -> fb_core::error_handling::Result<u64> {
     let text = format!(
-        "calculation = \"hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
+        "[scf]\n[hessian]\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\nexplicit_orbital_hessian = {key}\n\
          mo_store_product = false\n"
     );
@@ -141,7 +140,7 @@ fn forced(config: &Config, ring: usize) -> u64 {
 /// `[eri] mem_per_gpu` unset: its total, its dipole derivative, the atoms
 /// a batch and the J/K passes `hessian_response` made.
 fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     let hessian = config.options_mut::<fb_steps::HessianResponseStep>();
     hessian.explicit_orbital_hessian = Some(key);
     // Against the fitted passes: `[scf.response] mo_store_product` off.
@@ -232,7 +231,8 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_mo_store_gives_the_same_hessian() {
     let parse = |keys: &str| {
-        let mut config = Config::parse(&format!("{WATER}{keys}"), &common::geometry("")).unwrap();
+        let mut config =
+            Config::parse(&format!("{WATER}[hessian]\n{keys}"), &common::geometry("")).unwrap();
         config.output = None;
         config
     };
@@ -330,7 +330,7 @@ fn the_written_mo_store_is_pyscfs_transformed_cderi() {
             .data
     };
     let dir = common::fresh_output("explicit_orbital_hessian_device_mo_store");
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     config.set_table("mo_store", "write = true").unwrap();
     config.output = Some(dir.clone());
     let mut dag = Dag::new();

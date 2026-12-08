@@ -77,7 +77,7 @@ impl Table for LocalizationTable {
     /// the key, for an exponent other than 2 or 4, a `max_sweeps` of 0, or
     /// a tolerance that is negative or NaN.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
-        if !config.requests::<LocalizationStep>() {
+        if !config.written::<LocalizationStep>() {
             return Ok(());
         }
         let at = config

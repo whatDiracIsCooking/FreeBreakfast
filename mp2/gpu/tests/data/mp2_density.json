@@ -1,7 +1,7 @@
 {
   "command": "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools python mp2/gpu/tests/data/mp2_density_reference.py",
   "binary": "cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>",
-  "config": "calculation = \"mp2_gradient\"\noutput = \"<scratch>/<case>\"\n[molecule]\nxyz = \"<scratch>/<system>.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\nmax_iterations = 200\n[mp2]\nfrozen_core = 1\n[mp2_response]\nwrite = true\n",
+  "config": "output = \"<scratch>/<case>\"\n[molecule]\nxyz = \"<scratch>/<system>.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\nmax_iterations = 200\n[mp2]\nfrozen_core = 1\n[mp2_response]\nwrite = true\n[gradient]\n",
   "reference": "mp2_gradient.json",
   "card": "NVIDIA RTX A6000",
   "backend": "CUDA",

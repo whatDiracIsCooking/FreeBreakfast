@@ -3,8 +3,8 @@
 //! densities, the metric's `Σ W d(P|Q)/dR`, the nuclear repulsion's and
 //! the sum.
 //!
-//! **Their files** (the parent's "Their files"), on by default under the
-//! calculation: `gradient.npy`, `n_atom × 3` in C order, and
+//! **Their files** (the parent's "Their files"), on by default where
+//! planned: `gradient.npy`, `n_atom × 3` in C order, and
 //! `gradient.json`, whose `residual` (the SCF's) and `response_residual`
 //! (the Z-vector's) a load reads, and whose `sum_over_atoms`, `max_abs`,
 //! `rms` and `terms` are a report's. A load beside `[gradient] terms` is

@@ -2,12 +2,12 @@
 //! "Steps", "What it holds"): the step planned and budgeted dry beside
 //! the gradient's chain, and its refusals, each an `Error` value.
 //!
-//! - Water with its core frozen under `calculation = "mp2_hessian"`: the
+//! - Water with its core frozen under `[mp2]` with `[hessian]`: the
 //!   step in a `Dag` of its own after the gradient's chain, and
 //!   the budget charges `mp2_df_gradient`'s store and partner with the
 //!   sides kept for it, `2 n_aux n_occ n_mo + n_aux n_act n_vir` doubles
 //!   each, and the step's eight terms and their sum.
-//! - The budget refuses the step under `calculation = "mp2_gradient"`,
+//! - The budget refuses the step under `[mp2]` with `[gradient]`,
 //!   whose `mp2_df_gradient` keeps nothing for it, naming the calculation.
 //! - The budget refuses gly10's store and partner with the kept sides past
 //!   a 16 GiB host cap, which holds them without, naming `mp2_df_hessian`
@@ -29,11 +29,11 @@ use fb_steps::{
     OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
-/// `xyz`'s `calculation = "mp2_hessian"` in cc-pVDZ / cc-pVDZ-JKFIT with
+/// `xyz`'s `[mp2]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT with
 /// its 1s cores frozen, `tables` after `[eri]`.
 fn text(xyz: &str, tables: &str) -> String {
     format!(
-        "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
+        "[mp2]\n[hessian]\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \
          \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
     )
 }
@@ -99,17 +99,16 @@ fn waters_explicit_part_is_planned_and_budgeted() {
     assert!(plan.bus().ledger().heap_total() >= 2 * kept + terms);
 }
 
-/// The step under `calculation = "mp2_gradient"` is refused, naming
-/// `"mp2_hessian"`: `mp2_df_gradient` keeps nothing for it.
+/// The step under `[mp2]` with `[gradient]` and no `[hessian]` is
+/// refused, naming the tables that plan it: `mp2_df_gradient` keeps
+/// nothing for it.
 #[test]
-fn the_step_under_another_calculation_is_refused() {
-    let text = text("h2o.xyz", "").replace("\"mp2_hessian\"", "\"mp2_gradient\"");
+fn the_step_under_another_request_is_refused() {
+    let text = text("h2o.xyz", "").replace("[hessian]\n", "[gradient]\n");
     let error = refused("mp2_gradient", dry(config(&text).unwrap()));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
-        error
-            .message
-            .contains("runs under calculation = \"mp2_hessian\""),
+        error.message.contains("runs under [mp2] with [hessian]"),
         "{error}"
     );
 }

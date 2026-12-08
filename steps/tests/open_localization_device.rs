@@ -53,7 +53,7 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{Calculation, Config, LocalizationStep, ScfStep, run};
+use fb_steps::{Config, LocalizationStep, ScfStep, run};
 use serde_json::Value;
 
 use common::{max_abs, max_abs_difference};
@@ -100,7 +100,7 @@ fn at_exponent(list: &Value, exponent: i32) -> &Value {
 /// its defaults but the exponent.
 fn config(case: &Value, exponent: i32) -> Config {
     let name = case["name"].as_str().unwrap();
-    let mut config = common::loaded(name, Calculation::Localization);
+    let mut config = common::loaded(name, "[scf.localization]\n");
     config.options_mut::<LocalizationStep>().exponent = exponent;
     config
 }

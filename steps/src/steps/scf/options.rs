@@ -194,7 +194,7 @@ impl Table for ScfTable {
                  not share; load [scf] from the same run",
             ));
         }
-        if !config.requests::<ScfStep>() {
+        if config.method().is_none() {
             return Ok(());
         }
         let at = config.tables.at(ScfStep::TABLE).unwrap_or_default();

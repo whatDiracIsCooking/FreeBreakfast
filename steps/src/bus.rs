@@ -30,7 +30,7 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
-use crate::registry::{self, Entry, STEPS, Tables};
+use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
@@ -59,9 +59,28 @@ use crate::steps::scf::ScfOutput;
 use crate::steps::scf::localization::{LocalizationOutput, LocalizationStep};
 use crate::steps::scf::stability::StabilityOutput;
 
-/// The config file: the calculation, one table per step family, plus the
-/// run's resources. With no `calculation`, a step whose table is absent is
-/// not in the DAG.
+/// The config file: one table per step, plus the run's molecule, basis
+/// and resources. The tables present are the request, and the plan is
+/// their closure over `Reads` ([`plan`](crate::plan); `docs/step.tmp.md`,
+/// "The four rules"); there is no `calculation` key, and one is refused by
+/// name at its line, the message naming the tables that replace its value:
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::Config;
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+/// let text = format!("calculation = \"mp2_gradient\"\n{base}");
+/// let error = Config::parse(&text, Path::new(".")).unwrap_err();
+/// assert!(
+///     error.message.starts_with("config:1: calculation is no key: the run is its tables, \
+///                                [mp2] and [gradient] here"),
+///     "{}",
+///     error.message
+/// );
+/// ```
+///
+/// A step whose table is absent is at its defaults:
 ///
 /// ```
 /// use std::path::Path;
@@ -76,9 +95,6 @@ use crate::steps::scf::stability::StabilityOutput;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// The calculation, the steps of its DAG and the products the run
-    /// writes ([`Calculation`]); absent, the tables present pick the steps.
-    pub calculation: Option<Calculation>,
     /// `log_level`, the least level a line is written at
     /// (`docs/diagnostics.md`, "Levels"): `"trace"`, `"debug"`, `"info"`,
     /// `"warn"`, `"error"`, `"critical"` or `"off"`; default `"info"`. The
@@ -280,316 +296,9 @@ impl MoleculeTable {
     }
 }
 
-/// `calculation`: the steps its DAG holds, the tables it reads beside
-/// `[molecule]`, `[basis]` and `[resources]`, and the files its steps
-/// write by default beside the run's record ([`Run::write`]). One row per
-/// calculation:
-///
-/// | `calculation` | Steps | Reads | Writes |
-/// |---|---|---|---|
-/// | `"overlap"` | overlap | `[overlap]` | `overlap.npy` |
-/// | `"guess"` | guess | `[guess]` | `guess.npy` |
-/// | `"rhf"` | the chain to the SCF, and with `[scf.stability]` its stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[scf.stability]`, `[multipoles]` | `scf.json`, `orbitals.npy`, `orbital_energies.npy` (an open shell's also `fock.npy`); with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"localization"` | the chain to the SCF, and the localization; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[scf.localization]`, `[scf.stability]`, `[multipoles]` | the SCF's, `localization.json`, `localized_orbitals.npy`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"gradient"` | the chain to the SCF, and the gradient; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[scf.stability]`, `[multipoles]` | the SCF's, `gradient.npy`, `gradient.json`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"hessian"` | the chain to the SCF, the gradient, and the Hessian; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[gradient]`, `[hessian]`, `[scf.response]`, `[hessian_shell]`, `[scf.stability]`, `[multipoles]` | the gradient's, `hessian.npy`, `hessian.json` (with `[scf.response] moment_derivatives` of 2 or 3 its `quadrupole_derivative` and `octupole_derivative` too); with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json` |
-/// | `"cubic"` | `"hessian"`'s chain, its response keeping the first-order stacks the cubic's steps request, then `one_electron_cubic`, `df_cubic`, `cubic_response` and `cubic`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `"hessian"`'s, and `[cubic]` | the Hessian's, `cubic.npy`, `cubic.json`; under `[cubic] terms` `cubic_e3.npy`, `cubic_e2.npy`, `cubic_e1.npy`, `cubic_e0.npy` |
-/// | `"mp2"` | the chain to the SCF, then `mp2_pairs` and `mp2`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[scf.stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` record alone (no relaxed density) |
-/// | `"mp2_gradient"` | the chain to the SCF, `mp2_pairs`, `mp2`, `mp2_density`, `mp2_lagrangian`, `mp2_response`, `mp2_df_gradient` and `mp2_gradient`; with `[scf.stability]` the SCF's stability check; with `[multipoles]` its multipole moments and the MP2 relaxed density's | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[mp2_response]`, `[gradient]` (its `terms`), `[scf.stability]`, `[multipoles]` | the SCF's, `mp2.json`, `pair_energies.npy`, `gradient.npy`, `gradient.json`; with `[scf.stability]`, `stability.json`; with `[multipoles]`, `multipoles.json`, its `scf` and `mp2` records |
-/// | `"mp2_hessian"` | `"mp2_gradient"`'s chain, `hessian_shell`, `mo_store`, `hessian_response` with its whole stacks, `mp2_df_hessian`, `mp2_hessian_amplitudes`, `mp2_hessian_response` and `mp2_hessian`; with `[scf.stability]` the SCF's stability check | `[guess]`, `[eri]` (required), `[scf]`, `[mp2]`, `[mp2_response]`, `[hessian]` (its `terms`), `[scf.response]`, `[hessian_shell]`, `[scf.stability]` | the gradient's, `hessian.npy`, `hessian.json`; with `[scf.stability]`, `stability.json` |
-///
-/// Each also reads the table of every other step it plans, which holds
-/// only that step's `load` and `write` ([`StepTable`]): the chain to the
-/// SCF's `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]` and
-/// `[metric]`, the gradient's `[one_electron_gradient]` and
-/// `[df_gradient]`, the Hessian's `[one_electron_hessian]`,
-/// `[df_hessian]` and `[mo_store]` (refused where nothing requests the
-/// store), the cubic's
-/// `[one_electron_cubic]`, `[df_cubic]` and `[cubic_response]`, and the
-/// MP2's `[mp2_pairs]`. `[scf.response]` and `[hessian_shell]` hold the
-/// Hessian's response's CPHF keys and its one-electron store's bytes
-/// beside them ([`HessianResponseTable`](crate::HessianResponseTable),
-/// [`HessianShellTable`](crate::HessianShellTable)), and `[mp2_response]`
-/// the DF-MP2 Z-vector's tolerance
-/// ([`Mp2ResponseTable`](crate::Mp2ResponseTable)): tuning tables, read
-/// where their step is planned and refused where it is not.
-/// None plans a step by being present.
-/// `[mp2_density]`, `[mp2_lagrangian]`, `[mp2_response]`, `[mp2_df_gradient]`
-/// and `[mp2_gradient]` are the DF-MP2 gradient's (`docs/mp2_gradient.md`,
-/// "Steps"), which `"mp2_gradient"` plans; each is also read beside `[mp2]`
-/// with no `calculation`, by a caller that adds the steps to its own `Dag`.
-/// Under `"mp2_gradient"` the `mp2_gradient` step's files are
-/// `[mp2_gradient]`'s, and a `load` or `write` in `[gradient]`, whose
-/// `terms` alone the calculation reads, is refused at that table's line.
-/// `[mp2_df_hessian]`, `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`
-/// and `[mp2_hessian]` are the DF-MP2 Hessian's (`docs/mp2_hessian.md`,
-/// "Steps"), which `"mp2_hessian"` plans after the gradient's, whose
-/// `mp2_gradient` step writes by default there too. Under it the Hessian's
-/// files are `[mp2_hessian]`'s, and a `load` or `write` in `[hessian]` is
-/// refused at that table's line, and a `[scf.response] moment_derivatives`
-/// other than 1 is refused, `Unsupported` (`docs/mp2_hessian.md`,
-/// "Config"). Under it
-/// and under `"cubic"` the steps that read `hessian_response` request
-/// what they read of it and a CPHF tolerance of 1e-10 where `[scf.response]
-/// tolerance` is unset ([`ResponseRequest`](crate::ResponseRequest)).
-///
-/// A table it reads is at its defaults when absent. Parsing
-/// refuses, `InvalidConfig`, naming the file and the line: a table it
-/// does not read, at the table's line; a missing `[eri]`, at
-/// `calculation`'s.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::{Calculation, Config, LocalizationStep, ScfStep};
-///
-/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(&format!("calculation = \"rhf\"\n{base}"), Path::new(".")).unwrap();
-/// assert_eq!(config.calculation, Some(Calculation::Rhf));
-/// assert!(config.requests::<ScfStep>() && !config.requests::<LocalizationStep>());
-/// let error = Config::parse(&format!("calculation = \"overlap\"\n{base}"), Path::new("."))
-///     .unwrap_err();
-/// assert!(error.message.starts_with("config:6: [eri] is set"), "{}", error.message);
-/// ```
-///
-/// [`Run::write`]: crate::Run::write
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Calculation {
-    /// `"overlap"`: S.
-    Overlap,
-    /// `"guess"`: the guess's density.
-    Guess,
-    /// `"rhf"`: the DF-RHF energy, ROHF at a multiplicity above 1.
-    Rhf,
-    /// `"localization"`: that SCF, then the Pipek-Mezey localization of its
-    /// occupied orbitals.
-    Localization,
-    /// `"gradient"`: that SCF, closed-shell, then its analytic nuclear
-    /// gradient ([`GradientTable`](crate::GradientTable)).
-    Gradient,
-    /// `"hessian"`: that gradient, then the analytic nuclear Hessian and
-    /// its harmonic frequencies ([`HessianTable`](crate::HessianTable)).
-    Hessian,
-    /// `"mp2"`: that SCF, closed-shell, then its DF-MP2 correlation energy
-    /// over the SCF's own fitted ERI ([`Mp2Table`](crate::Mp2Table)).
-    Mp2,
-    /// `"mp2_gradient"`: that DF-MP2 energy, then its analytic nuclear
-    /// gradient, frozen core included (`docs/mp2_gradient.md`).
-    Mp2Gradient,
-    /// `"mp2_hessian"`: that DF-MP2 gradient, then its analytic nuclear
-    /// Hessian and harmonic frequencies (`docs/mp2_hessian.md`).
-    Mp2Hessian,
-    /// `"cubic"`: that DF-RHF Hessian, then the analytic cubic force
-    /// constants, Cartesian and in the normal modes
-    /// ([`CubicTable`](crate::CubicTable),
-    /// `docs/cubic.md`).
-    Cubic,
-}
-
-impl Calculation {
-    /// Its row: its name in the config and the tables it reads,
-    /// each step's it plans.
-    fn row(self) -> (&'static str, &'static [&'static str]) {
-        match self {
-            Calculation::Overlap => ("overlap", &["overlap"]),
-            Calculation::Guess => ("guess", &["guess"]),
-            Calculation::Rhf => (
-                "rhf",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Localization => (
-                "localization",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "scf.localization",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Gradient => (
-                "gradient",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "one_electron_gradient",
-                    "df_gradient",
-                    "gradient",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Hessian => (
-                "hessian",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "one_electron_gradient",
-                    "df_gradient",
-                    "gradient",
-                    "one_electron_hessian",
-                    "hessian_shell",
-                    "df_hessian",
-                    "scf.response",
-                    "hessian",
-                    "mo_store",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Cubic => (
-                "cubic",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "one_electron_gradient",
-                    "df_gradient",
-                    "gradient",
-                    "one_electron_hessian",
-                    "hessian_shell",
-                    "df_hessian",
-                    "scf.response",
-                    "hessian",
-                    "mo_store",
-                    "one_electron_cubic",
-                    "df_cubic",
-                    "cubic_response",
-                    "cubic",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Mp2 => (
-                "mp2",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "mp2_pairs",
-                    "mp2",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Mp2Gradient => (
-                "mp2_gradient",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "mp2_pairs",
-                    "mp2",
-                    "mp2_density",
-                    "mp2_lagrangian",
-                    "mp2_response",
-                    "mp2_df_gradient",
-                    "mp2_gradient",
-                    "gradient",
-                    "scf.stability",
-                    "multipoles",
-                ],
-            ),
-            Calculation::Mp2Hessian => (
-                "mp2_hessian",
-                &[
-                    "overlap",
-                    "core_hamiltonian",
-                    "guess",
-                    "orthogonalizer",
-                    "metric",
-                    "eri",
-                    "scf",
-                    "mp2_pairs",
-                    "mp2",
-                    "mp2_density",
-                    "mp2_lagrangian",
-                    "mp2_response",
-                    "mp2_df_gradient",
-                    "mp2_gradient",
-                    "hessian",
-                    "hessian_shell",
-                    "mo_store",
-                    "scf.response",
-                    "mp2_df_hessian",
-                    "mp2_hessian_amplitudes",
-                    "mp2_hessian_response",
-                    "mp2_hessian",
-                    "scf.stability",
-                ],
-            ),
-        }
-    }
-}
-
-/// The table whose presence plans the step of the parsed step table
-/// `table` with no `calculation`: none for the one-electron steps and the
-/// orthogonalizer, which are always planned then, and for `[gradient]`,
-/// `[hessian]` and `[mp2]`, which plan their own.
-fn planned_with(table: &str) -> Option<&'static str> {
-    match table {
-        "metric" => Some("eri"),
-        "one_electron_gradient" | "df_gradient" | "mo_store" => Some("gradient"),
-        "one_electron_hessian" | "hessian_shell" | "df_hessian" | "scf.response" => Some("hessian"),
-        "one_electron_cubic" | "df_cubic" | "cubic_response" => Some("cubic"),
-        "cubic" => Some("hessian"),
-        "mp2_pairs"
-        | "mp2_density"
-        | "mp2_lagrangian"
-        | "mp2_response"
-        | "mp2_df_gradient"
-        | "mp2_gradient"
-        | "mp2_df_hessian"
-        | "mp2_hessian_amplitudes"
-        | "mp2_hessian_response"
-        | "mp2_hessian" => Some("mp2"),
-        _ => None,
-    }
-}
-
-/// The lines of `calculation` and of `[molecule]`'s spin keys, read again
-/// with their spans.
+/// The line of `[molecule]`'s spin keys, read again with their spans.
 #[derive(Deserialize)]
 struct Spans {
-    calculation: Option<toml::Spanned<toml::Value>>,
     molecule: toml::Spanned<MoleculeSpans>,
 }
 
@@ -659,22 +368,20 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// `[mp2_gradient]`, `[mo_store]`, `[mp2_df_hessian]`,
 /// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`, `[mp2_hessian]`):
 /// its `load` and `write` alone (`docs/step_files.md`, "Config"). None is
-/// required, and none plans its step by being present: a table whose step
-/// the config does not plan is refused at its line, `InvalidConfig`.
+/// required. In a run with a method it only tunes, and a table whose step
+/// the plan does not hold is refused at its line, `InvalidConfig`
+/// ([`plan`](crate::plan)); in a run with none it is a request.
 ///
 /// ```
 /// use std::path::Path;
 /// use fb_steps::Config;
 ///
-/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n";
 /// let config = Config::parse(&format!("{base}[metric]\nwrite = true\n"), Path::new("."))
 ///     .unwrap();
 /// assert!(!config.loads("metric") && config.writes("metric"));
 /// assert!(!config.writes("orthogonalizer"));
-/// let text = format!("{base}[df_gradient]\n");
-/// let error = Config::parse(&text, Path::new(".")).unwrap_err();
-/// assert!(error.message.starts_with("config:8: [df_gradient] is set"), "{}", error.message);
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -751,7 +458,7 @@ impl Config {
     /// # Errors
     /// `InvalidConfig`, `config:<line>: ...` with the parser's message: a
     /// key or table the config does not have, a required one missing, a
-    /// value of the wrong type; and [`Calculation`]'s refusals.
+    /// value of the wrong type; a `calculation` key, by name.
     pub fn parse(text: &str, dir: &Path) -> Result<Config> {
         Config::parse_in(text, dir, "config")
     }
@@ -793,19 +500,17 @@ impl Config {
         self.tables.at(S::TABLE).is_some()
     }
 
-    /// Whether the config asks for step `S`'s table: `calculation`'s row
-    /// reads it, or, with no `calculation`, the document wrote it
-    /// ([`Config::written`]).
-    pub fn requests<S: Entry>(&self) -> bool {
-        self.asks(S::TABLE)
-    }
-
-    /// [`Config::requests`] of the step whose table is `table`.
-    pub(crate) fn asks(&self, table: &str) -> bool {
-        (self.calculation).map_or_else(
-            || self.tables.at(table).is_some(),
-            |c| c.row().1.contains(&table),
-        )
+    /// The run's method, the energy step of the top of the chain the
+    /// method tables present form by `Reads` (`[scf]`, `[mp2]`; a dotted
+    /// table makes its method's): MP2 wherever `[mp2]` is, which reads the
+    /// SCF; `None` with no method table (`docs/step.tmp.md`, "The four
+    /// rules").
+    pub(crate) fn method(&self) -> Option<&'static registry::Row> {
+        let energies: Vec<_> = (STEPS.iter())
+            .filter(|r| r.kind == StepKind::Energy && self.tables.at(r.table).is_some())
+            .collect();
+        let read_by = |m: &registry::Row, r: &registry::Row| (r.reads)().contains(&(m.name, false));
+        (energies.iter().copied()).find(|m| !energies.iter().any(|r| read_by(m, r)))
     }
 
     /// Step `S`'s options, as [`Shared`]'s are read: the table as parsed,
@@ -873,51 +578,37 @@ impl Config {
     }
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
-    /// table's `write` where spelled, else the step's default, true for
-    /// `scf`, `localization`, `stability`, `gradient`, `hessian`, `cubic`, `mp2` and the step
-    /// `calculation` names (`overlap`, `guess`), and `mp2_gradient` under
-    /// `"mp2_hessian"`, false for every other
-    /// step and for a name with no table (`docs/step_files.md`, "What is
-    /// written").
+    /// table's `write` where spelled, else the default of its kind
+    /// (`docs/step.tmp.md`, "Targets and intermediates"): a method's
+    /// energy wherever it is planned, the SCF's under `[mp2]` too, a
+    /// property's target and a bound step, and an intermediate only where
+    /// it is itself the request, its table written in a run with no
+    /// method; false for a name with no table (`docs/step_files.md`, "What
+    /// is written").
     ///
     /// ```
     /// use std::path::Path;
     /// use fb_steps::Config;
     ///
     /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
-    /// let config = Config::parse(&format!("calculation = \"overlap\"\n{base}"), Path::new("."))
-    ///     .unwrap();
+    /// let config = Config::parse(&format!("{base}[overlap]\n"), Path::new(".")).unwrap();
     /// assert!(config.writes("overlap") && !config.loads("overlap"));
-    /// let config = Config::parse(&format!("{base}[scf]\nwrite = false\n"), Path::new("."))
+    /// let config = Config::parse(&format!("{base}[overlap]\n[scf]\nwrite = false\n"), Path::new("."))
     ///     .unwrap();
     /// assert!(!config.writes("scf") && !config.writes("overlap"));
     /// ```
     #[must_use]
     pub fn writes(&self, step: &str) -> bool {
-        let (writes, write) = match registry::named(step) {
-            Some(row) => (
-                matches!(
-                    row.name,
-                    "scf"
-                        | "localization"
-                        | "stability"
-                        | "gradient"
-                        | "hessian"
-                        | "cubic"
-                        | "multipoles"
-                        | "mp2"
-                ),
-                (row.write)(self),
-            ),
-            None => return false,
+        let Some(row) = registry::named(step) else {
+            return false;
         };
-        // `"mp2_hessian"` writes the gradient of its chain too, as
-        // `"hessian"` does.
-        let default = writes
-            || self.calculation.is_some_and(|c| {
-                c.row().0 == step || (c == Calculation::Mp2Hessian && step == "mp2_gradient")
-            });
-        write.unwrap_or(default)
+        let default = match row.kind {
+            StepKind::Energy | StepKind::Property | StepKind::Bound => true,
+            StepKind::Intermediate => {
+                self.method().is_none() && self.tables.at(row.table).is_some()
+            }
+        };
+        (row.write)(self).unwrap_or(default)
     }
 
     /// Read and parse the config file at `path`; a refusal names the file
@@ -952,6 +643,18 @@ impl Config {
         let (span, mut rest) = (document.span(), toml::de::DeTable::new());
         let mut tables = Tables::default();
         for (key, value) in document.into_inner() {
+            // The run is its tables (`docs/step.tmp.md`, "Tables").
+            if key.get_ref() == "calculation" {
+                let named = match value.get_ref() {
+                    toml::de::DeValue::String(v) => CALCULATION.iter().find(|(n, _)| *n == v),
+                    _ => None,
+                };
+                let tables = named.map_or(String::new(), |(_, tables)| format!(", {tables} here"));
+                return Err(Error::config(format!(
+                    "{file}:{}: calculation is no key: the run is its tables{tables}",
+                    line(key.span().start)
+                )));
+            }
             // A bound step's table is dotted under its method's, and its
             // name at the top is refused by name (`docs/step.tmp.md`, "The
             // spelling").
@@ -982,7 +685,7 @@ impl Config {
                     // fields; the steps' tables the registry parses are accepted too.
                     let mut error = located(e);
                     if error.message.contains("unknown field")
-                        && error.message.contains("`calculation`")
+                        && error.message.contains("`log_level`")
                     {
                         for row in STEPS {
                             error.message.push_str(&format!(", `{}`", row.table));
@@ -1029,41 +732,25 @@ impl Config {
         {
             join(aux);
         }
-        if config.calculation.is_none() {
-            // With no calculation the tables present plan the steps; a
-            // step table whose step they do not plan is refused.
-            for (table, at) in config.tables.written() {
-                if let Some(with) = planned_with(table)
-                    && config.tables.at(with).is_none()
-                {
-                    return Err(Error::config(format!(
-                        "{at}: [{table}] is set, but no [{with}] plans its step"
-                    )));
-                }
-            }
-        }
-        if let Some(calculation) = config.calculation {
-            let (name, reads) = calculation.row();
-            // A dotted table unread is named before the head it made, which
-            // it wrote at its own line.
-            let unread = || config.tables.written().filter(|(t, _)| !reads.contains(t));
-            if let Some((table, at)) = unread().find(|(t, _)| t.contains('.')).or(unread().next()) {
-                return Err(Error::config(format!(
-                    "{at}: [{table}] is set, but calculation = \"{name}\" does not read it"
-                )));
-            }
-            if reads.contains(&EriStep::TABLE) && !config.written::<EriStep>() {
-                let offset = spans.calculation.as_ref().map_or(0, |c| c.span().start);
-                return Err(Error::config(format!(
-                    "{file}:{}: calculation = \"{name}\" needs [eri], whose aux_basis has no \
-                     default",
-                    line(offset)
-                )));
-            }
-        }
         Ok(config)
     }
 }
+
+/// Each value the retired `calculation` key took, with the tables that
+/// request its run (`docs/step.tmp.md`, "The four rules"): its refusal
+/// names them.
+const CALCULATION: [(&str, &str); 10] = [
+    ("overlap", "[overlap]"),
+    ("guess", "[guess]"),
+    ("rhf", "[scf]"),
+    ("localization", "[scf] and [scf.localization]"),
+    ("gradient", "[scf] and [gradient]"),
+    ("hessian", "[scf] and [hessian]"),
+    ("cubic", "[scf] and [cubic]"),
+    ("mp2", "[mp2]"),
+    ("mp2_gradient", "[mp2] and [gradient]"),
+    ("mp2_hessian", "[mp2] and [hessian]"),
+];
 
 /// A key that is no longer one, with what replaced it, by table: its
 /// refusal as unknown says why.
@@ -1388,10 +1075,10 @@ impl MainBus {
             if config.written::<EriStep>() {
                 fb_integrals_sys::check_library().map_err(Error::gpu)?;
             }
-            if config.requests::<LocalizationStep>() {
+            if config.written::<LocalizationStep>() {
                 fb_localization_sys::check_library().map_err(Error::gpu)?;
             }
-            if config.requests::<Mp2Step>() {
+            if config.written::<Mp2Step>() {
                 fb_mp2::check_library().map_err(Error::gpu)?;
             }
             let seen = fb_core_gpu::device::device_count()?;
@@ -1554,35 +1241,31 @@ impl<S: Step<MainBus>> Reading<MainBus> for Option<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::Calculation;
+    use std::path::Path;
 
-    /// Every table a calculation reads is a step's table, so parsing
-    /// locates it, it is at its defaults when absent, and setup checks it
-    /// (`docs/rules.md`, "The step contract", the registry's row).
+    use super::{CALCULATION, Config};
+
+    /// Each of the retired `calculation` key's ten values is refused by
+    /// name at its line, the message naming the tables that request its
+    /// run, each a step's table (`docs/rules.md`, "The step contract", the
+    /// request's row).
     #[test]
-    fn every_table_a_calculation_reads_is_a_steps_table() {
-        use Calculation::{
-            Cubic, Gradient, Guess, Hessian, Localization, Mp2, Mp2Gradient, Mp2Hessian, Overlap,
-            Rhf,
-        };
-        for calculation in [
-            Overlap,
-            Guess,
-            Rhf,
-            Localization,
-            Gradient,
-            Hessian,
-            Mp2,
-            Mp2Gradient,
-            Mp2Hessian,
-            Cubic,
-        ] {
-            let (name, reads) = calculation.row();
-            for read in reads {
-                assert!(
-                    crate::registry::parsed(read).is_some(),
-                    "calculation = \"{name}\" reads [{read}], no step's table"
-                );
+    fn each_calculation_value_is_refused_naming_its_tables() {
+        let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
+        for (value, tables) in CALCULATION {
+            let text = format!("log_level = \"info\"\ncalculation = \"{value}\"\n{base}");
+            let error = Config::parse(&text, Path::new(".")).expect_err("refused");
+            assert_eq!(
+                error.kind,
+                fb_core::error_handling::ErrorKind::InvalidConfig
+            );
+            assert_eq!(
+                error.message,
+                format!("config:2: calculation is no key: the run is its tables, {tables} here"),
+            );
+            for table in tables.split(" and ") {
+                let table = table.trim_matches(['[', ']']);
+                assert!(crate::registry::parsed(table).is_some(), "[{table}]");
             }
         }
     }

@@ -5,7 +5,6 @@
 # examples/ is run by fb-steps' tests, and this is a minutes-long chain on a
 # card. timing.py copies it into a run directory of its own, `xyz` made
 # absolute, so every run writes a fresh fbf_output there.
-calculation = "mp2_gradient"
 log_level = "info"     # the default, named: timing.py reads each step's `step '<name>': ...` line of its batch widths and passes
 
 [molecule]
@@ -21,5 +20,7 @@ aux_basis = "cc-pvdz-jkfit"
 energy_tolerance = 0.3
 commutator_tolerance = 10.0
 
-[mp2]
+[mp2]                  # the run's method
 frozen_core = true     # the default, named
+
+[gradient]             # requests MP2's gradient

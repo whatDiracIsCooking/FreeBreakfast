@@ -14,7 +14,7 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, GuessStep, run};
 
 /// Water in cc-pVDZ, the guess alone, its table last.
-const GUESS: &str = "calculation = \"guess\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+const GUESS: &str = "[molecule]\nxyz = \"h2o.xyz\"\n\
                      [basis]\nname = \"cc-pvdz\"\n[guess]\n";
 
 /// Whether `a` and `b` hold the same bits.
@@ -84,7 +84,7 @@ fn a_load_beside_type_and_a_from_key_are_config_errors() {
     assert!(
         error
             .message
-            .starts_with("config:6: [guess] load = true beside type"),
+            .starts_with("config:5: [guess] load = true beside type"),
         "{}",
         error.message
     );
@@ -97,7 +97,7 @@ fn a_load_beside_type_and_a_from_key_are_config_errors() {
     .unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
     assert!(
-        error.message.starts_with("config:7: unknown field `from`"),
+        error.message.starts_with("config:6: unknown field `from`"),
         "{}",
         error.message
     );

@@ -5,7 +5,6 @@
 # 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom order) and
 # hessian.json (with the CPHF's and the Z-vector's residuals, the dipole
 # derivative and the intensities), beside budget.txt and timing.json.
-calculation = "mp2_hessian"   # the chain to the SCF, the MP2 energy and gradient, then the Hessian; a closed shell only
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -21,13 +20,13 @@ energy_tolerance = 1e-12
 commutator_tolerance = 1e-10
 
 [scf.response]         # optional, the CPHF of the DF-RHF Hessian's response
-tolerance = 1e-10      # unset, 1e-10 here (1e-6 under "hessian"): the MP2 Hessian's steps request it, first order in the CPHF's residual
+tolerance = 1e-10      # unset, 1e-10 here (1e-6 under the SCF's [hessian]): the MP2 Hessian's steps request it, first order in the CPHF's residual
 max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 
-[mp2]                  # optional
+[mp2]                  # the run's method
 frozen_core = true     # default true: the chemical core by element
 
-[hessian]              # optional; its terms alone, the Hessian's files being [mp2_hessian]'s
+[hessian]              # requests MP2's Hessian: the chain to the SCF, the MP2 energy and gradient, then the Hessian; a closed shell only; its terms alone, the files being [mp2_hessian]'s
 terms = true           # default false: hessian.json holds the explicit, amplitudes' and response parts too
 
 [mp2_df_hessian]       # load: read the explicit Hessian part's eight terms; write: them, off by default

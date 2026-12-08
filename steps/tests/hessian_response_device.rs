@@ -50,7 +50,7 @@
 //!   ones' bits, V's differ by the rounding of its three parts' sum and
 //!   at most V's `dropped_bound`, both far under the bar.
 //!
-//! - **The whole stacks `calculation = "mp2_hessian"` keeps**, on the skew water
+//! - **The whole stacks `[mp2]` with `[hessian]` keeps**, on the skew water
 //!   with its oxygen's 1s frozen, `[scf.response] write` on: S^x's and
 //!   F^(x)'s `(p, o)` blocks against the `C_o` stacks the step writes
 //!   (`overlap_derivative_mo.npy`, `fock_derivative_mo.npy`) within
@@ -86,7 +86,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
+    Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
     HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2Step, OrthogonalizerStep, OverlapStep,
     ScfStep,
 };
@@ -139,7 +139,7 @@ struct Found {
 
 /// The chain and `hessian_response` on `case`, at `[eri] mem_per_gpu`
 /// `mem` (unset for `None`) and `[scf.response] mo_store_product` as given: a plan of its own, the chain to the SCF,
-/// `hessian_shell` and the step, since `calculation = "hessian"` runs the
+/// `hessian_shell` and the step, since `[scf]` with `[hessian]` runs the
 /// gradient and the rest of the Hessian beside it.
 fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
@@ -162,12 +162,12 @@ fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
 }
 
 /// The SCF loaded from the run directory `run`, then `hessian_shell` and
-/// the step, under `calculation = "hessian"`'s config with `edit` applied,
+/// the step, under `[scf]` with `[hessian]`'s config with `edit` applied,
 /// run once: a plan of its own, since the calculation runs the gradient
 /// and the rest of the Hessian beside it. Its `[scf.response] tolerance` is
 /// `common::TIGHT_CPHF`.
 fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
-    let mut config = common::loaded(run, Calculation::Hessian);
+    let mut config = common::loaded(run, "[hessian]\n");
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)
@@ -180,7 +180,7 @@ fn executed(run: &str, edit: impl FnOnce(&mut Config)) -> Plan<MainBus> {
         .add(MoStoreStep)
         .add(HessianShellStep)
         .add(HessianResponseStep);
-    if config.calculation == Some(fb_steps::Calculation::Mp2Hessian) {
+    if config.written::<fb_steps::Mp2Step>() {
         // What the DF-MP2 Hessian's amplitudes and response ask of it.
         let stacks = fb_steps::ResponseRequest {
             stacks: true,
@@ -364,7 +364,7 @@ fn formaldehydes_response_matches_pyscf() {
     check("h2co");
 }
 
-/// The skew water under `calculation = "mp2_hessian"`, its oxygen's 1s frozen:
+/// The skew water under `[mp2]` with `[hessian]`, its oxygen's 1s frozen:
 /// the whole stacks' `(p, o)` blocks against the step's written `C_o`
 /// stacks and G(D^x)'s symmetry, the first-order Brillouin condition on
 /// every coordinate, and U's frozen-active block against its formula.
@@ -378,9 +378,9 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
             config.options::<fb_steps::HessianResponseStep>().tolerance,
             Some(common::TIGHT_CPHF)
         );
-        // `calculation = "mp2_hessian"`, `[mp2]` at its defaults: the
-        // chemical core frozen.
-        config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
+        // `[mp2]` beside the `[hessian]` it loaded with, at its defaults:
+        // the chemical core frozen.
+        config.set_table("mp2", "").unwrap();
         config.output = Some(dir.clone());
         config.options_mut::<HessianResponseStep>().write = Some(true);
     });

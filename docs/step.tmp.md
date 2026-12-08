@@ -116,10 +116,10 @@ Two rules keep the second table honest:
 
 ## Targets and intermediates
 
-State: milestone 2. Today `calculation` names what a run is for. The
-kind is built, `Entry::KIND`, a `StepKind`, an intermediate unless the
-step sets another; closure planning reads `Energy` for the run's method
-(#2922), and the write default does not read it yet.
+State: milestone 2. Built (#2924): the kind is `Entry::KIND`, a
+`StepKind`, an intermediate unless the step sets another; closure planning
+reads `Energy` for the run's method (`Config::method`), and the write
+default (`Config::writes`) reads the kind.
 
 - **A target step** is what a user asks for: a method's energy, a property
   of the run's method, or a step bound to one method's solution.
@@ -156,17 +156,19 @@ Two facts of a method are all a step needs:
 
 ## Tables
 
-State: milestone 2. Today the top-level `calculation` key picks the steps
-and fills the tables it reads, and a run with no `calculation` plans from
-the tables present ([`programming_model.md`](programming_model.md), "The
-MainBus and its steps"). `fb_steps::plan` is the closure of the requests
-over `Reads` (#2922), the key's targets and the tables present mapped onto
+State: milestone 2, built (#2922, #2924). The `calculation` key is
+removed, and one is refused by name at its line, the message naming the
+tables that replace its value. A config's tables are the request, and
+`fb_steps::plan` is their closure over `Reads`, the tables mapped onto
 requests by one function, `requests` in `steps/src/lib.rs`, with the flat
-property tables' `match` on the run's method; beside the MP2 energy alone
-`[multipoles]` stays the SCF's until the key goes, since only MP2's
-gradient chain plans its relaxed density. The `calculation` key is
-removed. A config's tables are the request, and the plan is their
-closure over `Reads`.
+property tables' `match` on the run's method; `plan` then refuses, by
+rule 4, every table the closure does not hold, `[mo_store]`'s among them.
+`[multipoles]` under `[mp2]` is MP2's, `Mp2MultipolesStep`, beside the
+MP2 energy alone too: its read of `mp2_response` plans the relaxed
+density's chain, `mp2_density`, `mp2_lagrangian` and `mp2_response`, so
+the moments are the run's method's, as the rule says. `[gradient]` beside
+MP2's `[hessian]` requests MP2's gradient, which the Hessian's plan holds
+already.
 
 ### The spelling
 
@@ -394,7 +396,7 @@ on `Demands` and on `Budget` are settled ("Demands and requests").
 | `load` | `flow::Step` | Its files read in place of the work, into the same buffers | built (#2907), with no default (#2921) |
 | `write` | `flow::Step` | Its files written from its `Output` | built (#2907), with no default (#2921) |
 | The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | today (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
-| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | today `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning and the write default read it in milestone 2, and until then `calculation`'s rows and `Config::writes`' list decide |
+| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | built: `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default (#2924) |
 | `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920) |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today |
 
@@ -452,10 +454,8 @@ What #2906 settled:
   expected naming the rows' tables too.
 - **The accessors.** `shared.options::<S>() -> &S::Options` is the one a
   step reads; `config.written::<S>()` says whether the document had the
-  table; `Config::requests::<S>()` whether the config asks for it,
-  `calculation`'s row reading it or, with none, the document writing it,
-  which is what a table that was an `Option` on `Config` meant by being
-  there; `Config::loads` and `Config::writes` read the row's `load` and
+  table, which with the key gone is whether the config asks for it (the
+  crate's `Config::method` the run's method from them); `Config::loads` and `Config::writes` read the row's `load` and
   `write`. A test that builds a config in code sets a table with
   `Config::set_table(table, keys)`, the keys parsed as the document's,
   and reads or changes a key of a parsed one with

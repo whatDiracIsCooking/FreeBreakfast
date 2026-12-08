@@ -1,4 +1,4 @@
-//! `calculation = "mp2"` with no device (tier 3, `docs/mp2.md`, "Config",
+//! `[mp2]` with no device (tier 3, `docs/mp2.md`, "Config",
 //! "What it holds"): the config's and the plan's refusals, each an `Error`
 //! value from parsing, setup or a dry budget, and what `frozen_core`
 //! resolves to.
@@ -22,11 +22,16 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, MainBus, Mp2PairsStep, Mp2Step, Run, run};
 
-/// `calculation = "mp2"` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, `molecule`
+/// `[mp2]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, `molecule`
 /// appended to `[molecule]`, `eri` to `[eri]` and `tables` after them.
 fn text(xyz: &str, molecule: &str, eri: &str, tables: &str) -> String {
+    // The request, but a table `tables` spells.
+    let request: String = ["[mp2]\n"]
+        .into_iter()
+        .filter(|h| !tables.contains(h))
+        .collect();
     format!(
-        "calculation = \"mp2\"\n[molecule]\nxyz = \"{xyz}\"\n{molecule}[basis]\nname = \
+        "{request}[molecule]\nxyz = \"{xyz}\"\n{molecule}[basis]\nname = \
          \"cc-pvdz\"\n[eri]\n{eri}{tables}"
     )
 }
@@ -134,26 +139,27 @@ fn an_unknown_key_is_refused() {
     assert!(
         error
             .message
-            .starts_with("config:9: unknown field `aux_basis`"),
+            .starts_with("config:8: unknown field `aux_basis`"),
         "{error}"
     );
     for value in ["\"core\"", "-1", "1.5"] {
         let error = refused(value, dry(&format!("[mp2]\nfrozen_core = {value}\n")));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(
-            error.message.starts_with("config:9: invalid ")
+            error.message.starts_with("config:8: invalid ")
                 && error
                     .message
                     .contains("true, false or a count of frozen orbitals"),
             "{error}"
         );
     }
-    // A table of a step the calculation does not plan.
-    let text = text("h2o.xyz", "", "aux_basis = \"cc-pvdz-jkfit\"\n", "[mp2]\n")
-        .replace("\"mp2\"", "\"rhf\"");
-    let error = Config::parse(&text, &common::geometry("")).unwrap_err();
+    // A table of a step the SCF's run does not plan, refused at its line.
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[mp2_pairs]\n";
+    let config = Config::parse(text, &common::geometry("")).unwrap();
+    let error = refused("[mp2_pairs]", run(config, Backing::Dry));
     assert!(
-        error.message.starts_with("config:8: [mp2] is set"),
+        error.message.starts_with("config:8: [mp2_pairs] is set"),
         "{error}"
     );
 }
@@ -167,7 +173,7 @@ fn a_frozen_count_past_the_occupied_orbitals_is_refused() {
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(
             error.message.starts_with(&format!(
-                "config:8: [mp2] frozen_core = {count} freezes {count} of the 5 occupied"
+                "config:7: [mp2] frozen_core = {count} freezes {count} of the 5 occupied"
             )),
             "{error}"
         );
@@ -191,7 +197,7 @@ fn a_limit_under_the_pair_phases_least_is_refused() {
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
         error.message.starts_with(&format!(
-            "config:8: [mp2] mem_per_gpu = {} holds no pair block",
+            "config:7: [mp2] mem_per_gpu = {} holds no pair block",
             least - 1
         )) && error.message.contains(&format!("need {least} bytes")),
         "{error}"

@@ -1,4 +1,4 @@
-//! `calculation = "cubic"` on a card (tier 4): the whole DF-RHF cubic
+//! `[scf]` with `[cubic]` on a card (tier 4): the whole DF-RHF cubic
 //! force constants against #2796's generated references, Richardson central
 //! differences of this tree's own analytic Hessian
 //! (`tools/emit/rhf_cubic_reference.py`; `tests/data/cubic_reference.json`
@@ -12,7 +12,7 @@
 //!   g aux shells, `Σ_x E^xyz v_x` along each of the json's three unit
 //!   directions v, a slow case (`docs/testing.md`, "Slow cases").
 //!
-//! Each runs the case's own config from the json, `calculation = "cubic"`
+//! Each runs the case's own config from the json, `[scf]` with `[cubic]`
 //! prepended, unscreened as the reference is, at the reference's `[scf]`
 //! and `[hessian]` tolerances divided by [`TIGHT`], 30: the generator's own
 //! tight pair, which it reached on both molecules. Each holds its run's
@@ -112,8 +112,8 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Calculation, Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, EriStep,
-    GradientTable, HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
+    Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, EriStep, GradientTable,
+    HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
 };
 use serde_json::Value;
 
@@ -155,22 +155,15 @@ fn flattened(v: &Value) -> Vec<f64> {
 }
 
 /// The case `name`'s config, its xyz written to a directory of the
-/// target's scratch, `calculation = "cubic"` prepended, its `[scf]` and
-/// `[scf.response]` tolerances divided by [`TIGHT`], writing nothing. The
-/// reference's config is spelled as at its revision, the CPHF's keys in
-/// `[hessian]`, which they have left for `[scf.response]`; it is read in
-/// today's spelling, the same keys and values.
+/// target's scratch, `[cubic]` appended, its `[scf]` and
+/// `[scf.response]` tolerances divided by [`TIGHT`], writing nothing.
 fn config(case: &Value, name: &str) -> Config {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cubic_device_{name}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("molecule.xyz"), case["xyz"].as_str().unwrap()).unwrap();
     // FULL CHAIN: the reference's own config at tighter tolerances, an
     // SCF no run directory holds, and the chain whole is the subject.
-    let spelled = case["config"].as_str().unwrap();
-    let text = format!(
-        "calculation = \"cubic\"\n{}",
-        spelled.replace("[hessian]\n", "[scf.response]\n")
-    );
+    let text = format!("{}[cubic]\n", case["config"].as_str().unwrap());
     let mut config = Config::parse(&text, &dir).unwrap();
     config.output = None;
     config.resources.nan_fill = true;
@@ -405,8 +398,8 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     // FULL CHAIN: the screen is what the case compares, so each run builds
     // its own ERI and converges its own SCF under it.
     let mut config = common::reference_config(&stretched_dimer(), "dimer_");
-    config.calculation = Some(Calculation::Cubic);
-    // What a parsed `calculation = "cubic"` sets, set after the parse.
+    config.set_table("cubic", "").unwrap();
+    // What a parsed `[cubic]` sets, set after the parse.
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     *config.options_mut::<fb_steps::HessianStep>() = HessianTable::default();
     config.options_mut::<HessianResponseStep>().tolerance = Some(common::TIGHT_CPHF);

@@ -38,7 +38,7 @@
       "aux_basis": "cc-pvtz-jkfit",
       "basis": "cc-pvtz",
       "bound": 3.488017890798966e-09,
-      "config": "output = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\n\n[basis]\nname = \"cc-pvtz\"\n\n[eri]\naux_basis = \"cc-pvtz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-10\nmax_iterations = 200\n\n[hessian]\ntolerance = 1e-10\nmax_iterations = 400\n",
+      "config": "output = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\n\n[basis]\nname = \"cc-pvtz\"\n\n[eri]\naux_basis = \"cc-pvtz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-10\nmax_iterations = 200\n\n[scf.response]\ntolerance = 1e-10\nmax_iterations = 400\n",
       "cphf_residual": 9.981719009720383e-11,
       "directions": [
         [
@@ -304,7 +304,7 @@
       "aux_basis": "cc-pvdz-jkfit",
       "basis": "cc-pvdz",
       "bound": 4.269127643861569e-09,
-      "config": "output = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\n\n[basis]\nname = \"cc-pvdz\"\n\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-10\nmax_iterations = 200\n\n[hessian]\ntolerance = 1e-10\nmax_iterations = 400\n",
+      "config": "output = \"fbf_output\"\n\n[molecule]\nxyz = \"molecule.xyz\"\n\n[basis]\nname = \"cc-pvdz\"\n\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n\n[scf]\ncommutator_tolerance = 1e-10\nenergy_tolerance = 1e-10\nmax_iterations = 200\n\n[scf.response]\ntolerance = 1e-10\nmax_iterations = 400\n",
       "cphf_residual": 9.813418844725276e-11,
       "epsilon": 5.19930518349498e-12,
       "epsilon_cross_check": 1.3300592516028535e-12,
@@ -431,7 +431,7 @@
       "data/basis/cc-pVDZ.json",
       "data/aux_basis/cc-pVDZ-JKFIT.json"
     ],
-    "hash": "a842c1123d256a9b"
+    "hash": "e781e470f8891395"
   },
   "provenance": {
     "card": "NVIDIA GeForce RTX 3080",

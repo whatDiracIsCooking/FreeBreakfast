@@ -43,8 +43,7 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, HessianResponseStep, MainBus, Mp2Step, Run, ScfStep,
-    plan, run,
+    Config, EriManager, EriStep, HessianResponseStep, MainBus, Mp2Step, Run, ScfStep, plan, run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -102,11 +101,18 @@ pub fn geometry(file: &str) -> PathBuf {
 
 /// The config of `xyz` (a [`geometry`]) in `basis`, with `[eri]` over
 /// `aux` when given, on device 0, its `output` unset: a test's run writes
-/// nothing unless it names a directory of its own ([`fresh_output`]).
+/// nothing unless it names a directory of its own ([`fresh_output`]). Its
+/// run has no method table, so its tables are the request: the chain to
+/// the SCF without it, the overlap, the core Hamiltonian, the guess, the
+/// orthogonalizer and with `[eri]` the metric and the ERI, none writing.
 pub fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
-    let mut text = format!("[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"{basis}\"\n");
+    let mut text = format!(
+        "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"{basis}\"\n[overlap]\nwrite = false\n\
+         [core_hamiltonian]\nwrite = false\n[guess]\nwrite = false\n[orthogonalizer]\n\
+         write = false\n"
+    );
     if let Some(aux) = aux {
-        text += &format!("[eri]\naux_basis = \"{aux}\"\n");
+        text += &format!("[eri]\naux_basis = \"{aux}\"\nwrite = false\n");
     }
     let mut config = Config::parse(&text, &geometry("")).unwrap();
     config.output = None;
@@ -208,8 +214,8 @@ fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
     config
 }
 
-/// The config of `calculation` over the reference case `case`, every step
-/// upstream of it with files loaded from the case's committed run
+/// The config of the run the TOML tables `tables` request over the
+/// reference case `case` (`"[gradient]\n"`), every step upstream of it with files loaded from the case's committed run
 /// directory, `runs/<case>` (`docs/testing.md`, "The steps' tests"): its
 /// geometry, charge, multiplicity, sets and `[eri]` the fixture's, `input`
 /// the directory and `[scf] load = true`; a Hessian's CPHF at
@@ -222,28 +228,11 @@ fn fixture_config(case: &str, top: &str, tables: &str) -> Config {
 /// `tests/full_chain.rs` holds.
 ///
 /// # Panics
-/// If `calculation` is not downstream of the SCF, or the fixture's config
-/// cannot be read or parsed.
-pub fn loaded(case: &str, calculation: Calculation) -> Config {
-    assert!(
-        matches!(
-            calculation,
-            Calculation::Localization
-                | Calculation::Gradient
-                | Calculation::Hessian
-                | Calculation::Mp2
-        ),
-        "{calculation:?} is downstream of no step a fixture holds"
-    );
-    // Each variant's config name is its own, lower-cased.
-    let name = format!("{calculation:?}").to_ascii_lowercase();
-    let mut config = fixture_config(
-        case,
-        &format!("calculation = \"{name}\"\ninput = \"{case}\"\n"),
-        "",
-    );
+/// If the fixture's config cannot be read or parsed with `tables`.
+pub fn loaded(case: &str, tables: &str) -> Config {
+    let mut config = fixture_config(case, &format!("input = \"{case}\"\n"), tables);
     config.options_mut::<ScfStep>().load = true;
-    if calculation == Calculation::Hessian {
+    if config.written::<fb_steps::HessianStep>() {
         config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
     }
     config
@@ -590,19 +579,24 @@ pub fn bytes_of(value: &str) -> u64 {
     }
 }
 
-/// `config` as `calculation = "mp2_hessian"` (`docs/mp2_hessian.md`):
-/// `frozen` orbitals out of the correlation, `[hessian]` at
-/// [`TIGHT_CPHF`], the calculation's default, and no `[gradient]`, which
-/// it does not read.
+/// `config` with `[mp2]` and `[hessian]`, the DF-MP2 Hessian
+/// (`docs/mp2_hessian.md`): `frozen` orbitals out of the correlation,
+/// `[scf.response]` at [`TIGHT_CPHF`], the DF-MP2 Hessian's request, and
+/// no `[gradient]`, whose `terms` alone it reads.
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) or a reference's.
 pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
-    config.calculation = Some(Calculation::Mp2Hessian);
+    if !config.written::<Mp2Step>() {
+        config.set_table("mp2", "").unwrap();
+    }
+    if !config.written::<fb_steps::HessianStep>() {
+        config.set_table("hessian", "").unwrap();
+    }
     config.options_mut::<HessianResponseStep>().tolerance = Some(TIGHT_CPHF);
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }
 
-/// The calculation's own plan of `config`, budgeted and run on the card.
+/// The plan of `config`'s tables, budgeted and run on the card.
 // FULL CHAIN: the graph of a config its caller built, loaded from a run directory (`loaded`) or a reference's.
 pub fn planned_and_run(config: Config) -> Plan<MainBus> {
     let executor = Executor::new(config.resources.host_task_threads);
@@ -613,7 +607,7 @@ pub fn planned_and_run(config: Config) -> Plan<MainBus> {
 }
 
 /// The least `[eri] mem_per_gpu` that holds every call of
-/// `calculation = "mp2_hessian"`'s plan of `config` on `gpus` GPUs, read
+/// `[mp2]` with `[hessian]`'s plan of `config` on `gpus` GPUs, read
 /// from a dry setup: the gradient's chain's, `hessian_response`'s and the
 /// three parts'.
 pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
@@ -643,7 +637,7 @@ pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
     .fold(EriStep::least_mem_per_gpu(d, 2), u64::max)
 }
 
-/// The least `[mp2] mem_per_gpu` of `calculation = "mp2_hessian"` on `n_aux`
+/// The least `[mp2] mem_per_gpu` of the DF-MP2 Hessian on `n_aux`
 /// aux functions, `a` active occupied and `v` virtual orbitals: the larger
 /// of the density phase's least and one atom's first-order `B_ia`, three
 /// slabs, with the response phase's least.

@@ -81,9 +81,8 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_steps::{
-    Calculation, CoreHamiltonianStep, DfCubicStep, DfGradientStep, EriStep, GuessStep,
-    HessianResponseStep, HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    CoreHamiltonianStep, DfCubicStep, DfGradientStep, EriStep, GuessStep, HessianResponseStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// The difference's step and the third difference's, bohr.
@@ -130,7 +129,7 @@ fn budgeted(
     edit: impl FnOnce(&mut fb_steps::Config),
     backing: Backing,
 ) -> Result<(Plan<MainBus>, Executor)> {
-    let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
+    let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     edit(&mut config);
     let mut dag = Dag::new();
     dag.add(OverlapStep)

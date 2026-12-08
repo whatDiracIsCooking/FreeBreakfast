@@ -1,6 +1,5 @@
 # The AO overlap S of water in cc-pVDZ. Writes overlap.npy, budget.txt and
 # timing.json into fbf_output, beside this file.
-calculation = "overlap"   # the overlap step alone
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -8,6 +7,6 @@ xyz = "water.xyz"      # Angstrom, relative to this file
 [basis]
 name = "cc-pvdz"       # a compiled-in name, or a BSE JSON path
 
-[overlap]              # load: read S from the input's overlap.npy; write: overlap.npy, on as the step calculation names
+[overlap]              # no method table: the overlap step alone, the run's request; load: read S from the input's overlap.npy; write: overlap.npy, on where it is the request
 load = false
 write = true

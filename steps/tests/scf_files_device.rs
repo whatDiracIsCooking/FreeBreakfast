@@ -1,6 +1,6 @@
 //! The SCF's files on a card (tier 4): its round trip through
 //! `common::round_trip` (`docs/step_files.md`, "The round-trip tests"),
-//! water's closed shell under `calculation = "gradient"` with the gradient
+//! water's closed shell under `[scf]` with `[gradient]` with the gradient
 //! downstream of the loaded SCF, and the water cation's doublet with its
 //! `fock.npy`; both cc-pVDZ over cc-pVDZ-JKFIT.
 //!
@@ -90,7 +90,7 @@ fn loaded_equals_ran(name: &str, ran: &Run, loaded: &Run) {
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_scf_gives_the_same_gradient() {
     // FULL CHAIN: a round trip, which runs the chain to write its files.
-    let text = "calculation = \"gradient\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+    let text = "[scf]\n[gradient]\n[molecule]\nxyz = \"h2o.xyz\"\n\
                 [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[scf]\n";
     let (ran, loaded) = common::round_trip::<ScfStep>(

@@ -151,18 +151,22 @@ topological order, the others on its context
 every step's `Output` with no dependency cycle; the method code a step calls
 stays in its module's crate.
 
-- **The config is one table per step family.** `[molecule]` and `[basis]`
-  bring the overlap, the core Hamiltonian, the guess and the orthogonalizer;
-  `[eri]` the metric and the ERI; `[scf]` the SCF; `[scf.localization]` the
-  localization of the SCF's occupied orbitals; `[scf.stability]` the SCF's
-  stability check, beside any calculation that runs the SCF; `[multipoles]`
-  the multipole moments of the SCF's density, beside any calculation that
-  runs the SCF, and beside `"mp2_gradient"` of the MP2 relaxed density too:
-  there the plan holds the same step, name, table, file and slot, as a
-  second type whose `Reads` adds `mp2_response`, since a step's reads are
-  its type's ("Steps on rustflow"); `[resources]` the GPUs,
-  the executor's width and the caps. A step whose table is absent is not in
-  the DAG, and a step that reads one the config leaves out is refused.
+- **The config is one table per step, and its tables are the request**
+  ([`step.tmp.md`](step.tmp.md), "Tables"). `[molecule]` and `[basis]`
+  are the system; a method table, `[scf]` or `[mp2]`, requests its
+  method's energy, the top of the chain they form the run's method;
+  `[scf.localization]` the localization of the SCF's occupied orbitals and
+  `[scf.stability]` the SCF's stability check, under any run's method;
+  `[gradient]`, `[hessian]`, `[cubic]` and `[multipoles]` the property of
+  the run's method, `[multipoles]` under `[mp2]` the MP2 relaxed density's
+  moments too: there the plan holds the same step, name, table, file and
+  slot, as a second type whose `Reads` adds `mp2_response`, since a step's
+  reads are its type's ("Steps on rustflow"); `[resources]` the GPUs, the
+  executor's width and the caps. The plan is the requests' closure over
+  `Reads`, so the chain to the SCF needs no table of its own; `[eri]` is
+  required where the ERI is planned, its `aux_basis` having no default.
+  With no method table every table present is a request: `[overlap]`
+  alone is the overlap's run.
   A relative path a key names (`[molecule] xyz`, and a
   `[basis] name` or `[eri] aux_basis` that is not a compiled-in set's
   name) is read against the config file's directory, never the working
@@ -181,14 +185,12 @@ stays in its module's crate.
   spelled table planning nothing. A step acts on `load` and `write` once
   its issue names its files, the overlap and the guess so far
   ([`step_files.md`](step_files.md), "Config").
-- **`calculation` picks the steps and the products.** `"overlap"` is the
-  overlap alone, `"guess"` the guess alone, `"rhf"` the chain to the SCF,
-  `"localization"` that and the localization, `"gradient"` that and the
-  gradient ([`gradient.md`](gradient.md), "Config"); the optional tables it
-  reads are filled at their defaults as the config is parsed, so the rule
-  above still places each step. A table it does not read is refused at the
-  table's line, and `"rhf"`, `"localization"` or `"gradient"` with no
-  `[eri]` at `calculation`'s, each naming the file (`InvalidConfig`). Setup
+- **There is no `calculation` key**: one is refused by name at its line,
+  the message naming the tables that replace its value. A table names no
+  step, a table for a step the plan does not hold, a property the run's
+  method does not implement and a property with no method table are each
+  refused at the table's line (`InvalidConfig`;
+  [`step.tmp.md`](step.tmp.md), "The four rules"). Setup
   checks each optional table set, at one point, before anything is
   allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[scf.localization]`
   out of range, or `[gradient]` beside an open shell, is
@@ -201,7 +203,7 @@ stays in its module's crate.
   dry budget: no buffer allocated, nothing run and nothing written to disk,
   the table printed to stdout, on the cards the config names where a card
   is visible), and nothing else:
-  every option of a calculation is a key of the config, with one name and
+  every option of a run is a key of the config, with one name and
   no override, so the config is the full record of a run. Any other
   argument is refused with the usage line (`InvalidConfig`).
 - **`[guess]` chooses the guess's density, the SAD density when absent.**
@@ -614,9 +616,8 @@ stays in its module's crate.
   sorted by its own key, one after the other in the step's scratch, and
   `L` and the sweeps are summed over them.
 - **The stability check is an all-GPU step after the SCF whose Davidson
-  is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, beside
-  no `calculation` or `"rhf"`, `"localization"`, `"gradient"` or
-  `"hessian"`. `[scf.stability] kind` picks the operator:
+  is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, under
+  any run's method. `[scf.stability] kind` picks the operator:
   `"singlet"` (the default) the real singlet orbital Hessian `A + B` at
   the SCF's orbitals (RHF → RHF), `fb_scf::OrbitalHessian`'s M, the
   operator the Hessian's CPHF solves with; `"triplet"` the real triplet

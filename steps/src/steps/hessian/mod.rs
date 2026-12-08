@@ -27,7 +27,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use serde::Deserialize;
 
-use crate::bus::{Calculation, Config, Dims, Shared};
+use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::cubic::CubicStep;
 use crate::steps::df_cubic::DfCubicStep;
@@ -39,8 +39,9 @@ use sum::HessianStep;
 
 /// `[hessian]`: the analytic nuclear Hessian of the closed-shell DF-RHF,
 /// every key at its default when absent (`docs/hessian.md`, "Config").
-/// `calculation = "hessian"` reads it beside `[gradient]`, whose keys keep
-/// their defaults but for `terms`, which `[hessian] terms` turns on. The
+/// It requests the Hessian of the run's method; under the SCF the plan
+/// holds the gradient too, whose `[gradient]` keys keep their defaults
+/// but for `terms`, which `[hessian] terms` turns on. The
 /// CPHF's keys and the moments' order are `[scf.response]`'s
 /// ([`HessianResponseTable`](crate::HessianResponseTable)), and the
 /// one-electron store's bytes `[hessian_shell]`'s
@@ -53,25 +54,25 @@ use sum::HessianStep;
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, GradientStep, HessianStep, ScfStep};
+/// use fb_steps::{Config, GradientStep, HessianStep};
 ///
-/// let base = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// let table = config.options::<HessianStep>();
 /// assert_eq!((table.terms, table.cross_pair_threshold), (false, None));
-/// assert!(!config.options::<GradientStep>().terms && config.requests::<ScfStep>());
+/// assert!(!config.options::<GradientStep>().terms);
 /// let config = Config::parse(&format!("{base}[hessian]\nterms = true\n"), Path::new("."))
 ///     .unwrap();
 /// assert!(config.options::<HessianStep>().terms && !config.options::<GradientStep>().terms);
 /// let error = Config::parse(&format!("{base}[hessian]\ncphf = 1\n"), Path::new("."))
 ///     .unwrap_err();
-/// assert!(error.message.starts_with("config:9: unknown field `cphf`"), "{}", error.message);
+/// assert!(error.message.starts_with("config:8: unknown field `cphf`"), "{}", error.message);
 /// let text = format!("{base}[hessian]\none_electron_bytes = 0\n");
 /// let error = Config::parse(&text, Path::new(".")).unwrap_err();
 /// assert_eq!(
 ///     error.message,
-///     "config:9: [hessian] one_electron_bytes is now [hessian_shell] one_electron_bytes"
+///     "config:8: [hessian] one_electron_bytes is now [hessian_shell] one_electron_bytes"
 /// );
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -117,12 +118,11 @@ impl Table for HessianTable {
     /// Where the config asks for the Hessian: refuse an open shell,
     /// `Unsupported` at `[molecule]`'s spin line, and a
     /// `cross_pair_threshold` that is not a positive finite number,
-    /// `InvalidConfig` naming the key; beside `calculation =
-    /// "mp2_hessian"`, whose Hessian's files are `[mp2_hessian]`'s and
-    /// which takes `[hessian]`'s `terms` alone, a load or write and a
+    /// `InvalidConfig` naming the key; beside `[mp2]`, whose Hessian's
+    /// files are `[mp2_hessian]`'s and which takes `[hessian]`'s `terms` alone, a load or write and a
     /// `cross_pair_threshold`.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.requests::<HessianStep>() {
+        if !config.written::<HessianStep>() {
             return Ok(());
         }
         if dims.n_alpha != dims.n_beta {
@@ -141,19 +141,18 @@ impl Table for HessianTable {
                  number"
             )));
         }
-        if config.calculation != Some(Calculation::Mp2Hessian) {
+        if !crate::steps::mp2::hessian::planned(config) {
             return Ok(());
         }
         if self.load || self.write.is_some() {
             return Err(Error::config(format!(
-                "{at}: [hessian] load or write beside calculation = \"mp2_hessian\", \
-                 whose Hessian's files are [mp2_hessian]'s"
+                "{at}: [hessian] load or write beside [mp2], whose Hessian's files are \
+                 [mp2_hessian]'s"
             )));
         }
         if self.cross_pair_threshold.is_some() {
             return Err(Error::unsupported(format!(
-                "{at}: [hessian] cross_pair_threshold beside calculation = \
-                 \"mp2_hessian\", whose cross terms are over its separable density's \
+                "{at}: [hessian] cross_pair_threshold beside [mp2], whose cross terms are over its separable density's \
                  partnered factors, every pair"
             )));
         }
@@ -190,7 +189,7 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
             let run = batch_least(shared, &ResponseRequest::FITTED, aux, 1);
             let cross = EriManager::hessian_least(&dims.eri, aux, dims.n_beta, 1).0;
             // The several GPUs' copies are the same at any count past one.
-            let cubic = (shared.config.requests::<CubicStep>()
+            let cubic = (shared.config.written::<CubicStep>()
                 && EriManager::cubic_reach(&dims.eri).is_ok())
             .then(|| [1, 2].map(|gpus| DfCubicStep::mem_per_gpu(dims, aux, gpus, 1)))
             .map_or(0, |[one, more]| one.max(more));

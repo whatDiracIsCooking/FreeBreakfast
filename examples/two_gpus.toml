@@ -2,7 +2,6 @@
 # batches and each J/K pass's aux batches split across devices 0 and 1, the
 # SCF's loop on gpu0. Writes what rhf.toml writes, at its energy. Needs two
 # visible devices; setup refuses a device the runtime does not see.
-calculation = "rhf"
 
 [molecule]
 xyz = "water.xyz"
@@ -12,6 +11,8 @@ name = "cc-pvdz"
 
 [eri]
 aux_basis = "cc-pvdz-jkfit"
+
+[scf]
 
 [resources]
 devices = [0, 1]

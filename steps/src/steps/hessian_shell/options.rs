@@ -17,7 +17,7 @@ use crate::registry::Table;
 /// use std::path::Path;
 /// use fb_steps::{Config, HessianShellStep};
 ///
-/// let base = "calculation = \"hessian\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(base, Path::new(".")).unwrap();
 /// assert_eq!(config.options::<HessianShellStep>().one_electron_bytes, None);

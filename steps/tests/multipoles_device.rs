@@ -74,13 +74,13 @@ fn numbers(value: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
-/// The fixture's config under `calculation = "rhf"`, its SCF loaded, with
+/// The fixture's config, `[scf]` its own, its SCF loaded, with
 /// `[multipoles]` about `origin`: `output` unset, NaN-filled.
 fn loaded(origin: &[f64]) -> Config {
     let path = common::runs().join(format!("{CASE}.toml"));
     let fixture = std::fs::read_to_string(&path).unwrap();
     let text = format!(
-        "calculation = \"rhf\"\ninput = \"{CASE}\"\n{fixture}[multipoles]\n\
+        "input = \"{CASE}\"\n{fixture}[multipoles]\n\
          origin = [{}, {}, {}]\n",
         origin[0], origin[1], origin[2]
     );
@@ -155,7 +155,7 @@ fn waters_moments_match_pyscfs_df_rhf() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_moments_round_trip_through_multipoles_json() {
     // FULL CHAIN: a round trip, which runs the chain to write its files.
-    let text = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+    let text = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[multipoles]\norigin = [0.3, -0.2, 0.5]\n";
     let (ran, loaded) = common::round_trip::<MultipolesStep>(
@@ -203,7 +203,7 @@ fn the_moments_round_trip_through_multipoles_json() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_moment_matrices_give_the_records_electronic_parts() {
     // FULL CHAIN: a round trip, which runs the chain to write its files.
-    let text = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
+    let text = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\n\
                 name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[multipoles]\norigin = [0.3, -0.2, 0.5]\n\
                 moment_matrices = true\n";

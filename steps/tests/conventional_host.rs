@@ -21,17 +21,17 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, MainBus, run};
 
-/// The config of water, or its cation, in cc-pVDZ with `calculation` and
-/// `[eri]`'s `eri` keys.
-fn water(calculation: &str, cation: bool, eri: &str) -> Config {
+/// The config of water, or its cation, in cc-pVDZ with the request
+/// `tables` and `[eri]`'s `eri` keys.
+fn water(tables: &str, cation: bool, eri: &str) -> Config {
     let spin = if cation {
         "charge = 1\nmultiplicity = 2\n"
     } else {
         ""
     };
     let text = format!(
-        "calculation = \"{calculation}\"\n[molecule]\nxyz = \"h2o.xyz\"\n{spin}\
-         [basis]\nname = \"cc-pvdz\"\n[eri]\n{eri}\n"
+        "[molecule]\nxyz = \"h2o.xyz\"\n{spin}\
+         [basis]\nname = \"cc-pvdz\"\n[eri]\n{eri}\n{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
@@ -43,7 +43,7 @@ fn water(calculation: &str, cation: bool, eri: &str) -> Config {
 #[test]
 fn the_key_is_refused_beside_an_aux_basis() {
     let refused = |eri: &str| {
-        let config = water("rhf", false, eri);
+        let config = water("[scf]\n", false, eri);
         MainBus::setup(config, Backing::Dry).err().expect("refused")
     };
     let e = refused("mode = \"conventional\"\naux_basis = \"cc-pvdz-jkfit\"");
@@ -62,7 +62,7 @@ fn the_key_is_refused_beside_an_aux_basis() {
 fn the_fp32_copy_is_kept_beside_the_mode() {
     for cation in [false, true] {
         let table = |eri: &str| {
-            let config = water("rhf", cation, eri);
+            let config = water("[scf]\n", cation, eri);
             let table = run(config, Backing::Dry).expect("budgeted").table;
             // Every line but the host's, whose cap is the free memory read
             // at the call.
@@ -86,10 +86,10 @@ fn the_fp32_copy_is_kept_beside_the_mode() {
 /// (`docs/rules.md`, "The step contract", the conventional refusal's row).
 #[test]
 fn the_gradient_and_the_hessian_are_refused_at_planning() {
-    for calculation in ["gradient", "hessian"] {
-        let config = water(calculation, false, "mode = \"conventional\"");
+    for tables in ["[scf]\n[gradient]\n", "[scf]\n[hessian]\n"] {
+        let config = water(tables, false, "mode = \"conventional\"");
         let e = run(config, Backing::Dry).err().expect("refused");
-        println!("{calculation}: {}", e.message);
+        println!("{tables}: {}", e.message);
         assert_eq!(e.kind, ErrorKind::Unsupported);
         assert!(
             e.message.starts_with("the df_gradient step"),
@@ -105,7 +105,7 @@ fn the_gradient_and_the_hessian_are_refused_at_planning() {
 #[test]
 fn the_closed_and_open_shells_are_budgeted() {
     for cation in [false, true] {
-        let config = water("rhf", cation, "mode = \"conventional\"");
+        let config = water("[scf]\n", cation, "mode = \"conventional\"");
         let run = run(config, Backing::Dry).expect("budgeted");
         assert!(run.table.contains("eri"), "{}", run.table);
         let steps: Vec<&str> = run.plan.edges().into_iter().map(|(n, _)| n).collect();
@@ -127,7 +127,7 @@ fn a_loads_g_npy_and_x_npy_are_the_basis_shape() {
     let input = common::fresh_output("conventional_host_load_shape");
     std::fs::create_dir(&input).unwrap();
     let load = |cation: bool| {
-        let mut config = water("rhf", cation, "mode = \"conventional\"\nload = true");
+        let mut config = water("[scf]\n", cation, "mode = \"conventional\"\nload = true");
         config.input = Some(input.clone());
         run(config, Backing::Dry).map(|_| ())
     };
@@ -171,7 +171,7 @@ fn with_the_slabs_on_disk_they_are_whole_on_the_host() {
     let both = 2 * 8 * LEN as u64;
     for devices in [vec![0], vec![0, 0]] {
         let heap = |keys: &str| {
-            let mut config = water("rhf", true, &format!("mode = \"conventional\"\n{keys}"));
+            let mut config = water("[scf]\n", true, &format!("mode = \"conventional\"\n{keys}"));
             config.resources.devices = devices.clone();
             if keys.contains("load") {
                 config.input = Some(input.clone());

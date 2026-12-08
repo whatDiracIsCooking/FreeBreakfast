@@ -13,7 +13,7 @@
 //!   Fortran order, and `mp2.json`, whose `opposite_spin_energy`,
 //!   `same_spin_energy` and `scf_energy` a load reads; the rest is a report's,
 //!   never read back. `mp2` alone writes and loads them, under
-//!   `calculation = "mp2_gradient"` and `"mp2_hessian"` too, where it
+//!   `[mp2]` with `[gradient]` or `[hessian]` too, where it
 //!   takes the pair energies from `mp2_density`'s walk ([`Energy`]).
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -41,7 +41,7 @@ pub use pairs::{Mp2PairsOutput, Mp2PairsStep};
 /// and a basis with no virtual ([`Mp2Table`](crate::Mp2Table)); `None`
 /// where the config does not ask for `[mp2]`.
 pub(crate) fn orbitals(config: &Config, dims: &Dims) -> Option<(usize, usize, usize)> {
-    if !config.requests::<Mp2Step>() {
+    if !config.written::<Mp2Step>() {
         return None;
     }
     let frozen = config.options::<Mp2Step>().frozen(dims);

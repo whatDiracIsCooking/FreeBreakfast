@@ -24,15 +24,15 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::{DensityPhase, PairPhase, ResponsePhase};
 
-use crate::bus::{Calculation, Config, Shared};
+use crate::bus::{Config, Shared};
 use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::mp2::{Mp2Step, orbitals};
 
-/// Whether `config` plans the DF-MP2 Hessian's steps: `calculation =
-/// "mp2_hessian"`, the one calculation that does.
+/// Whether `config` plans the DF-MP2 Hessian's steps: `[hessian]` under
+/// `[mp2]`, the run's method.
 pub(crate) fn planned(config: &Config) -> bool {
-    config.calculation == Some(Calculation::Mp2Hessian)
+    config.written::<Mp2Step>() && config.written::<crate::HessianStep>()
 }
 
 /// What the amplitudes' and the response's steps request of
@@ -142,7 +142,7 @@ fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
 }
 
 /// The `[mp2] mem_per_gpu` the device cap's refusal of the plan at
-/// `shared` names ([`run`]): under `calculation = "mp2_hessian"` with the
+/// `shared` names ([`run`]): under `[mp2]` with `[hessian]`, with the
 /// key unset and a device cap refused in `ledger`, the lesser of the
 /// default grant's two MP2 phases, `mp2_density`'s phase and a batch of
 /// this step's first-order `B_ia` and its phase, less the bytes the GPU

@@ -13,18 +13,18 @@
 //! occupied block, the allocation record failing a step that allocates on the plain heap in its
 //! `run`, the `one_electron_gradient` step a host step with W's scratch
 //! alone, refusing an open shell, and the `one_electron_hessian` step the
-//! same, `calculation = "gradient"`'s plan, its
+//! same, `[scf]` with `[gradient]`'s plan, its
 //! scratch and its refusals (an open shell, an unknown `[gradient]` key,
 //! an ERI buffer that holds no gradient batch, when budgeted, an aux shell
 //! past l = 8, for the gradient and the Hessian alike),
-//! `calculation = "hessian"`'s plan, its scratch, its heap and its
+//! `[scf]` with `[hessian]`'s plan, its scratch, its heap and its
 //! refusals, `[hessian] terms` turning on the gradient's,
 //! and the four host steps passing it: each builds its triangle in
 //! its pinned staging, so no `run` allocates one of its own
 //! (`docs/memory.md`, "The budget"), past 1 MiB from about 360 AOs; and
 //! the parse of amdgpu's fdinfo behind `chain_vram.rs`'s readings; and
 //! `hessian_response`'s whole MO stacks, charged only under
-//! `calculation = "mp2_hessian"`; and the plan's refusals of a stability
+//! `[mp2]` with `[hessian]`; and the plan's refusals of a stability
 //! check it cannot run or load, of a load no file can serve, of
 //! `[hessian]` values out of range or beside `"mp2_hessian"`, and of
 //! helium in STO-3G, which has no virtual orbital, under MP2 and the MO
@@ -695,7 +695,7 @@ fn the_one_electron_gradient_is_a_host_step_with_ws_scratch() {
     );
 }
 
-/// `calculation = "gradient"` over water at `multiplicity`, with the
+/// `[scf]` with `[gradient]` over water at `multiplicity`, with the
 /// TOML `extra` appended, read from a file named `name`.
 fn gradient_config(
     name: &str,
@@ -706,17 +706,22 @@ fn gradient_config(
     fb_core::error_handling::Result<fb_steps::Config>,
 ) {
     let charge = i32::from(multiplicity == 2);
+    // The request after `extra`, but a table `extra` spells.
+    let request: String = ["[scf]\n", "[gradient]\n"]
+        .into_iter()
+        .filter(|h| !extra.contains(h))
+        .collect();
     read_config(
         name,
         &format!(
-            "calculation = \"gradient\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\n\
+            "[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\n\
              multiplicity = {multiplicity}\n[basis]\nname = \"cc-pvdz\"\n\
-             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}{request}"
         ),
     )
 }
 
-/// `calculation = "gradient"`, dry: the chain to the SCF and the three
+/// `[scf]` with `[gradient]`, dry: the chain to the SCF and the three
 /// gradient steps after it, `[scf]` and `[eri]` at the defaults `"rhf"`
 /// gives them, `[gradient]` filled at its own; `df_gradient`'s scratch
 /// the manager's `gradient_scratch` on every GPU (here one), and `gradient` a host step
@@ -791,7 +796,7 @@ fn an_open_shell_and_an_unknown_gradient_key_are_refused() {
     };
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
     let at = format!(
-        "{}:5: [molecule] multiplicity = 2: calculation = \"gradient\" is the closed-shell",
+        "{}:4: [molecule] multiplicity = 2: [gradient] is the closed-shell",
         path.display()
     );
     assert!(error.message.starts_with(&at), "{}", error.message);
@@ -803,7 +808,7 @@ fn an_open_shell_and_an_unknown_gradient_key_are_refused() {
     );
     let error = config.unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    let at = format!("{}:12: unknown field `fused`", path.display());
+    let at = format!("{}:11: unknown field `fused`", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
 }
 
@@ -838,7 +843,7 @@ fn a_gradient_buffer_with_no_one_shell_batch_is_refused_when_budgeted() {
     let (_, config) = read_config(
         "h2o_rhf_least.toml",
         &format!(
-            "calculation = \"rhf\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
+            "[scf]\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
              name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}"
         ),
     );
@@ -879,7 +884,7 @@ fn a_derivative_past_its_kernels_momenta_is_refused_when_planned() {
         for calculation in ["gradient", "hessian"] {
             let (_, config) = read_config(
                 &format!("znh2_{basis}_{calculation}.toml"),
-                &format!("calculation = \"{calculation}\"\n{}", body(basis, &aux)),
+                &format!("{}[scf]\n[{calculation}]\n", body(basis, &aux)),
             );
             fb_steps::run(config.unwrap(), Backing::Dry)
                 .unwrap_or_else(|e| panic!("{basis}, {calculation}: {e}"));
@@ -889,7 +894,7 @@ fn a_derivative_past_its_kernels_momenta_is_refused_when_planned() {
     for calculation in ["gradient", "hessian"] {
         let (_, config) = read_config(
             &format!("znh2_l9_{calculation}.toml"),
-            &format!("calculation = \"{calculation}\"\n{past}"),
+            &format!("{past}[scf]\n[{calculation}]\n"),
         );
         let Err(error) = fb_steps::run(config.unwrap(), Backing::Dry) else {
             panic!("a {calculation} plan past the derivative kernels");
@@ -902,10 +907,7 @@ fn a_derivative_past_its_kernels_momenta_is_refused_when_planned() {
             "{calculation}: {error}"
         );
     }
-    let (_, config) = read_config(
-        "znh2_l9_rhf.toml",
-        &format!("calculation = \"rhf\"\n{past}"),
-    );
+    let (_, config) = read_config("znh2_l9_rhf.toml", &format!("{past}[scf]\n"));
     fb_steps::run(config.unwrap(), Backing::Dry).expect("the energy's plan");
 }
 
@@ -1463,7 +1465,7 @@ fn the_hessian_shell_store_is_its_layouts_bytes_on_the_heap() {
     assert!(error.message.contains("load or write"), "{}", error.message);
 }
 
-/// `calculation = "hessian"` with `[hessian_shell] one_electron_bytes = 0`,
+/// `[scf]` with `[hessian]` with `[hessian_shell] one_electron_bytes = 0`,
 /// dry, the path past the host cap the key forces on the water: an atom
 /// a run (`HessianLayout::batches`), `hessian_shell`'s heap short of the
 /// second derivatives' `2 invariant_len + potential_len` doubles and S's,
@@ -1530,7 +1532,7 @@ fn past_the_cap_one_electron_hessian_builds_the_second_derivatives_a_run_at_a_ti
     }
 }
 
-/// `calculation = "hessian"` over the water in cc-pVDZ / cc-pVDZ-JKFIT at
+/// `[scf]` with `[hessian]` over the water in cc-pVDZ / cc-pVDZ-JKFIT at
 /// `multiplicity`, with the TOML `extra` appended, written to `name`.
 fn hessian_config(
     name: &str,
@@ -1541,12 +1543,17 @@ fn hessian_config(
     fb_core::error_handling::Result<fb_steps::Config>,
 ) {
     let charge = i32::from(multiplicity == 2);
+    // The request after `extra`, but a table `extra` spells.
+    let request: String = ["[scf]\n", "[hessian]\n"]
+        .into_iter()
+        .filter(|h| !extra.contains(h))
+        .collect();
     read_config(
         name,
         &format!(
-            "calculation = \"hessian\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\n\
+            "[molecule]\nxyz = \"@data/h2o.xyz\"\ncharge = {charge}\n\
              multiplicity = {multiplicity}\n[basis]\nname = \"cc-pvdz\"\n\
-             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}{request}"
         ),
     )
 }
@@ -1562,7 +1569,7 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
         .collect()
 }
 
-/// `calculation = "hessian"`, dry: the gradient's chain, then
+/// `[scf]` with `[hessian]`, dry: the gradient's chain, then
 /// `one_electron_hessian`, `df_hessian`, `hessian_response` and `hessian`,
 /// `[gradient]` and `[hessian]` filled at their defaults; `df_hessian` and
 /// `hessian_response` on every GPU (here one) under the manager's lock and
@@ -1572,7 +1579,7 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 /// (`EriManager::gradient_scratch`), then at least its batch's two AO
 /// stacks on the device and three pinned beside M¹; `hessian`'s the
 /// harmonic analysis's on gpu0, at least the mass-weighted Hessian and its
-/// host end. Their heap, over `calculation = "gradient"`'s, exactly the
+/// host end. Their heap, over `[scf]` with `[gradient]`'s, exactly the
 /// steps' `Output`s: the one-electron store and terms, the explicit pass's term
 /// and two cross terms, the response part, U, B and `B + r`, the residuals
 /// with the dipole's three, the three MO stacks over every coordinate, the
@@ -1722,7 +1729,7 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
     }
 }
 
-/// `calculation = "hessian"`'s refusals: an open shell `Unsupported` in
+/// `[scf]` with `[hessian]`'s refusals: an open shell `Unsupported` in
 /// setup at `[molecule]`'s spin line, by `[hessian]`'s own check; an
 /// unknown `[hessian]` key and a tolerance of 0 `InvalidConfig` naming the
 /// key and the line; and, when budgeted, an `[eri] mem_per_gpu` whose ERI
@@ -1737,7 +1744,7 @@ fn the_hessians_refusals() {
     };
     assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
     let at = format!(
-        "{}:5: [molecule] multiplicity = 2: [hessian] is the closed-shell",
+        "{}:4: [molecule] multiplicity = 2: [hessian] is the closed-shell",
         path.display()
     );
     assert!(error.message.starts_with(&at), "{}", error.message);
@@ -1745,7 +1752,7 @@ fn the_hessians_refusals() {
     let (path, config) = hessian_config("h2o_hessian_key.toml", 1, "[hessian]\nterm = 1\n");
     let error = config.unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    let at = format!("{}:11: unknown field `term`", path.display());
+    let at = format!("{}:10: unknown field `term`", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
 
     let (path, config) = hessian_config(
@@ -1757,7 +1764,7 @@ fn the_hessians_refusals() {
         panic!("a tolerance of 0");
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig);
-    let at = format!("{}:10: [scf.response] tolerance = 0", path.display());
+    let at = format!("{}:9: [scf.response] tolerance = 0", path.display());
     assert!(error.message.starts_with(&at), "{}", error.message);
 
     let (_, config) = hessian_config("h2o_hessian_two.toml", 1, "[resources]\ndevices = [0, 0]\n");
@@ -1794,9 +1801,9 @@ fn the_hessians_refusals() {
     );
 }
 
-/// `hessian_response` under `calculation = "mp2_hessian"`, dry, over the
+/// `hessian_response` under `[mp2]` with `[hessian]`, dry, over the
 /// chain to it alone:
-/// water's heap over the same plan under `calculation = "hessian"` is
+/// water's heap over the same plan under `[scf]` with `[hessian]` is
 /// exactly the three whole MO stacks, `n_ao² × 3 n_atom` each, U's
 /// frozen-active block at the oxygen's 1s, `n_act × 3 n_atom`, and the
 /// field's U^F, μ and G(D^F), `n_ao² × 3` each; its pinned
@@ -1813,7 +1820,10 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
         let (_, config) = hessian_config("h2o_hessian_response_stacks.toml", 1, "");
         let mut config = config.unwrap();
         if mp2 {
-            config.calculation = Some(fb_steps::Calculation::Mp2Hessian);
+            if !config.written::<fb_steps::Mp2Step>() {
+                config.set_table("mp2", "").unwrap();
+            }
+            config.set_table("hessian", "").unwrap();
             // The stacks alone: unset, the chain takes the explicit
             // orbital Hessian's triangle too (`docs/mp2_hessian.md`,
             // "Config").
@@ -1877,22 +1887,25 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
     );
 }
 
-/// A config of the water in cc-pVDZ / cc-pVDZ-JKFIT under `calculation`,
-/// with the TOML `extra` appended, written to `name`, its `input` the
-/// directory `input` when given.
+/// A config of the water in cc-pVDZ / cc-pVDZ-JKFIT with the tables
+/// `request` but those `extra` spells, and the TOML `extra` appended,
+/// written to `name`, its `input` the directory `input` when given.
 fn water_config(
     name: &str,
-    calculation: &str,
+    request: &str,
     input: Option<&std::path::Path>,
     extra: &str,
 ) -> fb_steps::Config {
     let input = input.map_or_else(String::new, |dir| {
         format!("input = {:?}\n", dir.display().to_string())
     });
+    let request: String = (request.split_inclusive('\n'))
+        .filter(|h| !extra.contains(h))
+        .collect();
     let (_, config) = read_config(
         name,
         &format!(
-            "calculation = \"{calculation}\"\n{input}[molecule]\nxyz = \"@data/h2o.xyz\"\n\
+            "{input}{request}[molecule]\nxyz = \"@data/h2o.xyz\"\n\
              [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
         ),
     );
@@ -1943,7 +1956,7 @@ fn refused_naming(what: &str, config: fb_steps::Config, kind: ErrorKind, names: 
 fn the_stability_checks_refusals_when_planned() {
     let (_, config) = read_config(
         "h2o_stability_conventional.toml",
-        "calculation = \"rhf\"\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
+        "[scf]\n[molecule]\nxyz = \"@data/h2o.xyz\"\n[basis]\n\
          name = \"cc-pvdz\"\n[eri]\nmode = \"conventional\"\n[scf.stability]\n",
     );
     refused_naming(
@@ -1984,7 +1997,7 @@ fn the_stability_checks_refusals_when_planned() {
         );
         let config = water_config(
             "h2o_stability_load.toml",
-            "rhf",
+            "[scf]\n",
             Some(&input),
             "[scf.stability]\nload = true\n",
         );
@@ -2024,7 +2037,7 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
     );
     let config = water_config(
         "h2o_scf_follows.toml",
-        "rhf",
+        "[scf]\n",
         Some(&input),
         "[scf]\nload = true\n",
     );
@@ -2041,7 +2054,7 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
     );
     let config = water_config(
         "h2o_cubic_load_terms.toml",
-        "cubic",
+        "[scf]\n[cubic]\n",
         Some(&input),
         "[cubic]\nload = true\nterms = true\n",
     );
@@ -2058,7 +2071,7 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
     );
     let config = water_config(
         "h2o_mp2_hessian_load_terms.toml",
-        "mp2_hessian",
+        "[mp2]\n[hessian]\n",
         Some(&input),
         "[hessian]\nterms = true\n[mp2_hessian]\nload = true\n",
     );
@@ -2080,7 +2093,7 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
     );
     let config = water_config(
         "h2o_mp2_df_gradient_load.toml",
-        "mp2_hessian",
+        "[mp2]\n[hessian]\n",
         Some(&input),
         "[mp2_df_gradient]\nload = true\n",
     );
@@ -2095,14 +2108,14 @@ fn a_load_no_file_can_serve_is_refused_when_planned() {
 /// The Hessian's values refused at their line: a `[hessian]
 /// cross_pair_threshold` not positive and a `[scf.response]
 /// moment_derivatives` past the octupole `InvalidConfig`; and a
-/// `cross_pair_threshold` beside `calculation = "mp2_hessian"`, whose
+/// `cross_pair_threshold` beside `[mp2]`, whose
 /// cross terms are over every pair, `Unsupported`.
 #[test]
 fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
     for (what, calculation, key, kind, names) in [
         (
             "a negative threshold",
-            "hessian",
+            "[scf]\n[hessian]\n",
             "[hessian]\ncross_pair_threshold = -1.0",
             ErrorKind::InvalidConfig,
             &[
@@ -2112,17 +2125,17 @@ fn hessian_values_out_of_range_or_beside_the_mp2_hessian_are_refused() {
         ),
         (
             "the hexadecapole",
-            "hessian",
+            "[scf]\n[hessian]\n",
             "[scf.response]\nmoment_derivatives = 4",
             ErrorKind::InvalidConfig,
             &["[scf.response] moment_derivatives = 4, not between 1"][..],
         ),
         (
             "a threshold under the MP2 Hessian",
-            "mp2_hessian",
+            "[mp2]\n[hessian]\n",
             "[hessian]\ncross_pair_threshold = 1e-6",
             ErrorKind::Unsupported,
-            &["[hessian] cross_pair_threshold beside calculation = \"mp2_hessian\""][..],
+            &["[hessian] cross_pair_threshold beside [mp2]"][..],
         ),
     ] {
         let config = water_config(
@@ -2146,13 +2159,13 @@ fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
     for (what, calculation, extra, names) in [
         (
             "MP2",
-            "mp2",
+            "[mp2]\n",
             "",
             &["[mp2]: the basis has no virtual orbital"][..],
         ),
         (
             "the MO store",
-            "hessian",
+            "[scf]\n[hessian]\n",
             "[scf.response]\nmo_store_product = true\n",
             &[
                 "the mo_store step needs an occupied and a virtual orbital",
@@ -2161,9 +2174,9 @@ fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
         ),
     ] {
         let (_, config) = read_config(
-            &format!("he_{calculation}.toml"),
+            &format!("he_{}.toml", what.replace(' ', "_")),
             &format!(
-                "calculation = \"{calculation}\"\n[molecule]\nxyz = {:?}\n[basis]\n\
+                "{calculation}[molecule]\nxyz = {:?}\n[basis]\n\
                  name = \"sto-3g\"\n[eri]\naux_basis = \"def2-universal-jkfit\"\n{extra}",
                 xyz.display().to_string()
             ),
@@ -2190,24 +2203,32 @@ fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
 /// Each MP2 step that loads, its `load = true` beside an empty `input`,
 /// refused at setup, `InvalidConfig` naming its table and the first of its
 /// files the directory lacks (`docs/step_files.md`, "Loading"): the four
-/// of the MP2 gradient's chain under `"mp2_gradient"`, and the three of
-/// the MP2 Hessian's under `"mp2_hessian"`.
+/// of the MP2 gradient's chain under `[mp2]` with `[gradient]`, and the
+/// three of the MP2 Hessian's under `[mp2]` with `[hessian]`.
 #[test]
 fn an_mp2_steps_load_from_an_empty_input_names_its_missing_file() {
     let input = input_dir("mp2_load_empty", &[]);
     for (calculation, table, file) in [
-        ("mp2_gradient", "mp2_density", "mp2_gamma.npy"),
-        ("mp2_gradient", "mp2_lagrangian", "mp2_lagrangian.npy"),
-        ("mp2_gradient", "mp2_response", "mp2_response.json"),
-        ("mp2_gradient", "mp2_gradient", "gradient.json"),
-        ("mp2_hessian", "mp2_df_hessian", "mp2_explicit_hessian.npy"),
+        ("[mp2]\n[gradient]\n", "mp2_density", "mp2_gamma.npy"),
         (
-            "mp2_hessian",
+            "[mp2]\n[gradient]\n",
+            "mp2_lagrangian",
+            "mp2_lagrangian.npy",
+        ),
+        ("[mp2]\n[gradient]\n", "mp2_response", "mp2_response.json"),
+        ("[mp2]\n[gradient]\n", "mp2_gradient", "gradient.json"),
+        (
+            "[mp2]\n[hessian]\n",
+            "mp2_df_hessian",
+            "mp2_explicit_hessian.npy",
+        ),
+        (
+            "[mp2]\n[hessian]\n",
             "mp2_hessian_amplitudes",
             "mp2_amplitudes_hessian.npy",
         ),
         (
-            "mp2_hessian",
+            "[mp2]\n[hessian]\n",
             "mp2_hessian_response",
             "mp2_response_hessian.npy",
         ),
@@ -2252,7 +2273,7 @@ fn a_loaded_mp2_response_under_the_mp2_hessian_is_refused_when_planned() {
     );
     let config = water_config(
         "h2o_mp2_response_load_hessian.toml",
-        "mp2_hessian",
+        "[mp2]\n[hessian]\n",
         Some(&input),
         "[mp2_response]\nload = true\n",
     );

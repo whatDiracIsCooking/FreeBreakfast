@@ -85,7 +85,6 @@ def config(xyz: Path, scf: dict, log_level: str) -> str:
     """The run's config: DF-RHF from SAD, ``scf``'s keys, the stability
     check at its defaults."""
     lines = [
-        'calculation = "rhf"',
         'output = "out"',
         f"log_level = {toml_value(log_level)}",
         "[molecule]",
