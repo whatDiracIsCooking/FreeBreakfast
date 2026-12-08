@@ -1329,6 +1329,13 @@ To discuss:
   nodes open cheaply is one rule: work on different GPUs communicates only
   through the collectives layer. B on one host's heap is the first thing
   that rule would have to answer.
+- **A width several steps share**: AVAS's `ncas` shapes the DAG, and no
+  one step's limit fits it, as `fb_core_gpu::budget::widest` fits one
+  step's ([`memory.md`](memory.md), "Adaptive widths"). The alternative
+  weighed (#1602) is a choice the DAG's builder reads, the plan rebuilt
+  at the next option when the budget refuses; a width that changes a
+  summation order would need a declared tolerance and a test at two
+  widths.
 - **What is cleared between replays, and by whom**: a reset mode per step
   (as built), an explicit `on_replay`, or a node at the loop's entry or
   end.

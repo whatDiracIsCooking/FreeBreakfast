@@ -60,7 +60,7 @@ pub mod options;
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, Span, widest};
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
 };
@@ -591,15 +591,16 @@ pub(crate) fn batch_least(
     (run.0.max(pass.0), run.1.max(pass.1))
 }
 
-/// The atoms a batch of `hessian_response` takes: the most, `s`, whose
+/// The atoms a batch of `hessian_response` takes: the widest admissible
+/// `s` ([`widest`]) whose
 /// [`batch_least`], its derivative J/K run and, making fitted passes
 /// ([`fitted_passes`]), its pass of `3 s + m` response densities, m the
 /// moments' ([`columns`]), at one
 /// aux row, is within the Hessian's limit ([`eri_limit`]: the key, or
-/// unset at least a batch of one atom), device and pinned, and whose pass,
-/// if it makes one, the ERI buffer holds when the manager is made with it
-/// as its `least` ([`EriManager::jk_densities`]), every extent of the
-/// batch a 32-bit index; 0 when no batch of one atom fits,
+/// unset at least a batch of one atom), device and pinned; admissible,
+/// every extent of the batch a 32-bit index and its pass, if it makes
+/// one, held by the ERI buffer when the manager is made with its least
+/// ([`EriManager::jk_densities`]); 0 when no batch of one atom fits,
 /// which the step refuses. The step demands this batch's least of the
 /// `eri` step, which makes the manager at it, so the two agree. The widest is the fastest: a response
 /// pass costs by its densities, not by itself, and the derivative J/K
@@ -618,27 +619,27 @@ pub(crate) fn atom_batch(shared: &Shared, request: &ResponseRequest, n_gpus: usi
     let fitted = fitted_passes(&shared.config, request);
     let m = columns(highest(&shared.config));
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-    (1..=dims.n_atom)
+    let admissible: Vec<usize> = (1..=dims.n_atom)
         .filter(|&s| {
             let w = 3 * s;
-            let least = batch_least(shared, request, aux, s);
             fits_i32(w.checked_mul(n * n))
                 && fits_i32(coordinates.checked_mul(coordinates))
                 && fits_i32((w + m).checked_mul(n * o.max(v)))
-                && least.0 as u64 <= limit
-                && least.1 as u64 <= limit
                 && (!fitted
                     || EriManager::jk_densities(
                         &dims.eri,
                         (Some(o), 1),
                         (densities(dims), eri.ring),
                         eri.mem_per_gpu,
-                        least,
+                        batch_least(shared, request, aux, s),
                         n_gpus,
                     ) >= w + m)
         })
-        .max()
-        .unwrap_or(0)
+        .collect();
+    widest(&admissible, (limit, limit), |s| {
+        batch_least(shared, request, aux, s)
+    })
+    .unwrap_or(0)
 }
 
 /// The step's scratch on gpu0: the gradient pass's at the start of each
