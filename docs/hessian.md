@@ -1376,7 +1376,10 @@ in release on the RTX 3080 (#2385).
 
 The mass-weighted Hessian with translations and rotations projected out,
 its eigenvalues as wavenumbers, `3 n_atom − 6` of them (5 for a linear
-molecule), imaginary ones written negative. Masses are the most abundant
+molecule), imaginary ones written negative. The normal modes' signs
+follow `fb_recipes::orient_columns`' convention: each mode's
+largest-magnitude element positive (the first within 10⁻⁶ of the
+largest). Masses are the most abundant
 isotope's, a table in `fb-core`. The frequencies are written always;
 `hessian.json` records the gradient's largest component beside them, and
 the run warns when it is above 1e-4 hartree/bohr, since they are then
