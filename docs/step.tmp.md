@@ -202,12 +202,13 @@ load = true
   `[scf.stability]` is the key `stability` inside `[scf]`, so it reads as
   an SCF option and is still the step's own table. `[stability]` and
   `[localization]` become `[scf.stability]` and `[scf.localization]`.
-- **A step's table name is `TABLE`, equal to `NAME` unless a bound step
-  sets it.** `NAME` stays the step's node and its row of the budget table
-  and of `timing.json`; the step named `stability` sets `TABLE` to
-  `scf.stability`. The registry of steps ("The registry") lifts each
-  bound step's sub-table out before its method's table is parsed, since
-  the method's table refuses unknown fields.
+- **A step's table name is `TABLE`, equal to `NAME` unless the step sets
+  a dotted one.** `NAME` stays the step's node and its row of the budget
+  table and of `timing.json`; the step named `stability` sets `TABLE` to
+  `scf.stability`, and `hessian_response`, an intermediate, to
+  `scf.response`. The registry of steps ("The registry") lifts each
+  dotted sub-table out before its method's table is parsed, since the
+  method's table refuses unknown fields.
 - **A flat property reports the run's method, no more and no less.**
   `[multipoles]` in an MP2 run writes the MP2 relaxed density's moments
   alone; the SCF's beside them, which `Mp2MultipolesStep` writes today,
@@ -230,12 +231,15 @@ load = true
    - A flat property table requests the property of the run's method, and
      is refused where that method does not implement it or the run has no
      method.
-   - A dotted table requests the step bound to its method, and is refused
-     where that method is not in the chain. It carries its method's
-     table: `[scf.stability]` makes `scf`.
+   - A dotted table of a bound step requests that step, and is refused
+     where its method is not in the chain. Any dotted table carries its
+     method's table: `[scf.stability]` makes `scf`. The step's kind
+     decides whether its table requests, never the dot: `[scf.response]`
+     is the table of an intermediate, `hessian_response`, and falls under
+     rule 3.
    - With no method table, every table present is a request.
-3. **In a run with a method, an intermediate's table only tunes.** It sets
-   options, `load` and `write`, and plans nothing. A method table below
+3. **In a run with a method, an intermediate's table only tunes**, dotted
+   or flat. It sets options, `load` and `write`, and plans nothing. A method table below
    the run's method does the same, since closure already holds its step.
    A tuning table never changes what a run computes.
 4. **A table for a step the plan does not hold is refused**, at the
@@ -301,7 +305,9 @@ three steps today. In milestone 2:
 - **The response's table is `[scf.response]`**, the `TABLE` of the step
   named `hessian_response`, so its keys are renamed once. A top-level
   `[hessian_response]` is refused by name, the message giving the new
-  spelling.
+  spelling. The dot says whose solution the step works on, the SCF's;
+  the step stays an intermediate, so the table tunes and requests
+  nothing, and its files are not written by default.
 - **A moved key under its old table is refused by name**, the message
   saying where it went, not as an unknown field.
 - **A key every step of a method reads is the method table's.** `[mp2]
@@ -358,7 +364,7 @@ in the same PR.
 | `write` | `flow::Step` | Its files written from its `Output` | milestone 2; today inside `run`, at its end |
 | The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | milestone 2; today `Files::files`, names and shapes, with each step's own load and write code |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | milestone 2; today `calculation`'s rows and `Config::writes`' list |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless a bound step sets it | milestone 2; today the table is named as the step |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | milestone 2; today the table is named as the step |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today, as the `Report` trait's two functions; items of the one trait in milestone 2 |
 
 ### The unchanged items
