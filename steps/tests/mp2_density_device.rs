@@ -47,7 +47,7 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     Calculation, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
     Mp2DensityStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep,
-    OverlapStep, ScfStep, StepTable,
+    OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -172,18 +172,14 @@ fn the_steps_round_trip_through_their_files() {
         "mp2_relaxed_density.npy",
         "mp2_energy_weighted_density.npy",
     ];
-    let table = |load| {
-        Some(StepTable {
-            load,
-            write: Some(true),
-        })
-    };
     let config = |load: bool, dir: &str| {
         let mut config = loaded("h2o_skew_ccpvdz", 1);
         let out = common::fresh_output(dir);
         config.output = Some(out.clone());
-        (config.mp2_density, config.mp2_lagrangian) = (table(load), table(load));
-        config.mp2_response = table(load);
+        for step in ["mp2_density", "mp2_lagrangian", "mp2_response"] {
+            let keys = format!("load = {load}\nwrite = true");
+            config.set_table(step, &keys).unwrap();
+        }
         (config, out)
     };
     let (first, ran_dir) = config(false, "mp2_density_device_ran");

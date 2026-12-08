@@ -113,6 +113,7 @@ impl Step<MainBus> for OverlapStep {
 
 /// `overlap.npy`.
 impl Entry for OverlapStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }

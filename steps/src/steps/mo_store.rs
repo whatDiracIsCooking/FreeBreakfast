@@ -311,6 +311,7 @@ impl Step<MainBus> for MoStoreStep {
 
 /// The blocks' files (the module doc's "Its files").
 impl Entry for MoStoreStep {
+    type Options = crate::StepTable;
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         if !wanted(config) {
             return Vec::new();

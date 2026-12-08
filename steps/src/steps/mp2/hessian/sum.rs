@@ -430,6 +430,7 @@ fn rows(h: &[f64], x: usize) -> Value {
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").
 impl Entry for Mp2HessianStep {
+    type Options = crate::StepTable;
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

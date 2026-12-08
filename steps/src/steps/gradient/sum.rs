@@ -156,6 +156,7 @@ impl Step<MainBus> for GradientStep {
 
 /// `gradient.json` and `gradient.npy` (the module doc's "Its files").
 impl Entry for GradientStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {

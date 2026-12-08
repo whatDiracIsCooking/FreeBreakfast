@@ -84,7 +84,9 @@
 //! sized within, at `info`, or at `warn` for a run of one atom short of
 //! every one, as `hessian_response` logs its batch.
 //!
-//! It writes no file: the `cubic` step writes the groups.
+//! **Its files** ([`RESPONSE`]), each a group `(3 n_atom)³` in C order as
+//! held, written under `[cubic_response] write` and read by its load
+//! ([`cubes`]), which makes no pass over B.
 
 use std::ops::Range;
 
@@ -105,12 +107,12 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::steps::cubes::{RESPONSE, cube_files, cubes, extents_fit, sum_splits};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
-use crate::steps::one_electron_cubic::sum_splits;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table,
@@ -356,23 +358,6 @@ impl Tenants {
     }
 }
 
-/// Every BLAS extent of the run at runs of `s` atoms and blocks of `b`
-/// left factors, each an i32.
-fn extents_fit(dims: &Dims, s: usize, b: usize) -> bool {
-    let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
-    let w = 3 * s;
-    [
-        q.checked_mul(o * o).and_then(|v| v.checked_mul(w)),
-        q.checked_mul(n).and_then(|v| v.checked_mul(b * o)),
-        n.checked_mul(o).and_then(|v| v.checked_mul(x)),
-        n.checked_mul(n).and_then(|v| v.checked_mul(w)),
-        x.checked_mul(x).and_then(|v| v.checked_mul(x)),
-        n.checked_mul(o).and_then(|v| v.checked_mul(w)),
-    ]
-    .into_iter()
-    .all(|e| e.is_some_and(|e| i32::try_from(e).is_ok()))
-}
-
 impl Step<MainBus> for CubicResponseStep {
     const NAME: &'static str = "cubic_response";
     type Output = CubicResponseOutput;
@@ -471,6 +456,12 @@ impl Step<MainBus> for CubicResponseStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
+        let terms = |o: &mut CubicResponseOutput| {
+            cubes::<Self>(shared, &RESPONSE, [&mut o.e1[..], &mut o.e0[..]])
+        };
+        if shared.loads(Self::NAME) {
+            return terms(out);
+        }
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let basis = &shared.basis;
@@ -1016,7 +1007,7 @@ impl Step<MainBus> for CubicResponseStep {
         drop(one);
         sum_splits(x, &mut out.e1);
         out.passes = passes;
-        Ok(())
+        terms(out)
     }
 }
 
@@ -1075,9 +1066,10 @@ fn triple(
     Ok(())
 }
 
-/// None: the step writes no file (the module doc).
+/// Its two groups' files (the module doc's "Its files").
 impl Entry for CubicResponseStep {
-    fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {
-        Vec::new()
+    type Options = crate::StepTable;
+    fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
+        cube_files(&RESPONSE, dims)
     }
 }

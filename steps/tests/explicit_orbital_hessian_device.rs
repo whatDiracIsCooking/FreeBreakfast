@@ -52,7 +52,7 @@ use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
     Calculation, Config, CoreHamiltonianStep, EriManager, EriStep, GuessStep, HessianResponseStep,
     HessianStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Run, ScfStep,
-    StepTable, plan, run,
+    plan, run,
 };
 use serde_json::Value;
 
@@ -331,10 +331,7 @@ fn the_written_mo_store_is_pyscfs_transformed_cderi() {
     };
     let dir = common::fresh_output("explicit_orbital_hessian_device_mo_store");
     let mut config = common::loaded("h2o_skew_ccpvdz", Calculation::Hessian);
-    config.mo_store = Some(StepTable {
-        load: false,
-        write: Some(true),
-    });
+    config.set_table("mo_store", "write = true").unwrap();
     config.output = Some(dir.clone());
     let mut dag = Dag::new();
     dag.add(OverlapStep)

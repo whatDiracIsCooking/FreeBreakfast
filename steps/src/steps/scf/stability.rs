@@ -624,6 +624,7 @@ fn write_file(out: &StabilityOutput, shared: &Shared) -> Status {
 
 /// `stability.json` (the module doc's "Its file").
 impl Entry for StabilityStep {
+    type Options = ();
     const KIND: StepKind = StepKind::Bound;
 
     fn files(_: &Config, _: &Dims) -> Vec<(&'static str, Vec<usize>)> {

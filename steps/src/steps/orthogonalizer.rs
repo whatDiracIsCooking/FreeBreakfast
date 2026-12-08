@@ -180,6 +180,7 @@ impl Step<MainBus> for OrthogonalizerStep {
 
 /// `orthogonalizer.npy`.
 impl Entry for OrthogonalizerStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }

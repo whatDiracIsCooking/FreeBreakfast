@@ -480,8 +480,8 @@ hessian_shell ─┬─ one_electron_cubic
 - **`one_electron_cubic`**, a host step with no lock: E3's and E2's
   one-electron parts and V_nn's third derivative (#2801). Its `Output` is
   the terms apart, each `(3 n_atom)³` on the host heap, E2's already
-  summed over the splits; it writes no file, and its plan is refused
-  without `[hessian] first_order_fock`.
+  summed over the splits, and its plan is refused without `[hessian]
+  first_order_fock`.
 - **`df_cubic`**, on every GPU under the manager's lock: E3's
   three-centre and metric parts, E2's, and E1's fit terms (#2804). It
   reads `df_gradient`'s pairs and W, `hessian_shell`'s M¹ and
@@ -513,6 +513,13 @@ hessian_shell ─┬─ one_electron_cubic
   harmonic analysis run again on its total, which hands over the
   internal modes `L = M^(−1/2) V` beside the frequencies, then three
   gemms over the tensor.
+
+Each of the three part steps has its table, `[one_electron_cubic]`,
+`[df_cubic]` and `[cubic_response]`, `load` and `write` alone, its
+files off by default: each part `(3 n_atom)³` in C order as held
+([`step_files.md`](step_files.md), "Files"), written at the step's end
+and read in place of its work by its load, which writes the bytes it
+read. A loaded `cubic_response` makes no pass over B.
 
 `hessian_response` keeps its first-order stacks for them behind a plan
 flag the run sets, `[hessian] first_order_fock` (#2797), its stacks

@@ -1277,16 +1277,17 @@ fn the_examples_are_listed() {
 }
 
 /// The keys `fb_steps::Config` accepts, as dotted paths
-/// (`scf.diis_history`), read from the type's own refusal of an unknown
-/// key: serde's `deny_unknown_fields` lists every field it expected. A
+/// (`scf.diis_history`), read from `Config::parse`'s own refusal of an
+/// unknown key: serde's `deny_unknown_fields` lists every field it
+/// expected, and at the top the steps' tables the registry parses. A
 /// field that refuses a table of its own is a key; one that takes one is a
 /// table, whose keys are read the same way.
 fn accepted_keys() -> BTreeSet<String> {
     /// The fields the refusal of `text` lists, `None` when it refuses
     /// something other than the unknown key.
     fn expected(text: &str) -> Option<Vec<String>> {
-        let error = toml::from_str::<fb_steps::Config>(text).expect_err(text);
-        let message = error.message();
+        let error = fb_steps::Config::parse(text, Path::new(".")).expect_err(text);
+        let (_, message) = error.message.split_once(": ")?;
         let list = message.strip_prefix("unknown field `zz_unknown`, expected ")?;
         Some(
             list.split('`')

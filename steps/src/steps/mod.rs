@@ -18,6 +18,7 @@ macro_rules! solver_flag {
 }
 
 pub mod core_hamiltonian;
+pub mod cubes;
 pub mod cubic;
 pub mod cubic_response;
 pub mod df_cubic;

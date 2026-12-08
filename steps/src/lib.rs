@@ -319,7 +319,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             let gradient = config.gradient.is_some() && !mp2_gradient;
             if steps::mo_store::wanted(config) {
                 add(d, shared, MoStoreStep)?;
-            } else if config.mo_store.is_some() {
+            } else if config.written::<MoStoreStep>() {
                 return Err(Error::config(
                     "[mo_store] is set, but no step requests the MO store: [hessian] \
                      mo_store_product and explicit_orbital_hessian are off",

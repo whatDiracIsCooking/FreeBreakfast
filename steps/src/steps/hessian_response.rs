@@ -2358,6 +2358,7 @@ fn pack_oo(stack: &[f64], (n, o): (usize, usize), range: Range<usize>, into: &mu
 /// the plan keeps the stacks, or nine where it keeps the first-order Fock
 /// matrix (the module doc's "Its files").
 impl Entry for HessianResponseStep {
+    type Options = crate::StepTable;
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         std::iter::once((RECORD, Vec::new()))
             .chain(array_files(config, dims))

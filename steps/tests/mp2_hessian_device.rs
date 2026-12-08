@@ -78,7 +78,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
     Calculation, Config, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2HessianStep, ScfStep, StepTable,
+    Mp2HessianResponseStep, Mp2HessianStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -443,10 +443,9 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
     let dir = common::fresh_output("mp2_hessian_device_response");
     let mut config = loaded("h2o_skew_ccpvdz", 1);
     config.output = Some(dir.clone());
-    config.hessian_response = Some(StepTable {
-        load: false,
-        write: Some(true),
-    });
+    config
+        .set_table("hessian_response", "write = true")
+        .unwrap();
     let ran = fb_steps::run(config, Backing::Real).expect("the run writing the response");
     for file in KEPT_FILES {
         assert!(dir.join(file).is_file(), "{file} is written");
@@ -457,10 +456,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
         let mut config = loaded("h2o_skew_ccpvdz", 1);
         config.input = Some(dir.clone());
         config.output = None;
-        config.hessian_response = Some(StepTable {
-            load: true,
-            write: None,
-        });
+        config.set_table("hessian_response", "load = true").unwrap();
         config
     };
     let again = fb_steps::run(loading(), Backing::Real).expect("the run loading the response");

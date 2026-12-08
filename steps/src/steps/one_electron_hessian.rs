@@ -264,6 +264,7 @@ fn write_files(out: &OneElectronHessianOutput, shared: &Shared) -> Status {
 
 /// The four terms' files (the module doc's "Its files").
 impl Entry for OneElectronHessianStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         let x = 3 * dims.n_atom;
         FILES

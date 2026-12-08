@@ -398,6 +398,7 @@ fn slab_len(dims: &Dims) -> usize {
 /// One line: B's shape and where it is, and the batches it was built and
 /// is read in.
 impl Entry for EriStep {
+    type Options = ();
     fn files(config: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         if !config.conventional() {
             return Vec::from([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))]);

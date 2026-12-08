@@ -134,6 +134,7 @@ impl Step<MainBus> for CoreHamiltonianStep {
 
 /// `core_hamiltonian.npy`.
 impl Entry for CoreHamiltonianStep {
+    type Options = crate::StepTable;
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
         Vec::from([(FILE, Vec::from([dims.n_ao, dims.n_ao]))])
     }

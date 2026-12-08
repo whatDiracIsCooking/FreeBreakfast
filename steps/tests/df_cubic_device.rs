@@ -83,7 +83,7 @@ use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessia
 use fb_steps::{
     Calculation, CoreHamiltonianStep, DfCubicStep, DfGradientStep, EriStep, GuessStep,
     HessianResponseStep, HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep,
-    OverlapStep, ScfStep, StepTable,
+    OverlapStep, ScfStep,
 };
 
 /// The difference's step and the third difference's, bohr.
@@ -205,10 +205,7 @@ fn wide() -> &'static Wide {
         let written = dir.clone();
         let plan = executed(true, move |c| {
             c.output = Some(written);
-            c.hessian_response = Some(StepTable {
-                load: false,
-                write: Some(true),
-            });
+            c.set_table("hessian_response", "write = true").unwrap();
         });
         let out = plan.output(DfCubicStep);
         let shared = plan.bus().shared();
@@ -234,10 +231,7 @@ fn perturbed(input: &Path) -> Plan<MainBus> {
     let input = input.to_path_buf();
     executed(true, move |c| {
         c.input = Some(input);
-        c.hessian_response = Some(StepTable {
-            load: true,
-            write: None,
-        });
+        c.set_table("hessian_response", "load = true").unwrap();
     })
 }
 
@@ -681,10 +675,7 @@ fn writes_the_difference_references() {
     let input = perturbed_input();
     let plan = executed(false, |c| {
         c.input = Some(input.clone());
-        c.hessian_response = Some(StepTable {
-            load: true,
-            write: None,
-        });
+        c.set_table("hessian_response", "load = true").unwrap();
     });
     let (c0, cz, m, o) = path_of(&plan);
     drop(plan);
@@ -868,10 +859,7 @@ fn the_waters_e1_fit_terms_match_the_reference() {
     let edit = |dir: std::path::PathBuf, limit: u64| {
         move |c: &mut fb_steps::Config| {
             c.input = Some(dir);
-            c.hessian_response = Some(StepTable {
-                load: true,
-                write: None,
-            });
+            c.set_table("hessian_response", "load = true").unwrap();
             c.eri.as_mut().expect("[eri]").mem_per_gpu = Some(limit);
         }
     };

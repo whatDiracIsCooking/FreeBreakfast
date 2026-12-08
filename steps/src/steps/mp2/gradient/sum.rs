@@ -220,6 +220,7 @@ impl Step<MainBus> for Mp2GradientStep {
 ///
 /// The gradient's largest component and its root mean square.
 impl Entry for Mp2GradientStep {
+    type Options = crate::StepTable;
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, dims: &Dims) -> Vec<(&'static str, Vec<usize>)> {
