@@ -498,12 +498,14 @@ pub fn unpack(packed: &[f64], n: usize) -> Vec<f64> {
     full
 }
 
-/// The steps the orthogonalizer is unordered with: all but the overlap,
-/// which it reads, and itself.
-const UNORDERED: [&str; 4] = ["core_hamiltonian", "guess", "metric", "eri"];
+/// The steps the orthogonalizer is unordered with and holds no lock with
+/// at the defaults: all but the overlap, which it reads, the ERI, which
+/// holds gpu0's lock too (`docs/memory.md`, "Step scratch"), and itself.
+const UNORDERED: [&str; 3] = ["core_hamiltonian", "guess", "metric"];
 
 /// On each of gpu0's slabs the orthogonalizer's region meets no region of
-/// a step unordered with it; returns how many such pairs were compared.
+/// a step unordered with it and holding no lock with it; returns how many
+/// such pairs were compared.
 pub fn orthogonalizer_scratch_is_its_own(ledger: &Ledger) -> usize {
     let regions = ledger.regions();
     let mut compared = 0;

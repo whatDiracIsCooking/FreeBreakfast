@@ -5,7 +5,8 @@
 //! Five fake steps: `a`; `b` and `c`, which read `a`; `d`, which reads
 //! `b` and `c`; and `e`, which reads nothing and so is ordered against no
 //! one. Each owns 1 MiB of device `Output` and declares device scratch of
-//! 4, 3, 2, 6 and 1 MiB.
+//! 4, 3, 2, 6 and 1 MiB, and no lock: the holders of one lock share
+//! scratch, so a lock the five held would order every pair.
 
 use super::*;
 use fb_core::error_handling::{ErrorKind, Status};
@@ -43,7 +44,6 @@ fn budget_step(ledger: &Ledger, i: usize, heap: u64) -> (DeviceBuf<f64>, HeapSla
     let mut layout = Layout::new();
     let _ = layout.span::<f64>(SCRATCH[i] as usize / 8);
     budget.scratch(0, Kind::Device, layout.bytes());
-    budget.locks([LockId::Gpu(0)]);
     (
         budget.device(0, MIB as usize / 8),
         budget.heap(heap as usize / 8),
@@ -190,25 +190,26 @@ fn the_fake_graph_packs_to_its_lower_bound() {
         ledger.device_total(0),
         5 * MIB + 7 * MIB + crate::device::HANDLE_WORKSPACE_BYTES as u64
     );
-    assert_eq!(
-        ledger.locks_of("a"),
-        [LockId::Gpu(0)],
-        "a lock declared once is held once"
-    );
 }
 
 #[test]
-fn the_holders_of_a_managers_lock_share_scratch_and_no_one_else_does() {
-    // The fake graph, b and c declaring the manager's lock as well as
-    // gpu0's, as a step that calls the ERI manager does. Unordered by the
-    // DAG, they now share from offset 0. e holds gpu0's lock and not the
-    // manager's: it stays clear of everyone, b and c among them.
+fn the_holders_of_one_lock_share_scratch_and_no_one_else_does() {
+    // The fake graph, b and c declaring the manager's lock, as steps that
+    // call the ERI manager do, and d and e gpu0's. Unordered by the DAG, b
+    // and c share from offset 0, and e shares d's bytes. The lock orders
+    // its holders and nothing they reach: e stays clear of a, b and c,
+    // which reach d.
     let shared = ledger(ROOMY, ROOMY);
     let outputs: Vec<_> = (0..N).map(|i| budget_step(&shared, i, 0)).collect();
     for i in [1, 2] {
         shared
             .budget(NAMES[i])
             .locks([LockId::Manager(ManagerId::Eri)]);
+    }
+    for i in [3, 4] {
+        shared
+            .budget(NAMES[i])
+            .locks([LockId::Gpu(0), LockId::Gpu(0)]);
     }
     let preds: Vec<Vec<usize>> = PREDS.iter().map(|p| p.to_vec()).collect();
     shared.finish(&NAMES, &preds).unwrap();
@@ -223,16 +224,30 @@ fn the_holders_of_a_managers_lock_share_scratch_and_no_one_else_does() {
     };
     assert_eq!(at("b"), (0, 3 * MIB));
     assert_eq!(at("c"), (0, 2 * MIB), "c shares b's bytes under the lock");
-    assert_eq!(at("e"), (6 * MIB, MIB), "e holds gpu0's lock alone");
     assert_eq!(
-        shared.locks_of("b"),
-        [LockId::Manager(ManagerId::Eri), LockId::Gpu(0)]
+        at("e"),
+        (4 * MIB, MIB),
+        "e shares d's bytes under gpu0's lock, clear of a's"
     );
-    // Without the manager's lock, c is placed clear of b.
+    assert_eq!(shared.locks_of("b"), [LockId::Manager(ManagerId::Eri)]);
+    assert_eq!(
+        shared.locks_of("d"),
+        [LockId::Gpu(0)],
+        "a lock declared twice is held once"
+    );
+    // Without the locks, c is placed clear of b and e clear of d.
     let apart = ledger(ROOMY, ROOMY);
     run(&apart, &[0, 1, 2, 3, 4], &[0, 1, 2, 3, 4]).unwrap();
-    let c = apart.regions().into_iter().find(|r| r.step == "c").unwrap();
-    assert_eq!(c.offset, 3 * MIB);
+    let offset = |step: &str| {
+        apart
+            .regions()
+            .into_iter()
+            .find(|r| r.step == step)
+            .unwrap()
+            .offset
+    };
+    assert_eq!(offset("c"), 3 * MIB);
+    assert_eq!(offset("e"), 6 * MIB);
 }
 
 #[test]
