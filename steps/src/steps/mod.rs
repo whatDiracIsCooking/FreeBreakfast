@@ -226,7 +226,8 @@ pub(crate) fn read_record<S: Step<MainBus>, R: DeserializeOwned>(
     shared: &Shared,
     file: &str,
 ) -> Result<R> {
-    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::NAME));
+    let refused =
+        |why: String| Error::config(format!("[{}] load = true: {why}", table_name::<S>()));
     let Some(input) = &shared.config.input else {
         return Err(refused("no input is set".to_owned()));
     };
@@ -245,7 +246,13 @@ pub(crate) fn input<S: Step<MainBus>>(shared: &Shared) -> Result<&Path> {
         .config
         .input
         .as_deref()
-        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", S::NAME)))
+        .ok_or_else(|| Error::config(format!("[{}] load = true with no input", table_name::<S>())))
+}
+
+/// Step `S`'s table as the config spells it, its `TABLE` by its row
+/// (`scf.localization`), its name where the registry parses no table of it.
+fn table_name<S: Step<MainBus>>() -> &'static str {
+    crate::registry::named(S::NAME).map_or(S::NAME, |r| r.table)
 }
 
 /// The locks of a step that reaches the ERI manager on every GPU: the
