@@ -77,6 +77,9 @@
 //! was sized within, at `info`, or at `warn` for a run of one coordinate
 //! short of every one, as `hessian_response` logs its batch; then a line,
 //! flushed, as E3 and each run's E2 and E1 fit terms end: the stamps time them.
+//! At `debug` a line, flushed, as each part of a pair ends: b's fits formed
+//! again, the exchange row-dots, the Coulomb stores up, and each walk and
+//! its host metric parts, Coulomb's then exchange's, each way round.
 //!
 //! **Its files** ([`cube_files`]), each a part `(3 n_atom)³` in C order
 //! as held, written by the generic write under `[df_cubic] write` and
@@ -86,10 +89,8 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{
-    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span, widest,
-};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span, widest};
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CubicInto, EriManager, ResidentScratch};
@@ -98,7 +99,7 @@ use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_in
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
-use crate::steps::cubes::{cube_files, first_order_orbitals, row_dots, sum_splits};
+use crate::steps::cubes::{cube_files, row_dots, sum_splits};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian::eri_limit;
@@ -106,6 +107,9 @@ use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths};
+
+mod fits;
+use fits::{first_orders, metric_first, transposed};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -654,6 +658,11 @@ impl Step<MainBus> for DfCubicStep {
             let fit = scope!(info, "E1's fit terms");
             for rb in &runs[ia..] {
                 let (kb, same) = (rb.len(), rb.start == ra.start);
+                // A line, flushed, as each part of the pair ends.
+                let done = |what: &str| {
+                    log::debug!("step 'df_cubic': runs {ra:?} and {rb:?}: E1's {what} done");
+                    fb_core::log::flush();
+                };
                 // A later run b's C^z and fits, formed again: the call
                 // with neither pass.
                 if !same {
@@ -678,6 +687,7 @@ impl Step<MainBus> for DfCubicStep {
                     )?;
                     metric_first(&h_m1, &h_dz, &mut h_mdz, (rb.clone(), q, x));
                     h_cb = transposed(held.gpu(GPU0), (h_cb, kb), (q, oo), &mut zt, &mut yt_b)?;
+                    done("run b's fits");
                 }
                 // The exchange metric's row-dots on gpu0: y of b against c
                 // of a, then, b another run, y of a against c of b.
@@ -713,6 +723,7 @@ impl Step<MainBus> for DfCubicStep {
                             .download(h_dots, &part(&dots, 0, sides * len))?
                     )?;
                 }
+                done("exchange row-dots");
                 // The three-centre terms, c of one run against y of the
                 // other, both ways round unless the runs are one, by the
                 // walk: Coulomb's stores d^y ⊗ δ_ij at s = 2, transposed
@@ -745,6 +756,7 @@ impl Step<MainBus> for DfCubicStep {
                             .stream()
                             .upload(&mut part_mut(&mut zt, 0, ky * blk), h_sj)?
                     )?;
+                    done("Coulomb stores");
                     for (kind, scale) in [(0, 2.0), (1, -2.0)] {
                         let stores = if kind == 0 { &zt } else { yt_y };
                         manager.three_center_walk(
@@ -761,6 +773,7 @@ impl Step<MainBus> for DfCubicStep {
                                 .stream()
                                 .download(h_tc, &part(&tc, 0, kc * ky * x))?
                         )?;
+                        done(["Coulomb walk", "exchange walk"][kind]);
                         let e1 = &mut out.e1[kind];
                         for (cl, c) in cs.clone().enumerate() {
                             for (yl, y) in ys.clone().enumerate() {
@@ -788,6 +801,7 @@ impl Step<MainBus> for DfCubicStep {
                                 }
                             }
                         }
+                        done(["Coulomb host parts", "exchange host parts"][kind]);
                     }
                 }
             }
@@ -819,94 +833,6 @@ impl Step<MainBus> for DfCubicStep {
         scratch: &Lease<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
-    }
-}
-
-/// A run's `C^z = C U^z_o` into `into` on gpu0, `U^z_o` up through `uo`
-/// by the staging, which it hands back.
-fn first_orders<'s>(
-    gpu: &GpuResources,
-    (zs, (n, o)): (Range<usize>, (usize, usize)),
-    orders: (&[f64], &[f64]),
-    c_all: &impl DeviceSlice<f64>,
-    mut h: PinnedScratch<'s, f64>,
-    (uo, into): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-) -> Result<PinnedScratch<'s, f64>> {
-    let (no, k) = (n * o, zs.len());
-    for (zl, z) in zs.enumerate() {
-        first_order_orbitals(z, (n, o), orders, &mut h[no * zl..no * (zl + 1)]);
-    }
-    let h = turn_read!(gpu.stream().upload(&mut part_mut(uo, 0, no * k), h)?)?;
-    // In range: `mem_budget` held `n_ao n_occ w` to an i32.
-    let ni = n as i32;
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        ni,
-        (o * k) as i32,
-        ni,
-        1.0,
-        &part(c_all, 0, n * n),
-        ni,
-        &*uo,
-        ni,
-        0.0,
-        &mut part_mut(into, 0, no * k),
-        ni,
-    )?;
-    Ok(h)
-}
-
-/// A run's `k` fits `c^z` up from the host into `zt`, `n_aux × n_occ²`
-/// a coordinate, and each transposed into `yt`, `n_occ² × n_aux`, a pair
-/// of occupied orbitals fastest; the host end handed back.
-fn transposed<'s>(
-    gpu: &GpuResources,
-    (h, k): (PinnedScratch<'s, f64>, usize),
-    (q, oo): (usize, usize),
-    zt: &mut DeviceScratch<'_, f64>,
-    yt: &mut DeviceScratch<'_, f64>,
-) -> Result<PinnedScratch<'s, f64>> {
-    let blk = q * oo;
-    let h = turn_read!(gpu.stream().upload(&mut part_mut(zt, 0, blk * k), h)?)?;
-    // In range: `mem_budget` held `n_aux n_occ²` to an i32.
-    let (qi, ooi) = (q as i32, oo as i32);
-    for zl in 0..k {
-        let from = part(&*zt, blk * zl, blk);
-        gpu.geam(
-            OP_T,
-            OP_N,
-            ooi,
-            qi,
-            1.0,
-            &from,
-            qi,
-            0.0,
-            &from,
-            ooi,
-            &mut part_mut(yt, blk * zl, blk),
-            ooi,
-        )?;
-    }
-    Ok(h)
-}
-
-/// `M¹_k d^z` for the run's coordinates z, `n_aux` at `(k 3 n_atom + z)
-/// n_aux` of `into`, on the host: Coulomb's metric row-dots read it.
-fn metric_first(
-    m1: &[f64],
-    dz: &[f64],
-    into: &mut [f64],
-    (zs, q, x): (Range<usize>, usize, usize),
-) {
-    for axis in 0..3 {
-        for z in zs.clone() {
-            let d = &dz[q * z..q * (z + 1)];
-            for p in 0..q {
-                into[q * (axis * x + z) + p] =
-                    (0..q).map(|r| m1[axis * q * q + p + q * r] * d[r]).sum();
-            }
-        }
     }
 }
 
