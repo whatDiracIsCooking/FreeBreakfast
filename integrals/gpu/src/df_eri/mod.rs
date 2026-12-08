@@ -51,6 +51,11 @@
 //!   (Σ_r G_Q,rl F_nr)`, left on the host, with
 //!   [`EriManager::lambda_least`] and [`EriManager::lambda_fits`] the
 //!   plan's questions (`docs/mp2_gradient.md`, "The Lagrangian").
+//! - [`EriManager::lambda_stack`]: the same density against B
+//!   half-transformed by each factor of a stack, `Λ^x_ml = Σ_Q Σ_r (B_Q
+//!   F_x)_mr G_Q,rl`, one pass over B for every factor, left on the host,
+//!   with [`EriManager::lambda_stack_least`] its least (`docs/cubic.md`,
+//!   "The manager's calls").
 //! - [`EriManager::lambda_derivative`]: a store of `n_occ` by k orbitals,
 //!   its two factors and its Coulomb pairs against the derivative
 //!   three-index integrals with one orbital index open, `Z^x_mm' =
@@ -144,6 +149,7 @@ mod hessian;
 mod jk_derivative;
 mod lambda;
 mod lambda_derivative;
+mod lambda_stack;
 mod layout;
 mod manager;
 mod mo_product;

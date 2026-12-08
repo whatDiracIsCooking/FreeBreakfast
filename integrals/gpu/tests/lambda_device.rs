@@ -12,6 +12,12 @@
 //! - **Λᵛ**, the blocks exchanged: a transposed host copy of the slab,
 //!   `n_aux × n_act × n_vir`, against the active block, `n_ao × n_vir` out.
 //!
+//! and once more, `EriManager::lambda_stack`, as the cubic's E0 does
+//! (`docs/cubic.md`, "The manager's calls"): the transposed copy against a
+//! stack of two factors, the active block and the next `n_act` columns,
+//! B half-transformed by both in one pass, `Λ^x = Σ_Q (B_Q F_x) G_Q`, the
+//! first of which is Λᵛ by the other association.
+//!
 //! The blocks are columns of one orthogonal matrix, the DCT-IV basis of
 //! `n_ao` points, cut as a DF-MP2 cuts its orbitals: one frozen column,
 //! four active occupied ones, the rest virtual. They are orthonormal and
@@ -19,12 +25,14 @@
 //! is the fractional part of `i` times an irrational, less a half, dense
 //! and with no symmetry.
 //!
-//! - **Against the host's sum.** Every element of both Λ against
-//!   `Σ_Q Σ_n B_Q,mn (Σ_r G_Q,rl F_nr)` summed on the host from the same
-//!   run's B (`EriManager::b`, where the host copy is whole; the manager's
-//!   test-only read-back of the resident rows otherwise), within
-//!   `n_aux n_ao ε` of the largest element's magnitude, the two gemms'
-//!   rounding over the aux sum (`docs/mp2_gradient.md`, "The bars").
+//! - **Against the host's sum.** Every element of both Λ, and of the
+//!   stack's two, against `Σ_Q Σ_n B_Q,mn (Σ_r G_Q,rl F_nr)` summed on the
+//!   host from the same run's B (`EriManager::b`, where the host copy is
+//!   whole; the manager's test-only read-back of the resident rows
+//!   otherwise), within `n_aux n_ao ε` of the largest element's magnitude,
+//!   the two gemms' rounding over the aux sum (`docs/mp2_gradient.md`, "The
+//!   bars"); the stack's sums, `n_ao` terms then `n_aux n_act`, are within
+//!   the same bar.
 //! - **At each placement,** one case each, the same bar against the host's
 //!   sum and against the widest one-GPU run's Λ (the key unset, every row
 //!   resident): batches of a few aux rows (the least `[eri] mem_per_gpu`),
@@ -67,6 +75,10 @@ use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 /// `FROZEN..OCCUPIED`, the virtual one the rest.
 const FROZEN: usize = 1;
 const OCCUPIED: usize = 5;
+
+/// The factors of the stack: the active block and the `n_act` columns
+/// after it, `FROZEN..FROZEN + STACK n_act`.
+const STACK: usize = 2;
 
 /// The molecule `name` of `jk_derivative.json`, `h2o` or `h2co`, both skew.
 fn molecule(name: &str) -> Molecule {
@@ -252,8 +264,10 @@ struct ProbeOutput {
     h_c: Option<PinnedBuf<f64>>,
     /// Λ°, `n_ao × n_act`, and Λᵛ, `n_ao × n_vir`, NaN until written.
     lambda: [Vec<f64>; 2],
-    /// The aux batch width each call ran at.
-    widths: [usize; 2],
+    /// The stack's Λ, `n_ao × n_vir` a factor, NaN until written.
+    stack: Vec<f64>,
+    /// The aux batch width each call ran at, the stack's last.
+    widths: [usize; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -283,7 +297,8 @@ impl Step<Run> for Probe {
             c: budget.device(0, n * n),
             h_c: Some(budget.pinned(0, n * n)),
             lambda: [vec![f64::NAN; n * o], vec![f64::NAN; n * v]],
-            widths: [0; 2],
+            stack: vec![f64::NAN; n * v * STACK],
+            widths: [0; 3],
         })
     }
 
@@ -322,6 +337,16 @@ impl Step<Run> for Probe {
             (&s.slab[1], v),
             (active, o),
             &mut out.lambda[1],
+        )?;
+        // The stack: the active block and the columns after it, B
+        // half-transformed by both, over the transposed copy.
+        out.widths[2] = eri.manager.lambda_stack(
+            &s.dims,
+            &s.basis,
+            held,
+            (&s.slab[1], v),
+            (part(&out.c, n * FROZEN, n * o * STACK), o, STACK),
+            &mut out.stack,
         )?;
         Ok(())
     }
@@ -367,14 +392,16 @@ fn blocks(dims: &EriDims) -> (usize, usize) {
     (OCCUPIED - FROZEN, dims.n_ao - OCCUPIED)
 }
 
-/// The `(device, pinned)` least of the two passes, each kind's larger.
+/// The `(device, pinned)` least of the three passes, each kind's largest.
 fn least_of(dims: &EriDims) -> (usize, usize) {
     let (o, v) = blocks(dims);
-    let (a, b) = (
+    [
         EriManager::lambda_least(dims, (v, o)),
         EriManager::lambda_least(dims, (o, v)),
-    );
-    (a.0.max(b.0), a.1.max(b.1))
+        EriManager::lambda_stack_least(dims, (o, v), STACK),
+    ]
+    .into_iter()
+    .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
 }
 
 /// The least `[eri] mem_per_gpu` of the plan: the SCF's, and either pass's
@@ -421,11 +448,11 @@ fn limit_holding(dims: &EriDims, n_gpus: usize, rows: usize) -> u64 {
 
 /// What a plan left.
 struct Found {
-    /// Λ° and Λᵛ.
-    lambda: [Vec<f64>; 2],
-    /// The same run's two Λ summed on the host from its B.
-    host: [Vec<f64>; 2],
-    widths: [usize; 2],
+    /// Λ° and Λᵛ, and the stack's two.
+    lambda: [Vec<f64>; 4],
+    /// The same run's four Λ summed on the host from its B.
+    host: [Vec<f64>; 4],
+    widths: [usize; 3],
     /// Each GPU's resident rows, and whether B's host copy is whole.
     resident: Vec<usize>,
     on_host: bool,
@@ -538,11 +565,20 @@ fn run_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
     let (b, _) = eri.manager.b_whole().expect("B is read back");
     let active = &c[n * FROZEN..n * OCCUPIED];
     let virt = &c[n * OCCUPIED..];
+    let next = &c[n * OCCUPIED..n * (OCCUPIED + o)];
+    let [first, second] = [0, 1].map(|x| probe.stack[n * v * x..][..n * v].to_vec());
     Found {
-        lambda: probe.lambda.clone(),
+        lambda: [
+            probe.lambda[0].clone(),
+            probe.lambda[1].clone(),
+            first,
+            second,
+        ],
         host: [
             host_lambda(&s.dims, &basis, &b, &s.slab[0], virt),
             host_lambda(&s.dims, &basis, &b, &s.slab[1], active),
+            host_lambda(&s.dims, &basis, &b, &s.slab[1], active),
+            host_lambda(&s.dims, &basis, &b, &s.slab[1], next),
         ],
         widths: probe.widths,
         resident: eri.manager.resident_rows().to_vec(),
@@ -563,9 +599,9 @@ fn widest(name: &str) -> &'static Found {
     RUNS[at].get_or_init(|| run_on(name, &[0], None))
 }
 
-/// Both Λ of `found` against its host sums and against the widest one-GPU
-/// run's of molecule `name`, at the bar: `n_aux n_ao ε` of each Λ's
-/// largest element.
+/// Both Λ of `found`, and the stack's two, against its host sums and
+/// against the widest one-GPU run's of molecule `name`, at the bar:
+/// `n_aux n_ao ε` of each Λ's largest element.
 fn check(what: &str, name: &str, found: &Found) {
     let bar = (found.n_aux * found.n_ao) as f64 * f64::EPSILON;
     let wide = widest(name);
@@ -574,7 +610,10 @@ fn check(what: &str, name: &str, found: &Found) {
             .zip(y)
             .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
     };
-    for (k, which) in ["Λ°", "Λᵛ"].iter().enumerate() {
+    for (k, which) in ["Λ°", "Λᵛ", "the stack's Λᵛ", "the stack's second Λ"]
+        .iter()
+        .enumerate()
+    {
         let (lambda, host) = (&found.lambda[k], &found.host[k]);
         assert!(
             lambda.iter().all(|x| x.is_finite()),
@@ -586,7 +625,7 @@ fn check(what: &str, name: &str, found: &Found) {
             "{what}, {name}, {which}: batches of {} rows, resident {:?} of {}, max |Λ| = \
              {largest:.3e}, against the host {:.2e} of it, against the widest run {:.2e} of it, \
              bar {bar:.2e}",
-            found.widths[k],
+            found.widths[k.min(2)],
             found.resident,
             found.n_aux,
             of_host / largest,

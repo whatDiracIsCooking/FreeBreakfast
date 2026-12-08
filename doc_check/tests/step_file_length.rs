@@ -35,7 +35,7 @@ const CAP: usize = 400;
 /// move to is not agreed. It may only shrink.
 const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/cubic.rs", 521),
-    ("steps/src/steps/cubic_response.rs", 1050),
+    ("steps/src/steps/cubic_response.rs", 1049),
     ("steps/src/steps/df_cubic.rs", 927),
     ("steps/src/steps/hessian/sum.rs", 639),
     ("steps/src/steps/hessian_response.rs", 2385),

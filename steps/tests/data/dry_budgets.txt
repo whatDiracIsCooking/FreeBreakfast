@@ -97,7 +97,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              3.09 MiB     1.37 MiB     1.06 MiB
 scratch (packed)           2.68 MiB     4.10 MiB            -
-  plain sum                7.19 MiB     5.84 MiB            -
+  plain sum                6.84 MiB     5.92 MiB            -
   lower bound              2.68 MiB     4.10 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -105,10 +105,10 @@ total                    134.06 MiB     5.48 MiB     1.06 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 2.68 MiB, plain sum 7.19 MiB, lower bound 2.68 MiB (df_cubic)
+scratch device 0: packed 2.68 MiB, plain sum 6.84 MiB, lower bound 2.68 MiB (df_cubic)
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   cubic                   26.75 KiB at offset 0 B
-  cubic_response           2.10 MiB at offset 0 B
+  cubic_response           1.75 MiB at offset 0 B
   df_cubic                 2.68 MiB at offset 0 B
   df_gradient            348.25 KiB at offset 0 B
   df_hessian             588.25 KiB at offset 0 B
@@ -119,10 +119,10 @@ scratch device 0: packed 2.68 MiB, plain sum 7.19 MiB, lower bound 2.68 MiB (df_
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 4.10 MiB, plain sum 5.84 MiB, lower bound 4.10 MiB (df_cubic + one_electron_cubic + one_electron_gradient + one_electron_hessian)
+scratch pinned 0: packed 4.10 MiB, plain sum 5.92 MiB, lower bound 4.10 MiB (df_cubic + one_electron_cubic + one_electron_gradient + one_electron_hessian)
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   cubic                   15.25 KiB at offset 0 B
-  cubic_response         585.25 KiB at offset 0 B
+  cubic_response         669.75 KiB at offset 0 B
   df_cubic                 4.01 MiB at offset 0 B
   df_gradient            128.25 KiB at offset 0 B
   df_hessian             353.00 KiB at offset 0 B

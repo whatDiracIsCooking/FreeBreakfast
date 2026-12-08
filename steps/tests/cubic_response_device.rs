@@ -108,17 +108,19 @@ fn executed(mem: Option<u64>) -> Plan<MainBus> {
 /// The least `[eri] mem_per_gpu` that holds the plan's calls at a run of
 /// one atom: the ERI's build, `hessian_response`'s derivative J/K run and
 /// pass of its six response densities (three coordinates, the dipole's
-/// three), and the step's derivative transform and transforms.
+/// three), and the step's derivative transform, transform and pass of a
+/// block of one left factor.
 fn least_calls(plan: &Plan<MainBus>) -> u64 {
     let shared = plan.bus().shared();
     let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
-    let (n, o) = (dims.n_ao, dims.n_beta);
+    let o = dims.n_beta;
     [
         EriStep::least_mem_per_gpu(dims, 2) as usize,
         EriManager::jk_derivative_least(&dims.eri, aux, o, 1).0,
         EriManager::jk_least(&dims.eri, (Some(o), 1), (6, 2)).0,
         EriManager::transform_derivative_least(&dims.eri, aux, (o, o)).0,
-        EriManager::transform_least(&dims.eri, (o, n)).0,
+        EriManager::transform_least(&dims.eri, (o, o)).0,
+        EriManager::lambda_stack_least(&dims.eri, (o, 3 * o), 1).0,
     ]
     .into_iter()
     .max()
@@ -245,17 +247,19 @@ fn gly5s_run_is_sized_within_the_key() {
             .filter(|r| r.step == "cubic_response" && r.gpu == 0 && r.kind == Kind::Device)
             .map(|r| r.bytes)
             .sum::<u64>();
-        // The step's transforms of B: c's, then a run's `(L_z | B | C_o)` a
-        // block of its coordinates and `(L_x | B | C)` a block of every x.
+        // The step's passes over B: c's transform, then a run's `(L_z | B
+        // | C_o)` a block of its coordinates, at most n_ao / n_occ, and one
+        // `lambda_stack` a block of every x.
         let (s, b, x) = (out.atoms(), out.block(), 3 * dims.n_atom);
-        let transforms = 1
+        let zb = b.min(3 * s).min(dims.n_ao / dims.n_beta).max(1);
+        let passes = 1
             + (0..dims.n_atom)
                 .step_by(s)
-                .map(|a| (3 * (a + s).min(dims.n_atom) - 3 * a).div_ceil(b) + x.div_ceil(b))
+                .map(|a| (3 * (a + s).min(dims.n_atom) - 3 * a).div_ceil(zb) + x.div_ceil(b))
                 .sum::<usize>();
         println!(
             "gly5 (n_ao {}, n_aux {}, n_occ {}), [eri] mem_per_gpu {mem:?}: {s} of {} atoms a \
-             run, {b} left factors a block, {transforms} transforms of B, {scratch} bytes of \
+             run, {b} left factors a block, {passes} passes over B, {scratch} bytes of \
              device scratch; hessian_response's batch {}",
             dims.n_ao,
             dims.eri.n_aux,
@@ -265,13 +269,14 @@ fn gly5s_run_is_sized_within_the_key() {
         );
         assert!(out.atoms() >= 1 && out.atoms() < dims.n_atom);
         if let Some(mem) = mem {
-            let (n, o) = (dims.n_ao, dims.n_beta);
+            let o = dims.n_beta;
             let records = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
             let records = EriManager::transform_derivative_scratch(&dims.eri, records).0 as u64;
             let least = [
                 EriManager::jk_derivative_least(&dims.eri, aux, o, 1).0,
                 EriManager::transform_derivative_least(&dims.eri, aux, (o, o)).0,
-                EriManager::transform_least(&dims.eri, (out.block() * o, n)).0,
+                EriManager::transform_least(&dims.eri, (zb * o, o)).0,
+                EriManager::lambda_stack_least(&dims.eri, (o, 3 * s * o), b).0,
             ]
             .into_iter()
             .max()

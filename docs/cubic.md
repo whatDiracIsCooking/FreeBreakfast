@@ -326,6 +326,15 @@ sum depends on the device count:
   least and its plan's question are `jk_derivative_least` and
   `jk_derivative_fits` at C_o's columns, its run of one atom at one left
   factor the derivative J/K's at one block.
+- `EriManager::lambda_stack` (#3025): `Λ^x = Σ_Q (B_Q F_x) G_Q` for every
+  factor `F_x` of a stack against one host slab G, `EriManager::lambda`'s
+  density with B half-transformed by the whole stack in one pass, a gemm of
+  a batch's squares against the stack, then a strided-batched gemm a
+  factor against the batch's rows of G; each GPU's Λ summed on the host.
+  E0's fit terms take it a block of left factors `L_x` against the run's
+  `ṽ^z`, `Λ^xz = Σ_Q B_Q L_x ṽ^z_Q`, so `f(y, x; z) = −4 ⟨L_y, Λ^xz⟩`
+  with no left factor's `(L_x | B | C)` made. Its least is
+  `lambda_stack_least` at the slab's two blocks and the stack's factors.
 
 ### What it holds
 
@@ -335,7 +344,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 |---|---|---|
 | U^x's vir-occ block, S^x, F^[x] | `n_vir n_occ 3 n_atom`, `n_mo² 3 n_atom` each | Host heap, whole, `HessianResponseOutput::first_order`'s `[S^x, F^[x]]`, each `n_mo n_mo × 3 n_atom` (F^[x] in every block, the cubic reading its occupied columns), and U, kept where the cubic's steps request them (`ResponseRequest::first_order`, #2797, #2919); a batch on the device |
 | d^x | `n_aux 3 n_atom` | Host heap, whole |
-| `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `v^z`, `n_aux n_occ² 3 s`, the largest at scale, beside a slab of its atoms' `B^[z]`, `3 n_aux n_occ²` an atom; a block of `b` left factors' transform, `n_aux n_ao b n_occ`; the whole stacks and the fit's constants) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized, the run widened first at a block of one and a slab of one atom, since a run makes every block's transform again, then the block, then the slab (#2838); unset, the Hessian's limit raised to a run of one atom, so the step never refuses a molecule for it and logs a run of one at `warn` |
+| `cubic_response`'s MO stacks: S^x and κ^x = −U^x − ½ S^x; their occupied columns F̄ = `(F^[x] + ε U^x)_{:,o}`, S_o, κ_o, S̃ and κ̃; the left factors `C U^x_o` and `U^x_o` | `n_mo² 3 n_atom` each; `n_ao n_occ 3 n_atom` each | On gpu0 in the step's scratch: S^x and κ^x a run of coordinates at a time (the run's `3 s n_mo²` each, #2822), the E0 products' middle factors; the occupied-column stacks and the left factors whole, since each middle coordinate's products meet every outer and right coordinate and `jk_derivative_first_order` takes every left factor. The run of `s` atoms is the step's own (#2832), not `hessian_response`'s batch, whose limit does not count it: the widest whose buffers on gpu0 (the run's `v^z`, `n_aux n_occ² 3 s`, the largest at scale, beside a slab of its atoms' `B^[z]`, `3 n_aux n_occ²` an atom; a block of `b` left factors' Λ, `n_ao n_occ 3 s b`; the whole stacks and the fit's constants; the run's `ṽ^z` again on the host, pinned, the stack call's slab) fit beside the least of the calls a run makes within `[eri] mem_per_gpu`, as `df_cubic`'s run is sized, the run widened first at a block of one and a slab of one atom, since a run half-transforms B by every left factor again, then the block, a pass over B a block, then the slab (#2838, #3025); unset, the Hessian's limit raised to a run of one atom at a block of every left factor, one pass over B a run, so the step never refuses a molecule for it and logs a run of one at `warn` |
 | c^x | `n_aux n_occ² 3 n_atom`, O(N⁴) | Never whole: formed a coordinate at a time on gpu0 and held on the host in a slab the caller's `mem_budget` makes, which the explicit pass reads its store from while the ERI buffer is in use by that pass; the run's `B^[z]` (`n_aux n_occ²` a coordinate of the run's atoms) in the caller's lease on gpu0, rewritten by the next run ([`memory.md`](memory.md), "Batched only"); for E1's fit terms by pairs (item 3) `df_cubic` holds a pair of runs' c^x, on the host and transposed on gpu0 for the exchange metric's row-dots, and a run's Coulomb stores `d^x ⊗ δ_ij`: run a's from its first-order call, each later run b's formed again by the call with neither pass (`EriManager::cubic_first_order` takes each as asked), `m (m − 1) / 2` runs over m runs, none at one run |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
@@ -502,10 +511,11 @@ hessian_shell ─┬─ one_electron_cubic
   `v^z = L c^z = r^z + (L_z | B | C_o) + its transpose`, `r^z = B^[z] −
   ½ L⁻¹ M^z c` from `transform_derivative` between C_o and C_o a run of
   atoms a call, its `B^[z]` a slab of atoms at a time, and `d^z = 2 L⁻ᵀ
-  tr(v^z)`: no other step's c^z is read. The fit terms contract each
-  left factor's `(L_x | B | C)` with the run's `ṽ^z` first, `G^xz =
-  Σ_j (L_x | B | C)_jᵀ ṽ^z_·j`, then `G^xz` with every `U^y_o`, so only
-  the transforms are made again a run (#2838). Its runs are its own,
+  tr(v^z)`: no other step's c^z is read. The fit terms take B against
+  the run's `ṽ^z` through a block of left factors at a time,
+  `EriManager::lambda_stack`'s `Λ^xz = Σ_Q (B_Q L_x) ṽ^z_Q`, then `Λ^xz`
+  with every `L_y`, so only B's half-transform by every left factor is
+  made again a run (#2838, #3025). Its runs are its own,
   sized within `[eri] mem_per_gpu` ("What it holds"). Its `Output` is the
   two groups apart, the run's and the block's widths and the passes over
   B it took.
@@ -624,6 +634,7 @@ none), batches, blocks, layouts and GPUs, which are the pieces' own cases.
 | `ssd3eri3` to (gg\|8) | the same | #2803 |
 | `df_cubic` | `steps/src/steps/df_cubic.rs` | #2804 |
 | `cubic_response` | `steps/src/steps/cubic_response.rs` | #2805 |
+| `EriManager::lambda_stack`, E0's fit terms a pass over B a block | `integrals/gpu/src/df_eri/lambda_stack.rs`, `steps/src/steps/cubic_response.rs` | #3025 |
 | `cubic`, the config, the files, the example | `steps/src/steps/cubic.rs`, `examples/cubic.toml` | #2806 |
 | The tensor against the references | `steps/tests/cubic_device.rs` | #2807 |
 | The measured table | "What a run measured" | #2808 |
@@ -756,6 +767,12 @@ c against every y of the 114, with the row-dots and the host's Coulomb
 metric parts, outlast E2's explicit pass by more than 1.7×, where at
 benzene they were the smallest group, 1.32 s against E2's 11.1 s.
 
+#3025 timed `cubic_response` again with the key unset, on the same card
+and keys, its Hessian chain loaded from a seeded run's files: E0's fit
+terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
+30,261 syncs), from 1,832 s; E1's derivative J/K 999 s; the step 1,659 s
+("Open", on `cubic_response`'s run).
+
 ## Open
 
 - **The cost.** Benzene's `df_cubic` is 15.6 s, led by E2's six explicit
@@ -765,7 +782,8 @@ benzene they were the smallest group, 1.32 s against E2's 11.1 s.
   `df_cubic` is past 22 to 27 minutes unfinished at runs of 2 and 7 of
   the 114 coordinates, the longest step at either limit; of
   the groups that finished there, E1's derivative J/K leads at
-  4 GiB, 946 s, and E0's fit terms with the key unset, 1,832 s; the CPHF
+  4 GiB, 946 s, and E0's fit terms with the key unset, 1,832 s (654 s
+  since #3025, below); the CPHF
   at 1e-10 is third, 294 s. Alone in one run (#3032), `df_cubic`'s E1
   fit terms lead, past 1,437 s unfinished, then E2's explicit pass,
   852 s, and E3's, 66 s; why E1's walks outgrow benzene's 1.32 s so far
@@ -777,20 +795,28 @@ benzene they were the smallest group, 1.32 s against E2's 11.1 s.
   3.41, its device total 4.67 GiB with 893.69 MiB of the ERI's remainder
   granted, where it was refused at 5.59. `df_cubic`'s own pinned share
   there is 1.64 GiB.
-- **`cubic_response`'s run at molecule scale.** Its fit terms make each
-  block's `(L_x|B|C)` again a run, `2 n_aux n_ao² n_occ 3 n_atom`
-  multiply-adds a run whatever the block, so the run, not the block, sets
-  their cost once their contraction is the same at any run (#2838). At
-  gly5 (379 / 1861 / 80) with `[eri] mem_per_gpu = 4 GiB` the run is 6
-  atoms at a block of one, 913 transforms of B, from 3 atoms and 1,597
-  before #2838; with the key unset it is still one atom, 4,447 transforms,
-  about 1.9e14 multiply-adds, since the unset limit is raised to a run of
-  one atom and no further. Column runs of C would not help: at the same
-  bytes they make the same transforms' products and calls. Measured
-  (#2853): 1,832 s unset against 687 s at 4 GiB, 2.7× for the count's
-  4.9×, each about 80% blocked in its syncs; E0 alone costs the unset
-  run 19 minutes, so the unset limit's raise past a run of one atom is
-  owed, a default.
+- **`cubic_response`'s run at molecule scale.** Its fit terms
+  half-transform B by every left factor again a run,
+  `n_aux n_ao² n_occ 3 n_atom` multiply-adds whatever the block, beside
+  their contraction with `ṽ^z`, `n_aux n_ao n_occ² (3 n_atom)²` at any
+  run: the first is `n_ao / (3 s n_occ)` of the second, 1.6 at gly5's
+  run of one atom (379 / 1861 / 80) and 0.2 at seven. #2853 measured them
+  as `(L_x|B|C)` transforms, each brought down and up again: 1,832 s
+  unset, 4,447 transforms at a run of one atom, and 687 s at 4 GiB,
+  about 80% blocked in their syncs. #3025 made each block of left factors
+  one pass over B, `EriManager::lambda_stack`, B meeting the run's `ṽ^z`
+  on the device, and the unset limit is raised to a run of one atom at a
+  block of every left factor, one pass a run; a run past one atom is a
+  set key's, since a run atom's `v^z`, `3 n_aux n_occ²`, grows as N³ and
+  holds no fixed default on a small card. At gly5 unset, 38 runs of 114
+  left factors, 77 passes over B, E0's fit terms take **654 s**, from
+  1,832 s, about 1.5e14 multiply-adds at 40% of the A6000's fp64 rate,
+  where they ran at 17% (one RTX A6000, the release binary at #3025's
+  change on 50651b2a, the Hessian's chain loaded from a seeded run's
+  files, `cubic_response` 1,659 s in all, E1's derivative J/K 999 s of
+  it). At 4 GiB the plan is 7 atoms a run at blocks of 57, 46 passes
+  (`gly5s_run_is_sized_within_the_key`), unmeasured. E1's derivative J/K
+  now leads `cubic_response` at either limit.
 - **The gate's budget.** The push gate's tier 4 on gfx1200 is past its
   five minutes since the cubic suites joined it, 324 s and 342 s at
   #2828 and #2829 (#2830).
