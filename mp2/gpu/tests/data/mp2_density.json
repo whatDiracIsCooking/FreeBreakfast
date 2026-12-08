@@ -1,0 +1,124 @@
+{
+  "command": "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools python mp2/gpu/tests/data/mp2_density_reference.py",
+  "binary": "cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>",
+  "config": "calculation = \"mp2_gradient\"\noutput = \"<scratch>/<case>\"\n[molecule]\nxyz = \"<scratch>/<system>.xyz\"\ncharge = 0\nmultiplicity = 1\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\nmax_iterations = 200\n[mp2]\nfrozen_core = 1\n[mp2_response]\nwrite = true\n",
+  "reference": "mp2_gradient.json",
+  "card": "NVIDIA RTX A6000",
+  "backend": "CUDA",
+  "rev": "5d97aa62",
+  "profile": "release",
+  "date": "2026-12-08",
+  "systems": {
+    "h2o": [
+      "h2o_ccpvdz",
+      "h2o_ccpvdz_fc"
+    ],
+    "nh4": [
+      "nh4_ccpvdz"
+    ],
+    "co": [
+      "co_ccpvtz"
+    ]
+  },
+  "records": {
+    "h2o_ccpvdz": {
+      "mp2_response": {
+        "residual": 4.776717137648561e-11,
+        "sweeps": 12
+      },
+      "z": "mp2_density_h2o_ccpvdz_z.npy"
+    },
+    "h2o": {
+      "scf": {
+        "converged": true,
+        "energy": -76.02674469539483,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 7,
+        "iterations": 17,
+        "jk_passes": 17,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 8.67516449147712e-11
+      },
+      "checks": {
+        "orthonormal": 3.375077994860476e-14,
+        "roothaan": 3.5637270912047825e-11
+      },
+      "c": "mp2_density_h2o_c.npy",
+      "epsilon": "mp2_density_h2o_epsilon.npy"
+    },
+    "h2o_ccpvdz_fc": {
+      "mp2_response": {
+        "residual": 5.268252617172009e-11,
+        "sweeps": 12
+      },
+      "z": "mp2_density_h2o_ccpvdz_fc_z.npy"
+    },
+    "nh4_ccpvdz": {
+      "mp2_response": {
+        "residual": 1.803861402505523e-11,
+        "sweeps": 11
+      },
+      "z": "mp2_density_nh4_ccpvdz_z.npy"
+    },
+    "nh4": {
+      "scf": {
+        "converged": true,
+        "energy": -56.54131965392256,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 9,
+        "iterations": 15,
+        "jk_passes": 15,
+        "macro_iterations": 0,
+        "n_alpha": 5,
+        "n_beta": 5,
+        "residual": 8.905984552141501e-11
+      },
+      "checks": {
+        "orthonormal": 6.893259494071319e-15,
+        "roothaan": 1.5280221532520954e-11
+      },
+      "c": "mp2_density_nh4_c.npy",
+      "epsilon": "mp2_density_nh4_epsilon.npy"
+    },
+    "co_ccpvtz": {
+      "mp2_response": {
+        "residual": 4.023088552029378e-11,
+        "sweeps": 12
+      },
+      "z": "mp2_density_co_ccpvtz_z.npy"
+    },
+    "co": {
+      "scf": {
+        "converged": true,
+        "energy": -112.78154594952048,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 10,
+        "iterations": 17,
+        "jk_passes": 17,
+        "macro_iterations": 0,
+        "n_alpha": 7,
+        "n_beta": 7,
+        "residual": 2.962594243590445e-11
+      },
+      "checks": {
+        "orthonormal": 1.2670523677922753e-13,
+        "roothaan": 1.27613475342514e-11
+      },
+      "c": "mp2_density_co_c.npy",
+      "epsilon": "mp2_density_co_epsilon.npy"
+    }
+  },
+  "bars": {
+    "orthonormal": 1e-10,
+    "roothaan": 1e-08,
+    "residual": 1e-09
+  }
+}

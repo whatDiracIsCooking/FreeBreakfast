@@ -29,3 +29,13 @@ wwr-sys.workspace = true
 [dev-dependencies]
 # The gates' fast switch, `device::fast_tests`, read by the slow cases.
 fb-core-gpu = { workspace = true, features = ["test-support"] }
+# The gradient's density cases over a real manager (`mp2_density_device.rs`):
+# B read back whole (`b_whole`) for the host's dense formulas.
+fb-integrals = { workspace = true, features = ["test-support"] }
+# Their bases by name, the committed orbitals, z and PySCF's densities.
+fb-io.workspace = true
+# The fit's metric, and the core Hamiltonian and overlap of the committed
+# orbitals' staleness guard, on the host.
+fb-integrals-host.workspace = true
+# `mp2_gradient.json`, the cases' geometries and files.
+serde_json.workspace = true

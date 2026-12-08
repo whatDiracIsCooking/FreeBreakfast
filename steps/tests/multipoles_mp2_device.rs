@@ -11,8 +11,8 @@
 //! `|Δ| ≤ max|ΔD_rel| Σ_μν |M_μν|`. `D_rel = D + P_AO` errs in two parts:
 //!
 //! - **`P_AO`, the relaxed correction**, held elementwise to 1e-8 against
-//!   PySCF's by `mp2_density_device.rs` (`docs/mp2_gradient.md`, "The
-//!   bars"): the orbitals' first-order error over a denominator of order
+//!   PySCF's by `fb-mp2`'s `mp2_density_device.rs` (`docs/mp2_gradient.md`,
+//!   "The bars"): the orbitals' first-order error over a denominator of order
 //!   0.1 Eh, the Z-vector's stopping tolerance, `[mp2] response_tolerance`
 //!   1e-10 over the operator's lowest eigenvalue (0.35 Eh here), under it.
 //!   So `1e-8 Σ|M|`, the reference's `abs_m`, in the tree's normalization.
@@ -46,7 +46,7 @@ const CASE: &str = "h2o_skew_ccpvdz";
 const ORDERS: [&str; 3] = ["dipole", "quadrupole", "octupole"];
 
 /// The bar on the relaxed correction's elements against PySCF's
-/// (`mp2_density_device.rs`'s `DENSITY_BAR`).
+/// (`fb-mp2`'s `mp2_density_device.rs`'s `DENSITY_BAR`).
 const DENSITY_BAR: f64 = 1e-8;
 
 /// `multipoles_mp2.json` (`tests/data/multipoles_mp2_reference.py`).

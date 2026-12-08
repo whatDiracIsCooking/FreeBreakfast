@@ -619,6 +619,7 @@ the floor costs those cheap sweeps; one above it costs fp64 sweeps.
 | Piece | Where | Issue |
 |---|---|---|
 | The references and their generator | `steps/tests/data/mp2_gradient_reference.py`, `mp2_gradient.json` | #2591 |
+| The density phase's, the Lagrangian's and the relaxation's numbers on committed orbitals and z | `fb-mp2`, `mp2/gpu/tests/mp2_density_device.rs`, its data by `mp2/gpu/tests/data/mp2_density_reference.py` | #2884 |
 | The CPHF's operator as one function | `fb-scf`, `scf/gpu/src/cphf.rs` | #2592, moved by #2878 |
 | The density phase and its kernel | `fb-mp2` (`mp2/gpu`, `mp2/kernels/`) | #2593 |
 | The Lagrangian's body, `Lagrangian` | `fb-mp2`, `mp2/gpu/src/lagrangian.rs` | #2597, moved by #2880 |
