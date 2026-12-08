@@ -491,28 +491,6 @@ fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool 
         .is_some_and(|both| both as u64 <= host_cap)
 }
 
-/// `[scf.response] explicit_orbital_hessian` unset under `calculation =
-/// "mp2_hessian"`, set by setup at `(n_occ, n_vir, n_aux)` and the host
-/// cap: on where the triangle and the MO store fit the cap, else off and
-/// the CPHF's products are `mo_store_product`'s (`docs/mp2_hessian.md`,
-/// "Config"). The chain's CPHF stops at 1e-10 in half again the DF-RHF
-/// Hessian's sweeps, and a sweep over the triangle streams it where one
-/// from the store contracts every aux row. A key set, and any other
-/// calculation's, is left as it is: unset is off there.
-pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
-    if !crate::steps::mp2::hessian::planned(config) {
-        return;
-    }
-    let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
-    let fits = triangle_fits(triangle(dims.eri.n_aux, (o, v)), host_cap);
-    if config.requests::<crate::HessianStep>() {
-        (config
-            .options_mut::<HessianResponseStep>()
-            .explicit_orbital_hessian)
-            .get_or_insert(fits);
-    }
-}
-
 /// The explicit orbital Hessian's triangle's doubles, with `[scf.response]
 /// explicit_orbital_hessian` on; 0 with it off.
 ///
@@ -2508,7 +2486,7 @@ mod tests {
             config
                 .options_mut::<HessianResponseStep>()
                 .explicit_orbital_hessian = None;
-            resolve_explicit(&mut config, dims, cap);
+            options::resolve_explicit(&mut config, dims, cap);
             let held = config
                 .options::<HessianResponseStep>()
                 .explicit_orbital_hessian;

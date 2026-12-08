@@ -22,7 +22,6 @@ use super::{Mp2DensityStep, Mp2LagrangianStep, dim, orbitals_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::eri::EriStep;
-use crate::steps::mp2::Mp2Step;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu};
 
