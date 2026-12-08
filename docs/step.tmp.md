@@ -598,7 +598,7 @@ own options.
 
 ### compute, load and write
 
-State: today (#2907, #2915, #2917, #2918), with two transitional
+State: today (#2907, #2915, #2916, #2917, #2918), with two transitional
 defaults the milestone's last conversion issue removes: `load` calls
 `compute` and `write` does nothing, so a step not yet converted still
 branches on its load and writes its files inside `compute`. Converted:
@@ -607,8 +607,10 @@ branches on its load and writes its files inside `compute`. Converted:
 (#2907); `eri`, `scf`, `stability`, `localization`, both `multipoles`
 types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
 `df_cubic`, `cubic_response` and `cubic` (#2917), the last with its
-record still its own; and MP2's eleven, `mp2_pairs`, `mp2`, the
-gradient's five and the Hessian's four (#2918). The bus says which
+record still its own; MP2's eleven, `mp2_pairs`, `mp2`, the
+gradient's five and the Hessian's four (#2918); and the DF-RHF
+gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
+`hessian` and `hessian_response` (#2916). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.
@@ -691,11 +693,21 @@ own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
 (`mp2_response`'s relaxed density in the MO basis, the MP2 Hessian's
 parts' sums) or runs the rest of its work on it (`mp2_hessian`'s
-harmonic analysis) keeps a `load` body that calls the generic one
-first. A step that loads its files beside other pinned tenants of its own
-lays them out after the staging (`files::staging_bytes`): the SCF's
-loop layout opens with the Fock matrix's staging, which its load
-carves beside the loop's C, ε and D before the loop rebuilds D from C.
+harmonic analysis, as `hessian`'s does) keeps a `load` body that calls
+the generic one first; `hessian_response`'s rebuilds its J/K weights
+before it. A file the `Output` holds only at a reader's request
+(`hessian_response`'s whole stacks, and S^x and `F^[x]` the cubic
+asks) is declared kept where the `Output`, which records the request it
+was budgeted at, says it holds it (`File::kept`): the generic load and
+write take it there alone, and setup's `check_load`, which sees no
+request, passes it by, so the step's `mem_budget` checks it
+(`files::check_kept`). The two gradient steps' `gradient.json` is one
+builder's, `steps::gradient::record`, and a record's `set` reads its
+fields through `files::read_back`. A step that loads its files beside
+other pinned tenants of its own lays them out after the staging
+(`files::staging_bytes`): the SCF's loop layout opens with the Fock
+matrix's staging, which its load carves beside the loop's C, ε and D
+before the loop rebuilds D from C.
 A host-built step (`overlap`, `metric`, `core_hamiltonian`,
 the SAD `guess`) declares its file as its host copy, kept when it
 writes, and keeps a `load` body of its own, which packs the file's

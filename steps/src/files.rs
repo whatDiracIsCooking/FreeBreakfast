@@ -11,6 +11,11 @@
 //! step's host copy, [`host_copy`](crate::steps::host_copy)); an array
 //! that lives only on a device is downloaded in [`write`], and only then.
 //!
+//! A file the `Output` holds only at a reader's request is declared kept
+//! where the `Output` says it holds it ([`File::kept`]): the generic load
+//! and write take it there alone, and the step's `mem_budget`, which sees
+//! the request, checks its load ([`check_kept`]).
+//!
 //! A step not yet converted declares its files as its own ([`own`]): its
 //! `compute` still branches on its load and writes them itself, and the
 //! generic load and write pass them by. So does the `eri` step, whose
@@ -21,6 +26,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::Stream;
 use fb_core_gpu::flow::{Held, StepStreams, View, upload};
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::registry::Entry;
@@ -37,6 +45,9 @@ pub struct File<O> {
     /// file that is no `.npy`, checked for its presence alone.
     pub(crate) shape: Vec<usize>,
     part: Part<O>,
+    /// Where the `Output` holds the file, for one kept at a reader's
+    /// request ([`File::kept`]); `None` for one it always holds.
+    held: Option<fn(&O) -> bool>,
 }
 
 /// What a [`File`] holds of the `Output`, and so how the generic load and
@@ -84,7 +95,12 @@ impl<O> File<O> {
             get_mut,
             c_order,
         };
-        File { name, shape, part }
+        File {
+            name,
+            shape,
+            part,
+            held: None,
+        }
     }
 
     /// A device array of the `Output`, its copy on each GPU from gpu0, in
@@ -96,7 +112,12 @@ impl<O> File<O> {
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
     ) -> File<O> {
         let part = Part::Device { get, get_mut };
-        File { name, shape, part }
+        File {
+            name,
+            shape,
+            part,
+            held: None,
+        }
     }
 
     /// A JSON record, `get` building it from the `Output` for the write
@@ -113,7 +134,26 @@ impl<O> File<O> {
             name,
             shape: Vec::new(),
             part,
+            held: None,
         }
+    }
+
+    /// This file kept at a reader's request: held where `held` says of the
+    /// `Output`, which records the request it was budgeted at, and
+    /// written and loaded there alone. Setup's check of a load
+    /// ([`check_load`]) sees no request, so passes it by: the step's
+    /// `mem_budget` checks it ([`check_kept`]).
+    pub(crate) fn kept(self, held: fn(&O) -> bool) -> File<O> {
+        File {
+            held: Some(held),
+            ..self
+        }
+    }
+
+    /// Whether `out` holds this file: always, but for a file
+    /// [kept](File::kept) at a request.
+    pub(crate) fn held(&self, out: &O) -> bool {
+        self.held.is_none_or(|held| held(out))
     }
 }
 
@@ -129,6 +169,7 @@ pub(crate) fn own<O>(files: impl IntoIterator<Item = (&'static str, Vec<usize>)>
             name,
             shape,
             part: Part::Own,
+            held: None,
         })
         .collect()
 }
@@ -176,11 +217,38 @@ pub(crate) fn staging_bytes<S: Entry>(shared: &Shared) -> usize {
 /// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
 /// no `input`, a file of its list missing from `input`, and an array of
 /// the wrong shape, read from its header alone. Nothing beyond the sizes
-/// is checked. A step that does not load passes.
+/// is checked. A step that does not load passes, and a file
+/// [kept](File::kept) at a request is [`check_kept`]'s.
 ///
 /// # Errors
 /// Those refusals.
 pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
+    let files = S::files(config, dims);
+    check::<S>(config, files.iter().filter(|f| f.held.is_none()))
+}
+
+/// [`check_load`]'s refusals of the files step `S` keeps at a reader's
+/// request ([`File::kept`]) and `out` holds: the `Output` its `mem_budget`
+/// makes at the folded request, which calls this, still at setup.
+///
+/// # Errors
+/// [`check_load`]'s refusals.
+pub(crate) fn check_kept<S: Entry>(out: &S::Output, shared: &Shared) -> Result<()> {
+    let files = S::files(&shared.config, &shared.dims);
+    let kept = files
+        .iter()
+        .filter(|f| f.held.is_some_and(|held| held(out)));
+    check::<S>(&shared.config, kept)
+}
+
+/// [`check_load`]'s and [`check_kept`]'s refusals of `files`.
+fn check<'a, S: Entry>(
+    config: &Config,
+    files: impl Iterator<Item = &'a File<S::Output>>,
+) -> Result<()>
+where
+    S::Output: 'a,
+{
     if !config.loads(S::NAME) {
         return Ok(());
     }
@@ -190,7 +258,7 @@ pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
             "no input is set, the directory a loading step reads its files from".to_owned(),
         ));
     };
-    for file in S::files(config, dims) {
+    for file in files {
         check_file(input, file.name, &file.shape, refused)?;
     }
     Ok(())
@@ -220,6 +288,9 @@ pub(crate) fn load<S: Entry>(
     };
     let files = S::files(&shared.config, &shared.dims);
     for (file, span) in files.iter().zip(staging(&files).1) {
+        if !file.held(out) {
+            continue;
+        }
         let path = input.join(file.name);
         match (&file.part, span) {
             (
@@ -283,6 +354,9 @@ pub(crate) fn write<S: Entry>(
     };
     let files = S::files(&shared.config, &shared.dims);
     for (file, span) in files.iter().zip(staging(&files).1) {
+        if !file.held(out) {
+            continue;
+        }
         let path = dir.join(file.name);
         match (&file.part, span) {
             (Part::Host { get, c_order, .. }, _) => {
@@ -314,6 +388,17 @@ pub(crate) fn write<S: Entry>(
         }
     }
     Ok(())
+}
+
+/// The fields `R` a load of step `S` reads of its record `file`, from the
+/// record the generic load parsed: a [`File::record`]'s `set`.
+///
+/// # Errors
+/// `InvalidConfig`, naming the step's table and the file, for a record
+/// without them.
+pub(crate) fn read_back<S: Entry, R: DeserializeOwned>(file: &str, record: Value) -> Result<R> {
+    serde_json::from_value(record)
+        .map_err(|e| Error::config(format!("[{}] load = true: '{file}': {e}", S::TABLE)))
 }
 
 /// The stream step `S`'s work on gpu0 ends on: gpu0's own when the step

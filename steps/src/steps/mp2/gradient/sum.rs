@@ -16,13 +16,11 @@ use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use super::{Mp2DfGradientStep, Mp2ResponseStep, refuse_beside_terms, terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray};
-use crate::steps::gradient::{FILE, RECORD, TERMS};
-use crate::steps::mp2::read_back;
+use crate::files::{self, File, HostArray, read_back};
+use crate::steps::gradient::{FILE, RECORD, TERMS, record};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
@@ -224,37 +222,12 @@ impl Entry for Mp2GradientStep {
         Vec::from([
             File::<Mp2GradientOutput>::record(
                 RECORD,
-                |out, shared| {
-                    let g = out.total();
-                    let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                    let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
-                    let n_atom = shared.dims.n_atom;
-                    let sum: Vec<f64> = (0..3)
-                        .map(|k| (0..n_atom).map(|a| g[3 * a + k]).sum())
-                        .collect();
-                    let mut record = json!({
-                        "sum_over_atoms": sum,
-                        "max_abs": largest,
-                        "rms": rms,
-                        "residual": out.residual,
-                        "response_residual": out.response_residual,
-                    });
-                    if out.terms.is_some() {
-                        let rows = |t: &[f64]| {
-                            Value::from(
-                                t.as_chunks::<3>()
-                                    .0
-                                    .iter()
-                                    .map(|r| r.to_vec())
-                                    .collect::<Vec<_>>(),
-                            )
-                        };
-                        record["terms"] = (out.terms())
-                            .map(|(name, t)| (name.to_owned(), rows(t)))
-                            .collect::<serde_json::Map<_, _>>()
-                            .into();
-                    }
-                    record
+                |out, _| {
+                    let residuals = [
+                        ("residual", out.residual),
+                        ("response_residual", out.response_residual),
+                    ];
+                    record(out.total(), &residuals, out.terms())
                 },
                 |out, _, record| {
                     let r: GradientRecord = read_back::<Self, _>(RECORD, record)?;

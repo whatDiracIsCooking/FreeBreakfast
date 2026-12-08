@@ -139,27 +139,6 @@ pub(crate) fn check_file(
     Ok(())
 }
 
-/// Step `S`'s file `file`, an array of `shape` in `data`, written into
-/// `output` when the step writes (`docs/step_files.md`, "Writing"): at the
-/// step's end, blocking it, under a temporary name then renamed
-/// ([`fb_io::npy::write_npy`]), with no fsync. Nothing with `output` unset
-/// (a test's).
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-pub(crate) fn write_file<S: Step<MainBus>>(
-    shared: &Shared,
-    file: &str,
-    shape: &[usize],
-    data: &[f64],
-) -> Status {
-    let config = &shared.config;
-    match &config.output {
-        Some(dir) if config.writes(S::NAME) => fb_io::npy::write_npy(&dir.join(file), shape, data),
-        _ => Ok(()),
-    }
-}
-
 /// Step `S`'s file `file` from `input`, an array of `shape`, into `out`,
 /// for its load; setup checked the file's shape ([`check_load`](crate::files::check_load)).
 ///

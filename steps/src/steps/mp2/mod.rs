@@ -20,11 +20,10 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab};
 use fb_core_gpu::flow::Step;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::Entry;
+use crate::files::read_back;
 
 mod energy;
 pub mod gradient;
@@ -60,17 +59,6 @@ pub(crate) fn orbitals(config: &Config, dims: &Dims) -> Option<(usize, usize, us
 fn orbitals_of<S: Step<MainBus>>(shared: &Shared) -> Result<(usize, usize, usize)> {
     orbitals(&shared.config, &shared.dims)
         .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", S::NAME)))
-}
-
-/// The fields `R` a load of step `S` reads of its record `file`, from the
-/// record the generic load parsed.
-///
-/// # Errors
-/// `InvalidConfig`, naming the step's table and the file, for a record
-/// without them.
-fn read_back<S: Entry, R: DeserializeOwned>(file: &str, record: Value) -> Result<R> {
-    serde_json::from_value(record)
-        .map_err(|e| Error::config(format!("[{}] load = true: '{file}': {e}", S::TABLE)))
 }
 
 /// The MP2 energy as a phase leaves it, one type for the two steps whose

@@ -28,11 +28,10 @@ use super::amplitudes::Mp2HessianAmplitudesStep;
 use super::df::Mp2DfHessianStep;
 use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray};
+use crate::files::{self, File, HostArray, read_back};
 use crate::steps::hessian::{ORIGIN, sum_rule};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
-use crate::steps::mp2::read_back;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind};
 
