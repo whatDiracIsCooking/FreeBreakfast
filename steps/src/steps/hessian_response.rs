@@ -72,12 +72,11 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::v_potential_en::point_charges;
 
-use fb_scf::OrbitalHessian;
+use fb_scf::{Cphf, OrbitalHessian, Product};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::cphf::{Cphf, Product};
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::{ORIGIN, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
@@ -991,6 +990,7 @@ impl Step<MainBus> for HessianResponseStep {
         drop(gpu.stream().upload(&mut m1, h_m1)?);
         drop(gpu.stream().upload(&mut constants, h_small)?);
         let mut cphf = t.cphf.carve(scratch, gpu, eps)?;
+        let fp32 = shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
         let [l_eps, l_e] = small(o, w);
         let d_eps = part(&constants, 0, l_eps);
         let e = part(&constants, l_eps, l_e);
@@ -1411,7 +1411,7 @@ impl Step<MainBus> for HessianResponseStep {
                     ni,
                 )?;
             } else {
-                cphf.two_electron(held, (manager, shared), orbitals, len)?;
+                cphf.two_electron(held, (manager, &dims.eri, &shared.basis), orbitals, len)?;
                 let gpu = held.gpu(GPU0);
                 let (half, sums) = (&mut cphf.half, &cphf.sums);
                 for (c, sum) in sums.iter().take(len).enumerate() {
@@ -1515,13 +1515,13 @@ impl Step<MainBus> for HessianResponseStep {
                 .solve_with(
                     held,
                     Self::NAME,
-                    (manager, shared),
+                    (manager, &dims.eri, &shared.basis),
                     orbitals,
                     (
                         &part(&b_dev, 0, k * vo),
                         &mut part_mut(&mut u_dev, 0, k * vo),
                     ),
-                    (options.tolerance, options.max_iterations),
+                    (options.tolerance, options.max_iterations, fp32),
                     residuals,
                     product,
                 )
@@ -1653,7 +1653,7 @@ impl Step<MainBus> for HessianResponseStep {
                         DIPOLE as i32,
                     )?;
                 }
-                cphf.two_electron(held, (manager, shared), orbitals, k)?;
+                cphf.two_electron(held, (manager, &dims.eri, &shared.basis), orbitals, k)?;
                 let gpu = held.gpu(GPU0);
                 for (c, sum) in cphf.sums.iter().take(len).enumerate() {
                     gpu.gemm(

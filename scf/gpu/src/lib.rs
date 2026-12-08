@@ -152,6 +152,13 @@
 //! no Coulomb term (`G_T = −½ K`); the check's `[stability] kind =
 //! "triplet"` (or `"both"`) runs the Davidson on that, by the same
 //! preconditioner.
+//!
+//! **The CPHF's system over it**, `M U = B` on gpu0 ([`Cphf`], RHF's
+//! model of [`LinearOperator`](fb_recipes::LinearOperator)): M's product
+//! the fitted J/K pass of the manager it is handed, or the MO store's or
+//! the explicit triangle's ([`Product`]), preconditioned by
+//! `(ε_a − ε_i)⁻¹` and solved by `fb_recipes::pcg`, its scratch a step's;
+//! `fb-steps`' `hessian_response` and Z-vector equations solve through it.
 
 //! **`[scf] algorithm`: GDM, from the guess or after DIIS.** Off by
 //! default (`"diis"`, the loop above, unchanged). `"diis+gdm"` runs the
@@ -240,6 +247,7 @@ macro_rules! solver_flag {
     }};
 }
 
+mod cphf;
 mod diis;
 mod driver;
 mod follow;
@@ -255,6 +263,7 @@ mod turn;
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 use serde::Deserialize;
 
+pub use cphf::{Cphf, Product, System};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
 pub use follow::{Follow, MAX_FOLLOWS, davidson_block, davidson_start};

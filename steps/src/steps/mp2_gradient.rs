@@ -61,12 +61,11 @@ use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, Density, EriManager, JkSum, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_mp2::DensityPhase;
-use fb_scf::OrbitalHessian;
+use fb_scf::{Cphf, OrbitalHessian};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
-use crate::steps::cphf::Cphf;
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{FILE, RECORD, TERMS, read_rows, write_record, write_rows};
 use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
@@ -1493,13 +1492,14 @@ impl Step<MainBus> for Mp2ResponseStep {
         let orbitals = (c_o, c_v, &weights[..]);
         // The Z-vector's sweeps, each a J/K pass of the manager's.
         let stage = scope!("solve");
+        let fp32 = shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
         (out.sweeps, out.fp32_sweeps) = system.solve(
             held,
             Self::NAME,
-            (manager, shared),
+            (manager, &dims.eri, &shared.basis),
             orbitals,
             (&l, &mut z),
-            (options.response_tolerance, MAX_SWEEPS),
+            (options.response_tolerance, MAX_SWEEPS, fp32),
             std::slice::from_mut(&mut out.residual),
         )?;
         stage.end([held.gpu(GPU0).stream()])?;
@@ -1522,7 +1522,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             &mut system.left,
             dn,
         )?;
-        system.two_electron(held, (manager, shared), orbitals, 1)?;
+        system.two_electron(held, (manager, &dims.eri, &shared.basis), orbitals, 1)?;
         let gpu = held.gpu(GPU0);
         let left = &system.left;
         // P_AO = P⁰_AO + (C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ.
