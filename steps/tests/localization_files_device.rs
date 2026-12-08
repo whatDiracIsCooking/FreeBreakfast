@@ -6,11 +6,16 @@
 //!
 //! **The bar, by analysis, one run: bitwise.** Everything the loaded
 //! `Output` holds is read from a file: `C_local` is the bytes
-//! `localized_orbitals.npy` holds, and L before and after and the sweeps
-//! are `localization.json`'s, serde_json writing each double in its
-//! shortest round-trip form and reading it back exactly, with no
-//! arithmetic between them. Nothing reads the localization, so there is
-//! no downstream product: the round trip is the whole test.
+//! `localized_orbitals.npy` holds, and L before and after, the sweeps and
+//! the orbital energies are `localization.json`'s, serde_json writing each
+//! double in its shortest round-trip form and reading it back exactly,
+//! with no arithmetic between them. Nothing reads the localization, so
+//! there is no downstream product: the round trip is the whole test.
+//! `localization.molden`, a report built from that `Output` and the run's
+//! atoms and basis, is so the same bytes from the loaded step; its
+//! energies, written to 16 significant digits, are the `Output`'s within
+//! `1e-15` relative, the format's half-unit in the last digit; never read
+//! back, it is no file a load needs.
 
 #![allow(
     clippy::disallowed_macros,
@@ -41,8 +46,11 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// the host copy `n_ao × n_alpha`, no `c_local.npy`; the loaded `Output`
 /// the run's bitwise, field for field, and `Run::write` writing none of
 /// the step's files, so those the helper read back were written by its
-/// `run`. Then a `localization.json` that is not the record is refused at
-/// a dry setup, naming the table and the file.
+/// `run`. `localization.molden` holds the `n_alpha` localized orbitals at
+/// occupation 2 and their energies, and the loaded step writes its bytes;
+/// a load without it passes a dry setup. Then a `localization.json` that
+/// is not the record is refused at a dry setup, naming the table and the
+/// file.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
@@ -76,6 +84,56 @@ fn waters_localization_round_trips_through_its_files() {
         "L after"
     );
     assert_eq!(b.sweeps(), a.sweeps(), "the sweeps");
+    assert!(
+        bitwise(b.orbital_energies(), a.orbital_energies()),
+        "the loaded orbital energies"
+    );
+
+    let molden = std::fs::read_to_string(dir.join("localization.molden")).unwrap();
+    let loaded_dir = loaded.plan.bus().shared().config.output.clone().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(loaded_dir.join("localization.molden")).unwrap(),
+        molden,
+        "the loaded step writes localization.molden's bytes"
+    );
+    let field = |key: &str| -> Vec<f64> {
+        (molden.lines())
+            .filter_map(|l| l.trim().strip_prefix(key))
+            .map(|v| v.trim().parse().unwrap())
+            .collect()
+    };
+    let energies = field("Ene=");
+    assert_eq!(
+        energies.len(),
+        dims.n_alpha,
+        "an orbital a localized column"
+    );
+    for (e, want) in energies.iter().zip(a.orbital_energies()) {
+        assert!((e - want).abs() <= 1e-15 * want.abs(), "{e} against {want}");
+    }
+    assert!(a.orbital_energies().is_sorted(), "a closed shell's ascend");
+    assert!(field("Occup=").iter().all(|&o| o == 2.0), "doubly occupied");
+    assert!(
+        molden.starts_with("[Molden Format]\n[Atoms] AU\nO ")
+            && molden.contains("[5D7F]\n[9G]\n[MO]\n"),
+        "the sections"
+    );
+    let rows = molden.lines().skip_while(|l| *l != "[MO]").count() - 1;
+    assert_eq!(rows, dims.n_alpha * (4 + dims.n_ao), "the [MO] section");
+
+    let input = common::fresh_output("localization_files_device_molden");
+    std::fs::create_dir(&input).unwrap();
+    for file in ["localization.json", "localized_orbitals.npy"] {
+        std::fs::copy(dir.join(file), input.join(file)).unwrap();
+    }
+    let mut config = Config::parse(
+        &format!("{LOCALIZATION}load = true\n"),
+        &common::geometry(""),
+    )
+    .unwrap();
+    (config.output, config.input) = (None, Some(input.clone()));
+    run(config, Backing::Dry).expect("a load without localization.molden");
+    std::fs::remove_dir_all(&input).unwrap();
     println!(
         "water: loaded L {:.12} -> {:.12} in {} sweeps, C_local {} × {} bitwise",
         b.functional_before(),

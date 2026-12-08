@@ -267,18 +267,18 @@ step                       device 0     pinned 0         heap
 core_hamiltonian           4.50 KiB            -            -
 eri                        2.22 MiB   602.25 KiB          0 B
 guess                      4.50 KiB            -            -
-localization                      -            -        960 B
+localization                      -            -       1000 B
 metric                   105.12 KiB            -            -
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.35 MiB   602.25 KiB    10.12 KiB
+outputs (sum)              2.35 MiB   602.25 KiB    10.16 KiB
 scratch (packed)         417.00 KiB    65.00 KiB            -
   plain sum              586.00 KiB    98.50 KiB            -
   lower bound            417.00 KiB    65.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.04 MiB   667.25 KiB    10.12 KiB
+total                    131.04 MiB   667.25 KiB    10.16 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)

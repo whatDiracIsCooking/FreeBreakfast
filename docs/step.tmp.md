@@ -698,7 +698,10 @@ uploaded to every copy when loaded, the staging declared by
 the shared setup and one reading the parsed record back into the
 `Output`), checked at setup for its presence alone, a field it lacks or
 a record not the config's an `InvalidConfig` of the load naming the
-step's table and the file; the MP2 steps' records are such, and the
+step's table and the file; and a text report (`File::text`, a function
+writing it from the `Output` and the shared setup into the generic
+write's temporary file), written and never read back, so neither loaded
+nor checked by a load: the localization's `localization.molden`; the MP2 steps' records are such, and the
 SCF's, the stability check's, the localization's and the multipoles', while `cubic` declares `cubic.json` as its
 own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
