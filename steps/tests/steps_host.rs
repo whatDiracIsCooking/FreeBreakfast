@@ -756,6 +756,14 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     };
     assert_eq!(reads("df_gradient"), ["eri", "scf"]);
     assert!(!steps.contains(&"mo_store"), "{steps:?}");
+    // Nor `hessian_shell`, which the gradient's two host steps read
+    // optionally: they contract their own integrals.
+    assert!(!steps.contains(&"hessian_shell"), "{steps:?}");
+    assert_eq!(reads("one_electron_gradient"), ["scf"]);
+    assert_eq!(
+        reads("gradient"),
+        ["scf", "one_electron_gradient", "df_gradient"]
+    );
     assert!(!steps.contains(&"localization"), "{steps:?}");
     let shared = plan.bus().shared();
     assert_eq!(
@@ -1594,6 +1602,12 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     assert!(!config.options::<fb_steps::HessianStep>().terms);
     assert!(!config.options::<fb_steps::GradientStep>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+    // The gradient's two host steps read the store the plan holds.
+    for (step, reads) in plan.edges() {
+        if ["one_electron_gradient", "gradient"].contains(&step) {
+            assert!(reads.contains(&"hessian_shell"), "{step} reads {reads:?}");
+        }
+    }
     let steps: Vec<_> = plan.edges().into_iter().map(|(name, _)| name).collect();
     for step in [
         "scf",

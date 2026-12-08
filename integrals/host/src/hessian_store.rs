@@ -56,6 +56,16 @@
 //! built directly to the rounding of its three parts' sum, which is
 //! taken in the solid harmonics here and in the Cartesian blocks there.
 //!
+//! **Contracted with a matrix**, the first derivatives are a gradient:
+//! [`contract_invariant_first`](HessianLayout::contract_invariant_first)
+//! and [`contract_potential_en_first`](HessianLayout::contract_potential_en_first)
+//! dot each block with the same block of M, as the second derivatives'
+//! contractions do, into `n_atom × 3`, what the gradient's steps read from
+//! the store where a run holds it. They are the contracted forms'
+//! [`overlap_gradient`], [`kinetic_gradient`] and
+//! [`potential_en_gradient`] to the rounding of the sums taken in another
+//! order, V's less its dropped pairs.
+//!
 //! **The threads.** A build writes each pair's block once, from the pair's
 //! own primitives, one rayon task per pair: the store is bitwise the same
 //! on any thread count. It takes a run of atoms, so a caller can build it
@@ -82,6 +92,9 @@
 //! bitwise its matrix's contraction alone, a run of one.
 //!
 //! [`overlap_hessian`]: crate::s_overlap_hessian::overlap_hessian
+//! [`overlap_gradient`]: crate::s_overlap_gradient::overlap_gradient
+//! [`kinetic_gradient`]: crate::t_kinetic_gradient::kinetic_gradient
+//! [`potential_en_gradient`]: crate::v_potential_en_gradient::potential_en_gradient
 //! [`overlap_derivative_into`]: crate::one_electron_derivative::overlap_derivative_into
 //! [`kinetic_hessian`]: crate::t_kinetic_hessian::kinetic_hessian
 //! [`potential_en_hessian`]: crate::v_potential_en_hessian::potential_en_hessian
@@ -708,6 +721,121 @@ impl HessianLayout {
             });
     }
 
+    /// `Σ_μν M_μν ∂X_μν/∂R_Ak` of S's or T's first-derivative store
+    /// `store`, `n_atom × 3` at `3 A + k`, for the spherical `m`,
+    /// `nao_sphe × nao_sphe` column-major, `(M + Mᵀ) / 2` alone reaching
+    /// it: [`overlap_gradient`](crate::s_overlap_gradient::overlap_gradient)'s
+    /// or [`kinetic_gradient`](crate::t_kinetic_gradient::kinetic_gradient)'s
+    /// result from the store (the module's "Contracted with a matrix").
+    ///
+    /// ```
+    /// use fb_integrals_host::hessian_store::HessianLayout;
+    /// use fb_integrals_host::s_overlap_gradient::overlap_gradient;
+    /// use fb_integrals_host::v_potential_en::point_charges;
+    ///
+    /// let water = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1)
+    ///     .unwrap();
+    /// let basis = fb_io::basis::resolve_basis("sto-3g")
+    ///     .unwrap()
+    ///     .primitive_normalized()
+    ///     .place(&water)
+    ///     .unwrap();
+    /// let layout = HessianLayout::new(&basis, &point_charges(&water), 0.0);
+    /// let mut s = vec![0.0; layout.first_len()];
+    /// layout.overlap_first_into(&basis, 0..3, &mut s);
+    /// let n = basis.nao_sphe() as usize;
+    /// let m = vec![1.0; n * n];
+    /// let stored = layout.contract_invariant_first(&s, &m);
+    /// for (a, b) in stored.iter().zip(&overlap_gradient(&basis, &m)) {
+    ///     assert!((a - b).abs() <= 1e-13);
+    /// }
+    /// ```
+    #[debug_requires(eq!(store.len(), self.first_len()), "store is S's or T's")]
+    #[debug_requires(
+        eq!(Some(m.len()), self.n.checked_mul(self.n)),
+        "m is nao_sphe × nao_sphe"
+    )]
+    #[must_use]
+    pub fn contract_invariant_first(&self, store: &[f64], m: &[f64]) -> Vec<f64> {
+        let (n, ns) = (self.n, self.shells.len());
+        let mut g = vec![0.0; 3 * self.natom()];
+        per_atom(
+            &self.shells,
+            &self.atoms,
+            false,
+            g.len(),
+            || (),
+            |(), x, a, b| {
+                let (nsa, nsb) = (nsph(a.l), nsph(b.l));
+                let at = Self::invariant_first(self.invariant[a.index * ns + b.index]);
+                for (k, block) in store[at..][..3 * nsa * nsb]
+                    .chunks_exact(nsa * nsb)
+                    .enumerate()
+                {
+                    // Both orders of the pair; the ket's derivative the
+                    // bra's negated.
+                    let v = 2.0 * dot_block(block, m, n, (a.row0, nsa), (b.row0, nsb));
+                    x[3 * a.atom + k] += v;
+                    x[3 * b.atom + k] -= v;
+                }
+            },
+            |_, x| {
+                for (to, from) in g.iter_mut().zip(x) {
+                    *to += from;
+                }
+            },
+        );
+        g
+    }
+
+    /// `Σ_μν M_μν ∂V_μν/∂R_Ak` of V's first-derivative store `store`, the
+    /// bra's, the ket's and the nucleus's motion together, as
+    /// [`contract_invariant_first`](Self::contract_invariant_first)'s:
+    /// [`potential_en_gradient`](crate::v_potential_en_gradient::potential_en_gradient)'s
+    /// result from the store, less the dropped pairs (the module's "V's
+    /// kept pairs").
+    #[debug_requires(eq!(store.len(), self.potential_first_len()), "store is V's")]
+    #[debug_requires(
+        eq!(Some(m.len()), self.n.checked_mul(self.n)),
+        "m is nao_sphe × nao_sphe"
+    )]
+    #[must_use]
+    pub fn contract_potential_en_first(&self, store: &[f64], m: &[f64]) -> Vec<f64> {
+        let (n, ns, natom) = (self.n, self.shells.len(), self.natom());
+        let mut g = vec![0.0; 3 * natom];
+        per_atom(
+            &self.shells,
+            &self.atoms,
+            true,
+            g.len(),
+            || (),
+            |(), x, a, b| {
+                let at = self.potential[a.index * ns + b.index];
+                if at == NONE {
+                    return;
+                }
+                let (nsa, nsb) = (nsph(a.l), nsph(b.l));
+                let weight = if a.index == b.index { 1.0 } else { 2.0 };
+                let block = &store[self.potential_first(at)..][..first_blocks(natom) * nsa * nsb];
+                // The bra's three, the ket's, then each nucleus's own.
+                for (i, part) in block.chunks_exact(nsa * nsb).enumerate() {
+                    let row = match i {
+                        0..3 => 3 * a.atom + i,
+                        3..6 => 3 * b.atom + i - 3,
+                        _ => i - 6,
+                    };
+                    x[row] += weight * dot_block(part, m, n, (a.row0, nsa), (b.row0, nsb));
+                }
+            },
+            |_, x| {
+                for (to, from) in g.iter_mut().zip(x) {
+                    *to += from;
+                }
+            },
+        );
+        g
+    }
+
     /// The length of a run of Hessians, `3 n_atom × 3 n_atom` each, one a
     /// matrix of a run of `values` doubles, `nao_sphe × nao_sphe` each;
     /// `None` past `usize`.
@@ -899,7 +1027,7 @@ impl HessianLayout {
 
 /// `Σ_μν block_μν (M_pq + M_qp) / 2` over a pair's `nsa × nsb` block,
 /// `p = row_a + μ`, `q = row_b + ν`, `M` the `n × n` column-major `m`.
-fn dot_block(
+pub(crate) fn dot_block(
     block: &[f64],
     m: &[f64],
     n: usize,

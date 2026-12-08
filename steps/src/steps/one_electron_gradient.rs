@@ -6,8 +6,12 @@
 //! into the step's pinned scratch from the SCF's host orbitals and
 //! energies. The three derivatives are `fb-integrals-host`'s, each
 //! contracted with its matrix inside the host integrals' pool, and write
-//! nothing but their `n_atom × 3`. A host step: no GPU, no library, no
-//! lock, so the executor runs it beside the device work.
+//! nothing but their `n_atom × 3`. Where the plan holds `hessian_shell`
+//! with its first derivatives (a Hessian's), an optional read, the three
+//! are its stores contracted with D and W instead, and no integral is
+//! computed (`docs/hessian.md`, "The one-electron store"); a gradient
+//! alone plans no store. A host step: no GPU, no library, no lock, so the
+//! executor runs it beside the device work.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`
@@ -23,6 +27,7 @@ use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0};
 
@@ -97,7 +102,7 @@ pub(crate) fn energy_weighted_density(
 impl Step<MainBus> for OneElectronGradientStep {
     const NAME: &'static str = "one_electron_gradient";
     type Output = OneElectronGradientOutput;
-    type Reads = (ScfStep,);
+    type Reads = (ScfStep, Option<HessianShellStep>);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<OneElectronGradientOutput> {
@@ -144,8 +149,20 @@ impl Step<MainBus> for OneElectronGradientStep {
         energy_weighted_density(n, shared.dims.n_beta, scf.c(), scf.epsilon(), &mut w);
         let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
         let basis = &shared.basis;
-        let (kinetic, potential, overlap) = shared.host_pool().install(|| {
-            (
+        // The store, where the plan holds it with its first derivatives.
+        let store = view
+            .read_optional(HessianShellStep)
+            .filter(|_| holds_first_derivatives(shared));
+        let (kinetic, potential, overlap) = shared.host_pool().install(|| match &store {
+            Some(store) => {
+                let layout = store.layout();
+                (
+                    layout.contract_invariant_first(store.kinetic_first(), scf.d()),
+                    layout.contract_potential_en_first(store.potential_first(), scf.d()),
+                    layout.contract_invariant_first(store.overlap_first(), &w),
+                )
+            }
+            None => (
                 fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, scf.d()),
                 fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
                     basis,
@@ -153,7 +170,7 @@ impl Step<MainBus> for OneElectronGradientStep {
                     scf.d(),
                 ),
                 fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, &w),
-            )
+            ),
         });
         out.kinetic.copy_from_slice(&kinetic);
         out.potential.copy_from_slice(&potential);

@@ -667,7 +667,9 @@ scf ─┬─ one_electron_gradient ─────────┐
 
 hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing)
                ├─ df_hessian
-               └─ hessian_response
+               ├─ hessian_response
+               ├┄ one_electron_gradient   (an optional read: its first derivatives)
+               └┄ gradient                (an optional read: its M¹)
 ```
 
 - **`hessian_shell`**, a host step with no lock that reads nothing, so
@@ -770,10 +772,25 @@ and `metric_derivative_into` build, each block the same arithmetic; V's
 are to the rounding of its three parts' sum, taken in the solid
 harmonics here and in the Cartesian blocks there. Those direct builds
 stay, what the gathers are held to (`integrals/host/tests/hessian_store.rs`).
-The gradient's steps do not read the store: a step reads only what its
-`Reads` names, and the executor has no read of a step a run may not
-plan, so `one_electron_gradient` and `gradient` contract their own
-integrals in every run (#2678).
+
+**The gradient's steps read it** where the plan holds it, each an
+optional read, `Option<HessianShellStep>` ([`step.tmp.md`](step.tmp.md),
+"Reads and the optional read"): `one_electron_gradient` contracts S's,
+T's and V's first derivatives with W and D
+(`HessianLayout::contract_invariant_first`,
+`contract_potential_en_first`) and `gradient` M¹ with each W of the
+pass (`df_metric_hessian::metric_first_contract`), each a dot of a
+block with the same block of the matrix on the contracted forms'
+driver, so no first-derivative integral is computed twice in a
+Hessian's run (#2678). Where the store holds no first derivatives past
+the cap, `one_electron_gradient` computes its own, as it does in a
+gradient alone, which plans no `hessian_shell`: its graph and its bytes
+are unchanged. The contractions are the contracted forms
+`overlap_gradient`, `kinetic_gradient`, `potential_en_gradient` and
+`metric_gradient` to the rounding of the same terms summed in another
+order, `2 n u G` with `G = 2 max |M| Σ |X|` over the store, V's less
+its dropped pairs, at most `max |D|` times `dropped_bound`; those
+contracted forms stay, what the contractions are held to.
 
 **Where it lives.** On the host heap, the step's `Output` with its
 layout, `2 invariant_len + potential_len` doubles of the second
