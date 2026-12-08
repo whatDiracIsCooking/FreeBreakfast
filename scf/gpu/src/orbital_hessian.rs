@@ -1,13 +1,16 @@
 //! The closed-shell orbital Hessian's product on gpu0, over a J/K pass its
 //! caller hands it: the CPHF's operator, and the stability check's, singlet
-//! and triplet.
+//! and triplet; and its tenants of the loop's layout, TRAH's and the
+//! instability follow's ([`HessianSpans`]), with the diagonal each is
+//! handed.
 
 use contracts::debug_requires;
-use fb_core::error_handling::Status;
-use fb_core::le;
-use fb_core_gpu::budget::DeviceScratch;
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{le, lt};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::{GPU0, LEFT, OP_N, OP_T};
@@ -261,6 +264,193 @@ impl<'a> OrbitalHessian<'a> {
             })
             .collect();
         jk(held, (&densities, self.fp32), &mut into)
+    }
+}
+
+/// The tenants of a solver's [`OrbitalHessian`] product in the loop's
+/// layout, TRAH's or the follow's, at `n` AOs and `o` occupied orbitals:
+/// on gpu0 M's diagonal, the gaps `ε_a − ε_i` at `a + n_vir i` (with the
+/// host's, their floored inverse after them), and the product's left
+/// factors and `G C_o` blocks at a pass of `w` densities, `n n_occ` each,
+/// and its `w` sums, `n²` each; pinned, the pass's J/K weights' host end
+/// and, with the host's, ε's and the diagonal's. The loop builds the
+/// product over them and hands the solver it and the diagonal
+/// ([`HessianTenants`]).
+pub(crate) struct HessianSpans {
+    dims: (usize, usize),
+    diagonal: Span<f64>,
+    left: Span<f64>,
+    half: Span<f64>,
+    sums: Vec<Span<f64>>,
+    h_weights: Span<f64>,
+    h_epsilon: Option<Span<f64>>,
+    h_diagonal: Option<Span<f64>>,
+}
+
+impl HessianSpans {
+    /// The spans at `n` AOs, `o` occupied orbitals and a pass of `w`
+    /// densities, after the loop's in `dev` and `pin`; with `host`, the
+    /// diagonal formed on the host ([`HessianTenants::host_gaps`], the
+    /// follow's), else on gpu0 ([`HessianTenants::device_gaps`], TRAH's). The
+    /// caller's layout held a pass's `w n n_occ` to the BLAS's `i32`.
+    #[debug_requires(
+        lt!(0, o) && lt!(o, n) && le!(1, w),
+        "an occupied and a virtual orbital, as GDM's spans refused, and a density a pass"
+    )]
+    pub(crate) fn new(
+        dev: &mut Layout,
+        pin: &mut Layout,
+        (n, o): (usize, usize),
+        w: usize,
+        host: bool,
+    ) -> Self {
+        let vo = (n - o) * o;
+        HessianSpans {
+            dims: (n, o),
+            diagonal: dev.span(if host { 2 * vo } else { vo }),
+            left: dev.span(n * o * w),
+            half: dev.span(n * o * w),
+            sums: (0..w).map(|_| dev.span(n * n)).collect(),
+            h_weights: pin.span(2 * w * w),
+            h_epsilon: host.then(|| pin.span(n)),
+            h_diagonal: host.then(|| pin.span(2 * vo)),
+        }
+    }
+
+    /// The tenants, carved from `scratch` once a run, the singlet M's
+    /// weights written ([`OrbitalHessian::weights`]).
+    pub(crate) fn carve<'a>(self, scratch: &'a Lease<'_>) -> HessianTenants<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        let pin = |span| scratch.pinned(GPU0, span);
+        let mut h_weights = pin(self.h_weights);
+        OrbitalHessian::weights(&mut h_weights, self.sums.len());
+        HessianTenants {
+            dims: self.dims,
+            diagonal: dev(self.diagonal),
+            left: dev(self.left),
+            half: dev(self.half),
+            sums: self.sums.into_iter().map(dev).collect(),
+            h_weights,
+            h_epsilon: self.h_epsilon.map(pin),
+            h_diagonal: self.h_diagonal.map(pin),
+        }
+    }
+}
+
+/// A solver's product tenants for one run ([`HessianSpans::carve`]): the
+/// loop forms M's diagonal in them, builds the [`OrbitalHessian`] over
+/// the diagonal's gaps and the weights, and lends it the left factors,
+/// blocks and sums.
+pub(crate) struct HessianTenants<'a> {
+    dims: (usize, usize),
+    /// The gaps `ε_a − ε_i`, then, when formed on the host, their floored
+    /// inverse.
+    pub(crate) diagonal: DeviceScratch<'a, f64>,
+    pub(crate) left: DeviceScratch<'a, f64>,
+    pub(crate) half: DeviceScratch<'a, f64>,
+    pub(crate) sums: Vec<DeviceScratch<'a, f64>>,
+    pub(crate) h_weights: PinnedScratch<'a, f64>,
+    /// The host ends of copies, home between them.
+    h_epsilon: Option<PinnedScratch<'a, f64>>,
+    h_diagonal: Option<PinnedScratch<'a, f64>>,
+}
+
+impl HessianTenants<'_> {
+    /// The gaps `ε_a − ε_i` into the diagonal on gpu0's stream, from the
+    /// orbital energies `epsilon` (occupied, then virtual) and the ones at
+    /// `ones`' head, at least `max(n_occ, n_vir)`: two rank-one gemms, no
+    /// host read. TRAH's.
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    #[debug_requires(
+        le!(self.dims.0, epsilon.len()) && le!(self.dims.0, ones.len()),
+        "ε holds every orbital and the ones every row"
+    )]
+    pub(crate) fn device_gaps(
+        &mut self,
+        gpu: &GpuResources,
+        (epsilon, ones): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    ) -> Status {
+        let (n, o) = self.dims;
+        let v = n - o;
+        // In range: the layout refused an n² past i32.
+        let (vi, oi) = (v as i32, o as i32);
+        let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
+        let (ones_o, ones_v) = (part(ones, 0, o), part(ones, 0, v));
+        let gaps = &mut part_mut(&mut self.diagonal, 0, v * o);
+        gpu.gemm(
+            OP_N, OP_T, vi, oi, 1, 1.0, &e_v, vi, &ones_o, oi, 0.0, gaps, vi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, vi, oi, 1, -1.0, &ones_v, vi, &e_o, oi, 1.0, gaps, vi,
+        )
+    }
+
+    /// The gaps and their floored inverse into the diagonal from the
+    /// orbital energies `epsilon` on gpu0, which the eigensolve that left
+    /// them vouches for with `info`: ε and the flag read through `h_info`,
+    /// one wait; the two formed on the host by [`gaps`](crate::gaps) and
+    /// uploaded, read alone. The follow's, its host pair then
+    /// [`HessianTenants::host_diagonal`]'s. `h_info`, handed back.
+    ///
+    /// # Errors
+    /// An enqueue's or a read's failure; `Numerical` for a failed
+    /// eigensolve, naming `[scf] follow_instability`.
+    ///
+    /// # Panics
+    /// If the spans were laid out without the host's, or an earlier
+    /// call's read failed, which took a host end with it.
+    pub(crate) fn host_gaps<'p>(
+        &mut self,
+        held: &mut Held<'_>,
+        (epsilon, info): (&impl DeviceSlice<f64>, &impl DeviceSlice<i32>),
+        h_info: PinnedScratch<'p, i32>,
+    ) -> Result<PinnedScratch<'p, i32>> {
+        let (n, o) = self.dims;
+        let h_epsilon = self
+            .h_epsilon
+            .take()
+            .expect("ε's host end is home: laid out on the host, no earlier read failed");
+        let mut h_diagonal = self
+            .h_diagonal
+            .take()
+            .expect("the diagonal's host end is home: no earlier read failed");
+        let on = held.gpu(GPU0).stream();
+        let read = on
+            .download(h_epsilon, &part(epsilon, 0, n))?
+            .join(on.download(h_info, info)?)?;
+        let (h_epsilon, h_info) = turn_read!(read)?;
+        if h_info[0] != 0 {
+            return Err(Error::numerical(format!(
+                "scf: the converged F's syevd before [scf] follow_instability: info = {}",
+                h_info[0]
+            )));
+        }
+        let vo = (n - o) * o;
+        crate::gaps(&h_epsilon, o, h_diagonal.split_at_mut(vo));
+        self.h_epsilon = Some(h_epsilon);
+        // Read alone, at a stream the read above left idle: the
+        // diagonal's host end comes home for the next follow.
+        let up = held
+            .gpu(GPU0)
+            .stream()
+            .upload(&mut self.diagonal, h_diagonal)?;
+        self.h_diagonal = Some(turn_read!(up)?);
+        Ok(h_info)
+    }
+
+    /// The host's gaps and their floored inverse, `n_vir n_occ` each, as
+    /// the last [`HessianTenants::host_gaps`] formed them.
+    ///
+    /// # Panics
+    /// If the spans were laid out without the host's, or a read failed.
+    pub(crate) fn host_diagonal(&self) -> (&[f64], &[f64]) {
+        let (n, o) = self.dims;
+        self.h_diagonal
+            .as_deref()
+            .expect("the diagonal's host end is home: laid out on the host, no read failed")
+            .split_at((n - o) * o)
     }
 }
 

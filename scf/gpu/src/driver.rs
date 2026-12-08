@@ -6,19 +6,20 @@ use std::cell::Cell;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, Pending, part, part_mut};
+use fb_core_gpu::device::{GpuResources, Part, PartMut, Pending, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, JkSum};
 use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
 use crate::diis::drop_the_guess;
-use crate::follow::{FollowSpans, MAX_FOLLOWS};
+use crate::follow::{FollowSpans, MAX_FOLLOWS, davidson_start};
 use crate::gdm::{
     Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar, shortened,
 };
 use crate::layout::{HostEnds, ScfLayout};
 use crate::open::{Open, Pass, spin_densities};
+use crate::orbital_hessian::{HessianSpans, OrbitalHessian};
 use crate::roothaan::closed_density;
 use crate::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 use crate::turn::Turn;
@@ -107,10 +108,10 @@ pub struct Loop<'a> {
     host: HostEnds,
     /// With GDM, its pinned spans.
     gdm_host: Option<GdmHost>,
-    /// With `[scf] follow_instability`, its spans.
-    follow: Option<FollowSpans>,
-    /// With TRAH, its spans.
-    trah: Option<TrahSpans>,
+    /// With `[scf] follow_instability`, its spans and its product's.
+    follow: Option<(FollowSpans, HessianSpans)>,
+    /// With TRAH, its spans and its product's.
+    trah: Option<(TrahSpans, HessianSpans)>,
     /// The AOs, and the alpha and beta electrons.
     dims: (usize, usize, usize),
     options: Options,
@@ -325,8 +326,8 @@ impl<'a> Loop<'a> {
         // `[scf] follow_instability`: its tenants, the descent's first
         // iteration, and a follow taken, its eigenvalue and the energy it
         // was taken from, until the loop converges after it.
-        let mut follower = follow.map(|f| f.carve(scratch));
-        let mut trah = trah.map(|t| t.carve(scratch));
+        let mut follower = follow.map(|(f, p)| (f.carve(scratch), p.carve(scratch)));
+        let mut trah = trah.map(|(t, p)| (t.carve(scratch), p.carve(scratch)));
         let mut since = 0;
         let mut taken: Option<(f64, f64)> = None;
         // After a follow, the converged turn it left from and GDM's: the
@@ -469,7 +470,7 @@ impl<'a> Loop<'a> {
                 // TRAH to convergence (the module `trah`): fp64 passes, at
                 // C's occupied columns; after a follow, GDM's descent
                 // whatever the algorithm (the crate doc's).
-                if let (true, false, Some(t)) =
+                if let (true, false, Some((t, p))) =
                     (options.algorithm.trah(), after_follow, trah.as_mut())
                 {
                     let g = &mut tenants;
@@ -558,7 +559,30 @@ impl<'a> Loop<'a> {
                         held.gpu(GPU0)
                             .stream()
                             .copy_device(&mut lp.f_star, g.frame().0)?;
-                        let newton = t.solve(held, &mut jk, g, norm)?;
+                        // M at the reference: its gaps on gpu0 from the
+                        // frame's ε, and its product, one J/K pass a
+                        // column.
+                        let (c_pc, epsilon, _, constants) = g.frame();
+                        p.device_gaps(held.gpu(GPU0), (epsilon, constants))?;
+                        let (v, no) = (n - n_beta, n * n_beta);
+                        let gaps = part(&p.diagonal, 0, v * n_beta);
+                        let c = (part(c_pc, 0, no), part(c_pc, no, n * v));
+                        let hessian = OrbitalHessian::new((n, n_beta), c, gaps, &p.h_weights);
+                        let (left, half, sums) = (&mut p.left, &mut p.half, &mut p.sums[..]);
+                        let mut product = |held: &mut Held<'_>,
+                                           columns: &[usize],
+                                           input: &Part<'_, f64>,
+                                           output: &mut PartMut<'_, f64>,
+                                           fp32: bool| {
+                            hessian.with_fp32(fp32).apply(
+                                held,
+                                &mut jk,
+                                (&mut *left, &mut *half, &mut *sums),
+                                (input, columns.len()),
+                                output,
+                            )
+                        };
+                        let newton = t.solve(held, &mut product, &gaps, g, norm)?;
                         out.macro_iterations += 1;
                         let s = t.within(held.gpu(GPU0), &newton, radius)?;
                         log::info!(
@@ -675,17 +699,44 @@ impl<'a> Loop<'a> {
                 );
                 follower = None;
             }
-            if let Some(f) = follower.as_mut()
+            if let Some((f, p)) = follower.as_mut()
                 && let Some((mut tenants, m)) = gdm.take()
             {
                 let g = &mut tenants;
                 // The converged orbitals on gpu0, canonical in F as built,
-                // and the orbital Hessian's lowest pairs there.
+                // M's diagonal there formed on the host, and its lowest
+                // pairs, its product by passes of at most the width.
                 lp.publish(held.gpu(GPU0), &turn)?;
+                h_info = p.host_gaps(held, (&*lp.epsilon, &lp.info), h_info)?;
                 let tolerance = f.follow.tolerance;
-                let (solved, h) =
-                    f.lowest(held, &mut jk, (&*lp.c, &*lp.epsilon, &lp.info), h_info)?;
-                h_info = h;
+                let (gaps_h, inverse_h) = p.host_diagonal();
+                let (v, no) = (n - n_beta, n * n_beta);
+                let vo = v * n_beta;
+                let (gaps, prec) = (part(&p.diagonal, 0, vo), part(&p.diagonal, vo, vo));
+                let c = (part(&*lp.c, 0, no), part(&*lp.c, no, n * v));
+                let hessian = OrbitalHessian::new((n, n_beta), c, gaps, &p.h_weights);
+                let start = davidson_start(gaps_h, inverse_h, f.follow.roots);
+                let w = p.sums.len();
+                let (left, half, sums) = (&mut p.left, &mut p.half, &mut p.sums[..]);
+                let mut product = |held: &mut Held<'_>,
+                                   columns: &[usize],
+                                   input: &Part<'_, f64>,
+                                   output: &mut PartMut<'_, f64>,
+                                   fp32: bool|
+                 -> Status {
+                    for (c0, pass) in (0..).step_by(w).zip(columns.chunks(w)) {
+                        let mc = pass.len();
+                        hessian.with_fp32(fp32).apply(
+                            held,
+                            &mut jk,
+                            (&mut *left, &mut *half, &mut *sums),
+                            (&part(input, c0 * vo, mc * vo), mc),
+                            &mut part_mut(output, c0 * vo, mc * vo),
+                        )?;
+                    }
+                    Ok(())
+                };
+                let solved = f.lowest(held, &mut product, (&start.0, start.1), &prec)?;
                 // A Davidson that did not converge leaves the converged
                 // solution standing, its stability unchecked.
                 let lambda = match solved {
