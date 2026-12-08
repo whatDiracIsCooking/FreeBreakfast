@@ -9,6 +9,7 @@ use fb_core::error_handling::{Error, Status};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::options::LocalizationMode;
 use super::{LocalizationOutput, LocalizationStep};
 use crate::bus::Shared;
 
@@ -31,9 +32,13 @@ pub(super) struct Record {
 
 /// `localization.json` built from the `Output`'s scalars and the table.
 pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::Value {
+    let options = shared.options::<LocalizationStep>();
     json!({
-        "mode": "pipek_mezey",
-        "exponent": shared.options::<LocalizationStep>().exponent,
+        "mode": match options.mode {
+            LocalizationMode::PipekMezey => "pipek_mezey",
+            LocalizationMode::Ibo => "ibo",
+        },
+        "exponent": options.exponent,
         "functional_before": out.functional_before(),
         "functional_after": out.functional_after(),
         "sweeps": out.sweeps(),

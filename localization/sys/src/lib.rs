@@ -21,7 +21,8 @@
 //! | `pm_atom_ao_offsets(basis)` | the caller's: [`pm_populations`] takes the offsets and checks them |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_localization_abi_version`] and [`fb_localization_backend`] against the bindings' |
-//! | `localization/ibo`'s IAO populations and the rest of `cpp-final:src/localization` | not forked yet |
+//! | `localization/ibo`'s IAOs and IBOs | no kernel of their own: `fb_steps`' localization step, gemms and eigensolves, then [`pm_sweep`] over the IAO populations |
+//! | the rest of `cpp-final:src/localization` (LIVVO) | not forked yet |
 //!
 //! **The safe layer** is the step layer's, for `fb_steps::LocalizationStep`,
 //! over `fb_core_gpu::device`'s stream and slices; the module `sweep`'s doc

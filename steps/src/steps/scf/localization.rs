@@ -1,6 +1,8 @@
-//! Pipek-Mezey localization of the SCF's occupied orbitals: a gpu0 step
-//! under gpu0's lock, its sweeps the kernels of `fb-localization-sys` and
-//! its products two gemms a turn, on gpu0's guarded stream.
+//! Pipek-Mezey localization of the SCF's occupied orbitals, over Mulliken
+//! populations or, as intrinsic bond orbitals, over the intrinsic atomic
+//! orbitals' ([`iao`]): a gpu0 step under gpu0's lock, its sweeps the
+//! kernels of `fb-localization-sys` and its products two gemms a turn, on
+//! gpu0's guarded stream.
 //!
 //! **What it maximizes.** Over orthogonal `U` of one block of occupied
 //! orbitals `C_b` (`n_ao × m`),
@@ -15,8 +17,9 @@
 //! (J. Chem. Phys. 90, 4916 (1989)), with an exact angle per pair; `p = 4`
 //! is Knizia's IBO exponent (J. Chem. Theory Comput. 9, 4834 (2013), eq.
 //! 4, the angle of Appendix D), a rotation kept only where it raises `L_4`.
-//! Over Mulliken populations, not IAO ones: `mode = "ibo"` is refused.
 //! An atom owns its shells' spherical AOs as one range, in atom order.
+//! Under `mode = "ibo"` the populations are the IAOs' instead, over
+//! `C_IAO = IAOᵀ S C_b`, atom A owning its MINAO functions' IAOs.
 //!
 //! **A sweep** visits every pair once, as `m - 1` rounds of disjoint pairs
 //! of a round-robin tournament, each round three launches on the
@@ -60,7 +63,9 @@
 //! blocks.
 //!
 //! **Inputs.** S, and each block's C and orbital energies, are the
-//! overlap's and the SCF's on gpu0, read in place.
+//! overlap's and the SCF's on gpu0, read in place; under `"ibo"`, the
+//! orthogonalizer's X too, and MINAO, placed over the atoms in
+//! `mem_budget` and held in the `Output`.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"): `localization.json`,
 //! `mode` and `exponent`, which are a report's, and `functional_before`,
@@ -75,28 +80,36 @@
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
-//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, `L` before and after and the sweeps, summed over the blocks | each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
+//! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, `L` before and after and the sweeps, summed over the blocks | under `"ibo"`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends |
 
 use contracts::requires;
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId};
+use fb_core_gpu::device::syevd_lwork;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::turn_read;
 use fb_localization_sys::{
-    Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
-    pm_schedule_len, pm_sweep,
+    Angles, pm_functional, pm_identity, pm_populations, pm_schedule, pm_sweep,
 };
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, StepKind, read_record};
 
+mod blocks;
+mod iao;
 pub mod options;
 mod record;
+
+pub(crate) use blocks::{BlockSpans, block_layout};
+use blocks::{blocks, check_dims};
+use iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 
 use record::{MOLDEN, ORBITALS, RECORD, Record, molden, record, set_record};
 
@@ -112,6 +125,8 @@ pub struct LocalizationOutput {
     after: f64,
     sweeps: usize,
     n_cols: usize,
+    /// MINAO over the atoms, under `mode = "ibo"`.
+    minimal: Option<Minimal>,
 }
 
 impl LocalizationOutput {
@@ -155,103 +170,11 @@ impl LocalizationOutput {
     }
 }
 
-/// One block's layout at `n` AOs, `n_atom` atoms and width `m`, the
-/// tenants [`localize_block`] carves: the device scratch and its pinned
-/// ends, after what `dev` and `pin` hold. `mem_budget` declares the
-/// layouts' bytes, `compute` carves them.
-pub(crate) struct BlockSpans {
-    w: Span<f64>,
-    pops: Span<f64>,
-    pops_pong: Span<f64>,
-    u: Span<f64>,
-    u_pong: Span<f64>,
-    cos: Span<f64>,
-    sin: Span<f64>,
-    partner: Span<i32>,
-    offsets: Span<i32>,
-    schedule: Span<i32>,
-    v: Span<f64>,
-    /// `L`, then G, `m × m`.
-    scalars: Span<f64>,
-    t: Span<f64>,
-    h_offsets: Span<i32>,
-    h_schedule: Span<i32>,
-    h_scalars: Span<f64>,
-    h_t: Span<f64>,
-    h_order: Span<i32>,
-}
-
-/// The block layout (the module doc's), appended to `dev` and `pin`.
-pub(crate) fn block_layout(
-    dev: &mut Layout,
-    pin: &mut Layout,
-    n: usize,
-    n_atom: usize,
-    m: usize,
-) -> BlockSpans {
-    let (nm, m2, tensor) = (n * m, m * m, n_atom * m * m);
-    BlockSpans {
-        w: dev.span(nm),
-        pops: dev.span(tensor),
-        pops_pong: dev.span(tensor),
-        u: dev.span(m2),
-        u_pong: dev.span(m2),
-        cos: dev.span(m),
-        sin: dev.span(m),
-        partner: dev.span(m),
-        offsets: dev.span(n_atom + 1),
-        schedule: dev.span(pm_schedule_len(m)),
-        v: dev.span(m2),
-        scalars: dev.span(1 + m2),
-        t: dev.span(nm),
-        h_offsets: pin.span(n_atom + 1),
-        h_schedule: pin.span(pm_schedule_len(m)),
-        h_scalars: pin.span(1 + m2),
-        h_t: pin.span(nm),
-        h_order: pin.span(m),
-    }
-}
-
 /// What one block's loop measured.
 pub(crate) struct BlockInfo {
     before: f64,
     after: f64,
     sweeps: usize,
-}
-
-/// The blocks of C's columns, `[b0, b1)`: the doubly occupied
-/// `[0, n_beta)`, left out when empty, then an open shell's singly
-/// occupied `[n_beta, n_alpha)`.
-fn blocks(dims: &Dims) -> impl Iterator<Item = (usize, usize)> {
-    [(0, dims.n_beta), (dims.n_beta, dims.n_alpha)]
-        .into_iter()
-        .filter(|(b0, b1)| b1 > b0)
-}
-
-/// Refuse what the step cannot localize: no occupied orbital, and a block
-/// past the kernels' count or the BLAS's i32.
-fn check_dims(dims: &Dims) -> Status {
-    if dims.n_alpha == 0 {
-        return Err(Error::unsupported(
-            "localization: no occupied orbital to localize",
-        ));
-    }
-    let n = dims.n_ao;
-    let fits = |k: Option<usize>| k.is_some_and(|k| i32::try_from(k).is_ok());
-    for (b0, b1) in blocks(dims) {
-        let m = b1 - b0;
-        if m > FB_PM_MAX_OCCUPIED as usize
-            || !fits(n.checked_mul(m))
-            || !fits(m.checked_mul(m).and_then(|m2| m2.checked_mul(dims.n_atom)))
-        {
-            return Err(Error::unsupported(format!(
-                "localization: a block of {m} occupied orbitals over {n} AOs and {} atoms, \
-                 past the kernels' {FB_PM_MAX_OCCUPIED} or the i32 the products take",
-                dims.n_atom
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// The block's inputs as handed to [`localize_block`], each on gpu0: the
@@ -296,11 +219,37 @@ pub(crate) fn localize_block<S, I>(
     spans: BlockSpans,
     block: &Block<'_, S, I>,
     c_host: &mut [f64],
+    energies: Option<&mut [f64]>,
+) -> Result<BlockInfo>
+where
+    S: DeviceSlice<f64>,
+    I: DeviceSlice<f64>,
+{
+    let over: Option<(&I, &BasisSet)> = None;
+    localize_over(gpu, shared, scratch, spans, block, over, c_host, energies)
+}
+
+/// [`localize_block`] over the populations of `over`'s `C_IAO` (`m_min ×
+/// m`, a function per MINAO function of its basis) where it is given, the
+/// IBOs (`iao`'s module doc), and over Mulliken's where it is not.
+#[allow(clippy::too_many_arguments, reason = "localize_block's, and the IAOs")]
+#[requires(le!(block.n * block.m, c_host.len()), "localize_over: c_host holds n × m")]
+#[requires(le!(block.n * block.m, block.c.len()), "localize_over: c holds n × m")]
+#[requires(le!(block.m, block.epsilon.len()), "localize_over: epsilon holds m")]
+fn localize_over<S, I, D>(
+    gpu: &mut GpuResources,
+    shared: &Shared,
+    scratch: &Lease<'_>,
+    spans: BlockSpans,
+    block: &Block<'_, S, I>,
+    over: Option<(&D, &BasisSet)>,
+    c_host: &mut [f64],
     mut energies: Option<&mut [f64]>,
 ) -> Result<BlockInfo>
 where
     S: DeviceSlice<f64>,
     I: DeviceSlice<f64>,
+    D: DeviceSlice<f64>,
 {
     let (n, m, n_atom) = (block.n, block.m, shared.dims.n_atom);
     let options = block.options;
@@ -316,9 +265,9 @@ where
     let mut offsets_dev = scratch.device(GPU0, spans.offsets);
     let (mut scalars, mut t) = (dev(spans.scalars), dev(spans.t));
 
-    // The atoms' AO offsets, straight into their pinned end: atom A's
-    // start at its first shell's AO, the end at n.
-    let basis = &shared.basis;
+    // The atoms' function offsets in the populations' basis, straight into
+    // their pinned end: atom A's start at its first shell's, the end at ld.
+    let (basis, ld) = over.map_or((&shared.basis, n), |(_, b)| (b, b.nao_sphe() as usize));
     let mut h_offsets = scratch.pinned(GPU0, spans.h_offsets);
     let n_shells = basis.nshells();
     for (a, o) in h_offsets.iter_mut().enumerate() {
@@ -331,7 +280,7 @@ where
         *o = if shell < n_shells {
             basis.ao_offset_sphe(shell) as i32
         } else {
-            n as i32
+            ld as i32
         };
     }
     // Each `Pending` is dropped: its pinned end is a tenant of the lease,
@@ -343,21 +292,22 @@ where
         scratch.device(GPU0, spans.schedule),
     )?;
     drop(uploaded);
-    // W = S C_b.
-    gpu.gemm(
-        OP_N, OP_N, ni, mi, ni, 1.0, block.s, ni, &c_b, ni, 0.0, &mut w, ni,
-    )?;
-    let uploaded = pm_populations(
-        gpu.stream(),
-        m,
-        n,
-        &c_b,
-        &w,
-        h_offsets,
-        &mut offsets_dev,
-        &mut pops,
-    )?;
-    drop(uploaded);
+    let offsets = (h_offsets, &mut offsets_dev);
+    if let Some((c_iao, _)) = over {
+        // Over the orthonormal IAOs, C_IAO is its own W.
+        let c_iao = part(c_iao, 0, ld * m);
+        let (stream, (h, d)) = (gpu.stream(), offsets);
+        drop(pm_populations(
+            stream, m, ld, &c_iao, &c_iao, h, d, &mut pops,
+        )?);
+    } else {
+        // W = S C_b.
+        gpu.gemm(
+            OP_N, OP_N, ni, mi, ni, 1.0, block.s, ni, &c_b, ni, 0.0, &mut w, ni,
+        )?;
+        let (stream, (h, d)) = (gpu.stream(), offsets);
+        drop(pm_populations(stream, m, n, &c_b, &w, h, d, &mut pops)?);
+    }
     pm_identity(gpu.stream(), m, &mut u)?;
 
     let (mut h_scalars, mut h_t) = (
@@ -463,7 +413,7 @@ where
 impl Step<MainBus> for LocalizationStep {
     const NAME: &'static str = "localization";
     type Output = LocalizationOutput;
-    type Reads = (OverlapStep, ScfStep);
+    type Reads = (OverlapStep, OrthogonalizerStep, ScfStep);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<LocalizationOutput> {
@@ -482,7 +432,14 @@ impl Step<MainBus> for LocalizationStep {
             read_record::<Self, Record>(shared, RECORD)?;
         }
         let n = dims.n_ao;
+        let ibo = shared.options::<Self>().mode == options::LocalizationMode::Ibo;
+        let minimal = ibo.then(|| Minimal::place(shared)).transpose()?;
         let (mut dev, mut pin) = (Layout::new(), Layout::new());
+        if let Some(minimal) = &minimal {
+            let (m, k) = (minimal.n(), dims.n_alpha);
+            let lwork = syevd_lwork([k, m], |r| shared.syevd_lwork(budget, r))?;
+            iao_layout(&mut dev, &mut pin, (n, m, k), lwork);
+        }
         for (b0, b1) in blocks(dims) {
             block_layout(&mut dev, &mut pin, n, dims.n_atom, b1 - b0);
         }
@@ -496,6 +453,7 @@ impl Step<MainBus> for LocalizationStep {
             after: 0.0,
             sweeps: 0,
             n_cols: dims.n_alpha,
+            minimal,
         })
     }
 
@@ -515,10 +473,34 @@ impl Step<MainBus> for LocalizationStep {
         let gpu = held.gpu(GPU0);
         (out.before, out.after, out.sweeps) = (0.0, 0.0, 0);
         let (mut dev, mut pin) = (Layout::new(), Layout::new());
+        // Under "ibo", the IAOs of every occupied column, first.
+        let iao = match &out.minimal {
+            Some(minimal) => {
+                let (m, k, x) = (minimal.n(), dims.n_alpha, view.read(OrthogonalizerStep));
+                let lwork = syevd_lwork([k, m], |r| gpu.syevd_lwork(r))?;
+                let spans = iao_layout(&mut dev, &mut pin, (n, m, k), lwork);
+                let (c, s) = (part(scf.c_device(), 0, n * k), overlap.s());
+                let c_iao = intrinsic_atomic_orbitals(
+                    gpu,
+                    shared,
+                    scratch,
+                    spans,
+                    minimal,
+                    (s, x.x()),
+                    &c,
+                    (n, k),
+                )?;
+                Some((c_iao, &minimal.basis, m))
+            }
+            None => None,
+        };
         for (b0, b1) in blocks(dims) {
             let m = b1 - b0;
             let spans = block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
-            let info = localize_block(
+            let c_iao = iao
+                .as_ref()
+                .map(|(c, basis, k)| (part(c, k * b0, k * m), *basis));
+            let info = localize_over(
                 gpu,
                 shared,
                 scratch,
@@ -531,6 +513,7 @@ impl Step<MainBus> for LocalizationStep {
                     n,
                     m,
                 },
+                c_iao.as_ref().map(|(c, basis)| (c, *basis)),
                 &mut out.c_host[n * b0..n * b1],
                 Some(&mut out.energies[b0..b1]),
             )?;
@@ -592,7 +575,9 @@ impl Entry for LocalizationStep {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! The sweep body at its fixtures' bar (tier 4): PySCF's
+    //! The localization's numbers at its fixtures' bars (tier 4).
+    //!
+    //! **Pipek-Mezey over Mulliken populations.** The sweep body: PySCF's
     //! RHF S and occupied C of water (five orbitals, the schedule's
     //! padding) and borane (four) in cc-pVDZ, and PySCF's Pipek-Mezey of
     //! them over Mulliken populations at both exponents, `tests/data/pm_*.npy`,
@@ -606,6 +591,33 @@ pub(crate) mod tests {
     //! `2e-12` absolute, both codes within their own last change of the
     //! maximum (here `functional_tolerance = 1e-13`, PySCF's `conv_tol =
     //! 1e-12`), each converging at least linearly.
+    //!
+    //! **The IBOs.** PySCF's RHF occupied C of water and ethylene (eight
+    //! orbitals, a C=C double bond) in cc-pVDZ, in the tree's AO
+    //! normalization, and PySCF's IAOs over MINAO and its IBOs of them at both
+    //! exponents (`lo.iao.iao`, `lo.ibo.ibo` driven to a maximum),
+    //! `tests/data/ibo_*`, written by `tests/data/ibo_reference.py`. The probe
+    //! builds the IAOs from that C over the tree's own S, X and MINAO
+    //! overlaps, as the step does, and localizes over them. The bars, by
+    //! analysis, one run:
+    //!
+    //! - the fixture's guard: `Cᵀ S C = I` to `1e-10` under the tree's S, the
+    //!   orbitals' own S-orthonormality at PySCF's convergence; a changed
+    //!   basis document or geometry fails it, naming the command;
+    //! - the IAO charges and L before, the IAOs alone, at `1e-10`
+    //!   (absolute, relative): S1's condition `κ ≤ 1e3` here amplifies the
+    //!   inverses' and the two Löwdin roots' rounding to `κ n ε`, about
+    //!   `3e-12`, carried into sums of at most 48 populations;
+    //! - L after: that, and `2 (τ_L + τ_ref)`, each code within its own last
+    //!   change of the maximum (`functional_tolerance = 1e-13`, PySCF's
+    //!   `conv_tol = 1e-12`);
+    //! - each IBO's IAO population per atom at `1e-5`: a maximum missed by
+    //!   `ΔL` is a rotation of `sqrt(2 ΔL / c)`, about `7e-6` at the
+    //!   smallest curvature `c` of 0.1 between bonds, and a population moves
+    //!   at most that. Orbitals on one atom (a population of 0.95 or more:
+    //!   cores and water's lone pairs) rotate among themselves at no cost in
+    //!   L, so only their set is fixed: they are compared by their summed
+    //!   populations, atom by atom; the rest are matched one to one.
     #![allow(
         clippy::disallowed_methods,
         reason = "a test reads its fixtures on the host, outside any step's run"
@@ -615,15 +627,18 @@ pub(crate) mod tests {
         reason = "a test's host data, outside any step's run"
     )]
 
+    use super::iao::IaoSpans;
     use super::*;
     use std::path::{Path, PathBuf};
 
-    use fb_core_gpu::budget::{Backing, DeviceBuf};
-    use fb_core_gpu::flow::{Dag, Executor};
+    use fb_core_gpu::budget::{Backing, DeviceBuf, Span};
+    use fb_core_gpu::flow::{Bus, Dag, Executor, unpack_lower_in_place};
+    use serde_json::Value;
 
     use crate::bus::Config;
 
-    /// The probe: the fixture's S and C uploaded, one block localized.
+    /// The probe: the fixture's C uploaded, and S under Pipek-Mezey; one
+    /// block localized, over the IAOs under `mode = "ibo"`.
     #[derive(Clone, Copy)]
     pub(crate) struct ProbeStep;
 
@@ -632,6 +647,24 @@ pub(crate) mod tests {
         s: DeviceBuf<f64>,
         c_host: HeapSlab<f64>,
         info: Option<BlockInfo>,
+        minimal: Option<Minimal>,
+        /// `C_IAO` of the fixture's C, `m_min × m`.
+        c_iao: HeapSlab<f64>,
+    }
+
+    /// The probe's layout, the step's order: the IAOs' tenants under "ibo",
+    /// the block's, the fixture's C and ε staged, S's staging, `C_IAO`'s.
+    fn probe_layout(
+        shared: &Shared,
+        minimal: Option<&Minimal>,
+        lwork: usize,
+    ) -> (Layout, Layout, Option<IaoSpans>, BlockSpans) {
+        let dims = &shared.dims;
+        let (n, m, mm) = (dims.n_ao, dims.n_beta, minimal.map_or(0, Minimal::n));
+        let (mut dev, mut pin) = (Layout::new(), Layout::new());
+        let iao = minimal.map(|_| iao_layout(&mut dev, &mut pin, (n, mm, m), lwork));
+        let block = block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
+        (dev, pin, iao, block)
     }
 
     fn data(file: &str) -> PathBuf {
@@ -654,7 +687,7 @@ pub(crate) mod tests {
     impl Step<MainBus> for ProbeStep {
         const NAME: &'static str = "localization probe";
         type Output = ProbeOutput;
-        type Reads = ();
+        type Reads = (OverlapStep, OrthogonalizerStep);
         type Request = ();
 
         fn slot(bus: &MainBus) -> &Slot<ProbeOutput> {
@@ -668,10 +701,13 @@ pub(crate) mod tests {
         fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
             let dims = &shared.dims;
             let (n, m) = (dims.n_ao, dims.n_beta);
-            let (mut dev, mut pin) = (Layout::new(), Layout::new());
-            block_layout(&mut dev, &mut pin, n, dims.n_atom, m);
+            let ibo = shared.options::<LocalizationStep>().mode == options::LocalizationMode::Ibo;
+            let minimal = ibo.then(|| Minimal::place(shared)).transpose()?;
+            let mm = minimal.as_ref().map_or(0, Minimal::n);
+            let lwork = syevd_lwork([m, mm], |r| shared.syevd_lwork(budget, r))?;
+            let (mut dev, mut pin, _, _) = probe_layout(shared, minimal.as_ref(), lwork);
             let _: (Span<f64>, Span<f64>) = (dev.span(n * m + m), pin.span(n * m + m));
-            let _: Span<f64> = pin.span(n * n);
+            let _: (Span<f64>, Span<f64>) = (pin.span(n * n), pin.span(mm * m));
             budget.scratch(GPU0, Kind::Device, dev.bytes());
             budget.scratch(GPU0, Kind::Pinned, pin.bytes());
             budget.locks([LockId::Gpu(GPU0)]);
@@ -679,6 +715,8 @@ pub(crate) mod tests {
                 s: budget.device(GPU0, n * n),
                 c_host: budget.heap(n * m),
                 info: None,
+                minimal,
+                c_iao: budget.heap(mm * m),
             })
         }
 
@@ -692,42 +730,74 @@ pub(crate) mod tests {
             let shared = view.shared();
             let (n, m) = (shared.dims.n_ao, shared.dims.n_beta);
             let name = case(shared);
-            let (s, _) = fixture(&format!("pm_{name}_s"));
-            let (c, shape) = fixture(&format!("pm_{name}_c"));
+            let (ibo, mm) = (
+                out.minimal.is_some(),
+                out.minimal.as_ref().map_or(0, Minimal::n),
+            );
+            let (c, shape) = fixture(&format!("{}_{name}_c", if ibo { "ibo" } else { "pm" }));
             assert_eq!(shape, [n, m], "{name}: the fixture's C");
-            let (mut dev, mut pin) = (Layout::new(), Layout::new());
-            let spans = block_layout(&mut dev, &mut pin, n, shared.dims.n_atom, m);
-            // The fixture's C and its orbital energies, staged, and S's
-            // staging, after the block's own tenants.
-            let (input, h_input) = (dev.span::<f64>(n * m + m), pin.span::<f64>(n * m + m));
-            let s_span = pin.span::<f64>(n * n);
             let gpu = held.gpu(GPU0);
-            let mut staged_s = scratch.pinned(GPU0, s_span);
-            staged_s.copy_from_slice(&s);
-            drop(gpu.stream().upload(&mut out.s, staged_s)?);
+            let lwork = syevd_lwork([m, mm], |r| gpu.syevd_lwork(r))?;
+            let (mut dev, mut pin, iao, spans) = probe_layout(shared, out.minimal.as_ref(), lwork);
+            // The fixture's C and its orbital energies, staged, S's staging
+            // and C_IAO's, after the block's own tenants.
+            let (input, h_input) = (dev.span::<f64>(n * m + m), pin.span::<f64>(n * m + m));
+            let (s_span, h_c_iao) = (pin.span::<f64>(n * n), pin.span::<f64>(mm * m));
+            if !ibo {
+                let (s, _) = fixture(&format!("pm_{name}_s"));
+                let mut staged_s = scratch.pinned(GPU0, s_span);
+                staged_s.copy_from_slice(&s);
+                drop(gpu.stream().upload(&mut out.s, staged_s)?);
+            }
             // The fixture has no orbital energies: zero keeps the order.
             let mut staged = scratch.pinned(GPU0, h_input);
             staged[..n * m].copy_from_slice(&c);
             staged[n * m..].fill(0.0);
             let mut input = scratch.device(GPU0, input);
             drop(gpu.stream().upload(&mut input, staged)?);
-            let info = localize_block(
+            let overlap = view.read(OverlapStep);
+            let c_iao = match (iao, &out.minimal) {
+                (Some(spans), Some(minimal)) => {
+                    let x = view.read(OrthogonalizerStep);
+                    let (s, c) = ((overlap.s(), x.x()), part(&input, 0, n * m));
+                    let c_iao = intrinsic_atomic_orbitals(
+                        gpu,
+                        shared,
+                        scratch,
+                        spans,
+                        minimal,
+                        s,
+                        &c,
+                        (n, m),
+                    )?;
+                    Some((c_iao, &minimal.basis))
+                }
+                _ => None,
+            };
+            let info = localize_over(
                 gpu,
                 shared,
                 scratch,
                 spans,
                 &Block {
                     options: shared.options::<LocalizationStep>(),
-                    s: &out.s,
+                    s: if ibo { overlap.s() } else { &out.s },
                     c: &part(&input, 0, n * m),
                     epsilon: &part(&input, n * m, m),
                     n,
                     m,
                 },
+                c_iao.as_ref().map(|(c, basis)| (c, *basis)),
                 &mut out.c_host,
                 None,
             )?;
             out.info = Some(info);
+            if let Some((c_iao, _)) = &c_iao {
+                let read = gpu
+                    .stream()
+                    .download(scratch.pinned(GPU0, h_c_iao), c_iao)?;
+                out.c_iao.copy_from_slice(&read.sync()?);
+            }
             Ok(())
         }
         fn load(
@@ -750,11 +820,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// L before and after of the case's fixture at `exponent`.
-    fn localize(case: &str, exponent: i32) -> (f64, f64, usize) {
+    /// The probe over the case's fixture at `exponent` in `mode`, read by
+    /// `read`.
+    fn probe<T>(
+        case: &str,
+        exponent: i32,
+        mode: &str,
+        read: impl Fn(&ProbeOutput, &Shared) -> T,
+    ) -> T {
         let text = format!(
             "[molecule]\nxyz = \"{case}.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-             [scf.localization]\nexponent = {exponent}\nfunctional_tolerance = 1e-13\n"
+             [scf.localization]\nexponent = {exponent}\nfunctional_tolerance = 1e-13\n\
+             mode = \"{mode}\"\n"
         );
         let config = Config::parse(
             &text,
@@ -762,6 +839,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         let mut dag = Dag::new();
+        dag.add(OverlapStep);
+        dag.add(OrthogonalizerStep);
         dag.add(ProbeStep);
         let plan = dag
             .build(MainBus::setup(config, Backing::Real).unwrap())
@@ -769,9 +848,15 @@ pub(crate) mod tests {
         let executor = Executor::new(2);
         plan.budget(&executor).unwrap();
         plan.execute(&executor).unwrap();
-        let out = plan.output(ProbeStep);
-        let info = out.info.as_ref().unwrap();
-        (info.before, info.after, info.sweeps)
+        read(&plan.output(ProbeStep), plan.bus().shared())
+    }
+
+    /// L before and after of the case's fixture at `exponent`.
+    fn localize(case: &str, exponent: i32) -> (f64, f64, usize) {
+        probe(case, exponent, "pipek_mezey", |out, _| {
+            let info = out.info.as_ref().unwrap();
+            (info.before, info.after, info.sweeps)
+        })
     }
 
     /// L before and after against PySCF's, for water's odd count and
@@ -804,5 +889,219 @@ pub(crate) mod tests {
                 assert!(sweeps >= 1, "{case} p={p}: no sweep");
             }
         }
+    }
+
+    /// `a b`, `a` `r × k` and `b` `k × c`, column-major; `aᵀ b` with `t`.
+    fn mul(a: &[f64], b: &[f64], (r, k, c): (usize, usize, usize), t: bool) -> Vec<f64> {
+        let at = |i: usize, l: usize| if t { a[l + k * i] } else { a[i + r * l] };
+        let mut out = vec![0.0; r * c];
+        for j in 0..c {
+            for i in 0..r {
+                out[i + r * j] = (0..k).map(|l| at(i, l) * b[l + k * j]).sum();
+            }
+        }
+        out
+    }
+
+    /// Each orbital's population on each atom, orbital by atom, of the
+    /// columns of `c_iao` (`mm × m`) over the atoms' function `offsets`.
+    fn populations(c_iao: &[f64], mm: usize, offsets: &[usize]) -> Vec<Vec<f64>> {
+        let column = |i: usize| &c_iao[mm * i..mm * (i + 1)];
+        let on = |i: usize, a: usize| {
+            column(i)[offsets[a]..offsets[a + 1]]
+                .iter()
+                .map(|v| v * v)
+                .sum()
+        };
+        (0..c_iao.len() / mm)
+            .map(|i| (0..offsets.len() - 1).map(|a| on(i, a)).collect())
+            .collect()
+    }
+
+    /// The largest elementwise difference of two population lists, orbitals
+    /// on one atom summed atom by atom and the rest matched one to one, each
+    /// to the nearest left.
+    fn population_miss(ours: &[Vec<f64>], want: &[Vec<f64>]) -> f64 {
+        let n_atom = want[0].len();
+        let dominant = |q: &[f64]| (0..n_atom).find(|&a| q[a] >= 0.95);
+        let split = |list: &[Vec<f64>]| {
+            let mut sums = vec![vec![0.0; n_atom]; n_atom];
+            let mut rest = Vec::new();
+            for q in list {
+                match dominant(q) {
+                    Some(a) => sums[a].iter_mut().zip(q).for_each(|(s, v)| *s += v),
+                    None => rest.push(q.clone()),
+                }
+            }
+            (sums, rest)
+        };
+        let ((our_sums, mut ours), (sums, want)) = (split(ours), split(want));
+        assert_eq!(ours.len(), want.len(), "the orbitals on two atoms or more");
+        let diff = |a: &[f64], b: &[f64]| {
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f64::max)
+        };
+        let mut miss = (0..n_atom)
+            .map(|a| diff(&our_sums[a], &sums[a]))
+            .fold(0.0, f64::max);
+        for q in &want {
+            let (k, d) = (0..ours.len())
+                .map(|k| (k, diff(&ours[k], q)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            miss = miss.max(d);
+            ours.swap_remove(k);
+        }
+        miss
+    }
+
+    /// The IAO charges, L before and after, and each IBO's IAO populations
+    /// against PySCF's, for water and ethylene at both exponents: the
+    /// module's bars. Catches an IAO construction off by a term or a
+    /// normalization (the charges), populations over the wrong functions or
+    /// atoms (L before), and the IBO sweep's objective (L after and the
+    /// populations). Needs a GPU.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn the_ibos_match_pyscfs_over_minao() {
+        let reference: Value = serde_json::from_str(
+            &std::fs::read_to_string(data("ibo_reference").with_extension("json")).unwrap(),
+        )
+        .unwrap();
+        let command = reference["provenance"]["command"].as_str().unwrap();
+        for case in ["h2o", "ethylene"] {
+            let want = &reference["cases"][case];
+            for record in want["exponents"].as_array().unwrap() {
+                let p = record["exponent"].as_i64().unwrap() as i32;
+                let floats = |v: &Value| -> Vec<f64> {
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|x| x.as_f64().unwrap())
+                        .collect()
+                };
+                let (guard, charges, before, after, pops) = probe(case, p, "ibo", |out, shared| {
+                    let (n, m) = (shared.dims.n_ao, shared.dims.n_beta);
+                    let minimal = out.minimal.as_ref().unwrap();
+                    let mm = minimal.n();
+                    let mut s = fb_integrals_host::s_overlap::overlap(&shared.basis);
+                    s.resize(n * n, 0.0);
+                    unpack_lower_in_place(n, &mut s);
+                    let (c, _) = fixture(&format!("ibo_{case}_c"));
+                    let gram = mul(&c, &mul(&s, &c, (n, n, m), false), (m, n, m), true);
+                    let guard = (0..m * m)
+                        .map(|k| (gram[k] - f64::from(u8::from(k % (m + 1) == 0))).abs())
+                        .fold(0.0, f64::max);
+                    // The functions' offsets of each atom in MINAO.
+                    let basis = &minimal.basis;
+                    let offsets: Vec<usize> = (0..=shared.dims.n_atom)
+                        .map(|a| {
+                            if a < shared.dims.n_atom {
+                                basis.ao_offset_sphe(basis.atom_shell_offset(a as u32)) as usize
+                            } else {
+                                mm
+                            }
+                        })
+                        .collect();
+                    let q = populations(&out.c_iao, mm, &offsets);
+                    let charges: Vec<f64> = shared
+                        .molecule
+                        .atoms()
+                        .iter()
+                        .enumerate()
+                        .map(|(a, atom)| {
+                            let z = fb_basis::molecule::nuclear_charge(atom);
+                            f64::from(z) - 2.0 * q.iter().map(|row| row[a]).sum::<f64>()
+                        })
+                        .collect();
+                    // U = Cᵀ S C_local, the localized C_IAO = C_IAO U.
+                    let u = mul(&c, &mul(&s, &out.c_host, (n, n, m), false), (m, n, m), true);
+                    let local = mul(&out.c_iao, &u, (mm, m, m), false);
+                    let info = out.info.as_ref().unwrap();
+                    (
+                        guard,
+                        charges,
+                        info.before,
+                        info.after,
+                        populations(&local, mm, &offsets),
+                    )
+                });
+                assert!(
+                    guard <= 1e-10,
+                    "{case}: |Cᵀ S C - I| = {guard:e} under the tree's S; write the fixtures again: \
+                     {command}"
+                );
+                let want_charges = floats(&want["iao_charges"]);
+                let charge_miss = charges
+                    .iter()
+                    .zip(&want_charges)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f64::max);
+                let (want_before, want_after) = (
+                    record["functional_before"].as_f64().unwrap(),
+                    record["functional_after"].as_f64().unwrap(),
+                );
+                let miss_before = (before - want_before).abs() / want_before;
+                let miss_after = (after - want_after).abs();
+                let want_pops: Vec<Vec<f64>> = record["populations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(floats)
+                    .collect();
+                let pop_miss = population_miss(&pops, &want_pops);
+                println!(
+                    "{case} p={p}: |dq| {charge_miss:.1e}, |dL before| {miss_before:.1e} relative, \
+                     |dL after| {miss_after:.1e}, |dQ| {pop_miss:.1e}"
+                );
+                assert!(
+                    charge_miss <= 1e-10,
+                    "{case}: IAO charges {charges:?} vs {want_charges:?}"
+                );
+                assert!(
+                    miss_before <= 1e-10,
+                    "{case} p={p}: L before {before} vs {want_before}"
+                );
+                assert!(
+                    miss_after <= 1e-10 + 2.0 * (1e-13 + 1e-12),
+                    "{case} p={p}: L after {after} vs {want_after}"
+                );
+                assert!(
+                    pop_miss <= 1e-5,
+                    "{case} p={p}: populations {pops:?} vs {want_pops:?}"
+                );
+            }
+        }
+    }
+
+    /// MINAO carries no potassium: `mode = "ibo"` over KH is refused at its
+    /// budget, `Unsupported`, naming the element, before anything runs.
+    #[test]
+    fn an_element_minao_lacks_is_refused_by_name() {
+        let dir = std::env::temp_dir().join(format!("fb_ibo_potassium_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kh.xyz"), "2\n\nK 0 0 0\nH 0 0 2.24\n").unwrap();
+        let text = "[molecule]\nxyz = \"kh.xyz\"\n[basis]\nname = \"def2-svp\"\n\
+                    [eri]\naux_basis = \"def2-universal-jkfit\"\n[scf]\n\
+                    [scf.localization]\nmode = \"ibo\"\n";
+        let config = Config::parse(text, &dir).unwrap();
+        let plan = crate::plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
+        let Err(error) = plan.budget(&Executor::new(2)) else {
+            panic!("potassium is refused");
+        };
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            error.kind,
+            fb_core::error_handling::ErrorKind::Unsupported,
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("MINAO carries no K (Z = 19)"),
+            "{}",
+            error.message
+        );
     }
 }

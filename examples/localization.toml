@@ -14,7 +14,7 @@ name = "cc-pvdz"
 aux_basis = "cc-pvdz-jkfit"
 
 [scf.localization]         # the localization after the SCF; makes [scf], the run's method; every key optional, these are the defaults
-mode = "pipek_mezey"          # the only mode ported; "ibo" is refused
+mode = "pipek_mezey"          # or "ibo": over the intrinsic atomic orbitals (Knizia's at exponent = 4)
 max_sweeps = 64               # sweeps before MaxIterationsExceeded
 functional_tolerance = 1e-10  # |dL| over a sweep under which it converged
 rotation_gain_threshold = 1e-14  # a pair gaining no more than this is not rotated

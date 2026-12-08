@@ -518,7 +518,7 @@ fn an_impossible_multiplicity_and_an_unknown_key_name_the_file_and_line() {
 /// `[hessian]` out of range, each refusal naming the file and its table's
 /// line, whatever line the key is on; and `[metric] write` beside the
 /// conventional mode, whose metric holds nothing, naming `[eri]`'s line.
-/// The rows past the first four each alone catch a check dropped from
+/// The rows past the first three each alone catch a check dropped from
 /// setup: a localization of no sweep, a negative localization tolerance, a
 /// CPHF of no iteration, and a conventional run asked to write a metric
 /// file it never fills, each set up rather than refused.
@@ -547,13 +547,6 @@ fn an_optional_tables_refusal_names_the_file_and_the_tables_line() {
             8,
             ErrorKind::InvalidConfig,
             "[scf.localization] exponent is 3",
-        ),
-        (
-            "localization_ibo.toml",
-            format!("{eri}[scf]\n[scf.localization]\nmode = \"ibo\"\n"),
-            8,
-            ErrorKind::Unsupported,
-            "[scf.localization] mode = \"ibo\"",
         ),
         (
             "localization_sweeps.toml",
