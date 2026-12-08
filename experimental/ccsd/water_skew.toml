@@ -1,0 +1,22 @@
+# water.toml at a skewed water with no symmetry, so every component of
+# the gradient is checked, none zero by symmetry.
+calculation = "gradient"
+output = ".run/water_skew"  # relative to this file; refused if it exists (run.sh clears it)
+
+[molecule]
+xyz = "water_skew.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0       # keep every pair: the reference fits unscreened
+
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[mo_store]
+write = true                  # mo_store_oo.npy, mo_store_vo.npy, mo_store_vv.npy

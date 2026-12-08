@@ -61,7 +61,7 @@ pub struct Step {
     pub norm: f64,
 }
 
-pub struct Outcome {
+pub struct Outcome<'g> {
     /// The MP2 correlation energy of the starting amplitudes.
     pub mp2: f64,
     /// The CCSD correlation energy.
@@ -71,17 +71,27 @@ pub struct Outcome {
     /// Seconds: integrals built, the iterations.
     pub time_integrals: f64,
     pub time_iterations: f64,
+    /// What the gradient goes on from: the integrals, the orbital
+    /// energies and the converged amplitudes, on the device.
+    pub eris: Eris<'g>,
+    pub eps: Tensor<'g>,
+    pub t1: Tensor<'g>,
+    pub t2: Tensor<'g>,
 }
 
-/// The seven integral blocks on the device.
-struct Eris<'g> {
-    oooo: Tensor<'g>,
-    ovoo: Tensor<'g>,
-    oovv: Tensor<'g>,
-    ovvo: Tensor<'g>,
-    ovov: Tensor<'g>,
-    ovvv: Tensor<'g>,
-    vvvv: Tensor<'g>,
+/// The seven integral blocks on the device, and the fitted blocks they
+/// were built from, `boo[Q][i][j]`, `bov[Q][i][a]`, `bvv[Q][a][b]`.
+pub struct Eris<'g> {
+    pub oooo: Tensor<'g>,
+    pub ovoo: Tensor<'g>,
+    pub oovv: Tensor<'g>,
+    pub ovvo: Tensor<'g>,
+    pub ovov: Tensor<'g>,
+    pub ovvv: Tensor<'g>,
+    pub vvvv: Tensor<'g>,
+    pub boo: Tensor<'g>,
+    pub bov: Tensor<'g>,
+    pub bvv: Tensor<'g>,
 }
 
 impl<'g> Eris<'g> {
@@ -103,6 +113,9 @@ impl<'g> Eris<'g> {
             ovov: block("Qia,Qjb->iajb", &bov, &bov, &[o, v, o, v])?,
             ovvv: block("Qia,Qbc->iabc", &bov, &bvv, &[o, v, v, v])?,
             vvvv: block("Qab,Qcd->abcd", &bvv, &bvv, &[v, v, v, v])?,
+            boo,
+            bov,
+            bvv,
         })
     }
 }
@@ -118,14 +131,14 @@ fn energy(gpu: &Gpu, e: &Eris<'_>, t1: &Tensor<'_>, t2: &Tensor<'_>) -> Result<f
 }
 
 /// `τ = t2 + t1 ⊗ t1`, `τ_ijab = t2_ijab + t1_ia t1_jb`.
-fn tau<'g>(gpu: &'g Gpu, t1: &Tensor<'_>, t2: &Tensor<'_>) -> Result<Tensor<'g>> {
+pub fn tau<'g>(gpu: &'g Gpu, t1: &Tensor<'_>, t2: &Tensor<'_>) -> Result<Tensor<'g>> {
     let mut tau = gpu.copy(t2)?;
     gpu.einsum(1.0, "ia,jb->ijab", t1, t1, 1.0, &mut tau)?;
     Ok(tau)
 }
 
 /// `out += s · (tmp + tmp.transpose(1,0,3,2))`.
-fn add_symmetrized(gpu: &Gpu, s: f64, tmp: &Tensor<'_>, out: &mut Tensor<'_>) -> Result<()> {
+pub fn add_symmetrized(gpu: &Gpu, s: f64, tmp: &Tensor<'_>, out: &mut Tensor<'_>) -> Result<()> {
     gpu.add_permuted(s, "ijab->ijab", tmp, 1.0, out)?;
     gpu.add_permuted(s, "jiba->ijab", tmp, 1.0, out)
 }
@@ -250,14 +263,14 @@ fn update<'g>(
 
 /// Pulay's DIIS over the flattened amplitudes `[t1, t2]`, the error
 /// vector the update `t_new − t_old`, on the host.
-struct Diis {
+pub struct Diis {
     space: usize,
     vectors: Vec<Vec<f64>>,
     errors: Vec<Vec<f64>>,
 }
 
 impl Diis {
-    fn new(space: usize) -> Self {
+    pub fn new(space: usize) -> Self {
         Diis {
             space,
             vectors: Vec::new(),
@@ -267,7 +280,7 @@ impl Diis {
 
     /// Store `t` with its error and return the extrapolation, or `t` as
     /// it is while fewer than two vectors are stored or the solve fails.
-    fn push(&mut self, t: Vec<f64>, err: Vec<f64>) -> Vec<f64> {
+    pub fn push(&mut self, t: Vec<f64>, err: Vec<f64>) -> Vec<f64> {
         if self.space < 2 {
             return t;
         }
@@ -341,12 +354,12 @@ fn solve(n: usize, a: &mut [f64], b: &mut [f64]) -> Option<Vec<f64>> {
 }
 
 /// The CCSD correlation energy at `x`, from the MP2 amplitudes.
-pub fn ccsd(
-    gpu: &Gpu,
+pub fn ccsd<'g>(
+    gpu: &'g Gpu,
     x: &Inputs,
     opt: &Options,
     mut log: impl FnMut(usize, &Step),
-) -> Result<Outcome> {
+) -> Result<Outcome<'g>> {
     let (o, v) = (x.nocc, x.nvir);
     let start = std::time::Instant::now();
     let e = Eris::build(gpu, x)?;
@@ -398,5 +411,9 @@ pub fn ccsd(
         steps,
         time_integrals,
         time_iterations: start.elapsed().as_secs_f64(),
+        eris: e,
+        eps,
+        t1,
+        t2,
     })
 }

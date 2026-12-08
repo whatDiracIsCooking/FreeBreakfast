@@ -3,21 +3,34 @@ name = "fb-ccsd"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "The closed-shell DF-CCSD energy on one GPU, from an fb-steps run's MO store, started from the MP2 amplitudes"
+description = "The closed-shell DF-CCSD energy and its analytic nuclear gradient on one GPU, from an fb-steps run's MO store"
 
 [[bin]]
 name = "ccsd"
 path = "src/main.rs"
 
 [dependencies]
-# Only WarpWraps' C ABI: the runtime (stream, memory, copies) and BLAS
-# (dgemm). Nothing of the workspace is linked: the inputs come from a
-# free-breakfast run's files, so a change to the crates cannot break this
-# build. The element-wise kernels are ccsd.cu, compiled by build.rs.
+# WarpWraps' C ABI: the runtime (stream, memory, copies) and BLAS (dgemm),
+# which the energy, Λ, the densities and the response use directly. The
+# element-wise kernels are ccsd.cu, compiled by build.rs.
 wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
     "runtime_api",
     "blas",
 ] }
+# The gradient's derivative integrals alone (src/derivatives.rs): the
+# molecule and bases placed as the binary places them, the host
+# one-electron and metric derivatives, and EriManager's fit and pass two
+# on the GPU, in a plan of two steps. The energy reads only the run's files.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-core-gpu = { path = "../../core/gpu" }
+fb-integrals = { path = "../../integrals/gpu" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io = { path = "../../io" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
 
 [profile.release]
 debug = 1
