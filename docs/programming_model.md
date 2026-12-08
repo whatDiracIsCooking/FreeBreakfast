@@ -388,7 +388,7 @@ stays in its module's crate.
   stability check's Davidson over `fb_scf::OrbitalHessian`'s product, at
   one root, its eigenvector the one followed, and `[stability]`'s
   `tolerance` and `max_iterations` (their
-  defaults with no table; `fb-scf`'s `follow::Follower::lowest`, the
+  defaults with no table; `fb-orbital-opt`'s `follow::Follower::lowest`, the
   hook a second-order loop calls for M's lowest pairs, handed M as an
   `fb_recipes::LinearOperator`, its diagonal's inverse and a start). A lowest
   eigenvalue λ under `−tolerance` is followed: the orbitals are rotated
@@ -619,14 +619,14 @@ stays in its module's crate.
   defaults to 1: the verdict rests on the lowest root, and gly10's next
   roots are a band within 0.9 mEh that the gaps' preconditioner does not
   separate in 100 iterations (#2502). The Davidson starts from a block,
-  `fb_scf::davidson_start`'s: the unit vectors of the smallest gaps (the
-  roots, at least three) and one all-pairs vector, `(ε_a − ε_i)⁻¹` off
-  them, normalised. Nonzero on every pair, it overlaps every symmetry
-  block, where unit vectors alone can miss the block of the lowest
-  eigenvector: from one smallest-gap unit vector, F2 at 3.0 Å's saddle
-  point read stable (0.3507 Eh) against its −1.17e-2 Eh mode. The block's
-  extra pairs are search space, carried in the subspace and never
-  reported or converged. The solution is stable when the
+  `fb_orbital_opt::follow::davidson_start`'s: the unit vectors of the
+  smallest gaps (the roots, at least three) and one all-pairs vector,
+  `(ε_a − ε_i)⁻¹` off them, normalised. Nonzero on every pair, it
+  overlaps every symmetry block, where unit vectors alone can miss the
+  block of the lowest eigenvector: from one smallest-gap unit vector, F2
+  at 3.0 Å's saddle point read stable (0.3507 Eh) against its −1.17e-2
+  Eh mode. The block's extra pairs are search space, carried in the
+  subspace and never reported or converged. The solution is stable when the
   lowest eigenvalue is above `−tolerance`, the Davidson's residual
   tolerance too, and unstable at once when the lowest Ritz value is under
   it: by Cauchy interlacing a Ritz value bounds the lowest eigenvalue

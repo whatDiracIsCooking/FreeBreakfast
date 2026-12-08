@@ -112,8 +112,10 @@ included) stands on `core/host`, and `io` on `basis` and `core/host`;
 `core/kernel_abi` on `core/host`; `stamps` on `basis` and `core/host`;
 `tools/stamps` on `stamps`, `io`, `basis` and `core/host`; `integrals/host` on
 `basis`, `core/host`, `libm` and rayon; `integrals/gpu` on `basis`, `core/gpu`,
-`recipes/gpu`, `integrals/sys` and `core/host`; `scf/gpu` on `core/gpu`, `core/host`,
-`recipes/gpu` and `integrals/gpu`; and `mp2/gpu` on `basis`,
+`recipes/gpu`, `integrals/sys` and `core/host`; `orbital_opt/gpu` on
+`core/gpu`, `recipes/gpu` and `core/host`; `scf/gpu` on `basis`,
+`core/gpu`, `core/host`, `recipes/gpu`, `integrals/gpu` and
+`orbital_opt/gpu`; and `mp2/gpu` on `basis`,
 `core/kernel_abi`, `core/gpu`, `integrals/gpu` and `core/host`.
 
 Each module's doc comment has the full C++-to-Rust table. Some C++ has no

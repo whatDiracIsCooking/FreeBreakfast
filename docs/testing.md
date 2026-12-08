@@ -1876,13 +1876,14 @@ hold it:
 Each crate whose tests take differences keeps the helper in its own
 `tests/common/fd.rs`: `fb-integrals`' kernel tests
 (`three_center_gradient.rs`, `three_center_hessian.rs`, #2385, and
-`three_center_cubic.rs`, #2798), its explicit Hessian pass (#2506) and the
-cubic's explicit and first-order passes (`df_hessian_device.rs`,
+`three_center_cubic.rs`, #2798), its DF gradient pass, its explicit
+Hessian pass (#2506) and the cubic's explicit and first-order passes
+(`df_gradient_device.rs`, `df_hessian_device.rs`,
 `cubic_explicit_device.rs`, `cubic_first_order_device.rs`),
 `fb-integrals-host`'s integral gradients, one-electron and metric Hessians
 and their third derivatives (`one_electron_cubic.rs`,
-`df_metric_cubic.rs`), and `fb-steps`' DF gradient pass and whole Hessian
-(#2506) and the cubic's fit pass (`df_cubic_device.rs`).
+`df_metric_cubic.rs`), and `fb-steps`' whole Hessian (#2506) and the
+cubic's fit pass (`hessian_device.rs`, `df_cubic_device.rs`).
 
 Where the difference is of a whole calculation, the binary's run at each
 displaced geometry rather than one call or step a test can make, its
