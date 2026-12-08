@@ -34,7 +34,7 @@
 
 mod common;
 
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{EriStep, MainBus, MetricStep, ScfStep, plan, run};
 
@@ -436,7 +436,9 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
 /// B, budgets to the run's table, text for text, and so to its resident
 /// rows and the host bytes it gives back; the dry budget with no card
 /// does not, since it counts the SCF's and the orthogonalizer's syevd
-/// work buffers as zero. The budget on the card allocates nothing: no
+/// work buffers as zero: their device scratch is smaller, and as many
+/// rows or more fit (the three share gpu0's lock, so the ERI's scratch
+/// may cover theirs, `docs/memory.md`, "Step scratch"). The budget on the card allocates nothing: no
 /// allocation by its ledger, the tree's one way onto the device, and on an
 /// AMD card no more of this process's VRAM ([`amdgpu_process_vram`]) after
 /// budget mode than before it, so no library's either. On CUDA nothing
@@ -475,16 +477,27 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         let ledger = plan.bus().ledger();
         let eri = plan.output(EriStep);
         let eri = eri.fitted().unwrap();
+        let scratch: Vec<u64> = ["orthogonalizer", "scf"]
+            .into_iter()
+            .map(|step| {
+                ledger
+                    .regions()
+                    .into_iter()
+                    .find(|r| r.gpu == 0 && r.kind == Kind::Device && r.step == step)
+                    .map_or(0, |r| r.bytes)
+            })
+            .collect();
         (
             ledger.table(),
             ledger.allocations(),
             (ledger.remainder(0), ledger.device_total(0)),
             (eri.n_aux() as u64, (eri.n_col() * 8) as u64),
             (ledger.given_back("eri"), ledger.heap_total()),
+            scratch,
         )
     };
     // The cap: what the plan holds beside B's rows, and 8 MiB more.
-    let (_, _, (all, total), _, (_, all_heap)) = budgeted(Backing::Cards, None);
+    let (_, _, (all, total), _, (_, all_heap), _) = budgeted(Backing::Cards, None);
     let cap_mib = (total - all).div_ceil(1 << 20) + 8;
     let cards = budgeted(Backing::Cards, Some(cap_mib));
     let run = budgeted(Backing::Real, Some(cap_mib));
@@ -515,9 +528,18 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         "the heap holds the rows that stream"
     );
     assert!(dry.0.contains("cards: none read"), "{}", dry.0);
+    for (step, (d, c)) in ["orthogonalizer", "scf"]
+        .into_iter()
+        .zip(dry.5.iter().zip(&cards.5))
+    {
+        assert!(
+            d < c,
+            "with no card {step}'s work buffer counts zero: {d} against {c}"
+        );
+    }
     assert!(
-        rows_of(dry.2) > rows,
-        "with no card the work buffers count zero and more rows fit: {} against {rows}",
+        rows_of(dry.2) >= rows,
+        "with no card as many rows fit: {} against {rows}",
         rows_of(dry.2)
     );
 }
