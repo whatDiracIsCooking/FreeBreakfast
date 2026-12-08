@@ -1,24 +1,25 @@
 # Rust rebuild: a step
 
-**This page is a contract written before its code.** It states what a step
-is once the refactor's second milestone (config and `Step`) has landed, and
-how to write one. That milestone is built against it. At the refactor's
-close-out the page is renamed `docs/step.md` and rewritten to what was
-built; until then, where it and the code disagree, look at the state each
-item carries:
+**This page is the step's home.** It was written before its code, as the
+contract the refactor's second milestone (config and `Step`) was built
+against, and states what a step is now that milestone has landed, and how
+to write one. At the refactor's close-out, after its fourth milestone, the
+page is renamed `docs/step.md`. Each item carries its state:
 
-- **today**: the item is on main as described, and the page describes it.
-- **milestone 2**: the item is not built. The page is its specification,
-  and nothing on main has it.
+- **built**: the item is on main as described, with the PR or issue that
+  built it.
+- **a later milestone's**: the item is not built, and the page is its
+  specification; the item names the milestone that builds it.
 
-The step has four partial homes that describe today's code and stay as
-they are until the close-out: [`design.md`](design.md), "A step's design";
-[`programming_model.md`](programming_model.md), "Steps on rustflow",
-"Granularity"; [`step_files.md`](step_files.md), the files; and
-[`testing.md`](testing.md), "The steps' tests". This page becomes the one
-home, and those four then cite it. Each rule it states has a row in
-[`rules.md`](rules.md), "The step contract", marked unenforced until the
-PR that builds the rule's feature ships its check
+The four pages that described the step before it cite it rather than
+restate it: [`design.md`](design.md), "A step's design", for the questions
+every feature answers; [`programming_model.md`](programming_model.md),
+"Steps on rustflow", for the layer the steps run on, and "Granularity";
+[`step_files.md`](step_files.md) for what each step writes and the rules
+of a load; and [`testing.md`](testing.md), "The steps' tests", for the
+facilities the steps' tests use. Each rule this page states has a row in
+[`rules.md`](rules.md), "The step contract", with its check, or marked
+unenforced naming the milestone that builds the rule's feature
 ([`rules.md`](rules.md), "Enforced at birth").
 
 It is written for someone adding a step or converting one: the definition,
@@ -29,26 +30,28 @@ the steps of writing one.
 ## What a step is
 
 **A step is one node of the run's DAG: one name, one config table, one
-slot on the bus, a budget and a body** (today;
-[`programming_model.md`](programming_model.md), "Steps on rustflow"). Its
-`Output` is what outlives it. The steps it reads are a type, `Reads`, and
+slot on the bus, a budget and a body.** Its
+`Output` is what outlives it, behind a lock used plainly: the owner
+writes, a reader reads. The steps it reads are a type, `Reads`, and
 the DAG's edges are those and nothing else. It runs or it loads its files,
 and either way it ends with its `Output` filled for every reader and the
 files it writes complete on disk.
 
 **A feature is a step only if** another step reads its `Output`, its
-`Output` carries over a replay, or it has a config table of its own
-(today; [`design.md`](design.md), "A step's design"). Otherwise it is code
-inside the step that needs it.
+`Output` carries over a replay, or it has a config table of its own.
+Otherwise it is code inside the step that needs it, in that step's
+module's crate, and the design questions are asked of that step.
 
 **A step is the smallest unit with its own budget and no host sync inside
-its body** (today; [`programming_model.md`](programming_model.md),
-"Granularity"). A computation that must wait on the host for part of
-itself is two steps, the wait the edge between them. The named exceptions
-stand: a solver's flag read after the last enqueue, the ERI ring's wait on
-one ring buffer's copy, and a loop's read of its turn's scalars. Beside
-the first sits `write`'s read of a device array for its file ("compute,
-load and write").
+its body.** A computation that must wait on the host for part of itself
+is two steps, the wait the edge between them, which the wrapper's sync
+after the body provides. The named exceptions stand, each an `allow` at
+its call ([`programming_model.md`](programming_model.md), "Granularity"):
+a solver's flag read after the last enqueue, the ERI ring's wait on one
+ring buffer's copy, and a loop's read of its turn's scalars. Beside the
+first sits `write`'s read of a device array for its file ("compute, load
+and write"). A chain of launches on one stream is not a sync, so it stays
+one step.
 
 **What a step is not:**
 
@@ -74,10 +77,10 @@ issue that scopes it before the code
 ([`design.md`](design.md), "Where a design lives"). Each row has the
 three parts every question in [`design.md`](design.md) has: what the step
 answers, where the answer is recorded, and what checks it. The first table
-is what a step needs to run at all; its rows exist today, and
-[`design.md`](design.md), "A step's design", gives them at length with the
-questions this page does not repeat (what it computes, what it says about
-itself, what it documents). The second table is new with this page.
+is what a step needs to run at all, and
+[`design.md`](design.md), "A step's design", asks the questions this page
+does not repeat (what it computes, what it says about itself, what it
+writes, what it documents). The second table is what a step can exploit.
 
 ### What it needs
 
@@ -116,7 +119,7 @@ Two rules keep the second table honest:
 
 ## Targets and intermediates
 
-State: milestone 2. Built (#2924): the kind is `Entry::KIND`, a
+State: built (#2924): the kind is `Entry::KIND`, a
 `StepKind`, an intermediate unless the step sets another; closure planning
 reads `Energy` for the run's method (`Config::method`), and the write
 default (`Config::writes`) reads the kind.
@@ -156,7 +159,7 @@ Two facts of a method are all a step needs:
 
 ## Tables
 
-State: milestone 2, built (#2922, #2924). The `calculation` key is
+State: built (#2922, #2924). The `calculation` key is
 removed, and one is refused by name at its line, the message naming the
 tables that replace its value. A config's tables are the request, and
 `fb_steps::plan` is their closure over `Reads`, the tables mapped onto
@@ -228,8 +231,8 @@ load = true
   key of it.
 - **A flat property reports the run's method, no more and no less.**
   `[multipoles]` in an MP2 run writes the MP2 relaxed density's moments
-  alone; the SCF's beside them, which `Mp2MultipolesStep` writes today,
-  go.
+  alone. Not built: `Mp2MultipolesStep` still writes the SCF's moments
+  beside them, and the third milestone's property impls drop them.
 - **ROHF is an option of `[scf]`, not a method.** The SCF is one solver,
   one table, one step and one slot; the molecule's multiplicity picks the
   closed or the open shell, with no key. A property that does not support
@@ -278,7 +281,7 @@ the last row is.
 **Rule 1's listed exceptions**, each until the third milestone:
 
 - **A flat property table under MP2 requests a step that has a table of
-  its own today.** `[gradient]`, `[hessian]` and `[multipoles]` request
+  its own.** `[gradient]`, `[hessian]` and `[multipoles]` request
   `mp2_gradient`, `mp2_hessian` and `Mp2MultipolesStep`, by the `match`
   above, so under MP2 one table names a step of another name.
 - **`MultipolesStep` and `Mp2MultipolesStep` stay two types under one
@@ -286,9 +289,9 @@ the last row is.
 - **`[hessian] cross_pair_threshold`** stays in the sum's table though
   `df_hessian` reads it ("A key lives with its step").
 
-**Three steps gain a table.** `one_electron_cubic`, `df_cubic` and
-`cubic_response` have none today, though every other step has; each gets
-one, `load` and `write`, when `Options` lands.
+**Every step has a table.** `one_electron_cubic`, `df_cubic` and
+`cubic_response`, which had none, each have one, `load` and `write`
+(built, #2906).
 
 **A step's own refusals stay the step's.** The conventional mode's
 refusal moves out of `plan`'s list into each step that needs the fitted
@@ -310,10 +313,10 @@ would have to write the table that requests one. A key only one method's
 step reads sits in that step's table, and rule 4 refuses the table where
 the step is not planned.
 
-`[hessian]` is the case: it is the sum step's table and carries keys for
-three steps today. In milestone 2:
+`[hessian]` was the case: the sum step's table, it carried keys for
+three steps before the milestone, which moved them:
 
-| Key of `[hessian]` today | Read by | Where it goes |
+| Key of `[hessian]` before | Read by | Where it goes |
 |---|---|---|
 | `tolerance`, `max_iterations` | The response's CPHF | `[scf.response]` |
 | `mo_store_product`, `explicit_orbital_hessian` | The response, which requests the MO store from them | `[scf.response]` |
@@ -363,8 +366,9 @@ dotted table, not the head it made.
 A step implements two traits, split by what each may name, and no more.
 
 - **`fb_core_gpu::flow::Step`** holds the items the wrapper and the
-  planner call: today's, and `compute`, `load`, `write`, the optional
-  read, `demands` and the request type. It names no config, so `core/`
+  planner call: `NAME`, `Output`, `Reads` with its optional read,
+  `STREAMS`, `slot`, `placement`, `mem_budget`, `demands`, the request
+  type, `compute`, `load` and `write`. It names no config, so `core/`
   stays self-contained ([`design.md`](design.md), "What it depends on,
   and what depends on it").
 - **One trait of `fb-steps`** holds the items that name the config:
@@ -372,42 +376,45 @@ A step implements two traits, split by what each may name, and no more.
   `Entry`, in `steps/src/registry.rs`, with `Options` (#2906).
 
 **Signatures are the building PR's.** This page fixes each item's name,
-what it is handed and what it promises. The signatures it does not give
-(`View::read` of an optional read, `Dag::build` accepting an optional
-read of a step not planned, and how a reader requests a step from its
-options) are settled by the PR that builds each, which amends this page
-in the same PR; `demands`, the folded bytes on `Budget` and the request's
-on `Demands` and on `Budget` are settled ("Demands and requests").
+what it is handed and what it promises, and each PR that built one
+amended the page with what it settled: the optional read's
+(`View::read_optional`, "Reads and the optional read"), `demands` and the
+request's ("Demands and requests"), `Options`' ("Options"). A later
+milestone's item is settled the same way.
 
 | Item | Trait | What it is | State |
 |---|---|---|---|
-| `NAME` | `flow::Step` | The step's name: its node and its row of the budget table and of `timing.json` | today |
-| `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease | today |
-| `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges | today |
-| `Option<S>` in `Reads` | `flow::Step` | An optional read | milestone 2 |
+| `NAME` | `flow::Step` | The step's name: its node and its row of the budget table and of `timing.json` | built |
+| `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease | built |
+| `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges | built |
+| `Option<S>` in `Reads` | `flow::Step` | An optional read | built (#2905, #2910) |
 | `Options` | `fb-steps`' | The step's table as a type | built: `type Options: Table` on `Entry`, `StepTable` for the tables of `load` and `write` alone, every table with keys of its own its step's type, `[mp2]` the last (#2913) |
-| `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | today |
-| `slot` | `flow::Step` | The step's slot on the bus | today |
-| `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | today |
-| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | today; it reads the folded demand (#2908) and the folded request (#2919) from its `Budget` |
+| `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | built |
+| `slot` | `flow::Step` | The step's slot on the bus | built |
+| `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | built |
+| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | built; it reads the folded demand (#2908) and the folded request (#2919) from its `Budget` |
 | `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), every reader of `eri` declaring its own (#2914); the request built (#2919) |
 | The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | built (#2919): `hessian_response`'s `ResponseRequest`, `df_gradient`'s and `df_hessian`'s `Terms`, `()` every other step's |
 | `compute` | `flow::Step` | The step's work | built (#2907) |
 | `load` | `flow::Step` | Its files read in place of the work, into the same buffers | built (#2907), with no default (#2921) |
 | `write` | `flow::Step` | Its files written from its `Output` | built (#2907), with no default (#2921) |
-| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | today (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
+| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | built (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | built: `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default (#2924) |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | today `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920) |
-| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | today |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | built: `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920), and `hessian_response`, `"scf.response"` (#2923) |
+| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | built |
 
 ### The unchanged items
 
 `NAME`, `Output`, `Reads`, `STREAMS`, `slot`, `placement` and `mem_budget`
-keep today's meaning ([`programming_model.md`](programming_model.md),
-"Steps on rustflow"). What holds of them:
+kept the meaning they had before the milestone. What holds of them:
 
+- **A `Step` is a unit struct named by value.**
 - **The declaration is the edge.** `View::read` compiles only for a step
-  in the reader's `Reads`.
+  in the reader's `Reads`. The builder makes the DAG's edges from those
+  tuples and nothing else, so a read with no edge behind it does not
+  build. A step the plan does not hold is not in the DAG, and `Dag::build`
+  refuses a step that reads one, naming both, before anything is
+  budgeted; so is a step added twice, and a cycle.
 - **`mem_budget` reads the dimensions, the step's options and the caps**,
   never another step's `Output` and never the set of planned steps. It is
   the only item given a `Budget`, so the only one that allocates.
@@ -506,8 +513,8 @@ wanted it, its readers testing for an empty `Output`.
   `explicit_orbital_hessian`, so it knows whether the store is planned
   without asking the plan. The item is `fn requests(shared: &Shared) ->
   Vec<&'static str>` of `Entry`, the optional reads it asks for by name,
-  none by default (#2922). Until the registry refuses a table no reader
-  requested, `[mo_store]` writing or loading the store requests it too.
+  none by default (#2922). `[mo_store]` setting `write` or `load`
+  requests nothing.
 - **A table for an optional step no reader requested is refused**, by
   rule 4: `[mo_store]` with no requesting reader.
 - **A reader budgets for the case without.** `mem_budget` does not learn
@@ -544,7 +551,7 @@ step's fold, for a test.
 states, for a step in the reader's `Reads`, the least bytes, device and
 pinned, the reader needs of it: the largest over the manager calls the
 reader makes. It is a function of what setup filled and the GPU count,
-as each least-batch function is today, and it compiles only for a step in
+as each least-batch function is, and it compiles only for a step in
 `Reads`, by the bound `View::read` uses.
 
 - **The planner folds, the producer reads.** The planner takes the largest
@@ -610,7 +617,7 @@ own options.
 
 ### compute, load and write
 
-State: today (#2907, #2915, #2916, #2917, #2918, #2921). `load` and
+State: built (#2907, #2915, #2916, #2917, #2918, #2921). `load` and
 `write` are items with no default (#2921), so a step without them does
 not compile, as one without its file list does not; a step that never
 loads or writes, a test's probe, says so in its own two items.
@@ -632,7 +639,7 @@ default; the `MainBus` answers from `Shared::loads` and
 step whose table sets `load` loads; any other step, and every step on a
 replay, computes ([`step_files.md`](step_files.md), "Loading"). Both fill
 the same buffers of the same `Output`, and a loaded `Output` equals the
-computed one field for field. Both take what `run` takes today: the
+computed one field for field. Both are handed the
 `Output` by exclusive reference, the `View`, the held guards, the
 streams and the scratch lease. A step never tests whether it loads.
 
@@ -651,7 +658,7 @@ nothing. A replay computes again and writes again.
   `scf.json` is in the loop's outcome, which `ScfOutput` holds, or in the
   dimensions; `write` builds the record from them.
 - **An array that lives only on a device is downloaded in `write`, and
-  only then**, as the orthogonalizer's X is today. The open shell's Fock
+  only then**, as the orthogonalizer's X is. The open shell's Fock
   matrix is on gpu0 in `ScfOutput`, and the SCF's `write` downloads it. A
   step that does not write downloads nothing. The wait on that download
   is a host sync inside the step, and is named as one: `write`'s read of
@@ -680,7 +687,7 @@ a file the blocking write would have saved.
 
 ### The file list
 
-State: today (#2907) for the list, `Entry::files` returning a
+State: built (#2907) for the list, `Entry::files` returning a
 `steps::files::File` each, and the generic `files::load` and
 `files::write`, which every step uses (#2921). The
 `eri` step's files are its manager's slabs behind their lock, so it
@@ -755,7 +762,7 @@ step's side and the method crate's") with no ceiling of its own.
 
 ### The registry
 
-State: the step list and the registry's rows today, holding each step's
+State: built (#2904, #2906, #2913, #2922): the step list and the registry's rows, holding each step's
 name, `TABLE`, kind, the names it reads, its report, which the run's
 report reads (`REPORTS` is gone), and its table's parse, defaults,
 `load`, `write` and check, which the config reads for the tables of
@@ -814,25 +821,46 @@ them: [`hessian.md`](hessian.md), "The CPHF's product from the MO store";
 
 ## The wrapper and the locks
 
-Every body is entered and left by one function a step cannot skip
-(today; [`programming_model.md`](programming_model.md), "Steps on
-rustflow"). Its order, today (#2907):
+State: built (#2900, #2907).
 
-1. Make the step's device current.
-2. Hold the locks `mem_budget` declared, in rank order: every manager,
-   then the GPUs by index.
-3. In the ledger's NaN mode, fill the lease, with no host wait.
-4. Call `compute`, or `load`.
+Every body is entered and left by one function a step cannot skip,
+inside its task's semaphores (`fb_core_gpu::flow`'s wrapper). Its order:
+
+1. Make the step's device current: gpu0's for a GPU step, and each
+   thread of a fan-out makes its own GPU's current.
+2. Take the locks `mem_budget` declared, in rank order (`LockId`'s
+   derived order: every manager, then the GPUs by index), each
+   uncontended, and bind a GPU's handle workspace the first time its lock
+   is taken.
+3. In the ledger's NaN mode, fill the lease: its host regions, and its
+   device regions on the step's first stream on each GPU, that stream
+   joined into the GPU's stream when the step holds its lock and the
+   step's other streams forked from it, with no host wait. A fill that
+   fails is synchronized as in step 6 and the locks released before its
+   error returns, so the lock's next holder finds nothing in flight.
+4. Call `compute`, or `load`, with the held guards.
 5. Call `write`, where the step writes and step 4 did not fail.
-6. Join every stream the step has into its GPU's stream and synchronize
-   that one: one host wait per GPU, failed or not.
-7. Release the locks.
+6. Join every stream the step has on a GPU into that GPU's stream when
+   the step holds it, else into the step's first stream there, and
+   synchronize that one stream: one host wait per GPU, failed or not.
+7. Release the locks; the task then gives back their semaphores.
 
-So a finished node is finished device work and complete files, and the
-edges order everything between steps.
+A step's streams are `ForkStream`s ([`gpu_layer.md`](gpu_layer.md), "The
+runtime"), so its body orders them against each other and the GPU's
+stream with the same fork and join. So a finished node is finished device
+work and complete files, and the edges order everything between steps
+with no event between them. Each execute records every step's
+acquisitions in its `StepTime`: the locks in the order taken, and when it
+held them all and when it began to release them, read off as `began`,
+`held`, `released` and `ended`.
 
-**The locks are rustflow semaphores on the step's task.** State:
-today (#2900, from commit 74d498cb of draft PR 2789).
+**Nothing takes a lock inside the body:** a step reaches a GPU's handles
+only through the guards in its `Held`, and `Locks` gives no path to a
+`Mutex`; its one locking method, `query`, takes a `Budget`, which only
+`mem_budget` holds. A step that declares a GPU's lock it does not run on
+is refused in budget mode.
+
+**The locks are rustflow semaphores on the step's task.**
 
 - **Declared on the task.** Each lock a step declared (`locks_of(step)`:
   the GPUs' and the managers') is a semaphore of one, and the step's
@@ -847,13 +875,13 @@ today (#2900, from commit 74d498cb of draft PR 2789).
   may share bytes ([`memory.md`](memory.md), "Step scratch"). Per-task
   locks inside a step are declined.
 - **`Mutex<GpuResources>` stays**, for the exclusive access a handle
-  needs, and is never contended: the wrapper's take is a `try_lock` that
-  counts a contended take on the run's `Locks`
-  (`Locks::contended_takes(&self) -> u64`), logs it and then blocks, and
-  the count is zero.
-- **`StepTime::waited` goes**, in the same PR: the executor parks a step
-  before it could find a lock held, so the flag would never be set. An
-  overlap, or a wait, is read off two steps' start and end times.
+  needs, and is never contended: the semaphore is what orders steps. The
+  wrapper's take is a `try_lock` that counts a contended take on the
+  run's `Locks` (`Locks::contended_takes(&self) -> u64`), a hole in the
+  semaphores, logs it and then blocks, and the count is zero.
+- **`StepTime` has no `waited`**: the executor parks a step before it
+  could find a lock held, so the flag would never be set. An overlap, or
+  a wait, is read off two steps' start and end times.
 - **The executor is `host_task_threads + G` workers wide**, G the run's
   GPUs. A device sync still blocks the worker it runs on, so each GPU's
   waiting step needs a worker beside the host tasks'.
@@ -864,7 +892,7 @@ today (#2900, from commit 74d498cb of draft PR 2789).
   one. A graph's tasks, a manager's per-GPU work among them, take no
   lock: the step holds them for the whole step.
 
-**`fan_out` stays on scoped threads** through milestone 2 (today): one
+**`fan_out` stays on scoped threads** until the fourth milestone: one
 scoped thread per GPU, joined before it returns, the one place the layer
 spawns. It is safe under the semaphores, since it blocks its worker
 without corunning. Its body moves onto a scoped task group of the
@@ -873,9 +901,10 @@ form; its name and signature stay, so no call site changes.
 
 ## The step's side and the method crate's
 
-State: the rule and the SCF's wrapper today; every other body's move is
-the first milestone's (GitHub milestone 61) and the third's; one step
-per file today.
+State: the rule and the SCF's wrapper built, and the bodies the first
+milestone (GitHub milestone 61) moved; every other body's move is the
+third milestone's. One step per file built (#2901, #2902, #2903), the
+400-line cap and the copied-helper check built (#2867).
 
 **A step file holds only the wrapper:** `Options`, `Output`, the file
 list, the kind, `mem_budget`, `demands`, and a `compute` that calls one
@@ -903,28 +932,31 @@ passes it as a string.
 
 **One step per file, grouped by method, the path mirroring the table.**
 The MP2 gradient's density step is
-`steps/src/steps/mp2/gradient/density.rs`. Today each step has a file
-of its own, the MP2 gradient's five under `steps/src/steps/mp2/gradient/`.
+`steps/src/steps/mp2/gradient/density.rs`. Each step has a file of its
+own, the MP2 gradient's five under `steps/src/steps/mp2/gradient/` and
+the MP2 Hessian's four under `steps/src/steps/mp2/hessian/`; a test's
+probe step sits in the test module of the step it tests.
 
 **A step file is at most 400 lines**, its in-file test module not
-counted. The files that have the target shape today are 119 to 351
-lines. The check and its row are issue #2867's, in milestone 61's first
-PR: a ratchet, each file over the cap listed with its length as its
-ceiling, which may shrink and not grow; a new file has the cap from
-birth. A wrapper that cannot get under 400 is the case to raise the
-number with.
+counted, and the computation a longer one would hold moves to its
+method's crate. The check is a ratchet
+(`doc_check/tests/step_file_length.rs`): each file over the cap is listed
+with its length as its ceiling, which may shrink and not grow; a new file
+has the cap from birth. A wrapper that cannot get under 400 is the case
+to raise the number with.
 
 **A helper is written once.** One free function's name and signature in
-two files of non-test code fails a second check of issue #2867, a
-ratchet over today's copies, and a heuristic: a renamed copy passes. The
+two files of non-test code fails `doc_check/tests/copied_helpers.rs`, a
+ratchet over the copies it found, and a heuristic: a renamed copy passes. The
 generic helpers a body calls (the staging, the uploads, the triangle's
 length and unpack, the solver's work query) live in `fb-core-gpu`; BLAS
 constants are private copies in each crate.
 
 ## What the steps crate tests
 
-State: milestone 2 for the split as a rule; the first milestone moves the
-first numerics tests.
+State: the split built as a rule; the first milestone (61) moved the
+first numerics tests, and the third moves the rest, with the source
+check that holds it.
 
 **`steps/` tests the step as a wrapper:**
 
@@ -960,18 +992,19 @@ no method's numerics in the push gate.
 
 Once a milestone, gly5's two chains, the DF-RHF Hessian and the DF-MP2
 gradient, are timed per step from `timing.json` on one card
-(`devtools/timing.py`): main, the candidate, main again. A step over
-1 s fails where its candidate time is more than 10% above both main
-runs; where the two main runs differ by more than 10% on a step, that
-step's comparison is void and run again. A step in one run and not
-another fails, unless the milestone added or dropped it on purpose and
-the check names it.
+(`devtools/timing.py`): main at the milestone's first merge's parent,
+the candidate, main again, each revision under its own copy of the
+chain's config. A step's time is its body's, its write's and its sync's.
+A step over 1 s fails where its candidate time is more than 10% above
+both main runs; where the two main runs differ by more than 10% on a
+step, that step's comparison is void and run again. A step in one run
+and not another fails, unless the milestone added or dropped it on
+purpose and the check names it (`--changed`, each name with its issue in
+the PR).
 
 ## Writing a step
 
-Each item names where its answer is recorded. Items 4, 5, 9, 10 and 12
-name trait items milestone 2 builds; until they exist, the same content goes
-where the trait table's State column says it is today.
+Each item names where its answer is recorded.
 
 1. **Decide it is a step.** Another step reads its `Output`, the `Output`
    carries over a replay, or it has a table. If not, it is code in the

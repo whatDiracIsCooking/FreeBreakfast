@@ -42,7 +42,7 @@ are relative to the repository root.
 
 | The task | Read |
 |---|---|
-| A step, its `Output`, `mem_budget` and `run`, the MainBus, the `EriManager` | `docs/design.md`, "A step's design"; `docs/programming_model.md`, "Steps on rustflow", "The MainBus and its steps", "The EriManager", "Vocabulary"; `docs/memory.md`, "The budget", "Step scratch", "Tenants of an Output's buffers", "Batched only"; `docs/gpu_layer.md`, "The runtime"; `docs/testing.md`, "The steps' tests"; `docs/diagnostics.md`, "What a step says" |
+| A step, its `Output`, `mem_budget`, `compute`, `load` and `write`, its table, the MainBus, the `EriManager` | `docs/step.tmp.md` whole, the step's home; `docs/design.md`, "A step's design"; `docs/programming_model.md`, "Steps on rustflow", "The MainBus and its steps", "The EriManager", "Vocabulary"; `docs/memory.md`, "The budget", "Step scratch", "Tenants of an Output's buffers", "Batched only"; `docs/gpu_layer.md`, "The runtime"; `docs/testing.md`, "The steps' tests"; `docs/diagnostics.md`, "What a step says" |
 | What a step writes and loads, the `input`, `output`, `load` and `write` keys | `docs/step_files.md` whole; `docs/design.md`, "What it writes" |
 | The DF-RHF gradient or Hessian, the conventional ERI | the method's page whole: `docs/gradient.md`, `docs/hessian.md`, `docs/conventional_eri.md`. Each keeps what spans its pieces, and its landing section says where each piece is built |
 | A kernel, a launch wrapper, a kernel library's binding crate, a forked or emitted `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build"; `docs/style.md` whole, the kernel sources' style |
@@ -115,8 +115,9 @@ full, with its check, in the section cited.
   `bindings`, the two modules that hold `unsafe`; an algorithm written
   from the safe wrappers alone is a module of its own that forbids it, as
   `davidson` and `diis` are.
-- **A step's `run` allocates nothing and spawns nothing.** What it owns
-  its `mem_budget` allocated through a `Budget`, which `run` is not given;
+- **A step's body allocates nothing and spawns nothing.** What it owns
+  its `mem_budget` allocated through a `Budget`, which `compute`, `load`
+  and `write` are not given;
   its scratch is its `Lease` (`docs/memory.md`, "The budget", "Step
   scratch"). Its threads are the executor's, and an all-GPU step's inner
   work across its GPUs is `fb_core_gpu::flow::fan_out`, the one place the layer

@@ -16,11 +16,10 @@
 //! and write take it there alone, and the step's `mem_budget`, which sees
 //! the request, checks its load ([`check_kept`]).
 //!
-//! A step not yet converted declares its files as its own ([`own`]): its
-//! `compute` still branches on its load and writes them itself, and the
-//! generic load and write pass them by. So does the `eri` step, whose
-//! files are its manager's slabs: its `load` is the manager's, and its
-//! `write` writes each slab whole from the list's names and shapes.
+//! The `eri` step alone declares its files as its own ([`own`]), its
+//! manager's slabs behind their lock, which the generic load and write
+//! pass by: its `load` is the manager's, and its `write` writes each slab
+//! whole from the list's names and shapes.
 
 use std::io::Write;
 use std::path::Path;
@@ -183,10 +182,9 @@ impl<O> File<O> {
 }
 
 /// A step's files that its own items load and write, by name and shape:
-/// the declaration of a step not yet converted, whose `compute` does
-/// both, and the `eri` step's, whose files are its manager's slabs behind
-/// their lock, loaded by the manager's own load with the rest of the
-/// build beside them.
+/// the `eri` step's, whose files are its manager's slabs behind their
+/// lock, loaded by the manager's own load with the rest of the build
+/// beside them.
 pub(crate) fn own<O>(files: impl IntoIterator<Item = (&'static str, Vec<usize>)>) -> Vec<File<O>> {
     files
         .into_iter()

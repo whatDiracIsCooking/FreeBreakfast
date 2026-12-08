@@ -1,12 +1,16 @@
-//! One rule of the register (`docs/rules.md`) that a scan of the Rust
-//! sources holds, as a ratchet:
+//! Two rules of the register (`docs/rules.md`) that a scan of the steps'
+//! sources holds (`docs/step.tmp.md`, "The step's side and the method
+//! crate's"):
 //!
-//! - **A step's file stays short** (`docs/design.md`, "A step's design"):
-//!   a file under `steps/src/steps/` is at most [`CAP`] lines, its
-//!   `#[cfg(test)]` modules (`test_modules`) not counted, and the
-//!   computation a longer one holds moves to the method's crate. A file
-//!   over the cap today is in [`CEILINGS`] with its length then as its
-//!   ceiling, and the list may only shrink.
+//! - **A step's file stays short**, as a ratchet: a file under
+//!   `steps/src/steps/` is at most [`CAP`] lines, its `#[cfg(test)]`
+//!   modules (`test_modules`) not counted, and the computation a longer one
+//!   holds moves to the method's crate. A file over the cap today is in
+//!   [`CEILINGS`] with its length then as its ceiling, and the list may
+//!   only shrink.
+//! - **One step per file**: a file under `steps/src/steps/` holds at most
+//!   one `impl Step<MainBus> for` outside its test modules, so a test's
+//!   probe step beside the step it tests is no second one.
 //!
 //! A listed file longer than its ceiling fails, and so does an unlisted
 //! file over the cap. A listed file at or under the cap, or gone, fails
@@ -83,15 +87,44 @@ fn failures(files: &[(String, String)], ceilings: &[(&str, usize)]) -> Vec<Strin
     out
 }
 
-#[test]
-fn a_step_file_is_within_the_cap_or_its_ceiling() {
+/// The sources under [`STEPS`], each a path from the root and its text.
+fn step_files() -> Vec<(String, String)> {
     let files: Vec<(String, String)> = workspace_sources()
         .into_iter()
         .filter(|(p, _)| p.strip_prefix(STEPS).is_some_and(|r| r.starts_with('/')))
         .collect();
     assert!(!files.is_empty(), "no source under {STEPS}");
-    let failures = failures(&files, CEILINGS);
+    files
+}
+
+#[test]
+fn a_step_file_is_within_the_cap_or_its_ceiling() {
+    let failures = failures(&step_files(), CEILINGS);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The `impl Step<MainBus> for` items of `text` outside its test modules.
+fn steps_in(text: &str) -> usize {
+    let code = code_only(text);
+    let tests = test_modules(&code);
+    code.match_indices("impl Step<MainBus> for ")
+        .filter(|&(at, _)| !tests.iter().any(|&(s, e)| (s..e).contains(&at)))
+        .count()
+}
+
+#[test]
+fn a_step_file_holds_one_step() {
+    let two: Vec<String> = step_files()
+        .iter()
+        .filter(|(_, text)| steps_in(text) > 1)
+        .map(|(path, text)| format!("{path} holds {} steps: one a file", steps_in(text)))
+        .collect();
+    assert!(two.is_empty(), "{}", two.join("\n"));
+    // A planted file: two steps fail, a probe in its test module does not.
+    let step = "impl Step<MainBus> for A {}\n";
+    let probe = format!("#[cfg(test)]\nmod tests {{\n    {step}}}\n");
+    assert_eq!(steps_in(&format!("{step}{probe}")), 1);
+    assert_eq!(steps_in(&format!("{step}{step}{probe}")), 2);
 }
 
 /// A planted step file of `lines` lines and a test module of 13 more.
