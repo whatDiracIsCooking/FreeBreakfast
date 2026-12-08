@@ -882,14 +882,14 @@ fn trah_converges_to_the_default_loops_energy() {
 /// rises above its reference by more than the pass's rounding (as
 /// `trah_converges_to_the_default_loops_energy`), and the stability check
 /// at the result finds no eigenvalue of the orbital Hessian below
-/// `−[stability] tolerance`: TRAH reaches a minimum, where the default
+/// `−[scf.stability] tolerance`: TRAH reaches a minimum, where the default
 /// loop's F2 is a saddle point (`stability_device.rs`). The energies,
 /// macro-iterations, J/K passes and lowest eigenvalues are printed.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
     for xyz in [ETHYLENE.0, "f2_stretched.xyz"] {
-        let config = common::chain_with(xyz, "[scf]\nalgorithm = \"trah\"\n[stability]\n");
+        let config = common::chain_with(xyz, "[scf]\nalgorithm = \"trah\"\n[scf.stability]\n");
         let tolerance = config.options::<StabilityStep>().tolerance;
         let run = converged(config);
         let (e, n) = energy(&run);
@@ -928,7 +928,7 @@ fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
 /// orbital Hessian's negative eigenvalue at least once and converges to
 /// `"ediis+cdiis"`'s energy within `energy_tolerance`: one stationary
 /// point, each run converged to it to the loop's own tolerance. Each
-/// follow's eigenvalue (below `−[stability] tolerance`) and energy drop
+/// follow's eigenvalue (below `−[scf.stability] tolerance`) and energy drop
 /// (above `energy_tolerance`, or the follows would have ended at it) are
 /// printed beside the energies.
 #[test]
@@ -984,18 +984,18 @@ fn water_with_the_follow_makes_none() {
 }
 
 /// Water with `[scf] follow_instability` and a follow whose Davidson
-/// cannot converge, forced by `[stability] max_iterations = 2`: the loop
+/// cannot converge, forced by `[scf.stability] max_iterations = 2`: the loop
 /// converges, the follow is skipped with a warning, and the SCF's result
 /// stands, its energy the default loop's within `energy_tolerance`, no
 /// follow made and `scf.json`'s `follow_unconverged` true. The run's error
-/// is the `stability` step's, which `[stability]` plans after the SCF and
+/// is the `stability` step's, which `[scf.stability]` plans after the SCF and
 /// whose own Davidson stops at the same cap: the check asked for, not the
 /// follow inside the loop.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_unconverged_follow_leaves_the_converged_scf() {
     let (e0, _) = energy(&converged(common::chain(WATER.0)));
-    let mut config = common::chain_with(WATER.0, "[stability]\nmax_iterations = 2\n");
+    let mut config = common::chain_with(WATER.0, "[scf.stability]\nmax_iterations = 2\n");
     let table = config.options_mut::<ScfStep>();
     table.follow_instability = true;
     let tolerance = table.energy_tolerance;

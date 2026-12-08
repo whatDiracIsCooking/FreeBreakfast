@@ -8,7 +8,7 @@ own files: the turns (``scf.json``'s ``iterations``, the Fock builds), its
 ``jk_passes``, the loop's wall time (off the log's stamps, from the
 guess's factor to convergence), the converged energy and the stability
 check's lowest orbital Hessian eigenvalue (``stability.json``; every
-config carries ``[stability]`` at its defaults). A run whose SCF fails,
+config carries ``[scf.stability]`` at its defaults). A run whose SCF fails,
 past ``max_iterations`` among the reasons, is a row naming the error the
 binary printed, with its last logged turn; one whose stability check
 fails keeps its SCF's row and names the check's error.
@@ -96,7 +96,7 @@ def config(xyz: Path, scf: dict, log_level: str) -> str:
         'aux_basis = "cc-pvdz-jkfit"',
         "[scf]",
         *(f"{key} = {toml_value(value)}" for key, value in scf.items()),
-        "[stability]",
+        "[scf.stability]",
     ]
     return "\n".join(lines) + "\n"
 

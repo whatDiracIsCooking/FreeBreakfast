@@ -324,7 +324,7 @@ first reads the SCF's D and W, the second is the k = `n_occ` case.
 
 ## Config
 
-`calculation = "mp2_gradient"` is the chain above; with `[stability]`,
+`calculation = "mp2_gradient"` is the chain above; with `[scf.stability]`,
 the SCF's stability check too; with `[multipoles]`, the multipole moments
 of the SCF's density and of the relaxed one, `D + P_AO`, from the same
 moment matrices after `mp2_response` (`multipoles.json`'s `scf` and `mp2`

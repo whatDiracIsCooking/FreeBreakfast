@@ -354,7 +354,7 @@ scf ─ hessian_response ──────────────────�
 ## Config
 
 `calculation = "mp2_hessian"` is the chain above, with `hessian_shell`
-and `mo_store` before `hessian_response`; with `[stability]`, the SCF's
+and `mo_store` before `hessian_response`; with `[scf.stability]`, the SCF's
 stability check too. It reads `[mp2]`
 ([`mp2_gradient.md`](mp2_gradient.md), "Config") and `[hessian]`'s
 `terms`, `tolerance` and `max_iterations`, and the keys of the steps it

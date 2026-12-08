@@ -96,7 +96,7 @@ fn at_exponent(list: &Value, exponent: i32) -> &Value {
 }
 
 /// The localization's config of `case` at `exponent`, its SCF loaded from
-/// the case's run directory ([`common::loaded`]), with `[localization]` at
+/// the case's run directory ([`common::loaded`]), with `[scf.localization]` at
 /// its defaults but the exponent.
 fn config(case: &Value, exponent: i32) -> Config {
     let name = case["name"].as_str().unwrap();

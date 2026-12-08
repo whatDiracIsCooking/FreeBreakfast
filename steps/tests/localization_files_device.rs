@@ -28,7 +28,7 @@ use fb_steps::{Config, LocalizationStep, run};
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 const LOCALIZATION: &str = "calculation = \"localization\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
                             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-                            [resources]\nnan_fill = true\n[localization]\n";
+                            [resources]\nnan_fill = true\n[scf.localization]\n";
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
@@ -102,7 +102,7 @@ fn waters_localization_round_trips_through_its_files() {
     };
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{}", error.message);
     assert!(
-        error.message.starts_with("[localization] load = true")
+        error.message.starts_with("[scf.localization] load = true")
             && error.message.contains("localization.json"),
         "{}",
         error.message

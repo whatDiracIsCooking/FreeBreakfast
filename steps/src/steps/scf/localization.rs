@@ -68,7 +68,7 @@
 //! shortest round-trip form; and `localized_orbitals.npy`, `C_local`,
 //! `n_ao × n_alpha`, the host copy's bytes. They are written at the
 //! step's end when it writes (by default), each under a temporary name
-//! then renamed. A load (`[localization] load = true`) reads them in place
+//! then renamed. A load (`[scf.localization] load = true`) reads them in place
 //! of the sweeps: `C_local` into the host copy and the record's three
 //! fields into the `Output`, the report's never read back; it writes the
 //! bytes it read. `mem_budget` refuses a `localization.json` that is not
@@ -613,6 +613,7 @@ impl Step<MainBus> for LocalizationStep {
 impl Entry for LocalizationStep {
     type Options = options::LocalizationTable;
     const KIND: StepKind = StepKind::Bound;
+    const TABLE: &'static str = "scf.localization";
 
     fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         crate::files::own(Vec::from([
@@ -622,13 +623,12 @@ impl Entry for LocalizationStep {
     }
 
     fn lines(out: &LocalizationOutput, _: &Shared) -> Vec<String> {
-        let line = format!(
+        Vec::from([format!(
             "localization: L = {:.12} from {:.12} in {} sweeps",
             out.functional_after(),
             out.functional_before(),
             out.sweeps()
-        );
-        Vec::from([line])
+        )])
     }
 }
 
@@ -775,7 +775,7 @@ pub(crate) mod tests {
     fn localize(case: &str, exponent: i32) -> (f64, f64, usize) {
         let text = format!(
             "[molecule]\nxyz = \"{case}.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-             [localization]\nexponent = {exponent}\nfunctional_tolerance = 1e-13\n"
+             [scf.localization]\nexponent = {exponent}\nfunctional_tolerance = 1e-13\n"
         );
         let config = Config::parse(
             &text,

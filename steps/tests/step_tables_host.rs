@@ -129,7 +129,7 @@ fn bases() -> Vec<(Option<&'static str>, String)> {
     bases.push((None, MOLECULE.to_owned()));
     bases.push((
         None,
-        format!("{MOLECULE}{ERI}[scf]\n[localization]\n[gradient]\n[hessian]\n"),
+        format!("{MOLECULE}{ERI}[scf]\n[scf.localization]\n[gradient]\n[hessian]\n"),
     ));
     bases
 }
@@ -154,16 +154,20 @@ fn planned(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Every step a calculation plans has a table, named as the step is, that
-/// the calculation reads: spelled with `load = true`, the config says the
-/// step loads.
+/// Every step a calculation plans has a table, named as the step is, the
+/// bound steps' dotted under `[scf]`, that the calculation reads: spelled
+/// with `load = true`, the config says the step loads.
 #[test]
 fn every_planned_step_has_a_table() {
     for (calculation, base) in bases().into_iter().filter(|(c, _)| c.is_some()) {
         for step in planned(&base) {
             assert!(STEPS.contains(&step), "{step} is no step of the list");
+            let table = match step {
+                "stability" | "localization" => format!("scf.{step}"),
+                _ => step.to_owned(),
+            };
             // `[eri]`, which the base spells, takes the key in place.
-            let header = format!("[{step}]\n");
+            let header = format!("[{table}]\n");
             let text = if base.contains(&header) {
                 base.replace(&header, &format!("{header}load = true\n"))
             } else {

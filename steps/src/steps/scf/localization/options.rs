@@ -1,4 +1,4 @@
-//! `[localization]`, the `localization` step's options
+//! `[scf.localization]`, the `localization` step's options
 //! ([`LocalizationTable`]), beside the step, in a module of its own since
 //! `localization.rs` is at its length's ceiling.
 
@@ -9,7 +9,7 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::scf::localization::LocalizationStep;
 
-/// `[localization]`: Pipek-Mezey localization of the SCF's occupied
+/// `[scf.localization]`: Pipek-Mezey localization of the SCF's occupied
 /// orbitals, every key at its default when absent.
 ///
 /// ```
@@ -17,7 +17,7 @@ use crate::steps::scf::localization::LocalizationStep;
 /// use fb_steps::{Config, LocalizationMode, LocalizationStep};
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [localization]\nexponent = 4\n";
+///             [scf.localization]\nexponent = 4\n";
 /// let config = Config::parse(text, Path::new(".")).unwrap();
 /// let table = config.options::<LocalizationStep>();
 /// assert_eq!((table.mode, table.exponent, table.max_sweeps), (LocalizationMode::PipekMezey, 4, 64));
@@ -86,32 +86,32 @@ impl Table for LocalizationTable {
             .unwrap_or_default();
         if self.mode == LocalizationMode::Ibo {
             return Err(Error::unsupported(format!(
-                "{at}: [localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, \
+                "{at}: [scf.localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, \
                  not ported; \"pipek_mezey\" is the mode there is"
             )));
         }
         if self.exponent != 2 && self.exponent != 4 {
             return Err(Error::config(format!(
-                "{at}: [localization] exponent is {}, not 2 or 4",
+                "{at}: [scf.localization] exponent is {}, not 2 or 4",
                 self.exponent
             )));
         }
         if self.max_sweeps == 0 {
             return Err(Error::config(format!(
-                "{at}: [localization] max_sweeps is at least 1"
+                "{at}: [scf.localization] max_sweeps is at least 1"
             )));
         }
         let refused = |t: f64| t.is_nan() || t < 0.0;
         if refused(self.functional_tolerance) || refused(self.rotation_gain_threshold) {
             return Err(Error::config(format!(
-                "{at}: [localization] functional_tolerance and rotation_gain_threshold are \
+                "{at}: [scf.localization] functional_tolerance and rotation_gain_threshold are \
                  non-negative"
             )));
         }
         Ok(())
     }
 }
-/// `[localization] mode`.
+/// `[scf.localization] mode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalizationMode {

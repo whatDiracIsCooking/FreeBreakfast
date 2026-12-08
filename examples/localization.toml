@@ -14,7 +14,7 @@ name = "cc-pvdz"
 [eri]                  # required by "localization"
 aux_basis = "cc-pvdz-jkfit"
 
-[localization]         # every key optional; these are the defaults
+[scf.localization]         # every key optional; these are the defaults
 mode = "pipek_mezey"          # the only mode ported; "ibo" is refused
 max_sweeps = 64               # sweeps before MaxIterationsExceeded
 functional_tolerance = 1e-10  # |dL| over a sweep under which it converged

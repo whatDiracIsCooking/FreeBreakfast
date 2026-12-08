@@ -102,7 +102,7 @@ rewrites it
 ## Config
 
 `calculation = "mp2"` is the chain to the SCF, then the two steps; with
-`[stability]`, the SCF's stability check too. The optional `[mp2]` table:
+`[scf.stability]`, the SCF's stability check too. The optional `[mp2]` table:
 
 | Key | Default | Meaning |
 |---|---|---|

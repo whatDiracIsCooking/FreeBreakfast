@@ -103,7 +103,7 @@ pub struct ScfTable {
     /// (`fb_scf`'s crate doc, "`[scf] follow_instability`"). Default
     /// false, the loop unchanged. With it, the converged loop finds the
     /// orbital Hessian's lowest eigenvalue by the stability check's
-    /// Davidson at one root, `[stability]`'s `tolerance` and
+    /// Davidson at one root, `[scf.stability]`'s `tolerance` and
     /// `max_iterations` (their defaults with no table); one below
     /// `−tolerance` is followed: the orbitals rotated along its
     /// eigenvector by GDM's rotation and line search, and the loop resumed

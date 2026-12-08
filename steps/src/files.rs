@@ -153,11 +153,10 @@ pub(crate) fn declare_staging<S: Entry>(shared: &Shared, budget: &Budget<'_>) {
 /// # Errors
 /// Those refusals.
 pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
-    let name = S::NAME;
-    if !config.loads(name) {
+    if !config.loads(S::NAME) {
         return Ok(());
     }
-    let refused = |why: String| Error::config(format!("[{name}] load = true: {why}"));
+    let refused = |why: String| Error::config(format!("[{}] load = true: {why}", S::TABLE));
     let Some(input) = &config.input else {
         return Err(refused(
             "no input is set, the directory a loading step reads its files from".to_owned(),
@@ -188,7 +187,7 @@ pub(crate) fn load<S: Entry>(
     let Some(input) = &shared.config.input else {
         return Err(Error::config(format!(
             "[{}] load = true with no input",
-            S::NAME
+            S::TABLE
         )));
     };
     let files = S::files(&shared.config, &shared.dims);
@@ -219,7 +218,7 @@ pub(crate) fn load<S: Entry>(
                 let value = serde_json::from_str(&text).map_err(|e| {
                     Error::config(format!(
                         "[{}] load = true: '{}': {e}",
-                        S::NAME,
+                        S::TABLE,
                         path.display()
                     ))
                 })?;

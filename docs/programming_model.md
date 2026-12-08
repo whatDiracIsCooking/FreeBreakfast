@@ -153,8 +153,8 @@ stays in its module's crate.
 
 - **The config is one table per step family.** `[molecule]` and `[basis]`
   bring the overlap, the core Hamiltonian, the guess and the orthogonalizer;
-  `[eri]` the metric and the ERI; `[scf]` the SCF; `[localization]` the
-  localization of the SCF's occupied orbitals; `[stability]` the SCF's
+  `[eri]` the metric and the ERI; `[scf]` the SCF; `[scf.localization]` the
+  localization of the SCF's occupied orbitals; `[scf.stability]` the SCF's
   stability check, beside any calculation that runs the SCF; `[multipoles]`
   the multipole moments of the SCF's density, beside any calculation that
   runs the SCF, and beside `"mp2_gradient"` of the MP2 relaxed density too:
@@ -190,7 +190,7 @@ stays in its module's crate.
   table's line, and `"rhf"`, `"localization"` or `"gradient"` with no
   `[eri]` at `calculation`'s, each naming the file (`InvalidConfig`). Setup
   checks each optional table set, at one point, before anything is
-  allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[localization]`
+  allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[scf.localization]`
   out of range, or `[gradient]` beside an open shell, is
   refused naming the key, the file and the table's line. The
   `free-breakfast` binary is `fb-steps`' own: a config through `run`, its
@@ -411,7 +411,7 @@ stays in its module's crate.
   the fitted ERI. A converged loop publishes its orbitals on gpu0 and
   finds the lowest eigenpairs of the orbital Hessian M there by the
   stability check's Davidson over `fb_scf::OrbitalHessian`'s product, at
-  one root, its eigenvector the one followed, and `[stability]`'s
+  one root, its eigenvector the one followed, and `[scf.stability]`'s
   `tolerance` and `max_iterations` (their
   defaults with no table; `fb-orbital-opt`'s `follow::Follower::lowest`, the
   hook a second-order loop calls for M's lowest pairs, handed M as an
@@ -445,7 +445,7 @@ stays in its module's crate.
   water makes no follow (`water_with_the_follow_makes_none`).
 - **Which path for which case.** `tools/scf_hard_cases.py` runs every
   path over the hard cases through the release binary, cc-pVDZ over
-  cc-pVDZ-JKFIT from SAD, every other key at its default and `[stability]`
+  cc-pVDZ-JKFIT from SAD, every other key at its default and `[scf.stability]`
   after the SCF, and prints the table below (one GH200, CUDA; wall times
   are this card's, the loop's from the guess's factor to convergence).
   Turns are Fock builds; TRAH's macro-iterations and the follows are in
@@ -614,11 +614,11 @@ stays in its module's crate.
   sorted by its own key, one after the other in the step's scratch, and
   `L` and the sweeps are summed over them.
 - **The stability check is an all-GPU step after the SCF whose Davidson
-  is `fb-scf`'s.** `[stability]` plans `stability` after the SCF, beside
+  is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, beside
   no `calculation` or `"rhf"`, `"localization"`, `"gradient"` or
   `"hessian"`, closed shell only (setup refuses a multiplicity above 1,
   `Unsupported`: the ROHF and UHF checks need the open-shell orbital
-  Hessian, not built). `[stability] kind` picks the operator:
+  Hessian, not built). `[scf.stability] kind` picks the operator:
   `"singlet"` (the default) the real singlet orbital Hessian `A + B` at
   the SCF's orbitals (RHF → RHF), `fb_scf::OrbitalHessian`'s M, the
   operator the Hessian's CPHF solves with; `"triplet"` the real triplet

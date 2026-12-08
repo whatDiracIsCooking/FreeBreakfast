@@ -1157,7 +1157,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   its family's representative.
 - `fb-steps`' `gly10s_check_converges_at_the_defaults`
   (`tests/stability_device.rs`), gly10's stability check at the
-  `[stability]` defaults, about 15 s of SCF and Davidson; water's
+  `[scf.stability]` defaults, about 15 s of SCF and Davidson; water's
   `waters_lowest_eigenvalues_match_pyscf` is its family's representative.
 - `fb-integrals`' `matches_the_difference_and_sums_to_zero_at_g_and_l_8`
   (`tests/three_center_gradient.rs`), the same ZnH2's three-center

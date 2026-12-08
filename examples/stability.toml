@@ -4,7 +4,7 @@
 # orbitals. Writes scf.json, orbitals.npy and orbital_energies.npy, as
 # rhf.toml does, then stability.json, beside budget.txt and timing.json;
 # an unstable solution is a warning.
-calculation = "rhf"    # the chain to the SCF; [stability] adds the check,
+calculation = "rhf"    # the chain to the SCF; [scf.stability] adds the check,
                        # as it does beside "localization", "gradient", "hessian"
 
 [molecule]
@@ -16,7 +16,7 @@ name = "cc-pvdz"
 [eri]                  # required by "rhf"
 aux_basis = "cc-pvdz-jkfit"
 
-[stability]            # every key optional; these are the defaults but kind
+[scf.stability]            # every key optional; these are the defaults but kind
 kind = "both"          # "singlet" (RHF -> RHF, the default), "triplet"
                        # (RHF -> UHF) or "both", the singlet's first
 roots = 1              # the lowest eigenvalues found, each kind's; the verdict needs one
