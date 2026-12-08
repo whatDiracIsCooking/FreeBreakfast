@@ -273,8 +273,7 @@ impl Step<MainBus> for EriStep {
         Ok(())
     }
 
-    /// Each file of the list from its host slab, whole with `[eri] write`
-    /// (`new`'s `whole`), in C order as it lies.
+    /// Each listed slab, whole under `[eri] write`, in C order as it lies.
     fn write(
         out: &Eri,
         view: &View<'_, MainBus, Self>,
