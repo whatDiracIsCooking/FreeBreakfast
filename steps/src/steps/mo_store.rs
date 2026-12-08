@@ -179,7 +179,7 @@ impl Step<MainBus> for MoStoreStep {
     }
 
     /// The build's least of the ERI buffer ([`EriManager::mo_store_least`])
-    /// where the store is [`wanted`].
+    /// where the store is `wanted`.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let wanted = wanted(&shared.config);
         if let (true, Ok(orbitals), Some(_)) = (wanted, orbitals(shared), &shared.aux) {

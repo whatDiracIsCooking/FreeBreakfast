@@ -144,7 +144,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
     Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
@@ -172,6 +172,13 @@ const BAR: f64 = 1e-7;
 const SAME_BAR: f64 = 1e-11;
 /// The occupied columns of C.
 const N_OCC: usize = 5;
+
+/// Pass two's least batch over the probes' stores, `N_OCC` by at most
+/// `n_ao` columns, at two Coulomb pairs: what each probe demands of the
+/// manager.
+fn pass_two_least(s: &Shared) -> (usize, usize) {
+    EriManager::three_center_least(&s.dims, &s.aux, (N_OCC, s.dims.n_ao), 2, 1)
+}
 
 /// What a plan computes at its geometry.
 #[derive(Clone, Copy, PartialEq)]
@@ -270,6 +277,9 @@ impl Step<Run> for EriS {
             Job::Store { .. } => EriManager::mo_store_least(&s.dims, (N_OCC, s.dims.n_ao - N_OCC)),
             _ => (0, 0),
         };
+        // And the probes' declared demands: pass two's.
+        let demand = budget.demand();
+        let least = (least.0.max(demand.device), least.1.max(demand.pinned));
         let manager = EriManager::new(
             &s.dims,
             1,
@@ -1475,6 +1485,11 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         &bus.store[WHICH]
     }
 
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = pass_two_least(s);
+        on.bytes(EriS, device, pinned);
+    }
+
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
     }
@@ -1755,6 +1770,11 @@ impl Step<Run> for DensityProbe {
         &bus.dens
     }
 
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = pass_two_least(s);
+        on.bytes(EriS, device, pinned);
+    }
+
     fn placement(_: &Shared) -> Placement {
         Placement::AllGpus
     }
@@ -1925,6 +1945,11 @@ impl Step<Run> for NoPairProbe {
 
     fn slot(bus: &Run) -> &Slot<NoPairOutput> {
         &bus.no_pair
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = pass_two_least(s);
+        on.bytes(EriS, device, pinned);
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -2115,6 +2140,11 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
 
     fn slot(bus: &Run) -> &Slot<StoresOutput> {
         &bus.stores[2 * usize::from(PAIRS) + usize::from(TWIN)]
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = pass_two_least(s);
+        on.bytes(EriS, device, pinned);
     }
 
     fn placement(_: &Shared) -> Placement {

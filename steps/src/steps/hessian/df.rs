@@ -154,7 +154,7 @@ impl Step<MainBus> for DfHessianStep {
     }
 
     /// The cross terms' least of the ERI buffer, a batch of
-    /// [`cross_columns`]' columns ([`EriManager::hessian_least`]).
+    /// `cross_columns`' columns ([`EriManager::hessian_least`]).
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) else {

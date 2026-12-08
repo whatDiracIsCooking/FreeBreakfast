@@ -787,8 +787,8 @@ impl Step<MainBus> for HessianResponseStep {
         Placement::AllGpus
     }
 
-    /// Its calls' least of the ERI buffer: a batch of [`atom_batch`]'s atoms
-    /// ([`batch_least`]); the explicit orbital Hessian's and the products
+    /// Its calls' least of the ERI buffer: a batch of `atom_batch`'s atoms
+    /// (`batch_least`); the explicit orbital Hessian's and the products
     /// from the MO store where `[hessian]`'s keys ask for them.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let (config, d) = (&shared.config, &shared.dims);

@@ -190,7 +190,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
         Placement::AllGpus
     }
 
-    /// Its two passes' least of the ERI buffer ([`passes`]).
+    /// Its two passes' least of the ERI buffer (`passes`).
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         if let (Some((_, a, v)), Some(_)) = (orbitals(&shared.config, d), &shared.aux) {
