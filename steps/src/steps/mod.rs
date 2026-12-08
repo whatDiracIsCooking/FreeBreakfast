@@ -399,20 +399,27 @@ mod tests {
         let rows = &module[module.find("static REPORTS").expect("REPORTS is in mod.rs")..];
         let rows = &rows[..rows.find("];").expect("REPORTS ends")];
         let mut impls = 0;
-        for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
-            let path = file.expect("an entry reads").path();
-            let source = std::fs::read_to_string(&path).expect("a step's source reads");
-            for step in source
-                .lines()
-                .filter_map(|l| l.strip_prefix("impl Report for "))
-            {
-                let step = step.trim_end_matches(" {");
-                assert!(
-                    rows.contains(&format!("::{step}>()")),
-                    "{step} implements Report in {} but has no row in REPORTS",
-                    path.display()
-                );
-                impls += 1;
+        let mut dirs = Vec::from([dir]);
+        while let Some(dir) = dirs.pop() {
+            for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
+                let path = file.expect("an entry reads").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).expect("a step's source reads");
+                for step in source
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("impl Report for "))
+                {
+                    let step = step.trim_end_matches(" {");
+                    assert!(
+                        rows.contains(&format!("::{step}>()")),
+                        "{step} implements Report in {} but has no row in REPORTS",
+                        path.display()
+                    );
+                    impls += 1;
+                }
             }
         }
         assert_eq!(impls, REPORTS.len(), "one row per Report");
