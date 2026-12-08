@@ -91,8 +91,8 @@ fn a_restart_from_a_converged_density_starts_converged() {
         assert!(scf.converged());
         let n = reference.plan.bus().shared().dims.n_ao;
         fb_io::npy::write_npy(&input.join("guess.npy"), &[n, n], scf.d()).unwrap();
-        let tolerance = reference.plan.bus().shared().config.scf.as_ref();
-        (scf.energy(), tolerance.unwrap().energy_tolerance)
+        let tolerance = reference.plan.bus().shared().config.options::<ScfStep>();
+        (scf.energy(), tolerance.energy_tolerance)
     };
     let load = "[guess]\nload = true\n";
 

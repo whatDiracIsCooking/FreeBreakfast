@@ -103,7 +103,7 @@ use crate::steps::hessian::eri_limit;
 use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -368,7 +368,7 @@ impl Step<MainBus> for DfCubicStep {
             )));
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         EriManager::cubic_reach(&dims.eri)?;
         EriManager::derivatives_reach(&dims.eri)?;
         let (o, gpus) = (dims.n_beta, budget.gpus());
@@ -429,7 +429,7 @@ impl Step<MainBus> for DfCubicStep {
         let (n, o, q, x) = (dims.n_ao, dims.n_beta, dims.eri.n_aux, 3 * dims.n_atom);
         let (no, oo, blk, qq, xx) = (n * o, o * o, q * o * o, q * q, x * x);
         let w = out.width;
-        let key = match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
+        let key = match shared.options::<EriStep>().mem_per_gpu {
             Some(_) => "[eri] mem_per_gpu",
             None => "[eri] mem_per_gpu unset: the Hessian's limit, raised to a run of one",
         };

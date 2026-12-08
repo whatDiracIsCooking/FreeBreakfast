@@ -27,8 +27,6 @@ use fb_integrals_host::df_metric_hessian::metric_first_len;
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_orbital_opt::gdm::Algorithm;
-use fb_scf::{Accelerator, DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, contracted_shells};
 use serde::Deserialize;
 
@@ -37,13 +35,15 @@ use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::{CubicOutput, CubicStep};
 use crate::steps::cubic_response::CubicResponseOutput;
 use crate::steps::df_cubic::DfCubicOutput;
+use crate::steps::eri::EriStep;
+use crate::steps::eri::options::EriMode;
 use crate::steps::gradient::df::DfGradientOutput;
 use crate::steps::gradient::sum::{GradientOutput, GradientStep};
 use crate::steps::guess::GuessOutput;
 use crate::steps::hessian::df::DfHessianOutput;
 use crate::steps::hessian::sum::{HessianOutput, HessianStep};
 use crate::steps::hessian_response::HessianResponseOutput;
-use crate::steps::metric::{MetricOutput, MetricStep};
+use crate::steps::metric::MetricOutput;
 use crate::steps::mp2::gradient::{
     Mp2DensityOutput, Mp2DfGradientOutput, Mp2GradientOutput, Mp2LagrangianOutput,
     Mp2ResponseOutput,
@@ -56,7 +56,7 @@ use crate::steps::one_electron_hessian::OneElectronHessianOutput;
 use crate::steps::orthogonalizer::OrthogonalizerOutput;
 use crate::steps::overlap::OverlapOutput;
 use crate::steps::scf::ScfOutput;
-use crate::steps::scf::localization::LocalizationOutput;
+use crate::steps::scf::localization::{LocalizationOutput, LocalizationStep};
 use crate::steps::scf::stability::StabilityOutput;
 
 /// The config file: the calculation, one table per step family, plus the
@@ -65,12 +65,12 @@ use crate::steps::scf::stability::StabilityOutput;
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::Config;
+/// use fb_steps::{Config, EriStep};
 ///
 /// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n";
 /// let config = Config::parse(text, Path::new("/data")).unwrap();
 /// assert_eq!(config.molecule.xyz, Path::new("/data/h2o.xyz"));
-/// assert!(config.eri.is_none());
+/// assert!(!config.written::<EriStep>());
 /// assert_eq!(config.resources.devices, [0]);
 /// ```
 #[derive(Clone, Debug, Deserialize)]
@@ -161,18 +161,6 @@ pub struct Config {
     pub molecule: MoleculeTable,
     /// The orbital basis.
     pub basis: BasisTable,
-    /// The initial guess; absent, the SAD density.
-    pub guess: Option<GuessTable>,
-    /// The density-fitted integrals; absent, no `metric` step.
-    pub eri: Option<EriTable>,
-    /// The RHF loop, ROHF for an open shell; absent, no `scf` step.
-    pub scf: Option<ScfTable>,
-    /// The occupied orbitals' localization; absent, no `localization`
-    /// step.
-    pub localization: Option<LocalizationTable>,
-    /// The RHF solution's internal stability check; absent, no
-    /// `stability` step.
-    pub stability: Option<StabilityTable>,
     /// The closed-shell DF-MP2 energy; absent, no MP2 steps.
     pub mp2: Option<Mp2Table>,
     /// The tables of the steps the registry parses
@@ -180,12 +168,11 @@ pub struct Config {
     /// `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`, the
     /// gradient's, the Hessian's, the cubic's, `[mo_store]` and the MP2
     /// steps' own, [`StepTable`] where the step has no key of its own, and
-    /// `[gradient]`, `[hessian]` and `[cubic]`. Set in code by
-    /// [`Config::set_table`]; read by [`Config::options`].
+    /// `[guess]`, `[eri]`, `[scf]`, `[localization]`, `[stability]`,
+    /// `[multipoles]`, `[gradient]`, `[hessian]` and `[cubic]`. Set in code
+    /// by [`Config::set_table`]; read by [`Config::options`].
     #[serde(skip)]
     pub(crate) tables: Tables,
-    /// The SCF density's multipole moments; absent, no `multipoles` step.
-    pub multipoles: Option<MultipolesTable>,
     /// GPUs, threads and caps.
     #[serde(default)]
     pub resources: ResourcesTable,
@@ -348,13 +335,13 @@ impl MoleculeTable {
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Calculation, Config};
+/// use fb_steps::{Calculation, Config, LocalizationStep, ScfStep};
 ///
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
 ///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 /// let config = Config::parse(&format!("calculation = \"rhf\"\n{base}"), Path::new(".")).unwrap();
 /// assert_eq!(config.calculation, Some(Calculation::Rhf));
-/// assert!(config.scf.is_some() && config.localization.is_none());
+/// assert!(config.requests::<ScfStep>() && !config.requests::<LocalizationStep>());
 /// let error = Config::parse(&format!("calculation = \"overlap\"\n{base}"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:6: [eri] is set"), "{}", error.message);
@@ -578,120 +565,17 @@ impl Calculation {
 /// step's first, the one place a table's values are refused, so a
 /// calculation's open shell is refused by its own table first:
 /// `[hessian]`'s before `[gradient]`'s.
-const OPTIONAL_TABLES: [OptionalTable; 7] = [
-    OptionalTable {
-        name: "guess",
-        load: |c| c.guess.as_ref().is_some_and(|t| t.load),
-        write: |c| c.guess.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: None,
-        span: |s| s.guess.as_ref().map(toml::Spanned::span),
-        at: |c| c.guess.as_mut().map(|t| &mut t.at),
-        absent: Absent::Allowed,
-        check: |c, _| c.guess.as_ref().map_or(Ok(()), GuessTable::check),
-    },
-    OptionalTable {
-        name: "eri",
-        load: |c| c.eri.as_ref().is_some_and(|t| t.load),
-        write: |c| c.eri.as_ref().and_then(|t| t.write),
-        writes: false,
-        planned_with: Some("eri"),
-        span: |s| s.eri.as_ref().map(toml::Spanned::span),
-        at: |c| c.eri.as_mut().map(|t| &mut t.at),
-        absent: Absent::Refused("whose aux_basis has no default"),
-        // The conventional mode's `metric` holds nothing: no file to load
-        // or write.
-        check: |c, d| match &c.eri {
-            Some(eri)
-                if eri.mode == EriMode::Conventional
-                    && (c.loads("metric") || c.tables.get::<MetricStep>().write == Some(true)) =>
-            {
-                Err(Error::config(format!(
-                    "{}: [metric] load or write beside [eri] mode = \"conventional\", whose \
-                     metric holds nothing",
-                    eri.at
-                )))
-            }
-            eri => eri.as_ref().map_or(Ok(()), |t| t.check(d)),
-        },
-    },
-    OptionalTable {
-        name: "scf",
-        load: |c| c.scf.as_ref().is_some_and(|t| t.load),
-        write: |c| c.scf.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("scf"),
-        span: |s| s.scf.as_ref().map(toml::Spanned::span),
-        at: |c| c.scf.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.scf = Some(ScfTable::default())),
-        // The MO store's blocks are in the writing run's orbitals, whose
-        // signs another SCF need not share: a reader that multiplies them
-        // into its own orbitals' vectors (the explicit orbital Hessian)
-        // needs that SCF.
-        check: |c, d| {
-            if c.loads("mo_store") && !c.loads("scf") {
-                return Err(Error::config(
-                    "[mo_store] load = true beside an [scf] that does not load: the MO store \
-                     is in the orbitals of the run that wrote it, whose signs another SCF need \
-                     not share; load [scf] from the same run",
-                ));
-            }
-            c.scf.as_ref().map_or(Ok(()), |t| t.check(c, d))
-        },
-    },
-    OptionalTable {
-        name: "localization",
-        load: |c| c.localization.as_ref().is_some_and(|t| t.load),
-        write: |c| c.localization.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("localization"),
-        span: |s| s.localization.as_ref().map(toml::Spanned::span),
-        at: |c| c.localization.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.localization = Some(LocalizationTable::default())),
-        check: |c, _| {
-            c.localization
-                .as_ref()
-                .map_or(Ok(()), LocalizationTable::check)
-        },
-    },
-    OptionalTable {
-        name: "stability",
-        load: |c| c.stability.as_ref().is_some_and(|t| t.load),
-        write: |c| c.stability.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("stability"),
-        span: |s| s.stability.as_ref().map(toml::Spanned::span),
-        at: |c| c.stability.as_mut().map(|t| &mut t.at),
-        absent: Absent::Allowed,
-        check: |c, d| {
-            c.stability
-                .as_ref()
-                .map_or(Ok(()), |t| t.check(&c.molecule, d))
-        },
-    },
-    OptionalTable {
-        name: "mp2",
-        load: |c| c.mp2.as_ref().is_some_and(|t| t.load),
-        write: |c| c.mp2.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("mp2"),
-        span: |s| s.mp2.as_ref().map(toml::Spanned::span),
-        at: |c| c.mp2.as_mut().map(|t| &mut t.at),
-        absent: Absent::Default(|c| c.mp2 = Some(Mp2Table::default())),
-        check: |c, d| c.mp2.as_ref().map_or(Ok(()), |t| t.check(c, d)),
-    },
-    OptionalTable {
-        name: "multipoles",
-        load: |c| c.multipoles.as_ref().is_some_and(|t| t.load),
-        write: |c| c.multipoles.as_ref().and_then(|t| t.write),
-        writes: true,
-        planned_with: Some("multipoles"),
-        span: |s| s.multipoles.as_ref().map(toml::Spanned::span),
-        at: |c| c.multipoles.as_mut().map(|t| &mut t.at),
-        absent: Absent::Allowed,
-        check: |c, _| c.multipoles.as_ref().map_or(Ok(()), MultipolesTable::check),
-    },
-];
+const OPTIONAL_TABLES: [OptionalTable; 1] = [OptionalTable {
+    name: "mp2",
+    load: |c| c.mp2.as_ref().is_some_and(|t| t.load),
+    write: |c| c.mp2.as_ref().and_then(|t| t.write),
+    writes: true,
+    planned_with: Some("mp2"),
+    span: |s| s.mp2.as_ref().map(toml::Spanned::span),
+    at: |c| c.mp2.as_mut().map(|t| &mut t.at),
+    absent: Absent::Default(|c| c.mp2 = Some(Mp2Table::default())),
+    check: |c, d| c.mp2.as_ref().map_or(Ok(()), |t| t.check(c, d)),
+}];
 
 /// The table whose presence plans the step of the parsed step table
 /// `table` with no `calculation`, as an optional table's `planned_with`
@@ -742,12 +626,8 @@ struct OptionalTable {
 
 /// What an absent optional table means to a calculation that reads it.
 enum Absent {
-    /// Nothing: the step reading it has its own meaning for none.
-    Allowed,
     /// The table at its defaults, filled in.
     Default(fn(&mut Config)),
-    /// A refusal, at `calculation`'s line, saying why.
-    Refused(&'static str),
 }
 
 /// The lines of `calculation`, of `[molecule]`'s spin keys and of the
@@ -757,14 +637,8 @@ enum Absent {
 struct Spans {
     calculation: Option<toml::Spanned<toml::Value>>,
     molecule: toml::Spanned<MoleculeSpans>,
-    guess: Option<toml::Spanned<toml::Value>>,
-    eri: Option<toml::Spanned<toml::Value>>,
-    scf: Option<toml::Spanned<toml::Value>>,
-    localization: Option<toml::Spanned<toml::Value>>,
-    stability: Option<toml::Spanned<toml::Value>>,
     hessian: Option<toml::Spanned<toml::Value>>,
     mp2: Option<toml::Spanned<toml::Value>>,
-    multipoles: Option<toml::Spanned<toml::Value>>,
 }
 
 /// `[molecule]`'s spin keys, spanned; every other key ignored.
@@ -784,89 +658,14 @@ pub struct BasisTable {
     pub name: String,
 }
 
-/// `[guess]`: the SCF's starting density, the SAD density when the
-/// table or its `type` is absent, the density of an earlier run's SCF
-/// orbitals under `type = "orbitals"`, or the density a previous run wrote, its
-/// `guess.npy` read from `input` under `load` (`docs/step_files.md`, "The
-/// guess's paths"). An external density is loaded the same way, a float64
-/// `.npy` named `guess.npy`, `n_ao × n_ao` in the basis's spherical AO
-/// order; only its shape is checked (setup's refusals of a load).
-///
-/// Setup refuses `load = true` beside a spelled `type`, `InvalidConfig`
-/// at the table's line (`<file>:<line>: [guess] load = true beside type
-/// ...`): a loaded guess is read, not built. The `from` key of old is
-/// gone, refused as any unknown key is.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::Config;
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [guess]\nload = true\n";
-/// let guess = Config::parse(text, Path::new("/data")).unwrap().guess.unwrap();
-/// assert!(guess.load && guess.r#type.is_none());
-/// let from = text.replace("load = true", "from = \"run/d.npy\"");
-/// assert!(Config::parse(&from, Path::new("/data")).is_err());
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GuessTable {
-    /// The guess built: `"sad"`, the superposition of atomic densities
-    /// from the compiled-in stamps (or computed, for a basis that carries
-    /// none), or `"orbitals"`, the density of `input`'s `orbitals.npy`, an
-    /// earlier run's SCF orbitals, at this config's occupations. Absent,
-    /// `"sad"`; refused beside `load = true`.
-    pub r#type: Option<GuessType>,
-    /// Whether the `guess` step reads `guess.npy` from the run's input
-    /// instead of building its density. Default false.
-    #[serde(default)]
-    pub load: bool,
-    /// Whether the `guess` step writes `guess.npy` at its end; absent, the
-    /// step's default, true under `calculation = "guess"`, else false
-    /// ([`Config::writes`]). When it writes, the guess keeps a host copy
-    /// of its density.
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`.
-    #[serde(skip)]
-    at: String,
-}
-
-/// `[guess] type`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GuessType {
-    /// `"sad"`: the superposition of atomic densities.
-    #[default]
-    Sad,
-    /// `"orbitals"`: D formed on gpu0 by the SCF's own routine from
-    /// `input`'s `orbitals.npy`, C's first `n_alpha` and `n_beta` columns
-    /// at this config's occupations (`docs/step_files.md`, "The guess's
-    /// paths"). Setup refuses it with no `input`, and with `orbitals.npy`
-    /// missing or not `n_ao × n_ao`.
-    Orbitals,
-}
-
-impl GuessTable {
-    /// Refuse `load = true` beside a spelled `type`.
-    fn check(&self) -> Result<()> {
-        if self.load && self.r#type.is_some() {
-            return Err(Error::config(format!(
-                "{}: [guess] load = true beside type: a loaded guess is read from guess.npy, \
-                 not built",
-                self.at
-            )));
-        }
-        Ok(())
-    }
-}
-
 /// `[eri] aux_basis`'s one value that is neither a name nor a path: the
-/// aux basis generated from the orbital one ([`EriTable::aux_basis`]).
+/// aux basis generated from the orbital one
+/// ([`EriTable::aux_basis`](crate::EriTable::aux_basis)).
 const ACCD: &str = "acCD";
 
 /// The acCD aux basis of `molecule`'s elements from their `orbital` shells
-/// ([`EriTable::aux_basis`]): each element through
-/// [`fb_stamps::accd::contracted_shells`] at its defaults, its size logged
+/// ([`EriTable::aux_basis`](crate::EriTable::aux_basis)): each element
+/// through [`fb_stamps::accd::contracted_shells`] at its defaults, its size logged
 /// at `info`. Unnamed, as a path-read set is, since no compiled-in document
 /// stands behind it. An element `orbital` lacks is left out, for `place` to
 /// refuse.
@@ -897,740 +696,6 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
         })
         .collect();
     BasisStamp::new(element_shells, "")
-}
-
-/// `[eri]`.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EriTable {
-    /// Which two-electron integrals the `eri` step builds
-    /// (`docs/conventional_eri.md`, "Config"): absent, [`EriMode::Df`].
-    #[serde(default)]
-    pub mode: EriMode,
-    /// The aux basis: `"acCD"`, that spelling alone, generated from the
-    /// orbital basis in hand, compiled in or read from a path, for each
-    /// element of the molecule; else a compiled-in name
-    /// ([`fb_io::basis::is_builtin_aux_basis`]), passed on unchanged; else a
-    /// BSE JSON path, relative to the config's directory. `"acCD"` is
-    /// [`fb_stamps::accd::contracted_shells`] at its defaults, the generator
-    /// of the compiled-in `*-acCD-6-6` sets, so a carried orbital set's is
-    /// that set, shell for shell; each element's shells and functions are
-    /// logged at `info`, and its l capped at
-    /// [`fb_stamps::accd::MAX_L`], each element the cap binds on logged too.
-    /// A file named `acCD` is reached as `./acCD`. Required by
-    /// [`EriMode::Df`], which has no default for it, and refused beside
-    /// [`EriMode::Conventional`], which fits nothing.
-    pub aux_basis: Option<String>,
-    /// Each GPU's ERI buffer and resident rows of B, bytes: the step limit
-    /// the pair and aux batch widths are chosen within, and what it leaves
-    /// beside them keeps that many rows of the GPU's share of B on it, up
-    /// to all of them, which a J/K pass then reads with no host copy and
-    /// no upload. Held for the calculation: later steps on the GPU do not
-    /// get it. Under [`EriStep::least_mem_per_gpu`], the plan is refused.
-    /// Absent, the batch widths are chosen within [`DEFAULT_MEM_PER_GPU`]
-    /// and the GPU keeps every row of its share its device cap leaves once
-    /// every step is budgeted (the budget table's `remainder` row), which
-    /// refuses no plan.
-    ///
-    /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
-    /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
-    pub mem_per_gpu: Option<u64>,
-    /// The depth of the build's ring and of a J/K pass's: 2, or 1.
-    #[serde(default = "default_ring")]
-    pub ring: usize,
-    /// The Schwarz screen's threshold: a shell pair whose bound, the sum of
-    /// its records' dressed Schwarz bounds, is under it is skipped in B's
-    /// build, its columns left zero. At least 0, and 0 screens nothing.
-    /// Default 1e-12.
-    #[serde(default = "default_schwarz_threshold")]
-    pub schwarz_threshold: f64,
-    /// Whether the step keeps an fp32 copy of B for the calculation, beside
-    /// B, for an fp32 J/K pass to read: each element B's cast to `f32` on the
-    /// GPU in the build, once. Its rows are resident where B's are, so a
-    /// resident row costs 12 bytes an element of the device instead of 8,
-    /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
-    /// device cap hold fewer rows. With it the SCF's first turns build J
-    /// and K by the fp32 pass, until `[scf] fp32_until` or `[scf]
-    /// max_fp32_iterations`, and the early sweeps of the DF-MP2 Z-vector
-    /// and of the DF-RHF Hessian's CPHF on its fitted passes, which finish
-    /// in fp64 from a restart. In the conventional mode it is an fp32 copy
-    /// of each slab, `G` and, with an open shell, `X`, kept the same way:
-    /// each streamed row cast as it lands, each resident one on the GPU.
-    /// Default false: no copy, the plan as without the key, and an fp64
-    /// SCF.
-    #[serde(default)]
-    pub fp32_copy: bool,
-    /// Whether the `eri` step reads `b.npy` from the run's input instead
-    /// of building B. Default false. With it, or with `write`, B's slab
-    /// on the host is whole, charged all of B ([`EriManager`]'s "The
-    /// whole slab").
-    ///
-    /// [`EriManager`]: crate::EriManager
-    #[serde(default)]
-    pub load: bool,
-    /// Whether the `eri` step writes `b.npy` at its end; absent, the
-    /// step's default, false ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl EriTable {
-    /// Refuse an `aux_basis` beside [`EriMode::Conventional`] and none
-    /// beside [`EriMode::Df`]; a ring of neither 1 nor 2, a threshold that
-    /// is not a finite number at least 0; and in the density-fitted mode a
-    /// `mem_per_gpu`, or unset its default, under
-    /// [`EriStep::least_mem_per_gpu`] at `dims` (the conventional manager
-    /// refuses its own least when the budget makes it).
-    ///
-    /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
-    fn check(&self, dims: &Dims) -> Result<()> {
-        let at = &self.at;
-        match (self.mode, &self.aux_basis) {
-            (EriMode::Conventional, Some(aux)) => {
-                return Err(Error::config(format!(
-                    "{at}: [eri] aux_basis = \"{aux}\" beside mode = \"conventional\", which \
-                     fits nothing"
-                )));
-            }
-            (EriMode::Df, None) => {
-                return Err(Error::config(format!(
-                    "{at}: [eri] has no aux_basis, which the density-fitted mode needs and has \
-                     no default for"
-                )));
-            }
-            _ => {}
-        }
-        let depth = self.ring;
-        if !(1..=2).contains(&depth) {
-            return Err(Error::config(format!(
-                "{at}: [eri] ring = {depth}, which is neither 1 nor 2"
-            )));
-        }
-        let threshold = self.schwarz_threshold;
-        if !(threshold >= 0.0 && threshold.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [eri] schwarz_threshold = {threshold}, which is not a finite number at \
-                 least 0"
-            )));
-        }
-        let limit = self.mem_per_gpu.unwrap_or(crate::DEFAULT_MEM_PER_GPU);
-        let needs = crate::EriStep::least_mem_per_gpu(dims, depth);
-        if self.mode == EriMode::Df && needs > limit {
-            return Err(Error::config(format!(
-                "{at}: [eri] mem_per_gpu = {limit} holds no batch: the ring at a width of one \
-                 pair and a J/K pass at one aux row need {needs} bytes"
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[eri] mode`: which two-electron integrals the `eri` step builds, and
-/// so which manager the SCF's J/K passes go through
-/// ([`Eri`](crate::Eri)).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EriMode {
-    /// `"df"`: the density-fitted B over `[eri] aux_basis`
-    /// ([`EriManager`](crate::EriManager)).
-    #[default]
-    Df,
-    /// `"conventional"`: the full four-index ERI, stored once as its slabs
-    /// over AO pairs ([`ConventionalManager`](crate::ConventionalManager)),
-    /// with no aux basis and no fitted derivatives: the gradient and the
-    /// Hessian refuse it at planning.
-    Conventional,
-}
-
-/// `[eri] ring`'s default.
-fn default_ring() -> usize {
-    2
-}
-
-/// `[eri] schwarz_threshold`'s default.
-fn default_schwarz_threshold() -> f64 {
-    1e-12
-}
-
-/// `[scf]`: every key at its default when absent.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_orbital_opt::gdm::Algorithm;
-/// use fb_scf::Accelerator;
-/// use fb_steps::Config;
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n";
-/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
-/// assert_eq!((scf.max_iterations, scf.diis_history), (100, 8));
-/// assert_eq!((scf.fp32_until, scf.max_fp32_iterations), (1e-3, 20));
-/// assert_eq!(scf.accelerator, Accelerator::Cdiis);
-/// assert_eq!((scf.cdiis_below, scf.ediis_above), (1e-5, 1.0));
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [scf]\naccelerator = \"ediis+cdiis\"\n";
-/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
-/// assert_eq!(scf.accelerator, Accelerator::EdiisCdiis);
-/// assert_eq!(scf.algorithm, Algorithm::Diis);
-/// assert_eq!((scf.switch_below, scf.max_diis_iterations), (1e-2, 50));
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [scf]\nalgorithm = \"diis+gdm\"\n";
-/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
-/// assert_eq!(scf.algorithm, Algorithm::DiisGdm);
-/// assert!(!scf.follow_instability);
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [scf]\nalgorithm = \"diis+trah\"\n";
-/// let scf = Config::parse(text, Path::new(".")).unwrap().scf.unwrap();
-/// assert!(scf.algorithm.trah() && scf.algorithm.minimises());
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct ScfTable {
-    /// The most Fock builds, at least 1; past them the step fails with
-    /// `MaxIterationsExceeded`. Default 100.
-    pub max_iterations: usize,
-    /// `|ΔE|` between two builds under which the energy has converged,
-    /// hartree, positive. Default 1e-10.
-    pub energy_tolerance: f64,
-    /// `‖Xᵀ (F D S - S D F) X‖_F` under which the density has converged,
-    /// positive. Default 1e-7.
-    pub commutator_tolerance: f64,
-    /// The DIIS subspace's size, 1 to 64 pairs, to 16 with
-    /// `accelerator = "ediis+cdiis"`. Default 8.
-    pub diis_history: usize,
-    /// Which solves extrapolate the Fock matrix over the one history
-    /// ([`Accelerator`]): `"cdiis"`, Pulay's, the default, or
-    /// `"ediis+cdiis"`, EDIIS blended with it by the residual's norm.
-    pub accelerator: Accelerator,
-    /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` (Frobenius,
-    /// as `commutator_tolerance`) under which the coefficients are CDIIS's
-    /// alone. Positive and at most `ediis_above`. Default 1e-5, chosen
-    /// with `ediis_above` by `tools/scf_hard_cases.py`'s sweep over the
-    /// hard cases (`docs/programming_model.md`, "The MainBus and its
-    /// steps").
-    pub cdiis_below: f64,
-    /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` above which
-    /// the coefficients are EDIIS's alone; between the two they are
-    /// `w c^E + (1 − w) c^C` at `w = ‖e‖ / ediis_above`. Default 1, ten
-    /// times Garza and Scuseria's max-element 1e-1, which the Frobenius
-    /// norm the blend reads exceeds by up to `n_ao`; by the same sweep.
-    pub ediis_above: f64,
-    /// What moves the orbitals between Fock builds ([`Algorithm`]):
-    /// `"diis"`, the Roothaan step on the DIIS extrapolation, the default;
-    /// `"gdm"`, geometric direct minimisation after the guess's Roothaan
-    /// step; or `"diis+gdm"`, DIIS until `switch_below` or
-    /// `max_diis_iterations`, then GDM, never back; `"trah"` and
-    /// `"diis+trah"` likewise with the trust-region augmented Hessian
-    /// (`fb_scf`'s crate doc, "`[scf] algorithm`") in GDM's place, which
-    /// records its macro-iterations in `scf.json`. `accelerator` picks
-    /// the DIIS phase's flavour. GDM's and TRAH's turns are fp64, so setup
-    /// refuses `"gdm"` and `"trah"` beside `[eri] fp32_copy`, and the
-    /// `"diis+"` forms end the fp32 passes at their switch; they are the
-    /// closed shell's, refused at a multiplicity above 1, and TRAH applies
-    /// the orbital Hessian through the fitted ERI, refused beside `[eri]
-    /// mode = "conventional"`, each `Unsupported`.
-    pub algorithm: Algorithm,
-    /// With `algorithm = "diis+gdm"` or `"diis+trah"`, the residual `‖e‖`
-    /// (Frobenius, as `commutator_tolerance`) under which the DIIS phase
-    /// ends: the first
-    /// turn under it is the last DIIS turn. Positive. Default 1e-2.
-    pub switch_below: f64,
-    /// With `algorithm = "diis+gdm"` or `"diis+trah"`, the most DIIS turns
-    /// before GDM or TRAH, whatever the residual. At least 1. Default 50.
-    pub max_diis_iterations: usize,
-    /// Follow an RHF → RHF internal instability to the lower solution
-    /// (`fb_scf`'s crate doc, "`[scf] follow_instability`"). Default
-    /// false, the loop unchanged. With it, the converged loop finds the
-    /// orbital Hessian's lowest eigenvalue by the stability check's
-    /// Davidson at one root, `[stability]`'s `tolerance` and
-    /// `max_iterations` (their defaults with no table); one below
-    /// `−tolerance` is followed: the orbitals rotated along its
-    /// eigenvector by GDM's rotation and line search, and the loop resumed
-    /// from them by GDM, its history reset, whatever `algorithm` (an
-    /// energy descent, which cannot climb back to the saddle point as DIIS
-    /// can), at most `fb_orbital_opt::follow::MAX_FOLLOWS` times, until a follow does not
-    /// lower the energy. Each follow is logged and kept in `scf.json`'s `follows`.
-    /// The closed shell's, through the fitted ERI: refused `Unsupported` at
-    /// a multiplicity above 1 and beside `[eri] mode = "conventional"`.
-    pub follow_instability: bool,
-    /// With `[eri] fp32_copy`, the DIIS error `‖e‖` under which the loop
-    /// leaves its fp32 J/K passes: the turns before it build J and K by
-    /// the fp32 pass, and the first turn whose residual is under the bar,
-    /// or the `max_fp32_iterations`-th fp32 turn if it comes first, resets
-    /// the DIIS subspace and runs fp64 passes to convergence, so the
-    /// converged orbitals, density and energy are the fp64 loop's. Without
-    /// `[eri] fp32_copy` the key is read and moves nothing. Positive.
-    /// Default 1e-3, three to five times the fp32 pass's floor in the
-    /// residual (`docs/programming_model.md`, "The MainBus and its steps").
-    pub fp32_until: f64,
-    /// With `[eri] fp32_copy`, the most fp32 turns: the loop leaves its
-    /// fp32 J/K passes after this many though its residual is not under
-    /// `fp32_until`, as it never is with the bar under the fp32 pass's
-    /// floor. Without `[eri] fp32_copy` the key is read and moves nothing.
-    /// At least 1, and may exceed `max_iterations`. Default 20, twice the
-    /// turns gly10 takes to reach the default bar: an fp32 turn costs
-    /// about an eighth of an fp64 one, so a late switch costs little and
-    /// an early one forgoes cheap turns (`docs/programming_model.md`, "The
-    /// MainBus and its steps").
-    pub max_fp32_iterations: usize,
-    /// Whether the `scf` step reads its files from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `scf` step writes its files at its end, `scf.json`, `orbitals.npy`, `orbital_energies.npy` and, for an open
-    /// shell, `fock.npy`;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl Default for ScfTable {
-    fn default() -> Self {
-        ScfTable {
-            max_iterations: 100,
-            energy_tolerance: 1e-10,
-            commutator_tolerance: 1e-7,
-            diis_history: 8,
-            accelerator: Accelerator::Cdiis,
-            cdiis_below: 1e-5,
-            ediis_above: 1.0,
-            algorithm: Algorithm::Diis,
-            switch_below: 1e-2,
-            max_diis_iterations: 50,
-            follow_instability: false,
-            fp32_until: 1e-3,
-            max_fp32_iterations: 20,
-            load: false,
-            write: None,
-            at: String::new(),
-        }
-    }
-}
-
-impl ScfTable {
-    /// Refuse a value out of range, `InvalidConfig` naming the key, and GDM
-    /// or TRAH beside `[eri] fp32_copy` or at an open shell (`dims`), and
-    /// TRAH and `follow_instability` at an open shell or beside `[eri]
-    /// mode = "conventional"`, `Unsupported` naming the key and, for the
-    /// spin, `[molecule]`'s line.
-    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        let at = &self.at;
-        if self.follow_instability && dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [scf] follow_instability follows the closed \
-                 shell's RHF → RHF instability",
-                config.molecule.at, config.molecule.multiplicity
-            )));
-        }
-        if self.follow_instability && config.conventional() {
-            return Err(Error::unsupported(format!(
-                "{at}: [scf] follow_instability applies the orbital Hessian through the fitted \
-                 ERI, which [eri] mode = \"conventional\" has not"
-            )));
-        }
-        let name = match self.algorithm {
-            Algorithm::Diis => "diis",
-            Algorithm::Gdm => "gdm",
-            Algorithm::DiisGdm => "diis+gdm",
-            Algorithm::Trah => "trah",
-            Algorithm::DiisTrah => "diis+trah",
-        };
-        if self.algorithm.trah() && config.conventional() {
-            return Err(Error::unsupported(format!(
-                "{at}: [scf] algorithm = \"{name}\" applies the orbital Hessian through the \
-                 fitted ERI, which [eri] mode = \"conventional\" has not"
-            )));
-        }
-        if self.algorithm.minimises() && dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [scf] algorithm = \"{name}\" is the closed \
-                 shell's",
-                config.molecule.at, config.molecule.multiplicity
-            )));
-        }
-        let fp32 = config.eri.as_ref().is_some_and(|e| e.fp32_copy);
-        if matches!(self.algorithm, Algorithm::Gdm | Algorithm::Trah) && fp32 {
-            return Err(Error::unsupported(format!(
-                "{at}: [scf] algorithm = \"{name}\" beside [eri] fp32_copy: its turns are \
-                 fp64, and \"diis+{name}\" ends the fp32 passes at its switch"
-            )));
-        }
-        if !(self.switch_below > 0.0 && self.switch_below.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [scf] switch_below = {}, which is not a positive number",
-                self.switch_below
-            )));
-        }
-        if self.max_diis_iterations == 0 {
-            return Err(Error::config(format!(
-                "{at}: [scf] max_diis_iterations is at least 1"
-            )));
-        }
-        if self.accelerator == Accelerator::EdiisCdiis && self.diis_history > EDIIS_HISTORY_MAX {
-            return Err(Error::config(format!(
-                "{at}: [scf] diis_history is {}, past {EDIIS_HISTORY_MAX}, the most \
-                 accelerator = \"ediis+cdiis\" solves over",
-                self.diis_history
-            )));
-        }
-        if !(self.cdiis_below > 0.0
-            && self.cdiis_below.is_finite()
-            && self.ediis_above.is_finite()
-            && self.cdiis_below <= self.ediis_above)
-        {
-            return Err(Error::config(format!(
-                "{at}: [scf] cdiis_below = {} and ediis_above = {}: positive, finite and \
-                 ordered",
-                self.cdiis_below, self.ediis_above
-            )));
-        }
-        if self.max_iterations == 0 {
-            return Err(Error::config(format!(
-                "{at}: [scf] max_iterations is at least 1"
-            )));
-        }
-        if !(self.energy_tolerance > 0.0 && self.commutator_tolerance > 0.0) {
-            return Err(Error::config(format!(
-                "{at}: [scf] energy_tolerance and commutator_tolerance are positive"
-            )));
-        }
-        if !(self.fp32_until > 0.0 && self.fp32_until.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [scf] fp32_until = {}, which is not a positive number",
-                self.fp32_until
-            )));
-        }
-        if self.max_fp32_iterations == 0 {
-            return Err(Error::config(format!(
-                "{at}: [scf] max_fp32_iterations is at least 1"
-            )));
-        }
-        if !(1..=DIIS_HISTORY_MAX).contains(&self.diis_history) {
-            return Err(Error::config(format!(
-                "{at}: [scf] diis_history is {}, outside 1..={DIIS_HISTORY_MAX}",
-                self.diis_history
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[localization]`: Pipek-Mezey localization of the SCF's occupied
-/// orbitals, every key at its default when absent.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::{Config, LocalizationMode};
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [localization]\nexponent = 4\n";
-/// let table = Config::parse(text, Path::new(".")).unwrap().localization.unwrap();
-/// assert_eq!((table.mode, table.exponent, table.max_sweeps), (LocalizationMode::PipekMezey, 4, 64));
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct LocalizationTable {
-    /// The localization: `"pipek_mezey"`, the default, over Mulliken
-    /// populations; `"ibo"` is read and refused `Unsupported` at setup.
-    pub mode: LocalizationMode,
-    /// The power `p` of `L_p = Σ_i Σ_A (Q^A_ii)^p`: 2, Pipek and Mezey's,
-    /// or 4, Knizia's IBO exponent. Default 2.
-    pub exponent: i32,
-    /// Sweeps before the step fails with `MaxIterationsExceeded`, each
-    /// visiting every orbital pair once; at least 1. Default 64.
-    pub max_sweeps: usize,
-    /// Converged when a sweep moves `L` by less than this, in units of
-    /// `L` (a sum of squared or fourth-power populations); non-negative.
-    /// Default 1e-10.
-    pub functional_tolerance: f64,
-    /// A pair whose gain in `L` does not exceed this is left alone, in
-    /// units of `L`; non-negative. Default 1e-14.
-    pub rotation_gain_threshold: f64,
-    /// Whether the `localization` step reads its files from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `localization` step writes its files at its end, `localization.json` and `localized_orbitals.npy`;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl Default for LocalizationTable {
-    fn default() -> Self {
-        LocalizationTable {
-            mode: LocalizationMode::PipekMezey,
-            exponent: 2,
-            max_sweeps: 64,
-            functional_tolerance: 1e-10,
-            rotation_gain_threshold: 1e-14,
-            load: false,
-            write: None,
-            at: String::new(),
-        }
-    }
-}
-
-impl LocalizationTable {
-    /// Refuse a value out of range: `Unsupported` for `mode = "ibo"`;
-    /// `InvalidConfig`, naming the key, for an exponent other than 2 or 4,
-    /// a `max_sweeps` of 0, or a tolerance that is negative or NaN.
-    fn check(&self) -> Result<()> {
-        let at = &self.at;
-        if self.mode == LocalizationMode::Ibo {
-            return Err(Error::unsupported(format!(
-                "{at}: [localization] mode = \"ibo\": IBO needs the intrinsic atomic orbitals, \
-                 not ported; \"pipek_mezey\" is the mode there is"
-            )));
-        }
-        if self.exponent != 2 && self.exponent != 4 {
-            return Err(Error::config(format!(
-                "{at}: [localization] exponent is {}, not 2 or 4",
-                self.exponent
-            )));
-        }
-        if self.max_sweeps == 0 {
-            return Err(Error::config(format!(
-                "{at}: [localization] max_sweeps is at least 1"
-            )));
-        }
-        let refused = |t: f64| t.is_nan() || t < 0.0;
-        if refused(self.functional_tolerance) || refused(self.rotation_gain_threshold) {
-            return Err(Error::config(format!(
-                "{at}: [localization] functional_tolerance and rotation_gain_threshold are \
-                 non-negative"
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[stability]`: the RHF solution's stability check after the SCF, the
-/// lowest eigenvalues of the real singlet orbital Hessian (RHF → RHF), the
-/// triplet one (RHF → UHF), or both, at the converged orbitals
-/// ([`StabilityStep`](crate::StabilityStep)), every key at its default
-/// when absent. Its presence plans the `stability` step, beside no
-/// `calculation` or `calculation = "rhf"`, `"localization"`, `"gradient"`
-/// or `"hessian"`. Setup refuses an open shell, `Unsupported` at the line
-/// of `[molecule]`'s spin: the ROHF and UHF checks need the open-shell
-/// orbital Hessian, which is not built. A key out of range is
-/// `InvalidConfig`, naming it.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::{Config, StabilityKind};
-///
-/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(base, Path::new(".")).unwrap();
-/// assert!(config.stability.is_none());
-/// let config = Config::parse(&format!("{base}[stability]\nroots = 5\n"), Path::new(".")).unwrap();
-/// let table = config.stability.unwrap();
-/// assert_eq!((table.roots, table.tolerance, table.max_iterations), (5, 1e-5, 100));
-/// assert_eq!(table.kind, StabilityKind::Singlet);
-/// let gradient = base.replace("\"rhf\"", "\"gradient\"") + "[stability]\nkind = \"both\"\n";
-/// let config = Config::parse(&gradient, Path::new(".")).unwrap();
-/// assert_eq!(config.stability.unwrap().kind, StabilityKind::Both);
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct StabilityTable {
-    /// Which Hessian the check diagonalizes ([`StabilityKind`]). Default
-    /// `"singlet"`, RHF → RHF.
-    pub kind: StabilityKind,
-    /// The lowest eigenvalues found, each kind's, at least 1 and at most the rotations
-    /// `n_vir n_occ`. Default 1: the verdict rests on the lowest alone.
-    pub roots: usize,
-    /// The Davidson's absolute tolerance on each eigenpair's residual
-    /// norm `‖M x − λ x‖`, and the stability bar: the solution is stable
-    /// when the lowest eigenvalue is above `−tolerance`, and unstable at
-    /// once when a Ritz value is under it (an upper bound on the lowest
-    /// eigenvalue). Positive. Default
-    /// 1e-5, so each eigenvalue is within `1e-10 / gap` hartree.
-    pub tolerance: f64,
-    /// The most Davidson iterations, at least 1; a pair still above the
-    /// tolerance after them fails the run with `MaxIterationsExceeded`,
-    /// naming the step. Default 100.
-    pub max_iterations: usize,
-    /// Whether the `stability` step reads its file from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `stability` step writes `stability.json` at its end;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl Default for StabilityTable {
-    fn default() -> Self {
-        StabilityTable {
-            kind: StabilityKind::Singlet,
-            roots: 1,
-            tolerance: 1e-5,
-            max_iterations: 100,
-            load: false,
-            write: None,
-            at: String::new(),
-        }
-    }
-}
-
-impl StabilityTable {
-    /// Refuse an open shell, `Unsupported` at `[molecule]`'s spin line;
-    /// `roots` of 0 or past the rotations `n_vir n_occ`, a tolerance that
-    /// is not a positive finite number and a `max_iterations` of 0,
-    /// `InvalidConfig` naming the key.
-    fn check(&self, molecule: &MoleculeTable, dims: &Dims) -> Result<()> {
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [molecule] multiplicity = {}: [stability] checks the closed shell's RHF; the \
-                 ROHF and UHF checks need the open-shell orbital Hessian, not built",
-                molecule.at, molecule.multiplicity
-            )));
-        }
-        let at = &self.at;
-        let rotations = dims.n_ao.saturating_sub(dims.n_beta) * dims.n_beta;
-        if self.roots == 0 || self.roots > rotations {
-            return Err(Error::config(format!(
-                "{at}: [stability] roots = {}, not between 1 and the {rotations} rotations \
-                 n_vir n_occ",
-                self.roots
-            )));
-        }
-        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
-            return Err(Error::config(format!(
-                "{at}: [stability] tolerance = {}, which is not a positive finite number",
-                self.tolerance
-            )));
-        }
-        if self.max_iterations == 0 {
-            return Err(Error::config(format!(
-                "{at}: [stability] max_iterations is at least 1"
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[stability] kind`: which real orbital Hessian of the RHF solution the
-/// check diagonalizes, at the same `roots`, `tolerance` and
-/// `max_iterations` (`fb_scf::OrbitalHessian`, its singlet product and
-/// its triplet mode). Another value is refused `InvalidConfig` at the key.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StabilityKind {
-    /// `"singlet"`: RHF → RHF, `A + B`.
-    #[default]
-    Singlet,
-    /// `"triplet"`: RHF → UHF, the triplet `A + B`, with no Coulomb term.
-    Triplet,
-    /// `"both"`: the singlet's, then the triplet's.
-    Both,
-}
-
-/// `[multipoles]`: the multipole moments of the SCF's total density
-/// through `max_order` about a fixed `origin`
-/// ([`MultipolesStep`](crate::MultipolesStep)), every key at its default
-/// when absent. Its presence plans the `multipoles` step, beside no
-/// `calculation` or any that runs the SCF: `"rhf"`, `"localization"`,
-/// `"gradient"`, `"hessian"`, `"mp2"` and `"mp2_gradient"`; beside
-/// `"overlap"` or `"guess"` it is refused at its line, as any table a
-/// calculation does not read. Setup refuses a `max_order` outside 1 to
-/// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER) and an origin
-/// that is not finite, `InvalidConfig` naming the key.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_core_gpu::budget::Backing;
-/// use fb_steps::{Config, MainBus};
-///
-/// let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data"));
-/// let base = "calculation = \"rhf\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-/// let config = Config::parse(&format!("{base}[multipoles]\n"), dir).unwrap();
-/// let table = config.multipoles.unwrap();
-/// assert_eq!((table.origin, table.max_order), ([0.0; 3], 3));
-/// let overlap = "calculation = \"overlap\"\n[molecule]\nxyz = \"h2o.xyz\"\n\
-///                [basis]\nname = \"cc-pvdz\"\n[multipoles]\n";
-/// let error = Config::parse(overlap, dir).unwrap_err();
-/// assert!(error.message.starts_with("config:6: [multipoles] is set"), "{}", error.message);
-/// let fourth = Config::parse(&format!("{base}[multipoles]\nmax_order = 4\n"), dir).unwrap();
-/// let error = MainBus::setup(fourth, Backing::Dry).err().unwrap();
-/// assert!(error.message.contains("[multipoles] max_order = 4"), "{}", error.message);
-/// ```
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct MultipolesTable {
-    /// The origin O the moments are taken about, `[x, y, z]` in bohr, in
-    /// the frame of `[molecule] xyz`. Default `[0, 0, 0]`. The moments
-    /// past the first nonzero order depend on it.
-    pub origin: [f64; 3],
-    /// The highest order written: 1 the dipole, 2 the quadrupole too, 3
-    /// the octupole too. Default 3.
-    pub max_order: usize,
-    /// Whether the `multipoles` step reads its file from the run's input
-    /// instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `multipoles` step writes `multipoles.json` at its end;
-    /// absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-    /// Where the table was set, `<file>:<line>`: its own line.
-    #[serde(skip)]
-    at: String,
-}
-
-impl Default for MultipolesTable {
-    fn default() -> Self {
-        MultipolesTable {
-            origin: [0.0; 3],
-            max_order: fb_integrals_host::r_moment::MAX_ORDER,
-            load: false,
-            write: None,
-            at: String::new(),
-        }
-    }
-}
-
-impl MultipolesTable {
-    /// Refuse a `max_order` outside 1 to the integrals' highest and an
-    /// origin with a component that is not finite, `InvalidConfig` naming
-    /// the key.
-    fn check(&self) -> Result<()> {
-        let most = fb_integrals_host::r_moment::MAX_ORDER;
-        if !(1..=most).contains(&self.max_order) {
-            return Err(Error::config(format!(
-                "{}: [multipoles] max_order = {}, not between 1 (the dipole) and {most} (the \
-                 octupole)",
-                self.at, self.max_order
-            )));
-        }
-        if !self.origin.iter().all(|x| x.is_finite()) {
-            return Err(Error::config(format!(
-                "{}: [multipoles] origin = {:?}, which is not finite",
-                self.at, self.origin
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// `[localization] mode`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LocalizationMode {
-    /// `"pipek_mezey"`: Pipek-Mezey over Mulliken populations.
-    #[default]
-    PipekMezey,
-    /// `"ibo"`: intrinsic bond orbitals. Not ported, refused.
-    Ibo,
 }
 
 /// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
@@ -1810,11 +875,11 @@ impl Mp2Table {
                 self.response_tolerance
             )));
         }
-        if let Some(eri) = config.eri.as_ref().filter(|_| config.conventional()) {
+        if config.conventional() {
             return Err(Error::unsupported(format!(
                 "{}: [eri] mode = \"conventional\": [mp2] reads the fitted ERI of the \
                  preceding SCF, which the mode has not",
-                eri.at
+                config.tables.at(EriStep::TABLE).unwrap_or_default()
             )));
         }
         let (frozen, n_occ) = (self.frozen(dims), dims.n_beta);
@@ -1965,7 +1030,7 @@ impl Config {
     /// Whether `[eri]` asks for the conventional ERI
     /// ([`EriMode::Conventional`]).
     pub(crate) fn conventional(&self) -> bool {
-        (self.eri.as_ref()).is_some_and(|e| e.mode == EriMode::Conventional)
+        self.options::<EriStep>().mode == EriMode::Conventional
     }
 
     /// Whether the step named `step` (its `NAME`) loads its files: its
@@ -1984,14 +1049,14 @@ impl Config {
 
     /// Whether the document wrote step `S`'s table, which the registry
     /// parses; its options are their defaults where it did not.
-    pub(crate) fn written<S: Entry>(&self) -> bool {
+    pub fn written<S: Entry>(&self) -> bool {
         self.tables.at(S::TABLE).is_some()
     }
 
     /// Whether the config asks for step `S`'s table: `calculation`'s row
     /// reads it, or, with no `calculation`, the document wrote it
     /// ([`Config::written`]).
-    pub(crate) fn requests<S: Entry>(&self) -> bool {
+    pub fn requests<S: Entry>(&self) -> bool {
         (self.calculation).map_or_else(|| self.written::<S>(), |c| c.row().1.contains(&S::TABLE))
     }
 
@@ -2041,7 +1106,7 @@ impl Config {
     /// config.set_table("overlap", "write = true").unwrap();
     /// assert!(config.writes("overlap") && !config.loads("overlap"));
     /// assert!(config.set_table("overlap", "fp32_copy = true").is_err());
-    /// assert!(config.set_table("scf", "load = true").is_err());
+    /// assert!(config.set_table("mp2", "load = true").is_err());
     /// ```
     ///
     /// # Errors
@@ -2083,7 +1148,16 @@ impl Config {
     pub fn writes(&self, step: &str) -> bool {
         let (writes, write) = match registry::parsed(step) {
             Some(row) => (
-                matches!(row.table, "gradient" | "hessian" | "cubic"),
+                matches!(
+                    row.table,
+                    "scf"
+                        | "localization"
+                        | "stability"
+                        | "gradient"
+                        | "hessian"
+                        | "cubic"
+                        | "multipoles"
+                ),
                 (row.write)(self),
             ),
             None => match OPTIONAL_TABLES.iter().find(|t| t.name == step) {
@@ -2192,8 +1266,7 @@ impl Config {
         if !fb_io::basis::is_builtin_basis(&config.basis.name) {
             join(&mut config.basis.name);
         }
-        if let Some(aux) = (config.eri.as_mut())
-            .and_then(|e| e.aux_basis.as_mut())
+        if let Some(aux) = (config.options_mut::<EriStep>().aux_basis.as_mut())
             .filter(|aux| *aux != ACCD && !fb_io::basis::is_builtin_aux_basis(aux))
         {
             join(aux);
@@ -2250,21 +1323,20 @@ impl Config {
                     "{at}: [{table}] is set, but calculation = \"{name}\" does not read it"
                 )));
             }
+            if reads.contains(&EriStep::TABLE) && !config.written::<EriStep>() {
+                let offset = spans.calculation.as_ref().map_or(0, |c| c.span().start);
+                return Err(Error::config(format!(
+                    "{file}:{}: calculation = \"{name}\" needs [eri], whose aux_basis has no \
+                     default",
+                    line(offset)
+                )));
+            }
             for table in OPTIONAL_TABLES.iter().filter(|t| reads.contains(&t.name)) {
                 if (table.span)(&spans).is_some() {
                     continue;
                 }
                 match table.absent {
-                    Absent::Allowed => {}
                     Absent::Default(fill) => fill(&mut config),
-                    Absent::Refused(why) => {
-                        let offset = spans.calculation.as_ref().map_or(0, |c| c.span().start);
-                        return Err(Error::config(format!(
-                            "{file}:{}: calculation = \"{name}\" needs [{}], {why}",
-                            line(offset),
-                            table.name
-                        )));
-                    }
                 }
             }
         }
@@ -2503,9 +1575,9 @@ impl MainBus {
     /// an `output` that exists, an `input` that is not a directory
     /// ([`Config::output`]). Then the readers' refusals;
     /// [`MoleculeTable::occupations`]'s; an
-    /// optional table's, [`GuessTable`]'s, [`Mp2Table`]'s and a step's
-    /// table's the registry parses, [`GradientTable`](crate::GradientTable)'s
-    /// among them, and a
+    /// optional table's, [`Mp2Table`]'s, and a step's table's the registry
+    /// parses, [`GuessTable`](crate::GuessTable)'s and
+    /// [`GradientTable`](crate::GradientTable)'s among them, and a
     /// value of `[eri]`, `[scf]` or `[localization]` out of range, each at
     /// its table's line, before
     /// anything is allocated; a config
@@ -2526,11 +1598,9 @@ impl MainBus {
         let basis = orbital.primitive_normalized().place(&molecule)?;
         // The density-fitted mode's alone; `[eri]`'s check refuses an
         // aux basis beside the conventional mode, and none beside this one.
-        let aux = match config.eri.as_ref().filter(|e| e.mode == EriMode::Df) {
-            Some(EriTable {
-                aux_basis: Some(aux),
-                ..
-            }) => {
+        let eri = config.options::<EriStep>();
+        let aux = match (eri.mode, &eri.aux_basis) {
+            (EriMode::Df, Some(aux)) => {
                 let stamp = if aux == ACCD {
                     accd(&orbital, &molecule)
                 } else {
@@ -2573,10 +1643,10 @@ impl MainBus {
         if real {
             fb_core_gpu::check_library().map_err(Error::gpu)?;
             fb_recipes::check_library().map_err(Error::gpu)?;
-            if config.eri.is_some() {
+            if config.written::<EriStep>() {
                 fb_integrals_sys::check_library().map_err(Error::gpu)?;
             }
-            if config.localization.is_some() {
+            if config.requests::<LocalizationStep>() {
                 fb_localization_sys::check_library().map_err(Error::gpu)?;
             }
             if config.mp2.is_some() {

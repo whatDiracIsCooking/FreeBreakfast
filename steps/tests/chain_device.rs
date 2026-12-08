@@ -183,7 +183,7 @@ fn a_generated_aux_basis_gives_the_committed_sets_energy() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/basis/cc-pVDZ.json");
     let water = |basis: &str, aux: &str| {
         let mut config = common::config("h2o.xyz", basis, Some(aux));
-        config.scf.get_or_insert_with(Default::default);
+        config.set_table("scf", "").unwrap();
         energy(&converged(config))
     };
     let (generated, n_generated) = water(&orbital.display().to_string(), "acCD");
@@ -225,7 +225,7 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
     for ring in [2, 1] {
         let mut config = common::chain(WATER.0);
         let at = least(&config, ring);
-        let eri = config.eri.as_mut().unwrap();
+        let eri = config.options_mut::<EriStep>();
         (eri.mem_per_gpu, eri.ring) = (Some(at), ring);
         config.resources.nan_fill = true;
         let run = converged(config);
@@ -271,7 +271,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
     for devices in lists {
         for (mem_per_gpu, threads) in [(None, 8), (Some(forced), 2)] {
             let mut config = common::chain(BENZENE.0);
-            config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+            config.options_mut::<EriStep>().mem_per_gpu = mem_per_gpu;
             config.resources.devices.clone_from(&devices);
             (
                 config.resources.nan_fill,
@@ -562,8 +562,7 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_b_matches_pyscf() {
-    let mut config = common::chain(WATER.0);
-    config.scf = None;
+    let config = common::config(WATER.0, "cc-pvdz", Some("cc-pvdz-jkfit"));
     let run = run(config, Backing::Real).unwrap();
     let shared = run.plan.bus().shared();
     let eri = run.plan.output(EriStep);
@@ -638,8 +637,8 @@ fn mixed_against_fp64(xyz: &str, bar: f64) -> (usize, usize) {
     );
     drop(plain);
     let mut config = common::chain(xyz);
-    config.eri.as_mut().unwrap().fp32_copy = true;
-    let scf_table = config.scf.as_mut().unwrap();
+    config.options_mut::<EriStep>().fp32_copy = true;
+    let scf_table = config.options_mut::<ScfStep>();
     scf_table.fp32_until = bar;
     let (tolerance, cap) = (scf_table.energy_tolerance, scf_table.max_fp32_iterations);
     let mixed = converged(config);
@@ -711,8 +710,8 @@ fn ediis_converges_to_the_default_loops_energy() {
         drop(plain);
         for fp32 in [false, true] {
             let mut config = common::chain(xyz);
-            config.eri.as_mut().unwrap().fp32_copy = fp32;
-            let table = config.scf.as_mut().unwrap();
+            config.options_mut::<EriStep>().fp32_copy = fp32;
+            let table = config.options_mut::<ScfStep>();
             table.accelerator = Accelerator::EdiisCdiis;
             let tolerance = table.energy_tolerance;
             let run = converged(config);
@@ -740,7 +739,7 @@ fn ediis_finds_stretched_f2s_lower_solution() {
     let xyz = "f2_stretched.xyz";
     let (e0, n0) = energy(&converged(common::chain(xyz)));
     let mut config = common::chain(xyz);
-    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    config.options_mut::<ScfStep>().accelerator = Accelerator::EdiisCdiis;
     let (e, n) = energy(&converged(config));
     println!("{xyz}: cdiis {e0:.10} in {n0}, ediis+cdiis {e:.10} in {n}");
     assert!(e < e0 - 1e-2, "{e} against {e0}");
@@ -770,7 +769,7 @@ fn gdm_converges_to_the_default_loops_energy() {
         drop(plain);
         for algorithm in [Algorithm::Gdm, Algorithm::DiisGdm] {
             let mut config = common::chain(xyz);
-            let table = config.scf.as_mut().unwrap();
+            let table = config.options_mut::<ScfStep>();
             table.algorithm = algorithm;
             let tolerance = table.energy_tolerance;
             let run = converged(config);
@@ -809,7 +808,7 @@ fn gdm_converges_to_the_default_loops_energy() {
 fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
     for xyz in [ETHYLENE.0, "f2_stretched.xyz"] {
         let mut config = common::chain(xyz);
-        config.scf.as_mut().unwrap().algorithm = Algorithm::DiisGdm;
+        config.options_mut::<ScfStep>().algorithm = Algorithm::DiisGdm;
         let run = converged(config);
         let (e, n) = energy(&run);
         let scf = run.plan.output(ScfStep);
@@ -845,7 +844,7 @@ fn trah_converges_to_the_default_loops_energy() {
         drop(plain);
         for algorithm in [Algorithm::Trah, Algorithm::DiisTrah] {
             let mut config = common::chain(xyz);
-            let table = config.scf.as_mut().unwrap();
+            let table = config.options_mut::<ScfStep>();
             table.algorithm = algorithm;
             let tolerance = table.energy_tolerance;
             let run = converged(config);
@@ -891,7 +890,7 @@ fn trah_converges_to_the_default_loops_energy() {
 fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
     for xyz in [ETHYLENE.0, "f2_stretched.xyz"] {
         let config = common::chain_with(xyz, "[scf]\nalgorithm = \"trah\"\n[stability]\n");
-        let tolerance = config.stability.as_ref().unwrap().tolerance;
+        let tolerance = config.options::<StabilityStep>().tolerance;
         let run = converged(config);
         let (e, n) = energy(&run);
         let scf = run.plan.output(ScfStep);
@@ -937,10 +936,10 @@ fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
 fn following_stretched_f2s_instability_reaches_ediiss_energy() {
     let xyz = "f2_stretched.xyz";
     let mut config = common::chain(xyz);
-    config.scf.as_mut().unwrap().accelerator = Accelerator::EdiisCdiis;
+    config.options_mut::<ScfStep>().accelerator = Accelerator::EdiisCdiis;
     let (ediis, n_ediis) = energy(&converged(config));
     let mut config = common::chain(xyz);
-    let table = config.scf.as_mut().unwrap();
+    let table = config.options_mut::<ScfStep>();
     table.follow_instability = true;
     let tolerance = table.energy_tolerance;
     let run = converged(config);
@@ -969,7 +968,7 @@ fn following_stretched_f2s_instability_reaches_ediiss_energy() {
 fn water_with_the_follow_makes_none() {
     let (e0, n0) = energy(&converged(common::chain(WATER.0)));
     let mut config = common::chain(WATER.0);
-    let table = config.scf.as_mut().unwrap();
+    let table = config.options_mut::<ScfStep>();
     table.follow_instability = true;
     let tolerance = table.energy_tolerance;
     let run = converged(config);
@@ -997,7 +996,7 @@ fn water_with_the_follow_makes_none() {
 fn an_unconverged_follow_leaves_the_converged_scf() {
     let (e0, _) = energy(&converged(common::chain(WATER.0)));
     let mut config = common::chain_with(WATER.0, "[stability]\nmax_iterations = 2\n");
-    let table = config.scf.as_mut().unwrap();
+    let table = config.options_mut::<ScfStep>();
     table.follow_instability = true;
     let tolerance = table.energy_tolerance;
     let dir = common::fresh_output("an_unconverged_follow");
@@ -1052,7 +1051,7 @@ fn znh2s_g_orbital_energy_matches_pyscf() {
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    config.scf.get_or_insert_with(Default::default);
+    config.set_table("scf", "").unwrap();
     let run = converged(config);
     let dims = &run.plan.bus().shared().dims;
     let n_aux = dims.eri.n_aux;
@@ -1106,7 +1105,7 @@ fn waters_core_valence_energy_matches_pyscf() {
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    config.scf.get_or_insert_with(Default::default);
+    config.set_table("scf", "").unwrap();
     let run = converged(config);
     let dims = &run.plan.bus().shared().dims;
     assert_eq!(

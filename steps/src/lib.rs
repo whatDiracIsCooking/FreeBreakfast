@@ -149,11 +149,9 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 
 use crate::registry::Entry;
 
-pub use bus::MultipolesTable;
 pub use bus::{
-    BasisTable, Calculation, Config, Dims, EriMode, EriTable, GuessTable, GuessType,
-    LocalizationMode, LocalizationTable, MainBus, MoleculeTable, Mp2Table, ResourcesTable,
-    ScfTable, Shared, StabilityKind, StabilityTable, StepTable,
+    BasisTable, Calculation, Config, Dims, MainBus, MoleculeTable, Mp2Table, ResourcesTable,
+    Shared, StepTable,
 };
 /// The conventional ERI's manager, `eri`'s with `[eri] mode =
 /// "conventional"` ([`Eri`]).
@@ -169,10 +167,11 @@ pub use steps::cubes::CubicTable;
 pub use steps::cubic::{CubicOutput, CubicStep};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
+pub use steps::eri::options::{EriMode, EriTable};
 pub use steps::eri::{Eri, EriStep};
 pub use steps::gradient::df::{DfGradientOutput, DfGradientStep};
 pub use steps::gradient::sum::{GradientOutput, GradientStep, GradientTable};
-pub use steps::guess::{GuessOutput, GuessStep};
+pub use steps::guess::{GuessOutput, GuessStep, GuessTable, GuessType};
 pub use steps::hessian::HessianTable;
 pub use steps::hessian::df::{DfHessianOutput, DfHessianStep};
 pub use steps::hessian::sum::{HessianOutput, HessianStep};
@@ -190,13 +189,17 @@ pub use steps::mp2::hessian::response::{Mp2HessianResponseOutput, Mp2HessianResp
 pub use steps::mp2::hessian::sum::{Mp2HessianOutput, Mp2HessianStep};
 pub use steps::mp2::multipoles::Mp2MultipolesStep;
 pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
+pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
 pub use steps::one_electron_hessian::{OneElectronHessianOutput, OneElectronHessianStep};
 pub use steps::orthogonalizer::{EIGENVALUE_FLOOR, OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
+pub use steps::scf::localization::options::{LocalizationMode, LocalizationTable};
 pub use steps::scf::localization::{LocalizationOutput, LocalizationStep};
+pub use steps::scf::options::ScfTable;
+pub use steps::scf::stability::options::{StabilityKind, StabilityTable};
 pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 pub use steps::scf::{ScfOutput, ScfStep};
 
@@ -264,20 +267,20 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
             add(d, shared, CoreHamiltonianStep)?;
             add(d, shared, GuessStep)?;
             add(d, shared, OrthogonalizerStep)?;
-            if config.eri.is_some() {
+            if config.written::<EriStep>() {
                 add(d, shared, MetricStep)?;
                 add(d, shared, EriStep)?;
             }
-            if config.scf.is_some() {
+            if config.requests::<ScfStep>() {
                 add(d, shared, ScfStep)?;
             }
-            if config.localization.is_some() {
+            if config.requests::<LocalizationStep>() {
                 add(d, shared, LocalizationStep)?;
             }
-            if config.stability.is_some() {
+            if config.written::<StabilityStep>() {
                 add(d, shared, StabilityStep)?;
             }
-            if config.multipoles.is_some() {
+            if config.written::<MultipolesStep>() {
                 if config.calculation == Some(Calculation::Mp2Gradient) {
                     add(d, shared, Mp2MultipolesStep)?;
                 } else {

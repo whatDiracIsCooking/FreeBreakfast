@@ -134,7 +134,7 @@ fn the_fp32_early_iterations_give_the_fp64_energies() {
         let config = |fp32: bool| {
             let mut config = common::reference_config(&case(name), "conventional_");
             config.resources.devices = vec![0];
-            config.eri.as_mut().unwrap().fp32_copy = fp32;
+            config.options_mut::<EriStep>().fp32_copy = fp32;
             config
         };
         let plain = run(config(false), Backing::Real).expect("the chain runs");

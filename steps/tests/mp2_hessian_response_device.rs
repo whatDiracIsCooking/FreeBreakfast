@@ -40,7 +40,7 @@ mod common;
 
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Calculation, Config, EriManager, HessianResponseStep, Mp2HessianAmplitudesStep,
+    Calculation, Config, EriManager, EriStep, HessianResponseStep, Mp2HessianAmplitudesStep,
     Mp2HessianResponseStep,
 };
 use serde_json::Value;
@@ -149,7 +149,7 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_response_part() {
     assert_eq!(plain.output(HessianResponseStep).atoms(), 3);
     let want = plain.output(Mp2HessianResponseStep).total().to_vec();
     let mut narrow = water(1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
+    narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let mut two = water(1);
     two.resources.devices = vec![0, 0];
     for (what, config) in [("one atom a batch", narrow), ("two GPUs", two)] {
@@ -160,7 +160,7 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_response_part() {
             let shared = plan.bus().shared();
             let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
             let whole = EriManager::jk_derivative_least(&d.eri, aux, 2 * d.n_ao, 1).0 as u64;
-            let limit = shared.config.eri.as_ref().unwrap().mem_per_gpu.unwrap();
+            let limit = shared.config.options::<EriStep>().mem_per_gpu.unwrap();
             assert!(limit < whole, "{limit} holds P's factors whole, {whole}");
         }
         let got = plan.output(Mp2HessianResponseStep).total().to_vec();

@@ -143,7 +143,7 @@ struct Found {
 fn response(case: &Value, mem: Option<u64>, mo_store_product: bool) -> Found {
     let name = case["name"].as_str().unwrap();
     let plan = executed(&format!("{name}_skew_ccpvdz"), |config| {
-        config.eri.as_mut().unwrap().mem_per_gpu = mem;
+        config.options_mut::<EriStep>().mem_per_gpu = mem;
         config
             .options_mut::<fb_steps::HessianStep>()
             .mo_store_product = mo_store_product;
@@ -473,7 +473,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
 fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
     let case = case("h2o");
     let plan = executed("h2o_skew_ccpvdz", |config| {
-        config.eri.as_mut().unwrap().fp32_copy = true;
+        config.options_mut::<EriStep>().fp32_copy = true;
         config
             .options_mut::<fb_steps::HessianStep>()
             .mo_store_product = false;

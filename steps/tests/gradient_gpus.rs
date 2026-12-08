@@ -63,7 +63,7 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     config.calculation = Some(Calculation::Gradient);
     *config.options_mut::<fb_steps::GradientStep>() = GradientTable::default();
     config.resources.devices = devices.to_vec();
-    let scf = config.scf.as_mut().unwrap();
+    let scf = config.options_mut::<ScfStep>();
     scf.max_iterations = 200;
     scf.energy_tolerance = 1e-12;
     scf.commutator_tolerance = 1e-10;

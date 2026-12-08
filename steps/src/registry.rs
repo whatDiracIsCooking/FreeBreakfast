@@ -520,7 +520,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 27, "the step tables the registry parses");
+        assert_eq!(parsed, 34, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),

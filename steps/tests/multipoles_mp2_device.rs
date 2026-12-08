@@ -37,7 +37,7 @@ mod common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
-use fb_steps::{Calculation, Config, MultipolesStep, MultipolesTable, ScfStep, run};
+use fb_steps::{Calculation, Config, MultipolesStep, ScfStep, run};
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_skew_ccpvdz";
@@ -70,9 +70,8 @@ fn config(origin: [f64; 3], name: &str) -> Config {
     // Every electron correlated, as the reference's case.
     config.mp2.as_mut().expect("[mp2] is filled in").frozen_core = Some(0);
     config.calculation = Some(Calculation::Mp2Gradient);
-    let mut table = MultipolesTable::default();
-    table.origin = origin;
-    config.multipoles = Some(table);
+    config.set_table("multipoles", "").unwrap();
+    config.options_mut::<MultipolesStep>().origin = origin;
     config.output = Some(common::fresh_output(name));
     config
 }
@@ -129,7 +128,7 @@ fn waters_mp2_moments_match_pyscfs_relaxed_df_mp2_and_round_trip() {
     let ran_dir = shared.config.output.clone().unwrap();
     let mut config = config(origin, "multipoles_mp2_loaded");
     config.input = Some(ran_dir.clone());
-    config.multipoles.as_mut().unwrap().load = true;
+    config.options_mut::<MultipolesStep>().load = true;
     let loaded_dir = config.output.clone().unwrap();
     let loaded = run(config, Backing::Real).unwrap();
     assert!(loaded.loaded("multipoles"), "the moments are the file's");

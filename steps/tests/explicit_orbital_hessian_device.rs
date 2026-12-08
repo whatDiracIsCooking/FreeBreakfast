@@ -148,7 +148,7 @@ fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found 
     hessian.mo_store_product = false;
     config.resources.devices = devices.to_vec();
     let mem = at_least.then(|| forced(&config, ring));
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");

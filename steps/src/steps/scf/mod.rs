@@ -43,6 +43,7 @@
 //! [`Eri::build_jk`]: crate::Eri::build_jk
 
 pub mod localization;
+pub mod options;
 pub mod stability;
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -52,13 +53,14 @@ use fb_integrals::df_eri::EriManager;
 use fb_orbital_opt::follow::{Follow, MAX_FOLLOWS};
 use serde::{Deserialize, Serialize};
 
-use crate::bus::{Config, Dims, MainBus, ScfTable, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::{EriStep, densities};
 use crate::steps::guess::GuessStep;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
-use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_file, table, write_file};
+use crate::steps::scf::options::ScfTable;
+use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_file, write_file};
 use crate::write::write_json;
 
 /// The step.
@@ -329,7 +331,7 @@ fn write_files(
 /// rows, the loop's time and host waits and, with `sync_stages`, each of
 /// its stages' mean.
 impl Entry for ScfStep {
-    type Options = ();
+    type Options = ScfTable;
     const KIND: StepKind = StepKind::Energy;
 
     fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
@@ -445,7 +447,7 @@ impl Step<MainBus> for ScfStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<ScfOutput> {
         let dims = &shared.dims;
         let n = dims.n_ao;
-        let options = table::<Self, _>(shared.config.scf.as_ref())?;
+        let options = shared.options::<Self>();
         let follow = follow_of(options, shared, budget.gpus())?;
         if options.algorithm.trah() {
             // TRAH's product: a pass of one left factor.
@@ -490,7 +492,7 @@ impl Step<MainBus> for ScfStep {
         if streams.gpus().is_empty() {
             return Err(Error::config("the scf step runs on a device"));
         }
-        let options: &ScfTable = table::<Self, _>(shared.config.scf.as_ref())?;
+        let options = shared.options::<Self>();
         let dims = &shared.dims;
         let n = dims.n_ao;
         let (n_alpha, n_beta) = (dims.n_alpha, dims.n_beta);
@@ -635,14 +637,13 @@ fn has_files(shared: &Shared) -> bool {
 /// step's only raises); `None` without the option.
 ///
 /// # Errors
-/// `InvalidConfig` with no `[eri]`; `Unsupported`, naming `[eri]
-/// mem_per_gpu` and its value, when the buffer holds no pass of one left
-/// factor.
+/// `Unsupported`, naming `[eri] mem_per_gpu` and its value, when the
+/// buffer holds no pass of one left factor.
 fn follow_of(scf: &ScfTable, shared: &Shared, n_gpus: usize) -> Result<Option<Follow>> {
     if !scf.follow_instability {
         return Ok(None);
     }
-    let stability = shared.config.stability.clone().unwrap_or_default();
+    let stability = shared.options::<stability::StabilityStep>();
     let width = pass_width(shared, n_gpus, 1, "[scf] follow_instability")?;
     Ok(Some(Follow {
         roots: 1,
@@ -659,11 +660,10 @@ fn follow_of(scf: &ScfTable, shared: &Shared, n_gpus: usize) -> Result<Option<Fo
 /// step's only raises).
 ///
 /// # Errors
-/// `InvalidConfig` with no `[eri]`; `Unsupported`, naming `[eri]
-/// mem_per_gpu`, its value and `what`, when the buffer holds no pass of
-/// one left factor.
+/// `Unsupported`, naming `[eri] mem_per_gpu`, its value and `what`, when
+/// the buffer holds no pass of one left factor.
 fn pass_width(shared: &Shared, n_gpus: usize, most: usize, what: &str) -> Result<usize> {
-    let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+    let eri = shared.options::<EriStep>();
     let dims = &shared.dims;
     let width = most.min(EriManager::jk_densities(
         &dims.eri,
@@ -696,7 +696,7 @@ fn options_of(table: &ScfTable, shared: &Shared, follow: Option<Follow>) -> fb_s
         ediis_above: table.ediis_above,
         fp32_until: table.fp32_until,
         max_fp32_iterations: table.max_fp32_iterations,
-        fp32: shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy),
+        fp32: shared.options::<EriStep>().fp32_copy,
         algorithm: table.algorithm,
         switch_below: table.switch_below,
         max_diis_iterations: table.max_diis_iterations,

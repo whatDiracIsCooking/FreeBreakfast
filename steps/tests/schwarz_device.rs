@@ -35,7 +35,7 @@ const CHAIN_BAR: f64 = 1e-9;
 fn energy(threshold: Option<f64>) -> (f64, usize) {
     let mut config = common::chain("benzene.xyz");
     if let Some(t) = threshold {
-        config.eri.as_mut().unwrap().schwarz_threshold = t;
+        config.options_mut::<EriStep>().schwarz_threshold = t;
     }
     let run = converged(config);
     (

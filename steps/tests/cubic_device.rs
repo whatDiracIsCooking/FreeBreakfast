@@ -112,8 +112,8 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Calculation, Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, GradientTable,
-    HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
+    Calculation, Config, CubicResponseStep, CubicStep, CubicTable, DfCubicStep, EriStep,
+    GradientTable, HessianResponseStep, HessianStep, HessianTable, ScfStep, run,
 };
 use serde_json::Value;
 
@@ -170,7 +170,7 @@ fn config(case: &Value, name: &str) -> Config {
     let mut config = Config::parse(&text, &dir).unwrap();
     config.output = None;
     config.resources.nan_fill = true;
-    let scf = config.scf.as_mut().unwrap();
+    let scf = config.options_mut::<ScfStep>();
     scf.commutator_tolerance /= TIGHT;
     scf.energy_tolerance /= TIGHT;
     config.options_mut::<fb_steps::HessianStep>().tolerance /= TIGHT;
@@ -410,9 +410,9 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     };
     *config.options_mut::<fb_steps::CubicStep>() = CubicTable::default();
     if let Some(t) = t {
-        config.eri.as_mut().unwrap().schwarz_threshold = t;
+        config.options_mut::<EriStep>().schwarz_threshold = t;
     }
-    let scf = config.scf.as_mut().unwrap();
+    let scf = config.options_mut::<ScfStep>();
     scf.max_iterations = 200;
     scf.energy_tolerance = 1e-12;
     scf.commutator_tolerance = TIGHT_COMMUTATOR;

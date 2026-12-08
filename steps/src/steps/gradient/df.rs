@@ -25,7 +25,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, table, write_file,
+    Entry, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, read_record, write_file,
 };
 use crate::write::write_json;
 
@@ -156,7 +156,7 @@ impl Step<MainBus> for DfGradientStep {
         }
         check_record::<Self, DfRecord>(shared, options.terms, DF_RECORD)?;
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         let dims = &shared.dims;
         EriManager::derivatives_reach(&dims.eri)?;
         if !EriManager::gradient_fits(

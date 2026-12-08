@@ -101,7 +101,7 @@ fn at_exponent(list: &Value, exponent: i32) -> &Value {
 fn config(case: &Value, exponent: i32) -> Config {
     let name = case["name"].as_str().unwrap();
     let mut config = common::loaded(name, Calculation::Localization);
-    config.localization.as_mut().unwrap().exponent = exponent;
+    config.options_mut::<LocalizationStep>().exponent = exponent;
     config
 }
 

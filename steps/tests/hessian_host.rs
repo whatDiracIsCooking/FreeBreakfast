@@ -18,7 +18,7 @@ mod common;
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
-use fb_steps::{Config, DEFAULT_MEM_PER_GPU, HessianResponseStep, MainBus, plan};
+use fb_steps::{Config, DEFAULT_MEM_PER_GPU, EriStep, HessianResponseStep, MainBus, plan};
 
 /// `calculation = "hessian"` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT on one
 /// GPU, `[eri] mem_per_gpu` as given, the device cap `cap_mib`, budgeted
@@ -30,7 +30,7 @@ fn hessian(xyz: &str, mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Result<
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    config.eri.as_mut().unwrap().mem_per_gpu = mem_per_gpu;
+    config.options_mut::<EriStep>().mem_per_gpu = mem_per_gpu;
     config.resources.device_cap_mib = cap_mib;
     let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
     plan.budget(&Executor::new(2))?;

@@ -114,9 +114,7 @@ use crate::steps::hessian_response::{HessianResponseStep, keeps_first_order};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{
-    Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table,
-};
+use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
 const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
@@ -214,7 +212,7 @@ fn widths(shared: &Shared) -> (usize, usize, usize) {
 /// large molecule at the narrowest run rather than refusing it, as it does
 /// the Hessian's atom batch.
 fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
-    match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
+    match shared.options::<EriStep>().mem_per_gpu {
         Some(limit) => limit,
         None => eri_limit(shared).max(run_bytes(shared, aux, (1, 1, 1))),
     }
@@ -410,7 +408,7 @@ impl Step<MainBus> for CubicResponseStep {
             )));
         }
         let aux = aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         EriManager::derivatives_reach(&dims.eri)?;
         let o = dims.n_beta;
         let (s, b, a) = widths(shared);
@@ -469,7 +467,7 @@ impl Step<MainBus> for CubicResponseStep {
         let (v, oo, no) = (n - o, o * o, n * o);
         let (s, b, a) = (out.atoms, out.block, out.slab);
         let w = 3 * s;
-        let key = match shared.config.eri.as_ref().and_then(|e| e.mem_per_gpu) {
+        let key = match shared.options::<EriStep>().mem_per_gpu {
             Some(_) => "[eri] mem_per_gpu",
             None => "[eri] mem_per_gpu unset: the Hessian's limit raised to a run of one atom",
         };

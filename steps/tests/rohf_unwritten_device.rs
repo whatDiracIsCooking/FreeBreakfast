@@ -26,7 +26,7 @@ fn the_water_cation_writing_nothing_matches_pyscfs() {
         .find(|c| c["name"] == "h2o_cation_ccpvdz")
         .expect("the water cation is in the reference");
     let mut config = common::reference_config(case, "");
-    config.scf.as_mut().unwrap().write = Some(false);
+    config.options_mut::<ScfStep>().write = Some(false);
     let run = run(config, Backing::Real).expect("the chain runs");
     let scf = run.plan.output(ScfStep);
     let want = case["energy"].as_f64().unwrap();

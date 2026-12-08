@@ -22,14 +22,15 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriManager, HessianInto, Localized, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
-use crate::bus::{Config, Dims, LocalizationTable, MainBus, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradientStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::overlap::OverlapStep;
+use crate::steps::scf::localization::options::LocalizationTable;
 use crate::steps::scf::localization::{Block, BlockLayout, block_layout, localize_block};
 use crate::steps::scf::{ScfOutput, ScfStep};
-use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths, table};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths};
 
 use super::sum::HessianStep;
 use super::{cross_columns, eri_limit, read_square, write_square};
@@ -352,7 +353,6 @@ impl Step<MainBus> for DfHessianStep {
             )));
         }
         aux_basis::<Self>(shared)?;
-        table::<EriStep, _>(shared.config.eri.as_ref())?;
         EriManager::derivatives_reach(&shared.dims.eri)?;
         if cross_columns(shared) == 0 {
             return Err(Error::unsupported(format!(

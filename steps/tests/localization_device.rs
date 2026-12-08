@@ -33,7 +33,7 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{LocalizationStep, LocalizationTable, ScfStep, run};
+use fb_steps::{LocalizationStep, ScfStep, run};
 use serde_json::Value;
 
 /// `a b`, `a` `r × k` and `b` `k × c`, column-major.
@@ -67,9 +67,8 @@ fn water_at(exponent: i32) {
     // FULL CHAIN: the family's representative, the localization on the
     // chain from the SAD guess.
     let mut config = common::chain("h2o.xyz");
-    let mut localization = LocalizationTable::default();
-    localization.exponent = exponent;
-    config.localization = Some(localization);
+    let exponent_key = format!("exponent = {exponent}");
+    config.set_table("localization", &exponent_key).unwrap();
     config.resources.nan_fill = true;
     let dir = common::fresh_output(&format!("localization_device_{exponent}"));
     config.output = Some(dir.clone());

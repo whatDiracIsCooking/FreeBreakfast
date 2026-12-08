@@ -40,7 +40,9 @@ use crate::steps::hessian::cross_columns;
 use crate::steps::hessian_response::{atom_batch, batch_least};
 use crate::steps::metric::MetricStep;
 use crate::steps::mp2::gradient;
-use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, table};
+use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu};
+
+pub mod options;
 
 /// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
 /// `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
@@ -150,7 +152,7 @@ impl Step<MainBus> for EriStep {
 
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let d = &shared.dims;
-        let table = table::<Self, _>(shared.config.eri.as_ref())?;
+        let table = shared.options::<Self>();
         if shared.config.conventional() {
             // `X` exactly when the plan has an open shell, whose spin term
             // it is; a product into as many matrices as the SCF's pass.
@@ -397,7 +399,7 @@ fn slab_len(dims: &Dims) -> usize {
 /// One line: B's shape and where it is, and the batches it was built and
 /// is read in.
 impl Entry for EriStep {
-    type Options = ();
+    type Options = options::EriTable;
     fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
         if !config.conventional() {
             return crate::files::own([(FILE, Vec::from([dims.eri.n_aux, dims.eri.n_col]))]);
@@ -557,7 +559,7 @@ pub(crate) mod tests {
             )?;
             let eri = view.read(EriStep);
             let [jc, kc, jd, kd, jc2, kc2, g, fp32 @ ..] = &mut out.jk;
-            if shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy) {
+            if shared.options::<EriStep>().fp32_copy {
                 let (c, d) = (part(&out.c, 0, n * o), part(&out.d, 0, n * n));
                 let passes = [
                     Density::Occupied(c, o),

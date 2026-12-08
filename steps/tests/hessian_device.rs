@@ -290,7 +290,7 @@ fn hessian_on(
     ring: usize,
 ) -> (Found, usize) {
     config.resources.devices = devices.to_vec();
-    let eri = config.eri.as_mut().unwrap();
+    let eri = config.options_mut::<EriStep>();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
     config.options_mut::<fb_steps::HessianStep>().terms = terms;
@@ -326,8 +326,8 @@ fn hessian_on(
 /// `config` with no Schwarz screen and its SCF converged to 1e-12 Eh and a
 /// commutator of 1e-10.
 fn tight(config: &mut Config) {
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
-    let scf = config.scf.as_mut().unwrap();
+    config.options_mut::<EriStep>().schwarz_threshold = 0.0;
+    let scf = config.options_mut::<ScfStep>();
     scf.max_iterations = 200;
     scf.energy_tolerance = 1e-12;
     scf.commutator_tolerance = 1e-10;
@@ -981,7 +981,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     table.tolerance = tolerance;
     table.moment_derivatives = highest;
     if stability {
-        config.stability = Some(fb_steps::StabilityTable::default());
+        config.set_table("stability", "").unwrap();
     }
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     let response = run.plan.output(HessianResponseStep);

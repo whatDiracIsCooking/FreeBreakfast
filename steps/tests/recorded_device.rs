@@ -31,7 +31,7 @@ mod common;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
-use fb_steps::{CoreHamiltonianStep, MetricStep, OverlapStep, run};
+use fb_steps::{CoreHamiltonianStep, EriStep, MetricStep, OverlapStep, run};
 
 use common::{
     ENERGY_BAR, converged, data, download, energy, fast_tests, max_abs, max_abs_difference,
@@ -59,7 +59,7 @@ fn recorded_energy(xyz: &str) -> (f64, u64) {
 /// The steps' DF-RHF energy of `xyz`, converged, the screen off.
 fn new_energy(xyz: &str) -> (f64, usize) {
     let mut config = common::chain(xyz);
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
+    config.options_mut::<EriStep>().schwarz_threshold = 0.0;
     energy(&converged(config))
 }
 

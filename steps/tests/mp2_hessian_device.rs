@@ -77,8 +77,8 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
-    Calculation, Config, HessianResponseStep, MainBus, Mp2DfHessianStep, Mp2HessianAmplitudesStep,
-    Mp2HessianResponseStep, Mp2HessianStep, ScfStep,
+    Calculation, Config, EriStep, HessianResponseStep, MainBus, Mp2DfHessianStep,
+    Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2HessianStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -146,13 +146,13 @@ fn ammonium() -> Config {
     let mut reference = case("nh4_ccpvdz");
     reference["multiplicity"] = 1.into();
     let mut config = common::reference_config(&reference, "mp2_hessian_");
-    let scf = config.scf.as_mut().unwrap();
+    let scf = config.options_mut::<ScfStep>();
     (
         scf.max_iterations,
         scf.energy_tolerance,
         scf.commutator_tolerance,
     ) = (200, 1e-12, 1e-10);
-    config.eri.as_mut().unwrap().schwarz_threshold = 0.0;
+    config.options_mut::<EriStep>().schwarz_threshold = 0.0;
     common::mp2_hessian(config, 0)
 }
 
@@ -382,7 +382,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
     let want = plain.output(Mp2HessianStep).total().to_vec();
     let want_dipole = plain.output(Mp2HessianStep).dipole_derivative().to_vec();
     let mut narrow = loaded("h2o_skew_ccpvdz", 1);
-    narrow.eri.as_mut().unwrap().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
+    narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let (q, a, v) = {
         let d = &plain.bus().shared().dims;
         (d.eri.n_aux, d.n_beta - 1, d.n_ao - d.n_beta)

@@ -25,10 +25,12 @@ use fb_integrals_host::v_potential_en::point_charges;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::bus::{Config, Dims, MainBus, MultipolesTable, Shared};
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, table};
+use crate::steps::{Entry, GPU0, StepKind};
 use crate::write::write_json;
+
+pub mod options;
 
 /// The SCF density's multipole moments (`[multipoles]`): `multipoles`,
 /// after the SCF, on the host. For each order k from 1 to `[multipoles]
@@ -177,9 +179,8 @@ impl Step<MainBus> for MultipolesStep {
     /// matrices in the pinned scratch.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[multipoles]`, and, loading, for a
-    /// `multipoles.json` that is not the record at the config's `origin`
-    /// and `max_order`.
+    /// `InvalidConfig`, loading, for a `multipoles.json` that is not the
+    /// record at the config's `origin` and `max_order`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<MultipolesOutput> {
         output(shared, budget, false)
     }
@@ -188,7 +189,7 @@ impl Step<MainBus> for MultipolesStep {
     /// place; then the file when it writes.
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[multipoles]`; a file's `Io`.
+    /// A file's `Io`.
     fn compute(
         out: &mut MultipolesOutput,
         view: &View<'_, MainBus, Self>,
@@ -212,7 +213,7 @@ impl Step<MainBus> for MultipolesStep {
 /// # Errors
 /// [`MultipolesStep::mem_budget`]'s.
 pub(super) fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesOutput> {
-    let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
+    let options = shared.options::<MultipolesStep>();
     if shared.config.loads(MultipolesStep::NAME) {
         read_record(shared, options, mp2)?;
     }
@@ -229,7 +230,7 @@ pub(super) fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<
 /// # Errors
 /// [`read_record`]'s; [`write_file`]'s.
 pub(super) fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
-    let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
+    let options = shared.options::<MultipolesStep>();
     let record = read_record(shared, options, out.mp2.is_some())?;
     let pairs = [
         Some((&mut out.scf, record.scf)),
@@ -252,7 +253,7 @@ pub(super) fn load(out: &mut MultipolesOutput, shared: &Shared) -> Status {
 /// writes.
 ///
 /// # Errors
-/// `InvalidConfig` with no `[multipoles]`; [`write_file`]'s.
+/// [`write_file`]'s.
 pub(super) fn compute(
     out: &mut MultipolesOutput,
     shared: &Shared,
@@ -260,7 +261,7 @@ pub(super) fn compute(
     d: &[f64],
     p: Option<&[f64]>,
 ) -> Status {
-    let options = table::<MultipolesStep, _>(shared.config.multipoles.as_ref())?;
+    let options = shared.options::<MultipolesStep>();
     let _moments = scope!(info, "moments");
     let n2 = shared.dims.n_ao * shared.dims.n_ao;
     let len = scratch_len(&shared.dims, options.max_order);
@@ -337,7 +338,7 @@ struct Record {
 /// `[multipoles]` and the file, for one that does not parse as the record,
 /// is taken about another origin or to another order, holds other than an
 /// order's components a part, or, with `mp2`, has no `mp2` record.
-fn read_record(shared: &Shared, options: &MultipolesTable, mp2: bool) -> Result<Record> {
+fn read_record(shared: &Shared, options: &options::MultipolesTable, mp2: bool) -> Result<Record> {
     let json = super::read_record::<MultipolesStep, serde_json::Value>(shared, RECORD)?;
     let refused = |why: String| Error::config(format!("[multipoles] load = true: {why}"));
     let path = super::input::<MultipolesStep>(shared)?.join(RECORD);
@@ -404,8 +405,7 @@ fn record_of(moments: &Moments) -> serde_json::Value {
 /// test's).
 ///
 /// # Errors
-/// `InvalidConfig` with no `[multipoles]`; `Io`, naming the file that
-/// cannot be written.
+/// `Io`, naming the file that cannot be written.
 fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
     let config = &shared.config;
     let Some(dir) = config
@@ -415,7 +415,7 @@ fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
     else {
         return Ok(());
     };
-    let options = table::<MultipolesStep, _>(config.multipoles.as_ref())?;
+    let options = shared.options::<MultipolesStep>();
     let mut record = json!({
         "origin": options.origin,
         "max_order": options.max_order,
@@ -429,7 +429,7 @@ fn write_file(out: &MultipolesOutput, shared: &Shared) -> Status {
 
 /// `multipoles.json` (the module doc's "Its file").
 impl Entry for MultipolesStep {
-    type Options = ();
+    type Options = options::MultipolesTable;
     const KIND: StepKind = StepKind::Property;
 
     fn files(_: &Config, _: &Dims) -> Vec<crate::files::File<Self::Output>> {
@@ -440,11 +440,7 @@ impl Entry for MultipolesStep {
     /// about the origin, the MP2 record's after the SCF's. It reports for
     /// [`Mp2MultipolesStep`](crate::Mp2MultipolesStep) too, whose `Output` is this one's.
     fn lines(out: &MultipolesOutput, shared: &Shared) -> Vec<String> {
-        let origin = shared
-            .config
-            .multipoles
-            .as_ref()
-            .map_or([0.0; 3], |t| t.origin);
+        let origin = shared.options::<MultipolesStep>().origin;
         let records = [
             Some(("scf", &out.scf)),
             out.mp2.as_ref().map(|m| ("mp2", m)),

@@ -43,8 +43,8 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    Calculation, Config, EriManager, EriStep, HessianStep, MainBus, Mp2Table, Run, ScfStep,
-    ScfTable, plan, run,
+    Calculation, Config, EriManager, EriStep, HessianStep, MainBus, Mp2Table, Run, ScfStep, plan,
+    run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -128,7 +128,9 @@ pub fn chain_with(xyz: &str, extra: &str) -> Config {
     );
     let mut config = Config::parse(&text, &geometry("")).unwrap();
     config.output = None;
-    config.scf.get_or_insert_with(ScfTable::default);
+    if !config.written::<ScfStep>() {
+        config.set_table("scf", "").unwrap();
+    }
     config
 }
 
@@ -180,7 +182,7 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
         case["basis"].as_str().unwrap(),
     );
     let mut config = Config::parse(&text, dir).unwrap();
-    config.scf = Some(ScfTable::default());
+    config.set_table("scf", "").unwrap();
     config.resources.nan_fill = true;
     config.output = None;
     config
@@ -240,11 +242,7 @@ pub fn loaded(case: &str, calculation: Calculation) -> Config {
         &format!("calculation = \"{name}\"\ninput = \"{case}\"\n"),
         "",
     );
-    config
-        .scf
-        .as_mut()
-        .expect("a fixture's config has [scf]")
-        .load = true;
+    config.options_mut::<ScfStep>().load = true;
     if calculation == Calculation::Hessian {
         config.options_mut::<HessianStep>().tolerance = TIGHT_CPHF;
     }

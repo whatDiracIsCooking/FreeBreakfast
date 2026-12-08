@@ -412,7 +412,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         let orbitals = (c_o, c_v, &weights[..]);
         // The Z-vector's sweeps, each a J/K pass of the manager's.
         let stage = scope!("solve");
-        let fp32 = shared.config.eri.as_ref().is_some_and(|e| e.fp32_copy);
+        let fp32 = shared.options::<EriStep>().fp32_copy;
         (out.sweeps, out.fp32_sweeps) = system.solve(
             held,
             Self::NAME,

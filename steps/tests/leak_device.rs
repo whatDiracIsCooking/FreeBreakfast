@@ -151,7 +151,7 @@ fn leaks(devices: &[i32], pass: impl Fn()) -> Vec<String> {
 fn config() -> Config {
     let aux = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/basis/sto-3g.json");
     let mut config = common::config("h2o.xyz", "sto-3g", Some(aux));
-    config.scf.get_or_insert_default();
+    config.set_table("scf", "").unwrap();
     config
 }
 

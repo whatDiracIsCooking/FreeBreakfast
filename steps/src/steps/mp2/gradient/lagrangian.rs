@@ -23,7 +23,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::orbitals;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
-    Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, table, write_file,
+    Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths, read_file, write_file,
 };
 
 /// The `mp2_lagrangian` step: all-GPU under the manager's lock, reading
@@ -206,7 +206,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2LagrangianOutput> {
         let (_, a, v) = orbitals_of::<Self>(shared)?;
         aux_basis::<Self>(shared)?;
-        let eri = table::<EriStep, _>(shared.config.eri.as_ref())?;
+        let eri = shared.options::<EriStep>();
         let dims = &shared.dims;
         let (n, o) = (dims.n_ao, dims.n_beta);
         for blocks in passes(a, v) {
