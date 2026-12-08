@@ -47,6 +47,12 @@ pub struct LocalizationTable {
     /// A pair whose gain in `L` does not exceed this is left alone, in
     /// units of `L`; non-negative. Default 1e-14.
     pub rotation_gain_threshold: f64,
+    /// Whether the step also builds the localized intrinsic valence
+    /// virtual orbitals, in either mode: the IAOs' span past the occupied
+    /// columns, localized over the IAOs' populations at exponent 4, with
+    /// `max_sweeps` and the tolerances above; MINAO's elements alone, as
+    /// under `"ibo"`. Default false.
+    pub livvo: bool,
     /// Whether the `localization` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -63,6 +69,7 @@ impl Default for LocalizationTable {
             max_sweeps: 64,
             functional_tolerance: 1e-10,
             rotation_gain_threshold: 1e-14,
+            livvo: false,
             load: false,
             write: None,
         }

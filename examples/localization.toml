@@ -19,5 +19,6 @@ max_sweeps = 64               # sweeps before MaxIterationsExceeded
 functional_tolerance = 1e-10  # |dL| over a sweep under which it converged
 rotation_gain_threshold = 1e-14  # a pair gaining no more than this is not rotated
 exponent = 2                  # the power of the populations, 2 or 4; absent, 2 under pipek_mezey, 4 under ibo
+livvo = false                 # the localized valence virtual orbitals too, in either mode, at exponent 4
 load = false                  # load: read the localization's files from the input; write: them, on by default
 write = true

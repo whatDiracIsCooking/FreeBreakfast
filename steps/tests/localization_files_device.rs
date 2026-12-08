@@ -15,7 +15,9 @@
 //! atoms and basis, is so the same bytes from the loaded step; its
 //! energies, written to 16 significant digits, are the `Output`'s within
 //! `1e-15` relative, the format's half-unit in the last digit; never read
-//! back, it is no file a load needs.
+//! back, it is no file a load needs. The LIVVOs (`livvo = true`) are the
+//! record's `livvo` object, their coefficients among its doubles, so
+//! bitwise too, and `localization_livvo.molden` the same bytes.
 
 #![allow(
     clippy::disallowed_macros,
@@ -34,7 +36,7 @@ const LOCALIZATION: &str = concat!(
     "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n",
     "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\nnan_fill = true\n",
     // FULL CHAIN: a round trip, which runs the chain to write its files.
-    "[scf.localization]\n",
+    "[scf.localization]\nlivvo = true\n",
 );
 
 /// Whether `a` and `b` hold the same bits.
@@ -88,6 +90,16 @@ fn waters_localization_round_trips_through_its_files() {
         bitwise(b.orbital_energies(), a.orbital_energies()),
         "the loaded orbital energies"
     );
+    let (la, lb) = (a.livvo().unwrap(), b.livvo().unwrap());
+    assert!(
+        bitwise(lb.c(), la.c()) && bitwise(lb.orbital_energies(), la.orbital_energies()),
+        "the loaded LIVVOs"
+    );
+    assert_eq!(
+        (lb.functional_after().to_bits(), lb.sweeps()),
+        (la.functional_after().to_bits(), la.sweeps()),
+        "the LIVVOs' L after and sweeps"
+    );
 
     let molden = std::fs::read_to_string(dir.join("localization.molden")).unwrap();
     let loaded_dir = loaded.plan.bus().shared().config.output.clone().unwrap();
@@ -95,6 +107,13 @@ fn waters_localization_round_trips_through_its_files() {
         std::fs::read_to_string(loaded_dir.join("localization.molden")).unwrap(),
         molden,
         "the loaded step writes localization.molden's bytes"
+    );
+    let livvo_molden =
+        |d: &std::path::Path| std::fs::read_to_string(d.join("localization_livvo.molden")).unwrap();
+    assert_eq!(
+        livvo_molden(&loaded_dir),
+        livvo_molden(&dir),
+        "the LIVVOs' Molden"
     );
     let field = |key: &str| -> Vec<f64> {
         (molden.lines())

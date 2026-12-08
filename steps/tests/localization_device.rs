@@ -25,6 +25,12 @@
 //!   within the occupied space, and S's host and device builds agree to
 //!   1e-12 of the largest element.
 //! - L after is at least L before, and the run took a sweep.
+//! - Under `livvo = true` (over Mulliken populations, so MINAO is placed
+//!   for the LIVVOs alone): `LᵀSL = I` and `C_occᵀ S L = 0` to 1e-10, the
+//!   IAOs' rounding two decades under, and the LIVVOs' `⟨l|F|l⟩`
+//!   ascending, `localization.json`'s `livvo` object the `Output`'s, and
+//!   `localization_livvo.molden` written. Their numbers against PySCF
+//!   are the fixture case's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -63,16 +69,17 @@ fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {
     out
 }
 
-/// Water localized at `exponent` in `mode`, written into a directory of
-/// its own, and its products checked against the module's bars.
-fn water_at(exponent: i32, mode: &str) {
+/// Water localized at `exponent` in `mode`, with the LIVVOs where
+/// `livvo`, written into a directory of its own, and its products checked
+/// against the module's bars.
+fn water_at(exponent: i32, mode: &str, livvo: bool) {
     // FULL CHAIN: the family's representative, the localization on the
     // chain from the SAD guess.
     let mut config = common::chain("h2o.xyz");
-    let exponent_key = format!("exponent = {exponent}\nmode = \"{mode}\"");
+    let exponent_key = format!("exponent = {exponent}\nmode = \"{mode}\"\nlivvo = {livvo}");
     config.set_table("scf.localization", &exponent_key).unwrap();
     config.resources.nan_fill = true;
-    let dir = common::fresh_output(&format!("localization_device_{mode}_{exponent}"));
+    let dir = common::fresh_output(&format!("localization_device_{mode}_{exponent}_{livvo}"));
     config.output = Some(dir.clone());
     let run = run(config, Backing::Real).expect("the chain runs");
     run.write().unwrap();
@@ -154,6 +161,27 @@ fn water_at(exponent: i32, mode: &str) {
         local.sweeps()
     );
     assert!(run.plan.output(ScfStep).converged());
+    if livvo {
+        let livvo = local.livvo().expect("the LIVVOs");
+        let (l, v) = (livvo.c(), livvo.n_cols());
+        let gram = mul(&transpose(l, n, v), &mul(&s, l, n, n, v), v, n, v);
+        let overlap = mul(&transpose(&c[..n * m], n, m), &mul(&s, l, n, n, v), m, n, v);
+        let off = (0..v * v)
+            .map(|k| (gram[k] - f64::from(u8::from(k.is_multiple_of(v + 1)))).abs())
+            .chain(overlap.iter().map(|x| x.abs()))
+            .fold(0.0_f64, |a, b| if b.is_nan() { b } else { a.max(b) });
+        assert!(off <= 1e-10, "|LᵀSL - I|, |C_occᵀ S L| = {off:e}");
+        let energies = livvo.orbital_energies();
+        assert!(
+            energies.windows(2).all(|w| w[1] >= w[0]),
+            "the LIVVOs' <l|F|l> {energies:?}"
+        );
+        assert_eq!(json["livvo"]["sweeps"], livvo.sweeps());
+        let after = json["livvo"]["functional_after"].as_f64().unwrap();
+        assert_eq!(after.to_bits(), livvo.functional_after().to_bits());
+        assert!(dir.join("localization_livvo.molden").is_file());
+        println!("water: {v} LIVVOs, <l|F|l> {energies:.6?}, |LᵀSL - I|, |C_occᵀ S L| {off:.1e}");
+    }
     println!(
         "water p={exponent}: L {before:.12} -> {after:.12} in {} sweeps, |C_localᵀ S C_local - I| {off:.1e}",
         local.sweeps()
@@ -161,13 +189,13 @@ fn water_at(exponent: i32, mode: &str) {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Water at `L_2` and `L_4` over Mulliken populations and at `L_4` over
-/// the IAOs: the family's representative, the chain once per run. Needs
-/// a GPU.
+/// Water at `L_2` and `L_4` over Mulliken populations, the first with its
+/// LIVVOs, and at `L_4` over the IAOs: the family's representative, the
+/// chain once per run. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_localized_orbitals_are_written_in_fock_order() {
-    water_at(2, "pipek_mezey");
-    water_at(4, "pipek_mezey");
-    water_at(4, "ibo");
+    water_at(2, "pipek_mezey", true);
+    water_at(4, "pipek_mezey", false);
+    water_at(4, "ibo", false);
 }

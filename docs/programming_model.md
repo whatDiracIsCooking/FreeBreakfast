@@ -533,7 +533,10 @@ stays in its module's crate.
   the host copy. An open shell's two blocks, the doubly
   and the singly occupied columns, are each localized among itself and
   sorted by its own key, one after the other in the step's scratch, and
-  `L` and the sweeps are summed over them.
+  `L` and the sweeps are summed over them. Under `livvo = true` a last
+  block follows, the IAOs' span past the occupied columns, rotated first
+  to diagonalize the Fock matrix within it from the SCF's virtual columns
+  and energies, so the same key is each LIVVO's `⟨l|F|l⟩`.
 - **The stability check is an all-GPU step after the SCF whose Davidson
   is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, under
   any run's method. `[scf.stability] kind` picks the operator:
