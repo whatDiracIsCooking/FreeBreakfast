@@ -31,10 +31,7 @@ pub mod localization;
 pub mod metric;
 pub mod mo_store;
 pub mod mp2;
-pub mod mp2_df_hessian;
 pub mod mp2_gradient;
-pub mod mp2_hessian;
-pub mod mp2_hessian_response;
 pub mod multipoles;
 pub mod one_electron_cubic;
 pub mod one_electron_gradient;
@@ -172,10 +169,10 @@ static REPORTS: [Reporter; 22] = [
     Reporter::of::<mp2_gradient::Mp2GradientStep>(),
     Reporter::of::<mo_store::MoStoreStep>(),
     Reporter::of::<multipoles::MultipolesStep>(),
-    Reporter::of::<mp2_df_hessian::Mp2DfHessianStep>(),
-    Reporter::of::<mp2_hessian_response::Mp2HessianAmplitudesStep>(),
-    Reporter::of::<mp2_hessian_response::Mp2HessianResponseStep>(),
-    Reporter::of::<mp2_hessian::Mp2HessianStep>(),
+    Reporter::of::<mp2::hessian::df::Mp2DfHessianStep>(),
+    Reporter::of::<mp2::hessian::amplitudes::Mp2HessianAmplitudesStep>(),
+    Reporter::of::<mp2::hessian::response::Mp2HessianResponseStep>(),
+    Reporter::of::<mp2::hessian::sum::Mp2HessianStep>(),
 ];
 
 /// The rows of [`REPORTS`] of the steps in `plan`, in the DAG's order.
@@ -430,22 +427,29 @@ mod tests {
     /// [`plan`]: crate::plan
     #[test]
     fn every_step_names_its_files() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps");
+        let mut dirs =
+            Vec::from([std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps")]);
         let mut steps = 0;
-        for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
-            let path = file.expect("an entry reads").path();
-            let source = std::fs::read_to_string(&path).expect("a step's source reads");
-            for step in source
-                .lines()
-                .filter_map(|l| l.strip_prefix("impl Step<MainBus> for "))
-            {
-                let step = step.trim_end_matches(" {");
-                assert!(
-                    source.contains(&format!("impl Files for {step} ")),
-                    "{step} has no impl Files in {}",
-                    path.display()
-                );
-                steps += 1;
+        while let Some(dir) = dirs.pop() {
+            for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
+                let path = file.expect("an entry reads").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).expect("a step's source reads");
+                for step in source
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("impl Step<MainBus> for "))
+                {
+                    let step = step.trim_end_matches(" {");
+                    assert!(
+                        source.contains(&format!("impl Files for {step} ")),
+                        "{step} has no impl Files in {}",
+                        path.display()
+                    );
+                    steps += 1;
+                }
             }
         }
         assert_eq!(steps, 35, "the steps");

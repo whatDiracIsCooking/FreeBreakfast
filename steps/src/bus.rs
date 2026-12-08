@@ -2818,7 +2818,7 @@ impl Config {
             && let Some(hessian) = config.hessian.as_mut()
             && !(spans.hessian.as_ref()).is_some_and(|t| t.get_ref().get("tolerance").is_some())
         {
-            hessian.tolerance = crate::steps::mp2_hessian::CPHF_TOLERANCE;
+            hessian.tolerance = crate::steps::mp2::hessian::CPHF_TOLERANCE;
         }
         // `[cubic]` reads `hessian_response`'s first-order stacks, and is
         // first order in the CPHF's residual: the flag set, the tolerance's
@@ -3010,12 +3010,12 @@ pub struct MainBus {
     pub(crate) mo_store: Slot<crate::steps::mo_store::MoStoreOutput>,
     pub(crate) hessian_shell: Slot<crate::steps::hessian_shell::HessianShellOutput>,
     pub(crate) multipoles: Slot<MultipolesOutput>,
-    pub(crate) mp2_df_hessian: Slot<crate::steps::mp2_df_hessian::Mp2DfHessianOutput>,
+    pub(crate) mp2_df_hessian: Slot<crate::steps::mp2::hessian::df::Mp2DfHessianOutput>,
     pub(crate) mp2_hessian_amplitudes:
-        Slot<crate::steps::mp2_hessian_response::Mp2HessianAmplitudesOutput>,
+        Slot<crate::steps::mp2::hessian::amplitudes::Mp2HessianAmplitudesOutput>,
     pub(crate) mp2_hessian_response:
-        Slot<crate::steps::mp2_hessian_response::Mp2HessianResponseOutput>,
-    pub(crate) mp2_hessian: Slot<crate::steps::mp2_hessian::Mp2HessianOutput>,
+        Slot<crate::steps::mp2::hessian::response::Mp2HessianResponseOutput>,
+    pub(crate) mp2_hessian: Slot<crate::steps::mp2::hessian::sum::Mp2HessianOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::localization::tests::ProbeOutput>,

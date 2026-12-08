@@ -68,8 +68,8 @@ use serde_json::json;
 use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::{FILE, RECORD, TERMS, read_rows, write_record, write_rows};
+use crate::steps::mp2::hessian;
 use crate::steps::mp2::{Energy, Mp2PairsStep, Mp2Step, orbitals};
-use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{
     Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, log_widths, read_file,
@@ -1159,7 +1159,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             read_record::<Self, ResponseRecord>(shared, RESPONSE_RECORD)?;
         }
         let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
-        let keeps_g = crate::steps::mp2_hessian::planned(&shared.config);
+        let keeps_g = crate::steps::mp2::hessian::planned(&shared.config);
         // What `Cphf::new` and the gemms take as 32-bit extents.
         dim::<Self>(n.saturating_mul(n))?;
         let t = response_tenants(n, o);
@@ -1653,7 +1653,7 @@ impl Step<MainBus> for Mp2DfGradientStep {
         // Hessian, each with T's (or zero's) slab and Γ's (`Mp2DfGradientOutput`).
         let gamma = q.saturating_mul(a).saturating_mul(v);
         let len = q.checked_mul(o).and_then(|len| len.checked_mul(n));
-        let hessian = mp2_hessian::planned(config);
+        let hessian = hessian::planned(config);
         let slab = len.and_then(|len| {
             if hessian {
                 len.checked_mul(2).and_then(|l| l.checked_add(gamma))

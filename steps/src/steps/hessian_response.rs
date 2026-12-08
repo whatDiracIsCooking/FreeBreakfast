@@ -487,7 +487,7 @@ fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool 
 /// from the store contracts every aux row. A key set, and any other
 /// calculation's, is left as it is: unset is off there.
 pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) {
-    if !crate::steps::mp2_hessian::planned(config) {
+    if !crate::steps::mp2::hessian::planned(config) {
         return;
     }
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
@@ -533,7 +533,7 @@ fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
 /// DF-MP2 Hessian's chain, whose steps read them (`docs/mp2_hessian.md`,
 /// "Steps"). Any other plan keeps none.
 pub(crate) fn keeps_stacks(config: &Config) -> bool {
-    crate::steps::mp2_hessian::planned(config)
+    crate::steps::mp2::hessian::planned(config)
 }
 
 /// Whether the plan keeps S^x and the first-order Fock matrix whole

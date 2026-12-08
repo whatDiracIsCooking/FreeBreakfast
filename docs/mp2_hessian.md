@@ -733,9 +733,9 @@ What the tables say:
 | The response phase: first-order amplitudes to Γ^(x), P^(x)_ij and P^(x)_ab | `fb-mp2` (`mp2/gpu`, `mp2/kernels/`) | #2628 |
 | The cross terms over a store and its partner | `fb-integrals`, `integrals/gpu/src/df_eri/hessian.rs` | #2629 |
 | The store against the derivative integrals with one orbital index open | `fb-integrals`, `integrals/gpu/src/df_eri/lambda_derivative.rs` | #2630 |
-| `mp2_hessian_amplitudes` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2631 |
-| `mp2_df_hessian` | `fb-steps`, `steps/src/steps/mp2_df_hessian.rs` | #2632 |
-| `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2_hessian_response.rs` | #2633 |
-| `mp2_hessian`, the config, the example | `fb-steps`, `steps/src/steps/mp2_hessian.rs`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
+| `mp2_hessian_amplitudes` | `fb-steps`, `steps/src/steps/mp2/hessian/amplitudes.rs` | #2631 |
+| `mp2_df_hessian` | `fb-steps`, `steps/src/steps/mp2/hessian/df.rs` | #2632 |
+| `mp2_hessian_response` | `fb-steps`, `steps/src/steps/mp2/hessian/response.rs` | #2633 |
+| `mp2_hessian`, the config, the example | `fb-steps`, `steps/src/steps/mp2/hessian/sum.rs`, `bus.rs`, `lib.rs`; `examples/mp2_hessian.toml` | #2634 |
 | The timings | this page, "What a run measured" | #2635 |
-| The dipole derivative and the intensities | `fb-steps`: the field's columns in `hessian_response.rs`, K^F and the field's terms in `mp2_hessian_response.rs`, the sum and the call of `fb_recipes::harmonic`'s analysis (`recipes/gpu/src/harmonic.rs`, moved by #2872) in `mp2_hessian.rs` | #2636 |
+| The dipole derivative and the intensities | `fb-steps`: the field's columns in `hessian_response.rs`, K^F and the field's terms in `mp2/hessian/amplitudes.rs` and `response.rs`, the sum and the call of `fb_recipes::harmonic`'s analysis (`recipes/gpu/src/harmonic.rs`, moved by #2872) in `mp2/hessian/sum.rs` | #2636 |

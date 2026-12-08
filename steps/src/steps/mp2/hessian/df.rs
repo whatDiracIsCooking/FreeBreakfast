@@ -11,7 +11,7 @@
 //! each term `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, in
 //! hartree/bohr².
 //!
-//! `calculation = "mp2_hessian"` plans it ([`mp2_hessian::planned`]); with
+//! `calculation = "mp2_hessian"` plans it ([`planned`]); with
 //! it `mp2_df_gradient` keeps what the step reads, and the `eri` step makes
 //! the ERI buffer at its least ([`least`]).
 //!
@@ -33,11 +33,11 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
+use super::planned;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::orbitals;
 use crate::steps::mp2_gradient::{Mp2DfGradientStep, Mp2ResponseStep};
-use crate::steps::mp2_hessian;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, OP_N, Report, aux_basis, lock_eri_and_every_gpu, table};
 
@@ -48,16 +48,13 @@ const CROSS_COLUMNS: usize = 2;
 /// The `(device, pinned)` bytes the ERI buffer and its staging hold at the
 /// least, `least` raised to the cross terms' batch of one column a side
 /// ([`EriManager::hessian_least`] at two) when the plan has the step
-/// ([`mp2_hessian::planned`]) and the derivatives reach its basis; `least` as it is
+/// ([`planned`]) and the derivatives reach its basis; `least` as it is
 /// otherwise. The explicit pass's least is pass two's, which
 /// `mp2_gradient::least` folds in already.
 pub(crate) fn least(shared: &Shared, least: (usize, usize)) -> (usize, usize) {
     let d = &shared.dims;
     match shared.aux.as_ref() {
-        Some(aux)
-            if mp2_hessian::planned(&shared.config)
-                && EriManager::derivatives_reach(&d.eri).is_ok() =>
-        {
+        Some(aux) if planned(&shared.config) && EriManager::derivatives_reach(&d.eri).is_ok() => {
             let cross = EriManager::hessian_least(&d.eri, aux, d.n_beta, CROSS_COLUMNS);
             (least.0.max(cross.0), least.1.max(cross.1))
         }
@@ -208,7 +205,7 @@ impl Step<MainBus> for Mp2DfHessianStep {
         let dims = &shared.dims;
         orbitals(config, dims)
             .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", Self::NAME)))?;
-        if !mp2_hessian::planned(config) {
+        if !planned(config) {
             return Err(Error::config(format!(
                 "the {} step runs under calculation = \"mp2_hessian\", which keeps \
                  mp2_df_gradient's sides for it",

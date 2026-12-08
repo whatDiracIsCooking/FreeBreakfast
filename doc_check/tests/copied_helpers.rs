@@ -21,7 +21,7 @@
 //!
 //! A heuristic: a copy renamed, or with a parameter renamed or retyped,
 //! passes (the two `to_mo`s of `steps/src/steps/hessian_response.rs` and
-//! `mp2_hessian_response.rs` take different parameters, so are not seen);
+//! `mp2/hessian/response.rs` take different parameters, so are not seen);
 //! a function whose body differs but whose name and signature
 //! match is still one, as it should be. It covers functions, not
 //! constants. Each entry of [`COPIES`] names a function and the files that
@@ -74,7 +74,7 @@ const COPIES: &[(&str, &[&str])] = &[
         "dot",
         &[
             "orbital_opt/gpu/src/gdm.rs",
-            "steps/src/steps/mp2_hessian_response.rs",
+            "steps/src/steps/mp2/hessian/response.rs",
         ],
     ),
     (
@@ -102,9 +102,9 @@ const COPIES: &[(&str, &[&str])] = &[
         "least",
         &[
             "steps/src/steps/mo_store.rs",
-            "steps/src/steps/mp2_df_hessian.rs",
+            "steps/src/steps/mp2/hessian/df.rs",
+            "steps/src/steps/mp2/hessian/mod.rs",
             "steps/src/steps/mp2_gradient.rs",
-            "steps/src/steps/mp2_hessian_response.rs",
         ],
     ),
     (
@@ -125,8 +125,8 @@ const COPIES: &[(&str, &[&str])] = &[
     (
         "planned",
         &[
+            "steps/src/steps/mp2/hessian/mod.rs",
             "steps/src/steps/mp2_gradient.rs",
-            "steps/src/steps/mp2_hessian.rs",
         ],
     ),
     (
@@ -140,7 +140,7 @@ const COPIES: &[(&str, &[&str])] = &[
         "rows",
         &[
             "steps/src/steps/hessian.rs",
-            "steps/src/steps/mp2_hessian.rs",
+            "steps/src/steps/mp2/hessian/sum.rs",
         ],
     ),
     (
@@ -158,7 +158,7 @@ const COPIES: &[(&str, &[&str])] = &[
         "sum_rule",
         &[
             "steps/src/steps/hessian.rs",
-            "steps/src/steps/mp2_hessian.rs",
+            "steps/src/steps/mp2/hessian/sum.rs",
         ],
     ),
     (

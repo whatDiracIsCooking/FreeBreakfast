@@ -25,29 +25,16 @@ use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::bus::{Calculation, Config, Dims, MainBus, Shared};
+use super::amplitudes::Mp2HessianAmplitudesStep;
+use super::df::Mp2DfHessianStep;
+use super::response::Mp2HessianResponseStep;
+use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
-use crate::steps::mp2_df_hessian::Mp2DfHessianStep;
 use crate::steps::mp2_gradient::{Mp2GradientStep, Mp2ResponseStep};
-use crate::steps::mp2_hessian_response::{Mp2HessianAmplitudesStep, Mp2HessianResponseStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Files, GPU0, Report, read_file, read_record, table, write_file};
 use crate::write::write_json;
-
-/// Whether `config` plans the DF-MP2 Hessian's steps: `calculation =
-/// "mp2_hessian"`, the one calculation that does.
-pub(crate) fn planned(config: &Config) -> bool {
-    config.calculation == Some(Calculation::Mp2Hessian)
-}
-
-/// The CPHF's tolerance `[hessian] tolerance` takes under `calculation =
-/// "mp2_hessian"` when the table does not set it: the 2n+1 form drops z^x,
-/// so the Hessian is first order in the CPHF's residual, 2.9e-2 τ an
-/// element and 0.12 τ on the dipole derivative at a residual of norm τ on
-/// each column (`docs/mp2_hessian.md`, "The bars"), 3e-12 hartree/bohr²
-/// here.
-pub(crate) const CPHF_TOLERANCE: f64 = 1e-10;
 
 /// The three parts by name, in the order [`Mp2HessianOutput::terms`]
 /// holds them: `hessian.json`'s `terms` keys, the dense script's
