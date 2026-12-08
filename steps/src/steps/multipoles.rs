@@ -234,7 +234,7 @@ impl Step<MainBus> for MultipolesStep {
 /// [`MultipolesStep::mem_budget`]'s.
 pub(super) fn output(shared: &Shared, budget: &Budget<'_>, mp2: bool) -> Result<MultipolesOutput> {
     let options = shared.options::<MultipolesStep>();
-    if shared.config.loads(MultipolesStep::NAME) {
+    if options.load {
         // The record against the config, at setup.
         parse(
             shared,
