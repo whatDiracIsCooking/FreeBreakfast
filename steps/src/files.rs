@@ -56,10 +56,6 @@ enum Part<O> {
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
     },
     /// A JSON record, built from the `Output` and read back into it.
-    #[expect(
-        dead_code,
-        reason = "the steps with a record convert in a later issue of the milestone"
-    )]
     Record {
         get: fn(&O, &Shared) -> serde_json::Value,
         set: fn(&mut O, &Shared, serde_json::Value) -> Status,
@@ -99,6 +95,22 @@ impl<O> File<O> {
     ) -> File<O> {
         let part = Part::Device { get, get_mut };
         File { name, shape, part }
+    }
+
+    /// A JSON record, `get` building it from the `Output` for the write
+    /// and `set` reading it back into the `Output` for the load; checked
+    /// at setup for its presence alone.
+    pub(crate) fn record(
+        name: &'static str,
+        get: fn(&O, &Shared) -> serde_json::Value,
+        set: fn(&mut O, &Shared, serde_json::Value) -> Status,
+    ) -> File<O> {
+        let part = Part::Record { get, set };
+        File {
+            name,
+            shape: Vec::new(),
+            part,
+        }
     }
 }
 

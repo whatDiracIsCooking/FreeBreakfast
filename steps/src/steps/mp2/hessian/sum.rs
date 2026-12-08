@@ -5,10 +5,9 @@
 //! spec is on [`Mp2HessianStep`]'s page.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), on by default under
-//! `calculation = "mp2_hessian"`, written at the step's end when it
-//! writes, each under a temporary name then renamed, and read in place of
-//! the sum by its load, which writes the bytes it read: `hessian.npy`, the
-//! symmetrized total, and `hessian.json`, as the DF-RHF Hessian's
+//! `calculation = "mp2_hessian"`, read in place of the sum by its load:
+//! `hessian.npy`, the symmetrized total, symmetric, so its Fortran order is
+//! its rows', and `hessian.json`, as the DF-RHF Hessian's
 //! (`docs/hessian.md`, "What a run writes"), whose `asymmetry`, `sum_rule`
 //! and `gradient_max_abs` a load reads and whose `cphf`, `z_vector`,
 //! `frequencies`, `intensities`, `dipole_derivative`, `polarizability`
@@ -29,12 +28,13 @@ use super::amplitudes::Mp2HessianAmplitudesStep;
 use super::df::Mp2DfHessianStep;
 use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::hessian::{ORIGIN, sum_rule};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
+use crate::steps::mp2::read_back;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, StepKind, read_file, read_record, write_file};
-use crate::write::write_json;
+use crate::steps::{Entry, GPU0, StepKind};
 
 /// The three parts by name, in the order [`Mp2HessianOutput::terms`]
 /// holds them: `hessian.json`'s `terms` keys, the dense script's
@@ -231,23 +231,18 @@ impl Step<MainBus> for Mp2HessianStep {
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
     /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies, the
     /// intensities, the dipole derivative, the polarizability, the relaxed
-    /// density, `n_ao²`,
-    /// and, under `[hessian] terms`, the three parts on the heap.
+    /// density, `n_ao²`, and, under `[hessian] terms`, the three parts on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig` for a load beside `[hessian] terms` or a
-    /// `hessian.json` that is not the record; syevd's size query's
-    /// failure.
+    /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
+    /// query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianOutput> {
         let options = shared.options::<crate::HessianStep>();
-        if shared.config.loads(Self::NAME) {
-            if options.terms {
-                return Err(Error::config(
-                    "[mp2_hessian] load = true: [hessian] terms = true splits parts no file a \
-                     load reads holds; a load reads the total alone",
-                ));
-            }
-            read_record::<Self, Record>(shared, RECORD)?;
+        if shared.options::<Self>().load && options.terms {
+            return Err(Error::config(
+                "[mp2_hessian] load = true: [hessian] terms = true splits parts no file a load \
+                 reads holds; a load reads the total alone",
+            ));
         }
         let x = 3 * shared.dims.n_atom;
         let lwork = shared.syevd_lwork(budget, x)?;
@@ -276,14 +271,11 @@ impl Step<MainBus> for Mp2HessianStep {
         })
     }
 
-    /// The sum and its checks on the host, the dipole derivative, then
-    /// the harmonic analysis on gpu0; or, loading, the total and its
-    /// checks from the step's files in place of the sum, the records, the
-    /// dipole derivative and the harmonic analysis as a run's.
+    /// The sum and its checks on the host, then the analysis on gpu0.
     ///
     /// # Errors
     /// The analysis's failures, its eigensolve's `Numerical`; the wrapper
-    /// names the step. A file's `Io`.
+    /// names the step.
     fn compute(
         out: &mut Mp2HessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -291,49 +283,77 @@ impl Step<MainBus> for Mp2HessianStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
-        let x = 3 * shared.dims.n_atom;
-        if shared.loads(Self::NAME) {
-            read_file::<Self>(shared, FILE, &[x, x], &mut out.total)?;
-            let record: Record = read_record::<Self, _>(shared, RECORD)?;
-            (out.asymmetry, out.sum_rule, out.gradient_max_abs) =
-                (record.asymmetry, record.sum_rule, record.gradient_max_abs);
-        } else {
-            sum_parts(out, view);
-        }
-        if out.gradient_max_abs > STATIONARY {
-            log::warn!(
-                "step 'mp2_hessian': the gradient's largest component is {:.3e} hartree/bohr, \
-                 above {STATIONARY:e}: the frequencies are not those of a stationary point",
-                out.gradient_max_abs
-            );
-        }
-        let cphf = view.read(HessianResponseStep);
-        out.sweeps = cphf.sweeps();
-        out.passes = cphf.passes();
-        out.residual = cphf.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
-        let z = view.read(Mp2ResponseStep);
-        (out.z_residual, out.z_sweeps) = (z.residual(), z.sweeps());
-
-        let dipole_scope = scope!("dipole derivative");
-        dipole_derivative(out, view);
-        drop(dipole_scope);
-        let lwork = held.gpu(GPU0).syevd_lwork(x)?;
-        let (_, _, harmonic) = harmonic_layout(&shared.dims, lwork);
-        let harmonic_scope = scope!(info, "harmonic analysis");
-        let vibrations = harmonic.analyse(
-            held.gpu(GPU0),
-            scratch,
-            (&shared.molecule.masses(), &shared.molecule.positions()),
-            &out.total,
-            &mut out.frequencies,
-            Some((&out.dipole_derivative, &mut out.intensities)),
-            None,
-        )?;
-        (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
-        drop(harmonic_scope);
-        write_files(out, shared)
+        sum_parts(out, view);
+        analyse(out, view, held, scratch)
     }
+
+    /// The total and its checks from the files, then the rest as a run's.
+    fn load(
+        out: &mut Mp2HessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)?;
+        analyse(out, view, held, scratch)
+    }
+
+    fn write(
+        out: &Mp2HessianOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
+    }
+}
+
+/// The step after the total and its checks, a run's and a load's alike:
+/// the records, the dipole derivative, the polarizability and the
+/// harmonic analysis on gpu0.
+///
+/// # Errors
+/// The analysis's failures, its eigensolve's `Numerical`.
+fn analyse(
+    out: &mut Mp2HessianOutput,
+    view: &View<'_, MainBus, Mp2HessianStep>,
+    held: &mut Held<'_>,
+    scratch: &Lease<'_>,
+) -> Status {
+    let shared = view.shared();
+    let x = 3 * shared.dims.n_atom;
+    if out.gradient_max_abs > STATIONARY {
+        log::warn!(
+            "step 'mp2_hessian': the gradient's largest component is {:.3e} hartree/bohr, \
+             above {STATIONARY:e}: the frequencies are not those of a stationary point",
+            out.gradient_max_abs
+        );
+    }
+    let cphf = view.read(HessianResponseStep);
+    (out.sweeps, out.passes) = (cphf.sweeps(), cphf.passes());
+    out.residual = cphf.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
+    let z = view.read(Mp2ResponseStep);
+    (out.z_residual, out.z_sweeps) = (z.residual(), z.sweeps());
+    let dipole_scope = scope!("dipole derivative");
+    dipole_derivative(out, view);
+    drop(dipole_scope);
+    let lwork = held.gpu(GPU0).syevd_lwork(x)?;
+    let (_, _, harmonic) = harmonic_layout(&shared.dims, lwork);
+    let harmonic_scope = scope!(info, "harmonic analysis");
+    let vibrations = harmonic.analyse(
+        held.gpu(GPU0),
+        scratch,
+        (&shared.molecule.masses(), &shared.molecule.positions()),
+        &out.total,
+        &mut out.frequencies,
+        Some((&out.dipole_derivative, &mut out.intensities)),
+        None,
+    )?;
+    (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
+    drop(harmonic_scope);
+    Ok(())
 }
 
 /// The three parts' sum into `out`, the parts under `[hessian] terms`,
@@ -422,9 +442,18 @@ impl Entry for Mp2HessianStep {
     type Options = crate::StepTable;
     const KIND: StepKind = StepKind::Property;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
+    fn files(_: &Config, dims: &Dims) -> Vec<File<Mp2HessianOutput>> {
         let x = 3 * dims.n_atom;
-        crate::files::own(Vec::from([(RECORD, Vec::new()), (FILE, Vec::from([x, x]))]))
+        let total: HostArray<Mp2HessianOutput> = (|out| &out.total, |out| &mut out.total);
+        Vec::from([
+            File::<Mp2HessianOutput>::record(RECORD, record, |out, _, record| {
+                let r: Record = read_back::<Self, _>(RECORD, record)?;
+                (out.asymmetry, out.sum_rule, out.gradient_max_abs) =
+                    (r.asymmetry, r.sum_rule, r.gradient_max_abs);
+                Ok(())
+            }),
+            File::host(FILE, Vec::from([x, x]), false, total),
+        ])
     }
 
     fn lines(out: &Mp2HessianOutput, _: &Shared) -> Vec<String> {
@@ -444,42 +473,14 @@ impl Entry for Mp2HessianStep {
     }
 }
 
-/// The step's files into `output` when it writes, at its end
-/// (`docs/step_files.md`, "Writing"): `hessian.npy`, `3 n_atom × 3 n_atom`
-/// float64, symmetric, so its Fortran order is its rows'; and
-/// `hessian.json`: `asymmetry`, `sum_rule`, `cphf` (`sweeps`, the most a
-/// batch took; `passes`, the J/K passes; `residual`, the largest
-/// column's), `z_vector` (`sweeps`; `residual`, its true residual),
-/// `frequencies` in cm⁻¹, `intensities` in km/mol, `dipole_derivative`
-/// (`3 n_atom` rows of three, e), `polarizability` (three rows of three,
-/// bohr³), `gradient_max_abs`, and each part
-/// under `[hessian] terms`. Nothing with `output` unset.
-///
-/// # Errors
-/// `Io`, naming the file that cannot be written.
-fn write_files(out: &Mp2HessianOutput, shared: &Shared) -> Status {
-    let config = &shared.config;
-    let Some(dir) = config
-        .output
-        .as_ref()
-        .filter(|_| config.writes(Mp2HessianStep::NAME))
-    else {
-        return Ok(());
-    };
+/// `hessian.json` from the `Output` (the module doc's "Its files").
+fn record(out: &Mp2HessianOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
-    write_file::<Mp2HessianStep>(shared, FILE, &[x, x], out.total())?;
     let mut record = json!({
         "asymmetry": out.asymmetry,
         "sum_rule": out.sum_rule,
-        "cphf": {
-            "sweeps": out.sweeps,
-            "passes": out.passes,
-            "residual": out.residual,
-        },
-        "z_vector": {
-            "sweeps": out.z_sweeps,
-            "residual": out.z_residual,
-        },
+        "cphf": { "sweeps": out.sweeps, "passes": out.passes, "residual": out.residual },
+        "z_vector": { "sweeps": out.z_sweeps, "residual": out.z_residual },
         "frequencies": out.frequencies(),
         "intensities": out.intensities(),
         "dipole_derivative": rows(out.dipole_derivative(), DIPOLE),
@@ -493,5 +494,5 @@ fn write_files(out: &Mp2HessianOutput, shared: &Shared) -> Status {
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
-    write_json(&dir.join(RECORD), &record)
+    record
 }

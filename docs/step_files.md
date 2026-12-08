@@ -264,7 +264,11 @@ load.
   host-built steps upload theirs; a step not yet converted loads in its
   `compute`, which branches on it. A host step's square file is read into its packed
   staging as the build fills it, with no square copy unless the step
-  writes ("Rules that change").
+  writes ("Rules that change"). A converted step never asks the run
+  whether it loads (`Config::loads`, `Shared::loads`): its setup
+  refusals of a load beside another key read the `load` key of its own
+  table, or of another step's, from the options
+  (`shared.options::<S>().load`), as the MP2 steps' and `cubic`'s do.
 - **A loaded `Output` equals the one that ran, field for field.** The one
   exception is a step's timing meter, which is zero: it measures this
   execution.

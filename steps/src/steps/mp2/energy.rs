@@ -6,8 +6,8 @@
 //! optional read").
 //!
 //! **Their files** are the energy's, `pair_energies.npy` and `mp2.json`
-//! ([`Energy`], the parent's "Their files"), which this step alone writes,
-//! in every chain that holds it.
+//! (the parent's "Their files"), which this step alone writes, in every
+//! chain that holds it.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, LockId, Span};
@@ -16,8 +16,9 @@ use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out}
 use fb_mp2::PairPhase;
 
 use super::gradient::Mp2DensityStep;
-use super::{Energy, Mp2PairsStep, orbitals, orbitals_of};
+use super::{Energy, Mp2PairsStep, PAIRS_FILE, RECORD, orbitals, orbitals_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, log_widths};
 
@@ -166,15 +167,11 @@ impl Step<MainBus> for Mp2Step {
     /// (`docs/step.tmp.md`, "Reads and the optional read").
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[mp2]`, for a limit that holds no pair
-    /// block, which setup refuses first, and for an `mp2.json` that is not
-    /// the record.
+    /// `InvalidConfig` with no `[mp2]` and for a limit that holds no pair
+    /// block, which setup refuses first.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2Output> {
         let options = shared.options::<Self>();
         let (_, o, v) = orbitals_of::<Self>(shared)?;
-        if shared.config.loads(Self::NAME) {
-            Energy::check_record::<Self>(shared)?;
-        }
         let dims = &shared.dims;
         let limit = options.limit(dims);
         let grant = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -206,12 +203,11 @@ impl Step<MainBus> for Mp2Step {
     /// ([`fb_mp2::sum`]), whatever the GPU count. Where the plan holds
     /// `mp2_density` and it walked the pairs, its pair energies and sums in
     /// their place, its walk being the same pairs' in the same order; where
-    /// it loaded, which reads no energy, the walk. Or, loading, the step's
-    /// files in its place.
+    /// it loaded, which reads no energy, the walk.
     ///
     /// # Errors
     /// A share's ([`PairPhase::run_share`]) or a copy's failure, the first
-    /// GPU's in GPU order; `InvalidConfig` with no device. A file's `Io`.
+    /// GPU's in GPU order; `InvalidConfig` with no device.
     fn compute(
         out: &mut Mp2Output,
         view: &View<'_, MainBus, Self>,
@@ -221,19 +217,14 @@ impl Step<MainBus> for Mp2Step {
     ) -> Status {
         let shared = view.shared();
         let (frozen, o, v) = orbitals_of::<Self>(shared)?;
-        let (width, resident) = (out.block_width(), out.resident());
         out.taken = false;
-        if shared.loads(Self::NAME) {
-            out.energy.load::<Self>(shared)?;
-            return out.energy.write(shared, width, resident);
-        }
         if let Some(density) = view.read_optional(Mp2DensityStep).filter(|d| d.walked) {
             let (to, from) = (&mut out.energy, &density.energy);
             to.pairs.copy_from_slice(&from.pairs);
             (to.opposite_spin, to.same_spin, to.scf) =
                 (from.opposite_spin, from.same_spin, from.scf);
             out.taken = true;
-            return out.energy.write(shared, width, resident);
+            return Ok(());
         }
         if streams.gpus().is_empty() {
             return Err(Error::config("the mp2 step runs on a device"));
@@ -307,19 +298,54 @@ impl Step<MainBus> for Mp2Step {
         let shares: Vec<&[f64]> = shares.iter().map(|host| &host[..2 * o * o]).collect();
         phase.gather(&shares, out.energy.pairs_mut());
         out.energy.finish(scf.energy());
-        out.energy.write(shared, width, resident)
+        Ok(())
+    }
+
+    fn load(
+        out: &mut Mp2Output,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &Mp2Output,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
     }
 }
 
-/// `mp2.json` and `pair_energies.npy` (the module doc's "Their files").
+/// `mp2.json` and `pair_energies.npy` (the module doc's "Their files"):
+/// the record the energies, the SCS ones, the SCF's, and the orbitals and
+/// the blocks the pair phase was cut at, of which a load reads the
+/// energies' two parts and the SCF's.
 ///
 /// The energies, the SCS one beside them, and the frozen orbitals.
 impl Entry for Mp2Step {
     type Options = super::options::Mp2Table;
     const KIND: StepKind = StepKind::Energy;
 
-    fn files(config: &Config, dims: &Dims) -> Vec<crate::files::File<Self::Output>> {
-        crate::files::own(Vec::from(Energy::files(config, dims)))
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2Output>> {
+        let (_, o, _) = orbitals(config, dims).unwrap_or_default();
+        let pairs: HostArray<Mp2Output> = (
+            |out| out.energy.pair_energies(),
+            |out| out.energy.pairs_mut(),
+        );
+        Vec::from([
+            File::<Mp2Output>::record(
+                RECORD,
+                |out, shared| (out.energy).record(shared, out.block_width(), out.resident()),
+                |out, _, record| out.energy.read(record),
+            ),
+            File::host(PAIRS_FILE, Vec::from([o, o, 2]), false, pairs),
+        ])
     }
 
     fn lines(out: &Mp2Output, shared: &Shared) -> Vec<String> {

@@ -2,10 +2,12 @@
 //! one step to a file: `mp2_pairs` (`pairs.rs`) and `mp2` (`energy.rs`);
 //! and the DF-MP2 gradient's steps after them ([`gradient`]).
 //!
-//! **Their files** (`docs/step_files.md`, "Files"), each written at the
-//! step's end when it writes, under a temporary name then renamed, and
-//! read in place of the work by its load, which writes the bytes it read;
-//! each step's module lists its own, and the energy's two are [`Energy`]'s:
+//! **Their files** (`docs/step_files.md`, "Files"), each step's one
+//! declared list (`Entry::files`), written from its `Output` by the
+//! generic write at the step's end when it writes, under a temporary name
+//! then renamed, and read into the same `Output` by the generic load in
+//! place of the work; each step's module lists its own, and the energy's
+//! two are `mp2`'s:
 //!
 //! - `mp2` (on by default): `pair_energies.npy`, `n_occ × n_occ × 2` in
 //!   Fortran order, and `mp2.json`, whose `opposite_spin_energy`,
@@ -18,11 +20,11 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab};
 use fb_core_gpu::flow::Step;
 use serde::Deserialize;
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::steps::{read_file, read_record, write_file};
-use crate::write::write_json;
+use crate::steps::Entry;
 
 mod energy;
 pub mod gradient;
@@ -60,12 +62,22 @@ fn orbitals_of<S: Step<MainBus>>(shared: &Shared) -> Result<(usize, usize, usize
         .ok_or_else(|| Error::config(format!("the {} step runs with [mp2]", S::NAME)))
 }
 
+/// The fields `R` a load of step `S` reads of its record `file`, from the
+/// record the generic load parsed.
+///
+/// # Errors
+/// `InvalidConfig`, naming the step's table and the file, for a record
+/// without them.
+fn read_back<S: Entry, R: DeserializeOwned>(file: &str, record: Value) -> Result<R> {
+    serde_json::from_value(record)
+        .map_err(|e| Error::config(format!("[{}] load = true: '{file}': {e}", S::TABLE)))
+}
+
 /// The MP2 energy as a phase leaves it, one type for the two steps whose
 /// walk sums it: `mp2`'s, and `mp2_density`'s, whose energy `mp2` takes
 /// (`docs/mp2_gradient.md`, "Steps"). The pair energies on the heap,
-/// their two sums, the SCF's energy and the frozen count; for `mp2` it
-/// writes `mp2.json` and `pair_energies.npy` under `[mp2] write`, reads
-/// them in a load and prints the energy's report lines.
+/// their two sums, the SCF's energy and the frozen count, which `mp2`'s
+/// files hold, and the energy's report lines.
 pub(crate) struct Energy {
     pairs: HeapSlab<f64>,
     opposite_spin: f64,
@@ -77,7 +89,7 @@ pub(crate) struct Energy {
 impl Energy {
     /// The pair energies charged on the heap, `n_occ × n_occ × 2` at
     /// `shared`'s orbitals, the sums zero until [`finish`](Energy::finish)
-    /// or [`load`](Energy::load).
+    /// or `mp2`'s load.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]`.
@@ -120,77 +132,37 @@ impl Energy {
         (self.pairs.len() / 2).isqrt()
     }
 
-    /// `pair_energies.npy` and `mp2.json` read in step `S`'s load.
+    /// `mp2.json` at `shared`'s orbitals, the pair phase cut at
+    /// `block_width` and `resident`: the energies, the SCS ones, the
+    /// SCF's, and the orbitals and the blocks.
+    fn record(&self, shared: &Shared, block_width: usize, resident: bool) -> Value {
+        let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();
+        json!({
+            "energy": self.energy(),
+            "scf_energy": self.scf,
+            "correlation_energy": self.correlation(),
+            "opposite_spin_energy": self.opposite_spin,
+            "same_spin_energy": self.same_spin,
+            "scs_correlation_energy": self.scs_correlation(),
+            "scs_energy": self.scf + self.scs_correlation(),
+            "frozen_orbitals": self.frozen,
+            "active_occupied_orbitals": o,
+            "virtual_orbitals": v,
+            "block_width": block_width,
+            "resident": resident,
+        })
+    }
+
+    /// The fields of `mp2.json` a load reads, from `record`: the two
+    /// sums and the SCF's energy.
     ///
     /// # Errors
-    /// A file's `Io`; `InvalidConfig` for an `mp2.json` that is not the
-    /// record.
-    pub(crate) fn load<S: Step<MainBus>>(&mut self, shared: &Shared) -> Status {
-        let shape = pairs_shape(&shared.config, &shared.dims);
-        read_file::<S>(shared, PAIRS_FILE, &shape, &mut self.pairs)?;
-        let record = read_record::<S, Record>(shared, RECORD)?;
-        (self.opposite_spin, self.same_spin, self.scf) = (
-            record.opposite_spin_energy,
-            record.same_spin_energy,
-            record.scf_energy,
-        );
+    /// `InvalidConfig` for a record without them.
+    fn read(&mut self, record: Value) -> Status {
+        let r: Record = read_back::<Mp2Step, _>(RECORD, record)?;
+        (self.opposite_spin, self.same_spin, self.scf) =
+            (r.opposite_spin_energy, r.same_spin_energy, r.scf_energy);
         Ok(())
-    }
-
-    /// `mp2.json`, step `S`'s budget-time check of the record a load
-    /// reads.
-    ///
-    /// # Errors
-    /// `InvalidConfig` for an `mp2.json` that is not the record.
-    pub(crate) fn check_record<S: Step<MainBus>>(shared: &Shared) -> Status {
-        read_record::<S, Record>(shared, RECORD).map(drop)
-    }
-
-    /// The two files and their shapes (the module doc's "Their files").
-    pub(crate) fn files(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 2] {
-        [
-            (RECORD, Vec::new()),
-            (PAIRS_FILE, pairs_shape(config, dims)),
-        ]
-    }
-
-    /// `pair_energies.npy` and `mp2.json` into `output` when `[mp2]`
-    /// writes, at the reporting step's end: the energies, the SCS ones,
-    /// the SCF's, and the orbitals and the blocks the phase ran at.
-    /// Nothing with `output` unset.
-    ///
-    /// # Errors
-    /// `Io`, naming the file that cannot be written.
-    pub(crate) fn write(&self, shared: &Shared, block_width: usize, resident: bool) -> Status {
-        let config = &shared.config;
-        let Some(dir) = config
-            .output
-            .as_ref()
-            .filter(|_| config.writes(Mp2Step::NAME))
-        else {
-            return Ok(());
-        };
-        let dims = &shared.dims;
-        let (_, o, v) = orbitals(config, dims).unwrap_or_default();
-        write_file::<Mp2Step>(shared, PAIRS_FILE, &pairs_shape(config, dims), &self.pairs)?;
-        let scf = self.scf;
-        write_json(
-            &dir.join(RECORD),
-            &json!({
-                "energy": self.energy(),
-                "scf_energy": scf,
-                "correlation_energy": self.correlation(),
-                "opposite_spin_energy": self.opposite_spin,
-                "same_spin_energy": self.same_spin,
-                "scs_correlation_energy": self.scs_correlation(),
-                "scs_energy": scf + self.scs_correlation(),
-                "frozen_orbitals": self.frozen,
-                "active_occupied_orbitals": o,
-                "virtual_orbitals": v,
-                "block_width": block_width,
-                "resident": resident,
-            }),
-        )
     }
 
     /// The energies' two report lines, each opening with `name`.
@@ -259,10 +231,4 @@ struct Record {
     opposite_spin_energy: f64,
     same_spin_energy: f64,
     scf_energy: f64,
-}
-
-/// The pair energies' shape at `dims` under `config`.
-fn pairs_shape(config: &Config, dims: &Dims) -> Vec<usize> {
-    let (_, o, _) = orbitals(config, dims).unwrap_or_default();
-    Vec::from([o, o, 2])
 }
