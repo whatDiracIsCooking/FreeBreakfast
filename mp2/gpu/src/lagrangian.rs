@@ -55,7 +55,7 @@ fn project(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
 ///
 /// # Errors
 /// `Unsupported` past an `i32`, naming the step.
-fn dim(step: &str, n: usize) -> Result<i32> {
+pub(crate) fn dim(step: &str, n: usize) -> Result<i32> {
     i32::try_from(n)
         .map_err(|_| Error::unsupported(format!("{step}: {n} is past a gemm's dimension")))
 }

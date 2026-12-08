@@ -74,6 +74,14 @@
 //! (`EriManager::build_jk`) on gpu0, in tenants of its caller's step
 //! scratch, and ℓ. It reads no host integral.
 //!
+//! **The relaxation** is the gradient's two densities after the Z-vector
+//! (`docs/mp2_gradient.md`, "The Z-vector", "The energy-weighted
+//! density"), in two functions over the caller's buffers: X's part that
+//! holds no z on the host ([`x_without_z`]), and, after the caller's
+//! solve and z's block's J/K pass, P_AO and W on gpu0
+//! ([`relaxed_densities`]). The solve, which is the CPHF's, is the
+//! caller's: the crate names neither it nor its operator.
+//!
 //! One crate, not a `-sys` crate and a safe one, as `fb-recipes` is: it
 //! declares the library's `links` key, so a change under `mp2/kernels/`
 //! selects it and the crates above it and no other (`docs/testing.md`,
@@ -95,6 +103,7 @@ mod density_phase;
 mod lagrangian;
 mod launch;
 mod pair_phase;
+mod relaxation;
 mod response_phase;
 
 pub use bindings::*;
@@ -102,6 +111,7 @@ pub use density_phase::DensityPhase;
 pub use lagrangian::Lagrangian;
 pub use launch::{amplitudes, combine_tiles, density_factors, pair_energies};
 pub use pair_phase::{PairPhase, sum};
+pub use relaxation::{relaxed_densities, x_without_z};
 pub use response_phase::ResponsePhase;
 
 use fb_kernel_abi::Backend;

@@ -40,7 +40,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/localization.rs", 635),
     ("steps/src/steps/mp2.rs", 760),
     ("steps/src/steps/mp2_df_hessian.rs", 460),
-    ("steps/src/steps/mp2_gradient.rs", 2231),
+    ("steps/src/steps/mp2_gradient.rs", 2133),
     ("steps/src/steps/mp2_hessian.rs", 522),
     ("steps/src/steps/mp2_hessian_response.rs", 2470),
     ("steps/src/steps/multipoles.rs", 541),
