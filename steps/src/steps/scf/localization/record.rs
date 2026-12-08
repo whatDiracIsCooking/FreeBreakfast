@@ -1,7 +1,8 @@
 //! The localization's file list's builders (`docs/step_files.md`,
 //! "Files"): `localization.json`, built from the `Output` and read back
 //! into it, and `localization.molden`, the localized orbitals as Molden
-//! text, a report never read back.
+//! text, a report never read back; under `livvo = true`, the record's
+//! `livvo` object and `localization_livvo.molden`, the LIVVOs'.
 
 use std::io::Write;
 
@@ -19,6 +20,8 @@ pub(super) const RECORD: &str = "localization.json";
 pub(super) const ORBITALS: &str = "localized_orbitals.npy";
 /// The localized orbitals as Molden text.
 pub(super) const MOLDEN: &str = "localization.molden";
+/// The LIVVOs as Molden text, the C++ step's name.
+pub(super) const LIVVO_MOLDEN: &str = "localization_livvo.molden";
 
 /// The fields of `localization.json` a load reads: the `Output`'s scalars.
 /// The file's `mode` and `exponent` are a report's, never read back.
@@ -28,17 +31,18 @@ pub(super) struct Record {
     functional_after: f64,
     sweeps: usize,
     orbital_energies: Vec<f64>,
+    /// Under `livvo = true`, the LIVVOs' fields and their coefficients,
+    /// `orbitals`, `n_ao × v` in Fortran order: MINAO's count `v` is no
+    /// dimension setup knows, so no `.npy` it could check.
+    #[serde(default)]
+    livvo: Option<Box<Record>>,
+    #[serde(default)]
+    orbitals: Vec<f64>,
 }
 
-/// `localization.json` built from the `Output`'s scalars and the table.
-pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::Value {
-    let options = shared.options::<LocalizationStep>();
+/// The four fields of `out` a load reads.
+fn fields(out: &LocalizationOutput) -> serde_json::Value {
     json!({
-        "mode": match options.mode {
-            LocalizationMode::PipekMezey => "pipek_mezey",
-            LocalizationMode::Ibo => "ibo",
-        },
-        "exponent": options.exponent(),
         "functional_before": out.functional_before(),
         "functional_after": out.functional_after(),
         "sweeps": out.sweeps(),
@@ -46,11 +50,29 @@ pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::V
     })
 }
 
-/// `localization.json`'s four fields read back into `out`.
+/// `localization.json` built from the `Output`'s scalars and the table.
+pub(super) fn record(out: &LocalizationOutput, shared: &Shared) -> serde_json::Value {
+    let options = shared.options::<LocalizationStep>();
+    let mut record = fields(out);
+    record["mode"] = json!(match options.mode {
+        LocalizationMode::PipekMezey => "pipek_mezey",
+        LocalizationMode::Ibo => "ibo",
+    });
+    record["exponent"] = json!(options.exponent());
+    if let Some(livvo) = out.livvo() {
+        record["livvo"] = fields(livvo);
+        record["livvo"]["orbitals"] = json!(livvo.c());
+    }
+    record
+}
+
+/// `localization.json`'s four fields read back into `out`, and under
+/// `livvo = true` its `livvo` object's and coefficients into the LIVVOs'.
 ///
 /// # Errors
-/// `InvalidConfig` for a record that does not parse, or whose orbital
-/// energies are not one a localized column.
+/// `InvalidConfig` for a record that does not parse, whose orbital
+/// energies are not one a localized column, or, under `livvo = true`,
+/// with no `livvo` object of the LIVVOs' count.
 pub(super) fn set_record(
     out: &mut LocalizationOutput,
     _: &Shared,
@@ -59,12 +81,28 @@ pub(super) fn set_record(
     let refused =
         |why: String| Error::config(format!("[scf.localization] load = true: '{RECORD}' {why}"));
     let record: Record = serde_json::from_value(record).map_err(|e| refused(e.to_string()))?;
+    set(out, &record).map_err(refused)?;
+    match (&mut out.livvo, record.livvo) {
+        (Some(livvo), Some(record)) if record.orbitals.len() == livvo.c_host.len() => {
+            livvo.c_host.copy_from_slice(&record.orbitals);
+            set(livvo, &record).map_err(|why| refused(format!("livvo: {why}")))
+        }
+        (Some(livvo), _) => Err(refused(format!(
+            "holds no livvo object of {} orbitals",
+            livvo.n_cols
+        ))),
+        (None, _) => Ok(()),
+    }
+}
+
+/// `record`'s four fields into `out`, or why not.
+fn set(out: &mut LocalizationOutput, record: &Record) -> std::result::Result<(), String> {
     if record.orbital_energies.len() != out.energies.len() {
-        return Err(refused(format!(
+        return Err(format!(
             "holds {} orbital energies for {} localized orbitals",
             record.orbital_energies.len(),
             out.energies.len()
-        )));
+        ));
     }
     out.energies.copy_from_slice(&record.orbital_energies);
     (out.before, out.after, out.sweeps) = (
@@ -93,5 +131,24 @@ pub(super) fn molden(out: &LocalizationOutput, shared: &Shared, w: &mut dyn Writ
         out.c(),
         out.orbital_energies(),
         &occupations,
+    )
+}
+
+/// `localization_livvo.molden`: the LIVVOs at occupation 0, each at its
+/// `⟨l|F|l⟩`, over the run's atoms and basis; nothing without them.
+///
+/// # Errors
+/// `fb_io::molden::write`'s.
+pub(super) fn livvo_molden(out: &LocalizationOutput, shared: &Shared, w: &mut dyn Write) -> Status {
+    let Some(livvo) = out.livvo() else {
+        return Ok(());
+    };
+    fb_io::molden::write(
+        w,
+        shared.molecule.atoms(),
+        &shared.basis,
+        livvo.c(),
+        livvo.orbital_energies(),
+        &std::iter::repeat_n(0.0, livvo.n_cols).collect::<Vec<_>>(),
     )
 }

@@ -61,7 +61,7 @@ impl Minimal {
     /// basis is.
     ///
     /// # Errors
-    /// `Unsupported` naming the first element MINAO does not carry
+    /// `Unsupported`, under `mode = "ibo"` or `livvo`, naming the first element MINAO does not carry
     /// (potassium, and everything past krypton), or with more occupied
     /// orbitals than MINAO functions.
     pub(crate) fn place(shared: &Shared) -> Result<Minimal> {
@@ -70,7 +70,7 @@ impl Minimal {
             let z = fb_basis::molecule::nuclear_charge(atom);
             if stamp.shells_for(z).is_none() {
                 return Err(Error::unsupported(format!(
-                    "[scf.localization] mode = \"ibo\": MINAO carries no {} (Z = {z}), \
+                    "[scf.localization] (mode = \"ibo\" or livvo): MINAO carries no {} (Z = {z}), \
                      so its intrinsic atomic orbitals cannot be built",
                     atom.element.symbol()
                 )));
@@ -80,7 +80,7 @@ impl Minimal {
         let m = basis.nao_sphe() as usize;
         if shared.dims.n_alpha > m {
             return Err(Error::unsupported(format!(
-                "[scf.localization] mode = \"ibo\": {} occupied orbitals, more than MINAO's \
+                "[scf.localization] (mode = \"ibo\" or livvo): {} occupied orbitals, more than MINAO's \
                  {m} functions span",
                 shared.dims.n_alpha
             )));
@@ -230,8 +230,8 @@ impl Eigen<'_> {
     }
 }
 
-/// The IAOs of the `k` occupied columns `c` (`n × k`), and
-/// `C_IAO = IAOᵀ S c` (`m × k`), returned, on gpu0's stream: the module
+/// The IAOs of the `k` occupied columns `c` (`n × k`), `n × m`, and
+/// `C_IAO = IAOᵀ S c` (`m × k`), returned in that order, on gpu0's stream: the module
 /// doc's construction over the overlap `s` and the orthogonalizer's `x`.
 ///
 /// # Errors
@@ -248,7 +248,7 @@ pub(crate) fn intrinsic_atomic_orbitals<'l>(
     (s, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     c: &impl DeviceSlice<f64>,
     (n, k): (usize, usize),
-) -> Result<DeviceScratch<'l, f64>> {
+) -> Result<(DeviceScratch<'l, f64>, DeviceScratch<'l, f64>)> {
     let m = minimal.n();
     let (ni, mi, ki) = (n as i32, m as i32, k as i32);
     let dev = |span| scratch.device(GPU0, span);
@@ -386,5 +386,5 @@ pub(crate) fn intrinsic_atomic_orbitals<'l>(
             "localization: an IAO eigensolve's info = {flag}"
         )));
     }
-    Ok(c_iao)
+    Ok((iao, c_iao))
 }

@@ -6,6 +6,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_localization_sys::{FB_PM_MAX_OCCUPIED, pm_schedule_len};
 
+use super::options::LocalizationTable;
 use crate::bus::Dims;
 
 /// One block's layout at `n` AOs, `n_atom` atoms and width `m`, the
@@ -32,6 +33,27 @@ pub(crate) struct BlockSpans {
     pub(super) h_scalars: Span<f64>,
     pub(super) h_t: Span<f64>,
     pub(super) h_order: Span<i32>,
+}
+
+/// What one block's loop measured.
+pub(crate) struct BlockInfo {
+    pub(super) before: f64,
+    pub(super) after: f64,
+    pub(super) sweeps: usize,
+}
+
+/// The block's inputs as handed to [`localize_block`](super::localize_block), each on gpu0: the
+/// options, the overlap, C's block (`n × m`), its `m` orbital energies
+/// and the block's place.
+pub(crate) struct Block<'a, S, I> {
+    pub(crate) options: &'a LocalizationTable,
+    pub(crate) s: &'a S,
+    pub(crate) c: &'a I,
+    pub(crate) epsilon: &'a I,
+    /// AOs.
+    pub(crate) n: usize,
+    /// The block's width.
+    pub(crate) m: usize,
 }
 
 /// The block layout (the module doc's), appended to `dev` and `pin`.
