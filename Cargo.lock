@@ -371,7 +371,10 @@ dependencies = [
  "fb-core",
  "fb-core-gpu",
  "fb-integrals",
+ "fb-integrals-host",
+ "fb-io",
  "fb-kernel-abi",
+ "serde_json",
  "wwr-sys",
 ]
 
