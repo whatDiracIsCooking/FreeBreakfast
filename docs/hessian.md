@@ -1853,6 +1853,61 @@ on 2026-12-05: the response phase 196.2 s in 16 sweeps against #2483's
 within 2.5e-12 of max |H| of #2483's run. The time is the products', so
 it does not move.
 
+At gly10 with the products from the MO store, the old 17-atom plateau
+against the widened 38-atom batch (#2427). The two widths are the least
+`[eri] mem_per_gpu` that gives each, bisected over the dry plan:
+6,437,011,456 B gives 17 atoms and 7,524,941,824 B gives 38. No key sets the
+atom batch itself. The key also sizes the ERI buffer that the products'
+aux batches stream B through, so the two runs differ in more than the
+atom batch. The buffer is wider at 38 atoms: `df_gradient`'s aux batches
+are at most 1351 rows there, against 1152 at 17 atoms. Neither keeps a
+row of B resident.
+
+The runs are gly10 in cc-pVDZ / cc-pVDZ-JKFIT with `[scf]` and `[hessian]`,
+seeded from a converged SCF ("Timing a step at molecule scale" in
+[`testing.md`](testing.md)), on one RTX A6000 (sm_86, 48 GB). They used
+the CUDA release binary at 58401185 with `[resources]` as above, under the
+card lock, one run a width on 2026-12-08.
+
+A whole run at either width takes over an hour, past the cap these timings
+ran under. So each width ran with `[scf.response] max_iterations = 1`.
+That run times the derivative J/K of every batch, the first batch's
+G(D_S^x) and B (`G and B`) and its one sweep, which is one product of the
+batch's columns (`cphf`). These are the scopes in its log.
+
+The CPHF is extrapolated from that one product, as follows:
+
+- **Product cost.** A product costs by its columns. 219 coordinates and
+  the dipole's three columns, which ride on the last batch, make 222.
+- **Products a batch.** Each batch takes 13 sweeps, then one more product
+  for the true residuals, so 14 products. 13 is the sweep count of the first
+  38-atom batch in a run to convergence, which was stopped at the cap
+  after it.
+- **G and B.** Scaled the same way, by the 219 coordinates.
+
+| Atom batch, `[eri] mem_per_gpu` | Batches | Derivative J/K | First batch's `G and B` | First batch's product | `G and B`, every batch | CPHF, 14 products a batch | `hessian_response` |
+|---|---|---|---|---|---|---|---|
+| 17 atoms, 6,437,011,456 B | 5 | 140.6 s, measured | 18.1 s for 51 columns, measured | 73.7 s for 51 columns, 1.44 s a column, measured | 78 s, extrapolated | 4,490 s, extrapolated | about 4,710 s, extrapolated |
+| 38 atoms, 7,524,941,824 B | 2 | 135.9 s, measured | 39.8 s for 114 columns, measured | 158.6 s for 114 columns, 1.39 s a column, measured | 76 s, extrapolated | 4,320 s, extrapolated | about 4,540 s, extrapolated |
+
+The 38-atom run to convergence checks the extrapolation. Its first batch
+took 39.8 s in `G and B`, and 2,002 s in its CPHF of 13 sweeps and the
+true residuals' product. That is 143 s a product against the one-sweep
+run's 158.6 s, so the extrapolated CPHF is about 10 % high at that width,
+and probably at the other too.
+
+The wider batch saves about 170 s of some 4,700 s, 4 %:
+
+- **The derivative J/K: 4.7 s.** Five batches against two cost 3 % more
+  since #2705's row window, against the GH200's 58.8 s at 5 batches
+  before #2428.
+- **The products: the rest, 3.8 % a column.** Both runs make the same
+  products of the same 222 columns, so that 3.8 % is the wider ERI
+  buffer's aux batch, not the atom batch.
+
+The time is the CPHF's products at any width. So nothing here reopens
+"Batched only" ([`memory.md`](memory.md)).
+
 #### The constants phase
 
 `hessian_response`'s first scope, "constants", is M¹ on the host pool,
