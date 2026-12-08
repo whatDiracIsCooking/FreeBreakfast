@@ -1,7 +1,7 @@
 //! The recipes' safe calls, each on a GPU's guard and its one stream
 //! (`docs/gpu_layer.md`, "The runtime"): the recipes library's kernel
 //! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`],
-//! [`jacobi`]) and
+//! [`jacobi`], [`orient_columns`]) and
 //! the tree's blocked [`trsm`] and [`cholesky`] drivers over its diagonal
 //! kernels and the guard's BLAS. A new recipe lands here.
 
@@ -18,7 +18,7 @@ pub mod diis;
 
 use crate::{
     FB_CHOLESKY_TILE, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE, fb_axpy_f32_f64, fb_cholesky_diagonal,
-    fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_trsm_diagonal_f64,
+    fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns, fb_trsm_diagonal_f64,
 };
 
 /// The order of [`cholesky`]'s tile, whose scratch is its square.
@@ -276,6 +276,52 @@ pub fn jacobi(
     let launch =
         || unsafe { fb_jacobi(gpu.stream().raw(), n, a.as_ptr(), lda, values, vectors, ldv) };
     launch_status("fb_jacobi", launch)
+}
+
+/// The sign convention of a block of eigenvectors, or of anything defined
+/// only up to each column's sign, in place on `gpu`'s stream: the recipes'
+/// [`fb_orient_columns`], one block a column. Each column of the
+/// column-major m × n block of `a` at `lda` is negated where its sign
+/// element is negative, so that element is positive after. The sign
+/// element is the column's first row, in ascending order, whose magnitude
+/// is at least `1 − 10⁻⁶` times the column's largest: its largest element,
+/// unless an earlier one is tied with it. A tie of magnitudes equal but
+/// for round-off, two symmetry-equivalent atoms' coefficients of opposite
+/// sign, so resolves to the earlier row on every run, and the window is
+/// wide against the round-off two runs of one SCF differ by: only an
+/// element within that round-off of the window's edge, `1 − 10⁻⁶` of the
+/// largest, can resolve by it. A column of zeros, or whose sign element is
+/// a zero, is left as it is; a NaN is never the largest. An `m` or `n` of
+/// 0 enqueues nothing.
+///
+/// What it fixes is a sign alone: the columns of a degenerate eigenvalue
+/// are any orthonormal basis of its space, which no sign convention makes
+/// unique.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(le!(0, m) && le!(0, n), "m and n are not negative")]
+#[requires(le!(m.max(1), lda), "a's leading dimension is at least max(1, m)")]
+#[requires(
+    le!(extent(m, n, lda), a.len() as u64),
+    "a holds the m × n block at lda"
+)]
+#[track_caller]
+pub fn orient_columns(
+    gpu: &GpuResources,
+    m: i32,
+    n: i32,
+    a: &mut impl DeviceSliceMut<f64>,
+    lda: i32,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let a = write_address(a);
+    // SAFETY: the guard's stream is live; `a` holds the m × n block at
+    // lda, by the contracts, with no other user until the enqueued work
+    // finishes (DeviceSliceMut's promise).
+    let launch = || unsafe { fb_orient_columns(gpu.stream().raw(), m, n, a, lda) };
+    launch_status("fb_orient_columns", launch)
 }
 
 /// BLAS's triangular solve on `gpu`'s stream, the tree's own and never

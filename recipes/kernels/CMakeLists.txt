@@ -8,5 +8,6 @@
 fb_add_kernel_library(
   recipes axpy/axpy.cu cast/cast.cu cholesky/cholesky.cu
   diis/diis_solve.cu diis/ediis_solve.cu jacobi/jacobi.cu
-  orthogonalize/inverse_sqrt.cu symmetrize/symmetrize.cu trsm/trsm.cu
+  orient/orient.cu orthogonalize/inverse_sqrt.cu symmetrize/symmetrize.cu
+  trsm/trsm.cu
 )
