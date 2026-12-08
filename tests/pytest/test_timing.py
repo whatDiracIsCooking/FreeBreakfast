@@ -126,6 +126,32 @@ def test_the_scope_timings_are_no_widths(tmp_path: Path) -> None:
     }
 
 
+def test_the_gradient_notice_is_no_width(tmp_path: Path) -> None:
+    # The hessian step's notice of a gradient off a stationary point shares
+    # the `step '<name>':` form, but its number is the run's state, not a
+    # batch width. Only the width line beside it is kept, and the hessian
+    # step logs none.
+    log = tmp_path / "run.log"
+    stamp = "[2026-12-08 06:50:00.000] [4101]"
+    log.write_text(
+        "\n".join(
+            [
+                f"{stamp} [info] [mod.rs:95] step 'df_hessian': the cross terms "
+                "in 7 batches of at most 12 of the 80 occupied columns",
+                f"{stamp} [warning] [sum.rs:446] step 'hessian': the gradient's "
+                "largest component is 3.142e-4 hartree/bohr, above 1e-4: the "
+                "frequencies are not those of a stationary point",
+            ]
+        )
+        + "\n"
+    )
+    assert timing.load_widths(log) == {
+        "df_hessian": [
+            "the cross terms in 7 batches of at most 12 of the 80 occupied columns"
+        ]
+    }
+
+
 def test_a_step_is_its_run_and_sync() -> None:
     times = timing.load_timing(_DATA / "same" / "main.json")
     assert times == pytest.approx(

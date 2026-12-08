@@ -35,8 +35,9 @@ the times it prints each step's batch widths and pass counts as the run
 logged them (the `step '<name>': ...` lines of `log_widths`, and
 hessian_response's lines of its batches; not the scope timings, `step
 '<name>': <scope>: <n> ×, <time>; <n> syncs, <time> blocked`, a wall time
-the line's form shares), and FAILS where the candidate's
-differ from main's; where the two mains' differ, that is VOID too. A step
+the line's form shares, nor the Hessian steps' notice of the gradient's
+largest component, a number from the run's state), and FAILS where the
+candidate's differ from main's; where the two mains' differ, that is VOID too. A step
 in one run and not another FAILS.
 
 Exit 0 pass, 1 a failure or a void step, 2 could not run (a checkout,
@@ -81,9 +82,13 @@ BAR = 0.10
 # are a solver's convergence, not a width, and are left out. So are the
 # scope timings (fb-core-gpu's flow::scope), which share the `step '<name>':`
 # form but carry a wall time and a sync count: `<scope>: <n> ×, <time>; <n>
-# syncs, <time> blocked`.
+# syncs, <time> blocked`. So is the `hessian` and `mp2_hessian` steps'
+# notice of a gradient off a stationary point, `the gradient's largest
+# component is <g> hartree/bohr, above ...`: the same form, but its number is
+# the geometry's and the SCF's last digits, not a batch width.
 STEP_LINE = re.compile(r"\] step '([^']+)': (.*)$")
 SCOPE_LINE = re.compile(r": \d+ ×, \S+; \d+ syncs, \S+ blocked$")
+GRADIENT_NOTICE = re.compile(r"\] step '[^']+': the gradient's largest component is ")
 RESPONSE_LINE = re.compile(r"\] (hessian_response): (.*batches.*)$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -123,13 +128,14 @@ def load_timing(path: Path) -> dict[str, float]:
 
 def load_widths(path: Path) -> dict[str, list[str]]:
     """Each step's width lines from a run's log, in the order it logged
-    them, the log's stamp and colour stripped; a scope timing is none."""
+    them, the log's stamp and colour stripped; a scope timing and the
+    gradient's notice are none."""
     if not path.is_file():
         raise CannotRun(f"{path}: no run log")
     widths: dict[str, list[str]] = {}
     for line in path.read_text(errors="replace").splitlines():
         line = ANSI.sub("", line).rstrip()
-        if SCOPE_LINE.search(line):
+        if SCOPE_LINE.search(line) or GRADIENT_NOTICE.search(line):
             continue
         m = STEP_LINE.search(line) or RESPONSE_LINE.search(line)
         if m:
