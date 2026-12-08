@@ -1057,8 +1057,3 @@ Each item names where its answer is recorded.
     ([`documentation.md`](documentation.md), "Code: rustdoc").
 15. **Check the file is under 400 lines** without its tests, and that it
     copied no helper.
-
-Converting an existing step is the same list from item 3: move the body
-out, then split `run` into `compute`, `load` and `write`, move the table
-into `Options` and the least-batch calls into `demands`, give the step
-its kind and its entry in the step list, and give it its own file.
