@@ -145,7 +145,7 @@ fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found 
     let hessian = config.hessian.as_mut().unwrap();
     hessian.explicit_orbital_hessian = Some(key);
     // Against the fitted passes: `[hessian] mo_store_product` off.
-    hessian.mo_store_product = Some(false);
+    hessian.mo_store_product = false;
     config.resources.devices = devices.to_vec();
     let mem = at_least.then(|| forced(&config, ring));
     let eri = config.eri.as_mut().unwrap();

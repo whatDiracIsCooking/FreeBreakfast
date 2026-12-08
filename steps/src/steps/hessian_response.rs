@@ -777,7 +777,7 @@ impl Tenants {
 impl Step<MainBus> for HessianResponseStep {
     const NAME: &'static str = "hessian_response";
     type Output = HessianResponseOutput;
-    type Reads = (EriStep, ScfStep, MoStoreStep, HessianShellStep);
+    type Reads = (EriStep, ScfStep, Option<MoStoreStep>, HessianShellStep);
 
     fn slot(bus: &MainBus) -> &Slot<HessianResponseOutput> {
         &bus.hessian_response
@@ -1275,20 +1275,18 @@ impl Step<MainBus> for HessianResponseStep {
             }
             stage[0] = Some(h_mu);
         }
+        // The MO store, which this step's options ask the plan for.
+        let mo = view.read_optional(MoStoreStep);
+        let found = mo.as_ref().map(|mo| (mo.oo(), mo.vo(), mo.vv()));
+        let blocks = || found.ok_or_else(|| Error::config("the plan does not hold the MO store"));
         // The explicit orbital Hessian, once before the first batch, from
         // the MO store `mo_store` built.
         let store = if out.store.is_empty() {
             None
         } else {
             let _build = scope!(info, "orbital Hessian");
-            let mo = view.read(MoStoreStep);
-            let width = manager.orbital_hessian(
-                &dims.eri,
-                held,
-                (o, v),
-                (mo.oo(), mo.vo(), mo.vv()),
-                &mut out.store,
-            )?;
+            let width =
+                manager.orbital_hessian(&dims.eri, held, (o, v), blocks()?, &mut out.store)?;
             progress(format_args!(
                 "explicit orbital Hessian of {} bytes built at aux batches of {width} rows",
                 8 * out.store.len()
@@ -1297,8 +1295,7 @@ impl Step<MainBus> for HessianResponseStep {
         };
         // The CPHF's products and G(D_S^x) from the MO store, with
         // `[hessian] mo_store_product`.
-        let mo = view.read(MoStoreStep);
-        let mo_blocks = mo_store::product(&shared.config).then(|| (mo.oo(), mo.vo(), mo.vv()));
+        let mo_blocks = mo_store::product(&shared.config).then(blocks).transpose()?;
         let product = match (store, mo_blocks) {
             (Some(store), _) => Product::Triangle(store),
             (None, Some(blocks)) => Product::MoStore(blocks),
@@ -2506,95 +2503,100 @@ mod tests {
         }
     }
 
-    /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
-    /// explicit_orbital_hessian` and `mo_store_product` as given (absent
-    /// for `None`), at a host cap of `cap_mib`, through [`crate::run`] dry:
-    /// its host heap and the two keys the plan it accepted holds, or the
-    /// refusal.
-    fn mp2_benzene(
-        keys: [Option<bool>; 2],
-        cap_mib: Option<u64>,
-    ) -> Result<(u64, [Option<bool>; 2])> {
-        use fb_core_gpu::budget::Backing;
-        use fb_core_gpu::flow::Bus;
-
+    /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT at the
+    /// defaults, writing nothing.
+    fn mp2_benzene_config() -> Config {
         let text = "calculation = \"mp2_hessian\"\n[molecule]\nxyz = \"benzene.xyz\"\n[basis]\n\
                     name = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(text, &dir).unwrap();
         config.output = None;
+        config
+    }
+
+    /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT, `[hessian]
+    /// explicit_orbital_hessian` (absent for `None`) and `mo_store_product`
+    /// as given, at a host cap of `cap_mib`, through [`crate::run`] dry:
+    /// its host heap and the `explicit_orbital_hessian` the plan holds, or
+    /// the refusal.
+    fn mp2_benzene(
+        (explicit, product): (Option<bool>, bool),
+        cap_mib: Option<u64>,
+    ) -> Result<(u64, Option<bool>)> {
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let mut config = mp2_benzene_config();
         let hessian = config.hessian.as_mut().unwrap();
-        [hessian.explicit_orbital_hessian, hessian.mo_store_product] = keys;
+        (hessian.explicit_orbital_hessian, hessian.mo_store_product) = (explicit, product);
         config.resources.host_cap_mib = cap_mib;
         let run = crate::run(config, Backing::Dry)?;
         let shared = run.plan.bus().shared();
         let held = shared.config.hessian.as_ref().unwrap();
-        let held = [held.explicit_orbital_hessian, held.mo_store_product];
-        Ok((run.plan.bus().ledger().heap_total(), held))
+        Ok((
+            run.plan.bus().ledger().heap_total(),
+            held.explicit_orbital_hessian,
+        ))
     }
 
-    /// The least host cap, in whole MiB, over `lo` and at most `hi`, which
-    /// holds it, that holds benzene's MP2 Hessian plan at `keys`: what the
-    /// cap counts, heap and pinned.
-    fn least_cap(keys: [Option<bool>; 2], (mut lo, mut hi): (u64, u64)) -> u64 {
+    /// The check of `docs/rules.md`'s row of `[hessian] mo_store_product`
+    /// under `"mp2_hessian"`: at the defaults, a host cap a MiB under the
+    /// least that holds benzene's plan, where the unset triangle is on and
+    /// the store with it, is refused at planning time, `Allocation`, the
+    /// message naming both keys, the store's bytes and the cap, and that
+    /// the two off take the fitted passes, whose plan that cap holds; at
+    /// the least the plan is the triangle's. No plan is made again.
+    /// Benzene, not water: water's triangle, `(n_occ n_vir)²` halves, is
+    /// tens of KiB, and both plans land in one whole MiB.
+    ///
+    /// The least is bisected from the heap's MiB, under which no plan fits,
+    /// to a cap that holds it, doubled from twice that.
+    #[test]
+    fn the_mp2_hessian_s_store_past_the_host_cap_is_refused_by_name() {
+        let defaults = (None, true);
+        let (with, held) = mp2_benzene(defaults, None).unwrap();
+        assert_eq!(held, Some(true), "the triangle, unset and roomy");
+        let mib = |bytes: u64| bytes.div_ceil(1 << 20);
+        let mut hi = 2 * mib(with);
+        while mp2_benzene(defaults, Some(hi)).is_err() {
+            hi *= 2;
+        }
+        let mut lo = mib(with);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if mp2_benzene(keys, Some(mid)).is_ok() {
+            if mp2_benzene(defaults, Some(mid)).is_ok() {
                 hi = mid;
             } else {
                 lo = mid + 1;
             }
         }
-        lo
-    }
-
-    /// Under `"mp2_hessian"`, at the least host cap that holds the plan
-    /// with the store and no triangle, under the least that holds it with
-    /// the triangle: `run` falls back once with both off, the fitted
-    /// passes; at the triangle's least the unset key is on
-    /// (`docs/hessian.md`, "The CPHF's product from the MO store").
-    /// Benzene, not water: water's triangle, `(n_occ n_vir)²` halves,
-    /// is tens of KiB, and both plans land in one whole MiB.
-    ///
-    /// Each least is searched from what bounds it, a dry plan a step: the
-    /// cap counts the heap, so no plan fits under its own heap; the
-    /// triangle's is bisected from there to a cap that holds it; and the
-    /// fitted passes' is first guessed as the triangle's less the heap
-    /// between the two plans, their pinned bytes alike, and taken where
-    /// a cap holds it and the one under it does not, else bisected.
-    #[test]
-    fn the_mp2_hessian_s_default_falls_back_with_the_store() {
-        let both = [Some(true), Some(true)];
-        let neither = [Some(false), Some(false)];
-        let (with, _) = mp2_benzene(both, None).unwrap();
-        let (without, _) = mp2_benzene(neither, None).unwrap();
-        let mib = |bytes: u64| bytes.div_ceil(1 << 20);
-        let mut hi = 2 * mib(with);
-        while mp2_benzene(both, Some(hi)).is_err() {
-            hi *= 2;
-        }
-        let least = least_cap(both, (mib(with), hi));
-        // The heap between the plans in MiB, rounded up: the least is it
-        // under the triangle's or a MiB over that.
-        let guess = least.saturating_sub(mib(with.saturating_sub(without)));
-        let fits = |cap| mp2_benzene(neither, Some(cap)).is_ok();
-        let fallback = match (guess > mib(without)).then(|| fits(guess)) {
-            Some(true) if !fits(guess - 1) => guess,
-            Some(false) if fits(guess + 1) => guess + 1,
-            _ => least_cap(neither, (mib(without), least)),
-        };
-        assert!(
-            fallback < least,
-            "the fitted passes' plan fits a whole MiB under the triangle's: {fallback} MiB \
-             against {least} MiB"
-        );
-        let fell = mp2_benzene([None, None], Some(fallback)).expect("the default falls back");
-        assert_eq!(fell, (without, neither), "the fitted passes' plan");
-        let (heap, held) = mp2_benzene([None, None], Some(least)).unwrap();
         assert_eq!(
-            (heap, held),
-            (with, [Some(true), None]),
+            mp2_benzene(defaults, Some(lo)).unwrap(),
+            (with, Some(true)),
             "at the least, the triangle"
+        );
+        let under = lo - 1;
+        let error = mp2_benzene(defaults, Some(under)).unwrap_err();
+        let text = error.to_string();
+        assert_eq!(error.kind, ErrorKind::Allocation, "{text}");
+        let bus = MainBus::setup(mp2_benzene_config(), fb_core_gpu::budget::Backing::Dry).unwrap();
+        let d = &fb_core_gpu::flow::Bus::shared(&*bus).dims;
+        let [oo, vo, vv, chunk] =
+            EriManager::mo_store_lens(d.eri.n_aux, (d.n_beta, d.n_ao - d.n_beta)).unwrap();
+        let store = 8 * (oo + vo + vv + chunk);
+        for named in [
+            "[hessian] mo_store_product = true".to_owned(),
+            format!("takes {store} bytes"),
+            format!("host cap's {} bytes", under << 20),
+            "mo_store_product = false and explicit_orbital_hessian = false take the fitted \
+             passes"
+                .to_owned(),
+        ] {
+            assert!(text.contains(&named), "{named:?} in {text}");
+        }
+        assert!(
+            mp2_benzene((Some(false), false), Some(under)).is_ok(),
+            "the cap holds the fitted passes' plan"
         );
     }
 

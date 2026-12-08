@@ -34,12 +34,14 @@
 //! `scf` reads `overlap` too, `localization` (with `[localization]`)
 //! reads `overlap` and `scf`, and `stability` (with `[stability]`) reads
 //! `eri` and `scf`. With `[gradient]`, `one_electron_gradient`
-//! reads `scf`, `mo_store` reads `eri` and `scf`, `df_gradient` reads
-//! `eri`, `scf` and `mo_store`, and `gradient` reads `scf`,
+//! reads `scf`, `df_gradient` reads `eri`, `scf` and, where it is
+//! planned, `mo_store`, which reads `eri` and `scf`, and `gradient` reads `scf`,
 //! `one_electron_gradient` and `df_gradient`. With `[hessian]`, `hessian_shell` reads nothing,
 //! `one_electron_hessian` reads `scf` and `hessian_shell`, `one_electron_cubic` reads `scf`, `hessian_shell` and `hessian_response`, `cubic_response` reads `eri`, `scf`, `metric`, `hessian_shell` and `hessian_response`, `df_cubic` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `hessian_response`, `df_hessian` reads `eri`, `scf`, `df_gradient`, `hessian_shell` and `overlap` (S, for `[hessian] cross_pair_threshold`'s localization),
 //! `hessian_response` reads `eri`,
-//! `scf`, `mo_store` and `hessian_shell`, and `hessian` reads the
+//! `scf`, `hessian_shell` and `mo_store`, which its options plan
+//! (`[hessian] mo_store_product`, the default, or
+//! `explicit_orbital_hessian`), and `hessian` reads the
 //! three, `gradient` and `df_gradient`. With `[cubic]` (`calculation =
 //! "cubic"`), `cubic` reads `hessian`, `one_electron_cubic`, `df_cubic`
 //! and `cubic_response`. With `[mp2]`, `mp2_pairs` reads
@@ -63,7 +65,8 @@
 //! `mp2_response` and `mp2_hessian_amplitudes`; and `mp2_hessian` reads
 //! `hessian_response`, `mp2_response`, `mp2_gradient` and the three.
 //! `calculation = "mp2_hessian"` plans the gradient's chain,
-//! `hessian_shell`, `mo_store`, `hessian_response` and the four, and not
+//! `hessian_shell`, `hessian_response` with the `mo_store` its options ask
+//! for, and the four, and not
 //! the DF-RHF Hessian's other steps (`docs/mp2_hessian.md`, "Steps").
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
@@ -92,7 +95,7 @@
 //! | [`Mp2LagrangianStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | ℓ, the Z-vector's right-hand side, `n_vir × n_occ`; P⁰'s occupied block, P⁰_AO and `G(P⁰_AO)`; Y^oo, Y^ov and Y^vv, on the host | on gpu0: P⁰ in the MO basis, `C P⁰`, P⁰_AO, G and its virtual-occupied block, `4 n_ao² + n_vir n_occ`; pinned, their host ends; the two passes' batches are tenants of the ERI buffer, made at [`EriManager::lambda_least`] |
 //! | [`Mp2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, the Z-vector's solution, `n_vir × n_occ`; the relaxed density in the MO basis and P_AO; W, the energy-weighted density; the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, P_AO, `G(P⁰_AO)`, X, `C X`, W and three occupied blocks, `5 n_ao² + 2 n_vir n_occ + 2 n_ao n_occ + n_occ²`; pinned, the host ends of what goes up and comes down |
 //! | [`Mp2DfGradientStep`] | every GPU, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the three-center term and W_PQ, Coulomb's and exchange's apart under `[gradient] terms`, and the fitted store, `n_aux × n_occ × n_mo`, on the host | on every GPU, [`EriManager::three_center_scratch`]'s past [`EriManager::fit_scratch`]'s; on gpu0 beside them D̄, `C D̄` and D_rel, and their pinned ends; the transforms', the fit's and pass two's batches are tenants of the ERI buffer |
-//! | [`MoStoreStep`] | every GPU, over the [`EriManager`], where the store is wanted | the [`EriManager`]'s, every GPU's, where it is wanted | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, with `[hessian] explicit_orbital_hessian` or `[mo_store]` writing or loading it; empty elsewhere | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
+//! | [`MoStoreStep`] | every GPU, over the [`EriManager`]; planned where `hessian_response` requests it | the [`EriManager`]'s, every GPU's | the MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)` on the host heap, for `[hessian] mo_store_product` or `explicit_orbital_hessian` | none of its own: the transforms' batches are tenants of the ERI buffer, made at [`EriManager::mo_store_least`] |
 //! | [`Mp2GradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its six terms | D_rel, `n_ao²`, pinned |
 //! | [`Mp2DfHessianStep`] | every GPU, over the [`EriManager`], then the host pool | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's explicit part and its eight terms, `3 n_atom × 3 n_atom` each, on the host | [`EriManager::hessian_scratch`]'s on every GPU; on gpu0 D̄, `C D̄`, D_rel, D′ and M¹, `4 n_ao² + 3 n_aux²`, and pinned their host ends and d′ |
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x`, a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, which the fit's B, Γ and B̃^x take after it, and the fit's product, `n_aux²`, and pinned their host ends |
@@ -207,8 +210,11 @@ pub use steps::scf::{ScfOutput, ScfStep};
 /// alone with `"mp2_gradient"` and `"mp2_hessian"`, whose `mp2_density`
 /// gives the energy), the DF-MP2 gradient's five steps with
 /// `"mp2_gradient"`, and with
-/// `"mp2_hessian"` those, `hessian_shell`, `mo_store`, `hessian_response`
-/// and the DF-MP2 Hessian's four steps in place of the DF-RHF Hessian's, the
+/// `"mp2_hessian"` those, `hessian_shell`, `hessian_response`
+/// and the DF-MP2 Hessian's four steps in place of the DF-RHF Hessian's,
+/// `mo_store` where `hessian_response`'s options request it (`[hessian]
+/// mo_store_product`, the default, or `explicit_orbital_hessian`) and
+/// nowhere else, a `[mo_store]` set where none does refused, the
 /// tables `"rhf"`, `"localization"`,
 /// `"gradient"`, `"hessian"` and `"mp2"` read filled in as the config was parsed
 /// ([`Calculation`]). A step that reads one
@@ -304,12 +310,20 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
                      \"conventional\" has none of"
                 )));
             }
-            // `mo_store` wherever `df_gradient` or the Hessian is, which
-            // read it: empty, unlocked and idle where the store is not
-            // wanted, so `df_gradient` runs pass one (#2583).
+            // `mo_store` exactly where `hessian_response`'s options request
+            // it; `df_gradient` and `hessian_response` read it optionally,
+            // so where it is not planned `df_gradient` runs pass one
+            // (#2583). Its table requests nothing, and is refused where
+            // nothing does (`docs/step.tmp.md`, "Reads and the optional
+            // read").
             let gradient = config.gradient.is_some() && !mp2_gradient;
-            if gradient || config.hessian.is_some() {
+            if steps::mo_store::wanted(config) {
                 add(d, shared, MoStoreStep)?;
+            } else if config.mo_store.is_some() {
+                return Err(Error::config(
+                    "[mo_store] is set, but no step requests the MO store: [hessian] \
+                     mo_store_product and explicit_orbital_hessian are off",
+                ));
             }
             if gradient {
                 add(d, shared, OneElectronGradientStep)?;
@@ -465,12 +479,14 @@ impl Run {
 /// part into it: `budget.txt` and the copies of the config and the xyz
 /// file ([`Run::write`]). A dry budget writes nothing.
 ///
-/// Two refusals of the budget are planned again rather than returned: the
-/// host cap's, with `[hessian] mo_store_product` unset, once without the
-/// MO store; and under `calculation = "mp2_hessian"` a device cap's, with
-/// `[mp2] mem_per_gpu` unset, with the MP2 phases' grant lowered by the
-/// bytes the plan is over, until it is accepted or the phases are at their
-/// least (`docs/mp2_hessian.md`, "Config").
+/// One refusal of the budget is planned again rather than returned: under
+/// `calculation = "mp2_hessian"` a device cap's, with `[mp2] mem_per_gpu`
+/// unset, with the MP2 phases' grant lowered by the bytes the plan is
+/// over, until it is accepted or the phases are at their least
+/// (`docs/mp2_hessian.md`, "Config"). The host cap's refusal of a plan
+/// with the MO store for `[hessian] mo_store_product` is returned, its
+/// context naming the key, the store's bytes and the cap
+/// (`docs/hessian.md`, "The CPHF's product from the MO store").
 ///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
@@ -498,47 +514,13 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let gpus = config.resources.devices.len();
     let executor = Executor::new(config.resources.host_task_threads + gpus);
     let start = Instant::now();
-    // `[hessian] mo_store_product` absent: a plan the host cap refuses with
-    // the MO store, which is on the host heap, is planned once more without
-    // it, the fitted passes, nor `explicit_orbital_hessian`'s default
-    // triangle built from it; a device cap's refusal is not the store's
-    // (`docs/hessian.md`, "The CPHF's product from the MO store").
-    let fallback = steps::mo_store::by_default(&config).then(|| config.clone());
-    let set_true = (config.hessian.as_ref()).is_some_and(|h| h.mo_store_product == Some(true));
     let mut accepted = plan(MainBus::setup(config, backing)?)?;
     let mut setup = start.elapsed();
     let start = Instant::now();
     // The final node's refusal of a plan over a cap, which admission alone
     // reads (`docs/diagnostics.md`, "Allocation is a planning-time error").
     let refused = |error: &Error| error.kind == ErrorKind::Allocation;
-    let mut budgeted = match accepted.budget(&executor) {
-        Err(error) if refused(&error) && accepted.bus().ledger().over_host() => {
-            let Some(mut config) = fallback else {
-                return Err(if set_true {
-                    error.with_context(
-                        "[hessian] mo_store_product = true: the MO store is on the host heap; \
-                         leave the key unset, and the CPHF takes the fitted passes where it does \
-                         not fit",
-                    )
-                } else {
-                    error
-                });
-            };
-            log::info!(
-                "{}",
-                steps::mo_store::fallback_line(accepted.bus().shared())
-            );
-            if let Some(hessian) = config.hessian.as_mut() {
-                hessian.mo_store_product = Some(false);
-                hessian.explicit_orbital_hessian.get_or_insert(false);
-            }
-            let again = Instant::now();
-            accepted = plan(MainBus::setup(config, backing)?)?;
-            setup += again.elapsed();
-            accepted.budget(&executor)
-        }
-        other => other,
-    };
+    let mut budgeted = accepted.budget(&executor);
     // `[mp2] mem_per_gpu` absent under "mp2_hessian": a plan a device cap
     // refuses is planned again with the MP2 phases' grant lowered by the
     // bytes it is over, until it is accepted or the phases are at their
@@ -561,7 +543,21 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         setup += again.elapsed();
         budgeted = accepted.budget(&executor);
     }
-    budgeted?;
+    // The host cap's refusal of a plan with the MO store for `[hessian]
+    // mo_store_product`, which is on the host heap, says so
+    // (`docs/hessian.md`, "The CPHF's product from the MO store").
+    budgeted.map_err(|error| {
+        let bus = accepted.bus();
+        let store = accepted
+            .edges()
+            .iter()
+            .any(|(n, _)| *n == MoStoreStep::NAME);
+        if bus.ledger().over_host() && store && steps::mo_store::product(&bus.shared().config) {
+            error.with_context(steps::mo_store::past_the_host_cap(bus.shared()))
+        } else {
+            error
+        }
+    })?;
     let plan = accepted;
     let budget = start.elapsed();
     let table = plan.bus().ledger().table();

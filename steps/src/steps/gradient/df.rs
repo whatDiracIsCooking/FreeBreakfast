@@ -119,7 +119,7 @@ fn write_df_files(out: &DfGradientOutput, shared: &Shared) -> Status {
 impl Step<MainBus> for DfGradientStep {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
-    type Reads = (EriStep, ScfStep, MoStoreStep);
+    type Reads = (EriStep, ScfStep, Option<MoStoreStep>);
 
     fn slot(bus: &MainBus) -> &Slot<DfGradientOutput> {
         &bus.df_gradient
@@ -193,9 +193,9 @@ impl Step<MainBus> for DfGradientStep {
 
     /// The pass at the SCF's D and its occupied C, one exchange factor of
     /// scale −1, for `½ tr(D J) − ¼ tr(D K)`, with A and u from the MO
-    /// store's occupied block where `mo_store` built it and pass one
-    /// where it did not (`docs/gradient.md`, "Steps"); or, loading, the
-    /// step's files in its place.
+    /// store's occupied block where the plan holds `mo_store`, an optional
+    /// read, and pass one where it does not (`docs/gradient.md`, "Steps");
+    /// or, loading, the step's files in its place.
     ///
     /// # Errors
     /// The pass's ([`EriManager::gradient`]), its `Unsupported` for a
@@ -223,10 +223,12 @@ impl Step<MainBus> for DfGradientStep {
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        // The store, where it was built, is the closed shell's at this C,
-        // whose D is `2 C Cᵀ`: its occupied block is pass one's A.
-        let store = view.read(MoStoreStep);
-        let occupied = Some(store.oo()).filter(|oo| !oo.is_empty());
+        // The store, where another step had it planned, is the closed
+        // shell's at this C, whose D is `2 C Cᵀ`: its occupied block is
+        // pass one's A. A plan made by hand may hold one that built
+        // nothing, empty.
+        let store = view.read_optional(MoStoreStep);
+        let occupied = store.as_ref().map(|s| s.oo()).filter(|oo| !oo.is_empty());
         manager.gradient(
             &dims.eri,
             (&shared.basis, aux),

@@ -739,9 +739,8 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     for step in ["scf", "one_electron_gradient", "df_gradient", "gradient"] {
         assert!(steps.contains(&step), "{step} in {steps:?}");
     }
-    // `df_gradient` reads `mo_store`, planned here and never built: a
-    // gradient alone wants no store, so it charges and locks nothing below
-    // and pass one runs.
+    // `df_gradient` reads `mo_store` optionally, and a gradient alone does
+    // not plan it: no edge, and pass one runs.
     let reads = |step: &str| {
         edges
             .iter()
@@ -750,7 +749,8 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
             .1
             .clone()
     };
-    assert_eq!(reads("df_gradient"), ["eri", "scf", "mo_store"]);
+    assert_eq!(reads("df_gradient"), ["eri", "scf"]);
+    assert!(!steps.contains(&"mo_store"), "{steps:?}");
     assert!(!steps.contains(&"localization"), "{steps:?}");
     let shared = plan.bus().shared();
     assert_eq!(
@@ -777,7 +777,6 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
         ]
     );
     assert_eq!(regions("gradient"), []);
-    assert_eq!(regions("mo_store"), []);
 }
 
 /// The gradient's refusals, each naming the file and the line: an open

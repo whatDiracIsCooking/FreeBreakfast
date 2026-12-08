@@ -306,8 +306,7 @@ solver's, and the system it carves solves any step's right-hand sides,
 **With `[eri] fp32_copy` a fitted CPHF's early sweeps are fp32**
 (#2765), as the DF-MP2 Z-vector's are ([`mp2_gradient.md`](mp2_gradient.md),
 "The Z-vector"). Where a sweep's product is the fitted J/K pass,
-`[hessian] mo_store_product = false` or the default's fallback over the
-host cap, and under `"mp2_hessian"` only where the triangle and the
+`[hessian] mo_store_product = false`, and under `"mp2_hessian"` only where the triangle and the
 store's product are both off, the products are `build_jk`'s fp32 pass
 while some column's recurrence residual is above `1e-7 ‖B^x‖` and the
 tolerance, for at most half `[hessian] max_iterations`; then the batch
@@ -517,8 +516,9 @@ n_occ)² / 2` doubles, 2.29 GB at gly5 and about 32 GB at gly10.
   there, setup turns it on where the triangle and the MO store fit the
   host cap together, the count the key's own refusal reads, and off
   elsewhere, the products then the store's; a plan the host cap
-  refuses with it on is planned once more with both off, as the store's
-  default is ("The CPHF's product from the MO store"). gly3's `cphf`
+  refuses with it on is refused, naming the two keys that take the
+  fitted passes off, as the store's is ("The CPHF's product from the MO
+  store"). gly3's `cphf`
   scope is in [`mp2_hessian.md`](mp2_hessian.md), "What a run measured".
 - **What the plan refuses and reports.** With the key set, the triangle
   and the MO store it is built from past the host cap, `Unsupported`
@@ -588,19 +588,19 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   the products' tenants are the ERI buffer's, and `hessian_response`'s
   scratch is one `n_ao²` sum where the fitted pass keeps one a density
   ("The atom batch's width").
-- **A default never refuses: admission falls back once, for this key
-  only.** Absent, where the store is wanted by the key's default alone
-  and the budget refuses the plan over the host cap (`Allocation`, the
-  ledger's `over_host`), `fb_steps::run` plans it once more with the key
-  off, the fitted passes, and logs at `info` that it did, naming the
-  store's bytes and the host cap. So a run the fitted passes hold is
-  never refused for the store. Set `true`, that refusal stands, its
-  context naming the key; `false` is the fitted passes. A device cap's
-  refusal is not the store's, which is on the host heap: it reaches the
-  user as it is, naming the device cap. Under `"mp2_hessian"` the
-  retry turns off `explicit_orbital_hessian`'s default with it, the
-  triangle being built from the store ("The explicit orbital Hessian").
-  No other key and no other refusal is retried.
+- **Past the host cap the plan is refused, by name.** The store is on
+  the host heap, and a plan the budget refuses over the host cap
+  (`Allocation`, the ledger's `over_host`) with the store for this key
+  is refused at planning time: `fb_steps::run` puts on the refusal the
+  key, the store's bytes with its build's chunk and the host cap, and
+  that `mo_store_product = false` takes the fitted passes (under
+  `"mp2_hessian"` with `explicit_orbital_hessian = false` beside it,
+  where its default is on, the triangle being built from the store,
+  "The explicit orbital Hessian"). Nothing is planned again: the key is
+  a plain boolean, true by default, and a default may refuse
+  ([`step.tmp.md`](step.tmp.md), "Planning is one pass"). A device
+  cap's refusal is not the store's: it reaches the user as it is,
+  naming the device cap.
 
 ## The Hessian's landing
 
@@ -623,7 +623,7 @@ refuses it. An optional `[hessian]` table:
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, off here, and under `"mp2_hessian"` on where the triangle and the store fit the host cap |
 | `cross_pair_threshold` | absent | τ: `df_hessian`'s cross terms over Pipek-Mezey orbitals, each batch over the rows with a pair whose fitted norm `‖L⁻¹ (ij\|P)‖` reaches τ, the rest dropped ("The passes", item 2). Absent, every pair in the canonical orbitals: no τ holds a bar on every molecule, since the dropped pairs' sum grows with the molecule's length, and nothing bounds it from the pair norms ("The bars"). Refused beside `"mp2_hessian"` |
 | `first_order_fock` | `false` | Keep S^x and the first-order Fock matrix `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, among `hessian_response`'s `Output` and files ("What it holds"): one more fitted J/K pass a batch. A calculation whose later step reads them sets it; set by hand, a Hessian's run exports them. Refused beside `"mp2_hessian"`, whose chain keeps F^(x) and G(D^x) apart |
-| `mo_store_product` | absent | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"). Absent, on, but a plan the budget refuses with the store is planned once more without it, the fitted passes, logged; `true` keeps the refusal, naming the key; `false` a J/K pass over the fitted tensor |
+| `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
 
 `[scf]`, `[eri]` and `[gradient]` keep their defaults.
 `examples/hessian.toml` runs it on water.
@@ -634,11 +634,13 @@ Six steps of `fb-steps` after `gradient`'s three:
 
 ```text
 scf ─┬─ one_electron_gradient ─────────┐
-     ├─ mo_store ─┬─ df_gradient ──────┼─ gradient ──┐
+     ├─ mo_store ┄┬┄ df_gradient ──────┼─ gradient ──┐
      │            │        │                         │
      │            │        └─ df_hessian ────────────┤
-     │            └─ hessian_response ───────────────┤
+     │            └┄ hessian_response ───────────────┤
      └─ one_electron_hessian ────────────────────────┴─ hessian
+
+┄ an optional read: an edge where mo_store is planned
 
 hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing)
                ├─ df_hessian
@@ -648,15 +650,16 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, reading nothing
 - **`hessian_shell`**, a host step with no lock that reads nothing, so
   it runs beside the SCF: the one-electron second and first derivatives
   and M¹ uncontracted, by shell pair ("The one-electron store").
-- **`mo_store`**, on every GPU under the manager's lock where the store
-  is wanted: the MO store ([`memory.md`](memory.md), "The MO store"),
-  built only with `[hessian] mo_store_product` (the default),
-  `explicit_orbital_hessian` or `[mo_store]` writing or loading it. A step's reads are its type's, so
-  `df_gradient` and `hessian_response` read it in every Hessian's graph,
-  and elsewhere its `Output` is empty, it takes no lock and does
-  nothing. Where it is built, `df_gradient` takes A and u from its
-  occupied block and runs no pass one ([`gradient.md`](gradient.md),
-  "Steps").
+- **`mo_store`**, on every GPU under the manager's lock: the MO store
+  ([`memory.md`](memory.md), "The MO store"), planned exactly where it
+  is wanted: `hessian_response`'s options, `[hessian] mo_store_product`
+  (the default) or `explicit_orbital_hessian`, or `[mo_store]` writing
+  or loading it. `df_gradient` and `hessian_response` read it as
+  `Option<MoStoreStep>`, an optional read
+  ([`step.tmp.md`](step.tmp.md), "Reads and the optional read"): an edge
+  where it is planned and nothing where it is not. Where it is,
+  `df_gradient` takes A and u from its occupied block and runs no pass
+  one ([`gradient.md`](gradient.md), "Steps").
 - **`one_electron_hessian`**, a host step with no lock: the four
   one-electron terms' second derivatives and V_nn's, on the host pool,
   each of `hessian_shell`'s stores contracted with D or W
@@ -1647,9 +1650,9 @@ gly10 does not run on this card at the defaults: the plan's least, the
 ERI buffer at one atom a batch (5.32 GiB, `[eri] mem_per_gpu` unset) with
 the step scratch, is 6.73 GiB of device memory against the 3080's
 defaulted cap of 4.90 GiB (the free memory less the 4 GiB floor of
-`device_margin`), and the budget refuses it. (The default's fallback to
-the fitted passes fires on that refusal too, and its line names the host
-cap, which the store is far inside; #2722.) A wider batch does not fit
+`device_margin`), and the budget refuses it. (That run's fallback to the
+fitted passes, since removed, fired on that refusal too, and its line
+named the host cap, which the store is far inside; #2722.) A wider batch does not fit
 either: at `device_cap_mib = 8192` an `[eri] mem_per_gpu` of 6 GiB
 charges 8.53 GiB. So the gly10 row is at `[resources] device_cap_mib =
 7168`, one atom a batch, with `[hessian] max_iterations = 1` to stop the

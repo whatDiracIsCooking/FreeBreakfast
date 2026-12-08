@@ -320,18 +320,18 @@ allocations the final node makes are under it: a card another process has
 emptied below the accepted budget aborts there. An `Allocation` error is a
 value in one place only: the final node refusing a plan over a cap, before
 anything is launched. It keeps the kind, and exit code 2, because it is the
-same failure reported earlier. Admission reads it once: `fb_steps::run`,
-given the host cap's refusal of a plan whose MO store only defaults want
-(`[hessian] mo_store_product` unset, `explicit_orbital_hessian` not set
-true, the store neither written nor loaded), plans it once more with both
-defaults off: without the store, and under `calculation = "mp2_hessian"`
-without the explicit orbital Hessian's triangle built from it
-([`hessian.md`](hessian.md), "The CPHF's product from the MO store";
-[`mp2_hessian.md`](mp2_hessian.md), "Config"); and given a device cap's
-refusal under `calculation = "mp2_hessian"` with `[mp2] mem_per_gpu`
-unset, plans it again with the MP2 phases' grant lowered by the bytes
-the plan is over, until it is accepted or the phases are at their least
-([`mp2_hessian.md`](mp2_hessian.md), "Config").
+same failure reported earlier. Admission reads it in one place,
+`fb_steps::run`. Given the host cap's refusal of a plan with the MO store
+for `[hessian] mo_store_product`, it returns the refusal with the key,
+the store's bytes and the cap on its context, and that the key off takes
+the fitted passes; it plans nothing again for it
+([`hessian.md`](hessian.md), "The CPHF's product from the MO store").
+The one exception is a device cap's refusal under `calculation =
+"mp2_hessian"` with `[mp2] mem_per_gpu` unset, which it plans again with
+the MP2 phases' grant lowered by the bytes the plan is over, until it is
+accepted or the phases are at their least
+([`mp2_hessian.md`](mp2_hessian.md), "Config"), until that replan goes
+too ([`step.tmp.md`](step.tmp.md), "Planning is one pass").
 
 ### Sticky faults
 
