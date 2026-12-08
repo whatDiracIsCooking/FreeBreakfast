@@ -1,5 +1,6 @@
-//! The orbital Hessian's open mode, ROHF's at an open shell: its
-//! constructor, its spin Fock matrices, its weights and its product
+//! The orbital Hessian's open mode, ROHF's at an open shell, and its
+//! external mode, UHF's at the same orbitals: their constructors, their
+//! spin Fock matrices, their weights and their products
 //! ([`OrbitalHessian::open`] has the equations).
 
 use contracts::debug_requires;
@@ -84,9 +85,54 @@ impl<'a> OrbitalHessian<'a> {
                 beta: n_beta,
                 c_sv,
                 fock,
+                external: false,
             },
             weights,
             fp32: false,
+        }
+    }
+
+    /// The external mode: UHF's orbital Hessian `M_U` at the same ROHF
+    /// orbitals, the ROHF → UHF instability operator, over every rotation
+    /// of each spin on its own, `x^α` and `x^β` of
+    /// [`OrbitalHessian::open`]'s equations independent,
+    ///
+    /// ```text
+    /// M_U [x^α; x^β] = [H_α x^α; H_β x^β],
+    /// ```
+    ///
+    /// PySCF's `newton_ah.gen_g_hop_uhf` product at the ROHF solution taken
+    /// as UHF's, whose double `stability.uhf_internal` diagonalizes (its
+    /// `rohf_external` is not implemented). Its rotations are `n_vir
+    /// n_alpha + (n − n_beta) n_beta`, the closed-shell count of each spin
+    /// (`rotations((n, n_alpha, n_alpha)) + rotations((n, n_beta,
+    /// n_beta))`); a rotation is `x^α`, `n_vir × n_alpha` column-major, then
+    /// `x^β`, `(n − n_beta) × n_beta`. Its densities, weights, spin Fock
+    /// matrices and arguments are the open mode's.
+    #[debug_requires(
+        le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
+            && le!(n * n_alpha, c.0.len())
+            && le!(n * (n - n_alpha), c.1.len())
+            && le!(n * (n - n_beta), c.2.len())
+            && le!(n * n, fock.0.len())
+            && le!(n * n, fock.1.len()),
+        "a doubly and a singly occupied and a virtual orbital, and C's blocks and F hold them"
+    )]
+    #[must_use]
+    pub fn external(
+        (n, n_alpha, n_beta): (usize, usize, usize),
+        c: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+        fock: (Part<'a, f64>, Part<'a, f64>),
+        weights: &'a [f64],
+    ) -> Self {
+        OrbitalHessian {
+            diagonal: Diagonal::Open {
+                beta: n_beta,
+                c_sv: c.2,
+                fock,
+                external: true,
+            },
+            ..Self::open((n, n_alpha, n_beta), c, fock, weights)
         }
     }
 
@@ -224,6 +270,11 @@ impl<'a> OrbitalHessian<'a> {
     pub(super) fn order(&self) -> usize {
         match self.diagonal {
             Diagonal::Gaps(_) => (self.n - self.o) * self.o,
+            Diagonal::Open {
+                beta,
+                external: true,
+                ..
+            } => Self::rotations((self.n, self.o, self.o)) + Self::rotations((self.n, beta, beta)),
             Diagonal::Open { beta, .. } => Self::rotations((self.n, self.o, beta)),
         }
     }
@@ -237,10 +288,9 @@ impl<'a> OrbitalHessian<'a> {
         }
     }
 
-    /// [`OrbitalHessian::apply`] in the open mode, at its `c` doubly
-    /// occupied orbitals, `C_sv` and the spin Fock matrices: each column's two
-    /// left factors, one J/K pass over the `2 m`, then each column's
-    /// blocks.
+    /// [`OrbitalHessian::apply`] in the open or the external mode: each
+    /// column's two left factors, one J/K pass over the `2 m`, then each
+    /// column's blocks.
     pub(super) fn apply_open<F>(
         &self,
         held: &mut Held<'_>,
@@ -252,24 +302,44 @@ impl<'a> OrbitalHessian<'a> {
         ),
         (input, m): (&Part<'_, f64>, usize),
         output: &mut PartMut<'_, f64>,
-        (c, c_sv, (fa, fb)): (usize, Part<'_, f64>, (Part<'_, f64>, Part<'_, f64>)),
     ) -> Status
     where
         F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
+        let Diagonal::Open {
+            beta: c,
+            c_sv,
+            fock: (fa, fb),
+            external,
+        } = self.diagonal
+        else {
+            unreachable!("apply hands the open modes alone here");
+        };
         let (n, a) = (self.n, self.o);
         let (s, v, u) = (a - c, n - a, n - c);
         let (na, size) = (n * a, self.order());
         // In range: the caller's layout held each block of m columns to i32.
         let (ni, ai, ci, si, vi, ui) = (n as i32, a as i32, c as i32, s as i32, v as i32, u as i32);
         let c_c = part(&self.c_o, 0, n * c);
-        // A column's x^β, x^α's closed columns (x^β's rows from s on), κ_at.
+        // A column's x^β, x^α's closed columns (x^β's rows from s on), κ_at,
+        // and their leading dimension; externally x^α's closed and open
+        // columns, one block after the other, then x^β.
+        let (b_at, ld, closed_len) = if external {
+            (v * a, vi, v * c)
+        } else {
+            (0, ui, u * c - s)
+        };
         let x = |col: usize| {
             let at = col * size;
+            let (closed, open) = if external {
+                (at, at + v * c)
+            } else {
+                (at + s, at + u * c)
+            };
             (
-                part(input, at, u * c),
-                part(input, at + s, u * c - s),
-                part(input, at + u * c, v * s),
+                part(input, at + b_at, u * c),
+                part(input, closed, closed_len),
+                part(input, open, v * s),
             )
         };
         for col in 0..m {
@@ -278,7 +348,7 @@ impl<'a> OrbitalHessian<'a> {
             let mut la = part_mut(left, 2 * col * na, na);
             let to = &mut part_mut(&mut la, 0, n * c);
             gpu.gemm(
-                OP_N, OP_N, ni, ci, vi, 1.0, &self.c_v, ni, &xa_c, ui, 0.0, to, ni,
+                OP_N, OP_N, ni, ci, vi, 1.0, &self.c_v, ni, &xa_c, ld, 0.0, to, ni,
             )?;
             let to = &mut part_mut(&mut la, n * c, n * s);
             gpu.gemm(
@@ -304,7 +374,7 @@ impl<'a> OrbitalHessian<'a> {
             let h_b = part(&*half, (2 * col + 1) * na, n * c);
             let mut out = part_mut(output, col * size, size);
             // Beta's block: C_svᵀ G_β C_c + F^β_vv x^β − x^β F^β_cc.
-            let to = &mut part_mut(&mut out, 0, u * c);
+            let to = &mut part_mut(&mut out, b_at, u * c);
             gpu.gemm(
                 OP_T, OP_N, ui, ci, ni, 1.0, &c_sv, ni, &h_b, ni, 0.0, to, ui,
             )?;
@@ -313,26 +383,32 @@ impl<'a> OrbitalHessian<'a> {
                 OP_N, OP_N, ui, ci, ui, 1.0, &fb_vv, ni, &xb, ui, 1.0, to, ui,
             )?;
             gpu.gemm(OP_N, OP_N, ui, ci, ci, -1.0, &xb, ui, &fb, ni, 1.0, to, ui)?;
-            // Alpha's closed columns, added to beta's rows from s on:
+            // Alpha's closed columns, added to beta's rows from s on, or
+            // externally their own block:
             // C_vᵀ G_α C_c + F^α_vv x^α_c − x^α_c F^α_cc − κ_at F^α_sc.
             let fa_vv = tail(&fa, a + n * a);
-            let to = &mut part_mut(&mut out, s, u * c - s);
+            let (closed, keep, open) = if external {
+                (0, 0.0, v * c)
+            } else {
+                (s, 1.0, u * c)
+            };
+            let to = &mut part_mut(&mut out, closed, closed_len);
             gpu.gemm(
-                OP_T, OP_N, vi, ci, ni, 1.0, &self.c_v, ni, &h_a, ni, 1.0, to, ui,
+                OP_T, OP_N, vi, ci, ni, 1.0, &self.c_v, ni, &h_a, ni, keep, to, ld,
             )?;
             gpu.gemm(
-                OP_N, OP_N, vi, ci, vi, 1.0, &fa_vv, ni, &xa_c, ui, 1.0, to, ui,
+                OP_N, OP_N, vi, ci, vi, 1.0, &fa_vv, ni, &xa_c, ld, 1.0, to, ld,
             )?;
             gpu.gemm(
-                OP_N, OP_N, vi, ci, ci, -1.0, &xa_c, ui, &fa, ni, 1.0, to, ui,
+                OP_N, OP_N, vi, ci, ci, -1.0, &xa_c, ld, &fa, ni, 1.0, to, ld,
             )?;
             let fa_sc = tail(&fa, c);
             gpu.gemm(
-                OP_N, OP_N, vi, ci, si, -1.0, &xvo, vi, &fa_sc, ni, 1.0, to, ui,
+                OP_N, OP_N, vi, ci, si, -1.0, &xvo, vi, &fa_sc, ni, 1.0, to, ld,
             )?;
             // Alpha's open columns, κ_at's block:
             // C_vᵀ G_α C_s + F^α_vv κ_at − x^α_c F^α_cs − κ_at F^α_ss.
-            let to = &mut part_mut(&mut out, u * c, v * s);
+            let to = &mut part_mut(&mut out, open, v * s);
             let h_s = tail(&h_a, n * c);
             gpu.gemm(
                 OP_T, OP_N, vi, si, ni, 1.0, &self.c_v, ni, &h_s, ni, 0.0, to, vi,
@@ -342,7 +418,7 @@ impl<'a> OrbitalHessian<'a> {
             )?;
             let fa_cs = tail(&fa, n * c);
             gpu.gemm(
-                OP_N, OP_N, vi, si, ci, -1.0, &xa_c, ui, &fa_cs, ni, 1.0, to, vi,
+                OP_N, OP_N, vi, si, ci, -1.0, &xa_c, ld, &fa_cs, ni, 1.0, to, vi,
             )?;
             let fa_ss = tail(&fa, c + n * c);
             gpu.gemm(

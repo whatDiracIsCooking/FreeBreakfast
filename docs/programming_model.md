@@ -659,9 +659,7 @@ stays in its module's crate.
   ([`step_files.md`](step_files.md), "Files"). The product and the
   Davidson take the J/K pass and the operator as functions, so the SCF's
   loop can run them on its own buffers.
-  **At an open shell** the check is ROHF → ROHF, `kind = "singlet"`'s
-  (setup refuses `"triplet"` and `"both"` there, `Unsupported` at
-  `[molecule]`'s spin line: ROHF → UHF is not built): the lowest
+  **At an open shell** `kind = "singlet"` is ROHF → ROHF: the lowest
   eigenvalues of ROHF's orbital Hessian `M_RO`,
   `fb_scf::OrbitalHessian::open`, the UHF Hessian restricted to the
   rotations both spins share, closed → open (beta's), closed → virtual
@@ -672,8 +670,17 @@ stays in its module's crate.
   the alpha orbitals so a pass shares one right factor; its spin Fock
   matrices are formed once from the SCF's Roothaan matrix and one J/K pass
   of `−½ K` of the open density; its preconditioner the orbital energies'
-  estimate `fb_scf::open_gaps`. The same product is what open-shell GDM,
-  TRAH and the follow would need; none is built.
+  estimate `fb_scf::open_gaps`. `kind = "triplet"` there is ROHF → UHF:
+  the lowest eigenvalues of UHF's orbital Hessian `M_U` at the ROHF
+  orbitals, `fb_scf::OrbitalHessian::external`, the same two densities a
+  column and spin Fock matrices over every rotation of each spin on its
+  own (alpha's then beta's), PySCF's `gen_g_hop_uhf` product at the
+  solution taken as UHF's (`stability.uhf_internal` diagonalizes `2 M_U`;
+  PySCF's `rohf_external` is not implemented), preconditioned by each
+  spin's gaps, `fb_scf::external_gaps`. Its order differs from `M_RO`'s,
+  so `"both"` there lays out each its own gaps, Ritz vectors and
+  Davidson. UHF's own check waits for a UHF SCF. The same product is
+  what open-shell GDM, TRAH and the follow would need; none is built.
 
 ### The EriManager
 

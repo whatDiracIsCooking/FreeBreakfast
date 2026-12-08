@@ -153,7 +153,9 @@
 //! "triplet"` (or `"both"`) runs the Davidson on that, by the same
 //! preconditioner.
 //! At an open shell, [`OrbitalHessian::open`] is ROHF's Hessian, the
-//! check's there, preconditioned by [`open_gaps`]' estimate.
+//! check's there, preconditioned by [`open_gaps`]' estimate, and
+//! [`OrbitalHessian::external`] UHF's at the same orbitals, the ROHF → UHF
+//! check's, by [`external_gaps`]'.
 //!
 //! **The CPHF's system over it**, `M U = B` on gpu0 ([`Cphf`], RHF's
 //! model of [`LinearOperator`](fb_recipes::LinearOperator)): M's product
@@ -269,7 +271,7 @@ use serde::Deserialize;
 pub use cphf::{Cphf, Product, System};
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
-pub use gaps::{gaps, open_gaps};
+pub use gaps::{external_gaps, gaps, open_gaps};
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};
 pub use orbital_hessian::OrbitalHessian;
