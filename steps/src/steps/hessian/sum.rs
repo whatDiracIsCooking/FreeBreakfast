@@ -414,10 +414,10 @@ impl Step<MainBus> for HessianStep {
     /// The metric's terms in the host pool, then the five terms' sum, its
     /// terms under `[hessian] terms`, its asymmetry, its symmetrized form,
     /// its sum rule and the gradient's largest component on the host; then
-    /// the rest ([`finish`]).
+    /// the rest (`finish`).
     ///
     /// # Errors
-    /// `InvalidConfig` with no `[eri]`; [`finish`]'s; the wrapper names the
+    /// `InvalidConfig` with no `[eri]`; `finish`'s; the wrapper names the
     /// step.
     fn compute(
         out: &mut HessianOutput,
@@ -489,7 +489,7 @@ impl Step<MainBus> for HessianStep {
         finish(out, view, held, scratch)
     }
 
-    /// The total and its checks read in place of the sum, then [`finish`].
+    /// The total and its checks read in place of the sum, then `finish`.
     fn load(
         out: &mut HessianOutput,
         view: &View<'_, MainBus, Self>,
