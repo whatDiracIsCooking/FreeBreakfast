@@ -31,7 +31,9 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_overlap_gives_the_same_x() {
-    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[overlap]\n";
+    // With no method table the tables are the request: X beside S.
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                [orthogonalizer]\nwrite = false\n[overlap]\n";
     let (ran, loaded) = common::round_trip::<OverlapStep>(
         text,
         Backing::Real,
