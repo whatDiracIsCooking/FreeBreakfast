@@ -13,7 +13,9 @@
 //!
 //! A step not yet converted declares its files as its own ([`own`]): its
 //! `compute` still branches on its load and writes them itself, and the
-//! generic load and write pass them by.
+//! generic load and write pass them by. So does the `eri` step, whose
+//! files are its manager's slabs: its `load` is the manager's, and its
+//! `write` writes each slab whole from the list's names and shapes.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
@@ -99,7 +101,8 @@ impl<O> File<O> {
 
     /// A JSON record, `get` building it from the `Output` for the write
     /// and `set` reading it back into the `Output` for the load; checked
-    /// at setup for its presence alone.
+    /// at setup for its presence alone; `set` refuses, `InvalidConfig`
+    /// naming the step's table and the file, a record not the config's.
     pub(crate) fn record(
         name: &'static str,
         get: fn(&O, &Shared) -> serde_json::Value,
@@ -114,8 +117,11 @@ impl<O> File<O> {
     }
 }
 
-/// A step's files that its own `compute` loads and writes, by name and
-/// shape: the declaration of a step not yet converted.
+/// A step's files that its own items load and write, by name and shape:
+/// the declaration of a step not yet converted, whose `compute` does
+/// both, and the `eri` step's, whose files are its manager's slabs behind
+/// their lock, loaded by the manager's own load with the rest of the
+/// build beside them.
 pub(crate) fn own<O>(files: impl IntoIterator<Item = (&'static str, Vec<usize>)>) -> Vec<File<O>> {
     files
         .into_iter()
@@ -147,12 +153,22 @@ fn staging<O>(files: &[File<O>]) -> (Layout, Vec<Option<Span<f64>>>) {
 /// or download. A step with a device array in its files calls it in its
 /// `mem_budget`.
 pub(crate) fn declare_staging<S: Entry>(shared: &Shared, budget: &Budget<'_>) {
+    let bytes = staging_bytes::<S>(shared);
+    if bytes > 0 {
+        budget.scratch(GPU0, Kind::Pinned, bytes);
+    }
+}
+
+/// The bytes of step `S`'s pinned staging of its device arrays on gpu0
+/// ([`declare_staging`]), its spans from offset 0; 0 for
+/// a step that neither loads nor writes, or has no device array in its
+/// files.
+pub(crate) fn staging_bytes<S: Entry>(shared: &Shared) -> usize {
     let config = &shared.config;
     if config.loads(S::NAME) || config.writes(S::NAME) {
-        let bytes = staging(&S::files(config, &shared.dims)).0.bytes();
-        if bytes > 0 {
-            budget.scratch(GPU0, Kind::Pinned, bytes);
-        }
+        staging(&S::files(config, &shared.dims)).0.bytes()
+    } else {
+        0
     }
 }
 

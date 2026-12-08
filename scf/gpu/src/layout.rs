@@ -14,8 +14,8 @@ use fb_orbital_opt::gdm::GdmSpans;
 use fb_orbital_opt::trah::TrahSpans;
 
 /// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
-/// pinned layout opens with what gpu0 uploads from, an open shell's
-/// identity; the rest is the host's reads.
+/// pinned layout opens with the caller's bytes (`staged`), then what gpu0
+/// uploads from, an open shell's identity; the rest is the host's reads.
 pub struct ScfLayout {
     /// gpu0's device scratch the loop is carved from, bytes.
     pub device_bytes: usize,
@@ -59,8 +59,8 @@ pub struct ScfLayout {
 }
 
 /// The loop's host ends on gpu0's pinned scratch: the turn's reads, the
-/// guess's eigenvalues, and the published (or loaded) C, ε, D, the open
-/// block's flag and the Fock matrix.
+/// guess's eigenvalues, and the published (or loaded) C, ε, D and the
+/// open block's flag.
 pub(crate) struct HostEnds {
     pub(crate) h_scalars: Span<f64>,
     pub(crate) h_info: Span<i32>,
@@ -70,9 +70,6 @@ pub(crate) struct HostEnds {
     pub(crate) h_d: Span<f64>,
     pub(crate) h_w: Span<f64>,
     pub(crate) h_open_info: Span<i32>,
-    /// An open shell's effective Fock matrix on the host, for a step that
-    /// writes `fock.npy` or loads it.
-    pub(crate) h_fock: Option<Span<f64>>,
 }
 
 /// The tenants of the DIIS ring's energy half
@@ -93,8 +90,9 @@ pub(crate) struct EnergySpans {
 /// work buffer for every eigensolve of the loop, at `n` and, for an open
 /// shell, at its `n_alpha - n_beta` singly occupied orbitals, each order's
 /// doubles asked of `lwork` (gpu0's query, or a dry budget's), and, for an
-/// open shell, the open tenants after the closed shell's; with `files`
-/// (the caller keeps the published Fock matrix on the host) its host end;
+/// open shell, the open tenants after the closed shell's; the pinned
+/// tenants after the first `staged` bytes, which are the caller's (the
+/// step's staging of its files, which its load carves beside the loop's);
 /// with `[scf] algorithm` other than `"diis"`, GDM's tenants, its
 /// eigensolves' orders in the work buffer's; with `[scf]
 /// follow_instability`, GDM's tenants too and the follow's, the Davidson's
@@ -115,7 +113,7 @@ pub fn layout(
     n: usize,
     (n_alpha, n_beta): (usize, usize),
     options: &Options,
-    files: bool,
+    staged: usize,
     mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<ScfLayout> {
     if n.checked_mul(n).is_none_or(|n2| i32::try_from(n2).is_err()) {
@@ -148,6 +146,8 @@ pub fn layout(
         .try_fold(0, |w, order| Ok::<_, Error>(w.max(lwork(order)?)))?;
     let n2 = n * n;
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
+    // The caller's bytes, never carved here.
+    pin.span::<u8>(staged);
     let h_identity = open.map(|_| pin.span(n2));
     // One spin's densities, or both spins' with their Fock matrices.
     let spins = if open.is_some() { 2 } else { 1 };
@@ -187,7 +187,6 @@ pub fn layout(
             h_d: pin.span(n2),
             h_w: pin.span(n),
             h_open_info: pin.span(1),
-            h_fock: (open.is_some() && files).then(|| pin.span(n2)),
         },
         open: (open.zip(h_identity)).map(|(m, h)| OpenSpans::new(&mut dev, h, n, m)),
         gdm: match gdm {
