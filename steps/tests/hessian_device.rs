@@ -1305,7 +1305,7 @@ fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() 
     let dir = common::fresh_output("hessian_device_first_order");
     let mut config = common::loaded(fixture(&case("h2o")), Calculation::Hessian);
     config.output = Some(dir.clone());
-    config.set_table("scf.response", "write = true").unwrap();
+    config.options_mut::<HessianResponseStep>().write = Some(true);
     let mut dag = fb_core_gpu::flow::Dag::new();
     dag.add(fb_steps::OverlapStep)
         .add(fb_steps::CoreHamiltonianStep)

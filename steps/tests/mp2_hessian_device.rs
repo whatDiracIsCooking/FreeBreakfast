@@ -443,7 +443,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
     let dir = common::fresh_output("mp2_hessian_device_response");
     let mut config = loaded("h2o_skew_ccpvdz", 1);
     config.output = Some(dir.clone());
-    config.set_table("scf.response", "write = true").unwrap();
+    config.options_mut::<HessianResponseStep>().write = Some(true);
     let ran = fb_steps::run(config, Backing::Real).expect("the run writing the response");
     for file in KEPT_FILES {
         assert!(dir.join(file).is_file(), "{file} is written");
@@ -454,7 +454,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
         let mut config = loaded("h2o_skew_ccpvdz", 1);
         config.input = Some(dir.clone());
         config.output = None;
-        config.set_table("scf.response", "load = true").unwrap();
+        config.options_mut::<HessianResponseStep>().load = true;
         config
     };
     let again = fb_steps::run(loading(), Backing::Real).expect("the run loading the response");

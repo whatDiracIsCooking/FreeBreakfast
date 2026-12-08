@@ -212,7 +212,7 @@ fn wide() -> &'static Wide {
         let written = dir.clone();
         let plan = executed(true, move |c| {
             c.output = Some(written);
-            c.set_table("scf.response", "write = true").unwrap();
+            c.options_mut::<HessianResponseStep>().write = Some(true);
         });
         let out = plan.output(DfCubicStep);
         let shared = plan.bus().shared();
@@ -238,7 +238,7 @@ fn perturbed(input: &Path) -> Plan<MainBus> {
     let input = input.to_path_buf();
     executed(true, move |c| {
         c.input = Some(input);
-        c.set_table("scf.response", "load = true").unwrap();
+        c.options_mut::<HessianResponseStep>().load = true;
     })
 }
 
@@ -720,7 +720,7 @@ fn writes_the_difference_references() {
     let input = perturbed_input();
     let plan = executed(false, |c| {
         c.input = Some(input.clone());
-        c.set_table("scf.response", "load = true").unwrap();
+        c.options_mut::<HessianResponseStep>().load = true;
     });
     let (c0, cz, m, o) = path_of(&plan);
     drop(plan);
@@ -904,7 +904,7 @@ fn the_waters_e1_fit_terms_match_the_reference() {
     let edit = |dir: std::path::PathBuf, limit: u64| {
         move |c: &mut fb_steps::Config| {
             c.input = Some(dir);
-            c.set_table("scf.response", "load = true").unwrap();
+            c.options_mut::<HessianResponseStep>().load = true;
             c.options_mut::<EriStep>().mem_per_gpu = Some(limit);
         }
     };
