@@ -60,6 +60,13 @@ too: the two crates and their edges, the orbital order, the packed pairs
 and PySCF's conventions, the loop and its CI schedule, the CI-relaxed
 Hessian, the step over the generalized TRAH, what runs where, the config,
 the bars, and the issue that builds each piece.
+[`casscf_gradient.md`](casscf_gradient.md), the CASSCF gradient under
+`calculation = "casscf_gradient"` and the nonadiabatic coupling under
+`"casscf_nac"`, is written the same way: the functional every case is, the
+one store and its pairs, the state-averaged Lagrangian and its orbital
+response, the dynamic weights' correction, the coupling, the steps and
+what each holds, the config, the bars, the prototype that checked the
+store, and the issue that builds each piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by

@@ -130,6 +130,14 @@ emit/localization_reference.py
                   per occupied space, both exponents, as the functional and
                   per-orbital atomic populations, the reference fb-steps'
                   open-shell localization is tested against. Needs PySCF.
+emit/casscf_gradient_prototype.py
+                  Writes nothing: the check of docs/casscf_gradient.md's
+                  store form before it is built, the DF-CASSCF gradient's
+                  store, partner and Coulomb pairs contracted with PySCF's
+                  derivative integrals against df.grad.casscf and
+                  df.grad.sacasscf, and the dynamic weights' formula
+                  against a five-point difference of its outer loop.
+                  Exits non-zero past a bar. Needs PySCF.
 emit/accd_reference.py
                   Write stamps/tests/data/accd_selection.json: the retired
                   Python tool's uncontracted acCD pivots for C/cc-pVTZ and

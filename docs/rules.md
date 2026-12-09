@@ -583,6 +583,23 @@ waiting for the milestone issue that builds it ("Enforced at birth").
 | The CASCI's roots and the CASSCF's weighted energy are held to PySCF's density-fitted CASCI and CASSCF over the same aux set and the tree's basis JSON at 1e-8 hartree, the CASSCF's ‖g‖ under `conv_tol_grad` recomputed over the final CI | [`casscf.md`](casscf.md), "The bars" | **unenforced** (not built: `[casci]`, #3064; the loop, #3066; `[casscf]`, #3067) |
 | `dynamic_weights_beta` sets w_r = sech²(β (E_r − E_0)) normalized, held through a macro iteration and reset after each accepted one, the weights' largest change under 1e-8 a third convergence condition; refused beside `weights` and at β ≤ 0 | [`casscf.md`](casscf.md), "Dynamic weights" | **unenforced** (not built: dynamic weights, #3076) |
 
+## The CASSCF gradient and coupling
+
+The rows of [`casscf_gradient.md`](casscf_gradient.md), written before its
+code, each waiting for the milestone issue that builds it ("Enforced at
+birth").
+
+| Rule | Stated | Checked by |
+|---|---|---|
+| Every case is the gradient of one functional, ω E_cc + E_act(γ, Γ), ω 1 for a root or a mix summing to 1 and 0 for a coupling or a mix summing to 0, plus the orbital response at the state average; a mix summing to neither is refused | [`casscf_gradient.md`](casscf_gradient.md), "The functional", "A mix" | **unenforced** (not built: the densities, #3084; the Lagrangian, #3085; the coupling's, #3089) |
+| All of a gradient's two-electron terms are one store at scale −1 against the unfitted pairs T as its partner, `n_occ × n_occ` for a functional alone and `n_occ × n_mo` with κ folded in, and Coulomb pairs whose Σ v ⊗ x is symmetric, through one `EriManager::gradient_stores` pass; no other derivative-integral pass | [`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs", "The state-averaged Lagrangian" | **unenforced** (not built: the store, #3084; its widening, #3085) |
+| W's orbital response is C sym(F_L) Cᵀ with F_L = F κᵀ + the bracketed terms, not dF/dε | [`casscf_gradient.md`](casscf_gradient.md), "The state-averaged Lagrangian" | **unenforced** (not built: the orbital response, #3085; `tools/emit/casscf_gradient_prototype.py` held it once against a complex step, and no gate runs it) |
+| The Z-vector is `fb_recipes::pcg` over the one-column H̃ product from zero, preconditioned by 1 / diag(H), to `response_tolerance` on the true residual with one restart in (t, 1.5 t]; z_c is unweighted in `gen_g_hop`'s coordinates; Θ at unequal weights is z_c's part along the roots, zero for weights within 1e-8 of each other | [`casscf_gradient.md`](casscf_gradient.md), "The state-averaged Lagrangian" | **unenforced** (not built: the Z-vector, #3083) |
+| With dynamic weights each root's Z-vector is solved once, u = W′ᵀ a from (1 + M W′ᵀ) a = −M e_I, M = GᵀY, and the gradient is the fixed-weight Lagrangian of v = e_I + u at the converged weights; a singular system is refused naming β | [`casscf_gradient.md`](casscf_gradient.md), "Dynamic weights" | **unenforced** (not built: the correction, #3086; the step, #3090) |
+| A coupling is the derivative of ket J projected on bra I, PySCF's `kernel(state=(I, J))`, for `[nac] states = [I, J]`, its numerator the core-off Lagrangian at the symmetrized transition RDMs with no CI or rotation right-hand side, its Z-vector at `response_tolerance` times the gap in [1e-2, 1] hartree, its CSF term ½ G[Dᵀ − D] by the overlap's half derivative, the total by `mult_ediff` and `use_etfs`, a gap under 1e-10 refused without `mult_ediff` | [`casscf_gradient.md`](casscf_gradient.md), "The coupling" | **unenforced** (not built: the coupling's densities, #3089; `casscf_nac`, #3091) |
+| `calculation = "casscf_gradient"` and `"casscf_nac"` run the steps of "Steps"; `[gradient] root` past the last root, a non-positive `[casscf] response_tolerance`, and `[nac] states` equal, missing or past the last root are refused naming the key | [`casscf_gradient.md`](casscf_gradient.md), "Steps", "Config" | **unenforced** (not built: the steps, #3087, #3088, #3091) |
+| The gradient and the coupling are held to PySCF's density-fitted references over the same aux set at the bars of "The bars", and where PySCF has no method to a committed difference within twice its recorded error estimate | [`casscf_gradient.md`](casscf_gradient.md), "The bars" | **unenforced** (not built: the references, #3078, #3079, #3080; the tests of #3084 to #3092) |
+
 ## A step's files
 
 The rows of [`step_files.md`](step_files.md). It retired the rule that no
