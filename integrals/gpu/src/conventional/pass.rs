@@ -21,7 +21,10 @@
 //! batch's products are formed apart, at `beta = 0`, and folded into the
 //! fp64 fragment by the mixed-precision axpy, so an `f32` sum spans one
 //! batch of one slab at most and the rest is fp64, as the density-fitted
-//! fp32 pass's ("The fp32 copy").
+//! fp32 pass's ("The fp32 copy"). A slab held in `f64` alone is passed in
+//! `f32` too, its rows cast as they are staged into the ring's pinned
+//! ends ([`Element::of`]): the explicit orbital Hessian's fp32 products
+//! (`docs/hessian.md`, "The solver").
 
 use std::ops::Range;
 
@@ -134,18 +137,23 @@ pub(crate) fn pass_layout(
     }
 }
 
-/// One slab's two homes in one precision, as a pass reads them: its
-/// resident rows on each GPU, or none for a slab every GPU streams whole,
-/// and its packed rows on the host.
-pub(crate) type Homes<'a, T> = (&'a [DeviceBuf<T>], &'a [T]);
+/// One slab's two homes, as a pass reads them: its resident rows on each
+/// GPU in the pass's precision `T`, or none for a slab every GPU streams
+/// whole, and its packed rows on the host in `S`, `T` or an `f64` slab an
+/// fp32 pass casts as it stages its rows.
+pub(crate) type Homes<'a, T, S = T> = (&'a [DeviceBuf<T>], &'a [S]);
 
 /// The precision a pass reads its slabs in: `f64`, each batch's products
 /// onto the fp64 fragment, or `f32`, the fp32 copies, each batch's
 /// products formed apart in `f32` and folded into the fp64 fragment.
-pub(crate) trait Element: Blas + Plain {
+pub(crate) trait Element: Blas + Plain + Into<f64> {
     /// `0` and `1` in the precision: BLAS's `beta` and `alpha`.
     const ZERO: Self;
     const ONE: Self;
+
+    /// A host row's element in the precision, as a streamed batch is
+    /// staged: itself in `f64`, rounded once in `f32`.
+    fn of(x: f64) -> Self;
 
     /// The pass's vectors on a GPU in the precision: `x` itself in `f64`,
     /// and in `f32` its cast into the layout's `x32` tenant of `buf`, on
@@ -200,6 +208,10 @@ impl Element for f64 {
     const ZERO: f64 = 0.0;
     const ONE: f64 = 1.0;
 
+    fn of(x: f64) -> f64 {
+        x
+    }
+
     fn vectors<'a>(
         _: &GpuResources,
         x: Part<'a, f64>,
@@ -225,6 +237,14 @@ impl Element for f32 {
     const ZERO: f32 = 0.0;
     const ONE: f32 = 1.0;
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "an fp32 pass rounds an f64 slab's rows to f32"
+    )]
+    fn of(x: f64) -> f32 {
+        x as f32
+    }
+
     fn vectors<'a>(
         gpu: &GpuResources,
         x: Part<'a, f64>,
@@ -232,7 +252,7 @@ impl Element for f32 {
         l: &PassLayout,
     ) -> Result<VectorsIn<'a, f32>> {
         // INVARIANT: an fp32 pass runs only on a layout made with `fp32`
-        // (`ConventionalManager::build_jk`).
+        // (`ConventionalManager::build_jk`, the orbital Hessian's product).
         let at = l.x32.expect("an fp32 pass's layout");
         let mut x32 = buf.tenant(&l.r.span::<f32>(at, l.x_len()));
         fb_recipes::cast(gpu, &x, &mut x32)?;
@@ -262,8 +282,9 @@ impl Element for f32 {
 /// `y = Σ_s S_s x_s` over every GPU in the precision `T` ([`Element`]),
 /// each `S_s` a slab of `l.n_pp` rows
 /// whose packed rows and resident rows on each GPU are `slabs[s]`, its
-/// two homes (`docs/conventional_eri.md`, "The layout"), `x` and `y` on
-/// gpu0, `x` each slab's `l.k` vectors of `l.n_pp` back to back and `y`
+/// two homes (`docs/conventional_eri.md`, "The layout"), the host's rows
+/// in `S`, each element taken through [`Element::of`] as it is staged,
+/// `x` and `y` on gpu0, `x` each slab's `l.k` vectors of `l.n_pp` back to back and `y`
 /// `l.k` such vectors, column-major. Each GPU passes over its `rows`, the
 /// same for every slab, into a whole fragment of `y` in its ERI buffer,
 /// each slab's resident batches where they lie and the rest through its
@@ -290,10 +311,10 @@ impl Element for f32 {
 #[debug_requires(eq!(x.len(), l.x_len()), "x holds k vectors a slab")]
 #[debug_requires(eq!(y.len(), l.y_len()), "y holds k vectors")]
 #[debug_requires(lt!(0, l.k), "at least one vector")]
-pub(crate) fn pass<T: Element>(
+pub(crate) fn pass<T: Element, S: Copy + Sync + Into<f64>>(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
-    slabs: &[Homes<'_, T>],
+    slabs: &[Homes<'_, T, S>],
     rows: &[GpuRows],
     l: &PassLayout,
     x: Part<'_, f64>,
@@ -361,10 +382,10 @@ pub(crate) fn pass<T: Element>(
 /// # Errors
 /// A copy's failure or the library's refusal.
 #[debug_requires(le!(rows.resident, rows.batches.len()), "the resident batches are batches")]
-fn gpu_pass<T: Element>(
+fn gpu_pass<T: Element, S: Copy + Into<f64>>(
     gpu: &GpuResources,
     st: &mut GpuState,
-    slabs: &[(Option<&DeviceBuf<T>>, &[T])],
+    slabs: &[(Option<&DeviceBuf<T>>, &[S])],
     rows: &GpuRows,
     l: &PassLayout,
     here: Option<Part<'_, f64>>,
@@ -417,7 +438,10 @@ fn gpu_pass<T: Element>(
             let mut h = homes[s].take().expect("the buffer's pinned end is home");
             for r in b.clone() {
                 let to = (r - b.start) * b.end;
-                h[to..=to + r].copy_from_slice(&host[pidx(r, 0)..=pidx(r, r)]);
+                let row = &host[pidx(r, 0)..=pidx(r, r)];
+                for (h, &x) in h[to..=to + r].iter_mut().zip(row) {
+                    *h = T::of(x.into());
+                }
             }
             let up = fork
                 .stream()

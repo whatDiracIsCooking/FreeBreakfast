@@ -148,7 +148,9 @@ use crate::steps::{
 ///    product [`EriManager::mo_rotation_product`] over the MO store's
 ///    blocks, or with the key off one `build_jk` over the active columns'
 ///    `2 C_v U` (`docs/hessian.md`, "The CPHF's product from the MO
-///    store"), fp32 in the early sweeps with `[eri] fp32_copy` until the
+///    store"), or with `[scf.response] explicit_orbital_hessian`
+///    [`EriManager::orbital_hessian_product`] over its triangle, fp32 in
+///    the early sweeps with `[eri] fp32_copy` until the
 ///    solve restarts from U in fp64 (`docs/hessian.md`, "The solver"), the last
 ///    batch's with the moments' columns `M_e,vo` beside its coordinates
 ///    (carried to the MO basis once before the first batch, an order at a
@@ -422,8 +424,7 @@ impl HessianResponseOutput {
     }
 
     /// The most sweeps of a batch's CPHF whose product was fp32, before
-    /// the solve's restart: none without `[eri] fp32_copy`, on the
-    /// explicit orbital Hessian's triangle, and on a load.
+    /// the solve's restart: none without `[eri] fp32_copy` and on a load.
     #[must_use]
     pub fn fp32_sweeps(&self) -> usize {
         self.fp32_sweeps
