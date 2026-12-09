@@ -7,7 +7,10 @@
 //! ([`record`]), whose `energy` (the root's), `gradient_norm` (the
 //! CASSCF's ‖g‖), `root`, `weights` and, of a state average,
 //! `response_residual` and `response_products` (the Z-vector's true
-//! residual and H̃'s products) a load reads, and whose `sum_over_atoms`,
+//! residual, the largest of the roots' with dynamic weights, and H̃'s
+//! products, all of them) and with dynamic weights `dynamic_weights_beta`
+//! (β), `mix` (v = e_I + u) and `response_residuals` (each root's solve's)
+//! a load reads, and whose `sum_over_atoms`,
 //! `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is
 //! refused at setup.
 
@@ -42,9 +45,11 @@ pub struct CasscfGradientStep;
 /// ```
 ///
 /// its five terms under `[gradient] terms`, and the root's energy, the
-/// CASSCF's ‖g‖, the root and the weights, and of a state average the
-/// Z-vector's true residual and products, which `gradient.json` records
-/// beside it: the gradient is first order in ‖g‖ and the residual.
+/// CASSCF's ‖g‖, the root and the weights (with dynamic weights the
+/// converged ones), and of a state average the Z-vector's true residual
+/// and products, with dynamic weights β, v and each root's residual, which
+/// `gradient.json` records beside it: the gradient is first order in ‖g‖
+/// and the residual.
 pub struct CasscfGradientOutput {
     total: HeapSlab<f64>,
     terms: Option<HeapSlab<f64>>,
@@ -53,6 +58,11 @@ pub struct CasscfGradientOutput {
     root: usize,
     weights: HeapSlab<f64>,
     response: Option<(f64, usize)>,
+    /// With dynamic weights β, and v and each root's residual, `nroots`
+    /// each; empty at fixed weights.
+    beta: Option<f64>,
+    mix: HeapSlab<f64>,
+    residuals: HeapSlab<f64>,
 }
 
 impl CasscfGradientOutput {
@@ -87,7 +97,8 @@ impl CasscfGradientOutput {
     }
 
     /// Of a state average, `casscf_response`'s true residual
-    /// `‖H̃ z_o + g_I‖` and its products of H̃; none for one root.
+    /// `‖H̃ z_o + g_I‖`, with dynamic weights the largest of the roots',
+    /// and its products of H̃, all of them; none for one root.
     #[must_use]
     pub fn response(&self) -> Option<(f64, usize)> {
         self.response
@@ -103,6 +114,11 @@ struct GradientRecord {
     weights: Vec<f64>,
     response_residual: Option<f64>,
     response_products: Option<usize>,
+    dynamic_weights_beta: Option<f64>,
+    #[serde(default)]
+    mix: Vec<f64>,
+    #[serde(default)]
+    response_residuals: Vec<f64>,
 }
 
 impl Step<MainBus> for CasscfGradientStep {
@@ -129,14 +145,21 @@ impl Step<MainBus> for CasscfGradientStep {
             )));
         }
         let len = 3 * shared.dims.n_atom;
+        let casscf = config.options::<CasscfStep>();
+        // At one root the key changes nothing: no response is planned.
+        let beta = casscf.dynamic_weights_beta.filter(|_| casscf.nroots > 1);
+        let dynamic = if beta.is_some() { casscf.nroots } else { 0 };
         Ok(CasscfGradientOutput {
             total: budget.heap(len),
             terms: terms(config).then(|| budget.heap(TERMS.len() * len)),
             energy: f64::NAN,
             gradient_norm: f64::NAN,
             root: root(config),
-            weights: budget.heap(config.options::<CasscfStep>().nroots),
+            weights: budget.heap(casscf.nroots),
             response: None,
+            beta,
+            mix: budget.heap(dynamic),
+            residuals: budget.heap(dynamic),
         })
     }
 
@@ -198,8 +221,12 @@ impl Step<MainBus> for CasscfGradientStep {
         out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
         out.gradient_norm = casscf.gradient_norm();
         out.weights.copy_from_slice(casscf.weights());
-        out.response =
-            (view.read_optional(CasscfResponseStep)).map(|r| (r.residual(), r.products()));
+        let response = view.read_optional(CasscfResponseStep);
+        out.response = response.as_ref().map(|r| r.report());
+        if let Some(r) = response.filter(|_| out.beta.is_some()) {
+            out.mix.copy_from_slice(r.mix());
+            out.residuals.copy_from_slice(r.residuals());
+        }
         Ok(())
     }
 
@@ -243,6 +270,11 @@ impl Entry for CasscfGradientStep {
                         record["response_residual"] = residual.into();
                         record["response_products"] = products.into();
                     }
+                    if let Some(beta) = out.beta {
+                        record["dynamic_weights_beta"] = beta.into();
+                        record["mix"] = out.mix.to_vec().into();
+                        record["response_residuals"] = out.residuals.to_vec().into();
+                    }
                     record
                 },
                 |out, _, record| {
@@ -258,6 +290,20 @@ impl Entry for CasscfGradientStep {
                             out.weights.len()
                         )));
                     }
+                    let dynamic = (r.mix.len(), r.response_residuals.len());
+                    if r.dynamic_weights_beta != out.beta
+                        || dynamic != (out.mix.len(), out.residuals.len())
+                    {
+                        return Err(Error::config(format!(
+                            "[{}] load = true: '{RECORD}' is at dynamic_weights_beta = {:?}, \
+                             not [casscf]'s {:?}",
+                            Self::NAME,
+                            r.dynamic_weights_beta,
+                            out.beta
+                        )));
+                    }
+                    out.mix.copy_from_slice(&r.mix);
+                    out.residuals.copy_from_slice(&r.response_residuals);
                     (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
                     out.weights.copy_from_slice(&r.weights);
                     out.response = r.response_residual.zip(r.response_products);

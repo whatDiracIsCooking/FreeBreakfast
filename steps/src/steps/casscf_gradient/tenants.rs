@@ -10,6 +10,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock;
 use fb_mcscf::gradient;
 use fb_mcscf::hessian::{self, host_len};
@@ -20,6 +21,7 @@ use fb_mcscf::zvector;
 
 use fb_integrals::df_eri::EriManager;
 
+use super::dynamic::{self, Solves};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
@@ -116,11 +118,12 @@ pub(super) fn layout(
 /// The `casscf_response` step's scratch on gpu0, one layout for
 /// `mem_budget`'s declaration and the body's carving: the active-space
 /// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
-/// scratch, H's store and the right-hand side g_I, then one H̃ product's
-/// ([`Response::new`], one column) and the Z-vector's
-/// ([`zvector::Spans::new`]); pinned, the strings' staging, the
-/// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s host
-/// ends, the sigma's staging and H's host, then theirs.
+/// scratch, H's store and the right-hand side g_I (with dynamic weights G,
+/// every root's g_r side by side), then one H̃ product's
+/// ([`Response::new`], one column) and the solves' ([`Solves`]); pinned,
+/// the strings' staging, the half-transform's slab, the energy's two sums,
+/// h_eff's and (tu|vw)'s host ends, the sigma's staging and H's host, then
+/// theirs.
 pub(super) struct ResponseTenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -143,11 +146,12 @@ pub(super) struct ResponseTenants {
     pub(super) h_sigma: Span<f64>,
     pub(super) h_hessian: Span<f64>,
     pub(super) response: Response,
-    pub(super) zvector: zvector::Spans,
+    pub(super) solves: Solves,
 }
 
 /// [`ResponseTenants`] over `space`, the strings `sets`, the sigma
-/// `sigma` over them and `roots` roots.
+/// `sigma` over them and `roots` roots, with the dynamic weights
+/// `weights` where given.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals.
@@ -155,7 +159,7 @@ pub(super) fn response_layout(
     dims: &Dims,
     space: &Space,
     (sets, sigma): (&(StringSet, StringSet), &Sigma),
-    roots: usize,
+    (roots, weights): (usize, Option<DynamicWeights>),
 ) -> Result<ResponseTenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let m = n;
@@ -173,7 +177,11 @@ pub(super) fn response_layout(
     let fock = device.span(fock::scratch_len(n, m, a));
     let rdm = device.span(rdm::scratch_len(a, dim));
     let store = device.span(hessian::store_len(n, m, nc, a));
-    let rhs = device.span(count);
+    let rhs = device.span(if weights.is_some() {
+        count * roots
+    } else {
+        count
+    });
     let h_strings = (
         pinned.span(DeviceStringSet::staging_len(&sets.0)),
         pinned.span(DeviceStringSet::staging_len(&sets.1)),
@@ -192,7 +200,15 @@ pub(super) fn response_layout(
         (m, nc, a),
         (roots, 1),
     );
-    let zvector = zvector::Spans::new(&mut device, &mut pinned, count, roots);
+    let solves = match weights {
+        Some(weights) => Solves::Dynamic(dynamic::Spans::new(
+            &mut device,
+            &mut pinned,
+            (count, weights),
+            (roots, dim * roots),
+        )),
+        None => Solves::One(zvector::Spans::new(&mut device, &mut pinned, count, roots)),
+    };
     Ok(ResponseTenants {
         device,
         pinned,
@@ -215,7 +231,7 @@ pub(super) fn response_layout(
         h_sigma,
         h_hessian,
         response,
-        zvector,
+        solves,
     })
 }
 

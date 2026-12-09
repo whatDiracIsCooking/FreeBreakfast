@@ -1,0 +1,33 @@
+# The analytic nuclear gradient of one root of water's dynamically weighted
+# DF-CASSCF in cc-pVDZ: CAS(4,4) over the two lone pairs and the two O-H
+# antibonding orbitals, the two lowest singlets, each root's weight
+# sech^2(beta (E_r - E_0)) normalized and set from the roots' energies, over
+# the DF-RHF's own fit in cc-pVDZ-JKFIT. The weights move with the energies,
+# so casscf_response solves one Z-vector a root and the correction u, and
+# the gradient is the fixed-weight Lagrangian of the mix v = e_I + u at the
+# converged weights. Writes the SCF's files and casscf.toml's, then
+# gradient.npy (n_atom x 3, hartree/bohr, the xyz file's atom order) and
+# gradient.json (with the root, the converged weights, beta, v, its energy,
+# the CASSCF's |g| and every root's Z-vector true residual), beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the gradient reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method; at one root dynamic_weights_beta changes nothing
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+nroots = 2
+dynamic_weights_beta = 3.0   # inverse hartree; refused beside weights
+conv_tol_grad = 1e-8   # the gradient is first order in |g| and in the weights' 1e-8
+response_tolerance = 1e-10  # each root's Z-vector's bound on its true residual, the default
+
+[gradient]             # requests the CASSCF's gradient: the chain to the CASSCF, then its three steps
+root = 0               # 0-based, default 0

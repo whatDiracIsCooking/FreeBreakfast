@@ -22,6 +22,7 @@
 
 mod coupling;
 pub mod df;
+mod dynamic;
 mod files;
 pub mod nac;
 pub mod response;

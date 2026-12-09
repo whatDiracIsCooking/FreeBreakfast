@@ -4,7 +4,8 @@
 //! store, pairs and one [`EriManager::gradient_stores`] pass; of a state
 //! average's root, [`fb_mcscf::gradient::Tenants::lagrangian`]'s at
 //! `casscf_response`'s multipliers and the root's one-hot mix in their
-//! place, the store `n_occ × n_mo`; of a coupling (the plan's `[nac]
+//! place (with dynamic weights the mix v = e_I + u at the converged
+//! weights, "Dynamic weights"), the store `n_occ × n_mo`; of a coupling (the plan's `[nac]
 //! states`), [`fb_mcscf::gradient::Tenants::coupling`]'s at the pair and a
 //! zero correction, then the CSF term's matrix ([`fb_mcscf::nac::csf_matrix`]).
 //!
@@ -71,13 +72,10 @@ impl Step<MainBus> for CasscfDfGradientStep {
         Placement::AllGpus
     }
 
-    /// Its calls' least of the ERI buffer: the active-space integrals'
-    /// ([`EriManager::active_space_least`]), the Fock's pass of two
-    /// densities over the occupied orbitals ([`EriManager::jk_least`]) and
-    /// the gradient's transform, fitted Coulomb vector, fit and pass two at
-    /// its `n_occ × n_occ` store ([`gradient::least`]); of a state
-    /// average, the Lagrangian's at `n_occ × n_mo`
-    /// ([`gradient::lagrangian_least`]).
+    /// Its calls' least of the ERI buffer, the `tenants` module's: the
+    /// active-space integrals', the Fock's pass and the gradient's
+    /// ([`gradient::least`], of a state average
+    /// [`gradient::lagrangian_least`]).
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         if let Some((device, pinned)) = df_least(shared, gpus) {
             on.bytes(EriStep, device, pinned);
@@ -144,9 +142,9 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// ([`rdm::rdm12`]), the generalized Fock ([`fock::build`]), then γ
     /// and Γ read to the host and [`gradient::build`] at ω = 1, D and W
     /// read back; of a state average's root,
-    /// [`gradient::Tenants::lagrangian`] at its one-hot mix and
-    /// `casscf_response`'s multipliers in [`gradient::build`]'s place. Its
-    /// scopes `integrals` and `pass`.
+    /// [`gradient::Tenants::lagrangian`] at its one-hot mix (with dynamic
+    /// weights `casscf_response`'s v) and `casscf_response`'s multipliers in
+    /// [`gradient::build`]'s place. Its scopes `integrals` and `pass`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
@@ -173,10 +171,6 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let m = n;
         let dim = out.sets.0.count() * out.sets.1.count();
         let root = root(&shared.config);
-        out.mix.fill(0.0);
-        if pair.is_none() {
-            out.mix[root] = 1.0;
-        }
         let count = Pairs::new(m, nc, a)?.count();
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
         let eri = view.read(EriStep);
@@ -256,6 +250,13 @@ impl Step<MainBus> for CasscfDfGradientStep {
             )?;
         }
         let response = view.read_optional(CasscfResponseStep);
+        // Root I's one-hot mix, a coupling's zero u, or the dynamic weights' v.
+        out.mix.fill(0.0);
+        match response.as_ref().map(|r| r.mix()).filter(|v| !v.is_empty()) {
+            Some(v) => out.mix.copy_from_slice(v),
+            None if pair.is_none() => out.mix[root] = 1.0,
+            None => (),
+        }
         // One root's γ and Γ on the host, which its store is built from.
         let gammas = match response {
             Some(_) => None,
@@ -388,8 +389,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
 impl Entry for CasscfDfGradientStep {
     type Options = crate::StepTable;
 
-    /// `casscf_response`'s multipliers beside a `[casscf]` of more than
-    /// one root, a coupling's among them.
+    /// `casscf_response`'s multipliers beside a `[casscf]` of more roots.
     fn requests(shared: &Shared) -> Vec<&'static str> {
         Vec::from_iter((roots(shared) > 1).then_some(CasscfResponseStep::NAME))
     }

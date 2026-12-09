@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 25] = [
+const EXAMPLES: [&str; 26] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -82,6 +82,7 @@ const EXAMPLES: [&str; 25] = [
     "casscf_dw.toml",
     "casscf_gradient.toml",
     "casscf_sa_gradient.toml",
+    "casscf_dw_gradient.toml",
     "casscf_nac.toml",
 ];
 
@@ -725,6 +726,43 @@ fn casscf_sa_gradient_example() {
         !dir.join("casscf_z_orbital.npy").exists(),
         "the response's files are off"
     );
+}
+
+/// The dynamically weighted CASSCF gradient's example writes
+/// `gradient.npy`, water's three atoms by three axes, and `gradient.json`:
+/// its sum over the atoms under 1e-8 an axis (the CASSCF's ‖g‖ under its
+/// 1e-8), root 0, β, the converged weights summing to 1 and decreasing
+/// with the energy, v of a weight a root summing to 1 at 1e-12, and each
+/// root's Z-vector true residual under its `response_tolerance`; the values
+/// are `casscf_dw_gradient_device.rs`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_dw_gradient_example() {
+    let dir = ran("example_casscf_dw_gradient", "casscf_dw_gradient.toml");
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");
+    println!("gradient.json: {text}");
+    for k in 0..3 {
+        let sum = json["sum_over_atoms"][k].as_f64().unwrap();
+        assert!(sum.abs() < 1e-8, "the sum over atoms: {text}");
+    }
+    assert_eq!(json["root"], 0, "{text}");
+    assert_eq!(json["dynamic_weights_beta"].as_f64(), Some(3.0), "{text}");
+    let numbers = |key: &str| -> Vec<f64> {
+        (json[key].as_array().expect(key).iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let (weights, mix) = (numbers("weights"), numbers("mix"));
+    assert!((weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{text}");
+    assert!(weights[0] > weights[1], "{text}");
+    assert_eq!(mix.len(), 2, "{text}");
+    assert!((mix.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{text}");
+    let residuals = numbers("response_residuals");
+    assert_eq!(residuals.len(), 2, "{text}");
+    assert!(residuals.iter().all(|r| *r <= 1e-10), "{text}");
 }
 
 /// The coupling's example writes `nac.npy`, water's three atoms by three
