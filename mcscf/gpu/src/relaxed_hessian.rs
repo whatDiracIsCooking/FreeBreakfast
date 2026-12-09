@@ -51,6 +51,15 @@
 //! operator over it has its fp64 product alone, and asked for fp32 this
 //! one gives that.
 //!
+//! **The last product's δ** is the Z-vector's z_c
+//! ([`RelaxedHessian::delta`]): a column's δ scaled back by its norm, every
+//! root projected out, in the full layout, and its part along the roots
+//! before the projection, which at unequal weights carries the rotations
+//! among them (`docs/casscf_gradient.md`, "The state-averaged
+//! Lagrangian"). The response's stop is 1e-8 unless the caller asks for
+//! another ([`RelaxedHessian::response_tolerance`]), as the Z-vector does
+//! for its true residual (`crate::zvector::response_tolerance_for`).
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Response::new`] in `mem_budget` and carved once a body
 //! ([`Response::carve`]), with [`fb_recipes::pcg::Pcg`]'s among it.
@@ -59,18 +68,22 @@
 //! |---|---|
 //! | `RelaxedHessian::create` | [`RelaxedHessian::new`], over [`Response::carve`]'s tenants |
 //! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], a block a root's solve |
+//! | `RelaxedHessian::delta` | [`RelaxedHessian::delta`], scaled, projected and in the full layout, with its part along the roots |
 //! | `ResponseIntegrals`, `response_integrals`, `response_gradient` | private: the host read and its two maps |
-//! | `response_tolerance`, `response_max_iterations` | fixed at the C++ defaults, 1e-8 and 200 sweeps; the cap is `MaxIterationsExceeded`, not a silent stop |
-//! | `respond`, `couple`, `apply_coupled`, `coupling`, the mixing flags, the rotations among the roots, `pcg_ci_response` | not ported: the Z-vector's half (`docs/casscf.md`, "The CI-relaxed Hessian") |
+//! | `response_tolerance` | [`RelaxedHessian::response_tolerance`], 1e-8 by default |
+//! | `response_max_iterations` | fixed at the C++ default, 200 sweeps; the cap is `MaxIterationsExceeded`, not a silent stop |
+//! | `respond`, `couple`, `apply_coupled`, `coupling`, the mixing flags, `pcg_ci_response` | not ported: a CI or a rotation right-hand side (`docs/casscf_gradient.md`, "Out of scope") |
 
 use contracts::debug_requires;
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma, pack};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, pack, unpack};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, fits_i32, le};
+use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
@@ -83,7 +96,8 @@ use crate::{OP_N, OP_T};
 /// The GPU the response runs on: the privileged one.
 const GPU0: usize = 0;
 
-/// The CI response's stop, relative to its right-hand side off the roots.
+/// The CI response's stop, relative to its right-hand side off the roots,
+/// unless the caller asks for another.
 const TOLERANCE: f64 = 1e-8;
 /// Its stop at rounding, relative to the whole right-hand side.
 const ROUNDOFF: f64 = 1e-12;
@@ -110,6 +124,14 @@ struct Shape {
 }
 
 impl Shape {
+    /// A CI vector's length in the full layout.
+    fn full(&self) -> usize {
+        match self.layout {
+            CiLayout::Full => self.length,
+            CiLayout::Symmetric => self.strings * self.strings,
+        }
+    }
+
     fn count(&self) -> usize {
         let (m, nc, a) = (self.n_mo, self.n_core, self.n_act);
         nc * (m - nc) + a * (m - nc - a)
@@ -307,7 +329,9 @@ pub struct RelaxedHessian<'a, 't> {
     response: &'a mut Sigma,
     sets: (&'a DeviceStringSet, &'a DeviceStringSet),
     energies: &'a [f64],
-    weights: &'a [f64],
+    pub(crate) weights: &'a [f64],
+    /// The CI response's stop ([`RelaxedHessian::response_tolerance`]).
+    tolerance: f64,
     /// The tenants, borrowed for the point and kept by the caller across
     /// points (a loop's macro iterations): F^I, ppaa and papa on their
     /// host ends, which [`RelaxedHessian::new`] reads them into.
@@ -393,8 +417,102 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             sets: (alpha, beta),
             energies,
             weights,
+            tolerance: TOLERANCE,
             t,
         })
+    }
+
+    /// The same H̃ with its CI response solved to `tolerance` of its
+    /// right-hand side off the roots in place of 1e-8, still at least
+    /// 1e-12 of the whole: tighter makes each product nearer H̃'s, at more
+    /// sweeps of the response.
+    #[debug_requires(
+        tolerance > 0.0 && tolerance < 1.0,
+        "a relative tolerance in (0, 1)"
+    )]
+    #[must_use]
+    pub fn response_tolerance(self, tolerance: f64) -> Self {
+        RelaxedHessian { tolerance, ..self }
+    }
+
+    /// z_c of column `column` of the last product, x its input: `‖x‖ δ`,
+    /// δ the response along `x / ‖x‖` the product kept, every root
+    /// projected out, into `into` in the full layout (`L R`, L the full
+    /// layout's length, root r's from `r L`), PySCF's `gen_g_hop` CI
+    /// coordinates, unweighted. Its part along the roots before the
+    /// projection, `c_s · ‖x‖ δ_r` at `s + R r`, goes into `along`: at
+    /// unequal weights the other roots' part the response carries, the
+    /// rotations among them, and rounding at equal ones. Enqueued on
+    /// gpu0's stream, with one read, of `along`.
+    ///
+    /// # Errors
+    /// An enqueue's, a launch's or the read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it.
+    #[debug_requires(lt!(column, self.t.shape.k), "a column of the layout's block")]
+    #[debug_requires(
+        le!(self.t.shape.full() * self.t.shape.roots, into.len())
+            && eq!(along.len(), self.t.shape.roots * self.t.shape.roots),
+        "into holds the roots' L R and along R²"
+    )]
+    pub fn delta(
+        &mut self,
+        held: &mut Held<'_>,
+        column: usize,
+        into: &mut impl DeviceSliceMut<f64>,
+        along: &mut [f64],
+    ) -> Status {
+        let s = self.t.shape;
+        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri) = (l as i32, r as i32);
+        let Responding {
+            c,
+            delta,
+            plus_minus,
+            projection,
+            h_io,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let norm = h_work[2 * m * m + a * a + 3 * a.pow(4) + column];
+        let gpu = held.gpu(GPU0);
+        let from = part(delta, column * r * l, r * l);
+        gpu.geam(
+            OP_N, OP_N, li, ri, norm, &from, li, 0.0, &from, li, plus_minus, li,
+        )?;
+        let mut overlaps = part_mut(projection, 0, r * r);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ri,
+            ri,
+            li,
+            1.0,
+            &*c,
+            li,
+            &*plus_minus,
+            li,
+            0.0,
+            &mut overlaps,
+            ri,
+        )?;
+        let io = h_io.take().expect("the host end is home");
+        let io = turn_read!(gpu.stream().download(io, &part(&overlaps, 0, r * r))?)?;
+        along.copy_from_slice(&io[..r * r]);
+        *h_io = Some(io);
+        gpu.gemm(
+            OP_N, OP_N, li, ri, ri, -1.0, &*c, li, &overlaps, ri, 1.0, plus_minus, li,
+        )?;
+        let full = s.full() * r;
+        match s.layout {
+            CiLayout::Symmetric => unpack(gpu, s.strings, r, &*plus_minus, into),
+            CiLayout::Full => gpu
+                .stream()
+                .copy_device(&mut part_mut(into, 0, full), &part(plus_minus, 0, full)),
+        }
     }
 }
 
@@ -422,6 +540,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         let (li, ri) = (l as i32, r as i32);
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
+        let tolerance = self.tolerance;
         let Responding {
             c,
             b,
@@ -577,7 +696,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 let (whole, off) = (whole[j * r + root].sqrt(), off[j * r + root].sqrt());
                 match off <= ROUNDOFF * whole {
                     true => 0.0,
-                    false => 1.0 / off.max(ROUNDOFF / TOLERANCE * whole),
+                    false => 1.0 / off.max(ROUNDOFF / tolerance * whole),
                 }
             };
             if (0..k).any(|j| scale(j) > 0.0) {
@@ -636,7 +755,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                     "the CI-relaxed Hessian's response",
                     (&part(rhs, 0, l * k), &*ones),
                     &mut part_mut(x, 0, l * k),
-                    (TOLERANCE, MAX_SWEEPS, false),
+                    (tolerance, MAX_SWEEPS, false),
                     &mut residuals[..k],
                     &mut op,
                 )?;

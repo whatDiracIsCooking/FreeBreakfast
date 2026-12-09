@@ -9,9 +9,10 @@
 //! and the orbital Hessian with the CI relaxed, H's product plus the CI's
 //! response through `fb-ci`'s sigma and RDMs ([`relaxed_hessian`]); and
 //! the two-step, state-averaged CASSCF loop over them ([`solve`]), its
-//! step `fb-orbital-opt`'s TRAH over the CI-relaxed Hessian. The orbitals
-//! are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes over
-//! the pairs.
+//! step `fb-orbital-opt`'s TRAH over the CI-relaxed Hessian; and one
+//! root's Lagrange multipliers over that Hessian, the Z-vector
+//! ([`zvector`]). The orbitals are rotated as `C exp(κ)`, κ unpacked from
+//! the step TRAH takes over the pairs.
 //!
 //! **It knows nothing of a step of the run's graph**: it takes device
 //! slices, the dimensions of the three spaces and, for the Fock, the
@@ -33,6 +34,7 @@ pub mod orbital_pairs;
 pub mod relaxed_hessian;
 pub mod rotation;
 pub mod solve;
+pub mod zvector;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 
