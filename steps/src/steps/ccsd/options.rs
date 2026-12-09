@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use super::CcsdStep;
 use super::cut::Cut;
-use super::gradient::CcsdLambdaStep;
+use super::gradient::{CcsdLambdaStep, CcsdResponseStep};
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
@@ -293,6 +293,78 @@ impl Table for CcsdLambdaTable {
         if self.max_iterations == 0 {
             return Err(Error::config(format!(
                 "{at}: [ccsd_lambda] max_iterations = 0: Λ takes a turn at least"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `[ccsd_response]`: the DF-CCSD gradient's Z-vector, the
+/// `ccsd_response` step's options
+/// ([`CcsdResponseStep`](crate::CcsdResponseStep)), every key at its
+/// default when absent (`docs/ccsd_gradient.md`, "Config"). A tolerance
+/// that is not a positive finite number is refused by setup,
+/// `InvalidConfig` naming the key; an unknown key as parsing refuses one,
+/// naming it and its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{CcsdResponseStep, Config};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// let response = config.options::<CcsdResponseStep>();
+/// assert_eq!((response.tolerance, response.load, response.write), (1e-10, false, None));
+/// let text = format!("{base}[ccsd_response]\ntolerance = 1e-11\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<CcsdResponseStep>().tolerance, 1e-11);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CcsdResponseTable {
+    /// The Z-vector's stopping rule: an absolute bound on the recurrence's
+    /// residual norm, as `[mp2_response]`'s. Default 1e-10.
+    pub tolerance: f64,
+    /// Whether the `ccsd_response` step reads its files from the run's
+    /// input instead of solving: `ccsd_response.json` and its arrays.
+    /// Default false.
+    pub load: bool,
+    /// Whether the `ccsd_response` step writes its files at its end;
+    /// absent, the step's default, false ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Default for CcsdResponseTable {
+    fn default() -> Self {
+        CcsdResponseTable {
+            tolerance: 1e-10,
+            load: false,
+            write: None,
+        }
+    }
+}
+
+impl Table for CcsdResponseTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Refuse a tolerance that is not a positive finite number,
+    /// `InvalidConfig` naming the key at the table's line.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        let at = config
+            .tables
+            .at(CcsdResponseStep::TABLE)
+            .unwrap_or_default();
+        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [ccsd_response] tolerance = {}, which is not a positive finite number",
+                self.tolerance
             )));
         }
         Ok(())

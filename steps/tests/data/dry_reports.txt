@@ -59,6 +59,7 @@ ccsd_lambda: Λ blocks of 4 occupied (B_vv resident), ladder blocks of 4 virtual
 ccsd_lambda: |l1| = 0.000000000000, |l2| = 0.000000000000 after 0 iterations (max |dl| = 0.0e0, |dl| = 0.0e0)
 ccsd_density: dress batches of 116 aux rows, ladder rows of 4 virtuals (B_vv resident), density batches of 116 aux rows
 ccsd_density: tr D = 0.000000000000, E_el = 0.000000000000 hartree; identity 0.0e0 Eh, max |F^g - F^gT| = 0.0e0 (occupied), 0.0e0 (virtual)
+ccsd_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
 == conventional_rhf.toml
 eri: the conventional ERI, G over 300 AO pairs on the host, built in [1] row batches of at most 90000 elements per GPU
 scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
