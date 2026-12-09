@@ -16,8 +16,10 @@
 //! over that Hessian, the Z-vector, and the Hessian's CP columns in one
 //! block solve ([`zvector`]), and with dynamic weights
 //! every root's and the correction their response adds to a functional's
-//! mix ([`dynamic_response`]). The orbitals are rotated
-//! as `C exp(κ)`, κ unpacked from the step TRAH takes over the pairs.
+//! mix ([`dynamic_response`]), and a state average's parameter third
+//! derivative along a fixed z as an action ([`third_derivative`]). The
+//! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
+//! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
 //! `fb-steps`' `[casci]`, so the steps hold their wiring alone.
 //!
@@ -48,6 +50,7 @@ pub mod orbital_pairs;
 pub mod relaxed_hessian;
 pub mod rotation;
 pub mod solve;
+pub mod third_derivative;
 pub mod zvector;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};

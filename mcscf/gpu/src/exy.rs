@@ -296,7 +296,7 @@ pub struct Connection<'a> {
 /// D and Γ over the `n_core + n_act` occupied orbitals of the functional
 /// `E_ω(γ, Γ)` into `d` (`o²`) and `gamma_occ` (`o⁴` at `p + o (q + o (r +
 /// o s))`), 8-fold symmetrized, through `raw` (`o⁴`).
-fn occupied_rdms(
+pub(crate) fn occupied_rdms(
     (n_core, n_act): (usize, usize),
     (gamma, gamma2, omega): (&[f64], &[f64], f64),
     (d, gamma_occ, raw): (&mut [f64], &mut [f64], &mut [f64]),
