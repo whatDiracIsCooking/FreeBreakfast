@@ -379,8 +379,13 @@ name = "fb-mcscf"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-basis",
  "fb-core",
  "fb-core-gpu",
+ "fb-integrals",
+ "fb-integrals-host",
+ "fb-io",
+ "serde_json",
 ]
 
 [[package]]

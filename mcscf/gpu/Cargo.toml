@@ -1,6 +1,6 @@
 [package]
 name = "fb-mcscf"
-description = "mcscf/gpu: the CASSCF's orbital side on gpu0, from plain device arrays: the packed order of the non-redundant orbital pairs (core-active, core-virtual, active-virtual), pack and unpack between it and the full nmo x nmo matrix, and the rotation exp(kappa) of a full real antisymmetric kappa by one syevd; it knows nothing of a basis, the CI or a step"
+description = "mcscf/gpu: the CASSCF's orbital side on gpu0: the packed order of the non-redundant orbital pairs (core-active, core-virtual, active-virtual), pack and unpack between it and the full nmo x nmo matrix, the rotation exp(kappa) of a full real antisymmetric kappa by one syevd, and the energy, the inactive, active and generalized Fock matrices and the orbital gradient at fixed orbitals and RDMs over the SCF's EriManager; it knows nothing of the CI or a step"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,10 +9,26 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# The pairs' and the rotation's contracts.
+# The pairs', the rotation's and the Fock's contracts.
 contracts.workspace = true
+# The orbital basis the Fock's J/K pass takes.
+fb-basis.workspace = true
 # gpu0's guarded BLAS and eigensolve, the zero, the copies and their
 # `Pending`, the device slices, and the rotation's one read.
 fb-core-gpu.workspace = true
 # The error value, and the value checks of the contracts.
 fb-core.workspace = true
+# The manager whose J/K pass of the core F^I is, and the active-space
+# integrals the Fock reads (`fock::build`).
+fb-integrals.workspace = true
+
+[dev-dependencies]
+# The Fock's case over a real manager (`tests/fock_device.rs`): B read back
+# whole (`b_whole`) for the host's dense formulas.
+fb-integrals = { workspace = true, features = ["test-support"] }
+# The fit's metric on the host.
+fb-integrals-host.workspace = true
+# The bases by name and the committed orbitals and RDMs.
+fb-io.workspace = true
+# `casscf_fock.json` and `casscf_df.json`.
+serde_json.workspace = true
