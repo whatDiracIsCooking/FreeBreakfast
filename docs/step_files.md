@@ -30,6 +30,7 @@ kind ([`step.tmp.md`](step.tmp.md), "Targets and intermediates").
 | `load` | each step's table | False by default. True: read this step's files from `input` instead of doing the work |
 | `write` | each step's table | Whether the step writes its files. The default is the step's own ("What is written", below) |
 | `type` | `[guess]` | `"sad"` (default) or `"orbitals"` ("The guess's paths", below) |
+| `start` | `[casscf]` | `"scf"` (default) or `"input"` ("The CASSCF's start", below) |
 
 - **The tables are the request; there is no `calculation` key**, and one
   is refused by name at its line, naming the tables that replace its value
@@ -170,6 +171,7 @@ which is why a load needs no path.
 | `mp2_hessian` | `hessian.json`, `hessian.npy` | under `[mp2]` with `[hessian]` | Fortran (symmetric, so its rows' order too) | The DF-MP2 Hessian, `3 n_atom × 3 n_atom`, as `hessian`'s ([`mp2_hessian.md`](mp2_hessian.md), "Config"). A load reads `asymmetry`, `sum_rule` and `gradient_max_abs` from `hessian.json`; `cphf`, `z_vector` (`sweeps`, `residual`), `frequencies`, `intensities`, `dipole_derivative` (`3 n_atom` rows of three, e), `polarizability` (three rows of three, bohr³, [`mp2_hessian.md`](mp2_hessian.md), "The polarizability") and `terms` (`explicit`, `amplitudes` and `response`) are a report's: a loaded step takes the CPHF's record from `hessian_response` and the Z-vector's from `mp2_response`, which still run, forms the dipole derivative and the polarizability again from them and `mp2_hessian_response`, and runs the harmonic analysis again on the total it read. A load beside `[hessian] terms` is refused |
 | `mp2_hessian_response` | `mp2_response_hessian.npy`, `mp2_response_field.npy` | no | C | The DF-MP2 Hessian's response part's eight terms, `first_order_y`, `first_order_fock`, `energies_and_w`, `skeleton_fock`, `derivative_jk_p`, `store_of_gamma`, `rotated_gamma` and `response_densities`, `8 × 3 n_atom × 3 n_atom`, row x the perturbation's; the part their sum (`docs/mp2_hessian.md`, "The Hessian"); and the same terms at a field component c the second perturbation, `8 × (3 n_atom + 3) × 3`, the first a nuclear coordinate x, the dipole derivative's ("The dipole derivative"), then a field component d, the polarizability's ("The polarizability"); a load reads both |
 | `casci` | `casci.json`, `casci_rdm1.npy` | yes | C | Each root's spin-summed 1-RDM over the active orbitals, `nroots × ncas × ncas`. `casci.json` holds `ncas`, `nelecas` and `n_core`, which a load holds to `[casci]`'s and refuses otherwise, and `core_energy` (E_core, nuclear repulsion included), `energies`, `spin_squares`, `natural_occupations` (each root's, descending) and `iterations` (the Davidson's), which a load reads. The CI vectors are not written |
+| `casscf` | `casscf.json`, `casscf_orbitals.npy`, `casscf_orbital_energies.npy`, `casscf_ci.npy`, `casscf_rdm1.npy` | yes | Fortran (`casscf_orbitals.npy`, `casscf_orbital_energies.npy`, `casscf_ci.npy`); C (`casscf_rdm1.npy`) | The canonical orbitals, core, active and virtual, `n_ao × n_ao`, and their energies, `n_ao`: the state-averaged Fock's eigenvalues over the core and the virtuals, its diagonal over the active orbitals ([`casscf.md`](casscf.md), "What a run writes"); the roots' CI vectors, `dim × nroots`, root r the column r in `fci.direct_spin1`'s layout; each root's spin-summed 1-RDM, `nroots × ncas × ncas`. C and the CI vectors live on gpu0 alone and are downloaded when the step writes. `casscf.json` holds `ncas`, `nelecas` and `n_core`, which a load holds to `[casscf]`'s and refuses otherwise, and `energy` (the weighted), `energies`, `spin_squares`, `weights`, `gradient_norm` (‖g‖ over the final CI), `macro_iterations`, `hessian_products` and `jk_passes`, which a load reads. The orbitals and the CI are also a later run's start ("The CASSCF's start") |
 | `mo_store` | `mo_store_oo.npy`, `mo_store_vo.npy`, `mo_store_vv.npy` | no | Fortran | The MO store's blocks `(ij\|Q)`, `(ai\|Q)` and `(ab\|Q)`, each `n_pair × n_aux`, the rows' bytes as they are, so numpy's transpose is PySCF's transformed `cderi`. Written and loaded only where the plan holds the store: under the Hessians' calculations with `[scf.response] mo_store_product` (the default) or `explicit_orbital_hessian`; a `[mo_store]` where neither is on is refused at planning time ([`memory.md`](memory.md), "The MO store"). A load needs `[scf] load` from the same run, refused at setup without it: the blocks are in the writer's orbitals, whose signs another SCF need not share |
 
 - **Each `.npy` is in the order its `Output` holds it**, the table's
@@ -366,6 +368,31 @@ guess.
   The SAD path, a loaded guess and the closed shell are unchanged.
 - **There is no `from` key**: an external density is loaded as
   `guess.npy`, and `from` is refused as any unknown key is.
+
+## The CASSCF's start
+
+`[casscf] start = "input"` starts the loop from an earlier run's
+`casscf_orbitals.npy` and `casscf_ci.npy`, read from `input`: a tighter
+convergence, more roots' weights changed, a restart. It is a start, not a
+load: the loop runs from it, and the step writes its own files.
+
+- **The orbitals take the SCF's place in the selection**: `active` and
+  the core index the file's columns. Left out, `active` is the frontier,
+  which over a CASSCF's own file is its core and active columns as they
+  were, so the CI carries over too: the same determinant space in the
+  same orbital order, its vectors the first CI's guess. From its own files
+  a run starts converged, and stops in the loop's fewest macro
+  iterations, two.
+- **Size check only**, as a load's: the orbitals `n_ao × n_ao` and the CI
+  `dim × nroots` at this config's space. The file's orbitals are taken as
+  they are, so the same geometry's; carrying them to another geometry
+  (the C++ tree's Löwdin orthonormalization in the new overlap) is not
+  built.
+- **Refusals at setup**, each a config error naming `[casscf] start =
+  "input"`: no `input`, either file missing or of another shape, and
+  `load = true` beside it.
+- The SCF still runs: the selection reads its electron counts, and its
+  occupations pick the core.
 
 ## The round-trip tests
 

@@ -1,0 +1,162 @@
+//! `[casscf]` with no device (tier 3, `docs/casscf.md`, "Config"): the
+//! plan and the config's and the plan's refusals, each an `Error` value
+//! from setup or a dry budget.
+//!
+//! - Water's CAS(4,4) plans the chain to the SCF and `casscf`, the run's
+//!   method, and budgets dry.
+//! - A `nelecas` and multiplicity that do not fit `ncas`, `InvalidConfig`
+//!   naming `[casscf] nelecas`, at setup, before anything is allocated.
+//! - `weights` that are no average, `InvalidConfig` naming `[casscf]
+//!   weights`, and the loop's bars out of range.
+//! - `start = "input"` with no `input`, beside `load`, and with its files
+//!   missing, each `InvalidConfig` naming the key.
+//! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
+//! - A property table under `[casscf]`, which implements none,
+//!   `InvalidConfig` naming the property and the method.
+
+mod common;
+
+use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core_gpu::budget::Backing;
+use fb_steps::{CasscfStep, Config, Run, run};
+
+/// Water in cc-pVDZ, `molecule` appended to `[molecule]`, `eri` the
+/// `[eri]` table's keys and `tables` after them.
+fn text(molecule: &str, eri: &str, tables: &str) -> String {
+    format!(
+        "[molecule]\nxyz = \"h2o.xyz\"\n{molecule}[basis]\nname = \"cc-pvdz\"\n[eri]\n{eri}\
+         {tables}"
+    )
+}
+
+/// `text`'s run on a dry budget.
+fn dry(molecule: &str, eri: &str, tables: &str) -> Result<Run> {
+    let mut config = Config::parse(&text(molecule, eri, tables), &common::geometry(""))?;
+    config.output = None;
+    run(config, Backing::Dry)
+}
+
+/// The error of `result`, which is refused.
+fn refused(what: &str, result: Result<Run>) -> Error {
+    let Err(error) = result else {
+        panic!("{what} is refused");
+    };
+    println!("{what}: {error}");
+    error
+}
+
+const FITTED: &str = "aux_basis = \"cc-pvdz-jkfit\"\n";
+
+/// The example's CAS(4,4) plans `casscf` after the SCF and budgets dry.
+#[test]
+fn waters_casscf_plans_and_budgets() {
+    let tables = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\nweights = [0.7, 0.3]\n";
+    let run = dry("", FITTED, tables).unwrap();
+    for step in ["scf", "eri", "casscf"] {
+        assert!(run.table.contains(step), "{step}: {}", run.table);
+    }
+    // A dry budget allocates nothing: the roots are charged, not made.
+    assert!(run.plan.output(CasscfStep).energies().is_empty());
+}
+
+/// A `nelecas` and multiplicity that do not fit `ncas` are refused at
+/// setup, naming the key: an odd count at a singlet, two unpaired
+/// electrons over one, and N_alpha past `ncas`.
+#[test]
+fn a_nelecas_that_does_not_fit_is_refused_naming_the_key() {
+    let cases = [
+        ("", "ncas = 4\nnelecas = 3\n"),
+        ("multiplicity = 3\n", "ncas = 4\nnelecas = 0\n"),
+        ("multiplicity = 5\n", "ncas = 3\nnelecas = 4\n"),
+    ];
+    for (molecule, keys) in cases {
+        let error = refused(keys, dry(molecule, FITTED, &format!("[casscf]\n{keys}")));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(error.message.contains("[casscf] nelecas"), "{error}");
+        assert!(
+            error.message.contains("config:"),
+            "at the table's line: {error}"
+        );
+    }
+}
+
+/// Weights that are no average of `nroots`, and the loop's bars out of
+/// range, are refused at setup naming the key.
+#[test]
+fn the_weights_and_the_bars_are_refused_naming_the_key() {
+    let space = "[casscf]\nncas = 4\nnelecas = 4\n";
+    let cases = [
+        ("nroots = 2\nweights = [0.5]\n", "[casscf] weights"),
+        ("nroots = 2\nweights = [1.2, -0.2]\n", "[casscf] weights"),
+        ("nroots = 2\nweights = [0.6, 0.3]\n", "[casscf] weights"),
+        ("conv_tol = 0.0\n", "[casscf] conv_tol"),
+        ("conv_tol_grad = -1e-6\n", "[casscf] conv_tol"),
+        ("max_cycle = 0\n", "max_cycle"),
+        ("nroots = 0\n", "[casscf] nroots"),
+    ];
+    for (keys, want) in cases {
+        let error = refused(keys, dry("", FITTED, &format!("{space}{keys}")));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(error.message.contains(want), "{error}");
+    }
+}
+
+/// `start = "input"` is refused with no `input`, beside `load`, and with
+/// its files missing, each naming the key.
+#[test]
+fn a_start_from_input_is_refused_without_its_files() {
+    let start = "[casscf]\nncas = 4\nnelecas = 4\nstart = \"input\"\n";
+    let error = refused("no input", dry("", FITTED, start));
+    assert!(error.message.contains("no input is set"), "{error}");
+    let error = refused(
+        "beside load",
+        dry("", FITTED, &format!("{start}load = true\n")),
+    );
+    assert!(error.message.contains("beside load"), "{error}");
+    let empty = common::fresh_output("casscf_start_empty");
+    std::fs::create_dir(&empty).unwrap();
+    let mut config = Config::parse(&text("", FITTED, start), &common::geometry("")).unwrap();
+    (config.output, config.input) = (None, Some(empty));
+    let error = refused("no files", run(config, Backing::Dry));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.contains("[casscf] start = \"input\"")
+            && error.message.contains("casscf_orbitals.npy")
+            && error.message.contains("missing"),
+        "{error}"
+    );
+}
+
+/// `[eri] mode = "conventional"` is refused `Unsupported`, naming the key:
+/// the CASSCF is density-fitted alone.
+#[test]
+fn the_conventional_eri_is_refused_naming_the_key() {
+    let error = refused(
+        "conventional",
+        dry(
+            "",
+            "mode = \"conventional\"\n",
+            "[casscf]\nncas = 4\nnelecas = 4\n",
+        ),
+    );
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(
+        error.message.contains("[eri] mode = \"conventional\""),
+        "{error}"
+    );
+}
+
+/// A property table under `[casscf]`, which implements none, is refused
+/// naming the property and the method.
+#[test]
+fn a_property_of_the_casscf_is_refused() {
+    let error = refused(
+        "[gradient]",
+        dry("", FITTED, "[casscf]\nncas = 4\nnelecas = 4\n[gradient]\n"),
+    );
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.contains("[gradient]") && error.message.contains("casscf"),
+        "{error}"
+    );
+}

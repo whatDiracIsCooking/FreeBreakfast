@@ -152,9 +152,9 @@ Two facts of a method are all a step needs:
   milestone's. **Until its property traits exist, a flat property table
   maps to its target step in one function**, a `match` on the run's
   method: `[gradient]` to `gradient` under the SCF and to `mp2_gradient`
-  under MP2. Under the CASCI (`[casci]`, #3064), which implements no
-  property, every flat property table is refused by the missing-property
-  message.
+  under MP2. Under the CASCI (`[casci]`, #3064) and the CASSCF
+  (`[casscf]`, #3067), which implement no property, every flat property
+  table is refused by the missing-property message.
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,
   their own options, the same meaning under any run's method.
@@ -197,7 +197,7 @@ load = true
 
 | Spelling | What it names | Examples |
 |---|---|---|
-| Method table | Selects the method and requests its energy. Never implied: an SCF run writes `[scf]` | `[scf]`, `[mp2]`, `[casci]` |
+| Method table | Selects the method and requests its energy. Never implied: an SCF run writes `[scf]` | `[scf]`, `[mp2]`, `[casci]`, `[casscf]` |
 | Flat property table | A property of the run's method | `[gradient]`, `[hessian]`, `[cubic]`, `[multipoles]` |
 | Dotted table | A step bound to that method's solution | `[scf.stability]`, `[scf.localization]` |
 | Flat intermediate table | With a method table: tunes, loads or writes a step the plan already holds. With none: requests the step | `[eri]`, `[orthogonalizer]` |
@@ -632,7 +632,8 @@ types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
 `File::record` (#2921); MP2's eleven, `mp2_pairs`, `mp2`, the
 gradient's five and the Hessian's four (#2918); and the DF-RHF
 gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
-`hessian` and `hessian_response` (#2916); and `casci`, born so (#3064). The bus says which
+`hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
+so (#3064, #3067). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.

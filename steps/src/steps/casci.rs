@@ -12,16 +12,15 @@
 //! `casci_rdm1.npy`, each root's 1-RDM, `nroots × ncas × ncas`.
 
 pub mod options;
-mod tenants;
 
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
-use fb_core_gpu::device::{part, part_mut, split_at_mut};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
+use fb_integrals::df_eri::EriManager;
+use fb_mcscf::casci;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -31,13 +30,6 @@ use crate::steps::scf::ScfStep;
 use crate::steps::selection::Space;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
 use options::{RDM1, RECORD, record, report, set_record};
-use tenants::Tenants;
-
-/// The CI's relative residual tolerance: its floor, at which a CASCI's one
-/// solve is made (`docs/casscf.md`, "The loop").
-const CI_TOLERANCE: f64 = 1e-12;
-/// The CI's most Davidson iterations, the C++ tree's.
-const CI_ITERATIONS: usize = 100;
 
 /// The CASCI (`[casci]`), the run's method: `casci`, after the SCF, RHF or
 /// ROHF, an all-GPU step that reaches the other GPUs through the
@@ -148,7 +140,7 @@ impl Step<MainBus> for CasciStep {
         }
     }
 
-    /// Its scratch on gpu0 (the module's `Tenants`), the manager's lock and every
+    /// Its scratch on gpu0 (the module's `layout`), the manager's lock and every
     /// GPU's; in the `Output`, the strings, the sigma's table and the
     /// manager call's scratch on gpu0, and the roots on the heap.
     ///
@@ -195,20 +187,20 @@ impl Step<MainBus> for CasciStep {
             sets,
             strings,
         };
-        let t = Tenants::new((n, q), (n, a, r), &out, |k| shared.syevd_lwork(budget, k))?;
-        budget.scratch(GPU0, Kind::Device, t.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
+        budget.scratch(GPU0, Kind::Device, l.device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, l.pinned.bytes());
         lock_eri_and_every_gpu(budget);
         Ok(out)
     }
 
-    /// The class doc's three stages.
+    /// The class doc's three stages, the orbitals put in the space's order
+    /// here and the rest [`fb_mcscf::casci`]'s.
     ///
     /// # Errors
     /// The manager's call's, the solver's (`MaxIterationsExceeded`, a root
     /// of the wrong spin), a copy's or a launch's failure; `Numerical` for
     /// a `syevd` flag.
-    #[allow(clippy::too_many_lines, reason = "the three stages, in order")]
     fn compute(
         out: &mut CasciOutput,
         view: &View<'_, MainBus, Self>,
@@ -217,126 +209,40 @@ impl Step<MainBus> for CasciStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let dims = &shared.dims;
-        let (n, q, r) = (dims.n_ao, dims.eri.n_aux, shared.options::<Self>().nroots);
-        let (nc, a) = (out.space.n_core, out.space.n_act);
-        let dim = out.sigma.dim(CiLayout::Full);
+        let n = shared.dims.n_ao;
         let (scf, h) = (view.read(ScfStep), view.read(CoreHamiltonianStep));
         let eri = view.read(EriStep);
         let manager = eri.fitted()?;
-        let t = Tenants::new((n, q), (n, a, r), out, |k| held.gpu(GPU0).syevd_lwork(k))?;
+        let l = layout(shared, out, |k| held.gpu(GPU0).syevd_lwork(k))?;
 
-        // The orbitals in the space's order, the strings, the integrals.
-        let mut c = scratch.device(GPU0, t.c);
+        // The orbitals in the space's order, and the strings.
+        let mut c = scratch.device(GPU0, l.c);
         {
             let stream = held.gpu(GPU0).stream();
             out.space.rotate(stream, n, scf.c_device(), &mut c)?;
             let (alpha, beta) = &mut out.strings;
-            drop(alpha.upload(stream, &out.sets.0, scratch.pinned(GPU0, t.h_strings.0))?);
+            drop(alpha.upload(stream, &out.sets.0, scratch.pinned(GPU0, l.h_strings.0))?);
             if let Some(beta) = beta {
-                drop(beta.upload(stream, &out.sets.1, scratch.pinned(GPU0, t.h_strings.1))?);
+                drop(beta.upload(stream, &out.sets.1, scratch.pinned(GPU0, l.h_strings.1))?);
             }
         }
-        let mut integrals = scratch.device(GPU0, t.integrals);
-        let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
-        let mut slab = scratch.pinned(GPU0, t.slab);
-        {
-            let (h_eff, eri) = split_at_mut(&mut integrals, a * a);
-            let mut into = ActiveSpaceInto {
-                h_eff,
-                eri,
-                ppaa: part_mut(&mut ppaa, 0, n * n * a * a),
-                papa: part_mut(&mut papa, 0, n * n * a * a),
-            };
-            out.core_energy = manager.active_space(
-                &dims.eri,
-                &shared.basis,
-                held,
-                (part(h.h(), 0, n * n), part(&c, 0, n * n), n),
-                (nc, a),
-                shared.e_nuc,
-                (&mut out.work, &mut slab),
-                &mut into,
-            )?;
-        }
-        // The CI's first turn reads its integrals: (tu|vw) column-major is
-        // its row-major (wv|ut), the same element by the 8-fold symmetry.
-        let stream = held.gpu(GPU0).stream();
-        let ints = part(&integrals, 0, a * a + a.pow(4));
-        let host = turn_read!(stream.download(scratch.pinned(GPU0, t.h_integrals), &ints)?)?;
-        let (h_eff, eri) = host.split_at(a * a);
-        let staging = scratch.pinned(GPU0, t.staging);
-        drop(
-            out.sigma
-                .set_integrals(stream, out.core_energy, h_eff, eri, staging)?,
-        );
-
-        // The roots.
         let (alpha, beta) = (&out.strings.0, out.strings.1.as_ref());
-        let sets = (alpha, beta.unwrap_or(alpha));
-        let mut vectors = scratch.device(GPU0, t.vectors);
-        let mut solving = t.solver.carve(scratch);
-        let limits = (CI_TOLERANCE, CI_ITERATIONS);
-        let roots = solving.solve(held, &out.sigma, sets, limits, None, &mut vectors)?;
-
-        // Each root's γ, and its eigenvalues from a copy.
-        let gpu = &*held.gpu(GPU0);
-        let (mut results, mut eigen) = (
-            scratch.device(GPU0, t.results),
-            scratch.device(GPU0, t.eigen),
-        );
-        let mut rdm = scratch.device(GPU0, t.rdm);
-        let (mut work, mut info) = (scratch.device(GPU0, t.work), scratch.device(GPU0, t.info));
-        for k in 0..r {
-            let ck = part(&vectors, k * dim, dim);
-            let mut gamma = part_mut(&mut results, k * a * a, a * a);
-            out.sigma.rdm1(
-                gpu,
-                sets.0,
-                sets.1,
-                CiLayout::Full,
-                &ck,
-                &mut gamma,
-                &mut rdm,
-            )?;
-        }
-        gpu.stream()
-            .copy_device(&mut eigen, &part(&results, 0, r * a * a))?;
-        for k in 0..r {
-            let (mut ek, mut wk) = (
-                part_mut(&mut eigen, k * a * a, a * a),
-                part_mut(&mut results, r * a * a + k * a, a),
-            );
-            gpu.syevd(
-                a,
-                &mut ek,
-                &mut wk,
-                &mut work,
-                &mut part_mut(&mut info, k, 1),
-            )?;
-        }
-        let read = (gpu.stream())
-            .download(
-                scratch.pinned(GPU0, t.h_results),
-                &part(&results, 0, r * a * (a + 1)),
-            )?
-            .join(
-                gpu.stream()
-                    .download(scratch.pinned(GPU0, t.h_info), &part(&info, 0, r))?,
-            )?;
-        let (host, flags) = solver_flag!(read)?;
-        if let Some((k, flag)) = flags.iter().enumerate().find(|(_, f)| **f != 0) {
-            return Err(Error::numerical(format!(
-                "casci: root {k}'s 1-RDM eigensolve returned flag {flag}"
-            )));
-        }
-        out.rdm1.copy_from_slice(&host[..r * a * a]);
-        for k in 0..r {
-            let w = &host[r * a * a + k * a..][..a];
-            for (o, x) in out.occupations[k * a..][..a].iter_mut().zip(w.iter().rev()) {
-                *o = *x;
-            }
-        }
+        let mut body = l.body.carve(scratch);
+        let (core_energy, roots) = body.solve(
+            manager,
+            (&shared.dims.eri, &shared.basis),
+            held,
+            (
+                part(h.h(), 0, n * n),
+                part(&c, 0, n * n),
+                shared.e_nuc,
+                &mut out.work,
+            ),
+            &mut out.sigma,
+            (alpha, beta.unwrap_or(alpha)),
+            (&mut out.rdm1, &mut out.occupations),
+        )?;
+        out.core_energy = core_energy;
         out.energies.copy_from_slice(&roots.energies);
         out.spin_squares.copy_from_slice(&roots.spin_squares);
         out.iterations = roots.iterations;
@@ -365,6 +271,53 @@ impl Step<MainBus> for CasciStep {
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
+}
+
+/// The step's scratch on gpu0: the ordered C, then the body's
+/// ([`fb_mcscf::casci::Spans`]); pinned, the strings' staging, then the
+/// body's.
+struct Tenants {
+    device: Layout,
+    pinned: Layout,
+    c: Span<f64>,
+    h_strings: (Span<u64>, Span<u64>),
+    body: casci::Spans,
+}
+
+/// [`Tenants`] over `out`'s space; `lwork` is syevd's work at an order on
+/// gpu0.
+///
+/// # Errors
+/// The solver's refusal of the roots; `lwork`'s.
+fn layout(
+    shared: &Shared,
+    out: &CasciOutput,
+    lwork: impl FnMut(usize) -> Result<usize>,
+) -> Result<Tenants> {
+    let (dims, space) = (&shared.dims, &out.space);
+    let (n, r) = (dims.n_ao, shared.options::<CasciStep>().nroots);
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let c = device.span(n * n);
+    let h_strings = (
+        pinned.span(DeviceStringSet::staging_len(&out.sets.0)),
+        pinned.span(DeviceStringSet::staging_len(&out.sets.1)),
+    );
+    let body = casci::Spans::new(
+        &mut device,
+        &mut pinned,
+        &dims.eri,
+        (&out.sigma, &out.sets.0, &out.sets.1),
+        (n, space.n_core, space.n_act),
+        r,
+        lwork,
+    )?;
+    Ok(Tenants {
+        device,
+        pinned,
+        c,
+        h_strings,
+        body,
+    })
 }
 
 /// `casci.json` and `casci_rdm1.npy` (the module doc's "Its files").

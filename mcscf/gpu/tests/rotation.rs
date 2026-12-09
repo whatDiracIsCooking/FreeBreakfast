@@ -2,8 +2,10 @@
 //! antisymmetric κ, orthogonal and equal to its Taylor series.
 
 #![allow(
+    clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
+    reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
+              not a task"
 )]
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};

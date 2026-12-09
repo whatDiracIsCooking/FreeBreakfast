@@ -32,6 +32,7 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
+use crate::steps::casscf::{CasscfOutput, CasscfStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
@@ -966,6 +967,7 @@ pub struct MainBus {
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) casci: Slot<CasciOutput>,
+    pub(crate) casscf: Slot<CasscfOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1083,7 +1085,7 @@ impl MainBus {
             if config.written::<Mp2Step>() {
                 fb_mp2::check_library().map_err(Error::gpu)?;
             }
-            if config.written::<CasciStep>() {
+            if config.written::<CasciStep>() || config.written::<CasscfStep>() {
                 fb_ci::check_library().map_err(Error::gpu)?;
             }
             let seen = fb_core_gpu::device::device_count()?;
@@ -1153,6 +1155,7 @@ impl MainBus {
             hessian_response: Slot::new(),
             stability: Slot::new(),
             casci: Slot::new(),
+            casscf: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),

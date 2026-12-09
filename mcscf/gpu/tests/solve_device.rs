@@ -358,7 +358,9 @@ impl SolveS {
             (sigma, &s.alpha, &s.beta),
             (r.n_mo, r.n_core, r.n_act),
             r.weights.len(),
-            |order| match order == r.n_mo {
+            // The loop's order or a canonical space's, under it: `lwork`
+            // is the largest over them.
+            |order| match order <= r.n_mo {
                 true => Ok(s.lwork),
                 false => Err(Error::config(format!("no syevd at order {order}"))),
             },
@@ -588,7 +590,11 @@ fn run(name: &str) -> Plan<Run> {
     let lwork = {
         let gpu = GpuResources::new(0, 0);
         let gpu = gpu.lock().unwrap();
-        gpu.syevd_lwork(case.n_mo).unwrap()
+        // The loop's order, and the canonical core's and virtuals'.
+        let virtuals = case.n_mo - case.n_core - case.n_act;
+        let orders = [case.n_mo, case.n_core, virtuals].into_iter();
+        let orders = orders.filter(|&k| k > 0);
+        fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
     let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();

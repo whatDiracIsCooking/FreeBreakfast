@@ -1,0 +1,19 @@
+# The state-averaged DF-CASSCF of water in cc-pVDZ: CAS(4,4) over the
+# frontier orbitals of the DF-RHF's own fit in cc-pVDZ-JKFIT, the two lowest
+# singlets at unequal weights. Writes what casscf.toml writes, its files
+# holding both roots.
+
+[molecule]
+xyz = "water.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 4
+nelecas = 4
+nroots = 2
+weights = [0.7, 0.3]

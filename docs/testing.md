@@ -1122,6 +1122,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/solve_device.rs`), the CASSCF loop on `casscf_df.json`'s six
   cc-pVDZ cases in turn, each to PySCF's DF-CASSCF;
   `h2o_631g_reaches_pyscfs_df_casscf` is its fast representative.
+- `fb-steps`' `the_rohf_starts_reach_pyscfs_df_casscf`
+  (`tests/casscf_device.rs`), `[casscf]` from the DF-ROHF of NH₂'s
+  doublet and CH₂'s triplet in cc-pVDZ in turn, each chain to PySCF's
+  DF-CASSCF; `h2o_631g_reaches_pyscfs_df_casscf` there is its fast
+  representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

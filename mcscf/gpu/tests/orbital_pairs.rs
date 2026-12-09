@@ -4,8 +4,10 @@
 //! exactly, since both are copies.
 
 #![allow(
+    clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
+    reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
+              not a task"
 )]
 
 use fb_core::error_handling::ErrorKind;
