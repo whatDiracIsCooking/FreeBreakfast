@@ -608,3 +608,465 @@ fn a_grant_a_byte_under_the_least_is_refused() {
         assert!(message.contains(&named), "{message}");
     }
 }
+
+/// Λ1's `n_aux`, frozen, active and virtual counts: a frozen orbital, so
+/// the commutator's frozen rows and columns are in it.
+const DIMS1: (usize, usize, usize, usize) = (10, 1, 3, 5);
+
+/// Λ1's operands on the host: a seeded B over every orbital, symmetric in
+/// its two, `[Q, p, q]`; h, symmetric; `t1` and `λ1`; `t2` and `λ2` with
+/// the pair symmetry.
+struct Inputs1 {
+    b: Vec<f64>,
+    h: Vec<f64>,
+    t1: Vec<f64>,
+    t2: Vec<f64>,
+    l1: Vec<f64>,
+    l2: Vec<f64>,
+}
+
+fn inputs1() -> Inputs1 {
+    let (q, f, o, v) = DIMS1;
+    let n = f + o + v;
+    let sym = |x: Vec<f64>, k: usize| {
+        let mut out = x.clone();
+        for r in 0..k {
+            for p in 0..n {
+                for s in 0..n {
+                    out[(r * n + p) * n + s] =
+                        0.5 * (x[(r * n + p) * n + s] + x[(r * n + s) * n + p]);
+                }
+            }
+        }
+        out
+    };
+    Inputs1 {
+        b: sym(seeded(q * n * n, 61, 1.0), q),
+        h: sym(seeded(n * n, 67, 1.0), 1),
+        t1: seeded(o * v, 71, 0.1),
+        t2: paired(73),
+        l1: seeded(o * v, 79, 0.5),
+        l2: paired(83),
+    }
+}
+
+/// The host's g1, `o × v`, and the largest elements of the commutator's
+/// operands, 𝒯(h), D̃, B̃ and Γ̃3: `equations` of
+/// `ccsd_gradient_dense.py`, einsum by einsum, Γ̃3 every block but the
+/// active-virtual one, which the commutator's virtual-occupied element
+/// does not read.
+#[allow(
+    clippy::too_many_lines,
+    reason = "every einsum of the script, in order"
+)]
+fn host1(x: &Inputs1) -> (Vec<f64>, [f64; 4]) {
+    let (q, f, o, v) = DIMS1;
+    let (no, n) = (f + o, f + o + v);
+    let e = |spec: &str, ops: &[(&[f64], &[usize])]| einsum(spec, ops).0;
+    let t4 = [o, o, v, v];
+    let (nn, qnn) = ([n, n], [q, n, n]);
+    let mut x_m = vec![0.0; n * n];
+    let mut y_m = vec![0.0; n * n];
+    for p in 0..n {
+        x_m[p * n + p] = 1.0;
+        y_m[p * n + p] = 1.0;
+    }
+    for i in 0..o {
+        for a in 0..v {
+            x_m[(no + a) * n + f + i] = -x.t1[a + v * i];
+            y_m[(no + a) * n + f + i] = x.t1[a + v * i];
+        }
+    }
+    let bh = e("pr,Qrs,sq->Qpq", &[(&x_m, &nn), (&x.b, &qnn), (&y_m, &nn)]);
+    let hh = e("pr,rs,sq->pq", &[(&x_m, &nn), (&x.h, &nn), (&y_m, &nn)]);
+    let blk = |t: &[f64], r: (usize, usize), c: (usize, usize)| {
+        let mut out = Vec::with_capacity(q * r.1 * c.1);
+        for qq in 0..q {
+            for p in r.0..r.0 + r.1 {
+                for s in c.0..c.0 + c.1 {
+                    out.push(t[(qq * n + p) * n + s]);
+                }
+            }
+        }
+        out
+    };
+    let (occ, act, vir) = ((0, no), (f, o), (no, v));
+    let dh: Vec<f64> = (0..q)
+        .map(|qq| (0..no).map(|k| bh[(qq * n + k) * n + k]).sum())
+        .collect();
+    let (bov, boo, bvv) = (blk(&bh, act, vir), blk(&bh, act, act), blk(&bh, vir, vir));
+    let (qov, qoo, qvv) = ([q, o, v], [q, o, o], [q, v, v]);
+    let bvo = blk(&bh, vir, act);
+    let qvo = [q, v, o];
+    let u: Vec<f64> = (0..o * o * v * v)
+        .map(|y| {
+            let (ij, a, b) = (y / (v * v), y / v % v, y % v);
+            2.0 * x.t2[y] - x.t2[(ij * v + b) * v + a]
+        })
+        .collect();
+    let lb: Vec<f64> = x.l2.iter().map(|y| 2.0 * y).collect();
+    let phi_vv = e("ijab,ijac->bc", &[(&lb, &t4), (&x.t2, &t4)]);
+    let phi_oo: Vec<f64> = (e("ijab,ikab->kj", &[(&lb, &t4), (&x.t2, &t4)]).iter())
+        .map(|y| -y)
+        .collect();
+    let i1 = {
+        let a = e("ijab,kjbc->kiac", &[(&lb, &t4), (&x.t2, &t4)]);
+        let b = e("ijba,kjbc->kiac", &[(&lb, &t4), (&x.t2, &t4)]);
+        a.iter()
+            .zip(&b)
+            .map(|(a, b)| -0.5 * a - b)
+            .collect::<Vec<_>>()
+    };
+    let i2: Vec<f64> = (e("ijab,jkbc->aikc", &[(&lb, &t4), (&u, &t4)]).iter())
+        .map(|y| 0.5 * y)
+        .collect();
+    let wh = e("ijab,klab->klij", &[(&x.l2, &t4), (&x.t2, &t4)]);
+    let (o4, voov) = ([o, o, o, o], [v, o, o, v]);
+    // Φ = ∂L/∂F̂ and D̂.
+    let mut phi = vec![0.0; n * n];
+    let phi_ov = e("ia,ikac->kc", &[(&x.l1, &[o, v]), (&u, &t4)]);
+    for i in 0..o {
+        for a in 0..v {
+            phi[(no + a) * n + f + i] = x.l1[a + v * i];
+            phi[(f + i) * n + no + a] = phi_ov[a + v * i];
+        }
+        for j in 0..o {
+            phi[(f + i) * n + f + j] = phi_oo[j + o * i];
+        }
+    }
+    for a in 0..v {
+        for c in 0..v {
+            phi[(no + a) * n + no + c] = phi_vv[c + v * a];
+        }
+    }
+    let mut dhat = phi.clone();
+    for k in 0..no {
+        dhat[k * n + k] += 2.0;
+    }
+    // Γ̂3 by blocks.
+    let mut g = vec![0.0; q * n * n];
+    let ph: Vec<f64> = e("pq,Qpq->Q", &[(&phi, &nn), (&bh, &qnn)]);
+    let pk = e(
+        "pq,Qkq->Qpk",
+        &[(&phi, &nn), (&blk(&bh, occ, (0, n)), &[q, no, n])],
+    );
+    let kq = e(
+        "Qpk,pq->Qkq",
+        &[(&blk(&bh, (0, n), occ), &[q, n, no]), (&phi, &nn)],
+    );
+    for qq in 0..q {
+        for p in 0..n {
+            for s in 0..n {
+                g[(qq * n + p) * n + s] += 2.0 * phi[p * n + s] * dh[qq];
+            }
+        }
+        for k in 0..no {
+            for l in 0..no {
+                let delta = if k == l { 1.0 } else { 0.0 };
+                g[(qq * n + k) * n + l] +=
+                    4.0 * dh[qq] * delta - 2.0 * bh[(qq * n + l) * n + k] + 2.0 * ph[qq] * delta;
+            }
+        }
+        for p in 0..n {
+            for k in 0..no {
+                g[(qq * n + p) * n + k] -= pk[(qq * n + p) * no + k];
+                g[(qq * n + k) * n + p] -= kq[(qq * no + k) * n + p];
+            }
+        }
+    }
+    let yq = e("kicd,Qkc->Qid", &[(&u, &t4), (&bov, &qov)]);
+    let vq = e("klac,Qlc->Qka", &[(&u, &t4), (&bov, &qov)]);
+    let add = |g: &mut Vec<f64>, r: (usize, usize), c: (usize, usize), t: &[f64], s: f64| {
+        for qq in 0..q {
+            for p in 0..r.1 {
+                for w in 0..c.1 {
+                    g[(qq * n + r.0 + p) * n + c.0 + w] += s * t[(qq * r.1 + p) * c.1 + w];
+                }
+            }
+        }
+    };
+    add(
+        &mut g,
+        vir,
+        vir,
+        &e("ia,Qid->Qad", &[(&x.l1, &[o, v]), (&yq, &qov)]),
+        1.0,
+    );
+    add(
+        &mut g,
+        act,
+        act,
+        &e("ia,Qka->Qki", &[(&x.l1, &[o, v]), (&vq, &qov)]),
+        -1.0,
+    );
+    add(
+        &mut g,
+        vir,
+        act,
+        &e("ijab,Qbj->Qai", &[(&x.l2, &t4), (&bvo, &qvo)]),
+        2.0,
+    );
+    add(
+        &mut g,
+        vir,
+        vir,
+        &e(
+            "ijab,ijcd,Qbd->Qac",
+            &[(&x.l2, &t4), (&x.t2, &t4), (&bvv, &qvv)],
+        ),
+        2.0,
+    );
+    add(
+        &mut g,
+        act,
+        act,
+        &e("klij,Qlj->Qki", &[(&wh, &o4), (&boo, &qoo)]),
+        2.0,
+    );
+    add(
+        &mut g,
+        act,
+        act,
+        &e("kiac,Qac->Qki", &[(&i1, &t4), (&bvv, &qvv)]),
+        1.0,
+    );
+    add(
+        &mut g,
+        vir,
+        vir,
+        &e("kiac,Qki->Qac", &[(&i1, &t4), (&boo, &qoo)]),
+        1.0,
+    );
+    add(
+        &mut g,
+        vir,
+        vir,
+        &e("aikc,Qki->Qac", &[(&i2, &voov), (&boo, &qoo)]),
+        -1.0,
+    );
+    add(
+        &mut g,
+        act,
+        act,
+        &e("aikc,Qac->Qki", &[(&i2, &voov), (&bvv, &qvv)]),
+        -1.0,
+    );
+    add(
+        &mut g,
+        vir,
+        act,
+        &e("aikc,Qkc->Qai", &[(&i2, &voov), (&bov, &qov)]),
+        2.0,
+    );
+    // Λ1: the dressed generalized Fock's commutator.
+    let hht = e("pq->qp", &[(&hh, &nn)]);
+    let c1 = e("pr,rq->pq", &[(&hht, &nn), (&dhat, &nn)]);
+    let c2 = e("pr,rq->pq", &[(&dhat, &nn), (&hht, &nn)]);
+    let c3 = e("Qrp,Qrq->pq", &[(&bh, &qnn), (&g, &qnn)]);
+    let c4 = e("Qpr,Qqr->pq", &[(&g, &qnn), (&bh, &qnn)]);
+    let mut g1 = vec![0.0; o * v];
+    for i in 0..o {
+        for a in 0..v {
+            let y = (no + a) * n + f + i;
+            g1[a + v * i] = c1[y] - c2[y] + c3[y] - c4[y];
+        }
+    }
+    let max = |t: &[f64]| t.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    (g1, [max(&hh), max(&dhat), max(&bh), max(&g)])
+}
+
+/// Λ1's residual g1, from `DensityPhase::run_lambda_share` over the
+/// ladder's part of Γ̃3 from `run_ladder_share`, at the widest one-GPU cut,
+/// the least (aux batches of one row, the ladder's rows one virtual wide)
+/// and both over two logical GPUs of one card, against the host's dense
+/// evaluation and the widest run, within the issue's bar: `o v ε` times
+/// the product of each of the page's four terms' operands' largest
+/// elements, `𝒯(h)` with D̃ twice and B̃ with Γ̃3 twice.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(clippy::too_many_lines, reason = "one run over every placement")]
+fn lambda_ones_residual_matches_the_hosts_dense_terms() {
+    use fb_cc::ccsd::density::DensityPhase;
+    let (q, f, o, v) = DIMS1;
+    let (no, n) = (f + o, f + o + v);
+    let x = inputs1();
+    let (g1_ref, [hh, dhat, bh, gh]) = host1(&x);
+    let bar = (o * v) as f64 * f64::EPSILON * 2.0 * (hh * dhat + bh * gh);
+    let biggest = g1_ref.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    assert!(biggest > 1.0, "g1 is not trivial: {biggest}");
+
+    // The MO store's blocks and B̃_vv's host slab.
+    let (mut oo, mut vo, mut vv) = (Vec::new(), Vec::new(), Vec::new());
+    for qq in 0..q {
+        let at = |p: usize, r: usize| x.b[(qq * n + p) * n + r];
+        for i in 0..no {
+            for j in 0..=i {
+                oo.push(at(i, j));
+            }
+        }
+        for i in 0..no {
+            for a in 0..v {
+                vo.push(at(no + a, i));
+            }
+        }
+        for a in 0..v {
+            for c in 0..=a {
+                vv.push(at(no + a, no + c));
+            }
+        }
+    }
+    let mut b_vv = vec![0.0; q * v * v];
+    for qq in 0..q {
+        let at = |p: usize, r: usize| x.b[(qq * n + p) * n + r];
+        for a in 0..v {
+            for c in 0..v {
+                // B̃_ac = B_ac − Σ_k t_k^a B_kc.
+                let dressed: f64 = at(no + a, no + c)
+                    - (0..o)
+                        .map(|k| x.t1[a + v * k] * at(f + k, no + c))
+                        .sum::<f64>();
+                b_vv[qq + q * (c + v * a)] = dressed;
+            }
+        }
+    }
+    let store = [&oo[..], &vo[..], &vv[..]];
+
+    let (ledger, gpus) = cards(2);
+    let budget = ledger.budget("test");
+    let mut held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
+    let amps: Vec<_> = (held.iter().enumerate())
+        .map(|(k, h)| [&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, k, h.stream(), y)))
+        .collect();
+    let rings = [ForkStream::new(0), ForkStream::new(0)];
+
+    let mut run = |phase: DensityPhase, gpus: usize| {
+        let mut lad = vec![f64::NAN; q * v * v];
+        let dealt = phase.deal_ladder(gpus, &mut lad);
+        let work: Vec<_> = (held.iter_mut().zip(&amps).zip(&rings).zip(dealt))
+            .take(gpus)
+            .enumerate()
+            .map(|(k, (((h, a), ring), tasks))| {
+                let h = &mut **h;
+                let mut scratch = budget.device::<f64>(k, phase.device_len());
+                h.stream().fill(&mut scratch, 0xFF).unwrap();
+                let staging = budget.pinned::<f64>(k, phase.staging_len());
+                let landing = budget.pinned::<f64>(k, phase.landing_len());
+                (k, h, a, ring, scratch, staging, landing, tasks)
+            })
+            .collect();
+        let b_vv = &b_vv;
+        fan_out(
+            work,
+            |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
+                let ends = phase.run_ladder_share(
+                    (k, gpus),
+                    h,
+                    ring,
+                    staging,
+                    landing,
+                    b_vv,
+                    &a[1],
+                    &a[3],
+                    &mut scratch,
+                    &mut tasks,
+                )?;
+                drop(ends);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut shares = vec![f64::NAN; phase.batch_tasks() * o * v];
+        let dealt = phase.deal_lambda(gpus, &mut shares);
+        let work: Vec<_> = (held.iter_mut().zip(&amps).zip(&rings).zip(dealt))
+            .take(gpus)
+            .enumerate()
+            .map(|(k, (((h, a), ring), tasks))| {
+                let h = &mut **h;
+                let mut scratch = budget.device::<f64>(k, phase.device_len());
+                h.stream().fill(&mut scratch, 0xFF).unwrap();
+                let staging = budget.pinned::<f64>(k, phase.staging_len());
+                let landing = budget.pinned::<f64>(k, phase.landing_len());
+                (k, h, a, ring, scratch, staging, landing, tasks)
+            })
+            .collect();
+        let (lad, hm) = (&lad, &x.h);
+        fan_out(
+            work,
+            |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
+                let ends = phase.run_lambda_share(
+                    (k, gpus),
+                    h,
+                    ring,
+                    staging,
+                    landing,
+                    store,
+                    lad,
+                    hm,
+                    &a[0],
+                    &a[1],
+                    &a[2],
+                    &a[3],
+                    &mut scratch,
+                    &mut tasks,
+                )?;
+                drop(ends);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut g1 = vec![f64::NAN; o * v];
+        phase.gather_lambda(&shares, &mut g1);
+        g1
+    };
+
+    let widest = DensityPhase::new(q, f, o, v, usize::MAX).unwrap();
+    let one = run(widest, 1);
+    assert_within("Λ1, widest", &one, &g1_ref, bar);
+    let least = DensityPhase::new(q, f, o, v, DensityPhase::least_bytes(q, f, o, v)).unwrap();
+    assert_eq!(least.batch(), 1, "batches of one aux row");
+    for (phase, gpus, what) in [
+        (least, 1, "least"),
+        (widest, 2, "widest, 2 GPUs"),
+        (least, 2, "least, 2 GPUs"),
+    ] {
+        let g1 = run(phase, gpus);
+        assert_within(&format!("Λ1, {what}"), &g1, &g1_ref, bar);
+        assert_within(&format!("Λ1, {what}, widest"), &g1, &one, bar);
+    }
+}
+
+/// The rule of `docs/ccsd_gradient.md`, "The decisions": nothing past
+/// `o² v²` and `n_aux n_mo²` is held. At any grant, from the least to
+/// none, over shapes where `n_vir` is past, at and under `n_act`: a task's
+/// block is at most `n_act` orbitals and `B̃_vv`'s rows at most `n_vir`,
+/// so a task's `W`, `X`, `Y` and `ū` are never past the adjoints', and
+/// the whole scratch, beside `λ1` and `λ2` within the grant, is a fixed
+/// count of tensors of `o² max(o, v)²` (`W̄` is `o⁴`) and of `n_aux n_mo²`
+/// (`B̃_vv`, `Z̄`, `V̄` and the contractions' copies of the slabs' rows). Γ̃3 is the density phase's,
+/// whose own cut holds it to aux batches of rows
+/// (`density_device.rs::the_cut_holds_nothing_past_t2_and_the_three_index_rows`).
+/// With no device.
+#[test]
+fn the_cut_holds_nothing_past_t2_and_the_three_index_slabs() {
+    for (q, o, v) in [(14, 3, 5), (40, 4, 4), (25, 6, 3), (60, 2, 30)] {
+        let resident = 8 * LambdaPhase::resident_len(o, v);
+        let least = resident + LambdaPhase::bytes(q, o, v, 1, 1);
+        let m = o * o * o.max(v) * o.max(v);
+        let bound = 10 * m + 4 * q * (o + v) * (o + v);
+        for grant in [least, least + least / 3, 4 * least, 64 * least, usize::MAX] {
+            let phase = LambdaPhase::new(q, o, v, grant).unwrap();
+            let (w, nv) = (phase.width(), phase.vir_width());
+            assert!(
+                (1..=o).contains(&w) && (1..=v).contains(&nv),
+                "({q}, {o}, {v}) at {grant}"
+            );
+            assert!(resident + 8 * phase.device_len() <= grant);
+            assert!(
+                phase.device_len() <= bound,
+                "({q}, {o}, {v}) at {grant}: {} past {bound}",
+                phase.device_len()
+            );
+            assert!(phase.staging_len() <= q * v * v);
+        }
+    }
+}

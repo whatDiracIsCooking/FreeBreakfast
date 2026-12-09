@@ -1,6 +1,9 @@
 //! The Λ phase of the closed-shell DF-CCSD gradient
 //! (`docs/ccsd_gradient.md`, "Λ"): every term of Λ2's residual but its
-//! ladder, a task a block of active occupied orbitals ([`LambdaPhase`]);
+//! ladder, a task a block of active occupied orbitals ([`LambdaPhase`]),
+//! beside Λ1's, which the density phase forms by aux batch over Γ̃3's
+//! blocks
+//! ([`DensityPhase::run_lambda_share`](crate::ccsd::density::DensityPhase::run_lambda_share));
 //! the host's copy of `B̃_vv` with its virtual indices exchanged, over
 //! which the ladder phase forms Λ2's ladder
 //! ([`LambdaPhase::exchange`]); the start `λ = t`; and the host's gather
@@ -72,6 +75,19 @@ use crate::{Block, contract, permute};
 /// [`gather`](LambdaPhase::gather)ed result, and the Jacobi step
 /// `λ += g / D` is [`ResidualPhase::update`]'s, `λ1` and `λ2` in `t1`'s
 /// and `t2`'s places.
+///
+/// **Λ1** is not this phase's walk: its residual, the virtual-occupied
+/// element of the dressed generalized Fock matrix's commutator, reads
+/// Γ̃3's occupied-occupied, virtual-occupied and virtual-virtual blocks,
+/// which the density phase forms by aux batch, the ladder's part
+/// included, and contracts into g1 as they are formed
+/// ([`DensityPhase::run_lambda_share`], [`DensityPhase::gather_lambda`]),
+/// keeping none of Γ̃3 past the batch. The caller writes that g1 into the
+/// result's Λ1 part, after [`gather`](LambdaPhase::gather), before
+/// [`ResidualPhase::omega`].
+///
+/// [`DensityPhase::run_lambda_share`]: crate::ccsd::density::DensityPhase::run_lambda_share
+/// [`DensityPhase::gather_lambda`]: crate::ccsd::density::DensityPhase::gather_lambda
 ///
 /// `B̃_vv` comes from its host slab through a pinned staging buffer into
 /// the phase's own scratch, as [`ResidualPhase`]'s does. **Resident** when

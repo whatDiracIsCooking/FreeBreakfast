@@ -64,6 +64,12 @@ use crate::{Block, contract, contract_bytes, permute};
 ///   `Σ_{Q ∈ batch} B_Q Γ3_Qᵀ` and `½ Σ Γ3 · B`, the first task's with
 ///   `h D` and `Σ h D`; the host adds the shares in task order
 ///   ([`gather_fock`](DensityPhase::gather_fock)).
+/// - **Λ1's residual** ([`run_lambda_share`](DensityPhase::run_lambda_share)),
+///   once a Λ iteration. A task is an aux batch: the densities' tasks'
+///   rows of B̃ and of Γ̃3, not undressed but contracted into the batch's
+///   share of the commutator's virtual-occupied element, `n_act n_vir`;
+///   the host adds the shares in task order
+///   ([`gather_lambda`](DensityPhase::gather_lambda)).
 ///
 /// So the result holds no trace of the deal and is the same on any GPU
 /// count. One phase serves every GPU: the caller cuts it from the smallest
@@ -159,6 +165,10 @@ const FB: usize = 16;
 const XM: usize = 17;
 const YM: usize = 18;
 const SLOTS: usize = 19;
+
+/// The ops of [`DensityPhase::batch_ops`] that form B̃ and Γ̃3, before
+/// the undressing.
+const BLOCKS: usize = 29;
 
 /// A pinned buffer's host end: home, or held by the copy that last used
 /// it. `LadderPhase`'s own, which is private to it.
@@ -621,6 +631,7 @@ impl DensityPhase {
             scratch_len(&self.setup_ops()),
             scratch_len(&self.d_ops()),
             scratch_len(&self.batch_ops(nb)),
+            scratch_len(&self.lambda_ops(nb)),
         ];
         match scratch
             .into_iter()
@@ -1095,6 +1106,77 @@ impl DensityPhase {
         ]
     }
 
+    /// Λ1's share of a batch of `nr` rows, after
+    /// [`batch_ops`](DensityPhase::batch_ops)' first [`BLOCKS`], into `Z`'s
+    /// head as `[i, a]`: `Σ_Q (B̃_Qᵀ Γ̃3_Q − Γ̃3_Q B̃_Qᵀ)_ai`; then, the first
+    /// batch's alone, from h in `IN`'s head, `(𝒯(h)ᵀ D̃ − D̃ 𝒯(h)ᵀ)_ai`
+    /// with `𝒯(h) = x h y` through `H` into `BT` and `D̃ = F̄ + 2 O` in `H`
+    /// (`docs/ccsd_gradient.md`, "Λ").
+    fn lambda_ops(&self, nr: usize) -> [Op; 8] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let [occ, act, vir, all] = self.ranges();
+        let n = all.1;
+        let nn = Block::whole(&[n, n]);
+        let sub = |(r0, r): (usize, usize), (c0, c): (usize, usize)| {
+            Block::of(&[nr, n, n], &[0, r0, c0], &[nr, r, c])
+        };
+        let s = |r, c| self.square(r, c);
+        let ov = (Z, 0, Block::whole(&[o, v]));
+        let slot = |k| At::Slot(k, 0);
+        [
+            Op::Contract(
+                1.0,
+                "Qpa,Qpi->ia",
+                (slot(BT), sub(all, vir)),
+                (slot(G), sub(all, act)),
+                0.0,
+                ov,
+            ),
+            Op::Contract(
+                -1.0,
+                "Qap,Qip->ia",
+                (slot(G), sub(vir, all)),
+                (slot(BT), sub(act, all)),
+                1.0,
+                ov,
+            ),
+            Op::Contract(
+                1.0,
+                "pr,rs->ps",
+                (slot(XM), nn),
+                (slot(IN), nn),
+                0.0,
+                (H, 0, nn),
+            ),
+            Op::Contract(
+                1.0,
+                "ps,sq->pq",
+                (slot(H), nn),
+                (slot(YM), nn),
+                0.0,
+                (BT, 0, nn),
+            ),
+            Op::Permute(1.0, (slot(FB), nn), 0.0, (H, 0, nn)),
+            Op::Permute(2.0, (slot(XM), s(occ, occ)), 1.0, (H, 0, s(occ, occ))),
+            Op::Contract(
+                1.0,
+                "pa,pi->ia",
+                (slot(BT), s(all, vir)),
+                (slot(H), s(all, act)),
+                1.0,
+                ov,
+            ),
+            Op::Contract(
+                -1.0,
+                "ap,ip->ia",
+                (slot(H), s(vir, all)),
+                (slot(BT), s(act, all)),
+                1.0,
+                ov,
+            ),
+        ]
+    }
+
     /// The host ends of Γ3, dealt over `n` GPUs: element `k` is GPU `k`'s,
     /// what its [`run_share`](DensityPhase::run_share) takes, the batches
     /// `p ≡ k (mod n)` in order, each its rows of `g3`.
@@ -1183,6 +1265,40 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
+        let amplitudes = [
+            part(t1, 0, t1.len()),
+            part(t2, 0, t2.len()),
+            part(l1, 0, l1.len()),
+            part(l2, 0, l2.len()),
+        ];
+        self.densities(
+            share, gpu, ring, staging, landing, store, lad, None, amplitudes, scratch, d, tasks,
+        )
+    }
+
+    /// [`run_share`](DensityPhase::run_share)'s body, and with `h`
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s: each batch's
+    /// g1 share in place of its rows of Γ3.
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    fn densities<S, L>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        landing: L,
+        store: [&[f64]; 3],
+        lad: &[f64],
+        h: Option<&[f64]>,
+        inputs: [Part<'_, f64>; 4],
+        scratch: &mut impl DeviceSliceMut<f64>,
+        d: Option<&mut [f64]>,
+        tasks: &mut [&mut [f64]],
+    ) -> Result<(S, L)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
         let (k, n_gpus) = share;
         if tasks.is_empty() && d.is_none() {
             return Ok((staging, landing));
@@ -1213,12 +1329,6 @@ impl DensityPhase {
             s19,
         ]
         .map(Some);
-        let inputs = [
-            part(t1, 0, t1.len()),
-            part(t2, 0, t2.len()),
-            part(l1, 0, l1.len()),
-            part(l2, 0, l2.len()),
-        ];
         let mut staging = Ring::Home(staging);
         let mut landing = Ring::<L, false>::Home(landing);
         // The intermediates, from the unit matrix in XM.
@@ -1240,7 +1350,7 @@ impl DensityPhase {
             drop(stage);
         }
         let mine = self.batches().enumerate().filter(|(p, _)| p % n_gpus == k);
-        for (at, (_, (q0, nr))) in mine.enumerate() {
+        for (at, (p, (q0, nr))) in mine.enumerate() {
             let stage = scope!(trace, "rows");
             let mut host = staging.home()?;
             for r in 0..nr {
@@ -1257,14 +1367,36 @@ impl DensityPhase {
             staging = upload(gpu, ring, host, len, dst, true)?;
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "densities");
-            exec(gpu, &self.batch_ops(nr), &mut slots, &inputs, SLOTS)?;
+            let ops = self.batch_ops(nr);
+            let result = match h {
+                // Γ̃3 by blocks, its commutator with B̃ into Z; on the first
+                // batch, h's after it from h in IN, once the batch's ops
+                // have read its rows.
+                Some(h) => {
+                    let lambda = self.lambda_ops(nr);
+                    exec(gpu, &ops[..BLOCKS], &mut slots, &inputs, SLOTS)?;
+                    exec(gpu, &lambda[..2], &mut slots, &inputs, SLOTS)?;
+                    if p == 0 {
+                        let mut host = staging.home()?;
+                        host[..n * n].copy_from_slice(h);
+                        let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
+                        staging = upload(gpu, ring, host, n * n, dst, true)?;
+                        exec(gpu, &lambda[2..], &mut slots, &inputs, SLOTS)?;
+                    }
+                    Z
+                }
+                None => {
+                    exec(gpu, &ops, &mut slots, &inputs, SLOTS)?;
+                    G
+                }
+            };
             stage.end([gpu.stream()])?;
             let len = tasks[at].len();
             landing = download(
                 gpu,
                 ring,
                 landing,
-                slots[G].as_ref(),
+                slots[result].as_ref(),
                 len,
                 at.checked_sub(1).map(|p| &mut *tasks[p]),
             )?;
@@ -1275,6 +1407,121 @@ impl DensityPhase {
             None => landed(landing, None)?,
         };
         Ok((staging, landing))
+    }
+
+    /// The host ends of Λ1's shares, dealt over `n` GPUs: element `k` is
+    /// GPU `k`'s, what its
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share) takes, the
+    /// batches `p ≡ k (mod n)` in order, each `n_act n_vir` doubles of
+    /// `shares`, which holds [`batch_tasks`](DensityPhase::batch_tasks)
+    /// times that and is not read.
+    #[debug_requires(lt!(0, n), "a GPU at least")]
+    #[debug_requires(
+        eq!(shares.len(), self.batch_tasks() * self.n_act * self.n_vir),
+        "shares holds every batch's"
+    )]
+    #[must_use]
+    pub fn deal_lambda<'a>(&self, n: usize, shares: &'a mut [f64]) -> Vec<Vec<&'a mut [f64]>> {
+        let len = self.n_act * self.n_vir;
+        DensityPhase::deal_by(n, shares, self.batches().map(|_| len))
+    }
+
+    /// Enqueue one GPU's share of Λ1's residual on `gpu`'s stream and bring
+    /// its shares down (`docs/ccsd_gradient.md`, "Λ"):
+    ///
+    /// ```text
+    /// g1_ia = [𝒯(h)ᵀ D̃ − D̃ 𝒯(h)ᵀ + Σ_Q (B̃_Qᵀ Γ̃3_Q − Γ̃3_Q B̃_Qᵀ)]_ai
+    /// ```
+    ///
+    /// Each batch forms its rows of B̃ and of Γ̃3 as
+    /// [`run_share`](DensityPhase::run_share) does, every block (the ladder's
+    /// part from `lad`), and in place of undressing them contracts them into
+    /// its share, `n_act × n_vir` row-major into its host end; the first
+    /// batch's adds h's term. Nothing of Γ̃3 outlives its batch.
+    /// [`gather_lambda`](DensityPhase::gather_lambda) adds the shares.
+    ///
+    /// `h` is the core Hamiltonian in the orbitals, `n_mo × n_mo` row-major
+    /// on the host; `tasks` as [`deal_lambda`](DensityPhase::deal_lambda)
+    /// cut them; the rest as [`run_share`](DensityPhase::run_share)'s.
+    ///
+    /// # Errors
+    /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(
+        eq!(h.len(), self.n_mo() * self.n_mo()) && eq!(lad.len(), self.n_aux * self.n_vir * self.n_vir),
+        "h is n_mo × n_mo, lad n_vir × n_vir × n_aux"
+    )]
+    #[debug_requires(
+        eq!(t1.len(), self.n_act * self.n_vir)
+            && eq!(l1.len(), t1.len())
+            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(l2.len(), t2.len()),
+        "t1 and λ1 are n_act × n_vir, t2 and λ2 n_act × n_act × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        le!(self.device_len(), scratch.len())
+            && le!(self.staging_len(), HostSlice::len(&staging))
+            && le!(self.landing_len(), HostSlice::len(&landing)),
+        "the scratch, the staging and the landing hold what the phase declared"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run_lambda_share<S, L>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        landing: L,
+        store: [&[f64]; 3],
+        lad: &[f64],
+        h: &[f64],
+        t1: &impl DeviceSlice<f64>,
+        t2: &impl DeviceSlice<f64>,
+        l1: &impl DeviceSlice<f64>,
+        l2: &impl DeviceSlice<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        tasks: &mut [&mut [f64]],
+    ) -> Result<(S, L)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
+        let amplitudes = [
+            part(t1, 0, t1.len()),
+            part(t2, 0, t2.len()),
+            part(l1, 0, l1.len()),
+            part(l2, 0, l2.len()),
+        ];
+        self.densities(
+            share,
+            gpu,
+            ring,
+            staging,
+            landing,
+            store,
+            lad,
+            Some(h),
+            amplitudes,
+            scratch,
+            None,
+            tasks,
+        )
+    }
+
+    /// g1 into `g1`, `n_act × n_vir` row-major, from every batch's share as
+    /// [`deal_lambda`](DensityPhase::deal_lambda) cut them and
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share) filled them,
+    /// added in batch order, so the same whatever the GPU count.
+    #[debug_requires(
+        eq!(g1.len(), self.n_act * self.n_vir)
+            && eq!(shares.len(), self.batch_tasks() * g1.len()),
+        "g1 is n_act × n_vir, shares every batch's"
+    )]
+    pub fn gather_lambda(&self, shares: &[f64], g1: &mut [f64]) {
+        g1.fill(0.0);
+        for share in shares.chunks_exact(g1.len()) {
+            g1.iter_mut().zip(share).for_each(|(g, s)| *g += s);
+        }
     }
 
     /// The occupied orbitals.
