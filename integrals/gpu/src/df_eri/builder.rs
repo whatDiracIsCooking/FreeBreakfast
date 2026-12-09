@@ -71,7 +71,7 @@ pub(crate) fn gpu_build(
     (basis, aux): (&BasisSet, &BasisSet),
     threshold: f64,
     metric: &DeviceBuf<f64>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     streams: &GpuStreams,
     st: &mut GpuState,
     l: &mut DeviceBuf<f64>,
@@ -162,7 +162,7 @@ pub(crate) fn gpu_load(
     d: &EriDims,
     basis: &BasisSet,
     metric: &DeviceBuf<f64>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     streams: &GpuStreams,
     st: &mut GpuState,
     l: &mut DeviceBuf<f64>,
@@ -204,7 +204,7 @@ fn fork_streams(gpu: &GpuResources, st: &mut GpuState, depth: usize) {
 fn factor<'l>(
     d: &EriDims,
     metric: &DeviceBuf<f64>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     l: &mut DeviceBuf<f64>,
     scratch: &'l Lease<'_>,
     g: usize,
@@ -240,7 +240,7 @@ fn factor<'l>(
 fn weights_and_flag(
     d: &EriDims,
     basis: &BasisSet,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     scratch: &Lease<'_>,
     (g, depth): (usize, usize),
@@ -379,7 +379,7 @@ type Staging<'l> = (
 )]
 fn ring<'l>(
     records: &Records<'_>,
-    (gpu, l): (&mut GpuResources, &DeviceBuf<f64>),
+    (gpu, l): (&GpuResources, &DeviceBuf<f64>),
     streams: &[ForkStream],
     st: &mut GpuState,
     (width, staging): (usize, Vec<Staging<'l>>),
@@ -524,15 +524,7 @@ fn ring<'l>(
             if dropped {
                 let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
                 let staging = (&mut *wide, narrow.as_mut());
-                fit(
-                    (&mut *gpu, l),
-                    fork,
-                    tensor,
-                    place,
-                    staging,
-                    (q, cols),
-                    false,
-                )?;
+                fit((gpu, l), fork, tensor, place, staging, (q, cols), false)?;
             }
             let uploads = launch(
                 records,
@@ -545,15 +537,7 @@ fn ring<'l>(
             if !dropped {
                 let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
                 let staging = (&mut *wide, narrow.as_mut());
-                fit(
-                    (&mut *gpu, l),
-                    fork,
-                    tensor,
-                    place,
-                    staging,
-                    (q, cols),
-                    true,
-                )?;
+                fit((gpu, l), fork, tensor, place, staging, (q, cols), true)?;
             }
             // The streamed rows' download, and the fp32 copy's behind it on
             // the same stream; none with every row resident.
@@ -718,7 +702,7 @@ fn launch<'s>(
     reason = "the resident rows' place and the staging, spelled out"
 )]
 fn fit(
-    (gpu, l): (&mut GpuResources, &DeviceBuf<f64>),
+    (gpu, l): (&GpuResources, &DeviceBuf<f64>),
     fork: &ForkStream,
     tensor: &mut DeviceTenant<f64>,
     (resident, placed, at, n_col): (&mut DeviceBuf<f64>, Range<usize>, usize, usize),

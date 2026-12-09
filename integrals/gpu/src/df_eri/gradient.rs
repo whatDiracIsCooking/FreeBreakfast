@@ -2167,7 +2167,7 @@ impl EriManager {
 fn pass_one(
     p: &Plan<'_>,
     (b, share, on_card): (&[f64], Range<usize>, usize),
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
     (coulomb, exchange): (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
@@ -2352,7 +2352,7 @@ fn pass_one(
 fn fit(
     p: &Plan<'_>,
     exchange: &[ExchangeFactor<'_>],
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
     on: &mut OnGpu<'_>,
@@ -2505,7 +2505,7 @@ type Room<'r> = (&'r mut DeviceTenant<f64>, &'r mut Option<PinnedTenant<f64>>);
 /// fit's, a chunk each (`upload`, `trsm`, `product`, `download`), a
 /// partner's copy and solve inside the same two.
 fn fit_chunks(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     ring: &ForkStream,
     l: &DeviceBuf<f64>,
     (q, chunk): (usize, usize),
@@ -2643,7 +2643,7 @@ impl<'s> FitOnGpu<'s> {
 /// GPU's share of `Σ (L⁻ᵀ a)(L⁻ᵀ b)ᵀ` down into its host end in `on`.
 fn fit_store(
     (q, width): (usize, usize),
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
     on: &mut FitOnGpu<'_>,
@@ -2704,7 +2704,7 @@ fn fit_store(
 fn pass_two(
     p: &Plan<'_>,
     run: Range<usize>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
     inputs: (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
@@ -2758,7 +2758,7 @@ fn pass_two(
 fn store_pass(
     p: &Plan<'_>,
     run: Range<usize>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut StoreOnGpu<'_>,
     mine: &[Part<'_, f64>],
@@ -2872,7 +2872,7 @@ impl Kernel {
 pub(super) fn three_center(
     p: &Plan<'_>,
     run: Range<usize>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     (bra, (aux_dev, aux_rec, aux_sph)): (
         &BraRecords<'_>,
@@ -2938,7 +2938,7 @@ pub(super) fn three_center(
         // Γᴷ: per store of `which` Y_(Q i),n = Σ_p S_Q,ip R_np, then for
         // each n the rows × n_ao block 2 s Σ_i Y_(Q i),n L_mi, at Q + rows
         // (m + n_ao n).
-        let mut exchange_terms = |gpu: &mut GpuResources,
+        let mut exchange_terms = |gpu: &GpuResources,
                                   gamma: &mut PartMut<'_, f64>,
                                   beta: f64,
                                   which: Range<usize>|
@@ -2990,7 +2990,7 @@ pub(super) fn three_center(
         };
         // Γᴶ = Σ d ⊗ vec D over the batch's rows, each of `which` pairs'
         // d and D, added at `beta`.
-        let coulomb_term = |gpu: &mut GpuResources,
+        let coulomb_term = |gpu: &GpuResources,
                             gamma: &mut PartMut<'_, f64>,
                             beta: f64,
                             which: Range<usize>|

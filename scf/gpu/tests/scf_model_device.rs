@@ -418,7 +418,7 @@ impl Pass {
     /// formed in `density`, the sum built through `sum`.
     fn fill(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         (densities, sums): (&[Density<'_>], &mut [JkSum<'_, '_>]),
         (eye, coupling): (&DeviceBuf<f64>, &DeviceBuf<f64>),
         density: &mut DeviceBuf<f64>,

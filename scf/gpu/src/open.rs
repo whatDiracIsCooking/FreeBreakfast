@@ -143,7 +143,7 @@ impl<'l> Open<'l> {
     /// # Errors
     /// The upload's enqueue.
     pub fn carve(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         scratch: &'l Lease<'_>,
         spans: OpenSpans,
         n: usize,
@@ -195,7 +195,7 @@ pub(crate) enum Pass {
     reason = "the build's operands, each its own"
 )]
 pub(crate) fn spin_fock(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     pass: Pass,
     h: &impl DeviceSlice<f64>,
@@ -238,7 +238,7 @@ pub(crate) struct RoothaanScratch<'a, M> {
 /// [`OPEN_BLOCK_BETA_WEIGHT`], into `f`, symmetric bit for bit (`A + Aᵀ`),
 /// which the residual's one product needs.
 pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     s: &impl DeviceSlice<f64>,
     [fa, fb, da, db, identity]: [&S; 5],
@@ -298,7 +298,7 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
 /// or not: the Roothaan matrix's one shape of product.
 #[allow(clippy::too_many_arguments, reason = "the gemm's own operands")]
 fn square(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: i32,
     op: wwr_blas_operation,
     alpha: f64,
@@ -315,7 +315,7 @@ fn square(
 /// the open block's term at the two weights. Into `out`, symmetric bit for
 /// bit; `t1` and `t2` scratch.
 pub(crate) fn pyscf_fock(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     (f, po): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     o: &Open<'_>,
@@ -343,7 +343,7 @@ pub(crate) fn pyscf_fock(
 /// # Errors
 /// An enqueue's failure.
 pub fn spin_densities(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     (n_alpha, n_beta): (usize, usize),
     c: &impl DeviceSlice<f64>,
@@ -376,7 +376,7 @@ pub fn spin_densities(
     reason = "the published orbitals' operands"
 )]
 pub(crate) fn canonical_open(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     (n_alpha, n_beta): (usize, usize),
     fc: &impl DeviceSlice<f64>,

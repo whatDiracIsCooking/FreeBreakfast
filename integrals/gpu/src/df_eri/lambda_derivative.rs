@@ -321,7 +321,7 @@ impl EriManager {
         coulomb: &[CoulombPair<'_>],
         store: Store<'_>,
         (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
-        mut carry: impl FnMut(&mut GpuResources, Range<usize>, Part<'_, f64>) -> Status,
+        mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
@@ -340,8 +340,8 @@ impl EriManager {
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
-        let mut gpus = held.all_gpus();
-        let gpu: &mut GpuResources = &mut *gpus[GPU0];
+        let gpus = held.all_gpus();
+        let gpu: &GpuResources = &*gpus[GPU0];
         let st = &mut state[GPU0];
         // The tenants of this call may lie where the last call's did, which
         // gpu0's stream may still read, and that stream holds the caller's

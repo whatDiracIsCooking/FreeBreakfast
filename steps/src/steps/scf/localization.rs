@@ -207,7 +207,7 @@ impl LocalizationOutput {
 )]
 #[requires(le!(block.m, block.epsilon.len()), "localize_block: epsilon holds m")]
 pub(crate) fn localize_block<S, I>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     shared: &Shared,
     scratch: &Lease<'_>,
     spans: BlockSpans,
@@ -231,7 +231,7 @@ where
 #[requires(le!(block.n * block.m, block.c.len()), "localize_over: c holds n × m")]
 #[requires(le!(block.m, block.epsilon.len()), "localize_over: epsilon holds m")]
 fn localize_over<S, I, D>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     shared: &Shared,
     scratch: &Lease<'_>,
     spans: BlockSpans,

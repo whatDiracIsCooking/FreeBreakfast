@@ -131,7 +131,7 @@ impl<'a> Loop<'a> {
         products: [&'a mut DeviceBuf<f64>; 3],
         fock: Option<&'a mut DeviceBuf<f64>>,
         reads: [&'a DeviceBuf<f64>; 3],
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         scratch: &'a Lease<'_>,
         l: ScfLayout,
     ) -> Result<Self> {
@@ -908,7 +908,7 @@ impl<'a> Loop<'a> {
     /// An enqueue's or the read's failure.
     pub fn load(
         self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         scratch: &Lease<'_>,
         [c, epsilon]: [&[f64]; 2],
         d_host: &mut [f64],

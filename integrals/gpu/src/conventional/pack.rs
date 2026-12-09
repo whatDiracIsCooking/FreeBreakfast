@@ -23,7 +23,7 @@ use crate::df_eri::Density;
 #[debug_requires(eq!(m.len(), n * n), "M is n × n")]
 #[debug_requires(eq!(t.len(), n * n), "T is n × n")]
 pub(crate) fn combine(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     (d, w): (&[Density<'_>], &[f64]),
     m: &mut impl DeviceSliceMut<f64>,

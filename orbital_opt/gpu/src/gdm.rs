@@ -196,7 +196,7 @@ pub(crate) struct Rotation<'a, B, I> {
 /// `C_o = C_ref,o cos + C_ref,v κ sinc` and
 /// `C_v = C_ref,v + (C_ref,v κ (cos − 1)/κᵀκ − C_ref,o sinc) κᵀ`.
 pub(crate) fn rotate<B, I>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     (n, o): (usize, usize),
     c_ref: &impl DeviceSlice<f64>,
     kappa: &impl DeviceSlice<f64>,
@@ -362,7 +362,7 @@ pub(crate) struct Canonical<'a, B, I> {
 /// `c_pc` and the gradient's `U_vᵀ (C_vᵀ F C_o) U_o` into `gradient`, the
 /// energy's derivative in κ at κ = 0 over 4.
 pub(crate) fn pseudo_canonical<B, I>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     (n, o): (usize, usize),
     f: &impl DeviceSlice<f64>,
     c: &impl DeviceSlice<f64>,
@@ -458,7 +458,7 @@ where
 /// stream: the history carried into the pseudo-canonical frame (the
 /// module doc's "The history is moved with the frame").
 pub(crate) fn transport(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     (v, o, b): (usize, usize, usize),
     (u_v, u_o): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     (from, into): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
@@ -493,7 +493,7 @@ pub(crate) fn transport(
 /// recipes' inverse square root, 0 at a pair at or under
 /// [`DENOMINATOR_FLOOR`], through `product`, as long.
 pub fn preconditioner(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     (v, o): (usize, usize),
     (epsilon, constants): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     into: &mut impl DeviceSliceMut<f64>,
@@ -661,7 +661,7 @@ impl<'a> GdmTenants<'a> {
     )]
     pub fn rotate_along(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         (n, o): (usize, usize),
         (t, x): (f64, &impl DeviceSlice<f64>),
         c_ref: &impl DeviceSlice<f64>,
@@ -726,7 +726,7 @@ impl<'a> GdmTenants<'a> {
     /// An enqueue's failure.
     pub fn canonical(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         (n, o): (usize, usize),
         (f, c): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         fc: &mut DeviceScratch<'a, f64>,
@@ -841,7 +841,7 @@ impl<'p> Minimiser<'p> {
     /// # Errors
     /// The enqueues' failure.
     pub fn new(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         g: &mut GdmTenants<'_>,
         scratch: &'p Lease<'_>,
         host: GdmHost,
@@ -909,7 +909,7 @@ impl<'p> Minimiser<'p> {
     /// An enqueue's failure.
     pub fn start<'a>(
         &self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         g: &mut GdmTenants<'a>,
         c: &mut impl DeviceSliceMut<f64>,
         work: &mut DeviceScratch<'a, f64>,
@@ -967,7 +967,7 @@ impl<'p> Minimiser<'p> {
     /// An enqueue's failure.
     pub fn after_pass<'a>(
         &self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         g: &mut GdmTenants<'a>,
         (f, c): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         fc: &mut DeviceScratch<'a, f64>,
@@ -1027,7 +1027,7 @@ impl<'p> Minimiser<'p> {
     /// eigensolve.
     pub fn read<'q>(
         mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         g: &GdmTenants<'_>,
         (h_scalars, scalars): (PinnedScratch<'q, f64>, &impl DeviceSlice<f64>),
     ) -> Result<(Self, PinnedScratch<'q, f64>)> {
@@ -1069,7 +1069,7 @@ impl<'p> Minimiser<'p> {
     /// from a step with no history all rise.
     pub fn decide(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         g: &mut GdmTenants<'_>,
         energy: f64,
     ) -> Result<Decision> {
@@ -1189,7 +1189,7 @@ impl<'p> Minimiser<'p> {
     ///
     /// # Errors
     /// An enqueue's failure.
-    fn step(&mut self, gpu: &mut GpuResources, g: &mut GdmTenants<'_>) -> Status {
+    fn step(&mut self, gpu: &GpuResources, g: &mut GdmTenants<'_>) -> Status {
         let (v, o) = (self.n - self.o, self.o);
         let vo = v * o;
         let voi = vo as i32;
@@ -1426,7 +1426,7 @@ mod tests {
         let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
         let budget = ledger.budget("test");
         let gpu = GpuResources::new(0, 0);
-        let mut held = gpu.lock().unwrap();
+        let held = gpu.lock().unwrap();
         let lwork = held.syevd_lwork(n).unwrap();
         let h = symmetric(n, 1);
         let m: Vec<f64> = symmetric(n, 2).iter().map(|x| 0.2 * x.abs()).collect();
@@ -1462,7 +1462,7 @@ mod tests {
                 unreachable!()
             };
             rotate(
-                &mut held,
+                &held,
                 (n, o),
                 &c_ref,
                 &kappa_d,
@@ -1503,7 +1503,7 @@ mod tests {
         let mut product = device(&budget, stream, &zeros(v * o));
         let mut c_pc = device(&budget, stream, &zeros(n * n));
         pseudo_canonical(
-            &mut held,
+            &held,
             (n, o),
             &f_d,
             &c_ref,

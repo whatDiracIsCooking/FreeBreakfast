@@ -200,7 +200,7 @@ impl Harmonic {
     )]
     pub fn analyse(
         self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         scratch: &Lease<'_>,
         (masses, positions): (&[f64], &[Double3]),
         hessian: &[f64],

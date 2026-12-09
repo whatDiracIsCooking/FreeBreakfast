@@ -533,7 +533,7 @@ impl Solver<'_> {
 /// `into[i] = u_i · v_i` for the `m` columns of order `n` of `u` and `v`,
 /// side by side: one batched GEMM of `1 × 1` products.
 fn dots(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     m: usize,
     (u, v): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
@@ -549,7 +549,7 @@ fn dots(
 /// `y = alpha u + beta y`, one column of order `n`: a GEMM of `u` by the
 /// device `1 × 1` `one`, which holds 1.0.
 fn axpy(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     alpha: f64,
     u: &impl DeviceSlice<f64>,

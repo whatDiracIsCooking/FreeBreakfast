@@ -400,7 +400,7 @@ pub(super) fn gpu_build(
     d: &EriDims,
     basis: &BasisSet,
     (threshold, factors): (f64, &[f64]),
-    (gpu, streams): (&mut GpuResources, &GpuStreams),
+    (gpu, streams): (&GpuResources, &GpuStreams),
     st: &mut GpuState,
     scratch: &Lease<'_>,
     (most, depth): (usize, usize),

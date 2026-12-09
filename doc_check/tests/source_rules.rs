@@ -1,4 +1,4 @@
-//! Ten rules of the register (`docs/rules.md`) that a scan of the sources
+//! Eleven rules of the register (`docs/rules.md`) that a scan of the sources
 //! holds, each failing with the file and line of every departure:
 //!
 //! - **`#[ignore]` is a device case's, and says so**: every `ignore` in an
@@ -44,6 +44,13 @@
 //!   message is under `#[cfg(debug_assertions)]`, and one whose text is only
 //!   an always-on `#[requires]`, `#[ensures]` or `#[invariant]` message is
 //!   not (`docs/testing.md`, "Contracts are part of the spec").
+//! - **A function borrows the guard mutably only for a call that needs
+//!   it**: a function with a parameter of type `&mut GpuResources`, or a
+//!   tuple parameter holding one, names in
+//!   its doc comment the guard's `&mut self` call it makes or reaches
+//!   (`emulate_fp64`, read from `impl GpuResources` under
+//!   `core/gpu/src/device/`); one that only enqueues takes `&GpuResources`
+//!   (`docs/gpu_layer.md`, "The runtime").
 //! - **A trip case is a rule's check**: a `#[should_panic(expected = …)]`
 //!   test whose text is a contract's message, any of the six, is named
 //!   `path::name` by a row of `docs/rules.md`, the rule that rests on the
@@ -800,6 +807,140 @@ fn a_set_stream_outside_new_is_found() {
     assert!(f[1].contains("named 2 times"), "{f:#?}");
 }
 
+// ---------------------------------- the guard borrowed mutably, and why
+
+/// The methods of `GpuResources` that take `&mut self` in `sources`, its
+/// `impl GpuResources` blocks under `core/gpu/src/device/`: the calls
+/// that change a handle's lasting state.
+fn exclusive_calls(sources: &[(String, String)]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (_, source) in sources
+        .iter()
+        .filter(|(p, _)| p.starts_with("core/gpu/src/device"))
+    {
+        let code = code_only(source);
+        let mut from = 0;
+        while let Some(k) = code[from..].find("impl GpuResources {") {
+            let open = from + k + "impl GpuResources ".len();
+            let close = block_end(&code, open + 1).unwrap_or(code.len());
+            for f in fn_items(&code[open..close]) {
+                let params = &code[open + f.params.0..open + f.params.1];
+                if params.trim_start().starts_with("&mut self") {
+                    out.insert(f.name.to_string());
+                }
+            }
+            from = close;
+        }
+    }
+    out
+}
+
+/// Whether a parameter list, as written, borrows one guard mutably: a
+/// parameter, or an element of a tuple parameter, of type `&mut
+/// GpuResources`, by its name or a path to it. A slice or a `Vec` of them,
+/// a fan-out's, is none, and so is a closure's argument (`impl
+/// FnOnce(&mut GpuResources)`), which is the closure's to declare.
+fn takes_the_guard_mutably(params: &str) -> bool {
+    let squeezed: String = params.chars().filter(|c| !c.is_whitespace()).collect();
+    squeezed.match_indices("&mut").any(|(i, m)| {
+        let before = squeezed[..i].chars().next_back();
+        let ty = squeezed[i + m.len()..]
+            .split([',', ')', ']', '>'])
+            .next()
+            .unwrap_or("");
+        let closure = ["Fn(", "FnMut(", "FnOnce("]
+            .iter()
+            .any(|f| squeezed[..i].ends_with(f));
+        matches!(before, Some(':' | '(' | ','))
+            && !closure
+            && (ty == "GpuResources" || ty.ends_with("::GpuResources"))
+    })
+}
+
+/// Every function of `sources` with a `&mut GpuResources` parameter whose
+/// doc comment names none of `exclusive`, the `&mut self` calls of the
+/// guard it makes or reaches.
+fn unexplained_exclusive_guards(
+    sources: &[(String, String)],
+    exclusive: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (path, source) in sources {
+        let code = code_only(source);
+        let lines: Vec<&str> = source.lines().collect();
+        let attrs = attributes(&code);
+        for f in fn_items(&code) {
+            if !takes_the_guard_mutably(&code[f.params.0..f.params.1]) {
+                continue;
+            }
+            let doc = doc_above(&lines, &code, &attrs, f.at);
+            if !exclusive.iter().any(|c| doc.contains(c.as_str())) {
+                out.push(format!(
+                    "{path}:{}: `{}` takes `&mut GpuResources` and its doc names none of \
+                     the guard's `&mut self` calls ({}); take `&GpuResources`",
+                    line_of(source, f.at),
+                    f.name,
+                    exclusive.iter().cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-09): scans the tree's sources"
+)]
+fn a_mutable_guard_names_the_exclusive_call_it_makes() {
+    let sources = workspace_sources();
+    let exclusive = exclusive_calls(&sources);
+    assert!(
+        exclusive.contains("emulate_fp64"),
+        "the guard's `&mut self` calls are found: {exclusive:?}"
+    );
+    let failures = unexplained_exclusive_guards(&sources, &exclusive);
+    assert!(
+        failures.is_empty(),
+        "{} function(s) borrow the guard mutably with no reason (docs/gpu_layer.md, \
+         \"The runtime\"):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn a_mutable_guard_without_its_reason_is_found() {
+    let device = (
+        "core/gpu/src/device/gpu.rs".to_owned(),
+        "impl GpuResources {\n    pub fn gemm(&self) {}\n    pub fn emulate_fp64(&mut self) {}\n}\n\
+         impl Drop for GpuResources {\n    fn drop(&mut self) {}\n}\n"
+            .to_owned(),
+    );
+    let exclusive = exclusive_calls(std::slice::from_ref(&device));
+    assert_eq!(
+        exclusive.into_iter().collect::<Vec<_>>(),
+        ["emulate_fp64"],
+        "`&self` methods and another impl's are not exclusive"
+    );
+    let exclusive = BTreeSet::from(["emulate_fp64".to_owned()]);
+    let src = "/// Enqueues.\nfn a(gpu: &mut GpuResources, n: usize) {}\n\
+               /// Exclusive: switches `GpuResources::emulate_fp64`.\n#[track_caller]\n\
+               fn b(gpu: &mut GpuResources) {}\n\
+               fn c(x: u8, g: &mut device::GpuResources) -> Status;\n\
+               fn d(gpus: &mut [&mut GpuResources], all: Vec<&mut GpuResources>) {}\n\
+               fn e(gpu: &GpuResources, mut m: &mut GpuResourcesLike) {}\n\
+               // fn f(gpu: &mut GpuResources) {}\n\
+               fn g(n: usize, (gpu, s): (&S, &mut GpuResources)) {}\n\
+               fn h(f: impl FnOnce(&mut GpuResources) -> u8) {}\n";
+    let f = unexplained_exclusive_guards(&[("a.rs".to_owned(), src.to_owned())], &exclusive);
+    assert_eq!(f.len(), 3, "{f:#?}");
+    assert!(f[0].starts_with("a.rs:2: `a` takes"), "{f:#?}");
+    assert!(f[1].starts_with("a.rs:6: `c` takes"), "{f:#?}");
+    assert!(f[2].starts_with("a.rs:10: `g` takes"), "{f:#?}");
+}
+
 // ------------------------------------------------------- safe wrapper links
 
 /// One function of a binding crate's safe layer.
@@ -811,6 +952,29 @@ struct Func {
     doc: String,
     /// The names it calls, as `name(` not after a `.`.
     calls: BTreeSet<String>,
+}
+
+/// The doc comment of the item whose code starts at byte `at` of `code`:
+/// up the lines over attributes, doc lines, and the plain comments between
+/// attributes (a `// RELEASE:`).
+fn doc_above(lines: &[&str], code: &str, attrs: &[Attr], at: usize) -> String {
+    let mut doc = Vec::new();
+    let mut n = line_of(code, at) - 1;
+    while n > 0 {
+        let above = lines[n - 1].trim_start();
+        if let Some(d) = above.strip_prefix("///") {
+            doc.push(d);
+            n -= 1;
+        } else if above.starts_with("//") && !above.starts_with("//!") {
+            n -= 1;
+        } else if let Some(a) = attrs.iter().find(|a| line_of(code, a.end - 1) == n) {
+            n = a.line - 1;
+        } else {
+            break;
+        }
+    }
+    doc.reverse();
+    doc.join("\n")
 }
 
 /// The functions of one source, with their doc comments and calls.
@@ -836,30 +1000,12 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
         let head = code[..i].rfind('\n').map_or(0, |p| p + 1);
         let vis = code[head..i].trim();
         let public = vis.split_whitespace().next() == Some("pub");
-        // The doc comment: up the lines over attributes, doc lines, and the
-        // plain comments between attributes (a `// RELEASE:`).
-        let mut doc = Vec::new();
-        let mut n = line_of(&code, i) - 1;
-        while n > 0 {
-            let above = lines[n - 1].trim_start();
-            if let Some(d) = above.strip_prefix("///") {
-                doc.push(d);
-                n -= 1;
-            } else if above.starts_with("//") && !above.starts_with("//!") {
-                n -= 1;
-            } else if let Some(a) = attrs.iter().find(|a| line_of(&code, a.end - 1) == n) {
-                n = a.line - 1;
-            } else {
-                break;
-            }
-        }
-        doc.reverse();
         out.push(Func {
             path: path.to_string(),
             line: line_of(&code, i),
             name: name.to_string(),
             public,
-            doc: doc.join("\n"),
+            doc: doc_above(&lines, &code, &attrs, i),
             calls,
         });
     }
