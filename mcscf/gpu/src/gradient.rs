@@ -39,19 +39,49 @@
 //! terms (`Σ D dh`, `−Σ W dS`, `ω dV_nn`) and `Σ W_PQ d(P|Q)/dR` are the
 //! host's, as the gradient steps contract them.
 //!
-//! The orbital response and the Z-vector's transition RDMs are not here:
-//! they widen this store to `n_occ × n_mo` (`docs/casscf_gradient.md`,
-//! "The state-averaged Lagrangian").
+//! **The state-averaged Lagrangian**, [`Tenants::lagrangian`]: for a mix
+//! `Σ_s v_s E_s` of a state average's roots (a root is the one-hot v), at
+//! the multipliers `(z_o, z_c, Θ)` of its Z-vector
+//! ([`crate::zvector`]'s, or the caller's), the same D, W, store and pairs
+//! with the functional at `(γ_v + γ_T, Γ_v + Γ_T)` and the orbital
+//! response added (`docs/casscf_gradient.md`, "The state-averaged
+//! Lagrangian", "A mix"):
+//!
+//! | Piece | How |
+//! |---|---|
+//! | ω | `Σ v`: 1 or 0 within 1e-12, else refused |
+//! | `(γ_v, Γ_v)` | each root's one-hot `rdm12`, combined on the host |
+//! | z_c's `(γ_T, Γ_T)` | z rotated by Θ (`z_r + Σ_s Θ_sr c_s`, one gemm of the roots), half the difference of `rdm12` of c + z and of c − z at the weights |
+//! | κ | z_o unpacked; `C̃ = C κ` |
+//! | D_cL, D_aL | left factors `2 C̃_core` and `C̃_act γ̄` against C_occ, each `L C_occᵀ + C_occ Lᵀ` |
+//! | V_cL, V_aL | one [`EriManager::build_jk`] pass of the two |
+//! | `F + F_L` | on the host from F^I, ppaa and papa: the functional's generalized Fock at ω, and `F_L = F̄ κᵀ + [(F^I + F̄^A) κ + V_cL + V_aL] γ_c + [F^I κ + V_cL] γ̄_a + R` |
+//! | the store | `n_aux × n_occ × n_mo` against T^w = [`EriManager::transform`] of C by C_occ, κ folded into its columns |
+//! | the pairs | four, over D_c, `D_a^L + D_aL`, D_cL and `D_a^SA` |
+//! | the pass | [`EriManager::gradient_stores`]' two halves, [`EriManager::fit`] then [`EriManager::three_center`], in the [`Tenants`]' own resident scratch, so a body calls it root after root |
+//!
+//! F^A, F̄ and R are the host's from ppaa and papa
+//! (`F^A_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))`), as the relaxed Hessian's
+//! CI derivative is: `n_mo² n_act³` at most, no J/K pass.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_ci::rdm;
+use fb_ci::sigma::Layout as CiLayout;
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, Store};
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{
+    Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
+};
 
+use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T};
 
 /// The GPU the densities are formed on: the privileged one.
@@ -59,6 +89,13 @@ const GPU0: usize = 0;
 
 /// The Coulomb pairs a gradient hands [`EriManager::gradient_stores`].
 const PAIRS: usize = 2;
+/// The Lagrangian's: over D_c, `D_a^L + D_aL`, D_cL and `D_a^SA`.
+const LAGRANGIAN_PAIRS: usize = 4;
+/// The ring a J/K pass is sized at for [`lagrangian_least`]: the deeper of
+/// the two a manager takes, so the least holds either.
+const RING: usize = 2;
+/// How far from 1 or 0 a mix's sum may be.
+const MIX_SUM_TOLERANCE: f64 = 1e-12;
 
 /// The `(device, pinned)` bytes of the ERI buffer [`build`]'s manager calls
 /// take at their least batches, at `n_occ = n_core + n_act` occupied
@@ -71,14 +108,41 @@ const PAIRS: usize = 2;
 /// the buffer at for a plan with the gradient.
 #[must_use]
 pub fn least(dims: &EriDims, aux: &BasisSet, n_occ: usize, n_gpus: usize) -> (usize, usize) {
+    least_of(dims, aux, (n_occ, n_occ), PAIRS, n_gpus)
+}
+
+/// [`least`] for [`Tenants::lagrangian`]: the transform into and pass two over
+/// `n_occ × n_mo`, four pairs, and the response's J/K pass of two shared
+/// densities at `n_occ` ([`EriManager::jk_least`], at a ring of two).
+#[must_use]
+pub fn lagrangian_least(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_occ, n_mo): (usize, usize),
+    n_gpus: usize,
+) -> (usize, usize) {
+    let calls = least_of(dims, aux, (n_occ, n_mo), LAGRANGIAN_PAIRS, n_gpus);
+    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING));
+    (calls.0.max(jk.0), calls.1.max(jk.1))
+}
+
+/// The largest of the manager calls' leasts over a store of
+/// `n_occ × k` and `pairs` pairs.
+fn least_of(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_occ, k): (usize, usize),
+    pairs: usize,
+    n_gpus: usize,
+) -> (usize, usize) {
     let fit = 2 * dims.n_aux * size_of::<f64>();
     let pass = if EriManager::derivatives_reach(dims).is_ok() {
-        EriManager::three_center_least(dims, aux, (n_occ, n_occ), PAIRS, n_gpus)
+        EriManager::three_center_least(dims, aux, (n_occ, k), pairs, n_gpus)
     } else {
         (0, 0)
     };
     [
-        EriManager::transform_least(dims, (n_occ, n_occ)),
+        EriManager::transform_least(dims, (k, n_occ)),
         EriManager::coulomb_vector_least(dims),
         (fit, fit),
         pass,
@@ -121,10 +185,50 @@ pub fn fits(
     n_gpus: usize,
     mem_per_gpu: Option<u64>,
 ) -> Status {
+    fits_of(dims, aux, (n_occ, n_occ), PAIRS, (n_gpus, mem_per_gpu))
+}
+
+/// [`fits`] for [`Tenants::lagrangian`], over [`lagrangian_least`]'s calls.
+///
+/// # Errors
+/// [`fits`]'s at `n_occ × n_mo` and four pairs, and naming
+/// `[eri] mem_per_gpu`, [`lagrangian_least`]'s J/K pass.
+pub fn lagrangian_fits(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_occ, n_mo): (usize, usize),
+    n_gpus: usize,
+    mem_per_gpu: Option<u64>,
+) -> Status {
+    fits_of(
+        dims,
+        aux,
+        (n_occ, n_mo),
+        LAGRANGIAN_PAIRS,
+        (n_gpus, mem_per_gpu),
+    )?;
+    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING)).0;
+    match mem_per_gpu {
+        Some(limit) if limit < jk as u64 => Err(Error::unsupported(format!(
+            "[eri] mem_per_gpu = {limit}: the CASSCF Lagrangian's J/K pass of its two response \
+             densities takes {jk} bytes of the ERI buffer; raise it"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The refusals of [`fits`] over a store of `n_occ × k` and `pairs` pairs.
+fn fits_of(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_occ, k): (usize, usize),
+    pairs: usize,
+    (n_gpus, mem_per_gpu): (usize, Option<u64>),
+) -> Status {
     EriManager::derivatives_reach(dims)?;
-    EriManager::transform_fits(dims, (n_occ, n_occ), mem_per_gpu)?;
+    EriManager::transform_fits(dims, (k, n_occ), mem_per_gpu)?;
     EriManager::coulomb_vector_fits(dims, mem_per_gpu)?;
-    EriManager::three_center_fits(dims, aux, (n_occ, n_occ), PAIRS, n_gpus, mem_per_gpu)?;
+    EriManager::three_center_fits(dims, aux, (n_occ, k), pairs, n_gpus, mem_per_gpu)?;
     let fit = 2 * dims.n_aux * size_of::<f64>();
     match mem_per_gpu {
         Some(limit) if limit < fit as u64 => Err(Error::unsupported(format!(
@@ -152,6 +256,52 @@ pub struct Spans {
     gamma: Span<f64>,
     h_gamma: Span<f64>,
     h_vectors: Span<f64>,
+    /// [`Spans::lagrangian`]'s, past the rest.
+    lagrange: Option<Lagrange>,
+}
+
+/// [`Tenants::lagrangian`]'s own tenants on gpu0, past [`build`]'s: `(n_core,
+/// n_roots, dim)` it was laid out at, the response's AO densities, factors
+/// and J/K sums, `F + F_L`, Γ and the RDMs' scratch, the rotated z_c, c ± z
+/// and Θ's matrix on the device; an upload and download end and the host's
+/// work ([`work_len`]) pinned.
+struct Lagrange {
+    shape: (usize, usize, usize),
+    /// The fit's bytes at the regions' start, which pass two's follow.
+    fit: (usize, usize),
+    d_response: Span<f64>,
+    d_average: Span<f64>,
+    l_core: Span<f64>,
+    l_act: Span<f64>,
+    jk_core: Span<f64>,
+    jk_act: Span<f64>,
+    fock: Span<f64>,
+    gamma2: Span<f64>,
+    rdm: Span<f64>,
+    z: Span<f64>,
+    plus_minus: Span<f64>,
+    theta: Span<f64>,
+    h_ppaa: Span<f64>,
+    h_papa: Span<f64>,
+    h_io: Span<f64>,
+    h_work: Span<f64>,
+}
+
+/// The host work [`Tenants::lagrangian`] takes, in doubles, at `(n_mo, n_core,
+/// n_act, n_aux)`: F^I; γ̄, Γ̄, γ_L and Γ_L; the two left factors
+/// (`n_mo × n_occ`); κ, F^A, F̄, the two V and `F + F_L` (`n_mo²` each);
+/// R's intermediate (`n_mo n_act³`); the store's scratch (`n_aux n_occ²`);
+/// six fitted vectors; a one-hot mix of `n_roots`.
+fn work_len((m, nc, a, q): (usize, usize, usize, usize), n_roots: usize) -> usize {
+    let o = nc + a;
+    m * m
+        + 2 * (a * a + a.pow(4))
+        + 2 * m * o
+        + 6 * m * m
+        + m * a.pow(3)
+        + q * o * o
+        + 6 * q
+        + n_roots
 }
 
 impl Spans {
@@ -187,6 +337,71 @@ impl Spans {
             gamma,
             h_gamma,
             h_vectors,
+            lagrange: None,
+        }
+    }
+
+    /// The layout for [`Tenants::lagrangian`]: [`Spans::new`]'s with the manager's
+    /// tenants sized for four pairs, then [`Tenants::lagrangian`]'s own, for
+    /// up to `n_roots` roots of `dim` determinants each in the full layout.
+    #[must_use]
+    pub fn lagrangian(
+        dims: &EriDims,
+        n_atom: usize,
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        (n_roots, dim): (usize, usize),
+    ) -> Spans {
+        let (n, q) = (dims.n_ao, dims.n_aux);
+        let (m, a, o) = (n_mo, n_act, n_core + n_act);
+        let fit = EriManager::fit_scratch(dims, (0, 0));
+        let manager = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let _: Span<u8> = device.span(manager.0);
+        let _: Span<u8> = pinned.span(manager.1);
+        let d_core = device.span(n * n);
+        let d_act = device.span(n * n);
+        let half = device.span(n * m);
+        let sym = device.span(m * m);
+        let gamma = device.span(a * a);
+        let lagrange = Lagrange {
+            shape: (n_core, n_roots, dim),
+            fit,
+            d_response: device.span(n * n),
+            d_average: device.span(n * n),
+            l_core: device.span(n * o),
+            l_act: device.span(n * o),
+            jk_core: device.span(n * n),
+            jk_act: device.span(n * n),
+            fock: device.span(m * m),
+            gamma2: device.span(a.pow(4)),
+            rdm: device.span(rdm::scratch_len(a, dim)),
+            z: device.span(n_roots * dim),
+            plus_minus: device.span(n_roots * dim),
+            theta: device.span(n_roots * n_roots),
+            h_ppaa: pinned.span(m * m * a * a),
+            h_papa: pinned.span(m * m * a * a),
+            h_io: pinned.span(
+                [m * m, a.pow(4), m * o, n_roots * n_roots]
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0),
+            ),
+            h_work: pinned.span(work_len((m, n_core, a, q), n_roots)),
+        };
+        let h_gamma = pinned.span(0);
+        let h_vectors = pinned.span(0);
+        Spans {
+            shape: (n, n_mo, n_act, q),
+            manager,
+            gpu0: (device.bytes(), pinned.bytes()),
+            d_core,
+            d_act,
+            half,
+            sym,
+            gamma,
+            h_gamma,
+            h_vectors,
+            lagrange: Some(lagrange),
         }
     }
 
@@ -203,6 +418,88 @@ impl Spans {
     pub fn others(&self) -> (usize, usize) {
         self.manager
     }
+
+    /// [`Spans::lagrangian`]'s tenants carved from `scratch` on gpu0, once
+    /// for the body: [`Tenants::lagrangian`] runs in them as often as it is
+    /// called.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a layout of [`Spans::new`], which has none.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one body.
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Result<Tenants<'a>> {
+        let Some(l) = self.lagrange else {
+            return Err(Error::config(
+                "mcscf gradient: the Lagrangian's tenants are Spans::lagrangian's, not \
+                 Spans::new's",
+            ));
+        };
+        let dev = |span| scratch.device(GPU0, span);
+        Ok(Tenants {
+            shape: self.shape,
+            roots: l.shape,
+            d_core: dev(self.d_core),
+            d_act: dev(self.d_act),
+            half: dev(self.half),
+            sym: dev(self.sym),
+            gamma: dev(self.gamma),
+            gamma2: dev(l.gamma2),
+            d_response: dev(l.d_response),
+            d_average: dev(l.d_average),
+            l_core: dev(l.l_core),
+            l_act: dev(l.l_act),
+            jk_core: dev(l.jk_core),
+            jk_act: dev(l.jk_act),
+            fock: dev(l.fock),
+            rdm: dev(l.rdm),
+            z: dev(l.z),
+            plus_minus: dev(l.plus_minus),
+            theta: dev(l.theta),
+            h_ppaa: Some(scratch.pinned(GPU0, l.h_ppaa)),
+            h_papa: Some(scratch.pinned(GPU0, l.h_papa)),
+            h_io: Some(scratch.pinned(GPU0, l.h_io)),
+            h_work: scratch.pinned(GPU0, l.h_work),
+            fit: ResidentScratch::new(scratch, (0, 0)),
+            pass: ResidentScratch::new(scratch, l.fit),
+        })
+    }
+}
+
+/// [`Spans::lagrangian`]'s tenants carved for one body ([`Spans::carve`]):
+/// [`Tenants::lagrangian`] runs in them, root after root or mix after mix.
+pub struct Tenants<'a> {
+    /// `(n_ao, n_mo, n_act, n_aux)` and `(n_core, n_roots, dim)`, which
+    /// each call is held to.
+    shape: (usize, usize, usize, usize),
+    roots: (usize, usize, usize),
+    d_core: DeviceScratch<'a, f64>,
+    d_act: DeviceScratch<'a, f64>,
+    half: DeviceScratch<'a, f64>,
+    sym: DeviceScratch<'a, f64>,
+    gamma: DeviceScratch<'a, f64>,
+    gamma2: DeviceScratch<'a, f64>,
+    d_response: DeviceScratch<'a, f64>,
+    d_average: DeviceScratch<'a, f64>,
+    l_core: DeviceScratch<'a, f64>,
+    l_act: DeviceScratch<'a, f64>,
+    jk_core: DeviceScratch<'a, f64>,
+    jk_act: DeviceScratch<'a, f64>,
+    fock: DeviceScratch<'a, f64>,
+    rdm: DeviceScratch<'a, f64>,
+    z: DeviceScratch<'a, f64>,
+    plus_minus: DeviceScratch<'a, f64>,
+    theta: DeviceScratch<'a, f64>,
+    /// ppaa's and papa's host ends, and the uploads' and reads'.
+    h_ppaa: Option<PinnedScratch<'a, f64>>,
+    h_papa: Option<PinnedScratch<'a, f64>>,
+    h_io: Option<PinnedScratch<'a, f64>>,
+    h_work: PinnedScratch<'a, f64>,
+    /// The manager's fit's and pass two's tenants at the regions' start,
+    /// carved by the first call and reused by every later one.
+    fit: ResidentScratch<'a>,
+    pass: ResidentScratch<'a>,
 }
 
 /// D and W on gpu0, then the store, its partner, the pairs and one
@@ -374,7 +671,8 @@ pub fn build(
     // call returns.
     let c_occ = part(&c, 0, n * o);
     manager.transform(dims, bases.0, held, (c_occ, o), (c_occ, o), partner)?;
-    unfitted_store(partner, store, (q, n_core, a), (gamma, gamma2, omega));
+    store.fill(0.0);
+    add_store(partner, store, (q, n_core, a), (gamma, gamma2, omega));
 
     // d_{D_c}, d_{D_a}, then ω d_{D_c} + d_{D_a}.
     let (d_c, rest) = vectors.split_at_mut(q);
@@ -400,10 +698,799 @@ pub fn build(
     )
 }
 
+/// ω of a mix `v` over `n_roots` roots: 1 for coefficients summing to 1
+/// within 1e-12, 0 for a sum of 0, any sign each.
+fn omega_of(v: &[f64], n_roots: usize) -> Result<f64> {
+    let sum: f64 = v.iter().sum();
+    if v.len() == n_roots && sum.is_finite() {
+        if (sum - 1.0).abs() <= MIX_SUM_TOLERANCE {
+            return Ok(1.0);
+        }
+        if sum.abs() <= MIX_SUM_TOLERANCE {
+            return Ok(0.0);
+        }
+    }
+    Err(Error::config(format!(
+        "mcscf gradient: the mix {v:?} is not {n_roots} coefficients summing to 1 or to 0 within \
+         1e-12 (their sum is {sum})"
+    )))
+}
+
+impl Tenants<'_> {
+    /// D and W on gpu0, then the widened store, its partner T^w, the four
+    /// pairs and one derivative-integral pass into `into`, for the
+    /// state-averaged Lagrangian of the mix `Σ_s mix_s E_s` (the module's
+    /// "The state-averaged Lagrangian"): a root's gradient at the one-hot mix.
+    /// `c`, `n_mo`, `n_core`, `n_act`, `d`, `w`, `into` and the manager are as
+    /// for [`build`]; `store` and `partner` are the host's
+    /// `n_aux × n_occ × n_mo`, and on return `partner` holds T^w and `store`
+    /// the fitted store.
+    ///
+    /// The solution is `roots` (`n_roots` unit vectors in the full layout,
+    /// side by side, over `sets`) at `weights`, and `inactive`, `ppaa` and
+    /// `papa` F^I and the active-space integrals at C
+    /// ([`crate::fock::build`]'s and [`EriManager::active_space`]'s), all on
+    /// gpu0. The multipliers are the mix's: z_o over the packed pairs, z_c in
+    /// the full layout (root r's from `r dim`), unweighted, and Θ in
+    /// [`crate::zvector::rotating_pairs`]' order, as
+    /// [`crate::zvector::Tenants::solve`] leaves them at the mix's right-hand
+    /// side `Σ_s mix_s g_s`, or the caller's. The manager's fit and pass two run in
+    /// the tenants' own resident scratch, at the start of the regions.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a mix of another length than the roots', or not
+    /// summing to 1 or to 0 within 1e-12, and `Unsupported` for a basis past
+    /// the derivative kernels ([`EriManager::derivatives_reach`]), each before
+    /// anything is enqueued; an enqueue's, a launch's or a read's failure, and
+    /// the manager calls'.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If an earlier call failed partway, which took a
+    /// host end of the tenants with it.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_ao² is a 32-bit extent"
+    )]
+    #[debug_requires(
+        eq!(self.shape, (dims.n_ao, n_mo, n_act, dims.n_aux))
+            && eq!(self.roots.0, n_core)
+            && le!(weights.len(), self.roots.1)
+            && eq!(roots.len(), weights.len() * self.roots.2),
+        "the tenants were laid out for these dimensions, these roots' length and at least as many"
+    )]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[debug_requires(
+        fits_i32!(Some(roots.len()))
+            && eq!(z_c.len(), roots.len())
+            && eq!(theta.len(), weights.len() * weights.len().saturating_sub(1) / 2),
+        "the roots and z_c are a vector a root, Θ one rotation a pair of them"
+    )]
+    #[debug_requires(
+        eq!(z_o.len(), n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act)),
+        "z_o is over the packed pairs"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo)
+            && eq!(inactive.len(), n_mo * n_mo)
+            && eq!(ppaa.len(), n_mo * n_mo * n_act * n_act)
+            && eq!(papa.len(), ppaa.len()),
+        "C is n_ao × n_mo, F^I n_mo² and ppaa and papa n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(store.len(), dims.n_aux * (n_core + n_act) * n_mo) && eq!(partner.len(), store.len()),
+        "the store and its partner are n_aux × n_occ × n_mo"
+    )]
+    #[debug_requires(
+        eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
+        "D and W are n_ao × n_ao"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the solution, the mix, its multipliers and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn lagrangian(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (sets, roots, weights): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        mix: &[f64],
+        (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (store, partner): (&mut [f64], &mut [f64]),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        into: GradientInto<'_>,
+    ) -> Status {
+        let n_roots = weights.len();
+        let omega = omega_of(mix, n_roots)?;
+        EriManager::derivatives_reach(dims)?;
+        let pairs = Pairs::new(n_mo, n_core, n_act)?;
+        let (n, m, a, q) = (dims.n_ao, n_mo, n_act, dims.n_aux);
+        let (nc, o, dim) = (n_core, n_core + n_act, self.roots.2);
+        let Tenants {
+            d_core,
+            d_act,
+            half,
+            sym,
+            gamma: gamma_device,
+            gamma2: gamma2_device,
+            d_response,
+            d_average,
+            l_core,
+            l_act,
+            jk_core,
+            jk_act,
+            fock,
+            rdm: rdm_scratch,
+            z,
+            plus_minus,
+            theta: theta_device,
+            h_ppaa,
+            h_papa,
+            h_io,
+            h_work,
+            fit,
+            pass,
+            ..
+        } = self;
+        let mut io = h_io.take().expect("the host end is home");
+        // Each tenant whole, as a slice the BLAS and the copies take.
+        let mut d_core = whole(d_core);
+        let mut d_act = whole(d_act);
+        let mut half = whole(half);
+        let mut sym = whole(sym);
+        let mut gamma_device = whole(gamma_device);
+        let mut gamma2_device = whole(gamma2_device);
+        let mut d_response = whole(d_response);
+        let mut d_average = whole(d_average);
+        let mut l_core = whole(l_core);
+        let mut l_act = whole(l_act);
+        let mut jk_core = whole(jk_core);
+        let mut jk_act = whole(jk_act);
+        let mut fock = whole(fock);
+        let mut rdm_scratch = whole(rdm_scratch);
+        let mut z = whole(z);
+        let mut plus_minus = whole(plus_minus);
+        let mut theta_device = whole(theta_device);
+        // The extents the BLAS takes, each within the contracts' i32.
+        let (ni, mi, ai, ci, oi) = (n as i32, m as i32, a as i32, nc as i32, o as i32);
+        let (li, ri) = (dim as i32, n_roots as i32);
+        let c_act = part(&c, n * nc, n * a);
+        let c_occ = part(&c, 0, n * o);
+
+        let (fi, rest) = h_work.split_at_mut(m * m);
+        let (gbar, rest) = rest.split_at_mut(a * a);
+        let (g2bar, rest) = rest.split_at_mut(a.pow(4));
+        let (gl, rest) = rest.split_at_mut(a * a);
+        let (g2l, rest) = rest.split_at_mut(a.pow(4));
+        let (lc, rest) = rest.split_at_mut(m * o);
+        let (la, rest) = rest.split_at_mut(m * o);
+        let (kappa, rest) = rest.split_at_mut(m * m);
+        let (fa, rest) = rest.split_at_mut(m * m);
+        let (fbar, rest) = rest.split_at_mut(m * m);
+        let (vc, rest) = rest.split_at_mut(m * m);
+        let (va, rest) = rest.split_at_mut(m * m);
+        let (ftot, rest) = rest.split_at_mut(m * m);
+        let (y, rest) = rest.split_at_mut(m * a.pow(3));
+        let (tmp, rest) = rest.split_at_mut(q * o * o);
+        let (vectors, one_hot) = rest.split_at_mut(6 * q);
+        let one_hot = &mut one_hot[..n_roots];
+
+        // F^I, ppaa and papa on the host.
+        let gpu = held.gpu(GPU0);
+        io = turn_read!(gpu.stream().download(io, &inactive)?)?;
+        fi.copy_from_slice(&io[..m * m]);
+        let pp = h_ppaa.take().expect("the host end is home");
+        let pp = turn_read!(gpu.stream().download(pp, &ppaa)?)?;
+        let pa = h_papa.take().expect("the host end is home");
+        let pa = turn_read!(gpu.stream().download(pa, &papa)?)?;
+        let host = Host {
+            m,
+            nc,
+            a,
+            fi,
+            pp: &pp,
+            pa: &pa,
+        };
+
+        // γ̄ and Γ̄ at the weights; γ_v and Γ_v from each root's one-hot RDMs.
+        let mut rdm = (&mut gamma_device, &mut gamma2_device, &mut rdm_scratch);
+        gbar.fill(0.0);
+        g2bar.fill(0.0);
+        io = rdm_into(
+            gpu,
+            (sets, &roots, weights),
+            &mut rdm,
+            io,
+            (gbar, g2bar, 1.0),
+        )?;
+        gl.fill(0.0);
+        g2l.fill(0.0);
+        for (s, &v) in mix.iter().enumerate() {
+            if v != 0.0 {
+                one_hot.fill(0.0);
+                one_hot[s] = 1.0;
+                io = rdm_into(gpu, (sets, &roots, one_hot), &mut rdm, io, (gl, g2l, v))?;
+            }
+        }
+        // z_c's transition RDMs: z_r + Σ_s Θ_sr c_s, then half the difference
+        // of the RDMs of c + z and of c − z at the weights.
+        io[..n_roots * n_roots].fill(0.0);
+        let mut at = 0;
+        for low in 0..n_roots {
+            for high in low + 1..n_roots {
+                io[high + n_roots * low] = theta[at];
+                io[low + n_roots * high] = -theta[at];
+                at += 1;
+            }
+        }
+        let mut theta_device = part_mut(&mut theta_device, 0, n_roots * n_roots);
+        let mut z = part_mut(&mut z, 0, n_roots * dim);
+        let mut plus_minus = part_mut(&mut plus_minus, 0, n_roots * dim);
+        io = turn_read!(gpu.stream().upload(&mut theta_device, io)?)?;
+        gpu.stream().copy_device(&mut z, &z_c)?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            li,
+            ri,
+            ri,
+            1.0,
+            &roots,
+            li,
+            &theta_device,
+            ri,
+            1.0,
+            &mut z,
+            li,
+        )?;
+        for sign in [1.0, -1.0] {
+            gpu.geam(
+                OP_N,
+                OP_N,
+                li,
+                ri,
+                1.0,
+                &roots,
+                li,
+                sign,
+                &z,
+                li,
+                &mut plus_minus,
+                li,
+            )?;
+            io = rdm_into(
+                gpu,
+                (sets, &plus_minus, weights),
+                &mut rdm,
+                io,
+                (gl, g2l, 0.5 * sign),
+            )?;
+        }
+
+        // κ from z_o, and the response's left factors, both n_mo × n_occ:
+        // 2 κ[:, core] in the core columns, κ[:, act] γ̄ in the active ones.
+        io = turn_read!(gpu.stream().download(io, &z_o)?)?;
+        kappa.fill(0.0);
+        for qq in 0..m {
+            for pp_ in qq + 1..m {
+                if let Some(at) = pairs.position(pp_, qq) {
+                    kappa[pp_ + m * qq] = io[at];
+                    kappa[qq + m * pp_] = -io[at];
+                }
+            }
+        }
+        lc.fill(0.0);
+        la.fill(0.0);
+        for p in 0..m {
+            for i in 0..nc {
+                lc[p + m * i] = 2.0 * kappa[p + m * i];
+            }
+            for t in 0..a {
+                la[p + m * (nc + t)] = (0..a)
+                    .map(|u| kappa[p + m * (nc + u)] * gbar[u + a * t])
+                    .sum();
+            }
+        }
+        for (factor, into) in [(&*lc, &mut l_core), (&*la, &mut l_act)] {
+            io[..m * o].copy_from_slice(factor);
+            io = turn_read!(gpu.stream().upload(&mut part_mut(&mut sym, 0, m * o), io)?)?;
+            gpu.gemm(OP_N, OP_N, ni, oi, mi, 1.0, &c, ni, &sym, mi, 0.0, into, ni)?;
+        }
+        // D_cL = L_c C_occᵀ + C_occ L_cᵀ.
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            ni,
+            ni,
+            oi,
+            1.0,
+            &l_core,
+            ni,
+            &c_occ,
+            ni,
+            0.0,
+            &mut d_response,
+            ni,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            ni,
+            ni,
+            oi,
+            1.0,
+            &c_occ,
+            ni,
+            &l_core,
+            ni,
+            1.0,
+            &mut d_response,
+            ni,
+        )?;
+
+        // V_cL and V_aL: one J/K pass of the two, each into the MO basis.
+        manager.build_jk(
+            dims,
+            bases.0,
+            held,
+            (
+                &[
+                    Density::Shared(part(&l_core, 0, n * o), c_occ, o),
+                    Density::Shared(part(&l_act, 0, n * o), c_occ, o),
+                ],
+                false,
+            ),
+            &mut [
+                JkSum {
+                    j: &[1.0, 0.0],
+                    k: &[-0.5, 0.0],
+                    into: part_mut(&mut jk_core, 0, n * n),
+                },
+                JkSum {
+                    j: &[0.0, 1.0],
+                    k: &[0.0, -0.5],
+                    into: part_mut(&mut jk_act, 0, n * n),
+                },
+            ],
+        )?;
+        let gpu = held.gpu(GPU0);
+        for (from, into) in [(&jk_core, &mut *vc), (&jk_act, &mut *va)] {
+            gpu.gemm(
+                OP_N, OP_N, ni, mi, ni, 1.0, from, ni, &c, ni, 0.0, &mut half, ni,
+            )?;
+            gpu.gemm(
+                OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &half, ni, 0.0, &mut sym, mi,
+            )?;
+            io = turn_read!(gpu.stream().download(io, &part(&sym, 0, m * m))?)?;
+            into.copy_from_slice(&io[..m * m]);
+        }
+
+        // F + F_L on the host, then W = C sym(F + F_L) Cᵀ.
+        fock_active(fa, &host, gbar);
+        generalized(fbar, &host, (gbar, g2bar, 1.0));
+        generalized(ftot, &host, (gl, g2l, omega));
+        add_response(ftot, &host, (fa, fbar), (vc, va), kappa, (gbar, g2bar), y);
+        io[..m * m].copy_from_slice(ftot);
+        io = turn_read!(gpu.stream().upload(&mut fock, io)?)?;
+        gpu.geam(
+            OP_N, OP_T, mi, mi, 0.5, &fock, mi, 0.5, &fock, mi, &mut sym, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
+        )?;
+        gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 0.0, w, ni)?;
+
+        // D_c; D_a^L + D_aL; D_a^SA; D = ω D_c + D_a^L + D_aL + D_cL.
+        if nc > 0 {
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ni,
+                ci,
+                2.0,
+                &c,
+                ni,
+                &c,
+                ni,
+                0.0,
+                &mut d_core,
+                ni,
+            )?;
+        } else {
+            gpu.stream().zero(&mut d_core)?;
+        }
+        for (gamma, into) in [(&*gl, &mut d_act), (&*gbar, &mut d_average)] {
+            io[..a * a].copy_from_slice(gamma);
+            io = turn_read!(gpu.stream().upload(&mut gamma_device, io)?)?;
+            let mut c_gamma = part_mut(&mut half, 0, n * a);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                ai,
+                ai,
+                1.0,
+                &c_act,
+                ni,
+                &gamma_device,
+                ai,
+                0.0,
+                &mut c_gamma,
+                ni,
+            )?;
+            gpu.gemm(
+                OP_N, OP_T, ni, ni, ai, 1.0, &c_gamma, ni, &c_act, ni, 0.0, into, ni,
+            )?;
+        }
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, oi, 1.0, &l_act, ni, &c_occ, ni, 1.0, &mut d_act, ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, oi, 1.0, &c_occ, ni, &l_act, ni, 1.0, &mut d_act, ni,
+        )?;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            ni,
+            ni,
+            omega,
+            &d_core,
+            ni,
+            1.0,
+            &d_act,
+            ni,
+            &mut jk_core,
+            ni,
+        )?;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            ni,
+            ni,
+            1.0,
+            &jk_core,
+            ni,
+            1.0,
+            &d_response,
+            ni,
+            d,
+            ni,
+        )?;
+
+        // T^w, the store's partner: C on the transform's left, so its slab
+        // holds (Q, x, p) at Q + n_aux (x + n_occ p), x occupied.
+        manager.transform(dims, bases.0, held, (c, m), (c_occ, o), partner)?;
+        store.fill(0.0);
+        widened_store(
+            partner,
+            store,
+            tmp,
+            (q, nc, a, m),
+            kappa,
+            ((gl, g2l, omega), (gbar, g2bar)),
+        );
+
+        // The fitted vectors: d_{D_c}, d_L of D_a^L + D_aL, d_{D_cL}, d_{D_a^SA},
+        // then ω d_{D_c} + d_L + d_{D_cL} and d_{D_c} + d_{D_a^SA}.
+        let (d_c, rest) = vectors.split_at_mut(q);
+        let (d_l, rest) = rest.split_at_mut(q);
+        let (d_cl, rest) = rest.split_at_mut(q);
+        let (d_sa, rest) = rest.split_at_mut(q);
+        let (v1, v3) = rest.split_at_mut(q);
+        for (density, into) in [
+            (&d_core, &mut *d_c),
+            (&d_act, &mut *d_l),
+            (&d_response, &mut *d_cl),
+            (&d_average, &mut *d_sa),
+        ] {
+            manager.coulomb_vector(dims, bases.0, held, part(density, 0, n * n), into)?;
+        }
+        for k in 0..q {
+            v1[k] = omega * d_c[k] + d_l[k] + d_cl[k];
+            v3[k] = d_c[k] + d_sa[k];
+        }
+        let (d_c, d_l, d_cl, d_sa, v1, v3) = (&*d_c, &*d_l, &*d_cl, &*d_sa, &*v1, &*v3);
+        *h_io = Some(io);
+        *h_ppaa = Some(pp);
+        *h_papa = Some(pa);
+        // `EriManager::gradient_stores` over the tenants' resident scratch,
+        // which a body calls once: the fit in place with Wᴷ, then Wᴶ =
+        // −¼ Σ_i (v_i e_iᵀ + e_i v_iᵀ) onto it, then pass two.
+        let pairs = [
+            ((v1, part(&d_core, 0, n * n)), d_c),
+            ((d_c, part(&d_act, 0, n * n)), d_l),
+            ((v3, part(&d_response, 0, n * n)), d_cl),
+            ((d_cl, part(&d_average, 0, n * n)), d_sa),
+        ];
+        let GradientInto {
+            three_center,
+            w: w_pq,
+            ..
+        } = into;
+        manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
+        for (col, out) in w_pq.chunks_mut(q).enumerate() {
+            for (row, v) in out.iter_mut().enumerate() {
+                *v -= (pairs.iter())
+                    .map(|((d, _), e)| 0.25 * (d[row] * e[col] + e[row] * d[col]))
+                    .sum::<f64>();
+            }
+        }
+        let coulomb = pairs.map(|(pair, _)| pair);
+        manager.three_center(
+            dims,
+            bases,
+            held,
+            pass,
+            &coulomb,
+            Store::new(store, c_occ, c, -1.0),
+            three_center,
+            None,
+        )
+    }
+}
+
+/// A tenant whole, as a [`PartMut`].
+fn whole<'b>(tenant: &'b mut DeviceScratch<'_, f64>) -> PartMut<'b, f64> {
+    let len = tenant.len();
+    part_mut(tenant, 0, len)
+}
+
+/// The RDMs of `vectors` at `at` into the step's device γ and Γ, read back
+/// through `io` and added, times `scale`, into `gamma` and `gamma2`.
+fn rdm_into<'a>(
+    gpu: &GpuResources,
+    (sets, vectors, at): (
+        (&DeviceStringSet, &DeviceStringSet),
+        &impl DeviceSlice<f64>,
+        &[f64],
+    ),
+    (gamma_device, gamma2_device, scratch): &mut (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    io: PinnedScratch<'a, f64>,
+    (gamma, gamma2, scale): (&mut [f64], &mut [f64], f64),
+) -> Result<PinnedScratch<'a, f64>> {
+    let (a2, a4) = (gamma.len(), gamma2.len());
+    let rows = vectors.len() / at.len();
+    rdm::rdm12(
+        gpu,
+        sets,
+        CiLayout::Full,
+        at,
+        &part(vectors, 0, rows * at.len()),
+        &mut part_mut(*gamma_device, 0, a2),
+        &mut part_mut(*gamma2_device, 0, a4),
+        *scratch,
+    )?;
+    let io = turn_read!(gpu.stream().download(io, &part(*gamma2_device, 0, a4))?)?;
+    for (to, from) in gamma2.iter_mut().zip(&io[..a4]) {
+        *to += scale * from;
+    }
+    let io = turn_read!(gpu.stream().download(io, &part(*gamma_device, 0, a2))?)?;
+    for (to, from) in gamma.iter_mut().zip(&io[..a2]) {
+        *to += scale * from;
+    }
+    Ok(io)
+}
+
+/// F^I, ppaa and papa on the host, column-major as on the device:
+/// `(pq|uv)` at `p + m (q + m (u + a v))`, `(pu|qv)` at the same.
+struct Host<'h> {
+    m: usize,
+    nc: usize,
+    a: usize,
+    fi: &'h [f64],
+    pp: &'h [f64],
+    pa: &'h [f64],
+}
+
+impl Host<'_> {
+    fn at(&self, p: usize, q: usize, u: usize, v: usize) -> usize {
+        p + self.m * (q + self.m * (u + self.a * v))
+    }
+}
+
+/// `F^A(γ)_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))` into `into`, `n_mo²`.
+fn fock_active(into: &mut [f64], h: &Host<'_>, gamma: &[f64]) {
+    let (m, a) = (h.m, h.a);
+    for q in 0..m {
+        for p in 0..m {
+            let mut sum = 0.0;
+            for u in 0..a {
+                for t in 0..a {
+                    let at = h.at(p, q, t, u);
+                    sum += gamma[t + a * u] * (h.pp[at] - 0.5 * h.pa[at]);
+                }
+            }
+            into[p + m * q] = sum;
+        }
+    }
+}
+
+/// The generalized Fock of `E_ω(γ, Γ)` into `into` (`docs/casscf_gradient.md`,
+/// "The functional"): `F_pi = 2 (ω F^I + F^A)_pi`, `F_pt = Σ_v F^I_pv γ_vt
+/// + Σ_uvw (pu|vw) Γ_tuvw`, `F_pa = 0`.
+fn generalized(into: &mut [f64], h: &Host<'_>, (gamma, gamma2, omega): (&[f64], &[f64], f64)) {
+    let (m, nc, a) = (h.m, h.nc, h.a);
+    into.fill(0.0);
+    for i in 0..nc {
+        for p in 0..m {
+            let mut active = 0.0;
+            for u in 0..a {
+                for t in 0..a {
+                    let at = h.at(p, i, t, u);
+                    active += gamma[t + a * u] * (h.pp[at] - 0.5 * h.pa[at]);
+                }
+            }
+            into[p + m * i] = 2.0 * (omega * h.fi[p + m * i] + active);
+        }
+    }
+    for t in 0..a {
+        for p in 0..m {
+            let mut sum: f64 = (0..a)
+                .map(|v| h.fi[p + m * (nc + v)] * gamma[v + a * t])
+                .sum();
+            for w in 0..a {
+                for v in 0..a {
+                    for u in 0..a {
+                        sum += h.pp[h.at(p, nc + u, v, w)] * gamma2[t + a * (u + a * (v + a * w))];
+                    }
+                }
+            }
+            into[p + m * (nc + t)] = sum;
+        }
+    }
+}
+
+/// `F_L` added into `into` (`docs/casscf_gradient.md`, "The state-averaged
+/// Lagrangian"): `F̄ κᵀ + [(F^I + F̄^A) κ + V_cL + V_aL] γ_c + [F^I κ +
+/// V_cL] γ̄_a + R`, R through `y`, `n_mo n_act³`.
+fn add_response(
+    into: &mut [f64],
+    h: &Host<'_>,
+    (fa, fbar): (&[f64], &[f64]),
+    (vc, va): (&[f64], &[f64]),
+    kappa: &[f64],
+    (gamma, gamma2): (&[f64], &[f64]),
+    y: &mut [f64],
+) {
+    let (m, nc, a) = (h.m, h.nc, h.a);
+    for q in 0..m {
+        for p in 0..m {
+            into[p + m * q] += (0..m)
+                .map(|r| fbar[p + m * r] * kappa[q + m * r])
+                .sum::<f64>();
+        }
+    }
+    for i in 0..nc {
+        for p in 0..m {
+            let rotated: f64 = (0..m)
+                .map(|r| (h.fi[p + m * r] + fa[p + m * r]) * kappa[r + m * i])
+                .sum();
+            into[p + m * i] += 2.0 * (rotated + vc[p + m * i] + va[p + m * i]);
+        }
+    }
+    for t in 0..a {
+        for p in 0..m {
+            let mut sum = 0.0;
+            for u in 0..a {
+                let rotated: f64 = (0..m)
+                    .map(|r| h.fi[p + m * r] * kappa[r + m * (nc + u)])
+                    .sum();
+                sum += (rotated + vc[p + m * (nc + u)]) * gamma[u + a * t];
+            }
+            into[p + m * (nc + t)] += sum;
+        }
+    }
+    // R_pt = Σ_uvw Y_puvw Γ_tuvw, Y_puvw = Σ_x κ_xu (px|vw) + κ_xv (pu|xw)
+    // + κ_xw (pu|vx).
+    let k = |x: usize, u: usize| kappa[x + m * (nc + u)];
+    for w in 0..a {
+        for v in 0..a {
+            for u in 0..a {
+                for p in 0..m {
+                    y[p + m * (u + a * (v + a * w))] = (0..m)
+                        .map(|x| {
+                            k(x, u) * h.pp[h.at(p, x, v, w)]
+                                + k(x, v) * h.pa[h.at(p, x, u, w)]
+                                + k(x, w) * h.pa[h.at(p, x, u, v)]
+                        })
+                        .sum();
+                }
+            }
+        }
+    }
+    for t in 0..a {
+        for p in 0..m {
+            let mut sum = 0.0;
+            for uvw in 0..a * a * a {
+                sum += y[p + m * uvw] * gamma2[t + a * uvw];
+            }
+            into[p + m * (nc + t)] += sum;
+        }
+    }
+}
+
+/// The Lagrangian's unfitted store, `n_aux × n_occ × n_mo` at `(Q, x, p)`
+/// `Q + n_aux (x + n_occ p)`, from T^w in `t` (the same layout), into the
+/// zeroed `store` (`docs/casscf_gradient.md`, "The state-averaged
+/// Lagrangian"): the occupied block `S⁰(T; ω, γ_L, Γ_L) + S⁰(T_L; 1, γ̄, Γ̄)`,
+/// then `Σ_y (S̄⁰_xy + S̄⁰_yx) κ_py` into every column p, `tmp` holding T_L
+/// and then S̄⁰.
+#[allow(
+    clippy::type_complexity,
+    reason = "the functional's RDMs and ω, and the average's"
+)]
+fn widened_store(
+    t: &[f64],
+    store: &mut [f64],
+    tmp: &mut [f64],
+    (q, nc, a, m): (usize, usize, usize, usize),
+    kappa: &[f64],
+    (functional, (gamma, gamma2)): ((&[f64], &[f64], f64), (&[f64], &[f64])),
+) {
+    let o = nc + a;
+    let block = q * o * o;
+    // The occupied block of T^w is T, at the head, in the narrow layout.
+    add_store(&t[..block], &mut store[..block], (q, nc, a), functional);
+    // T_L,xy = Σ_p κ_px T^w_Q,yp + κ_py T^w_Q,xp.
+    tmp.fill(0.0);
+    for y in 0..o {
+        for x in 0..o {
+            let into = q * (x + o * y);
+            for p in 0..m {
+                let (kx, ky) = (kappa[p + m * x], kappa[p + m * y]);
+                if kx == 0.0 && ky == 0.0 {
+                    continue;
+                }
+                let (from_y, from_x) = (q * (y + o * p), q * (x + o * p));
+                for k in 0..q {
+                    tmp[into + k] += kx * t[from_y + k] + ky * t[from_x + k];
+                }
+            }
+        }
+    }
+    add_store(tmp, &mut store[..block], (q, nc, a), (gamma, gamma2, 1.0));
+    tmp.fill(0.0);
+    add_store(&t[..block], tmp, (q, nc, a), (gamma, gamma2, 1.0));
+    for p in 0..m {
+        for x in 0..o {
+            let into = q * (x + o * p);
+            for y in 0..o {
+                let kp = kappa[p + m * y];
+                if kp == 0.0 {
+                    continue;
+                }
+                let (xy, yx) = (q * (x + o * y), q * (y + o * x));
+                for k in 0..q {
+                    store[into + k] += kp * (tmp[xy + k] + tmp[yx + k]);
+                }
+            }
+        }
+    }
+}
+
 /// The unfitted store S⁰ over the occupied pairs from T (the module's
-/// "The store"), both `n_aux × n_occ × n_occ`, `(Q, x, y)` at
-/// `Q + n_aux (x + n_occ y)`, at `(n_aux, n_core, n_act)`.
-fn unfitted_store(
+/// "The store") added into `store`, both `n_aux × n_occ × n_occ`,
+/// `(Q, x, y)` at `Q + n_aux (x + n_occ y)`, at `(n_aux, n_core, n_act)`.
+fn add_store(
     t: &[f64],
     store: &mut [f64],
     (q, n_core, a): (usize, usize, usize),
@@ -411,7 +1498,6 @@ fn unfitted_store(
 ) {
     let o = n_core + a;
     let column = |x: usize, y: usize| q * (x + o * y);
-    store.fill(0.0);
     let mut axpy = |into: usize, scale: f64, from: usize| {
         if scale != 0.0 {
             for k in 0..q {
@@ -449,5 +1535,23 @@ fn unfitted_store(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::omega_of;
+
+    /// A mix summing to 1 is a functional with the core's own part, one
+    /// summing to 0 one without, any sign each; one summing to neither, or
+    /// of the wrong length, is refused.
+    #[test]
+    fn a_mix_sums_to_one_or_to_zero() {
+        assert_eq!(omega_of(&[0.0, 1.0, 0.0], 3).unwrap(), 1.0);
+        assert_eq!(omega_of(&[1.5, -0.75, 0.25], 3).unwrap(), 1.0);
+        assert_eq!(omega_of(&[0.5, -0.25, -0.25], 3).unwrap(), 0.0);
+        assert!(omega_of(&[0.5, 0.25, 0.0], 3).is_err());
+        assert!(omega_of(&[0.5, 0.5], 3).is_err());
+        assert!(omega_of(&[f64::NAN, 1.0, 0.0], 3).is_err());
     }
 }
