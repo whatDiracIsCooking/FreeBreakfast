@@ -259,7 +259,7 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
 /// `Unsupported`: [`gradient::fits`]'s (of a state average
 /// [`gradient::lagrangian_fits`]'s) over `gpus` GPUs, naming `[eri]
 /// mem_per_gpu`; and the store and its partner past the host cap.
-pub(super) fn pass_store_len(
+pub(in crate::steps::casscf) fn pass_store_len(
     shared: &Shared,
     aux: &BasisSet,
     occupied: usize,
@@ -321,7 +321,9 @@ pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
 ///
 /// # Errors
 /// [`Space::new`]'s and [`StringSet::new`]'s, which setup refuses first.
-pub(super) fn space_of(shared: &Shared) -> Result<(Space, (StringSet, StringSet))> {
+pub(in crate::steps::casscf) fn space_of(
+    shared: &Shared,
+) -> Result<(Space, (StringSet, StringSet))> {
     let space = (shared.options::<CasscfStep>()).space(&shared.config, &shared.dims)?;
     let (na, nb) = space.electrons;
     let sets = (

@@ -90,7 +90,10 @@
 //! with `[nac]` plans `casscf_response`, `casscf_df_gradient` and
 //! `casscf_nac`, which reads `casscf`, `casscf_response` and
 //! `casscf_df_gradient`: the two shared steps build the coupling's
-//! numerator by the plan.
+//! numerator by the plan. `casscf_df_hessian`, which reads `eri`,
+//! `metric`, `core_hamiltonian`, `casscf` and `hessian_shell`, is the
+//! CASSCF Hessian's first step (`docs/casscf_hessian.md`, "Steps"); no
+//! table plans it yet.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -135,6 +138,7 @@
 //! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ, each solve's residual and products and with dynamic weights v on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I (with dynamic weights every root's g_r), then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]' (with dynamic weights [`fb_mcscf::dynamic_response::Spans`]' and every root's z_o and z_c, their Θ pinned); pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
 //! | [`CasscfDfGradientStep`] | every GPU, over the [`EriManager`], its densities on gpu0 | the [`EriManager`]'s, every GPU's | the pass's three-center term, W_PQ, D and W on the host, and the store and its partner, `n_aux × n_occ²` each (`n_aux × n_occ × n_mo` of a state average), on the heap; on gpu0 the strings and [`EriManager::active_space`]'s scratch | [`fb_mcscf::gradient::Spans`]' on every GPU; on gpu0 past them the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, D and W; pinned, the strings' staging, the half-transform's slab and the host ends of γ, Γ, D and W |
 //! | [`CasscfGradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its five terms; the root's energy and the CASSCF's ‖g‖ | none |
+//! | [`CasscfDfHessianStep`] | every GPU, over the [`EriManager`], its densities and the derivative's walk on gpu0 | the [`EriManager`]'s, every GPU's | E_xy's seven device pieces, `3 n_atom × 3 n_atom` each, W_PQ, D and W, and the first-order stacks F^\[x\], the orbital and CI right-hand sides and H̃^x, on the host; the store and its partner, `n_aux × n_occ²` each, on the heap | [`fb_mcscf::hessian_explicit::Spans`]' on every GPU; on gpu0 past them [`fb_mcscf::exy::Spans`]' and [`fb_mcscf::derivative::Spans`]', the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, M¹, the strings and a sigma's tables; pinned, the strings' staging, the half-transform's slab, the host ends of γ, Γ and M¹, S^x of every coordinate and a run's h^x |
 //! | [`CasscfNacStep`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; the pair's energies and the Z-vector's residual and products | none |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
@@ -203,6 +207,8 @@ pub use steps::casscf::gradient::df::{CasscfDfGradientOutput, CasscfDfGradientSt
 pub use steps::casscf::gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable};
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf::gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
+pub use steps::casscf::hessian::CasscfDfHessianOutput;
+pub use steps::casscf::hessian::df::CasscfDfHessianStep;
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
 pub use steps::ccsd::gradient::{

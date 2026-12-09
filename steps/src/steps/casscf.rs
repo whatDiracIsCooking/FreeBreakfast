@@ -16,6 +16,7 @@
 //! start = "input"`).
 
 pub mod gradient;
+pub mod hessian;
 pub mod options;
 mod tenants;
 

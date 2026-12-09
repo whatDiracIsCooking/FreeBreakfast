@@ -36,7 +36,7 @@
 //! The pair (1, 2) and the unequal weights are slow cases, which return at
 //! once under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow
 //! cases"). The four combinations of `mult_ediff` and `use_etfs` are held
-//! to the file's on the host (`casscf_gradient::nac`'s unit test), from
+//! to the file's on the host (`casscf::gradient::nac`'s unit test), from
 //! its numerator and CSF term.
 
 #![allow(
