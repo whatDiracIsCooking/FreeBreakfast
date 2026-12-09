@@ -20,6 +20,7 @@ use serde::Deserialize;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
@@ -78,20 +79,46 @@ impl Table for GradientTable {
         self.write
     }
 
-    /// Where the config asks for the gradient: under `[mp2]`, whose
-    /// gradient's files are `[mp2_gradient]`'s, a load or write refused,
-    /// `[gradient]` giving it `terms` alone; an open shell refused,
-    /// `Unsupported` at `[molecule]`'s spin line.
+    /// Where the config asks for the gradient: under `[mp2]` or
+    /// `[casscf]`, whose gradients' files are `[mp2_gradient]`'s and
+    /// `[casscf_gradient]`'s, a load or write refused, `[gradient]` giving
+    /// them `terms` alone. Under `[casscf]`, a `nroots` past one or a
+    /// `dynamic_weights_beta` refused, `Unsupported` naming the key: the
+    /// state-averaged chain is not built. Otherwise an open shell refused, `Unsupported` at
+    /// `[molecule]`'s spin line; the CASSCF's RDMs are spin-summed, so its
+    /// ROHF start is taken.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<GradientStep>() {
             return Ok(());
         }
-        if config.written::<Mp2Step>() && (self.load || self.write.is_some()) {
-            return Err(Error::config(format!(
-                "{}: [gradient] load or write beside [mp2], whose gradient's files are \
-                 [mp2_gradient]'s",
-                config.tables.at(GradientStep::TABLE).unwrap_or_default()
-            )));
+        let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
+        for (written, method) in [
+            (config.written::<Mp2Step>(), Mp2Step::NAME),
+            (config.written::<CasscfStep>(), CasscfStep::NAME),
+        ] {
+            if written && (self.load || self.write.is_some()) {
+                return Err(Error::config(format!(
+                    "{at}: [gradient] load or write beside [{method}], whose gradient's files \
+                     are [{method}_gradient]'s"
+                )));
+            }
+        }
+        if config.written::<CasscfStep>() {
+            let casscf = config.options::<CasscfStep>();
+            let at = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
+            let refused = |key: String| {
+                Err(Error::unsupported(format!(
+                    "{at}: [casscf] {key}: [gradient] under [casscf] is one root's at fixed \
+                     weights, and the state-averaged chain is not built; remove the key"
+                )))
+            };
+            if let Some(beta) = casscf.dynamic_weights_beta {
+                return refused(format!("dynamic_weights_beta = {beta}"));
+            }
+            if casscf.nroots > 1 {
+                return refused(format!("nroots = {}", casscf.nroots));
+            }
+            return Ok(());
         }
         if dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(

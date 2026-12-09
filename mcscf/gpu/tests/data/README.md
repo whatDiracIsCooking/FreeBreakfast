@@ -10,7 +10,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_fock.json`, `casscf_fock_h.npy`, `casscf_fock_{start,converged}_{c,gamma,gamma2}.npy` | `tests/fock_device.rs` and `tests/hessian_device.rs`: the orbitals and weighted RDMs the Fock and the Hessian are evaluated at | `tools/emit/casscf_fock_reference.py`, which checks its CASCI and converged energies against `casscf_df.json` at 1e-9: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_fock_reference.py` |
 | `hessian_device_fd.json` | `tests/hessian_device.rs`: the central difference of the corrected gradient along two unit directions at the water's CASCI start, and g there, its guard | `tests/hessian_device.rs`'s `writes_the_difference_references` (`tests/common/fd.rs`'s command): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1` |
 | `relaxed_hessian_device_fd.json` | `tests/relaxed_hessian_device.rs`: the central difference of the corrected gradient, the CI re-solved at each point, along two unit directions at `casscf_stretched.json`'s `h2o_631g_sa3` and `h2o_631g_sa2_unequal` minima, and g there, its guard | `tests/relaxed_hessian_device.rs`'s `writes_the_difference_references` (`tests/common/fd.rs`'s command): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test relaxed_hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1` |
-| `casscf_gradient.json` | The fixed-weight gradient and Z-vector tests (`tests/gradient_device.rs`, `tests/zvector_device.rs`, `tests/lagrangian_device.rs`): PySCF's `df.grad.casscf` terms on H₂O and the skew H₂O, and `df.grad.sacasscf`'s on both roots of H₂CO SA-2 with each root's `Lvec` | `tools/emit/casscf_gradient_reference.py`, carried from `cpp-final:tools/emit/casscf_gradient_reference.py`, which checks its energies against `casscf_df.json`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_gradient_reference.py` |
+| `casscf_gradient.json` | The fixed-weight gradient and Z-vector tests (`tests/gradient_device.rs`, `tests/zvector_device.rs`, `tests/lagrangian_device.rs`): PySCF's `df.grad.casscf` terms on H₂O and the skew H₂O, and `df.grad.sacasscf`'s on both roots of H₂CO SA-2 with each root's `Lvec`; `fb-steps`' `tests/casscf_gradient_device.rs`: the H₂O case and CH₂'s triplet through `[casscf]` with `[gradient]` | `tools/emit/casscf_gradient_reference.py`, carried from `cpp-final:tools/emit/casscf_gradient_reference.py`, which checks its energies against `casscf_df.json`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_gradient_reference.py` |
 | `dw_casscf.json` | `tests/dw_solve_device.rs`: the dynamically weighted H₂CO CAS(4,3) at β = 3 and 10 Eh⁻¹ from `casscf_start.json`'s `h2co_ccpvdz_sa2` start, each root's energy (1e-8) and the weights (1e-6) | `tools/emit/dw_casscf_reference.py`, PySCF's fixed-weight DF state average in an outer loop setting the weights from its roots until none moves by 1e-10, each solve polished by `casscf_gradient_reference.py`'s Newton steps over its fitted `_scf`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_reference.py` |
 | `casscf_stretched.json`, `casscf_stretched_<case>_{c,ci}.npy`, `casscf_stretched_<case>_root<I>_z_{orb,ci,theta}.npy` | The Z-vector and SA gradient tests (`tests/zvector_device.rs`, `tests/lagrangian_device.rs`): the stretched water's exact gradients and z where PySCF has no method (unequal weights, Θ at three roots) | `tools/emit/casscf_stretched_reference.py`, cut down from `cpp-final:tools/emit/casscf_hessian_reference.py` to the gradient: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py` |
 
@@ -23,7 +23,8 @@ hartree/bohr, z 1e-7 in magnitude.
 ## `casscf_gradient.json`
 
 All cc-pVDZ over `cc-pVDZ-JKFIT`, the CASSCF over a DF-RHF `_scf` sharing
-its `with_df`, so PySCF's W is fitted as the energy is; mc1step and mc2step
+its `with_df`, so PySCF's W is fitted as the energy is (each record's
+`multiplicity` is 2S + 1); mc1step and mc2step
 each converged, polished by Newton steps to |g| < 1e-10 and put in
 canonical orbitals (`canonicalize(sort=True, cas_natorb=True)`, the CI
 re-solved densely).
@@ -33,6 +34,7 @@ re-solved densely).
 | `h2o_ccpvdz` | H₂O, C₂ᵥ | (4,4) over `active` [2, 3, 5, 6], 3 | [1] | `h2o_ccpvdz` |
 | `h2o_skew_ccpvdz` | H₂O off symmetry | the same | [1] | — |
 | `h2co_ccpvdz_sa2` | H₂CO | (4,3) frontier, 6 | [0.5, 0.5] | `h2co_ccpvdz_sa2` |
+| `ch2_ccpvdz_rohf` | CH₂ triplet off symmetry, from the ROHF, its `_scf` the DF-RHF class at the ROHF's occupations | (6,6) frontier, 1 | [1] | `ch2_ccpvdz_rohf` |
 
 Per case: `energies`, `energy` (weighted), `atoms` (bohr, gradient row
 order), `orbitals` (`core_energies`, `virtual_energies`,

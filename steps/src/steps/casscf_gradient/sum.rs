@@ -1,0 +1,237 @@
+//! The `casscf_gradient` step (`docs/casscf_gradient.md`, "Steps"), a
+//! host step: the one-electron terms at `casscf_df_gradient`'s D and W,
+//! the metric's `Σ W_PQ d(P|Q)/dR`, the nuclear repulsion's and the sum.
+//!
+//! **Its files** (the parent's "Their files"), on by default where
+//! planned: `gradient.npy`, `n_atom × 3` in C order, and `gradient.json`
+//! ([`record`]), whose `energy` (the root's) and `gradient_norm` (the
+//! CASSCF's ‖g‖) a load reads, and whose `sum_over_atoms`, `max_abs`,
+//! `rms` and `terms` are a report's. A load beside `[gradient] terms` is
+//! refused at setup.
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::scope;
+use fb_integrals_host::df_metric_gradient::metric_gradient;
+use serde::Deserialize;
+
+use super::TERMS;
+use super::df::CasscfDfGradientStep;
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray, read_back};
+use crate::registry::Table;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::gradient::{FILE, RECORD, record, terms};
+use crate::steps::{Entry, StepKind, aux_basis};
+
+/// The `casscf_gradient` step: a host step with no lock.
+#[derive(Clone, Copy)]
+pub struct CasscfGradientStep;
+
+/// The gradient of the CASSCF's one root on the host
+/// (`docs/casscf_gradient.md`, "The gradient"), `n_atom × 3` at `3 A + k`,
+/// hartree/bohr,
+///
+/// ```text
+/// dE/dR = Σ D dT + Σ D dV − Σ W dS + Σ Γ_P,mn d(mn|P)/dR + Σ W_PQ d(P|Q)/dR + dV_nn
+/// ```
+///
+/// its five terms under `[gradient] terms`, and the root's energy and the
+/// CASSCF's ‖g‖, which `gradient.json` records beside it: the gradient is
+/// first order in ‖g‖.
+pub struct CasscfGradientOutput {
+    total: HeapSlab<f64>,
+    terms: Option<HeapSlab<f64>>,
+    energy: f64,
+    gradient_norm: f64,
+}
+
+impl CasscfGradientOutput {
+    /// `dE/dR`, the sum of the five terms.
+    #[must_use]
+    pub fn total(&self) -> &[f64] {
+        &self.total
+    }
+
+    /// Under `[gradient] terms`, each term by its name: `kinetic`
+    /// (`Σ D dT`), `potential` (`Σ D dV`), `overlap` (`−Σ W dS`),
+    /// `two_electron` (the pass's three-center term and `Σ W_PQ d(P|Q)`),
+    /// `nuclear_repulsion`; none without, and none for a loaded step.
+    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        let len = self.total.len();
+        self.terms
+            .iter()
+            .flat_map(move |t| TERMS.iter().zip(t.chunks_exact(len.max(1))))
+            .map(|(name, term)| (*name, term))
+    }
+
+    /// The root's energy, hartree.
+    #[must_use]
+    pub fn energy(&self) -> f64 {
+        self.energy
+    }
+
+    /// The CASSCF's ‖g‖ at its solution.
+    #[must_use]
+    pub fn gradient_norm(&self) -> f64 {
+        self.gradient_norm
+    }
+}
+
+/// The fields of `gradient.json` a load reads.
+#[derive(Deserialize)]
+struct GradientRecord {
+    energy: f64,
+    gradient_norm: f64,
+}
+
+impl Step<MainBus> for CasscfGradientStep {
+    const NAME: &'static str = "casscf_gradient";
+    type Output = CasscfGradientOutput;
+    type Reads = (CasscfStep, CasscfDfGradientStep);
+    type Request = ();
+
+    fn slot(bus: &MainBus) -> &Slot<CasscfGradientOutput> {
+        &bus.casscf_gradient
+    }
+
+    /// The gradient on the heap, and the five terms under `[gradient]
+    /// terms`. No scratch: D and W are `casscf_df_gradient`'s.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a load beside `[gradient] terms`.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfGradientOutput> {
+        let config = &shared.config;
+        if terms(config) && config.options::<Self>().load() {
+            return Err(Error::config(format!(
+                "[{}] load beside [gradient] terms = true: its files hold the sum alone",
+                Self::NAME
+            )));
+        }
+        let len = 3 * shared.dims.n_atom;
+        Ok(CasscfGradientOutput {
+            total: budget.heap(len),
+            terms: terms(config).then(|| budget.heap(TERMS.len() * len)),
+            energy: f64::NAN,
+            gradient_norm: f64::NAN,
+        })
+    }
+
+    /// Inside the host pool `fb-integrals-host`'s kinetic and potential
+    /// gradients at D, the overlap's at W and `Σ W_PQ d(P|Q)/dR`; then
+    /// each term and their sum.
+    ///
+    /// # Errors
+    /// `InvalidConfig` with no `[eri]`.
+    fn compute(
+        out: &mut CasscfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let aux = aux_basis::<Self>(shared)?;
+        let casscf = view.read(CasscfStep);
+        let pass = view.read(CasscfDfGradientStep);
+        let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
+        let basis = &shared.basis;
+        let stage = scope!("one-electron terms");
+        let (kinetic, potential, overlap, metric) = shared.host_pool().install(|| {
+            (
+                fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, pass.d()),
+                fb_integrals_host::v_potential_en_gradient::potential_en_gradient(
+                    basis,
+                    &charges,
+                    pass.d(),
+                ),
+                fb_integrals_host::s_overlap_gradient::overlap_gradient(
+                    basis,
+                    pass.energy_weighted(),
+                ),
+                metric_gradient(aux, pass.w()),
+            )
+        });
+        drop(stage);
+        let nuclear = fb_basis::molecule::nuclear_repulsion_gradient(&shared.molecule);
+        let term = |t: usize, i: usize| match t {
+            0 => kinetic[i],
+            1 => potential[i],
+            2 => -overlap[i],
+            3 => pass.three_center()[i] + metric[i],
+            _ => nuclear[i],
+        };
+        let len = out.total.len();
+        for i in 0..len {
+            out.total[i] = (0..TERMS.len()).map(|t| term(t, i)).sum();
+        }
+        if let Some(terms) = out.terms.as_mut() {
+            for (t, row) in terms.chunks_exact_mut(len.max(1)).enumerate() {
+                for (i, x) in row.iter_mut().enumerate() {
+                    *x = term(t, i);
+                }
+            }
+        }
+        // The plan refuses more than one root: the root is the first.
+        out.energy = casscf.energies().first().copied().unwrap_or(f64::NAN);
+        out.gradient_norm = casscf.gradient_norm();
+        Ok(())
+    }
+
+    fn load(
+        out: &mut CasscfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &CasscfGradientOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
+    }
+}
+
+/// `gradient.json` and `gradient.npy` (the module doc's "Its files").
+impl Entry for CasscfGradientStep {
+    type Options = crate::StepTable;
+    const KIND: StepKind = StepKind::Property;
+
+    fn files(_: &Config, dims: &Dims) -> Vec<File<CasscfGradientOutput>> {
+        let total: HostArray<CasscfGradientOutput> = (|out| &out.total, |out| &mut out.total);
+        Vec::from([
+            File::<CasscfGradientOutput>::record(
+                RECORD,
+                |out, _| {
+                    let residuals = [("energy", out.energy), ("gradient_norm", out.gradient_norm)];
+                    record(out.total(), &residuals, out.terms())
+                },
+                |out, _, record| {
+                    let r: GradientRecord = read_back::<Self, _>(RECORD, record)?;
+                    (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
+                    Ok(())
+                },
+            ),
+            File::host(FILE, Vec::from([dims.n_atom, 3]), true, total),
+        ])
+    }
+
+    fn lines(out: &CasscfGradientOutput, _: &Shared) -> Vec<String> {
+        let g = out.total();
+        let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
+        Vec::from([format!(
+            "casscf_gradient: max |dE/dR| = {largest:.6e}, rms {rms:.6e} hartree/bohr, \
+             at |g| = {:.1e}",
+            out.gradient_norm
+        )])
+    }
+}

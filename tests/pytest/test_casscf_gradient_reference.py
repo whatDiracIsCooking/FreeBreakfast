@@ -26,6 +26,7 @@ GRADIENT_CASES = {
     "h2o_ccpvdz": (3, 3, 4, 4, [1.0]),
     "h2o_skew_ccpvdz": (3, 3, 4, 4, [1.0]),
     "h2co_ccpvdz_sa2": (4, 6, 3, 4, [0.5, 0.5]),
+    "ch2_ccpvdz_rohf": (3, 1, 6, 6, [1.0]),
 }
 STRETCHED_CASES = {
     "h2o_631g_sa2_unequal": [0.7, 0.3],

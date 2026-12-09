@@ -151,10 +151,12 @@ Two facts of a method are all a step needs:
   because a run plans the properties of one method. That is the third
   milestone's. **Until its property traits exist, a flat property table
   maps to its target step in one function**, a `match` on the run's
-  method: `[gradient]` to `gradient` under the SCF and to `mp2_gradient`
-  under MP2. Under the CASCI (`[casci]`, #3064) and the CASSCF
-  (`[casscf]`, #3067), which implement no property, every flat property
-  table is refused by the missing-property message.
+  method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
+  under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
+  #3067; its gradient #3087). Under the CASCI (`[casci]`, #3064), which
+  implements no property, and under the CASSCF for every flat property
+  table but `[gradient]`, the table is refused by the missing-property
+  message.
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,
   their own options, the same meaning under any run's method.
@@ -282,10 +284,13 @@ the last row is.
 
 **Rule 1's listed exceptions**, each until the third milestone:
 
-- **A flat property table under MP2 requests a step that has a table of
-  its own.** `[gradient]`, `[hessian]` and `[multipoles]` request
-  `mp2_gradient`, `mp2_hessian` and `Mp2MultipolesStep`, by the `match`
-  above, so under MP2 one table names a step of another name.
+- **A flat property table under MP2 or the CASSCF requests a step that
+  has a table of its own.** `[gradient]`, `[hessian]` and `[multipoles]`
+  request `mp2_gradient`, `mp2_hessian` and `Mp2MultipolesStep` under
+  MP2, and `[gradient]` requests `casscf_gradient` under the CASSCF, by
+  the `match` above, so one table names a step of another name; that
+  table gives the step `terms` alone, its `load` and `write` refused
+  beside the method, the files being the step's own table's.
 - **`MultipolesStep` and `Mp2MultipolesStep` stay two types under one
   name**, `multipoles`.
 - **`[hessian] cross_pair_threshold`** stays in the sum's table though
@@ -633,7 +638,8 @@ types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
 gradient's five and the Hessian's four (#2918); and the DF-RHF
 gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 `hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
-so (#3064, #3067). The bus says which
+so (#3064, #3067), as are the CASSCF gradient's `casscf_df_gradient` and
+`casscf_gradient` (#3087). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.

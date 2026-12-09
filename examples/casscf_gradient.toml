@@ -1,0 +1,33 @@
+# The analytic nuclear gradient of water's state-specific DF-CASSCF in
+# cc-pVDZ, CAS(4,4) over the two lone pairs and the two O-H antibonding
+# orbitals, over the DF-RHF's own fit in cc-pVDZ-JKFIT. Writes the SCF's
+# files and casscf.toml's, then gradient.npy (n_atom x 3, hartree/bohr, the
+# xyz file's atom order) and gradient.json (with the root's energy and the
+# CASSCF's |g|, the gradient first order in it), beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the gradient reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method, one root: more is refused under [gradient]
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-8   # the gradient is first order in |g|: tighten it past the default 1e-6
+
+[gradient]             # requests the CASSCF's gradient: the chain to the CASSCF, then its two steps; its terms alone, the files being [casscf_gradient]'s
+terms = true           # default false: gradient.json holds each of the five terms too
+
+[casscf_df_gradient]   # load: read the three-center term, W_PQ, D and W from the input's files; write: them, off by default
+load = false
+write = false
+
+[casscf_gradient]      # load: read gradient.npy and gradient.json from the input; write: them, on by default
+load = false
+write = true

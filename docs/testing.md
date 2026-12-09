@@ -1132,6 +1132,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   doublet and CH₂'s triplet in cc-pVDZ in turn, each chain to PySCF's
   DF-CASSCF; `h2o_631g_reaches_pyscfs_df_casscf` there is its fast
   representative.
+- `fb-steps`' `the_triplet_from_the_rohf_matches_pyscfs_df_casscf`
+  (`tests/casscf_gradient_device.rs`), `[casscf]` with `[gradient]` from
+  the DF-ROHF of CH₂'s triplet in cc-pVDZ, the chain to the CASSCF's
+  gradient against PySCF's `df.grad.casscf`;
+  `h2o_gradient_matches_pyscfs_df_casscf` there is its fast
+  representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

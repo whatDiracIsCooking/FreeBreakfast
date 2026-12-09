@@ -19,6 +19,7 @@ macro_rules! solver_flag {
 
 pub mod casci;
 pub mod casscf;
+pub mod casscf_gradient;
 pub mod core_hamiltonian;
 pub mod cubes;
 pub mod cubic;

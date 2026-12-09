@@ -42,8 +42,8 @@ use serde::de::DeserializeOwned;
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
 use crate::steps::{
-    casci, casscf, core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess,
-    hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
+    casci, casscf, casscf_gradient, core_hamiltonian, cubic, cubic_response, df_cubic, eri,
+    gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
     one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
 };
 
@@ -372,6 +372,8 @@ steps! {
     mp2::hessian::sum::Mp2HessianStep,
     casci::CasciStep,
     casscf::CasscfStep,
+    casscf_gradient::df::CasscfDfGradientStep,
+    casscf_gradient::sum::CasscfGradientStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by
@@ -512,7 +514,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 37, "the steps");
+        assert_eq!(steps, 39, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -575,7 +577,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 37, "the step tables the registry parses");
+        assert_eq!(parsed, 39, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -597,7 +599,7 @@ mod tests {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
-                | "mp2_hessian" => StepKind::Property,
+                | "mp2_hessian" | "casscf_gradient" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

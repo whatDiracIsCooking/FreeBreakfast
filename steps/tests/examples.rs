@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 22] = [
+const EXAMPLES: [&str; 23] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -80,6 +80,7 @@ const EXAMPLES: [&str; 22] = [
     "casscf.toml",
     "casscf_sa.toml",
     "casscf_dw.toml",
+    "casscf_gradient.toml",
 ];
 
 /// `examples/<file>`.
@@ -649,6 +650,45 @@ fn casscf_examples() {
             assert!((trace - 4.0).abs() <= 1e-10, "root {k}: tr γ = {trace}");
         }
     }
+}
+
+/// The CASSCF gradient's example writes both its files: `gradient.npy`,
+/// water's three atoms by three axes, and `gradient.json`, its five terms
+/// summing to `gradient.npy` within 1e-12 of its largest element (the
+/// reassociation), its sum over the atoms under 1e-8 an axis (the
+/// CASSCF's ‖g‖ under its 1e-8), and the root's energy and ‖g‖ beside
+/// them; the values are `casscf_gradient_device.rs`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_gradient_example() {
+    let dir = ran("example_casscf_gradient", "casscf_gradient.toml");
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");
+    println!("gradient.json: {text}");
+    let terms = json["terms"].as_object().expect("the terms");
+    assert_eq!(terms.len(), 5, "{text}");
+    let largest = g.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    for a in 0..3 {
+        for k in 0..3 {
+            let sum: f64 = (terms.values()).map(|t| t[a][k].as_f64().unwrap()).sum();
+            // `.npy` reads in Fortran order: atom a's axis k at a + 3 k.
+            let miss = (sum - g.data[a + 3 * k]).abs();
+            assert!(miss <= 1e-12 * largest, "atom {a}, axis {k}: {miss:e}");
+        }
+    }
+    for k in 0..3 {
+        let sum = json["sum_over_atoms"][k].as_f64().unwrap();
+        assert!(sum.abs() < 1e-8, "the sum over atoms: {text}");
+    }
+    assert!(json["energy"].as_f64().unwrap() < 0.0, "{text}");
+    assert!(json["gradient_norm"].as_f64().unwrap() < 1e-8, "{text}");
+    assert!(dir.join("casscf.json").exists(), "the CASSCF's files too");
+    assert!(
+        !dir.join("casscf_densities.npy").exists(),
+        "the pass's files are off"
+    );
 }
 
 /// The DF-MP2 gradient's example writes both its files: `gradient.npy`,

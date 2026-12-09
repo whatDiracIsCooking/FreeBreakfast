@@ -33,6 +33,8 @@ use serde::Deserialize;
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
+use crate::steps::casscf_gradient::df::CasscfDfGradientOutput;
+use crate::steps::casscf_gradient::sum::CasscfGradientOutput;
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
@@ -968,6 +970,8 @@ pub struct MainBus {
     pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) casci: Slot<CasciOutput>,
     pub(crate) casscf: Slot<CasscfOutput>,
+    pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
+    pub(crate) casscf_gradient: Slot<CasscfGradientOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1156,6 +1160,8 @@ impl MainBus {
             stability: Slot::new(),
             casci: Slot::new(),
             casscf: Slot::new(),
+            casscf_df_gradient: Slot::new(),
+            casscf_gradient: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),
