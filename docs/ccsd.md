@@ -398,9 +398,9 @@ next size, not the phases' scratch.
 Each run times four iterations (`energy_tolerance` 1e-3 and
 `amplitude_tolerance` 2e-2, met at the fourth on both molecules); the
 converged runs, at the page's example tolerances 1e-10 and 1e-8, give the
-counts. The step has no scopes of its own and the ladder phase's are its
-tasks' (`rows`, `tile`, `ladder`, `download`), so the phases were split
-(until #3227 adds the step's) from an Nsight Systems trace of the same config under a build with
+counts. The step had no scopes of its own at #3173, the ladder phase's
+being its tasks' (`rows`, `tile`, `ladder`, `download`), so these phases
+were split from an Nsight Systems trace of the same config under a build with
 `fb-core-gpu`'s `tx` feature, on the step's host thread: the dress phase
 from its first copy to the turn's upload, F̃ on the host included; the
 ladder from its first range to its last; the residual phase to its rows'
@@ -475,6 +475,57 @@ What the rows say:
   one host thread (#3226).
 - **The update, the DIIS step and the copies are small**: together 0.29 s
   of tetracene's iteration, 7 %, each copy near the link's 23 GB/s.
+
+**From #3227 on, a turn's phases are `timing.json`'s rows**
+([`diagnostics.md`](diagnostics.md), "Scopes"), no trace needed: the
+step's top-level rows are `start` (holding the start's `dress`), a
+`turn` each iteration and its `update`. A turn holds `dress` (from the
+second turn on, the first's being the start's) and the host's `sum` on
+the step's thread, and on each GPU's thread `upload` (F̃'s blocks and the
+slabs, and on another GPU than gpu0 the amplitudes and their `u`),
+`ladder` (its tasks' rows beneath it), `residual` and `download` (the
+residual's rows, read); an update holds gpu0's `upload` (Ω), `jacobi`
+(with `‖Δt‖²`), `diis`, `energy` (`u`, the energy and Φ) and `download`
+(the scalars, the amplitudes and the ring's flag, read). Each is a stage
+ended over the streams it ran on, so under the run's `sync_stages` its
+row is the device's time, and the binary's line gives a turn and an
+update by stage, each its mean (`steps/tests/ccsd_scopes_device.rs`
+keeps the rows). The copies have rows of their own so that the transfer
+plan's savings (#3226, #3222, #3225) show directly.
+
+The baseline the transfer plan is measured against: naphthalene (above's
+idealized acene at two rings; 10 frozen, 24 active occupied and 146
+virtual orbitals, 884 aux functions, `t2` 98 MB) at the page's example
+tolerances 1e-10 and 1e-8, at the default grant (2 GiB: dress 884,
+ladder 24, residual 24, `B̃_vv` resident); the release binary at #3227,
+one run with `sync_stages` beside one without, on one A100-PCIE-40GB
+(card 1 of the box, `devices = [0]`, CUDA 13.0), the card to itself, on
+2026-12-09. Both converge in 21 iterations to E_corr
+−1.347205155948 Eh.
+
+| Row | A turn's mean, `sync_stages` |
+|---|---|
+| `dress` (×20) | 96.8 ms |
+| `upload` | 3.6 ms |
+| `ladder` | 96.3 ms |
+| `residual` | 76.8 ms |
+| `download` | 4.3 ms |
+| `sum` | 77.6 ms |
+| **`turn`**; without `sync_stages` | **350.9 ms**; 332.8 ms |
+| `update`'s `upload` | 9.9 ms |
+| `jacobi` | 1.0 ms |
+| `diis` | 3.0 ms |
+| `energy` | 7.8 ms |
+| `download` | 3.9 ms |
+| **`update`**; without `sync_stages` | **31.7 ms**; 31.8 ms |
+| `start`; without | 122.3 ms; 123.1 ms |
+| The step's `run`; without | 8.156 s; 7.780 s |
+
+A turn's stages are its time to 0.1 ms. The update's 6 ms past its
+stages is its host work after them, chiefly `t2` (98 MB) copied out of
+its pinned end. The copies, the turn's two and the update's two, are
+21.7 ms of an iteration's 382.6 ms, 6 %; the host's sum is 20 %, and the
+dress phase 25 % of an iteration that has one.
 
 ## Where the code goes
 

@@ -8,9 +8,10 @@ use fb_cc::ccsd::dress::Dressed;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 
 use super::buffers::{Gpu0, OnGpu, Work, energy_and_phi, home, up_at};
+use super::scopes::everywhere;
 use super::turn::{Context, ring_of};
 use crate::steps::GPU0;
 
@@ -26,6 +27,7 @@ impl Context<'_> {
         work: &mut Work,
     ) -> Status {
         let p = &self.p;
+        let stage = scope!("dress");
         let Work {
             oo,
             vo,
@@ -66,7 +68,7 @@ impl Context<'_> {
         })?;
         let Dressed { shares, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
         p.dress.fock(self.eps, t1, shares, fock);
-        Ok(())
+        everywhere(stage, held, streams)
     }
 
     /// The start on every GPU: the active orbital energies, `B_ov` and
