@@ -1,0 +1,487 @@
+//! The active-space integrals over density fitting:
+//! [`EriManager::active_space`], what a CASCI diagonalizes over and a
+//! CASSCF rebuilds each macro iteration, from the manager's own passes, a
+//! J/K pass ([`EriManager::build_jk`]) and the orbital-block transform
+//! ([`EriManager::transform`]), and gemms on gpu0. The port of the
+//! density-fitted overload of `cpp-final:src/integrals/active_space`
+//! (`casscf_integrals`), its quantities in its layouts.
+
+use contracts::requires;
+use fb_basis::BasisSet;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceBuf, LockId, ManagerId};
+use fb_core_gpu::device::{
+    DeviceSlice, Part, PartMut, part, part_mut, split_at_mut, wwr_blas_operation,
+};
+use fb_core_gpu::flow::Held;
+
+use super::layout::Regions;
+use super::{Density, EriDims, EriManager, GPU0, JkSum};
+
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+
+/// What [`EriManager::active_space`] leaves on gpu0 beside E_core, each
+/// column-major and in the layouts of `cpp-final:src/integrals/active_space`.
+/// `n_act` is the active orbitals' count and `n_mo` all of C's columns;
+/// an active index `u` counts from 0, C's column `n_core + u`.
+pub struct ActiveSpaceInto<'a> {
+    /// `h_eff = C_actᵀ (h + G) C_act`, `n_act × n_act`, with
+    /// `G = 2 J[P] − K[P]` of the core density `P = C_core C_coreᵀ`.
+    pub h_eff: PartMut<'a, f64>,
+    /// `(tu|vw)` in chemists' notation, all `n_act⁴` elements, `(t, u, v,
+    /// w)` at `t + n_act (u + n_act (v + n_act w))`.
+    pub eri: PartMut<'a, f64>,
+    /// ppaa, `(pq|uv)`: one `n_mo × n_mo` block in `(p, q)` an active pair
+    /// `(u, v)`, element `(p, q, u, v)` at
+    /// `p + n_mo (q + n_mo (u + n_act v))`. Symmetric in `p, q` and in
+    /// `u, v`.
+    pub ppaa: PartMut<'a, f64>,
+    /// papa, `(pu|qv)`, in ppaa's layout: element `(p, q)` of block
+    /// `(u, v)` is `Σ_Q L_Q,up L_Q,vq`, `L_Q,up = (C_actᵀ B_Q C)_up`; block
+    /// `(v, u)` is block `(u, v)` transposed.
+    pub papa: PartMut<'a, f64>,
+}
+
+/// gpu0's scratch of the call, regions of doubles: the core's G, then F =
+/// h + G and `2h + G`, one gemm's intermediate (`n_ao × n_mo`), E_core's
+/// sum, each active pair's density and its J, the half-transform L
+/// uploaded from the host, and its active columns side by side, γ.
+struct Scratch {
+    r: Regions,
+    g: usize,
+    f: usize,
+    t: usize,
+    e: usize,
+    d: Vec<usize>,
+    j: Vec<usize>,
+    l: usize,
+    gamma: usize,
+}
+
+/// The active pairs `(u, v)`, `u <= v`, in the order of the pair pass's
+/// densities: `v` outer.
+fn pairs(n_act: usize) -> impl Iterator<Item = (usize, usize)> {
+    (0..n_act).flat_map(|v| (0..=v).map(move |u| (u, v)))
+}
+
+fn scratch_layout(d: &EriDims, (n_mo, n_act): (usize, usize)) -> Scratch {
+    let (n, q) = (d.n_ao, d.n_aux);
+    let n_pairs = n_act * (n_act + 1) / 2;
+    let mut r = Regions::default();
+    Scratch {
+        g: r.add::<f64>(n * n),
+        f: r.add::<f64>(n * n),
+        t: r.add::<f64>(n * n_mo),
+        e: r.add::<f64>(1),
+        d: (0..n_pairs).map(|_| r.add::<f64>(n * n)).collect(),
+        j: (0..n_pairs).map(|_| r.add::<f64>(n * n)).collect(),
+        l: r.add::<f64>(q * n_act * n_mo),
+        gamma: r.add::<f64>(q * n_act * n_act),
+        r,
+    }
+}
+
+impl EriManager {
+    /// The `(device, pinned)` bytes of the manager's buffers
+    /// [`Self::active_space`] takes at `(n_mo, n_act)` orbitals and a
+    /// ring of `ring`: its pass of the active pairs' densities, one sum
+    /// each ([`Self::jk_least`]), which holds the core's pass, and its
+    /// transform of B into the active orbitals against all
+    /// ([`Self::transform_least`]). What a plan that calls it hands
+    /// [`Self::new`] as its `least`.
+    #[must_use]
+    pub fn active_space_least(
+        dims: &EriDims,
+        (n_mo, n_act): (usize, usize),
+        ring: usize,
+    ) -> (usize, usize) {
+        let pass = Self::jk_least(dims, (None, 1), (n_act * (n_act + 1) / 2, ring));
+        let transform = Self::transform_least(dims, (n_act, n_mo));
+        (pass.0.max(transform.0), pass.1.max(transform.1))
+    }
+
+    /// Refuse a plan whose `[eri] mem_per_gpu` is under
+    /// [`Self::active_space_least`]'s device bytes: the plan's question,
+    /// as [`Self::transform_fits`] is the transform's. With the key unset
+    /// nothing is refused.
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// // Oxygen's 2s and 2p active against its fourteen orbitals.
+    /// let least = EriManager::active_space_least(&dims, (14, 4), 2).0 as u64;
+    /// assert!(EriManager::active_space_fits(&dims, (14, 4), 2, Some(least)).is_ok());
+    /// assert!(EriManager::active_space_fits(&dims, (14, 4), 2, Some(least - 1)).is_err());
+    /// assert!(EriManager::active_space_fits(&dims, (14, 4), 2, None).is_ok());
+    /// ```
+    ///
+    /// # Errors
+    /// `Unsupported`, naming `[eri] mem_per_gpu`, its value and the bytes
+    /// the call takes of the ERI buffer.
+    pub fn active_space_fits(
+        dims: &EriDims,
+        (n_mo, n_act): (usize, usize),
+        ring: usize,
+        mem_per_gpu: Option<u64>,
+    ) -> Status {
+        let least = Self::active_space_least(dims, (n_mo, n_act), ring).0;
+        match mem_per_gpu {
+            Some(limit) if limit < least as u64 => Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu = {limit}: the active-space integrals of {n_act} active \
+                 orbitals of {n_mo} take {least} bytes of the ERI buffer; raise it"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// The bytes of the caller's scratch on gpu0 that
+    /// [`Self::active_space`] carves at `(n_mo, n_act)` orbitals: what the
+    /// caller's `mem_budget` allocates, `budget.device::<u8>(0, bytes)`.
+    /// Past its outputs' own size, about one ppaa (the pairs' densities
+    /// and their J) and the half-transform L twice,
+    /// `n_aux n_act n_mo` doubles.
+    #[must_use]
+    pub fn active_space_scratch(dims: &EriDims, (n_mo, n_act): (usize, usize)) -> usize {
+        scratch_layout(dims, (n_mo, n_act)).r.bytes()
+    }
+
+    /// The active-space integrals of the orbitals `c` over the fitted B,
+    /// `(mn|ls) ≈ Σ_Q B_Q,mn B_Q,ls`: E_core, returned, nuclear repulsion
+    /// `e_nuc` included, and `into`'s h_eff, (tu|vw), ppaa and papa on
+    /// gpu0 ([`ActiveSpaceInto`]). C's columns `[0, n_core)` are the
+    /// doubly occupied core, `[n_core, n_core + n_act)` the active space,
+    /// and the rest to `n_mo` the virtuals: `c` is `n_ao × n_mo`
+    /// column-major on gpu0, and `h`, the core Hamiltonian, `n_ao × n_ao`.
+    /// It takes no lock: the GPU guards and the manager's come in `held`,
+    /// as for [`Self::build_jk`]; `dims` and `basis` are the ones the
+    /// manager was made and built for. `scratch` is the caller's on gpu0,
+    /// [`Self::active_space_scratch`]'s bytes, and `slab` its host slab of
+    /// the half-transform, `n_aux × n_act × n_mo`; it keeps nothing of
+    /// either.
+    ///
+    /// | Quantity | From |
+    /// |---|---|
+    /// | `G = 2 J[P] − K[P]` | one J/K pass of the core's factor ([`Density::Occupied`], `D = 2P`, at `J − K/2`); none for `n_core = 0` |
+    /// | `E_core = E_nuc + 2 tr(P h) + tr(P G)` | `Σ_mi (C_core)_mi ((2h + G) C_core)_mi`, a gemm and a gemv, read on the host |
+    /// | h_eff | `C_actᵀ (h + G) C_act`, two gemms |
+    /// | ppaa | one J/K pass of every pair's density `D_uv = (C_u C_vᵀ + C_v C_uᵀ) / 2`, `u <= v`, J alone; `Cᵀ J[D_uv] C` into blocks `(u, v)` and `(v, u)`, two gemms a pair |
+    /// | `L_Q,up = (C_actᵀ B_Q C)_up` | the orbital-block transform into the host's `slab`, uploaded to gpu0 |
+    /// | papa | block `(u, v)` `L_uᵀ L_v`, one strided-batched gemm over `u` a `v` |
+    /// | (tu\|vw) | `γᵀ γ`, one gemm over `γ_Q,(u, t) = L_Q,t,n_core+u`, L's active columns |
+    ///
+    /// ppaa's J is the pair density's symmetric part, the whole of
+    /// `J[C_u C_vᵀ]`, since an antisymmetric density's is zero. (tu|vw)
+    /// is ppaa's active block to rounding, and papa's read as `(pu|qv)` at
+    /// `p = t`, `q = v`: each element is
+    /// `Σ_Q (C_tᵀ B_Q C_u)(C_vᵀ B_Q C_w)`, and γ's product leaves `(u, t)`
+    /// against `(w, v)`, which is `(tu|vw)` read as `(ut|wv)`.
+    ///
+    /// **On any number of GPUs** each quantity is a pass's, so it is the
+    /// same to the rounding of the passes' sums across the GPUs
+    /// ([`Self::build_jk`], [`Self::transform`]). E_core comes down on
+    /// gpu0's first ring stream, forked from its stream behind the gemv,
+    /// and L goes up the same way through gpu0's pinned staging, a part
+    /// at a time, each a ring wait on that copy alone. The call joins the
+    /// ring stream back into gpu0's before it returns.
+    ///
+    /// # Errors
+    /// A launch's, a copy's or the library's failure; a pass's or the
+    /// transform's `Unsupported` when the manager was not made at
+    /// [`Self::active_space_least`].
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock.
+    #[requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao))
+            && fits_i32!(dims.n_aux.checked_mul(n_mo).and_then(|x| x.checked_mul(n_act))),
+        "n_ao² and n_aux n_mo n_act are 32-bit extents"
+    )]
+    #[requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[requires(
+        eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(c.len(), dims.n_ao * n_mo),
+        "h is n_ao × n_ao and C n_ao × n_mo"
+    )]
+    #[requires(
+        eq!(into.h_eff.len(), n_act * n_act)
+            && eq!(into.eri.len(), n_act * n_act * n_act * n_act)
+            && eq!(into.ppaa.len(), n_mo * n_mo * n_act * n_act)
+            && eq!(into.papa.len(), n_mo * n_mo * n_act * n_act),
+        "the outputs are n_act², n_act⁴ and twice n_mo² n_act²"
+    )]
+    #[requires(
+        le!(Self::active_space_scratch(dims, (n_mo, n_act)), scratch.len()),
+        "the scratch holds active_space_scratch's bytes"
+    )]
+    #[requires(
+        eq!(slab.len(), dims.n_aux * n_act * n_mo),
+        "the slab is n_aux × n_act × n_mo"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        le!(Self::active_space_least(dims, (n_mo, n_act), self.depth).0, self.least.0)
+            && le!(Self::active_space_least(dims, (n_mo, n_act), self.depth).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the orbitals, the outputs and their scratch"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
+    #[track_caller]
+    pub fn active_space(
+        &self,
+        dims: &EriDims,
+        basis: &BasisSet,
+        held: &mut Held<'_>,
+        (h, c, n_mo): (Part<'_, f64>, Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        e_nuc: f64,
+        (scratch, slab): (&mut DeviceBuf<u8>, &mut [f64]),
+        into: &mut ActiveSpaceInto<'_>,
+    ) -> Result<f64> {
+        let (n, q) = (dims.n_ao, dims.n_aux);
+        let (n2, a) = (n * n, n_act);
+        let s = scratch_layout(dims, (n_mo, n_act));
+        let mut g = scratch.tenant(&s.r.span::<f64>(s.g, n2));
+        let mut f = scratch.tenant(&s.r.span::<f64>(s.f, n2));
+        let mut t = scratch.tenant(&s.r.span::<f64>(s.t, n * n_mo));
+        let mut e = scratch.tenant(&s.r.span::<f64>(s.e, 1));
+        let mut l = scratch.tenant(&s.r.span::<f64>(s.l, q * a * n_mo));
+        let mut gamma = scratch.tenant(&s.r.span::<f64>(s.gamma, q * a * a));
+        let (core, act, all) = (
+            part(&c, 0, n * n_core),
+            part(&c, n * n_core, n * a),
+            part(&c, 0, n * n_mo),
+        );
+        // The extents the BLAS takes, each within the contracts' i32.
+        let (ni, mi, ai, ci, qi) = (n as i32, n_mo as i32, a as i32, n_core as i32, q as i32);
+
+        // G of the core, F = h + G, and h_eff = C_actᵀ F C_act.
+        if n_core > 0 {
+            self.build_jk(
+                dims,
+                basis,
+                held,
+                (&[Density::Occupied(core, n_core)], false),
+                &mut [JkSum {
+                    j: &[1.0],
+                    k: &[-0.5],
+                    into: part_mut(&mut g, 0, n2),
+                }],
+            )?;
+        }
+        {
+            let gpu = held.gpu(GPU0);
+            if n_core > 0 {
+                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &g, ni, &mut f, ni)?;
+            } else {
+                gpu.stream().copy_device(&mut f, &h)?;
+            }
+            let mut ft = part_mut(&mut t, 0, n * a);
+            gpu.gemm(
+                OP_N, OP_N, ni, ai, ni, 1.0, &f, ni, &act, ni, 0.0, &mut ft, ni,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ai,
+                ai,
+                ni,
+                1.0,
+                &act,
+                ni,
+                &part(&t, 0, n * a),
+                ni,
+                0.0,
+                &mut into.h_eff,
+                ai,
+            )?;
+            // E_core's sum: g ← h + F = 2h + G, then Σ C_core ∘ (g C_core).
+            if n_core > 0 {
+                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &f, ni, &mut g, ni)?;
+                let mut gc = part_mut(&mut t, 0, n * n_core);
+                gpu.gemm(
+                    OP_N, OP_N, ni, ci, ni, 1.0, &g, ni, &core, ni, 0.0, &mut gc, ni,
+                )?;
+                gpu.gemv(
+                    OP_T,
+                    ni * ci,
+                    1,
+                    1.0,
+                    &core,
+                    ni * ci,
+                    &part(&t, 0, n * n_core),
+                    0.0,
+                    &mut e,
+                )?;
+            }
+        }
+
+        // ppaa: J of every pair's density in one pass, then Cᵀ J C.
+        {
+            let mut d: Vec<_> = (s.d.iter())
+                .map(|&at| scratch.tenant(&s.r.span::<f64>(at, n2)))
+                .collect();
+            let gpu = held.gpu(GPU0);
+            for ((u, v), d) in pairs(a).zip(d.iter_mut()) {
+                let (cu, cv) = (part(&act, n * u, n), part(&act, n * v, n));
+                gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cu, ni, &cv, ni, 0.0, d, ni)?;
+                gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cv, ni, &cu, ni, 1.0, d, ni)?;
+            }
+            let mut j: Vec<_> = (s.j.iter())
+                .map(|&at| scratch.tenant(&s.r.span::<f64>(at, n2)))
+                .collect();
+            let n_pairs = d.len();
+            let unit: Vec<f64> = (0..2 * n_pairs - 1)
+                .map(|i| f64::from(u8::from(i == n_pairs - 1)))
+                .collect();
+            let zeros: Vec<f64> = (0..n_pairs).map(|_| 0.0).collect();
+            let densities: Vec<Density<'_>> =
+                d.iter().map(|d| Density::Dense(part(d, 0, n2))).collect();
+            // Sum k weighs density k's J alone: a window of the unit
+            // vector, its one at k.
+            let mut sums: Vec<JkSum<'_, '_>> = (j.iter_mut().enumerate())
+                .map(|(k, j)| JkSum {
+                    j: &unit[n_pairs - 1 - k..][..n_pairs],
+                    k: &zeros,
+                    into: part_mut(j, 0, n2),
+                })
+                .collect();
+            self.build_jk(dims, basis, held, (&densities, false), &mut sums)?;
+            drop(sums);
+            let gpu = held.gpu(GPU0);
+            let block = n_mo * n_mo;
+            for ((u, v), j) in pairs(a).zip(&j) {
+                let mut jc = part_mut(&mut t, 0, n * n_mo);
+                gpu.gemm(
+                    OP_N, OP_N, ni, mi, ni, 1.0, j, ni, &all, ni, 0.0, &mut jc, ni,
+                )?;
+                let at = block * (u + a * v);
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    mi,
+                    mi,
+                    ni,
+                    1.0,
+                    &all,
+                    ni,
+                    &part(&t, 0, n * n_mo),
+                    ni,
+                    0.0,
+                    &mut part_mut(&mut into.ppaa, at, block),
+                    mi,
+                )?;
+                if u != v {
+                    // Block (v, u) is block (u, v), and lies before it.
+                    let (mut before, written) = split_at_mut(&mut into.ppaa, at);
+                    gpu.stream().copy_device(
+                        &mut part_mut(&mut before, block * (v + a * u), block),
+                        &part(&written, 0, block),
+                    )?;
+                }
+            }
+        }
+
+        // L, the active orbitals against all, through the host.
+        self.transform(dims, basis, held, (act, a), (all, n_mo), slab)?;
+        let mut state = self
+            .state
+            .try_lock()
+            .expect("the manager's state is reached under the manager's lock alone");
+        let gpu = held.gpu(GPU0);
+        let st = &mut state[GPU0];
+        let ring = &st.ring[0];
+        // The upload overwrites L, which the last call's gemms read.
+        ring.fork_from(gpu.stream())?;
+        let chunk = (st.pinned.len() / size_of::<f64>()).min(slab.len());
+        let mut p = Regions::default();
+        let staged = p.add::<f64>(chunk);
+        let mut host = Some(st.pinned.tenant(&p.span::<f64>(staged, chunk)));
+        for (at, from) in (0..slab.len()).step_by(chunk).zip(slab.chunks(chunk)) {
+            let mut h_l = host.take().expect("the staging's host end is home");
+            h_l[..from.len()].copy_from_slice(from);
+            let up = ring
+                .stream()
+                .upload(&mut part_mut(&mut l, at, from.len()), h_l)?;
+            host = Some(ring_wait!(up)?);
+        }
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+
+        // papa: block (u, v) = L_uᵀ L_v, L_u at Q + n_aux (p + n_mo u).
+        let (block, lu) = (n_mo * n_mo, q * n_mo);
+        for v in 0..a {
+            gpu.gemm_strided_batched(
+                OP_T,
+                OP_N,
+                mi,
+                mi,
+                qi,
+                1.0,
+                &l,
+                qi,
+                lu as i64,
+                &part(&l, lu * v, lu),
+                qi,
+                0,
+                0.0,
+                &mut part_mut(&mut into.papa, block * a * v, block * a),
+                mi,
+                block as i64,
+                ai,
+            )?;
+        }
+        // (tu|vw): γ's column (u, t) L_t's column n_core + u, then γᵀ γ.
+        for tt in 0..a {
+            gpu.stream().copy_device(
+                &mut part_mut(&mut gamma, q * a * tt, q * a),
+                &part(&l, lu * tt + q * n_core, q * a),
+            )?;
+        }
+        let aa = ai * ai;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            aa,
+            aa,
+            qi,
+            1.0,
+            &gamma,
+            qi,
+            &gamma,
+            qi,
+            0.0,
+            &mut into.eri,
+            aa,
+        )?;
+
+        if n_core == 0 {
+            return Ok(e_nuc);
+        }
+        // E_core's sum down behind the gemv, on the ring stream.
+        ring.fork_from(gpu.stream())?;
+        let h_e = host.take().expect("the staging's host end is home");
+        let h_e = ring_wait!(ring.stream().download(h_e, &e)?)?;
+        let sum = h_e[0];
+        ring.record_join()?;
+        ring.join_into(gpu.stream())?;
+        Ok(e_nuc + sum)
+    }
+}

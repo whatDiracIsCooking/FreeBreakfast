@@ -92,6 +92,12 @@
 //!   store's blocks, each GPU a run of the aux rows streamed from the host,
 //!   with [`EriManager::mo_product_least`] the plan's question
 //!   (`docs/hessian.md`, "The CPHF's product from the MO store").
+//! - [`EriManager::active_space`]: the active-space integrals of a set of
+//!   orbitals, E_core, h_eff, (tu|vw), ppaa and papa
+//!   ([`ActiveSpaceInto`]), from a J/K pass of the core, one of the
+//!   active pairs' densities and the transform, with
+//!   [`EriManager::active_space_least`], [`EriManager::active_space_fits`]
+//!   and [`EriManager::active_space_scratch`] the plan's questions.
 //!
 //! It runs inside a step's body, so the crate carries `fb-steps`' lint
 //! list (its `clippy.toml`): no host sync but a ring's and the screen's,
@@ -139,6 +145,7 @@ macro_rules! ring_wait {
     }};
 }
 
+mod active_space;
 mod builder;
 mod coulomb_vector;
 mod cubic;
@@ -170,6 +177,7 @@ pub(crate) use layout::Regions;
 pub(crate) use manager::GpuState;
 pub(crate) use rotation::rotate;
 
+pub use active_space::ActiveSpaceInto;
 pub use cubic::CubicInto;
 pub use dims::{ClassDim, EriDims, for_each_pair};
 // The conventional ERI's pass crosses its vectors and sums its fragments as
