@@ -63,18 +63,67 @@ impl DynamicWeights {
     #[debug_requires(le!(1, energies.len()), "a root")]
     #[must_use]
     pub fn weights(self, energies: &[f64]) -> Vec<f64> {
+        let (s, _, sum) = self.sech2(energies);
+        s.into_iter().map(|x| x / sum).collect()
+    }
+
+    /// W′, the weights' Jacobian at `energies`, hartree: W′_rs = ∂w_r/∂E_s
+    /// at `r + R s`, R roots, column-major, in Eh⁻¹. With d_r = ∂s_r/∂x_r
+    /// and 0 standing for the least root (the first of a tie),
+    /// ∂s_r/∂E_s = β d_r (δ_rs − δ_s0) and
+    ///
+    /// ```text
+    /// W′_rs = (∂s_r/∂E_s − w_r Σ_t ∂s_t/∂E_s) / Σ_t s_t
+    /// ```
+    ///
+    /// Each row sums to 0 (the weights depend on the differences), and each
+    /// column (they sum to 1), to rounding. d_0 = 0, so a tie for the least
+    /// energy has one derivative from either side.
+    ///
+    /// ```
+    /// use fb_mcscf::dynamic_weights::DynamicWeights;
+    /// let w = DynamicWeights::new(3.0).unwrap().jacobian(&[-1.2, -1.0]);
+    /// // Raising the upper root lowers its weight and raises the lower's.
+    /// // W′_11 at 3, W′_01 at 2.
+    /// assert!(w[3] < 0.0 && w[2] > 0.0);
+    /// assert!((w[0] + w[2]).abs() < 1e-15 && (w[0] + w[1]).abs() < 1e-15);
+    /// ```
+    #[debug_requires(le!(1, energies.len()), "a root")]
+    #[must_use]
+    pub fn jacobian(self, energies: &[f64]) -> Vec<f64> {
+        let n = energies.len();
+        let (s, d, sum) = self.sech2(energies);
+        let lowest = (0..n).fold(0, |l, r| if energies[r] < energies[l] { r } else { l });
+        (0..n * n)
+            .map(|at| {
+                let (r, column) = (at % n, at / n);
+                let ds = |k: usize| {
+                    let at =
+                        f64::from(u8::from(k == column)) - f64::from(u8::from(column == lowest));
+                    self.beta * d[k] * at
+                };
+                let total: f64 = (0..n).map(ds).sum();
+                (ds(r) - s[r] / sum * total) / sum
+            })
+            .collect()
+    }
+
+    /// s_r, d_r = ∂s_r/∂x_r = −2 s_r tanh(x_r) and Σ s at `energies`.
+    fn sech2(self, energies: &[f64]) -> (Vec<f64>, Vec<f64>, f64) {
         let e0 = energies.iter().copied().fold(f64::INFINITY, f64::min);
-        // sech²(x) = 4 t / (1 + t)², t = e^{−2x}, x ≥ 0: no overflow, and
-        // E_0's own term is 1, so the sum is at least 1.
-        let s: Vec<f64> = energies
+        // sech²(x) = 4 t / (1 + t)² and tanh(x) = (1 − t) / (1 + t),
+        // t = e^{−2x}, x ≥ 0: no overflow, and E_0's own term is 1, so the
+        // sum is at least 1.
+        let (s, d): (Vec<f64>, Vec<f64>) = energies
             .iter()
             .map(|e| {
                 let t = (-2.0 * self.beta * (e - e0)).exp();
-                4.0 * t / ((1.0 + t) * (1.0 + t))
+                let s = 4.0 * t / ((1.0 + t) * (1.0 + t));
+                (s, -2.0 * s * (1.0 - t) / (1.0 + t))
             })
-            .collect();
-        let sum: f64 = s.iter().sum();
-        s.into_iter().map(|x| x / sum).collect()
+            .unzip();
+        let sum = s.iter().sum();
+        (s, d, sum)
     }
 }
 
@@ -123,5 +172,50 @@ mod tests {
         // The lowest root need not come first.
         let w = DynamicWeights::new(beta).unwrap().weights(&[-1.0, -1.2]);
         assert!(w[1] > w[0]);
+    }
+
+    /// The weights at `energies` and β with E_s moved by `h`.
+    fn moved(dw: DynamicWeights, energies: &[f64], s: usize, h: f64) -> Vec<f64> {
+        let mut e = energies.to_vec();
+        e[s] += h;
+        dw.weights(&e)
+    }
+
+    /// W′ against the central difference of the weights at a step of
+    /// 1e-5 Eh, to 1e-8: the difference's h² W‴ / 6 truncation at β = 10
+    /// (W‴ ~ β³) is about 4e-9 at these gaps, its rounding 1e-16 / 1e-5
+    /// under it. At two and three roots, the least not always first; and
+    /// every row and column summing to 0 at 1e-14.
+    #[test]
+    fn jacobian_matches_the_central_difference() {
+        let h = 1e-5;
+        for beta in [3.0, 10.0] {
+            let dw = DynamicWeights::new(beta).unwrap();
+            for energies in [
+                &[-1.2, -1.0][..],
+                &[-1.0, -1.2],
+                &[-1.2, -1.0, -0.9],
+                &[-1.0, -0.95, -1.2],
+            ] {
+                let n = energies.len();
+                let w = dw.jacobian(energies);
+                for s in 0..n {
+                    let (plus, minus) = (moved(dw, energies, s, h), moved(dw, energies, s, -h));
+                    for r in 0..n {
+                        let fd = (plus[r] - minus[r]) / (2.0 * h);
+                        let missed = (w[r + n * s] - fd).abs();
+                        assert!(
+                            missed <= 1e-8,
+                            "β {beta} {energies:?} ({r}, {s}): {missed:e}"
+                        );
+                    }
+                }
+                for k in 0..n {
+                    let row: f64 = (0..n).map(|s| w[k + n * s]).sum();
+                    let column: f64 = (0..n).map(|r| w[r + n * k]).sum();
+                    assert!(row.abs() <= 1e-14 && column.abs() <= 1e-14, "{w:?}");
+                }
+            }
+        }
     }
 }

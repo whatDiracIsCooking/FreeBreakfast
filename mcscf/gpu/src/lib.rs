@@ -13,7 +13,9 @@
 //! canonical core and virtual orbitals at its solution
 //! ([`solve::Tenants::canonicalize`]), its weights fixed or set from the
 //! roots' energies ([`dynamic_weights`]); and one root's Lagrange multipliers
-//! over that Hessian, the Z-vector ([`zvector`]). The orbitals are rotated
+//! over that Hessian, the Z-vector ([`zvector`]), and with dynamic weights
+//! every root's and the correction their response adds to a functional's
+//! mix ([`dynamic_response`]). The orbitals are rotated
 //! as `C exp(κ)`, κ unpacked from the step TRAH takes over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
 //! `fb-steps`' `[casci]`, so the steps hold their wiring alone.
@@ -32,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 pub mod casci;
+pub mod dynamic_response;
 pub mod dynamic_weights;
 pub mod fock;
 pub mod gradient;
