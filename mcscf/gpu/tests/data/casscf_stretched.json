@@ -1,0 +1,429 @@
+{
+ "description": "The stretched water's exact DF-SA-CASSCF nuclear gradients and multipliers z (orbital K, CI change projected off the roots, and Theta among the roots at unequal weights), the energy and method of cpp-final:tools/emit/casscf_hessian_reference.py cut down to the gradient. Bohr, hartree; G[A][k] = dE/dR_Ak; arrays '<f8' Fortran-order .npy beside this file, c in the tree's normalization",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "command": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py"
+ },
+ "cases": [
+  {
+   "name": "h2o_631g_sa2_unequal",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.7,
+    0.3
+   ],
+   "equal_weights": false,
+   "energies": [
+    -75.85813947641485,
+    -75.73076828641001
+   ],
+   "e_sa": -75.81992811941339,
+   "descent": {
+    "pyscf_least_eigenvalue": -0.013765597043352486,
+    "pyscf_e_sa": -75.81319885595408,
+    "e_sa_drop": 0.006729263459305912,
+    "least_eigenvalue": 0.00910944327878558
+   },
+   "checks": {
+    "energy_vs_pyscf": 1.4210854715202004e-14,
+    "polish_gradient": 1.6209256159527285e-14
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.85813947641485,
+     "gradient": [
+      [
+       -0.007704889932330118,
+       0.044094417906852944,
+       0.09190715455255451
+      ],
+      [
+       -0.0009543300249756517,
+       0.06741573691448273,
+       -0.030745200106541734
+      ],
+      [
+       0.008659219957305926,
+       -0.1115101548213345,
+       -0.06116195444601717
+      ]
+     ],
+     "gradient_vs_fd": 1.6625530119274146e-10,
+     "gradient_projected_vs_fd": 1.6625558568739152e-10
+    },
+    {
+     "root": 1,
+     "energy": -75.73076828641001,
+     "gradient": [
+      [
+       -0.008889072889843691,
+       0.15703469683700544,
+       0.03384153926888274
+      ],
+      [
+       0.00018782087686920114,
+       -0.059318059649008305,
+       0.03736495428869686
+      ],
+      [
+       0.008701252012974631,
+       -0.09771663718799549,
+       -0.07120649355757956
+      ]
+     ],
+     "gradient_vs_fd": 4.4335850962751167e-10,
+     "gradient_projected_vs_fd": 4.4335917576132644e-10
+    }
+   ],
+   "arrays": {
+    "c": "casscf_stretched_h2o_631g_sa2_unequal_c.npy",
+    "ci": "casscf_stretched_h2o_631g_sa2_unequal_ci.npy",
+    "root0_z_orb": "casscf_stretched_h2o_631g_sa2_unequal_root0_z_orb.npy",
+    "root0_z_ci": "casscf_stretched_h2o_631g_sa2_unequal_root0_z_ci.npy",
+    "root0_z_theta": "casscf_stretched_h2o_631g_sa2_unequal_root0_z_theta.npy",
+    "root1_z_orb": "casscf_stretched_h2o_631g_sa2_unequal_root1_z_orb.npy",
+    "root1_z_ci": "casscf_stretched_h2o_631g_sa2_unequal_root1_z_ci.npy",
+    "root1_z_theta": "casscf_stretched_h2o_631g_sa2_unequal_root1_z_theta.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa3",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0.3333333333333333
+   ],
+   "equal_weights": true,
+   "energies": [
+    -75.83325807903978,
+    -75.73867819952194,
+    -75.67309818308868
+   ],
+   "e_sa": -75.74834482055013,
+   "descent": {
+    "pyscf_least_eigenvalue": 0.04938061113092426,
+    "pyscf_e_sa": -75.74834482054816,
+    "e_sa_drop": 1.9753088054130785e-12,
+    "least_eigenvalue": 0.04938012993530717
+   },
+   "checks": {
+    "energy_vs_pyscf": 1.5631940186722204e-13,
+    "polish_gradient": 3.167971189807137e-14
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.83325807903978,
+     "gradient": [
+      [
+       -0.007865989011797398,
+       0.05458414264597124,
+       0.08732272916673568
+      ],
+      [
+       -0.0010233458169208094,
+       0.06043503059537468,
+       -0.024906489981182087
+      ],
+      [
+       0.008889334828718244,
+       -0.11501917324134489,
+       -0.06241623918555828
+      ]
+     ],
+     "gradient_vs_fd": 2.2403504294776777e-09
+    },
+    {
+     "root": 1,
+     "energy": -75.73867819952194,
+     "gradient": [
+      [
+       -0.007157260045910843,
+       0.09039916047581267,
+       0.05175642480274178
+      ],
+      [
+       0.0007798441177108273,
+       -0.026806928771849987,
+       0.005891577623339226
+      ],
+      [
+       0.006377415928200069,
+       -0.06359223170396289,
+       -0.05764800242608181
+      ]
+     ],
+     "gradient_vs_fd": 5.699197804659439e-09
+    },
+    {
+     "root": 2,
+     "energy": -75.67309818308868,
+     "gradient": [
+      [
+       0.0033207310266515377,
+       -0.036715551813623334,
+       -0.0275673896078037
+      ],
+      [
+       -0.0015312651695766823,
+       0.035277509076349564,
+       0.00023590881016959282
+      ],
+      [
+       -0.00178946585707489,
+       0.001438042737273746,
+       0.027331480797630738
+      ]
+     ],
+     "gradient_vs_fd": 3.4153953432786155e-09
+    }
+   ],
+   "arrays": {
+    "c": "casscf_stretched_h2o_631g_sa3_c.npy",
+    "ci": "casscf_stretched_h2o_631g_sa3_ci.npy",
+    "root0_z_orb": "casscf_stretched_h2o_631g_sa3_root0_z_orb.npy",
+    "root0_z_ci": "casscf_stretched_h2o_631g_sa3_root0_z_ci.npy",
+    "root1_z_orb": "casscf_stretched_h2o_631g_sa3_root1_z_orb.npy",
+    "root1_z_ci": "casscf_stretched_h2o_631g_sa3_root1_z_ci.npy",
+    "root2_z_orb": "casscf_stretched_h2o_631g_sa3_root2_z_orb.npy",
+    "root2_z_ci": "casscf_stretched_h2o_631g_sa3_root2_z_ci.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa3_unequal",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.5,
+    0.3,
+    0.2
+   ],
+   "equal_weights": false,
+   "energies": [
+    -75.83871843419075,
+    -75.7376732197683,
+    -75.66582638099739
+   ],
+   "e_sa": -75.77382645922535,
+   "descent": {
+    "pyscf_least_eigenvalue": 0.013018029999052725,
+    "pyscf_e_sa": -75.77382645922366,
+    "e_sa_drop": 1.6910917111090384e-12,
+    "least_eigenvalue": 0.013018048458007112
+   },
+   "checks": {
+    "energy_vs_pyscf": 1.8474111129762605e-13,
+    "polish_gradient": 3.399624332045548e-14
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.83871843419075,
+     "gradient": [
+      [
+       -0.007808956065677463,
+       0.051468044078774165,
+       0.08853941498543506
+      ],
+      [
+       -0.0009654247280585123,
+       0.061505144149764206,
+       -0.026550478824037164
+      ],
+      [
+       0.008774380793736151,
+       -0.11297318822853825,
+       -0.061988936161403184
+      ]
+     ],
+     "gradient_vs_fd": 1.310415963240441e-09,
+     "gradient_projected_vs_fd": 0.002335422080805581
+    },
+    {
+     "root": 1,
+     "energy": -75.7376732197683,
+     "gradient": [
+      [
+       -0.0075158081813227326,
+       0.10659320376157291,
+       0.04641670687119145
+      ],
+      [
+       0.0005912300842514955,
+       -0.03435093169843739,
+       0.014005373621761637
+      ],
+      [
+       0.006924578097071339,
+       -0.07224227206313426,
+       -0.06042208049295458
+      ]
+     ],
+     "gradient_vs_fd": 1.2558509163151932e-09,
+     "gradient_projected_vs_fd": 0.0016869820540444946
+    },
+    {
+     "root": 2,
+     "energy": -75.66582638099739,
+     "gradient": [
+      [
+       0.0036274364775825546,
+       -0.050217667457170025,
+       -0.023238031205426946
+      ],
+      [
+       -0.0014002154909368851,
+       0.04210731974798057,
+       -0.0064815683612008766
+      ],
+      [
+       -0.0022272209866454904,
+       0.008110347709188347,
+       0.029719599566624625
+      ]
+     ],
+     "gradient_vs_fd": 3.269795770949324e-09,
+     "gradient_projected_vs_fd": 0.003308082326645756
+    }
+   ],
+   "arrays": {
+    "c": "casscf_stretched_h2o_631g_sa3_unequal_c.npy",
+    "ci": "casscf_stretched_h2o_631g_sa3_unequal_ci.npy",
+    "root0_z_orb": "casscf_stretched_h2o_631g_sa3_unequal_root0_z_orb.npy",
+    "root0_z_ci": "casscf_stretched_h2o_631g_sa3_unequal_root0_z_ci.npy",
+    "root0_z_theta": "casscf_stretched_h2o_631g_sa3_unequal_root0_z_theta.npy",
+    "root1_z_orb": "casscf_stretched_h2o_631g_sa3_unequal_root1_z_orb.npy",
+    "root1_z_ci": "casscf_stretched_h2o_631g_sa3_unequal_root1_z_ci.npy",
+    "root1_z_theta": "casscf_stretched_h2o_631g_sa3_unequal_root1_z_theta.npy",
+    "root2_z_orb": "casscf_stretched_h2o_631g_sa3_unequal_root2_z_orb.npy",
+    "root2_z_ci": "casscf_stretched_h2o_631g_sa3_unequal_root2_z_ci.npy",
+    "root2_z_theta": "casscf_stretched_h2o_631g_sa3_unequal_root2_z_theta.npy"
+   }
+  }
+ ]
+}
