@@ -832,6 +832,25 @@ pub enum Decision {
     Rejected,
 }
 
+/// `Numerical` naming the first of GDM's three syevd flags `info` that
+/// failed, in `who`'s turn.
+fn flagged(info: &[i32], who: &str) -> Status {
+    match info.iter().position(|&i| i != 0) {
+        Some(at) => {
+            let which = [
+                "the rotation's κᵀκ",
+                "F's occupied block",
+                "F's virtual block",
+            ][at];
+            Err(Error::numerical(format!(
+                "scf: {who}'s syevd of {which}: info = {}",
+                info[at]
+            )))
+        }
+        None => Ok(()),
+    }
+}
+
 impl<'p> Minimiser<'p> {
     /// The host side at `n` AOs and `o` occupied orbitals, its spans
     /// carved from `scratch`, the constants uploaded into `g` (once a run,
@@ -1039,18 +1058,34 @@ impl<'p> Minimiser<'p> {
             .join(on.download(self.epsilon, &g.epsilon)?)?
             .join(on.download(self.moved, &g.rings[1 - self.current])?)?;
         let ((((h_scalars, info), gradient), epsilon), moved) = turn_read!(read)?;
-        let failed = info.iter().position(|&i| i != 0).map(|at| (at, info[at]));
+        let failed = flagged(&info, "GDM");
         (self.info, self.gradient, self.epsilon, self.moved) = (info, gradient, epsilon, moved);
-        if let Some((at, flag)) = failed {
-            let which = [
-                "the rotation's κᵀκ",
-                "F's occupied block",
-                "F's virtual block",
-            ][at];
-            return Err(Error::numerical(format!(
-                "scf: GDM's syevd of {which}: info = {flag}"
-            )));
-        }
+        failed?;
+        Ok((self, h_scalars))
+    }
+
+    /// The turn's one read of a loop that takes its own steps in GDM's
+    /// frame, TRAH's, after its last enqueue: the loop's `scalars` into
+    /// `h_scalars`, E and `‖e‖²`, and GDM's flags, joined, one wait. The
+    /// host side and `h_scalars`, handed back.
+    ///
+    /// # Errors
+    /// An enqueue's or the read's failure; `Numerical` for a failed
+    /// eigensolve.
+    pub fn read_flags<'q>(
+        mut self,
+        gpu: &GpuResources,
+        g: &GdmTenants<'_>,
+        (h_scalars, scalars): (PinnedScratch<'q, f64>, &impl DeviceSlice<f64>),
+    ) -> Result<(Self, PinnedScratch<'q, f64>)> {
+        let on = gpu.stream();
+        let read = on
+            .download(h_scalars, scalars)?
+            .join(on.download(self.info, &g.info)?)?;
+        let (h_scalars, info) = turn_read!(read)?;
+        let failed = flagged(&info, "TRAH");
+        self.info = info;
+        failed?;
         Ok((self, h_scalars))
     }
 

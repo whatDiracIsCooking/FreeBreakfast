@@ -17,6 +17,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 
 use crate::{GPU0, LEFT, OP_N, OP_T};
+use fb_orbital_opt::DENOMINATOR_FLOOR;
 
 /// The closed-shell orbital Hessian M at orbitals C, on gpu0: for a block
 /// of `n_vir × n_occ` columns U, element `U_ai` at `a + n_vir i`,
@@ -293,8 +294,8 @@ impl<'a> OrbitalHessian<'a> {
 
 /// The tenants of a solver's [`OrbitalHessian`] product in the loop's
 /// layout, TRAH's or the follow's, at `n` AOs and `o` occupied orbitals:
-/// on gpu0 M's diagonal, the gaps `ε_a − ε_i` at `a + n_vir i` (with the
-/// host's, their floored inverse after them), and the product's left
+/// on gpu0 M's diagonal, the gaps `ε_a − ε_i` at `a + n_vir i`, and their
+/// floored inverse after them, and the product's left
 /// factors and `G C_o` blocks at a pass of `w` densities, `n n_occ` each,
 /// and its `w` sums, `n²` each; pinned, the pass's J/K weights' host end
 /// and, with the host's, ε's and the diagonal's. The loop builds the
@@ -331,7 +332,7 @@ impl HessianSpans {
         let vo = (n - o) * o;
         HessianSpans {
             dims: (n, o),
-            diagonal: dev.span(if host { 2 * vo } else { vo }),
+            diagonal: dev.span(2 * vo),
             left: dev.span(n * o * w),
             half: dev.span(n * o * w),
             sums: (0..w).map(|_| dev.span(n * n)).collect(),
@@ -367,8 +368,7 @@ impl HessianSpans {
 /// blocks and sums.
 pub(crate) struct HessianTenants<'a> {
     dims: (usize, usize),
-    /// The gaps `ε_a − ε_i`, then, when formed on the host, their floored
-    /// inverse.
+    /// The gaps `ε_a − ε_i`, then their floored inverse.
     pub(crate) diagonal: DeviceScratch<'a, f64>,
     pub(crate) left: DeviceScratch<'a, f64>,
     pub(crate) half: DeviceScratch<'a, f64>,
@@ -380,10 +380,14 @@ pub(crate) struct HessianTenants<'a> {
 }
 
 impl HessianTenants<'_> {
-    /// The gaps `ε_a − ε_i` into the diagonal on gpu0's stream, from the
-    /// orbital energies `epsilon` (occupied, then virtual) and the ones at
-    /// `ones`' head, at least `max(n_occ, n_vir)`: two rank-one gemms, no
-    /// host read. TRAH's.
+    /// The gaps `ε_a − ε_i` and their floored inverse into the diagonal on
+    /// gpu0's stream, from the orbital energies `epsilon` (occupied, then
+    /// virtual) and the ones at `ones`' head, at least `max(n_occ,
+    /// n_vir)`: the gaps by two rank-one gemms, their inverse as the
+    /// square of the recipes' inverse square root, 0 at a pair at or under
+    /// [`DENOMINATOR_FLOOR`], taken in the left factors' tenant, which the
+    /// product writes before it reads; no host read. TRAH's, its
+    /// preconditioner's tail the inverse.
     ///
     /// # Errors
     /// An enqueue's failure.
@@ -402,12 +406,28 @@ impl HessianTenants<'_> {
         let (vi, oi) = (v as i32, o as i32);
         let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
         let (ones_o, ones_v) = (part(ones, 0, o), part(ones, 0, v));
-        let gaps = &mut part_mut(&mut self.diagonal, 0, v * o);
+        let vo = v * o;
+        let gaps = &mut part_mut(&mut self.diagonal, 0, vo);
         gpu.gemm(
             OP_N, OP_T, vi, oi, 1, 1.0, &e_v, vi, &ones_o, oi, 0.0, gaps, vi,
         )?;
         gpu.gemm(
             OP_N, OP_T, vi, oi, 1, -1.0, &ones_v, vi, &e_o, oi, 1.0, gaps, vi,
+        )?;
+        let root = &mut part_mut(&mut self.left, 0, vo);
+        gpu.stream()
+            .copy_device(root, &part(&self.diagonal, 0, vo))?;
+        fb_recipes::inverse_sqrt(gpu, root, DENOMINATOR_FLOOR)?;
+        let (root, voi) = (part(&self.left, 0, vo), vo as i32);
+        gpu.dgmm(
+            LEFT,
+            voi,
+            1,
+            &root,
+            voi,
+            &root,
+            &mut part_mut(&mut self.diagonal, vo, vo),
+            voi,
         )
     }
 
