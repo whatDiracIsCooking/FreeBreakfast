@@ -1,0 +1,209 @@
+{
+ "pyscf": "2.14.0",
+ "cases": [
+  {
+   "name": "h2o_ccpvdz",
+   "run": "h2o_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "O",
+     "coord": [
+      0.0,
+      0.0,
+      0.2216
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      1.4309,
+      -0.8867
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      -1.4309,
+      -0.8867
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "frozen": 0,
+   "nao": 24,
+   "naux": 116,
+   "nocc": 5,
+   "nvir": 19,
+   "scf_energy": -76.02675151852942,
+   "e_mp2": -0.20395998806960214,
+   "e_corr": -0.21339647075247747,
+   "e_total": -76.2401479892819,
+   "t1_norm": 0.016625480968033703,
+   "t2_norm": 0.21606593003971644,
+   "convergence": {
+    "cycles": 28,
+    "energy_change": 9.83890747e-12,
+    "amplitude_change": 5.4082e-10
+   }
+  },
+  {
+   "name": "h2o_ccpvdz_fc",
+   "run": "h2o_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "O",
+     "coord": [
+      0.0,
+      0.0,
+      0.2216
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      1.4309,
+      -0.8867
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      -1.4309,
+      -0.8867
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "frozen": 1,
+   "nao": 24,
+   "naux": 116,
+   "nocc": 4,
+   "nvir": 19,
+   "scf_energy": -76.02675151852934,
+   "e_mp2": -0.20162247087260365,
+   "e_corr": -0.21130165106160048,
+   "e_total": -76.23805316959094,
+   "t1_norm": 0.01667092031788235,
+   "t2_norm": 0.2161046084867774,
+   "convergence": {
+    "cycles": 28,
+    "energy_change": 9.78958581e-12,
+    "amplitude_change": 5.41766e-10
+   }
+  },
+  {
+   "name": "nh4_ccpvdz",
+   "run": "nh4_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "N",
+     "coord": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.1,
+      1.1,
+      1.1
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.1,
+      -1.1,
+      1.1
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.1,
+      1.1,
+      -1.1
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.1,
+      -1.1,
+      -1.1
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 1,
+   "frozen": 0,
+   "nao": 34,
+   "naux": 162,
+   "nocc": 5,
+   "nvir": 29,
+   "scf_energy": -56.545037708562056,
+   "e_mp2": -0.18696703935110756,
+   "e_corr": -0.20496254679386972,
+   "e_total": -56.75000025535593,
+   "t1_norm": 0.013055703335270398,
+   "t2_norm": 0.23291318208591444,
+   "convergence": {
+    "cycles": 26,
+    "energy_change": -8.91897667e-12,
+    "amplitude_change": 5.56206e-10
+   }
+  },
+  {
+   "name": "co_ccpvtz",
+   "run": "co_ccpvtz",
+   "atoms": [
+    {
+     "symbol": "C",
+     "coord": [
+      0.13,
+      -0.21,
+      0.17
+     ]
+    },
+    {
+     "symbol": "O",
+     "coord": [
+      0.77,
+      0.86,
+      1.86
+     ]
+    }
+   ],
+   "basis": "cc-pvtz",
+   "aux_basis": "cc-pvtz-jkfit",
+   "charge": 0,
+   "frozen": 2,
+   "nao": 60,
+   "naux": 158,
+   "nocc": 5,
+   "nvir": 53,
+   "scf_energy": -112.7815459495207,
+   "e_mp2": -0.35252103728431416,
+   "e_corr": -0.35678867149801596,
+   "e_total": -113.13833462101871,
+   "t1_norm": 0.055275441056235435,
+   "t2_norm": 0.30183437580559785,
+   "convergence": {
+    "cycles": 30,
+    "energy_change": 8.91758889e-12,
+    "amplitude_change": 9.27892e-10
+   }
+  }
+ ]
+}
