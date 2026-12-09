@@ -3,5 +3,6 @@
 //! family, as `ci/kernels/` has one header a family, so a family added is a
 //! file added.
 
+pub(crate) mod rdm;
 pub(crate) mod sigma;
 pub(crate) mod solver;

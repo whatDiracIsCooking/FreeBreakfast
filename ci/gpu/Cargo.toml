@@ -1,6 +1,6 @@
 [package]
 name = "fb-ci"
-description = "ci/gpu: the determinant CI over an active space, from plain arrays: the occupation strings of one spin, their addresses in PySCF's cistring order and their single-replacement lists, on the host and as the one device copy the GPU consumers read; FFI bindings over libfb_ci_kernels.so with its load check, and the sigma, σ = Hc, diag(H) and the 1-RDM over two device string sets from E_core, h_eff and (tu|vw) set per call, in the full and the symmetric layout; and the solver, the lowest roots of one spin through fb-recipes' Davidson with S² on a vector; it knows nothing of a basis, the integrals or a step"
+description = "ci/gpu: the determinant CI over an active space, from plain arrays: the occupation strings of one spin, their addresses in PySCF's cistring order and their single-replacement lists, on the host and as the one device copy the GPU consumers read; FFI bindings over libfb_ci_kernels.so with its load check, and the sigma, σ = Hc, diag(H) and the 1-RDM over two device string sets from E_core, h_eff and (tu|vw) set per call, in the full and the symmetric layout; and the solver, the lowest roots of one spin through fb-recipes' Davidson with S² on a vector; and the state-averaged, spin-summed γ and Γ of a block of vectors at given weights, PySCF's make_rdm12; it knows nothing of a basis, the integrals or a step"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

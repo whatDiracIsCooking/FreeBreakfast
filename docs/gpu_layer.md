@@ -128,8 +128,9 @@ columns' sign convention joined;
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 2, the sigma's, then as the solver's joined,
-`fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`;
+`FB_CI_ABI_VERSION` is 3, the sigma's, then as the solver's joined,
+`fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
+as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`;
 `FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -1228,7 +1229,8 @@ phase's general pass, any two weights, divided by Δ or by one:
 `libfb_ci_kernels.so` (the determinant CI's sigma, one thread a
 determinant: its gather of D over the replacement lists, its gather of σ
 from G, diag(H), the 1-RDM's unpacking and the symmetric layout's pack and
-unpack: `fb_ci_*`)
+unpack; the solver's S², penalized diagonal and preconditioner; the 2-RDM's
+gather of D over every ordered pair and its assembly of Γ: `fb_ci_*`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each
