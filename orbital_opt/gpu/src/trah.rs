@@ -37,8 +37,11 @@
 //! vector, its start, and never collapses), an `m × m` matrix on the
 //! host, m at most `MAX_MICRO`. When the α = 1 step `‖x‖` is within
 //! the trust radius h it is the step; otherwise α is bisected until
-//! `‖x‖ = h`, `‖x‖² = (1 − u₀²) / (α u₀)²` of the unit Ritz vector,
-//! `u₀ = hᵀy`. The step x is that Ritz vector's tail over `α u₀`,
+//! `‖x‖ = h`, `‖x‖ = ‖y − u₀ h‖ / |α u₀|` of the unit Ritz vector,
+//! `u₀ = hᵀy`: the tail is `V (y − u₀ h)` since V holds the head's unit
+//! vector, and formed so it does not cancel as `(1 − u₀²)` does for a
+//! step near rounding, which [`updated`] would make a radius of 0.
+//! The step x is that Ritz vector's tail over `α u₀`,
 //! formed on gpu0 as `V y` by host scalars
 //! ([`Eigensolver::combine`]), and the model's change `q(x)` is the
 //! subspace's: `gᵀx = ĝᵀy / (α u₀)` and `xᵀMx = (yᵀGy − 2 u₀ ĝᵀy) /
@@ -251,8 +254,13 @@ fn step(
                  head {u0:.3e}: no step along it"
             )));
         }
-        let norm2: f64 = y[..m].iter().map(|c| c * c).sum();
-        let length = (norm2 - u0 * u0).max(0.0).sqrt() / (alpha * u0.abs());
+        // The tail V (y − u₀ h), V orthonormal and holding the head's unit
+        // vector: no `‖y‖² − u₀²`, which cancels for a step under ~1e-8.
+        let tail: f64 = (0..m)
+            .map(|r| (y[r] - u0 * head[r]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let length = tail / (alpha * u0.abs());
         Ok((u0, length))
     };
     let (u0, length) = lowest(1.0, y)?;
@@ -480,6 +488,44 @@ mod tests {
         assert_eq!(updated(0.4, &step, 0.5), 0.4);
         assert_eq!(updated(0.4, &step, 0.9), GROW * 0.4);
         assert_eq!(updated(0.9, &step, 0.9), MAX_RADIUS);
+    }
+
+    /// A step of norm 1e-10, a gradient at rounding against a positive
+    /// definite M, has its length `‖κ‖` to 1e-12 relative, where
+    /// `√(‖y‖² − u₀²)` cancels to nothing; and a poor ratio leaves a radius
+    /// above zero, `SHRINK` of it.
+    #[test]
+    fn a_step_at_rounding_keeps_its_length_and_the_radius() {
+        let m = [[0.5, 0.1], [0.1, 0.3]];
+        // M⁻¹ f along f's direction, scaled so ‖M⁻¹ f‖ is 1e-10.
+        let dir = [0.3, -0.4];
+        let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+        let x: [f64; 2] = [
+            (m[1][1] * dir[0] - m[0][1] * dir[1]) / det,
+            (m[0][0] * dir[1] - m[1][0] * dir[0]) / det,
+        ];
+        let scale = 1e-10 / x[0].hypot(x[1]);
+        let f = [scale * dir[0], scale * dir[1]];
+        #[rustfmt::skip]
+        let a = [
+            0.0, f[0], f[1],
+            f[0], m[0][0], m[1][0],
+            f[1], m[0][1], m[1][1],
+        ];
+        let mut y = [0.0; 3];
+        let s = step("test", (3, &a, &[1.0, 0.0, 0.0]), INITIAL_RADIUS, &mut y).expect("a step");
+        let norm = (s.t * y[1]).hypot(s.t * y[2]);
+        assert!(
+            (s.length - norm).abs() <= 1e-12 * norm,
+            "the length {:.6e} against ‖κ‖ {norm:.6e}",
+            s.length
+        );
+        // Jacobi's rotations leave the tail's entries to about ε ‖A‖, 1e-16
+        // of a 1e-10 step: 1e-6 relative, held at 1e-5.
+        assert!((norm - 1e-10).abs() <= 1e-5 * 1e-10, "‖κ‖ {norm:.6e}");
+        let radius = updated(INITIAL_RADIUS, &s, 0.0);
+        assert!(radius > 0.0, "the radius {radius:e}");
+        assert_eq!(radius, SHRINK * s.length);
     }
 
     /// A subspace whose lowest Ritz vector has no head, the gradient
