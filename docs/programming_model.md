@@ -1114,9 +1114,10 @@ waiting step has a worker of the G beside the host tasks'
 semaphore holds no worker ("Steps on rustflow"). An all-GPU
 step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: a
 scope on the executor its step context carries (rustflow's
-`Executor::scope`), one child per GPU named `<step>: gpu<i>` in the
-trace, each making its device current, joined before it returns, run
-inline for one GPU. The caller's worker coruns while it waits, which is
+`Executor::scope`), one child per GPU but gpu0 named `<step>: gpu<i>` in
+the trace, gpu0's work on the caller once they are queued, each making
+its device current, joined before it returns, run inline for one GPU.
+The caller's worker coruns while it waits for the rest, which is
 safe under the semaphores: a ready step it picks up on its own stack
 cannot want a lock the caller holds ([`step.tmp.md`](step.tmp.md), "The
 wrapper and the locks"). A step run so is charged its own allocations
