@@ -19,6 +19,7 @@
 use contracts::requires;
 use fb_core::error_handling::{Error, Status, check_or_abort};
 use fb_core::{eq, fits_i32, lt};
+use std::ops::Deref;
 use std::panic::Location;
 use std::sync::Mutex;
 use wwr_sys::{wwr_ccl_comm, wwr_ccl_data_type, wwr_ccl_red_op, wwr_ccl_result};
@@ -118,6 +119,12 @@ pub(crate) fn join_clique(gpus: &mut [Mutex<GpuResources>]) {
 /// Nothing waits on the host: the buffers are borrowed for the call and
 /// read and written by the enqueued work, as a kernel's are.
 ///
+/// Each guard is only read, for its rank and its stream, so `gpus` is any
+/// slice that derefs to them: a fan-out's `&mut` guards, the locks'
+/// `MutexGuard`s, or `&GpuResources`. That `&GpuResources` is not `Send`
+/// is no bar: every rank's half is enqueued from the caller's thread, in
+/// one group.
+///
 /// # Errors
 /// The library's refusal, naming the status; a system error names
 /// `/dev/shm`.
@@ -133,7 +140,7 @@ pub(crate) fn join_clique(gpus: &mut [Mutex<GpuResources>]) {
 )]
 #[track_caller]
 pub fn reduce(
-    gpus: &mut [&mut GpuResources],
+    gpus: &[impl Deref<Target = GpuResources>],
     sends: &[impl DeviceSlice<f64>],
     recv: &mut impl DeviceSliceMut<f64>,
     root: usize,

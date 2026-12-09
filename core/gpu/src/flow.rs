@@ -262,16 +262,17 @@ impl Locks {
 
     /// Call `f` with GPU `gpu`'s resources under its lock, in budget mode: a
     /// size query, which needs the live handles (`syevd_lwork`). `budget`
-    /// is the proof of the mode, and `compute` is never given one.
+    /// is the proof of the mode, and `compute` is never given one. A query
+    /// only reads the guard, so `f` is handed it shared.
     #[debug_requires(lt!(gpu, self.gpus.len()), "gpu is a GPU of the run")]
     pub fn query<R>(
         &self,
         budget: &Budget<'_>,
         gpu: usize,
-        f: impl FnOnce(&mut GpuResources) -> R,
+        f: impl FnOnce(&GpuResources) -> R,
     ) -> R {
         let _mode = budget;
-        f(&mut locked(&self.gpus[gpu]))
+        f(&locked(&self.gpus[gpu]))
     }
 }
 
