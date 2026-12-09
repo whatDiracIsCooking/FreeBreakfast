@@ -147,12 +147,16 @@ emit/dw_casscf_derivative_reference.py
                   weighted gradient and coupling are tested against.
                   Needs PySCF.
 emit/casscf_stretched_reference.py
-                  Write mcscf/gpu/tests/data/casscf_stretched.json and its
-                  .npy files: the stretched water's exact SA-CASSCF
-                  gradients and multipliers (z_o, z_c, Theta) at unequal
-                  weights and three roots, where PySCF has no method; the
-                  C++ Hessian generator cut down to the gradient. Needs
-                  PySCF.
+                  Write mcscf/gpu/tests/data/casscf_stretched.json,
+                  casscf_hessian.json and casscf_hessian_directional.json
+                  and their .npy files (--part gradient, hessian,
+                  directional): the stretched water's exact SA-CASSCF
+                  gradients and multipliers (z_o, z_c, Theta) where PySCF
+                  has no method; the C++ Hessian generator's whole
+                  per-term fixture, the partly equal weights (0.4, 0.4,
+                  0.2) added by the per-pair rotation rule; and H2CO's
+                  H . d by a Richardson difference of PySCF's analytic DF
+                  gradients. Needs PySCF.
 emit/casscf_nac_reference.py
                   Write mcscf/gpu/tests/data/casscf_nac.json and its .npy
                   orbitals: PySCF's DF SA-CASSCF nonadiabatic couplings and

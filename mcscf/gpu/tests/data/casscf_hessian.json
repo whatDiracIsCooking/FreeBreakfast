@@ -1,0 +1,1325 @@
+{
+ "description": "The DF-CASSCF analytic nuclear Hessian's fixed-weight reference data on the stretched water (docs/casscf_hessian.md, carried from cpp-final:test/gtest/data/casscf_hessian/): per case the orbitals and roots, the state-averaged CP right-hand sides and responses lambda^x; per root E_xy and its pieces, F and F^[x], the response terms, at a state average the multipliers z and the z terms, the third-derivative action and the eliminated pairs' term, the analytic Hessian and relaxed_fd, the Richardson difference (h = 1e-3, 2e-3 bohr) of the relaxed gradient it is checked against. Bohr, hartree; arrays '<f8' Fortran-order .npy beside this file, c in the tree's normalization and PySCF's AO order",
+ "ao_order": "pyscf",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "command": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py"
+ },
+ "cases": [
+  {
+   "name": "h2o_631g",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    1.0
+   ],
+   "equal_weights": true,
+   "rotating_pairs": [],
+   "eliminated_pairs": [],
+   "energies": [
+    -75.90248496926144
+   ],
+   "e_sa": -75.90248496926144,
+   "descent": {
+    "pyscf_least_eigenvalue": 0.07941950202580572,
+    "pyscf_e_sa": -75.90248496926013,
+    "e_sa_drop": 1.3073986337985843e-12,
+    "least_eigenvalue": 0.07941948304422025
+   },
+   "checks": {
+    "derivative_integrals_vs_fd": 4.558389043908518e-09,
+    "derivative_integrals_sum_rule": 2.34664618479265e-12,
+    "energy_vs_pyscf": 1.4210854715202004e-14,
+    "polish_gradient": 1.5459855617905305e-14,
+    "exy_generic_vs_fd": 4.949993526182084e-09,
+    "jk_split": 8.465450562766819e-16,
+    "e2_vs_brute_force": 3.469446951953614e-18,
+    "df2_vs_fd": 1.4612224208399027e-09,
+    "df2_without_cross_vs_fd": 0.03218900442733863,
+    "exy_vs_fd": 4.1350742552292985e-09,
+    "rhs_vs_fd": 2.8604396629106077e-11
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.90248496926144,
+     "hessian_asymmetry": 3.257782932308828e-12,
+     "hessian_sum_rule": 8.443273857849931e-12,
+     "gradient": [
+      -0.004375670233361856,
+      0.005466359126684625,
+      0.06550597888563914,
+      -0.000994943373158382,
+      0.06873248951277655,
+      -0.030998088705324944,
+      0.005370613606520427,
+      -0.0741988486394618,
+      -0.03450789018031808
+     ],
+     "gradient_vs_fd": 1.8205525975645287e-10,
+     "hessian_vs_relaxed_fd": 2.076636505116136e-09,
+     "hessian_vs_relaxed_energies": 4.1944556762943397e-07,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_root0_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_root0_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_root0_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_root0_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_root0_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_root0_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_root0_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_root0_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_root0_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_root0_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_root0_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_root0_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_root0_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_root0_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_root0_root_hessian_lambda.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_root0_lxl_lambda.npy",
+      "response": "casscf_hessian_h2o_631g_root0_response.npy",
+      "hessian": "casscf_hessian_h2o_631g_root0_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_root0_relaxed_fd.npy"
+     }
+    }
+   ],
+   "arrays": {
+    "c": "casscf_hessian_h2o_631g_c.npy",
+    "ci": "casscf_hessian_h2o_631g_ci.npy",
+    "rhs_orb": "casscf_hessian_h2o_631g_rhs_orb.npy",
+    "rhs_ci": "casscf_hessian_h2o_631g_rhs_ci.npy",
+    "lambda_orb": "casscf_hessian_h2o_631g_lambda_orb.npy",
+    "lambda_ci": "casscf_hessian_h2o_631g_lambda_ci.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa2",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.5,
+    0.5
+   ],
+   "equal_weights": true,
+   "rotating_pairs": [],
+   "eliminated_pairs": [
+    [
+     0,
+     1
+    ]
+   ],
+   "energies": [
+    -75.85561010563865,
+    -75.73474210468511
+   ],
+   "e_sa": -75.79517610516189,
+   "descent": {
+    "pyscf_least_eigenvalue": -0.0038044690763799653,
+    "pyscf_e_sa": -75.79328256872626,
+    "e_sa_drop": 0.0018935364356309492,
+    "least_eigenvalue": 0.003618186152590485
+   },
+   "checks": {
+    "derivative_integrals_vs_fd": 4.558389043908518e-09,
+    "derivative_integrals_sum_rule": 2.34664618479265e-12,
+    "energy_vs_pyscf": 1.4210854715202004e-13,
+    "polish_gradient": 8.300395790912656e-13,
+    "exy_generic_vs_fd": 1.6351664355873652e-08,
+    "jk_split": 8.743006318923108e-16,
+    "e2_vs_brute_force": 3.2526065174565133e-19,
+    "df2_vs_fd": 6.861558266013645e-10,
+    "df2_without_cross_vs_fd": 0.03149469089798296,
+    "exy_vs_fd": 1.6244918507601902e-08,
+    "rhs_vs_fd": 2.920963471098048e-11,
+    "lxl_z_vs_fd": 5.026792784107448e-10,
+    "z_densities_vs_fd": 1.3877874543988256e-12,
+    "third_step_and_symmetry": 5.6021820862839355e-11
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.85561010563865,
+     "third_random": -0.4137434101819754,
+     "hessian_asymmetry": 3.5142999621484705e-11,
+     "hessian_sum_rule": 4.921645729849544e-11,
+     "gradient": [
+      -0.007723607994690583,
+      0.048207237314503264,
+      0.08940655710163449,
+      -0.0009862671162022296,
+      0.06428466541349168,
+      -0.02811082670247691,
+      0.00870987511089277,
+      -0.11249190272799517,
+      -0.061295730399162814
+     ],
+     "gradient_vs_fd": 8.254837716159535e-10,
+     "hessian_vs_relaxed_fd": 2.9261245544642822e-09,
+     "hessian_vs_relaxed_energies": 2.403997122063517e-07,
+     "without_rot_vs_relaxed_energies": 0.04936745267787737,
+     "one_copy_of_rot_vs_relaxed_energies": 0.02468370043553772,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa2_root0_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa2_root0_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa2_root0_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa2_root0_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa2_root0_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa2_root0_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa2_root0_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa2_root0_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa2_root0_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa2_root0_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa2_root0_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa2_root0_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa2_root0_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa2_root0_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa2_root0_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa2_root0_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa2_root0_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa2_root0_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa2_root0_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa2_root0_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa2_root0_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa2_root0_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa2_root0_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa2_root0_random_ci.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa2_root0_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa2_root0_z_ci.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa2_root0_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa2_root0_root_rhs_ci.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa2_root0_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa2_root0_lxl_z_ci.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa2_root0_lxl_lambda.npy",
+      "coupling": "casscf_hessian_h2o_631g_sa2_root0_coupling.npy",
+      "rot": "casscf_hessian_h2o_631g_sa2_root0_rot.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa2_root0_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_root0_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 1,
+     "energy": -75.73474210468511,
+     "third_random": -0.5449977660490471,
+     "hessian_asymmetry": 3.4784231051077086e-11,
+     "hessian_sum_rule": 3.888608619134759e-11,
+     "gradient": [
+      -0.00886211928196289,
+      0.15063855805459492,
+      0.037764507564098375,
+      0.00023689089581119114,
+      -0.054409567811707325,
+      0.03325089213980408,
+      0.008625228386151597,
+      -0.09622899024288585,
+      -0.07101539970390378
+     ],
+     "gradient_vs_fd": 9.870863640348837e-10,
+     "hessian_vs_relaxed_fd": 2.928148629816052e-09,
+     "hessian_vs_relaxed_energies": 3.6651043804417083e-07,
+     "without_rot_vs_relaxed_energies": 0.04936748466536992,
+     "one_copy_of_rot_vs_relaxed_energies": 0.024683732423030267,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa2_root1_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa2_root1_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa2_root1_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa2_root1_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa2_root1_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa2_root1_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa2_root1_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa2_root1_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa2_root1_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa2_root1_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa2_root1_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa2_root1_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa2_root1_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa2_root1_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa2_root1_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa2_root1_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa2_root1_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa2_root1_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa2_root1_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa2_root1_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa2_root1_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa2_root1_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa2_root1_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa2_root1_random_ci.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa2_root1_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa2_root1_z_ci.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa2_root1_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa2_root1_root_rhs_ci.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa2_root1_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa2_root1_lxl_z_ci.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa2_root1_lxl_lambda.npy",
+      "coupling": "casscf_hessian_h2o_631g_sa2_root1_coupling.npy",
+      "rot": "casscf_hessian_h2o_631g_sa2_root1_rot.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa2_root1_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_root1_relaxed_fd.npy"
+     }
+    }
+   ],
+   "arrays": {
+    "c": "casscf_hessian_h2o_631g_sa2_c.npy",
+    "ci": "casscf_hessian_h2o_631g_sa2_ci.npy",
+    "rhs_orb": "casscf_hessian_h2o_631g_sa2_rhs_orb.npy",
+    "rhs_ci": "casscf_hessian_h2o_631g_sa2_rhs_ci.npy",
+    "lambda_orb": "casscf_hessian_h2o_631g_sa2_lambda_orb.npy",
+    "lambda_ci": "casscf_hessian_h2o_631g_sa2_lambda_ci.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa2_unequal",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.7,
+    0.3
+   ],
+   "equal_weights": false,
+   "rotating_pairs": [
+    [
+     0,
+     1
+    ]
+   ],
+   "eliminated_pairs": [],
+   "energies": [
+    -75.85813947641483,
+    -75.73076828641031
+   ],
+   "e_sa": -75.81992811941348,
+   "descent": {
+    "pyscf_least_eigenvalue": -0.013765597043534816,
+    "pyscf_e_sa": -75.81319885595403,
+    "e_sa_drop": 0.0067292634594480205,
+    "least_eigenvalue": 0.009109443278724313
+   },
+   "checks": {
+    "derivative_integrals_vs_fd": 4.558389043908518e-09,
+    "derivative_integrals_sum_rule": 2.34664618479265e-12,
+    "energy_vs_pyscf": 7.105427357601002e-14,
+    "polish_gradient": 1.5987211554602254e-14,
+    "exy_generic_vs_fd": 2.2391448917247203e-08,
+    "jk_split": 8.187894806610529e-16,
+    "e2_vs_brute_force": 2.168404344971009e-19,
+    "df2_vs_fd": 1.1678684408433782e-09,
+    "df2_without_cross_vs_fd": 0.03096648754630793,
+    "exy_vs_fd": 2.249359448702748e-08,
+    "rhs_vs_fd": 1.9421936281460717e-11,
+    "lxl_z_vs_fd": 1.4356419682616875e-09,
+    "z_densities_vs_fd": 1.3085157957171134e-12,
+    "third_step_and_symmetry": 9.98408673444362e-11
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.85813947641483,
+     "third_random": 2.1705477250306706,
+     "hessian_asymmetry": 4.38030445248927e-11,
+     "hessian_sum_rule": 6.60745902436588e-11,
+     "gradient": [
+      -0.0077048899323047156,
+      0.04409441790685531,
+      0.09190715455254606,
+      -0.0009543300249882058,
+      0.06741573691448681,
+      -0.030745200106544794,
+      0.008659219957292965,
+      -0.11151015482134158,
+      -0.06116195444600486
+     ],
+     "gradient_vs_fd": 1.9378577215123372e-10,
+     "gradient_projected_vs_fd": 1.9378109533674248e-10,
+     "hessian_vs_relaxed_fd": 7.492223542959753e-10,
+     "hessian_vs_relaxed_energies": 3.3416887768034087e-07,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa2_unequal_root0_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa2_unequal_root0_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa2_unequal_root0_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa2_unequal_root0_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa2_unequal_root0_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa2_unequal_root0_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa2_unequal_root0_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa2_unequal_root0_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa2_unequal_root0_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa2_unequal_root0_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa2_unequal_root0_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa2_unequal_root0_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa2_unequal_root0_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa2_unequal_root0_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa2_unequal_root0_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa2_unequal_root0_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa2_unequal_root0_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa2_unequal_root0_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa2_unequal_root0_random_ci.npy",
+      "random_theta": "casscf_hessian_h2o_631g_sa2_unequal_root0_random_theta.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa2_unequal_root0_z_theta.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa2_unequal_root0_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa2_unequal_root0_root_rhs_ci.npy",
+      "root_rhs_theta": "casscf_hessian_h2o_631g_sa2_unequal_root0_root_rhs_theta.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_ci.npy",
+      "lxl_z_theta": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_theta.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_lambda.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa2_unequal_root0_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_unequal_root0_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 1,
+     "energy": -75.73076828641031,
+     "third_random": 0.07630338168485513,
+     "hessian_asymmetry": 1.0042236486818013e-10,
+     "hessian_sum_rule": 1.7330958890227066e-10,
+     "gradient": [
+      -0.00888907288991576,
+      0.1570346968370021,
+      0.033841539268905166,
+      0.0001878208769076889,
+      -0.059318059649016874,
+      0.037364954288705225,
+      0.00870125201300806,
+      -0.09771663718798292,
+      -0.07120649355761162
+     ],
+     "gradient_vs_fd": 4.442383197411637e-10,
+     "gradient_projected_vs_fd": 4.442275297611431e-10,
+     "hessian_vs_relaxed_fd": 1.7477837233048632e-09,
+     "hessian_vs_relaxed_energies": 4.345832581853504e-07,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa2_unequal_root1_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa2_unequal_root1_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa2_unequal_root1_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa2_unequal_root1_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa2_unequal_root1_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa2_unequal_root1_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa2_unequal_root1_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa2_unequal_root1_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa2_unequal_root1_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa2_unequal_root1_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa2_unequal_root1_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa2_unequal_root1_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa2_unequal_root1_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa2_unequal_root1_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa2_unequal_root1_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa2_unequal_root1_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa2_unequal_root1_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa2_unequal_root1_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa2_unequal_root1_random_ci.npy",
+      "random_theta": "casscf_hessian_h2o_631g_sa2_unequal_root1_random_theta.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa2_unequal_root1_z_theta.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa2_unequal_root1_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa2_unequal_root1_root_rhs_ci.npy",
+      "root_rhs_theta": "casscf_hessian_h2o_631g_sa2_unequal_root1_root_rhs_theta.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_ci.npy",
+      "lxl_z_theta": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_theta.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_lambda.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa2_unequal_root1_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_unequal_root1_relaxed_fd.npy"
+     }
+    }
+   ],
+   "arrays": {
+    "c": "casscf_hessian_h2o_631g_sa2_unequal_c.npy",
+    "ci": "casscf_hessian_h2o_631g_sa2_unequal_ci.npy",
+    "rhs_orb": "casscf_hessian_h2o_631g_sa2_unequal_rhs_orb.npy",
+    "rhs_ci": "casscf_hessian_h2o_631g_sa2_unequal_rhs_ci.npy",
+    "rhs_theta": "casscf_hessian_h2o_631g_sa2_unequal_rhs_theta.npy",
+    "lambda_orb": "casscf_hessian_h2o_631g_sa2_unequal_lambda_orb.npy",
+    "lambda_ci": "casscf_hessian_h2o_631g_sa2_unequal_lambda_ci.npy",
+    "lambda_theta": "casscf_hessian_h2o_631g_sa2_unequal_lambda_theta.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa3",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0.3333333333333333
+   ],
+   "equal_weights": true,
+   "rotating_pairs": [],
+   "eliminated_pairs": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "energies": [
+    -75.83325807903977,
+    -75.73867819952211,
+    -75.6730981830888
+   ],
+   "e_sa": -75.74834482055022,
+   "descent": {
+    "pyscf_least_eigenvalue": 0.04938061112837819,
+    "pyscf_e_sa": -75.7483448205482,
+    "e_sa_drop": 2.0179413695586845e-12,
+    "least_eigenvalue": 0.04938012993596533
+   },
+   "checks": {
+    "derivative_integrals_vs_fd": 4.558389043908518e-09,
+    "derivative_integrals_sum_rule": 2.34664618479265e-12,
+    "energy_vs_pyscf": 1.7053025658242404e-13,
+    "polish_gradient": 3.6415315207705135e-14,
+    "exy_generic_vs_fd": 1.1944489342052833e-08,
+    "jk_split": 1.887379141862766e-15,
+    "e2_vs_brute_force": 3.577867169202165e-18,
+    "df2_vs_fd": 1.060382670559079e-09,
+    "df2_without_cross_vs_fd": 0.030299530925183893,
+    "exy_vs_fd": 2.4030308437561487e-08,
+    "rhs_vs_fd": 2.561373335652206e-11,
+    "lxl_z_vs_fd": 1.6204365176075708e-09,
+    "z_densities_vs_fd": 2.2982050290609735e-12,
+    "third_step_and_symmetry": 4.813602572095732e-10
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.83325807903977,
+     "third_random": 0.876594636476129,
+     "hessian_asymmetry": 8.577363819206596e-11,
+     "hessian_sum_rule": 8.920673921775091e-11,
+     "gradient": [
+      -0.007865989011706577,
+      0.05458414264585162,
+      0.08732272916681498,
+      -0.0010233458169484795,
+      0.060435030595469584,
+      -0.02490648998125345,
+      0.00888933482865514,
+      -0.11501917324132105,
+      -0.06241623918556542
+     ],
+     "gradient_vs_fd": 2.374394007798042e-09,
+     "hessian_vs_relaxed_fd": 8.41170294182958e-09,
+     "hessian_vs_relaxed_energies": 3.627990206242493e-07,
+     "without_rot_vs_relaxed_energies": 0.051528715093114116,
+     "one_copy_of_rot_vs_relaxed_energies": 0.0257643725715357,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa3_root0_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa3_root0_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa3_root0_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa3_root0_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa3_root0_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa3_root0_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa3_root0_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa3_root0_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa3_root0_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa3_root0_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa3_root0_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa3_root0_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa3_root0_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa3_root0_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa3_root0_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa3_root0_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa3_root0_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa3_root0_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa3_root0_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa3_root0_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa3_root0_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa3_root0_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa3_root0_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa3_root0_random_ci.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_root0_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_root0_z_ci.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa3_root0_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa3_root0_root_rhs_ci.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa3_root0_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa3_root0_lxl_z_ci.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa3_root0_lxl_lambda.npy",
+      "coupling": "casscf_hessian_h2o_631g_sa3_root0_coupling.npy",
+      "rot": "casscf_hessian_h2o_631g_sa3_root0_rot.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa3_root0_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root0_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 1,
+     "energy": -75.73867819952211,
+     "third_random": -2.283603221386303,
+     "hessian_asymmetry": 1.2769256485523073e-10,
+     "hessian_sum_rule": 1.517495365477295e-10,
+     "gradient": [
+      -0.0071572600459283205,
+      0.09039916047596606,
+      0.05175642480245861,
+      0.0007798441176938667,
+      -0.02680692877209804,
+      0.005891577623498321,
+      0.006377415928234445,
+      -0.06359223170386741,
+      -0.05764800242595783
+     ],
+     "gradient_vs_fd": 5.654629788715004e-09,
+     "hessian_vs_relaxed_fd": 2.3928719117272124e-08,
+     "hessian_vs_relaxed_energies": 3.7592558282950606e-07,
+     "without_rot_vs_relaxed_energies": 0.4772841832278238,
+     "one_copy_of_rot_vs_relaxed_energies": 0.2386420914039649,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa3_root1_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa3_root1_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa3_root1_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa3_root1_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa3_root1_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa3_root1_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa3_root1_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa3_root1_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa3_root1_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa3_root1_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa3_root1_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa3_root1_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa3_root1_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa3_root1_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa3_root1_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa3_root1_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa3_root1_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa3_root1_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa3_root1_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa3_root1_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa3_root1_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa3_root1_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa3_root1_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa3_root1_random_ci.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_root1_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_root1_z_ci.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa3_root1_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa3_root1_root_rhs_ci.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa3_root1_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa3_root1_lxl_z_ci.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa3_root1_lxl_lambda.npy",
+      "coupling": "casscf_hessian_h2o_631g_sa3_root1_coupling.npy",
+      "rot": "casscf_hessian_h2o_631g_sa3_root1_rot.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa3_root1_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root1_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 2,
+     "energy": -75.6730981830888,
+     "third_random": -0.17840327387921764,
+     "hessian_asymmetry": 7.424366677000194e-11,
+     "hessian_sum_rule": 6.081882220065893e-11,
+     "gradient": [
+      0.003320731026547359,
+      -0.03671555181362355,
+      -0.02756738960765879,
+      -0.0015312651694944753,
+      0.03527750907648612,
+      0.00023590881009421063,
+      -0.001789465857052814,
+      0.0014380427371371608,
+      0.02733148079756172
+     ],
+     "gradient_vs_fd": 3.43397170790051e-09,
+     "hessian_vs_relaxed_fd": 1.5379112955349328e-08,
+     "hessian_vs_relaxed_energies": 3.8109446301448635e-07,
+     "without_rot_vs_relaxed_energies": 0.4773794645324127,
+     "one_copy_of_rot_vs_relaxed_energies": 0.2386897708476134,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa3_root2_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa3_root2_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa3_root2_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa3_root2_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa3_root2_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa3_root2_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa3_root2_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa3_root2_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa3_root2_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa3_root2_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa3_root2_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa3_root2_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa3_root2_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa3_root2_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa3_root2_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa3_root2_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa3_root2_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa3_root2_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa3_root2_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa3_root2_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa3_root2_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa3_root2_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa3_root2_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa3_root2_random_ci.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_root2_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_root2_z_ci.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa3_root2_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa3_root2_root_rhs_ci.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa3_root2_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa3_root2_lxl_z_ci.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa3_root2_lxl_lambda.npy",
+      "coupling": "casscf_hessian_h2o_631g_sa3_root2_coupling.npy",
+      "rot": "casscf_hessian_h2o_631g_sa3_root2_rot.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa3_root2_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root2_relaxed_fd.npy"
+     }
+    }
+   ],
+   "arrays": {
+    "c": "casscf_hessian_h2o_631g_sa3_c.npy",
+    "ci": "casscf_hessian_h2o_631g_sa3_ci.npy",
+    "rhs_orb": "casscf_hessian_h2o_631g_sa3_rhs_orb.npy",
+    "rhs_ci": "casscf_hessian_h2o_631g_sa3_rhs_ci.npy",
+    "lambda_orb": "casscf_hessian_h2o_631g_sa3_lambda_orb.npy",
+    "lambda_ci": "casscf_hessian_h2o_631g_sa3_lambda_ci.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa3_unequal",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.5,
+    0.3,
+    0.2
+   ],
+   "equal_weights": false,
+   "rotating_pairs": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "eliminated_pairs": [],
+   "energies": [
+    -75.83871843419071,
+    -75.737673219768,
+    -75.66582638099743
+   ],
+   "e_sa": -75.77382645922525,
+   "descent": {
+    "pyscf_least_eigenvalue": 0.013018029996996734,
+    "pyscf_e_sa": -75.77382645922363,
+    "e_sa_drop": 1.6200374375330284e-12,
+    "least_eigenvalue": 0.013018048457904621
+   },
+   "checks": {
+    "derivative_integrals_vs_fd": 4.558389043908518e-09,
+    "derivative_integrals_sum_rule": 2.34664618479265e-12,
+    "energy_vs_pyscf": 1.5631940186722204e-13,
+    "polish_gradient": 3.574918139293004e-14,
+    "exy_generic_vs_fd": 8.010905647171107e-09,
+    "jk_split": 2.1094237467877974e-15,
+    "e2_vs_brute_force": 2.0599841277224584e-18,
+    "df2_vs_fd": 1.5540418396575717e-09,
+    "df2_without_cross_vs_fd": 0.030368804977475294,
+    "exy_vs_fd": 8.56109580449349e-09,
+    "rhs_vs_fd": 2.5251159019648584e-11,
+    "lxl_z_vs_fd": 1.8265371251081908e-09,
+    "z_densities_vs_fd": 1.7208418717773456e-12,
+    "third_step_and_symmetry": 3.419649598213059e-10
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.83871843419071,
+     "third_random": 3.4473958717050683,
+     "hessian_asymmetry": 4.707850775886868e-11,
+     "hessian_sum_rule": 4.9322448902877625e-11,
+     "gradient": [
+      -0.007808956065726631,
+      0.05146804407892163,
+      0.08853941498537274,
+      -0.0009654247280211584,
+      0.06150514414968637,
+      -0.026550478823944977,
+      0.008774380793747929,
+      -0.11297318822860761,
+      -0.061988936161432084
+     ],
+     "gradient_vs_fd": 1.333537502645754e-09,
+     "gradient_projected_vs_fd": 0.0023354220799301356,
+     "hessian_vs_relaxed_fd": 5.074244129044114e-09,
+     "hessian_vs_relaxed_energies": 6.441865022157461e-07,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa3_unequal_root0_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa3_unequal_root0_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa3_unequal_root0_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa3_unequal_root0_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa3_unequal_root0_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa3_unequal_root0_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa3_unequal_root0_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa3_unequal_root0_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa3_unequal_root0_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa3_unequal_root0_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa3_unequal_root0_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa3_unequal_root0_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa3_unequal_root0_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa3_unequal_root0_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root0_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa3_unequal_root0_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa3_unequal_root0_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa3_unequal_root0_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa3_unequal_root0_random_ci.npy",
+      "random_theta": "casscf_hessian_h2o_631g_sa3_unequal_root0_random_theta.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root0_z_theta.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa3_unequal_root0_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa3_unequal_root0_root_rhs_ci.npy",
+      "root_rhs_theta": "casscf_hessian_h2o_631g_sa3_unequal_root0_root_rhs_theta.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_ci.npy",
+      "lxl_z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_theta.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_lambda.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa3_unequal_root0_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root0_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 1,
+     "energy": -75.737673219768,
+     "third_random": -2.272911899844996,
+     "hessian_asymmetry": 6.772632454854488e-11,
+     "hessian_sum_rule": 8.258106698466605e-11,
+     "gradient": [
+      -0.00751580818132762,
+      0.10659320376141712,
+      0.04641670687121051,
+      0.0005912300842484895,
+      -0.03435093169839364,
+      0.014005373621676583,
+      0.006924578097079129,
+      -0.07224227206302257,
+      -0.06042208049288783
+     ],
+     "gradient_vs_fd": 1.2381724014132178e-09,
+     "gradient_projected_vs_fd": 0.0016869819582614465,
+     "hessian_vs_relaxed_fd": 2.2275623040579617e-08,
+     "hessian_vs_relaxed_energies": 4.59193454656337e-07,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa3_unequal_root1_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa3_unequal_root1_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa3_unequal_root1_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa3_unequal_root1_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa3_unequal_root1_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa3_unequal_root1_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa3_unequal_root1_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa3_unequal_root1_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa3_unequal_root1_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa3_unequal_root1_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa3_unequal_root1_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa3_unequal_root1_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa3_unequal_root1_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa3_unequal_root1_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root1_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa3_unequal_root1_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa3_unequal_root1_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa3_unequal_root1_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa3_unequal_root1_random_ci.npy",
+      "random_theta": "casscf_hessian_h2o_631g_sa3_unequal_root1_random_theta.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root1_z_theta.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa3_unequal_root1_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa3_unequal_root1_root_rhs_ci.npy",
+      "root_rhs_theta": "casscf_hessian_h2o_631g_sa3_unequal_root1_root_rhs_theta.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_ci.npy",
+      "lxl_z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_theta.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_lambda.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa3_unequal_root1_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root1_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 2,
+     "energy": -75.66582638099743,
+     "third_random": 1.53299045259673,
+     "hessian_asymmetry": 4.667977115957456e-11,
+     "hessian_sum_rule": 5.392039592599929e-11,
+     "gradient": [
+      0.003627436477717693,
+      -0.05021766745728755,
+      -0.023238031205310275,
+      -0.001400215491027208,
+      0.042107319748086174,
+      -0.006481568361291205,
+      -0.002227220986690332,
+      0.008110347709201167,
+      0.02971959956659841
+     ],
+     "gradient_vs_fd": 3.2493414521550523e-09,
+     "gradient_projected_vs_fd": 0.0033080822722950168,
+     "hessian_vs_relaxed_fd": 2.3073617849700412e-08,
+     "hessian_vs_relaxed_energies": 7.409116740131338e-07,
+     "arrays": {
+      "one_electron": "casscf_hessian_h2o_631g_sa3_unequal_root2_one_electron.npy",
+      "nuclear_repulsion": "casscf_hessian_h2o_631g_sa3_unequal_root2_nuclear_repulsion.npy",
+      "df2_three_center": "casscf_hessian_h2o_631g_sa3_unequal_root2_df2_three_center.npy",
+      "df2_metric": "casscf_hessian_h2o_631g_sa3_unequal_root2_df2_metric.npy",
+      "df2_cross_j": "casscf_hessian_h2o_631g_sa3_unequal_root2_df2_cross_j.npy",
+      "df2_cross_k": "casscf_hessian_h2o_631g_sa3_unequal_root2_df2_cross_k.npy",
+      "df2_cross_active": "casscf_hessian_h2o_631g_sa3_unequal_root2_df2_cross_active.npy",
+      "two_electron": "casscf_hessian_h2o_631g_sa3_unequal_root2_two_electron.npy",
+      "connection_second": "casscf_hessian_h2o_631g_sa3_unequal_root2_connection_second.npy",
+      "connection_fock": "casscf_hessian_h2o_631g_sa3_unequal_root2_connection_fock.npy",
+      "connection_twice": "casscf_hessian_h2o_631g_sa3_unequal_root2_connection_twice.npy",
+      "exy": "casscf_hessian_h2o_631g_sa3_unequal_root2_exy.npy",
+      "fock": "casscf_hessian_h2o_631g_sa3_unequal_root2_fock.npy",
+      "fock_x": "casscf_hessian_h2o_631g_sa3_unequal_root2_fock_x.npy",
+      "root_hessian_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root2_root_hessian_lambda.npy",
+      "z_one_electron": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_one_electron.npy",
+      "z_two_electron": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_two_electron.npy",
+      "z_connection_second": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_connection_second.npy",
+      "z_connection_fock": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_connection_fock.npy",
+      "z_connection_twice": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_connection_twice.npy",
+      "exy_z": "casscf_hessian_h2o_631g_sa3_unequal_root2_exy_z.npy",
+      "third": "casscf_hessian_h2o_631g_sa3_unequal_root2_third.npy",
+      "random_orb": "casscf_hessian_h2o_631g_sa3_unequal_root2_random_orb.npy",
+      "random_ci": "casscf_hessian_h2o_631g_sa3_unequal_root2_random_ci.npy",
+      "random_theta": "casscf_hessian_h2o_631g_sa3_unequal_root2_random_theta.npy",
+      "z_orb": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_orb.npy",
+      "z_ci": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_ci.npy",
+      "z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root2_z_theta.npy",
+      "root_rhs_orb": "casscf_hessian_h2o_631g_sa3_unequal_root2_root_rhs_orb.npy",
+      "root_rhs_ci": "casscf_hessian_h2o_631g_sa3_unequal_root2_root_rhs_ci.npy",
+      "root_rhs_theta": "casscf_hessian_h2o_631g_sa3_unequal_root2_root_rhs_theta.npy",
+      "lxl_z_orb": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_orb.npy",
+      "lxl_z_ci": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_ci.npy",
+      "lxl_z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_theta.npy",
+      "lxl_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_lambda.npy",
+      "hessian": "casscf_hessian_h2o_631g_sa3_unequal_root2_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root2_relaxed_fd.npy"
+     }
+    }
+   ],
+   "arrays": {
+    "c": "casscf_hessian_h2o_631g_sa3_unequal_c.npy",
+    "ci": "casscf_hessian_h2o_631g_sa3_unequal_ci.npy",
+    "rhs_orb": "casscf_hessian_h2o_631g_sa3_unequal_rhs_orb.npy",
+    "rhs_ci": "casscf_hessian_h2o_631g_sa3_unequal_rhs_ci.npy",
+    "rhs_theta": "casscf_hessian_h2o_631g_sa3_unequal_rhs_theta.npy",
+    "lambda_orb": "casscf_hessian_h2o_631g_sa3_unequal_lambda_orb.npy",
+    "lambda_ci": "casscf_hessian_h2o_631g_sa3_unequal_lambda_ci.npy",
+    "lambda_theta": "casscf_hessian_h2o_631g_sa3_unequal_lambda_theta.npy"
+   }
+  },
+  {
+   "name": "h2o_631g_sa3_mixed",
+   "basis": "6-31g",
+   "aux_basis": "cc-pvdz-jkfit",
+   "atoms": [
+    {
+     "symbol": "O",
+     "charge": 8,
+     "coord": [
+      0.0,
+      0.0,
+      0.1889726124565062
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.0,
+      2.3621576557063273,
+      -1.4172945934237964
+     ]
+    },
+    {
+     "symbol": "H",
+     "charge": 1,
+     "coord": [
+      0.1889726124565062,
+      -2.1731850432498208,
+      -1.322808287195543
+     ]
+    }
+   ],
+   "nao": 13,
+   "naux": 116,
+   "nmo": 13,
+   "ncore": 3,
+   "ncas": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "na": 6,
+   "nb": 6,
+   "weights": [
+    0.4,
+    0.4,
+    0.2
+   ],
+   "equal_weights": false,
+   "rotating_pairs": [
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "eliminated_pairs": [
+    [
+     0,
+     1
+    ]
+   ],
+   "energies": [
+    -75.83613616836136,
+    -75.74055292322583,
+    -75.6665392590098
+   ],
+   "e_sa": -75.76398348843684,
+   "descent": {
+    "pyscf_least_eigenvalue": 0.023088422472277013,
+    "pyscf_e_sa": -75.76398348843436,
+    "e_sa_drop": 2.4726887204451486e-12,
+    "least_eigenvalue": 0.023088395540850692
+   },
+   "checks": {
+    "derivative_integrals_vs_fd": 4.558389043908518e-09,
+    "derivative_integrals_sum_rule": 2.34664618479265e-12,
+    "energy_vs_pyscf": 5.684341886080802e-14,
+    "polish_gradient": 4.173131940094774e-14,
+    "exy_generic_vs_fd": 1.2132230720052206e-08,
+    "jk_split": 1.942890293094024e-15,
+    "e2_vs_brute_force": 2.168404344971009e-18,
+    "df2_vs_fd": 6.126009144402644e-10,
+    "df2_without_cross_vs_fd": 0.031893812308654956,
+    "exy_vs_fd": 1.3562933276478617e-08,
+    "rhs_vs_fd": 2.781198882306768e-11,
+    "lxl_z_vs_fd": 2.02217444015846e-09,
+    "z_densities_vs_fd": 1.2521095271722515e-12,
+    "third_step_and_symmetry": 1.4826101180087647e-09
+   },
+   "roots": [
+    {
+     "root": 0,
+     "energy": -75.83613616836136,
+     "third_random": -1.5430302282123756,
+     "hessian_asymmetry": 2.762035322678713e-10,
+     "hessian_sum_rule": 2.593286141383544e-10,
+     "gradient": [
+      -0.008158159586188297,
+      0.06344443345412693,
+      0.08591986990422984,
+      -0.001076900890919743,
+      0.05622002316988482,
+      -0.021193043660374,
+      0.009235060477108186,
+      -0.11966445662401057,
+      -0.06472682624385931
+     ],
+     "gradient_vs_fd": 9.917709709039713e-11,
+     "gradient_projected_vs_fd": 0.010978200012848147,
+     "hessian_vs_relaxed_fd": 1.4378754575883335e-09,
+     "hessian_vs_relaxed_energies": 3.607357925483612e-06,
+     "without_rot_vs_relaxed_energies": 0.04797070341552822,
+     "one_copy_of_rot_vs_relaxed_energies": 0.02398547954123944,
+     "arrays": {
+      "hessian": "casscf_hessian_h2o_631g_sa3_mixed_root0_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root0_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 1,
+     "energy": -75.74055292322583,
+     "third_random": 1.3322391673905392,
+     "hessian_asymmetry": 2.0905532860382436e-10,
+     "hessian_sum_rule": 2.0569473901943525e-10,
+     "gradient": [
+      -0.007054776544506053,
+      0.09149530050358452,
+      0.049389760591858824,
+      0.0007100605213739091,
+      -0.027406822755042422,
+      0.0074034820249285855,
+      0.0063447160231322325,
+      -0.06408847774854116,
+      -0.056793242616788
+     ],
+     "gradient_vs_fd": 1.4265257031187417e-10,
+     "gradient_projected_vs_fd": 0.007387435423668487,
+     "hessian_vs_relaxed_fd": 1.3961378719784534e-09,
+     "hessian_vs_relaxed_energies": 1.4085737836122547e-06,
+     "without_rot_vs_relaxed_energies": 0.047970218144325,
+     "one_copy_of_rot_vs_relaxed_energies": 0.023984994270036225,
+     "arrays": {
+      "hessian": "casscf_hessian_h2o_631g_sa3_mixed_root1_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root1_relaxed_fd.npy"
+     }
+    },
+    {
+     "root": 2,
+     "energy": -75.6665392590098,
+     "third_random": 0.3141467435385792,
+     "hessian_asymmetry": 1.807565763733976e-10,
+     "hessian_sum_rule": 1.761280288281597e-10,
+     "gradient": [
+      0.003562905580048116,
+      -0.04956935250162075,
+      -0.022658006574649406,
+      -0.0013685999312968754,
+      0.0414423366812256,
+      -0.0065295380310480995,
+      -0.002194305648751174,
+      0.008127015820393844,
+      0.029187544605694803
+     ],
+     "gradient_vs_fd": 7.683914875905584e-11,
+     "gradient_projected_vs_fd": 0.007181529278357815,
+     "hessian_vs_relaxed_fd": 1.1874369265640894e-09,
+     "hessian_vs_relaxed_energies": 3.557052210834133e-06,
+     "arrays": {
+      "hessian": "casscf_hessian_h2o_631g_sa3_mixed_root2_hessian.npy",
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_mixed_root2_relaxed_fd.npy"
+     }
+    }
+   ],
+   "arrays": {
+    "c": "casscf_hessian_h2o_631g_sa3_mixed_c.npy",
+    "ci": "casscf_hessian_h2o_631g_sa3_mixed_ci.npy"
+   }
+  }
+ ]
+}
