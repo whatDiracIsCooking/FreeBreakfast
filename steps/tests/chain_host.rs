@@ -253,7 +253,9 @@ fn the_gdm_state_is_budgeted_only_with_the_option() {
         + at_64(2 + 1 + s)
         + 2 * at_64(1)
         + 2 * at_64(order)
-        + at_64(vo)
+        // The product's diagonal: the gaps and their floored inverse,
+        // TRAH's preconditioner's tail.
+        + 2 * at_64(vo)
         + 2 * at_64(n * o)
         + at_64(n2);
     let trah_pinned = at_64(projected) + 3 * at_64(1) + at_64(2) + 64;
