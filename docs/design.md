@@ -54,6 +54,12 @@ that checked the equations, and the issue that builds each piece.
 robust fit in four groups by integral derivative order, the CPHF's
 residual at first order, the passes, steps and files, the bars, the model
 that checked the equations, and the issue that builds each piece.
+[`casscf.md`](casscf.md), CASCI and the state-averaged DF-CASSCF
+energy under `[casci]` and `[casscf]`, is written before its milestone
+too: the two crates and their edges, the orbital order, the packed pairs
+and PySCF's conventions, the loop and its CI schedule, the CI-relaxed
+Hessian, the step over the generalized TRAH, what runs where, the config,
+the bars, and the issue that builds each piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by
