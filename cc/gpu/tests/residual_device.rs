@@ -14,7 +14,10 @@
 //! coefficients' magnitudes, which gives `Σ|products|` an element, and `n`
 //! is the longest chain of additions an element of any term takes, the
 //! nested sums' lengths and the terms' count, `2 n_aux + 3 o v + o² + v² +
-//! 32`. It holds whatever order a gemm adds in, fused or not. A wrong
+//! 32`. It holds whatever order a gemm adds in, fused or not. The bar
+//! asserted is the tighter of it and the issue's, `o v ε` times the
+//! product of each term's operands' largest elements summed over the
+//! page's terms ([`issue_bars`]), a scalar for Ŝ and one for `Ω_i^a`. A wrong
 //! sign, factor or index on any term moves an element by the term's size,
 //! `1e-1` and more on these numbers, against bars near `1e-13`.
 
@@ -310,17 +313,53 @@ fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
 
 /// Every element of `got` within `scale` times its bar of `expected`, the
 /// bar `ε n` times `magnitude`'s element.
-fn assert_within(what: &str, got: &[f64], expected: &[f64], magnitude: &[f64], scale: f64) {
-    let mut worst = 0.0f64;
+fn assert_within(
+    what: &str,
+    got: &[f64],
+    expected: &[f64],
+    (magnitude, issue): (&[f64], f64),
+    scale: f64,
+) {
+    let (mut worst, mut largest) = (0.0f64, 0.0f64);
     for (at, ((g, e), m)) in got.iter().zip(expected).zip(magnitude).enumerate() {
-        let bar = scale * f64::EPSILON * chain() * m;
+        let bound = scale * f64::EPSILON * chain() * m;
+        let bar = bound.min(scale * issue);
         assert!(
             (g - e).abs() <= bar,
             "{what}: element {at} is {g}, against {e}, past its bar {bar:.1e}"
         );
         worst = worst.max((g - e).abs() / bar);
+        largest = largest.max((g - e).abs());
     }
-    println!("{what}: the largest error is {worst:.2e} of its bar");
+    println!(
+        "{what}: the largest error {largest:.1e}, {worst:.2e} of its bar; the issue's bar {:.1e}",
+        scale * issue
+    );
+}
+
+/// The issue's bars, Ŝ's and `Ω_i^a`'s: `o v ε` times the product of each
+/// term's operands' largest elements, and its coefficient's, summed over
+/// the page's terms (`docs/ccsd.md`, "The bars"). A term that is a sum of
+/// products (W's two, X's, Y's three) counts each product; `L_ldkc`'s
+/// largest element is at most three of `(ia|jb)`'s.
+fn issue_bars(x: &Inputs) -> (f64, f64) {
+    let (_, o, v) = DIMS;
+    let max = |t: &[f64]| t.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    let (t, u, g) = (max(&x.t2), max(&x.u), max(&x.g));
+    let (oo, ov, vo, vv) = (max(&x.oo), max(&x.ov), max(&x.vo), max(&x.vv));
+    let (f_ov, f_vo, fp_oo, fp_vv) = (max(&x.f_ov), max(&x.f_vo), max(&x.fp_oo), max(&x.fp_vv));
+    let unit = (o * v) as f64 * f64::EPSILON;
+    // A1, B1, C1, D1.
+    let singles = vv * u * ov + u * oo * ov + u * f_ov + f_vo;
+    // ½ (ai|bj)~, ½ B2, C2 (its two terms, ½ and 1), D2, E2.
+    let x_max = oo * vv + 0.5 * t * g;
+    let y_max = 2.0 * vo * ov + oo * vv + 0.5 * u * 3.0 * g;
+    let doubles = 0.5 * vo * vo
+        + 0.5 * t * (oo * oo + t * g)
+        + 1.5 * t * x_max
+        + 0.5 * u * y_max
+        + t * (fp_vv + fp_oo);
+    (unit * doubles, unit * singles)
 }
 
 /// Every placement's Ŝ and `Ω_i^a` against the host's dense evaluation,
@@ -342,6 +381,7 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
     let x = inputs();
     let (s_ref, r1_ref) = host(&x, |y| y);
     let (s_abs, r1_abs) = host(&x, f64::abs);
+    let (s_issue, r1_issue) = issue_bars(&x);
     let largest = s_ref
         .iter()
         .chain(&r1_ref)
@@ -404,8 +444,8 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
     let reference = dealt(widest, 1);
     let split = |r: &[f64]| (r[..o * o * v * v].to_vec(), r[o * o * v * v..].to_vec());
     let (s_one, r1_one) = split(&reference);
-    assert_within("widest: Ŝ", &s_one, &s_ref, &s_abs, 1.0);
-    assert_within("widest: Ω1", &r1_one, &r1_ref, &r1_abs, 1.0);
+    assert_within("widest: Ŝ", &s_one, &s_ref, (&s_abs, s_issue), 1.0);
+    assert_within("widest: Ω1", &r1_one, &r1_ref, (&r1_abs, r1_issue), 1.0);
 
     let cut = |w, nv| ResidualPhase::new(q, o, v, ResidualPhase::bytes(q, o, v, w, nv)).unwrap();
     let placements = [
@@ -424,10 +464,28 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
         );
         let what = format!("width {w}, {nv} virtual rows, {n} GPU(s)");
         let (s, r1) = split(&dealt(phase, n));
-        assert_within(&format!("{what}: Ŝ"), &s, &s_ref, &s_abs, 1.0);
-        assert_within(&format!("{what}: Ω1"), &r1, &r1_ref, &r1_abs, 1.0);
-        assert_within(&format!("{what}: Ŝ, widest"), &s, &s_one, &s_abs, 2.0);
-        assert_within(&format!("{what}: Ω1, widest"), &r1, &r1_one, &r1_abs, 2.0);
+        assert_within(&format!("{what}: Ŝ"), &s, &s_ref, (&s_abs, s_issue), 1.0);
+        assert_within(
+            &format!("{what}: Ω1"),
+            &r1,
+            &r1_ref,
+            (&r1_abs, r1_issue),
+            1.0,
+        );
+        assert_within(
+            &format!("{what}: Ŝ, widest"),
+            &s,
+            &s_one,
+            (&s_abs, s_issue),
+            2.0,
+        );
+        assert_within(
+            &format!("{what}: Ω1, widest"),
+            &r1,
+            &r1_one,
+            (&r1_abs, r1_issue),
+            2.0,
+        );
     }
 
     let ladder = seeded(o * o * v * v, 47);
