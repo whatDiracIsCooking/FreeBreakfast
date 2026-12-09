@@ -50,6 +50,7 @@
 #[rustfmt::skip]
 mod bindings;
 mod block;
+pub mod ccsd;
 mod contraction;
 mod launch;
 
