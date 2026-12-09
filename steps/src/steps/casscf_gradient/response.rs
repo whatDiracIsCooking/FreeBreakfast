@@ -15,11 +15,14 @@
 //! (H̃'s, each solve's), `theta` (Θ, a rotation a pair of roots) and `mix`
 //! (v, of a coupling u, empty at fixed weights),
 //! which a load reads; `casscf_z_orbital.npy`, z_o over the packed pairs;
-//! and `casscf_z_ci.npy`, z_c, `dim × nroots`, root r the column r.
+//! and `casscf_z_ci.npy`, z_c, `dim × nroots`, root r the column r. A
+//! load needs `[casscf] load` from the same run, refused when the step is
+//! budgeted without it: the multipliers are in that run's CI phases and
+//! orbitals, which another CASSCF need not share.
 
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -84,10 +87,22 @@ impl Step<MainBus> for CasscfResponseStep {
     /// GPU's.
     ///
     /// # Errors
+    /// `InvalidConfig` for a load beside a `[casscf]` that does not load;
     /// `Unsupported` beside `[eri] mode = "conventional"`; `InvalidConfig`
     /// with no `[eri]`, and `[casscf]`'s refusals
     /// ([`fb_ci::sigma::SigmaSpans::new`]'s).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfResponseOutput> {
+        // z_c is in the writing run's CI phases and z_o in its orbitals,
+        // which another CASSCF need not reproduce: only that run's CASSCF,
+        // loaded beside it, is sure to share them.
+        if shared.options::<Self>().load && !shared.options::<CasscfStep>().load {
+            return Err(Error::config(format!(
+                "[{}] load = true beside a [casscf] that does not load: the multipliers are in \
+                 the CI phases and orbitals of the run that wrote them, which another CASSCF \
+                 need not share; set [casscf] load = true from the same run",
+                Self::TABLE
+            )));
+        }
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
