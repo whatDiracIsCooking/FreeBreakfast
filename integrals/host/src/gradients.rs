@@ -137,6 +137,18 @@ pub(crate) fn per_atom<S: Send>(
 pub(crate) fn cartesian_block(
     m: &[f64],
     n: usize,
+    a: (&GradientShell, &SolidHarmonics),
+    b: (&GradientShell, &SolidHarmonics),
+    out: &mut [f64],
+) {
+    carried_block(|p, q| 0.5 * (m[p + n * q] + m[q + n * p]), a, b, out);
+}
+
+/// [`cartesian_block`] of any spherical block: `value(p, q)` its element
+/// at the basis's functions `p` of `a` and `q` of `b`, carried to the two
+/// shells' Cartesian functions into `out` in the same layout.
+pub(crate) fn carried_block(
+    value: impl Fn(usize, usize) -> f64,
     (a, va): (&GradientShell, &SolidHarmonics),
     (b, vb): (&GradientShell, &SolidHarmonics),
     out: &mut [f64],
@@ -148,7 +160,7 @@ pub(crate) fn cartesian_block(
         let p = a.row0 + mu;
         for nu in 0..vb.nsph() {
             let q = b.row0 + nu;
-            let value = 0.5 * (m[p + n * q] + m[q + n * p]);
+            let value = value(p, q);
             if value == 0.0 {
                 continue;
             }

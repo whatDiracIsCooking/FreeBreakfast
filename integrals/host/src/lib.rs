@@ -13,7 +13,9 @@
 //! - [`s_overlap_gradient`], [`t_kinetic_gradient`],
 //!   [`v_potential_en_gradient`], [`df_metric_gradient`]: the nuclear
 //!   derivatives of the four, each contracted with a caller's spherical
-//!   matrix into an `n_atom × 3` gradient.
+//!   matrix into an `n_atom × 3` gradient; and the overlap's half
+//!   derivative, on the bra's centre alone, for a matrix that is not
+//!   symmetric.
 //! - [`df_metric_hessian`]: the metric's second derivative contracted
 //!   into a `3 n_atom × 3 n_atom` Hessian, at one matrix or a run of
 //!   them, and its first derivative uncontracted, `M¹`, which the

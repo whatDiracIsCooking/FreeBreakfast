@@ -214,6 +214,33 @@ OMP_NUM_THREADS=4 uv run --group tools python $D/reference.py tests/data/co.xyz 
 OMP_NUM_THREADS=4 uv run --group tools python $D/reference.py tests/data/znh2.xyz cc-pvtz znh2_cc-pvtz
 ```
 
+## The overlap's half derivative (`s_overlap_half_gradient/`)
+
+PySCF's `G[a][A, k] = Σ_{m on A} Σ_n a_mn ⟨∂m/∂A_k | n⟩`, libcint's
+`−int1e_ipovlp` contracted over the bra's AOs as PySCF's `_nac_csf` does,
+for `tests/overlap_half_gradient.rs`, so the test needs no PySCF.
+
+| File | What |
+|---|---|
+| `h2co.xyz` | Formaldehyde in Angstrom, its atoms off every axis and plane, this test's own |
+| `h2co_cc-pvdz_a.npy` | The non-symmetric `a`, float64, 38 × 38, uniform in [-1, 1) from NumPy's `default_rng(3082)` |
+| `h2co_cc-pvdz_g.npy` | `G[a]`, float64, a vector of `3 n_atom` at `3 A + k` |
+| `reference.py` | The script that wrote them, which checks `G[a] + G[aᵀ]` against a central difference of `int1e_ovlp` (h = 1e-4 bohr, within 1e-8 of its largest element) before it writes |
+
+The basis digits, the coordinates and the contraction normalization are the
+overlap's (its section above; the script loads `s_overlap/reference.py`'s
+helpers): the contraction is PySCF's at `D a D`.
+
+### A new reference
+
+From the checkout root (PySCF is in the `tools` dependency group):
+
+```bash
+D=integrals/host/tests/data/s_overlap_half_gradient
+OMP_NUM_THREADS=8 uv run --frozen --group tools python $D/reference.py \
+    $D/h2co.xyz cc-pvdz h2co_cc-pvdz
+```
+
 ## The finite-difference references (`*_fd.json`)
 
 Each test file that checks a derivative by finite differences reads its
