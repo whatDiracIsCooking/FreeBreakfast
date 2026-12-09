@@ -48,6 +48,17 @@
 //! both, and each sum is `2 J − K` of its density. `n_core = 0` makes no
 //! pass.
 //!
+//! **A block of columns, one pass** ([`Hessian::block`]): the CP-CASSCF
+//! solve applies H to many columns at once, and over k columns the 2k
+//! densities go into one [`EriManager::build_jk`], each with its own sum,
+//! so B is read once for the block. Each column keeps its X₂, L₃, L′, G₃
+//! and G′ across the pass in the caller's scratch ([`Block`],
+//! [`block_least`] a column); κ, W, T and the gemms' scratch are the
+//! store's, a column at a time. A column's sums are the single product's,
+//! the pass's batch order aside. A product of one column is the single
+//! path whether or not a block is lent, so the solve loop's and the
+//! Z-vector's products are what they were.
+//!
 //! **The diagonal** is `gen_g_hop`'s `h_diag`, assembled on the host in
 //! O(pairs) from what the one read brings down: the diagonals of h, F^I,
 //! F^A and F, γ and Γ, the diagonals of ppaa's and papa's blocks
@@ -62,14 +73,17 @@
 //! | `Hessian::apply` | [`Hessian`]'s [`LinearOperator::apply`] |
 //! | `Hessian::size` | [`Pairs::count`] |
 //! | `Hessian::diagonal` | the head of [`Hessian::new`]'s host |
-//! | the integral-direct `create`, the screens, the block J and K | not ported: the DF manager alone (`docs/casscf.md`, "The decisions"), a column a pass |
+//! | the block J and K | [`Hessian::block`], over [`Block::carve`]'s tenants: one pass a run of k columns |
+//! | the integral-direct `create`, the screens | not ported: the DF manager alone (`docs/casscf.md`, "The decisions") |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -92,6 +106,72 @@ pub fn store_len(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize
     let build = n * n + n * m + pieces_len(m, n_core, a) + a * a * a * a;
     let product = 2 * m * m + m * n_occ + a * m + 2 * n * n_occ + 2 * n * n + n * m;
     m * m * (1 + a * a) + build.max(product)
+}
+
+/// The device scratch one column of [`Hessian::block`]'s block holds, in
+/// doubles, at `n_ao` AOs, `n_mo` orbitals, `n_core` core and `n_act`
+/// active ones: its X₂ (`n_mo²`), the pass's two left factors (`n_ao
+/// n_occ` each) and its two sums (`n_ao²` each). A caller's block is k of
+/// these, k whatever its lease holds past its other tenants, one at the
+/// least.
+#[must_use]
+pub fn block_least(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize {
+    column_lens(n_ao, n_mo, n_core, n_act).iter().sum()
+}
+
+/// A block column's five tenants' lengths, in [`Block`]'s order.
+fn column_lens(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> [usize; 5] {
+    let (n, no) = (n_ao, n_core + n_act);
+    [n_mo * n_mo, n * no, n * no, n * n, n * n]
+}
+
+/// [`Hessian::block`]'s tenants of the caller's scratch, for blocks of at
+/// most k columns: the one layout `mem_budget` declares and the body
+/// carves.
+pub struct Block {
+    sizes: (usize, usize, usize, usize),
+    columns: Vec<[Span<f64>; 5]>,
+}
+
+/// [`Block`]'s tenants carved from a lease for one body
+/// ([`Block::carve`]).
+pub struct Blocking<'a> {
+    sizes: (usize, usize, usize, usize),
+    columns: Vec<[DeviceScratch<'a, f64>; 5]>,
+}
+
+impl Block {
+    /// The block's tenants for `k` columns at `n_ao` AOs, `n_mo` orbitals,
+    /// `n_core` core and `n_act` active ones, after what `device` already
+    /// holds: [`block_least`] a column, on gpu0.
+    #[debug_requires(le!(1, k), "at least one column")]
+    #[must_use]
+    pub fn new(
+        device: &mut Layout,
+        (n_ao, n_mo, n_core, n_act): (usize, usize, usize, usize),
+        k: usize,
+    ) -> Block {
+        let lens = column_lens(n_ao, n_mo, n_core, n_act);
+        Block {
+            sizes: (n_ao, n_mo, n_core, n_act),
+            columns: (0..k).map(|_| lens.map(|len| device.span(len))).collect(),
+        }
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Blocking<'a> {
+        Blocking {
+            sizes: self.sizes,
+            columns: (self.columns.into_iter())
+                .map(|column| column.map(|span| scratch.device(0, span)))
+                .collect(),
+        }
+    }
 }
 
 /// The host [`Hessian::new`] takes, in doubles: what its one read brings
@@ -128,6 +208,9 @@ pub struct Hessian<'a> {
     /// `Cᵀ h C`, then `H_act`.
     own: PartMut<'a, f64>,
     scratch: PartMut<'a, f64>,
+    /// [`Hessian::block`]'s columns, each's X₂, L₃, L′, G₃ and G′; none
+    /// without it.
+    block: Vec<[PartMut<'a, f64>; 5]>,
 }
 
 impl<'a> Hessian<'a> {
@@ -391,32 +474,60 @@ impl<'a> Hessian<'a> {
                 fock,
                 own,
                 scratch,
+                block: Vec::new(),
             },
             host,
         ))
     }
 
-    /// `y = H x` for one packed column (the module's table).
-    #[allow(clippy::too_many_lines, reason = "the product, term by term")]
+    /// The same H with its products over a block of columns: each run of
+    /// at most k columns of a product one [`EriManager::build_jk`] pass of
+    /// their 2k densities, k the columns `block` holds ([`Block::new`]),
+    /// in place of a pass a column. The manager is then the one made at a
+    /// `least` holding `EriManager::jk_least(dims, (Some(n_occ), 1), (2 k,
+    /// ring))`. A product of one column stays the column's own pass, as
+    /// without the block, to the bit.
+    #[debug_requires(
+        eq!(block.sizes, (self.dims.n_ao, self.n_mo, self.n_core, self.n_act)),
+        "the block is laid out at this H's sizes"
+    )]
+    #[must_use]
+    pub fn block(self, block: &'a mut Blocking<'_>) -> Self {
+        let block = block
+            .columns
+            .iter_mut()
+            .map(|column| column.each_mut().map(|s| part_mut(s, 0, s.len())))
+            .collect();
+        Hessian { block, ..self }
+    }
+
+    /// `y = H x` for one packed column (the module's table), its J/K pass
+    /// its own.
     fn product(
         &mut self,
         held: &mut Held<'_>,
         x: &Part<'_, f64>,
         out: &mut PartMut<'_, f64>,
     ) -> Status {
-        let (n, m, nc, a) = (self.dims.n_ao, self.n_mo, self.n_core, self.n_act);
-        let (no, nr, m2) = (nc + a, m - nc, m * m);
-        // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (ni, mi, ci, ai, oi, ri) = (
-            n as i32, m as i32, nc as i32, a as i32, no as i32, nr as i32,
-        );
-        let (c, gamma) = (self.c, self.gamma);
-        let h_mo = part(&self.own, 0, m2);
-        let h_act = part(&self.own, m2, m2 * a * a);
-        let f_i = part(&self.fock.inactive, 0, m2);
-        let f_a = part(&self.fock.active, 0, m2);
-        let f = part(&self.fock.generalized, 0, m2);
-        let (mut kappa, mut rest) = split_at_mut(&mut self.scratch, m2);
+        let Hessian {
+            manager,
+            dims,
+            basis,
+            pairs,
+            n_mo,
+            n_core,
+            n_act,
+            c,
+            gamma,
+            fock,
+            own,
+            scratch,
+            ..
+        } = self;
+        let (n, m, nc, a) = (dims.n_ao, *n_mo, *n_core, *n_act);
+        let (no, m2) = (nc + a, m * m);
+        let point = Point::new(n, pairs, (m, nc, a), (*c, *gamma), own, fock);
+        let (mut kappa, mut rest) = split_at_mut(scratch, m2);
         let (mut x2, mut rest) = split_at_mut(&mut rest, m2);
         let (mut w, mut rest) = split_at_mut(&mut rest, m * no);
         let (mut t, mut rest) = split_at_mut(&mut rest, a * m);
@@ -424,12 +535,237 @@ impl<'a> Hessian<'a> {
         let (mut lp, mut rest) = split_at_mut(&mut rest, n * no);
         let (mut g3, mut rest) = split_at_mut(&mut rest, n * n);
         let (mut gp, mut y) = split_at_mut(&mut rest, n * n);
+        point.before(
+            held.gpu(0),
+            x,
+            (reborrow(&mut kappa), reborrow(&mut w), reborrow(&mut t)),
+            [reborrow(&mut x2), reborrow(&mut l3), reborrow(&mut lp)],
+        )?;
+        if nc > 0 {
+            // 2 J − K of D₃ and of D′, against C_occ.
+            let c_occ = part(c, 0, n * no);
+            manager.build_jk(
+                dims,
+                basis,
+                held,
+                (
+                    &[
+                        Density::Shared(part(&l3, 0, n * no), c_occ, no),
+                        Density::Shared(part(&lp, 0, n * no), c_occ, no),
+                    ],
+                    false,
+                ),
+                &mut [
+                    JkSum {
+                        j: &[2.0, 0.0],
+                        k: &[-1.0, 0.0],
+                        into: part_mut(&mut g3, 0, n * n),
+                    },
+                    JkSum {
+                        j: &[0.0, 2.0],
+                        k: &[0.0, -1.0],
+                        into: part_mut(&mut gp, 0, n * n),
+                    },
+                ],
+            )?;
+        }
+        point.after(
+            held.gpu(0),
+            [reborrow(&mut x2), reborrow(&mut g3), reborrow(&mut gp)],
+            (reborrow(&mut t), reborrow(&mut y), reborrow(&mut kappa)),
+            out,
+        )
+    }
 
-        let gpu = held.gpu(0);
+    /// `y = H x` for the `k` packed columns of `input`, every column's
+    /// J/K in one pass of 2k densities, k at most the block's columns.
+    fn block_product(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        input: &Part<'_, f64>,
+        output: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let Hessian {
+            manager,
+            dims,
+            basis,
+            pairs,
+            n_mo,
+            n_core,
+            n_act,
+            c,
+            gamma,
+            fock,
+            own,
+            scratch,
+            block,
+        } = self;
+        let (n, m, nc, a) = (dims.n_ao, *n_mo, *n_core, *n_act);
+        let (no, m2, count) = (nc + a, m * m, pairs.count());
+        let point = Point::new(n, pairs, (m, nc, a), (*c, *gamma), own, fock);
+        let (mut kappa, mut rest) = split_at_mut(scratch, m2);
+        let (_, mut rest) = split_at_mut(&mut rest, m2);
+        let (mut w, mut rest) = split_at_mut(&mut rest, m * no);
+        let (mut t, mut rest) = split_at_mut(&mut rest, a * m);
+        let (_, mut y) = split_at_mut(&mut rest, 2 * n * no + 2 * n * n);
+        let columns = &mut block[..k];
+        for (j, [x2, l3, lp, _, _]) in columns.iter_mut().enumerate() {
+            point.before(
+                held.gpu(0),
+                &part(input, j * count, count),
+                (reborrow(&mut kappa), reborrow(&mut w), reborrow(&mut t)),
+                [reborrow(x2), reborrow(l3), reborrow(lp)],
+            )?;
+        }
+        if nc > 0 {
+            // 2 J − K of each column's D₃ and D′, against C_occ: densities
+            // 2 j and 2 j + 1 into the sums at the same places, each sum's
+            // weights the window of the unit row that puts its one weight
+            // at its own density.
+            let c_occ = part(c, 0, n * no);
+            let d = 2 * k;
+            let (j_unit, k_unit): (Vec<f64>, Vec<f64>) = (0..2 * d - 1)
+                .map(|i| match i == d - 1 {
+                    true => (2.0, -1.0),
+                    false => (0.0, 0.0),
+                })
+                .unzip();
+            let (mut densities, mut sums) = (Vec::new(), Vec::new());
+            for (s, [_, l3, lp, g3, gp]) in columns.iter_mut().enumerate() {
+                let (l3, lp): (&PartMut<'_, f64>, &PartMut<'_, f64>) = (l3, lp);
+                for (at, left, into) in [(2 * s, l3, g3), (2 * s + 1, lp, gp)] {
+                    densities.push(Density::Shared(part(left, 0, n * no), c_occ, no));
+                    sums.push(JkSum {
+                        j: &j_unit[d - 1 - at..][..d],
+                        k: &k_unit[d - 1 - at..][..d],
+                        into: part_mut(into, 0, n * n),
+                    });
+                }
+            }
+            manager.build_jk(dims, basis, held, (&densities, false), &mut sums)?;
+        }
+        for (j, [x2, _, _, g3, gp]) in columns.iter_mut().enumerate() {
+            point.after(
+                held.gpu(0),
+                [reborrow(x2), reborrow(g3), reborrow(gp)],
+                (reborrow(&mut t), reborrow(&mut y), reborrow(&mut kappa)),
+                &mut part_mut(output, j * count, count),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl LinearOperator for Hessian<'_> {
+    /// `output = H input`: a column alone its own J/K pass of two densities
+    /// when there is a core; a block of more, with [`Hessian::block`]'s
+    /// scratch, one pass a run of at most k columns, and without it a pass
+    /// a column. There is no fp32 product.
+    fn apply(
+        &mut self,
+        held: &mut Held<'_>,
+        columns: &[usize],
+        input: &Part<'_, f64>,
+        output: &mut PartMut<'_, f64>,
+        _: bool,
+    ) -> Status {
+        let count = self.pairs.count();
+        let most = self.block.len();
+        if columns.len() > 1 && most > 0 {
+            for at in (0..columns.len()).step_by(most) {
+                let k = most.min(columns.len() - at);
+                self.block_product(
+                    held,
+                    k,
+                    &part(input, at * count, k * count),
+                    &mut part_mut(output, at * count, k * count),
+                )?;
+            }
+            return Ok(());
+        }
+        for j in 0..columns.len() {
+            let x = part(input, j * count, count);
+            let mut y = part_mut(output, j * count, count);
+            self.product(held, &x, &mut y)?;
+        }
+        Ok(())
+    }
+}
+
+/// A [`PartMut`] over the same run as `of`, for a by-value argument.
+fn reborrow<'p>(of: &'p mut PartMut<'_, f64>) -> PartMut<'p, f64> {
+    let len = of.len();
+    part_mut(of, 0, len)
+}
+
+/// What every column's product reads at the point: the sizes, the pairs,
+/// C, γ, `Cᵀ h C`, `H_act`, F^I, F^A and F.
+struct Point<'p> {
+    n_ao: usize,
+    pairs: &'p Pairs,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    c: Part<'p, f64>,
+    gamma: Part<'p, f64>,
+    h_mo: Part<'p, f64>,
+    h_act: Part<'p, f64>,
+    f_i: Part<'p, f64>,
+    f_a: Part<'p, f64>,
+    f: Part<'p, f64>,
+}
+
+impl<'p> Point<'p> {
+    fn new(
+        n_ao: usize,
+        pairs: &'p Pairs,
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        (c, gamma): (Part<'p, f64>, Part<'p, f64>),
+        own: &'p PartMut<'_, f64>,
+        fock: &'p Matrices<'_>,
+    ) -> Self {
+        let m2 = n_mo * n_mo;
+        Point {
+            n_ao,
+            pairs,
+            n_mo,
+            n_core,
+            n_act,
+            c,
+            gamma,
+            h_mo: part(own, 0, m2),
+            h_act: part(own, m2, m2 * n_act * n_act),
+            f_i: part(&fock.inactive, 0, m2),
+            f_a: part(&fock.active, 0, m2),
+            f: part(&fock.generalized, 0, m2),
+        }
+    }
+
+    /// A column's product up to its J/K pass: κ of `x` into `kappa`, every
+    /// term of X₂ the pass does not take into `x2`, and with a core the
+    /// pass's left factors L₃ and L′ into `l3` and `lp`; `w` and `t` the
+    /// gemms' scratch, T left in `t`.
+    #[allow(clippy::too_many_lines, reason = "the product, term by term")]
+    fn before(
+        &self,
+        gpu: &GpuResources,
+        x: &Part<'_, f64>,
+        (mut kappa, mut w, mut t): (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
+        [mut x2, mut l3, mut lp]: [PartMut<'_, f64>; 3],
+    ) -> Status {
+        let (n, m, nc, a) = (self.n_ao, self.n_mo, self.n_core, self.n_act);
+        let (no, nr, m2) = (nc + a, m - nc, m * m);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (ni, mi, ci, ai, oi, ri) = (
+            n as i32, m as i32, nc as i32, a as i32, no as i32, nr as i32,
+        );
+        let (c, gamma, h_mo, h_act) = (self.c, self.gamma, self.h_mo, self.h_act);
+        let (f_i, f_a, f) = (self.f_i, self.f_a, self.f);
+
         self.pairs.unpack(gpu, x, &mut kappa)?;
         let k_core_rot = part(&kappa, m * nc, m2 - m * nc);
         let k_act = part(&kappa, nc, m2 - nc);
-
         // h κ D: W = h κ[:, :n_occ], then 2 W on the core columns and W γ
         // on the active ones.
         gpu.gemm(
@@ -541,33 +877,27 @@ impl<'a> Hessian<'a> {
                 &mut part_mut(&mut lp, n * nc, n * a),
                 ni,
             )?;
-            // 2 J − K of D₃ and of D′, against C_occ.
-            let c_occ = part(&c, 0, n * no);
-            self.manager.build_jk(
-                self.dims,
-                self.basis,
-                held,
-                (
-                    &[
-                        Density::Shared(part(&l3, 0, n * no), c_occ, no),
-                        Density::Shared(part(&lp, 0, n * no), c_occ, no),
-                    ],
-                    false,
-                ),
-                &mut [
-                    JkSum {
-                        j: &[2.0, 0.0],
-                        k: &[-1.0, 0.0],
-                        into: part_mut(&mut g3, 0, n * n),
-                    },
-                    JkSum {
-                        j: &[0.0, 2.0],
-                        k: &[0.0, -1.0],
-                        into: part_mut(&mut gp, 0, n * n),
-                    },
-                ],
-            )?;
-            let gpu = held.gpu(0);
+        }
+        Ok(())
+    }
+
+    /// A column's product past its J/K pass: with a core, the pass's
+    /// terms of G₃ and G′ added to `x2`, `t` and `y` the gemms' scratch;
+    /// then `H x = 2 (X₂ − X₂ᵀ)` packed into `out` through `kappa`'s place.
+    #[allow(clippy::too_many_lines, reason = "the product, term by term")]
+    fn after(
+        &self,
+        gpu: &GpuResources,
+        [mut x2, g3, gp]: [PartMut<'_, f64>; 3],
+        (mut t, mut y, mut kappa): (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
+        out: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let (n, m, nc, a) = (self.n_ao, self.n_mo, self.n_core, self.n_act);
+        let (nr, m2) = (m - nc, m * m);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (ni, mi, ci, ai, ri) = (n as i32, m as i32, nc as i32, a as i32, nr as i32);
+        let (c, gamma) = (self.c, self.gamma);
+        if nc > 0 {
             // γ C_actᵀ G₃ C on the active rows, through T's place.
             gpu.gemm(
                 OP_N, OP_N, ni, mi, ni, 1.0, &g3, ni, &c, ni, 0.0, &mut y, ni,
@@ -636,32 +966,10 @@ impl<'a> Hessian<'a> {
         }
 
         // H x = 2 (X₂ − X₂ᵀ) packed, through κ's place.
-        let gpu = held.gpu(0);
         gpu.geam(
             OP_N, OP_T, mi, mi, 2.0, &x2, mi, -2.0, &x2, mi, &mut kappa, mi,
         )?;
         self.pairs.pack(gpu, &kappa, out)
-    }
-}
-
-impl LinearOperator for Hessian<'_> {
-    /// `output = H input`, a column at a time, each a J/K pass of two
-    /// densities when there is a core; there is no fp32 product.
-    fn apply(
-        &mut self,
-        held: &mut Held<'_>,
-        columns: &[usize],
-        input: &Part<'_, f64>,
-        output: &mut PartMut<'_, f64>,
-        _: bool,
-    ) -> Status {
-        let count = self.pairs.count();
-        for j in 0..columns.len() {
-            let x = part(input, j * count, count);
-            let mut y = part_mut(output, j * count, count);
-            self.product(held, &x, &mut y)?;
-        }
-        Ok(())
     }
 }
 

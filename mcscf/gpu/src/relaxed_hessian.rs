@@ -60,6 +60,24 @@
 //! another ([`RelaxedHessian::response_tolerance`]), as the Z-vector does
 //! for its true residual (`crate::zvector::response_tolerance_for`).
 //!
+//! **The coupled product** ([`RelaxedHessian::apply_coupled`]) is the
+//! operator before the elimination, on k columns of (x_o, x_c, Θ), in the
+//! Z-vector's conventions (`crate::zvector`): the orbital rows `H x_o +
+//! H_oc x_c`, the CI rows `P (H′(x_o) c_r + (H₀ − E_r) x_c,r)` unweighted
+//! (root r's row of the averaged Hessian over `2 w_r`; zero for a root of
+//! weight 0, whose row is), and for each pair r < s whose weights differ
+//! past [`crate::zvector::ROTATION_WEIGHT_TOLERANCE`] of the larger
+//! ([`rotating_pairs`]) the rotation row `c_s · H′(x_o) c_r + (E_s − E_r)
+//! Θ_sr`, unscaled (the averaged Hessian's over `2 (w_r − w_s)`), Θ_sr the
+//! coefficient of c_s in root r's part, which joins x_c along the roots
+//! before H_oc. It solves nothing: x_c = δ and Θ_sr = −c_s · H′ c_r /
+//! (E_s − E_r) make the CI and rotation rows vanish and the orbital rows
+//! H̃ x_o, the elimination H̃ is. H′(x_o) is step 1's on x_o itself, H_oc
+//! step 4's on `x_c / ‖x_c‖` scaled back, `H₀ − E_r` one sigma of the
+//! block. [`RelaxedHessian::at_weights`] moves the products to other
+//! weights, the rotating pairs staying the built ones': at one-hot e_I it
+//! is root I's own parameter Hessian, the state average's sum's.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Response::new`] in `mem_budget` and carved once a body
 //! ([`Response::carve`]), with [`fb_recipes::pcg::Pcg`]'s among it.
@@ -67,12 +85,13 @@
 //! | C++ (`cpp-final:src/response/relaxed_hessian`) | Rust |
 //! |---|---|
 //! | `RelaxedHessian::create` | [`RelaxedHessian::new`], over [`Response::carve`]'s tenants |
-//! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], a block a root's solve |
+//! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], a block a root's solve, H's J/K one pass a block with [`Hessian::block`] |
+//! | `apply_coupled`, with `theta` | [`RelaxedHessian::apply_coupled`], Θ over the rotating pairs alone, the CI rows in the roots' sector by the symmetric layout |
 //! | `RelaxedHessian::delta` | [`RelaxedHessian::delta`], scaled, projected and in the full layout, with its part along the roots |
 //! | `ResponseIntegrals`, `response_integrals`, `response_gradient` | private: the host read and its two maps |
 //! | `response_tolerance` | [`RelaxedHessian::response_tolerance`], 1e-8 by default |
 //! | `response_max_iterations` | fixed at the C++ default, 200 sweeps; the cap is `MaxIterationsExceeded`, not a silent stop |
-//! | `respond`, `couple`, `apply_coupled`, `coupling`, the mixing flags, `pcg_ci_response` | not ported: a CI or a rotation right-hand side (`docs/casscf_gradient.md`, "Out of scope") |
+//! | `respond`, `couple`, `coupling`, the mixing flags, `pcg_ci_response` | not ported: a CI or a rotation right-hand side (`docs/casscf_gradient.md`, "Out of scope") |
 
 use contracts::debug_requires;
 use fb_ci::rdm;
@@ -91,6 +110,7 @@ use fb_recipes::pcg::{Pcg, Solver};
 
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
+use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T};
 
 /// The GPU the response runs on: the privileged one.
@@ -329,7 +349,11 @@ pub struct RelaxedHessian<'a, 't> {
     response: &'a mut Sigma,
     sets: (&'a DeviceStringSet, &'a DeviceStringSet),
     energies: &'a [f64],
+    /// The weights H̃ was built at, which name its rotating pairs.
     pub(crate) weights: &'a [f64],
+    /// The weights its products are at ([`RelaxedHessian::at_weights`]),
+    /// `weights` unless the caller asks for others.
+    at: &'a [f64],
     /// The CI response's stop ([`RelaxedHessian::response_tolerance`]).
     tolerance: f64,
     /// The tenants, borrowed for the point and kept by the caller across
@@ -417,6 +441,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             sets: (alpha, beta),
             energies,
             weights,
+            at: weights,
             tolerance: TOLERANCE,
             t,
         })
@@ -513,6 +538,365 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 .stream()
                 .copy_device(&mut part_mut(into, 0, full), &part(plus_minus, 0, full)),
         }
+    }
+
+    /// The same H̃ with its products at `weights` in place of the weights
+    /// it was built at, which still name its rotating pairs (the Θ block of
+    /// [`RelaxedHessian::apply_coupled`], [`rotating_pairs`]). One-hot e_I
+    /// is root I's own parameter Hessian at a state average's solution: H
+    /// is then built at root I's RDMs and Fock ([`Hessian::new`]), the
+    /// exact Hessian of `E_I(C exp κ)` at orbitals not stationary for it,
+    /// and the response and H_oc take root I alone.
+    #[debug_requires(eq!(weights.len(), self.weights.len()), "a weight a root")]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[must_use]
+    pub fn at_weights(self, weights: &'a [f64]) -> Self {
+        RelaxedHessian {
+            at: weights,
+            ..self
+        }
+    }
+
+    /// The unreduced operator on k columns of (x_o, x_c, Θ), solving
+    /// nothing (the module's "The coupled product"): x_o over the packed
+    /// pairs, `count` a column, in `x_o`; x_c the CI part off the roots in
+    /// the full layout, root r's at `r L` of a column's `L R`, in `x_c`,
+    /// z_c's coordinates ([`RelaxedHessian::delta`]); Θ_sr, the
+    /// coefficient of c_s in root r's part, for each rotating pair r < s
+    /// of the weights H̃ was built at in [`rotating_pairs`]' order, in
+    /// `theta`, none when no pair rotates. Into `y_o` the orbital rows
+    /// `H x_o + H_oc x_c`, x_c with Θ's part along the roots, into `y_c`
+    /// the CI rows `P (H′(x_o) c_r + (H₀ − E_r) x_c,r)`, unweighted, zero
+    /// for a root of weight 0, and into `y_theta` the rotation rows
+    /// `c_s · H′(x_o) c_r + (E_s − E_r) Θ_sr`, unscaled. H's products are
+    /// its block's ([`Hessian::block`]). It overwrites the response
+    /// [`RelaxedHessian::delta`] reads, which is the last
+    /// [`LinearOperator::apply`]'s.
+    ///
+    /// # Errors
+    /// H's product's, an enqueue's, a launch's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it.
+    #[debug_requires(le!(1, k) && le!(k, self.t.shape.k), "a column, at most the layout's block")]
+    #[debug_requires(
+        le!(k * self.pairs.count(), x_o.len())
+            && le!(k * self.pairs.count(), y_o.len())
+            && le!(k * self.t.shape.roots * self.t.shape.full(), x_c.len())
+            && le!(k * self.t.shape.roots * self.t.shape.full(), y_c.len()),
+        "x_o and y_o hold k columns of pairs, x_c and y_c k of the roots' full layout"
+    )]
+    #[debug_requires(
+        eq!(theta.len(), k * rotating_pairs(self.weights).filter(|&p| p).count())
+            && eq!(y_theta.len(), theta.len()),
+        "theta and y_theta hold a rotation a rotating pair a column"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the three blocks of rows, step by step"
+    )]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    pub fn apply_coupled(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        (x_o, x_c, theta): (&Part<'_, f64>, &Part<'_, f64>, &[f64]),
+        (y_o, y_c, y_theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
+    ) -> Status {
+        let s = self.t.shape;
+        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        let (a2, a4) = (a * a, a.pow(4));
+        let count = self.pairs.count();
+        let (vectors, rk) = (r * k, r * r * k);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri, vi) = (l as i32, r as i32, vectors as i32);
+        let (weights, at, energies) = (self.weights, self.at, self.energies);
+        let rotations = || {
+            (0..r)
+                .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+                .zip(rotating_pairs(weights))
+                .filter_map(|(pair, rotates)| rotates.then_some(pair))
+        };
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the block's column indices, as LinearOperator::apply takes them"
+        )]
+        let columns: Vec<usize> = (0..k).collect();
+        self.hessian
+            .apply(held, &columns, &part(x_o, 0, count * k), y_o, false)?;
+        let (alpha, beta) = self.sets;
+        let (sigma, layout) = (self.sigma, s.layout);
+        let Responding {
+            c,
+            b,
+            delta,
+            plus_minus,
+            rdms,
+            projection,
+            dots,
+            added,
+            ones,
+            sigma_scratch,
+            rdm_scratch,
+            h_integrals,
+            h_io,
+            h_columns,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
+        let ints = Integrals {
+            shape: s,
+            fi,
+            ppaa,
+            papa,
+        };
+        let (kappa, rest) = h_work.split_at_mut(m * m);
+        let (adjoint, rest) = rest.split_at_mut(m * m);
+        let (h1, rest) = rest.split_at_mut(a2);
+        let (eri1, rest) = rest.split_at_mut(a4);
+        let (xs, rest) = rest.split_at_mut(a4);
+        let (sym, rest) = rest.split_at_mut(a4);
+        let (norms, rest) = rest.split_at_mut(k);
+        let (_, read) = rest.split_at_mut(k);
+
+        // X = x_c in the layout, through δ's place, with Θ's part along the
+        // roots, X_r += Σ_s Θ_sr c_s: one gemm of C by the k rotations.
+        let gpu = held.gpu(GPU0);
+        let mut xc = part_mut(delta, 0, l * vectors);
+        match layout {
+            CiLayout::Symmetric => pack(gpu, s.strings, vectors, x_c, &mut xc)?,
+            CiLayout::Full => gpu
+                .stream()
+                .copy_device(&mut xc, &part(x_c, 0, l * vectors))?,
+        }
+        if !theta.is_empty() {
+            let mut io = h_io.take().expect("the host end is home");
+            io[..rk].fill(0.0);
+            let per = theta.len() / k;
+            for j in 0..k {
+                for ((low, high), value) in rotations().zip(&theta[j * per..][..per]) {
+                    io[high + r * (low + r * j)] = *value;
+                    io[low + r * (high + r * j)] = -*value;
+                }
+            }
+            let mut rotation = part_mut(projection, 0, rk);
+            *h_io = Some(turn_read!(gpu.stream().upload(&mut rotation, io)?)?);
+            gpu.gemm(
+                OP_N, OP_N, li, vi, ri, 1.0, &*c, li, &rotation, ri, 1.0, &mut xc, li,
+            )?;
+        }
+        // Each column's ‖X‖², past the overlaps' place.
+        gpu.gemm_strided_batched(
+            OP_T,
+            OP_N,
+            1,
+            1,
+            li * ri,
+            1.0,
+            &xc,
+            li * ri,
+            (l * r) as i64,
+            &xc,
+            li * ri,
+            (l * r) as i64,
+            0.0,
+            &mut part_mut(dots, rk, k),
+            1,
+            1,
+            k as i32,
+        )?;
+
+        // Y = (H₀ − E_r) X through b's place, then H′(x_o) c a column.
+        let mut y = part_mut(b, 0, l * vectors);
+        sigma.apply(gpu, alpha, beta, layout, &xc, &mut y, sigma_scratch)?;
+        for v in 0..vectors {
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                li,
+                1,
+                1,
+                -energies[v % r],
+                &part(&xc, v * l, l),
+                li,
+                &*ones,
+                1,
+                1.0,
+                &mut part_mut(&mut y, v * l, l),
+                li,
+            )?;
+        }
+        let mut host = h_columns.take().expect("the host end is home");
+        host = turn_read!(gpu.stream().download(host, &part(x_o, 0, count * k))?)?;
+        for j in 0..k {
+            let column = &host[j * count..][..count];
+            if column.iter().all(|v| *v == 0.0) {
+                continue;
+            }
+            kappa.fill(0.0);
+            for q in 0..m {
+                for p in q + 1..m {
+                    if let Some(at) = self.pairs.position(p, q) {
+                        kappa[p + m * q] = column[at];
+                        kappa[q + m * p] = -column[at];
+                    }
+                }
+            }
+            ints.derivative(kappa, h1, eri1, xs);
+            let gpu = held.gpu(GPU0);
+            let io = h_io.take().expect("the host end is home");
+            let pending = self
+                .response
+                .set_integrals(gpu.stream(), 0.0, h1, eri1, io)?;
+            *h_io = Some(turn_read!(pending)?);
+            self.response
+                .apply(gpu, alpha, beta, layout, &*c, plus_minus, sigma_scratch)?;
+            let lr = (l * r) as i32;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                lr,
+                1,
+                1,
+                1.0,
+                &*plus_minus,
+                lr,
+                &*ones,
+                1,
+                1.0,
+                &mut part_mut(&mut y, j * l * r, l * r),
+                lr,
+            )?;
+        }
+
+        // The overlaps C^T Y and the norms: one read. Then Y off the roots,
+        // a root of weight 0's rows zero, and y_c in the full layout.
+        let gpu = held.gpu(GPU0);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ri,
+            vi,
+            li,
+            1.0,
+            &*c,
+            li,
+            &y,
+            li,
+            0.0,
+            &mut part_mut(dots, 0, rk),
+            ri,
+        )?;
+        let io = h_io.take().expect("the host end is home");
+        let io = turn_read!(gpu.stream().download(io, &part(dots, 0, rk + k))?)?;
+        read[..rk + k].copy_from_slice(&io[..rk + k]);
+        *h_io = Some(io);
+        let (overlap, squares) = read.split_at(rk);
+        for (norm, square) in norms.iter_mut().zip(&squares[..k]) {
+            *norm = square.sqrt();
+        }
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            li,
+            vi,
+            ri,
+            -1.0,
+            &*c,
+            li,
+            &part(dots, 0, rk),
+            ri,
+            1.0,
+            &mut y,
+            li,
+        )?;
+        for v in (0..vectors).filter(|v| at[v % r] == 0.0) {
+            gpu.stream().zero(&mut part_mut(&mut y, v * l, l))?;
+        }
+        let full = s.full() * vectors;
+        match layout {
+            CiLayout::Symmetric => unpack(gpu, s.strings, vectors, &y, y_c)?,
+            CiLayout::Full => gpu
+                .stream()
+                .copy_device(&mut part_mut(y_c, 0, full), &part(&y, 0, full))?,
+        }
+        let per = theta.len() / k.max(1);
+        for j in 0..k {
+            let o = |s: usize, of: usize| overlap[s + r * (of + r * j)];
+            for ((low, high), to) in rotations().zip(&mut y_theta[j * per..][..per]) {
+                *to = 0.5 * (o(high, low) + o(low, high));
+            }
+        }
+
+        // H_oc X a column: γ_T and Γ_T from c ± X / ‖X‖, then the adjoint,
+        // scaled back by ‖X‖.
+        for j in 0..k {
+            let packed = &mut host[j * count..][..count];
+            if norms[j] == 0.0 {
+                packed.fill(0.0);
+                continue;
+            }
+            let gpu = held.gpu(GPU0);
+            let xj = part(&xc, j * r * l, r * l);
+            for (sign, place) in [(1.0, 0), (-1.0, a2 + a4)] {
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    li,
+                    ri,
+                    1.0,
+                    &*c,
+                    li,
+                    sign / norms[j],
+                    &xj,
+                    li,
+                    plus_minus,
+                    li,
+                )?;
+                let mut region = part_mut(rdms, place, a2 + a4);
+                let (mut gamma, mut gamma2) = split_at_mut(&mut region, a2);
+                rdm::rdm12(
+                    gpu,
+                    (alpha, beta),
+                    layout,
+                    at,
+                    &*plus_minus,
+                    &mut gamma,
+                    &mut gamma2,
+                    rdm_scratch,
+                )?;
+            }
+            let io = h_io.take().expect("the host end is home");
+            let io = turn_read!(gpu.stream().download(io, &part(rdms, 0, 2 * (a2 + a4)))?)?;
+            let (plus, minus) = io[..2 * (a2 + a4)].split_at(a2 + a4);
+            for (i, v) in h1.iter_mut().enumerate() {
+                *v = 0.5 * (plus[i] - minus[i]);
+            }
+            for (i, v) in eri1.iter_mut().enumerate() {
+                *v = 0.5 * (plus[a2 + i] - minus[a2 + i]);
+            }
+            *h_io = Some(io);
+            ints.adjoint(h1, eri1, sym, adjoint);
+            for q in 0..m {
+                for p in q + 1..m {
+                    if let Some(at) = self.pairs.position(p, q) {
+                        packed[at] = norms[j] * (adjoint[p + m * q] - adjoint[q + m * p]);
+                    }
+                }
+            }
+        }
+
+        // H_oc X up, and onto H's products.
+        let gpu = held.gpu(GPU0);
+        let mut to = part_mut(added, 0, count * k);
+        *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+        let ck = (count * k) as i32;
+        gpu.gemm(OP_N, OP_N, ck, 1, 1, 1.0, &to, ck, &*ones, 1, 1.0, y_o, ck)
     }
 }
 
@@ -690,7 +1074,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         held.gpu(GPU0)
             .stream()
             .zero(&mut part_mut(delta, 0, l * vectors))?;
-        for root in (0..r).filter(|&root| self.weights[root] > 0.0) {
+        for root in (0..r).filter(|&root| self.at[root] > 0.0) {
             let e_r = self.energies[root];
             let scale = |j: usize| {
                 let (whole, off) = (whole[j * r + root].sqrt(), off[j * r + root].sqrt());
@@ -824,7 +1208,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                     gpu,
                     (alpha, beta),
                     layout,
-                    self.weights,
+                    self.at,
                     &*plus_minus,
                     &mut gamma,
                     &mut gamma2,
