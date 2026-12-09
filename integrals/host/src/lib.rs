@@ -42,6 +42,9 @@
 //!   intensities'.
 //! - [`r_moment_hessian`]: their second nuclear derivative at any order
 //!   contracted with a caller's matrix, with no consumer yet.
+//! - [`plane_wave`]: the plane-wave integrals `<μ| exp(i s·r) |ν>` for a
+//!   run of scattering vectors, their cos and sin parts as packed
+//!   triangles, with no consumer yet.
 //!
 //! Each integral is a loop over shell pairs, one rayon task per center
 //! writing a disjoint run of rows of a packed lower
@@ -86,6 +89,7 @@ mod gradients;
 mod hermite;
 pub mod hessian_store;
 pub mod one_electron_derivative;
+pub mod plane_wave;
 pub mod pool;
 pub mod r_moment;
 pub mod r_moment_gradient;

@@ -241,6 +241,33 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python $D/reference.py \
     $D/h2co.xyz cc-pvdz h2co_cc-pvdz
 ```
 
+## The plane-wave integrals (`plane_wave/`)
+
+PySCF's `<m| cos(s·r) |n>` and `<m| sin(s·r) |n>` from `ft_aopair`, the
+integral of `m n exp(−i G·r)` at `G = s` (so the sin part is minus its
+imaginary part), for `tests/plane_wave.rs`, so the test needs no PySCF.
+
+| File | What |
+|---|---|
+| `tests/data/h2o.xyz`, `tests/data/co.xyz` | The overlap's two molecules |
+| `s_points.npy` | The scattering vectors, bohr⁻¹, `n_s × 3`, each off every axis: `\|s\|` from 1e-3 to 8.8 |
+| `h2o_cc-pvdz.npy`, `co_cc-pvtz.npy` | For each `s`, the cos matrix's lower triangle packed row by row and then the sin matrix's, a vector of `2 n_s n (n + 1) / 2`, the crate's `plane_wave` layout |
+| `reference.py` | The script that wrote them, which checks `ft_aopair` at `G = 0` against `int1e_ovlp` and the sin part at `\|s\| = 1e-3` against `s·<m\| r \|n>` from `int1e_r` before it writes |
+
+The basis digits, the coordinates and the contraction normalization are the
+overlap's (its section above; the script loads `s_overlap/reference.py`'s
+helpers): each matrix is `D M D`.
+
+### A new reference
+
+From the checkout root (PySCF is in the `tools` dependency group):
+
+```bash
+D=integrals/host/tests/data/plane_wave
+OMP_NUM_THREADS=8 uv run --frozen --group tools python $D/reference.py tests/data/h2o.xyz cc-pvdz h2o_cc-pvdz
+OMP_NUM_THREADS=8 uv run --frozen --group tools python $D/reference.py tests/data/co.xyz cc-pvtz co_cc-pvtz
+```
+
 ## The finite-difference references (`*_fd.json`)
 
 Each test file that checks a derivative by finite differences reads its
