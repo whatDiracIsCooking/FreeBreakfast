@@ -172,12 +172,12 @@ def test_the_generators_reproduce_the_files(tmp_path):
     import numpy
 
     out = tmp_path / "casscf_gradient.json"
-    for script, target in [
-        ("casscf_gradient_reference.py", out),
-        ("casscf_stretched_reference.py", tmp_path),
+    for script, target, extra in [
+        ("casscf_gradient_reference.py", out, []),
+        ("casscf_stretched_reference.py", tmp_path, ["--part", "gradient"]),
     ]:
         subprocess.run(
-            [sys.executable, str(EMIT / script), "--out", str(target)],
+            [sys.executable, str(EMIT / script), "--out", str(target), *extra],
             check=True,
             cwd=ROOT,
         )

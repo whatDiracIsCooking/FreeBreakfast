@@ -1,0 +1,238 @@
+"""mcscf/gpu/tests/data/casscf_hessian.json and
+casscf_hessian_directional.json, the CASSCF Hessian's fixed-weight
+references (#3095): each file held to its generator's schema, case list
+and recorded checks with the standard library alone, and (slow, the
+`tools` group) the generator rerun against the committed files at the bars
+of docs/casscf_hessian.md, "The bars".
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+EMIT = ROOT / "tools" / "emit"
+GENERATOR = "casscf_stretched_reference.py"
+HESSIAN = json.loads((DATA / "casscf_hessian.json").read_text())
+DIRECTIONAL = json.loads((DATA / "casscf_hessian_directional.json").read_text())
+
+# name: (weights, whether only `hessian` and `relaxed_fd` are written)
+HESSIAN_CASES = {
+    "h2o_631g": ([1.0], False),
+    "h2o_631g_sa2": ([0.5, 0.5], False),
+    "h2o_631g_sa2_unequal": ([0.7, 0.3], False),
+    "h2o_631g_sa3": ([1 / 3, 1 / 3, 1 / 3], False),
+    "h2o_631g_sa3_unequal": ([0.5, 0.3, 0.2], False),
+    "h2o_631g_sa3_mixed": ([0.4, 0.4, 0.2], True),
+}
+DIRECTIONAL_CASES = {"h2co_ccpvdz_sa2": [0.5, 0.5], "h2co_ccpvdz": [1.0]}
+# Every root's E_xy terms, n x n.
+TERMS = (
+    "one_electron",
+    "nuclear_repulsion",
+    "df2_three_center",
+    "df2_metric",
+    "df2_cross_j",
+    "df2_cross_k",
+    "df2_cross_active",
+    "two_electron",
+    "connection_second",
+    "connection_fock",
+    "connection_twice",
+    "exy",
+    "root_hessian_lambda",
+    "lxl_lambda",
+    "hessian",
+    "relaxed_fd",
+)
+Z_TERMS = (
+    "z_one_electron",
+    "z_two_electron",
+    "z_connection_second",
+    "z_connection_fock",
+    "z_connection_twice",
+    "exy_z",
+    "third",
+)
+# The fixture's bar on `hessian` against `relaxed_fd`, and the generator's
+# own asserted bars.
+RELAXED_FD_BAR = 1e-6
+ASYMMETRY = 1e-8
+SUM_RULE = 1e-7
+ERROR_BAR = 1e-7
+# A regeneration's bars: each n x n array to 1e-8 of its largest element
+# (the solves polished to 1e-12, the CP solve direct; 7.6e-9 measured
+# against the C++ tree's copies, relaxed_fd); H . d to the error bar.
+REGENERATION = 1e-8
+
+
+def npy_header(path: Path) -> dict:
+    """A .npy file's header dict, without numpy."""
+    raw = path.read_bytes()
+    assert raw[:6] == b"\x93NUMPY", path
+    width = 2 if raw[6] == 1 else 4
+    length = int.from_bytes(raw[8 : 8 + width], "little")
+    return ast.literal_eval(raw[8 + width : 8 + width + length].decode("latin1"))
+
+
+def vector_shapes(prefix, nmo, ndet, nroots, theta, tail=()) -> dict:
+    out = {f"{prefix}orb": (nmo, nmo, *tail), f"{prefix}ci": (ndet, nroots, *tail)}
+    if theta:
+        out[f"{prefix}theta"] = (nroots, nroots, *tail)
+    return out
+
+
+def expected(case: dict) -> tuple[dict, list[dict]]:
+    """The case's arrays and each root's, with their shapes."""
+    nroots, nmo = len(case["weights"]), case["nmo"]
+    ndet, n = case["na"] * case["nb"], 3 * len(case["atoms"])
+    theta = bool(case["rotating_pairs"])
+    mixed = HESSIAN_CASES[case["name"]][1]
+    top = {"c": (case["nao"], nmo), "ci": (ndet, nroots)}
+    if mixed:
+        return top, [{"hessian": (n, n), "relaxed_fd": (n, n)}] * nroots
+    top |= vector_shapes("rhs_", nmo, ndet, nroots, theta, (n,))
+    top |= vector_shapes("lambda_", nmo, ndet, nroots, theta, (n,))
+    roots = []
+    for r in range(nroots):
+        want = dict.fromkeys(TERMS, (n, n))
+        want |= {"fock": (nmo, nmo), "fock_x": (n, nmo, nmo)}
+        if nroots == 1:
+            want["response"] = (n, n)
+        else:
+            want |= dict.fromkeys(Z_TERMS, (n, n))
+            want |= vector_shapes("random_", nmo, ndet, nroots, theta, (2,))
+            want |= vector_shapes("z_", nmo, ndet, nroots, theta)
+            want |= vector_shapes("root_rhs_", nmo, ndet, nroots, theta, (n,))
+            want |= vector_shapes("lxl_z_", nmo, ndet, nroots, theta, (n,))
+        if any(r in pair for pair in case["eliminated_pairs"]):
+            want |= {"coupling": (nroots, n), "rot": (n, n)}
+        roots.append(want)
+    return top, roots
+
+
+def check_arrays(stem: str, arrays: dict, want: dict) -> None:
+    assert set(arrays) == set(want)
+    for key, file in arrays.items():
+        assert file.startswith(stem) and file.endswith(f"_{key}.npy"), file
+        header = npy_header(DATA / file)
+        assert header["shape"] == want[key], (file, header["shape"])
+        # One column is C and Fortran order at once; numpy writes it as C.
+        column = sum(d > 1 for d in header["shape"]) <= 1
+        assert header["descr"] == "<f8" and (header["fortran_order"] or column)
+
+
+def test_the_files_record_their_generator():
+    for doc in (HESSIAN, DIRECTIONAL):
+        assert f"tools/emit/{GENERATOR}" in doc["provenance"]["command"]
+    assert (EMIT / GENERATOR).is_file()
+    assert [c["name"] for c in HESSIAN["cases"]] == list(HESSIAN_CASES)
+    assert [c["name"] for c in DIRECTIONAL["cases"]] == list(DIRECTIONAL_CASES)
+    assert (HESSIAN["ao_order"], DIRECTIONAL["ao_order"]) == ("pyscf", "tree")
+
+
+@pytest.mark.parametrize("case", HESSIAN["cases"], ids=lambda c: c["name"])
+def test_each_hessian_case_has_its_arrays_and_checks(case):
+    weights, _ = HESSIAN_CASES[case["name"]]
+    nroots = len(weights)
+    assert case["weights"] == pytest.approx(weights, abs=1e-15)
+    assert (case["basis"], case["aux_basis"]) == ("6-31g", "cc-pvdz-jkfit")
+    assert (case["ncore"], case["ncas"], case["nelecas"]) == (3, 4, [2, 2])
+    pairs = [[r, s] for r in range(nroots) for s in range(r + 1, nroots)]
+    rotating = [p for p in pairs if weights[p[0]] != weights[p[1]]]
+    assert case["rotating_pairs"] == rotating
+    assert case["eliminated_pairs"] == [p for p in pairs if p not in rotating]
+    assert case["checks"]["polish_gradient"] < 1e-12
+    assert case["descent"]["least_eigenvalue"] > 1e-3
+    top, roots = expected(case)
+    check_arrays(f"casscf_hessian_{case['name']}_", case["arrays"], top)
+    assert len(case["roots"]) == nroots
+    for r, (root, want) in enumerate(zip(case["roots"], roots, strict=True)):
+        check_arrays(f"casscf_hessian_{case['name']}_root{r}_", root["arrays"], want)
+        assert root["hessian_vs_relaxed_fd"] < RELAXED_FD_BAR
+        assert root["hessian_asymmetry"] < ASYMMETRY
+        assert root["hessian_sum_rule"] < SUM_RULE
+        assert root["gradient_vs_fd"] < 1e-8
+        if "rot" in want:
+            # The eliminated term is load-bearing: without it, or with one
+            # copy of it, the Hessian misses the relaxed energies.
+            assert root["without_rot_vs_relaxed_energies"] > 1e-3
+            assert root["one_copy_of_rot_vs_relaxed_energies"] > 1e-3
+
+
+@pytest.mark.parametrize("case", DIRECTIONAL["cases"], ids=lambda c: c["name"])
+def test_each_directional_case_has_its_estimates(case):
+    weights = DIRECTIONAL_CASES[case["name"]]
+    assert case["weights"] == weights
+    assert case["basis"] == "cc-pvdz"
+    assert case["aux_basis"]["file"] == "data/aux_basis/cc-pVDZ-JKFIT.json"
+    assert (case["ncas"], case["nelecas"], len(case["atoms"])) == (3, 4, 4)
+    assert case["polish_gradient"] < 1e-10
+    norm = sum(x * x for row in case["direction"] for x in row)
+    assert norm == pytest.approx(1.0, abs=1e-12)
+    assert len(case["roots"]) == len(weights)
+    for root in case["roots"]:
+        assert 0.0 <= root["error_estimate"] < ERROR_BAR
+        assert len(root["hessian_direction"]) == 4
+        assert root["translation"] < 1e-6
+    ndet = 3 * 3
+    check_arrays(
+        f"casscf_hessian_directional_{case['name']}_",
+        case["arrays"],
+        {"c": (case["nao"], case["nmo"]), "ci": (ndet, len(weights))},
+    )
+
+
+@pytest.mark.slow
+def test_the_generator_reproduces_the_files(tmp_path):
+    """The Hessian and directional parts rerun (about five minutes at eight
+    threads) against the committed files: each root's n x n array (E_xy's
+    terms, the response terms, `third`, `rot`, `hessian`, `relaxed_fd`) to
+    1e-8 of its largest element, each H . d to the error bar. The MO- and
+    CI-basis arrays are gauge-dependent and not compared: a root's sign,
+    the CI complement's basis (the `random_*` vectors), the state-specific
+    case's redundant rotations."""
+    pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    import numpy
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(EMIT / GENERATOR),
+            "--out",
+            str(tmp_path),
+            "--part",
+            "hessian",
+            "--part",
+            "directional",
+        ],
+        check=True,
+        cwd=ROOT,
+    )
+    worst = 0.0
+    fresh = json.loads((tmp_path / "casscf_hessian.json").read_text())
+    for old, new in zip(HESSIAN["cases"], fresh["cases"], strict=True):
+        n = 3 * len(old["atoms"])
+        for a_root, b_root in zip(old["roots"], new["roots"], strict=True):
+            for key, file in a_root["arrays"].items():
+                a = numpy.load(DATA / file)
+                if a.shape != (n, n):
+                    continue
+                b = numpy.load(tmp_path / b_root["arrays"][key])
+                worst = max(worst, float(numpy.abs(a - b).max() / numpy.abs(a).max()))
+    hd = 0.0
+    fresh = json.loads((tmp_path / "casscf_hessian_directional.json").read_text())
+    for old, new in zip(DIRECTIONAL["cases"], fresh["cases"], strict=True):
+        for a, b in zip(old["roots"], new["roots"], strict=True):
+            miss = numpy.subtract(a["hessian_direction"], b["hessian_direction"])
+            hd = max(hd, float(numpy.abs(miss).max()))
+    print(f"regeneration's largest differences: arrays {worst:.1e}, H . d {hd:.1e}")
+    assert worst < REGENERATION
+    assert hd < ERROR_BAR
