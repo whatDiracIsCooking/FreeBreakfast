@@ -53,12 +53,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.36 MiB   602.25 KiB     9.52 KiB
-scratch (packed)         619.25 KiB   288.75 KiB            -
-  plain sum                1.17 MiB   385.75 KiB            -
-  lower bound            619.25 KiB   288.75 KiB            -
+scratch (packed)         619.25 KiB   290.00 KiB            -
+  plain sum                1.17 MiB   387.00 KiB            -
+  lower bound            619.25 KiB   290.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.25 MiB   891.00 KiB     9.52 KiB
+total                    131.25 MiB   892.25 KiB     9.52 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -70,8 +70,8 @@ scratch device 0: packed 619.25 KiB, plain sum 1.17 MiB, lower bound 619.25 KiB 
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 288.75 KiB, plain sum 385.75 KiB, lower bound 288.75 KiB (casscf)
-  casscf                 288.75 KiB at offset 0 B
+scratch pinned 0: packed 290.00 KiB, plain sum 387.00 KiB, lower bound 290.00 KiB (casscf)
+  casscf                 290.00 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
@@ -95,12 +95,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.36 MiB   602.25 KiB     9.67 KiB
-scratch (packed)         627.25 KiB   290.75 KiB            -
-  plain sum                1.18 MiB   387.75 KiB            -
-  lower bound            627.25 KiB   290.75 KiB            -
+scratch (packed)         627.25 KiB   292.00 KiB            -
+  plain sum                1.18 MiB   389.00 KiB            -
+  lower bound            627.25 KiB   292.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.26 MiB   893.00 KiB     9.67 KiB
+total                    131.26 MiB   894.25 KiB     9.67 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -112,8 +112,8 @@ scratch device 0: packed 627.25 KiB, plain sum 1.18 MiB, lower bound 627.25 KiB 
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 290.75 KiB, plain sum 387.75 KiB, lower bound 290.75 KiB (casscf)
-  casscf                 290.75 KiB at offset 0 B
+scratch pinned 0: packed 292.00 KiB, plain sum 389.00 KiB, lower bound 292.00 KiB (casscf)
+  casscf                 292.00 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
@@ -160,7 +160,7 @@ scratch device 0: packed 818.75 KiB, plain sum 2.51 MiB, lower bound 818.75 KiB 
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 479.50 KiB, plain sum 1.11 MiB, lower bound 479.50 KiB (casscf_df_gradient)
-  casscf                 290.75 KiB at offset 0 B
+  casscf                 292.00 KiB at offset 0 B
   casscf_df_gradient     479.50 KiB at offset 0 B
   casscf_response        272.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
@@ -190,7 +190,7 @@ overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.36 MiB   602.25 KiB   433.21 KiB
 scratch (packed)         830.75 KiB   479.50 KiB            -
-  plain sum                2.53 MiB     1.11 MiB            -
+  plain sum                2.53 MiB     1.12 MiB            -
   lower bound            830.75 KiB   479.50 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
@@ -208,8 +208,8 @@ scratch device 0: packed 830.75 KiB, plain sum 2.53 MiB, lower bound 830.75 KiB 
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 479.50 KiB, plain sum 1.11 MiB, lower bound 479.50 KiB (casscf_df_gradient)
-  casscf                 290.75 KiB at offset 0 B
+scratch pinned 0: packed 479.50 KiB, plain sum 1.12 MiB, lower bound 479.50 KiB (casscf_df_gradient)
+  casscf                 292.00 KiB at offset 0 B
   casscf_df_gradient     479.50 KiB at offset 0 B
   casscf_response        273.50 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
@@ -237,12 +237,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.36 MiB   602.25 KiB   212.97 KiB
-scratch (packed)         777.75 KiB   288.75 KiB            -
-  plain sum                1.93 MiB   617.50 KiB            -
-  lower bound            777.75 KiB   288.75 KiB            -
+scratch (packed)         777.75 KiB   290.00 KiB            -
+  plain sum                1.93 MiB   618.75 KiB            -
+  lower bound            777.75 KiB   290.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.40 MiB   891.00 KiB   212.97 KiB
+total                    131.40 MiB   892.25 KiB   212.97 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -255,8 +255,8 @@ scratch device 0: packed 777.75 KiB, plain sum 1.93 MiB, lower bound 777.75 KiB 
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 288.75 KiB, plain sum 617.50 KiB, lower bound 288.75 KiB (casscf)
-  casscf                 288.75 KiB at offset 0 B
+scratch pinned 0: packed 290.00 KiB, plain sum 618.75 KiB, lower bound 290.00 KiB (casscf)
+  casscf                 290.00 KiB at offset 0 B
   casscf_df_gradient     231.75 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
@@ -306,7 +306,7 @@ scratch device 0: packed 4.99 MiB, plain sum 6.81 MiB, lower bound 4.99 MiB (cas
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 1.88 MiB, plain sum 2.55 MiB, lower bound 1.88 MiB (casscf_df_hessian)
-  casscf                 288.75 KiB at offset 0 B
+  casscf                 290.00 KiB at offset 0 B
   casscf_df_hessian        1.88 MiB at offset 0 B
   casscf_hessian           2.25 KiB at offset 0 B
   casscf_hessian_response   295.50 KiB at offset 0 B
@@ -356,7 +356,7 @@ scratch device 0: packed 830.75 KiB, plain sum 2.51 MiB, lower bound 830.75 KiB 
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 479.50 KiB, plain sum 1.11 MiB, lower bound 479.50 KiB (casscf_df_gradient)
-  casscf                 290.75 KiB at offset 0 B
+  casscf                 292.00 KiB at offset 0 B
   casscf_df_gradient     479.50 KiB at offset 0 B
   casscf_response        272.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
@@ -382,12 +382,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.36 MiB   602.25 KiB     9.67 KiB
-scratch (packed)         627.25 KiB   290.75 KiB            -
-  plain sum                1.18 MiB   387.75 KiB            -
-  lower bound            627.25 KiB   290.75 KiB            -
+scratch (packed)         627.25 KiB   292.00 KiB            -
+  plain sum                1.18 MiB   389.00 KiB            -
+  lower bound            627.25 KiB   292.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.26 MiB   893.00 KiB     9.67 KiB
+total                    131.26 MiB   894.25 KiB     9.67 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -399,8 +399,8 @@ scratch device 0: packed 627.25 KiB, plain sum 1.18 MiB, lower bound 627.25 KiB 
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 290.75 KiB, plain sum 387.75 KiB, lower bound 290.75 KiB (casscf)
-  casscf                 290.75 KiB at offset 0 B
+scratch pinned 0: packed 292.00 KiB, plain sum 389.00 KiB, lower bound 292.00 KiB (casscf)
+  casscf                 292.00 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
@@ -447,7 +447,7 @@ scratch device 0: packed 818.75 KiB, plain sum 2.50 MiB, lower bound 818.75 KiB 
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 479.50 KiB, plain sum 1.11 MiB, lower bound 479.50 KiB (casscf_df_gradient)
-  casscf                 290.75 KiB at offset 0 B
+  casscf                 292.00 KiB at offset 0 B
   casscf_df_gradient     479.50 KiB at offset 0 B
   casscf_response        272.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB

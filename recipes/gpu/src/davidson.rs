@@ -15,11 +15,15 @@
 //!    leading k values and columns;
 //! 2. forms the Ritz vectors `X = V Y`, their products `AX = AV Y`, the
 //!    residuals `r = AX − X diag(λ)` and their norms, the corrections
-//!    `t = P r` (`P` the preconditioner's diagonal), projected off V
-//!    twice, and their Gram matrix `S = Tᵀ T`; reads the norms, S and the
-//!    k Ritz values. A pair whose `‖r‖` is at or under the tolerance has
-//!    converged; when all k have, or the lowest Ritz value is under the
-//!    caller's bar, X is the caller's;
+//!    `t = P r` (`P` the preconditioner's diagonal, a [`Preconditioner`]:
+//!    the caller's fixed one, or the operator's diagonal shifted by each
+//!    pair's Ritz value, `(d − θ_j)⁻¹`, Davidson's own form), projected off
+//!    V twice, and their Gram matrix `S = Tᵀ T`; reads the norms, S and the
+//!    k Ritz values (the shifted one's corrections after the read, from
+//!    the θ it brings, and their norms and S in a turn of their own). A
+//!    pair whose `‖r‖` is at or under the tolerance has converged; when
+//!    all k have, or the lowest Ritz value is under the caller's bar, X is
+//!    the caller's;
 //! 3. orthonormalizes the unconverged corrections on the host from S
 //!    (`S̃ = D^(-1/2) S D^(-1/2) = U σ Uᵀ`, `D = diag(S)`, the directions of
 //!    σ above `KEEP` kept, so the new block is orthonormal to round-off
@@ -30,7 +34,8 @@
 //!    read and orthonormalized the same way. A correction's kept share is
 //!    only bounded below by `rᵀ P r / (‖r‖ ‖P r‖)`, since `Vᵀ r = 0`: by
 //!    `1 / cond(P)` for a definite P, by nothing for an indefinite one
-//!    (the CASSCF's `1 / diag(H)` at negative curvature), so the
+//!    (a signed `1 / diag(H)` at negative curvature, and the shifted one
+//!    while θ is above some of the diagonal), so the
 //!    preconditioner alone can map r into V, where whether the share
 //!    clears `KEEP` is rounding's choice. The residual itself is
 //!    orthogonal to V but for G's asymmetry, the operator's products'
@@ -54,8 +59,10 @@
 //! order one).
 //!
 //! **One turn an iteration**, two in one whose corrections all lie in V
-//! (step 3), each ending in one host read after its last enqueue
-//! (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): the residuals'
+//! (step 3) and in an unconverged one of a shifted preconditioner (step 2,
+//! its corrections' turn reading their norms and S joined with the
+//! preconditioner's upload), each ending in one host read after its last
+//! enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): the residuals'
 //! and the corrections' squared norms, S, the k Ritz values and, on the
 //! large path, the solver's flag, joined with Z's upload (the second
 //! turn's, the projected residuals' Gram matrix alone). An
@@ -168,6 +175,47 @@ impl Start<'_> {
     }
 }
 
+/// The corrections' preconditioner ([`Eigensolver::solve`]'s step 2). A
+/// reference to a diagonal on gpu0 converts to the fixed one, so a
+/// caller passes `&diagonal`.
+#[derive(Clone, Copy)]
+pub enum Preconditioner<'p> {
+    /// The diagonal P on gpu0, `n` long: `t = P r`, the same at every
+    /// iteration.
+    Fixed(Part<'p, f64>),
+    /// The operator's diagonal `d` on the host, `n` long, and a floor:
+    /// pair j's correction is `(d − θ_j)⁻¹ r_j` at its Ritz value θ_j of
+    /// the iteration (Davidson's own form), each denominator held off zero
+    /// at the floor with its sign kept. Formed on the host once θ is read,
+    /// so an unconverged iteration takes a second turn (the module doc's
+    /// "One turn an iteration"); the layout needs [`Davidson::shifted`]'s
+    /// tenants.
+    Shifted(&'p [f64], f64),
+}
+
+impl Preconditioner<'_> {
+    /// The diagonal's length.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Preconditioner::Fixed(p) => p.len(),
+            Preconditioner::Shifted(d, _) => d.len(),
+        }
+    }
+
+    /// Whether the diagonal is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<'p, T: DeviceSlice<f64>> From<&'p T> for Preconditioner<'p> {
+    fn from(diagonal: &'p T) -> Self {
+        Preconditioner::Fixed(part(diagonal, 0, diagonal.len()))
+    }
+}
+
 /// The solve's tenants of the caller's scratch, for k pairs of an
 /// operator of order n in a subspace of at most `subspace` vectors: the
 /// one layout `mem_budget` declares and the body carves.
@@ -189,6 +237,9 @@ pub struct Davidson {
     /// `syevd`'s work buffer, its flag and the flag's host end: above
     /// [`JACOBI_MAX_ORDER`] only.
     vendor: Option<(Span<f64>, Span<i32>, Span<i32>)>,
+    /// The shifted preconditioner, `n × k`, and its host end:
+    /// [`Davidson::shifted`]'s.
+    shift: Option<(Span<f64>, Span<f64>)>,
     h_scalars: Span<f64>,
     h_z: Span<f64>,
     h_one: Span<f64>,
@@ -217,6 +268,10 @@ pub struct Eigensolver<'a> {
     /// `syevd`'s work buffer and flag: the large path's, and what says a
     /// solve takes it.
     vendor: Option<(DeviceScratch<'a, f64>, DeviceScratch<'a, i32>)>,
+    /// The shifted preconditioner, `n × k`: [`Davidson::shifted`]'s.
+    shift: Option<DeviceScratch<'a, f64>>,
+    /// Its host end, home between turns.
+    h_shift: Option<PinnedScratch<'a, f64>>,
     /// The host ends, home between turns; `None` once a read has failed,
     /// which ends the solver.
     h: Option<PinnedScratch<'a, f64>>,
@@ -291,10 +346,22 @@ impl Davidson {
             z,
             one,
             vendor,
+            shift: None,
             h_scalars: pinned.span(read.max(s * s + s)),
             h_z: pinned.span(k * k),
             h_one: pinned.span(1),
         })
+    }
+
+    /// The layout with the tenants a [`Preconditioner::Shifted`] solve
+    /// needs, after what `device` and `pinned` already hold: the
+    /// preconditioner on gpu0, `n × k`, a column a pair, and its pinned
+    /// host end, where it is formed each iteration.
+    #[must_use]
+    pub fn shifted(mut self, device: &mut Layout, pinned: &mut Layout) -> Davidson {
+        let nk = self.n * self.k;
+        self.shift = Some((device.span(nk), pinned.span(nk)));
+        self
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
@@ -310,6 +377,10 @@ impl Davidson {
                 Some((dev(work), scratch.device(GPU0, info))),
                 Some(scratch.pinned(GPU0, h_info)),
             ),
+            None => (None, None),
+        };
+        let (shift, h_shift) = match self.shift {
+            Some((p, h_p)) => (Some(dev(p)), Some(scratch.pinned(GPU0, h_p))),
             None => (None, None),
         };
         Eigensolver {
@@ -328,6 +399,8 @@ impl Davidson {
             z: dev(self.z),
             one: dev(self.one),
             vendor,
+            shift,
+            h_shift,
             h: Some(scratch.pinned(GPU0, self.h_scalars)),
             h_z: Some(scratch.pinned(GPU0, self.h_z)),
             h_info,
@@ -363,8 +436,9 @@ impl Eigensolver<'_> {
     /// the spectrum.
     ///
     /// `op(held, input, output)` is `output = A input`, both `n × m` on
-    /// gpu0 side by side, `m` at most k; `diagonal` the preconditioner's,
-    /// `n` long. Everything is on gpu0's stream; the operator orders
+    /// gpu0 side by side, `m` at most k; `diagonal` the [`Preconditioner`],
+    /// `n` long: a reference to a fixed diagonal on gpu0, or the shifted
+    /// one. Everything is on gpu0's stream; the operator orders
     /// whatever else it runs before its output's last write there.
     ///
     /// # Errors
@@ -386,21 +460,26 @@ impl Eigensolver<'_> {
             && le!(start.width(self.n), self.k)
             && eq!(values.len(), residuals.len())
             && le!(self.n * start.width(self.n), vectors.len())
-            && le!(self.n, diagonal.len()),
+            && le!(self.n, diagonal.into().len()),
         "a pair and at most the block, a block of at most k, a residual a pair, vectors and \
          diagonal hold them"
     )]
     #[debug_requires(start.fits(self.n), "the start lies within the operator")]
+    #[debug_requires(
+        matches!(diagonal.into(), Preconditioner::Fixed(_))
+            || (self.shift.is_some() && !matches!(start, Start::Units(_, Some(_)))),
+        "a shifted preconditioner has the layout's shifted tenants and no dense start"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "the problem, its start, its stop, its results and its operator"
     )]
     #[allow(clippy::too_many_lines, reason = "the iteration, turn for turn")]
-    pub fn solve(
+    pub fn solve<'p>(
         &mut self,
         held: &mut Held<'_>,
         step: &str,
-        diagonal: &impl DeviceSlice<f64>,
+        diagonal: impl Into<Preconditioner<'p>> + Copy,
         start: Start<'_>,
         (tolerance, max_iterations, below): (f64, usize, f64),
         (values, residuals): (&mut [f64], &mut [f64]),
@@ -423,6 +502,8 @@ impl Eigensolver<'_> {
             z,
             one,
             vendor,
+            shift,
+            h_shift: home_shift,
             h: home,
             h_z: home_z,
             h_info: home_info,
@@ -431,6 +512,7 @@ impl Eigensolver<'_> {
             m: kept_m,
         } = self;
         let (n, s, want, lk) = (*n, *subspace, values.len(), *layout_k);
+        let diagonal = diagonal.into();
         // The scalars' layout: the residuals' and corrections' squared
         // norms, `lk` each, S, `lk × lk`, and G's eigenvalues, ascending,
         // whose first k the read takes with them.
@@ -478,11 +560,11 @@ impl Eigensolver<'_> {
                     gpu.stream()
                         .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
                 }
-                if let Some(scale) = dense {
+                if let (Some(scale), Preconditioner::Fixed(diagonal)) = (dense, diagonal) {
                     // The all-pairs start: the preconditioner's diagonal off
                     // the unit vectors' indices, scaled to unit norm by the
                     // caller.
-                    let d = part(diagonal, 0, n);
+                    let d = part(&diagonal, 0, n);
                     let column = &mut part_mut(v, n * (k - 1), n);
                     gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, column, ni)?;
                     for &i in units {
@@ -674,64 +756,21 @@ impl Eigensolver<'_> {
                 ni,
             )?;
             dots(gpu, n, k, &*t, &mut part_mut(scalars, 0, k))?;
-            gpu.dgmm(
-                LEFT,
-                ni,
-                ki,
-                &part(&*t, 0, nk),
-                ni,
-                diagonal,
-                &mut part_mut(w, 0, nk),
-                ni,
-            )?;
-            dots(gpu, n, k, &*w, &mut part_mut(scalars, at_t, k))?;
-            for _ in 0..2 {
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    mi,
-                    ki,
-                    ni,
-                    1.0,
-                    &v_m,
-                    ni,
-                    &part(&*w, 0, nk),
-                    ni,
-                    0.0,
-                    &mut part_mut(projection, 0, m * k),
-                    mi,
-                )?;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
+            // A shifted preconditioner waits for θ: its corrections are
+            // formed after the read, in a turn of their own.
+            if let Preconditioner::Fixed(diagonal) = diagonal {
+                gpu.dgmm(
+                    LEFT,
                     ni,
                     ki,
-                    mi,
-                    -1.0,
-                    &v_m,
+                    &part(&*t, 0, nk),
                     ni,
-                    &part(&*projection, 0, m * k),
-                    mi,
-                    1.0,
+                    &diagonal,
                     &mut part_mut(w, 0, nk),
                     ni,
                 )?;
+                corrections(gpu, (n, m, k), &v_m, w, projection, scalars, (at_t, at_s))?;
             }
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ki,
-                ki,
-                ni,
-                1.0,
-                &part(&*w, 0, nk),
-                ni,
-                &part(&*w, 0, nk),
-                ni,
-                0.0,
-                &mut part_mut(scalars, at_s, k * k),
-                ki,
-            )?;
             let read = gpu
                 .stream()
                 .download(h, &part(&*scalars, 0, at_l + k))?
@@ -790,6 +829,52 @@ impl Eigensolver<'_> {
                     "{step}: {open} of {want} eigenpairs above the tolerance {tolerance:.1e} after \
                      {max_iterations} iterations, the largest |r| {largest:.3e}"
                 )));
+            }
+
+            // 2'. The shifted preconditioner's corrections, at this
+            // iteration's θ: `(d − θ_j)⁻¹` formed on the host, uploaded and
+            // applied a column a pair, and the corrections' norms and Gram
+            // matrix read with the upload.
+            if let Preconditioner::Shifted(d, floor) = diagonal {
+                let gpu = &*held.gpu(GPU0);
+                let p = shift
+                    .as_mut()
+                    .expect("a shifted solve has the layout's shifted tenants");
+                let mut h_p = home_shift
+                    .take()
+                    .expect("the shift's host end is home: no earlier read failed");
+                for j in 0..k {
+                    for (to, &di) in h_p[n * j..n * (j + 1)].iter_mut().zip(&d[..n]) {
+                        let e = di - lambda[j];
+                        *to = 1.0 / e.abs().max(floor).copysign(e);
+                    }
+                }
+                let up = gpu.stream().upload(&mut part_mut(p, 0, nk), h_p)?;
+                for j in 0..k {
+                    gpu.dgmm(
+                        LEFT,
+                        ni,
+                        1,
+                        &part(&*t, n * j, n),
+                        ni,
+                        &part(&*p, n * j, n),
+                        &mut part_mut(w, n * j, n),
+                        ni,
+                    )?;
+                }
+                let v_m = part(&*v, 0, n * m);
+                corrections(gpu, (n, m, k), &v_m, w, projection, scalars, (at_t, at_s))?;
+                let read = gpu
+                    .stream()
+                    .download(h, &part(&*scalars, 0, at_l))?
+                    .join(up)?;
+                let h_p;
+                (h, h_p) = turn_read!(read)?;
+                *home_shift = Some(h_p);
+                t2.copy_from_slice(&h[at_t..at_t + k]);
+                for q in 0..k {
+                    gram[k * q..k * (q + 1)].copy_from_slice(&h[at_s + k * q..at_s + k * (q + 1)]);
+                }
             }
 
             // 3. The new block: the unconverged corrections orthonormalized
@@ -1139,6 +1224,72 @@ fn dots(
     let (ni, mi, stride) = (n as i32, m as i32, n as i64);
     gpu.gemm_strided_batched(
         OP_T, OP_N, 1, 1, ni, 1.0, u, ni, stride, u, ni, stride, 0.0, into, 1, 1, mi,
+    )
+}
+
+/// The corrections `w = P r` (`n × k`, P applied) projected off V (`n × m`)
+/// twice, their squared norms before the projection into `scalars` at
+/// `at_t` and their Gram matrix after it at `at_s`: step 2's tail, for
+/// either preconditioner.
+fn corrections(
+    gpu: &GpuResources,
+    (n, m, k): (usize, usize, usize),
+    v_m: &Part<'_, f64>,
+    w: &mut impl DeviceSliceMut<f64>,
+    projection: &mut impl DeviceSliceMut<f64>,
+    scalars: &mut impl DeviceSliceMut<f64>,
+    (at_t, at_s): (usize, usize),
+) -> Status {
+    // In range: `new` refused an n × subspace past i32, and k and m are at
+    // most the subspace.
+    let (ni, mi, ki, nk) = (n as i32, m as i32, k as i32, n * k);
+    dots(gpu, n, k, &*w, &mut part_mut(scalars, at_t, k))?;
+    for _ in 0..2 {
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            ki,
+            ni,
+            1.0,
+            v_m,
+            ni,
+            &part(&*w, 0, nk),
+            ni,
+            0.0,
+            &mut part_mut(projection, 0, m * k),
+            mi,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            mi,
+            -1.0,
+            v_m,
+            ni,
+            &part(&*projection, 0, m * k),
+            mi,
+            1.0,
+            &mut part_mut(w, 0, nk),
+            ni,
+        )?;
+    }
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        ki,
+        ki,
+        ni,
+        1.0,
+        &part(&*w, 0, nk),
+        ni,
+        &part(&*w, 0, nk),
+        ni,
+        0.0,
+        &mut part_mut(scalars, at_s, k * k),
+        ki,
     )
 }
 
