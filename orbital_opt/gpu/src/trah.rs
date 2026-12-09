@@ -20,7 +20,10 @@
 //! order the variables' count + 1, is applied by one product of M a
 //! column, plus the gradient's row and column, and the [`Davidson`] finds
 //! its lowest eigenpair `(μ, (v₀, v))` from the unit vector of the head,
-//! preconditioned by `[1, the tail]`, to a residual `MICRO_SHARE` of the
+//! preconditioned by `[1, the tail]`, or, from a caller that hands M's
+//! diagonal on the host instead (the CASSCF), by the augmented Hessian's
+//! diagonal `[0, M's]` shifted by each iteration's Ritz value θ (the
+//! recipe's [`Preconditioner::Shifted`]), to a residual `MICRO_SHARE` of the
 //! caller's residual norm in at most `MAX_MICRO` products: the
 //! micro-iterations. `μ ≤ 0`, and below M's lowest eigenvalue, so
 //! `x = v / v₀ = −(M − μ)⁻¹ g` descends whatever M's inertia: past a
@@ -60,7 +63,8 @@
 //! **Host reads**: a Davidson's one an iteration (its own); and one after
 //! it, of the projected problem the step is searched in
 //! ([`Eigensolver::read_projected`]). Every BLAS coefficient is a host
-//! scalar; the one upload is the preconditioner's head, 1.0, once a run.
+//! scalar; the one upload is the preconditioner's head, 1.0, once a run
+//! (a shifted one is the Davidson's own, an iteration).
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result};
@@ -69,7 +73,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
-use fb_recipes::davidson::{Davidson, Eigensolver, Start, ascending, jacobi};
+use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start, ascending, jacobi};
 
 use crate::{GPU0, OP_N, OP_T};
 
@@ -153,6 +157,15 @@ impl TrahSpans {
         })
     }
 
+    /// The spans with what a shifted preconditioner's solve needs, after
+    /// the caller's in `dev` and `pin`: the Davidson's
+    /// ([`Davidson::shifted`]).
+    #[must_use]
+    pub fn shifted(mut self, dev: &mut Layout, pin: &mut Layout) -> Self {
+        self.davidson = self.davidson.shifted(dev, pin);
+        self
+    }
+
     /// The tenants, carved from `scratch` once a run.
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Trah<'a> {
         let dev = |span| scratch.device(GPU0, span);
@@ -164,6 +177,14 @@ impl TrahSpans {
             prec: dev(self.prec),
             h_values: scratch.pinned(GPU0, self.h_values),
             h_one: Some(scratch.pinned(GPU0, self.h_one)),
+            diagonal: {
+                #[allow(
+                    clippy::disallowed_macros,
+                    reason = "the augmented Hessian's diagonal's host copy, variables + 1 doubles"
+                )]
+                let diagonal = vec![0.0; self.variables + 1];
+                diagonal
+            },
         }
     }
 }
@@ -184,6 +205,9 @@ pub struct Trah<'a> {
     /// The preconditioner's head's host end, until the run's first solve
     /// uploads its 1.0.
     h_one: Option<PinnedScratch<'a, f64>>,
+    /// The augmented Hessian's diagonal, `[0, M's]`, on the host: a
+    /// shifted solve's.
+    diagonal: Vec<f64>,
 }
 
 /// A macro-iteration's Davidson, on the host; its subspace, which the
@@ -324,10 +348,14 @@ pub fn updated(radius: f64, step: &Scaled, ratio: f64) -> f64 {
 impl Trah<'_> {
     /// The macro-iteration at a reference at the caller's residual norm
     /// `norm`: its variables' `gradient` g on gpu0, M there the caller's
-    /// `op` and `diagonal` the preconditioner's tail on gpu0, M's inverted
-    /// diagonal; the Davidson over the augmented Hessian, preconditioned
-    /// by `[1, diagonal]`, each product one of `op`'s, fp64, a column at a
-    /// time (the module doc's "A macro-iteration"). `label` begins its
+    /// `op`, and `diagonal` the preconditioner's tail: a reference to M's
+    /// inverted diagonal on gpu0, the Davidson preconditioned by
+    /// `[1, diagonal]`; or [`Preconditioner::Shifted`] with M's diagonal on
+    /// the host, by `([0, diagonal] − θ)⁻¹` at each iteration's Ritz value
+    /// θ, the augmented Hessian's own diagonal shifted (a layout made
+    /// [`TrahSpans::shifted`]). The Davidson is over the augmented Hessian,
+    /// each product one of `op`'s, fp64, a column at a time (the module
+    /// doc's "A macro-iteration"). `label` begins its
     /// messages and [`Trah::within`]'s. The eigenpair's scalars; its
     /// subspace, which [`Trah::within`] searches, read into the solver.
     ///
@@ -335,15 +363,15 @@ impl Trah<'_> {
     /// An enqueue's, a read's or `op`'s failure; and the Davidson's
     /// stagnation, `Numerical`.
     #[debug_requires(
-        eq!(gradient.len(), self.variables) && eq!(diagonal.len(), self.variables),
+        eq!(gradient.len(), self.variables) && eq!(diagonal.into().len(), self.variables),
         "the gradient and the preconditioner's tail hold every variable"
     )]
-    pub fn solve(
+    pub fn solve<'p>(
         &mut self,
         held: &mut Held<'_>,
         label: &'static str,
         op: &mut impl LinearOperator,
-        (gradient, diagonal): (&Part<'_, f64>, &Part<'_, f64>),
+        (gradient, diagonal): (&Part<'_, f64>, impl Into<Preconditioner<'p>> + Copy),
         norm: f64,
     ) -> Result<Newton> {
         self.label = label;
@@ -352,18 +380,33 @@ impl Trah<'_> {
         // In range: the Davidson's contract held its `order` vectors' to
         // the i32.
         let voi = vo as i32;
-        // [1, the caller's tail]: the head's 1.0 uploaded once a run, the
-        // tail copied each macro-iteration.
-        let gpu = held.gpu(GPU0);
-        if let Some(mut h_one) = self.h_one.take() {
-            h_one[0] = 1.0;
-            drop(
+        // Fixed, [1, the caller's tail]: the head's 1.0 uploaded once a
+        // run, the tail copied each macro-iteration. Shifted, [0, M's
+        // diagonal] on the host, the augmented Hessian's.
+        let shifted = match diagonal.into() {
+            Preconditioner::Fixed(tail) => {
+                let gpu = held.gpu(GPU0);
+                if let Some(mut h_one) = self.h_one.take() {
+                    h_one[0] = 1.0;
+                    drop(
+                        gpu.stream()
+                            .upload(&mut part_mut(&mut self.prec, 0, 1), h_one)?,
+                    );
+                }
                 gpu.stream()
-                    .upload(&mut part_mut(&mut self.prec, 0, 1), h_one)?,
-            );
-        }
-        gpu.stream()
-            .copy_device(&mut part_mut(&mut self.prec, 1, vo), diagonal)?;
+                    .copy_device(&mut part_mut(&mut self.prec, 1, vo), &tail)?;
+                None
+            }
+            Preconditioner::Shifted(tail, floor) => {
+                self.diagonal[0] = 0.0;
+                self.diagonal[1..].copy_from_slice(&tail[..vo]);
+                Some(floor)
+            }
+        };
+        let preconditioner = match shifted {
+            Some(floor) => Preconditioner::Shifted(&self.diagonal, floor),
+            None => Preconditioner::from(&self.prec),
+        };
 
         let f = gradient;
         let mut residual = [0.0];
@@ -371,7 +414,7 @@ impl Trah<'_> {
         let solved = self.solver.solve(
             held,
             &format!("{label}'s micro-iterations"),
-            &self.prec,
+            preconditioner,
             Start::Units(&[0], None),
             (tolerance, MAX_MICRO, f64::NEG_INFINITY),
             (&mut self.h_values[..1], &mut residual),

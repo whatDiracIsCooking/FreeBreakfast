@@ -249,47 +249,55 @@ product's time on the C++ tree's cases.
 count, the gradient as a vector of that length and the preconditioner's
 tail, and its model is `q(x) = gᵀx + ½ xᵀMx` with no factor of the
 caller's. The CASSCF hands it n_pairs, g, H̃ as its `LinearOperator`, and
-1 / diag(H), |diag(H)| held off zero at 1e-8 (H's diagonal, not H̃'s: the
-CI's response to it is not built, and the C++ tree measured H's
-preconditioning well enough). Its augmented Hessian's Davidson takes the
+diag(H) on the host (H's diagonal, not H̃'s: the CI's response to it is
+not built, and the C++ tree measured H's preconditioning well enough),
+which the Davidson shifts (below). Its augmented Hessian's Davidson takes the
 micro-iterations, to `trah`'s residual and at most its `MAX_MICRO`
 products, and the step is searched in the Davidson's subspace by α, the
 level-shifted Newton step `x = −(H̃ − μ)⁻¹ g`, μ below H̃'s lowest
 eigenvalue, so it descends past a saddle along the negative curvature;
 `Trah::within` fits it to the trust radius with no further product.
 
-**The preconditioner keeps its sign** (#3215). μ lies below H̃'s lowest
-eigenvalue, so the exact diagonal preconditioner, `(diag(H) − μ)⁻¹`, is
-positive, and the signed one points a correction the wrong way where H's
-diagonal is negative, as it is at a state average's first two macro
-iterations (9 to 13 of `casscf_sa.toml`'s 131 pairs, |diag(H)| down to
-1e-5 against a largest of 95). There the second macro iteration's
-Davidson stops at `MAX_MICRO`; from the third on diag(H) is positive and
-over 1e-2, and it converges in 4 to 9 products. Neither fixed positive
-form was carried, measured on the `casscf*` examples and
-`mcscf/gpu/tests/solve_device.rs`' cases, the two preconditioners in one
-process on the same H̃ and g each macro iteration:
+**The preconditioner is shifted** (#3254): the augmented Hessian's
+diagonal `[0, diag(H)]` less each Davidson iteration's Ritz value θ,
+`(diag − θ)⁻¹`, Davidson's own form, each denominator held off zero at
+1e-8 with its sign kept (`fb_recipes::davidson::Preconditioner::Shifted`,
+which `Trah::solve` takes in place of the tail). At the start θ is 0 and
+it is the signed `1 / diag(H)`; once θ falls below the diagonal it is
+positive, as the exact one at μ, which lies below H̃'s lowest eigenvalue,
+is. The diagonal is indefinite at a state average's first macro
+iterations (9 to 11 of `casscf_sa.toml`'s 131 pairs negative, |diag(H)|
+down to 1e-4 against a largest of 95), and there the fixed signed
+`1 / diag(H)` stopped at `MAX_MICRO`. Against it, in one process on the
+same H̃ and g each macro iteration, the shifted one taken:
 
-- **`1 / max(|diag(H)|, 1e-2)`** converges `casscf_sa.toml`'s second macro
-  iteration in 12 products (residual 3.3e-3 against 4.4e-3, the signed
-  one's 5.7e-2 at the cap), `casscf.toml`'s first in 8 against 16, and
-  over whole solves of the cc-pVDZ cases takes the same macro iterations
-  or fewer and up to 29% fewer products, each energy the same to 1e-12.
-  But it can converge on a pair above the lowest when the lowest is
-  nearly orthogonal to g (`casscf_dw.toml`'s second macro iteration, μ
-  −5.5e-3 against the signed one's −4.1e-2, an upper bound on the
-  lowest), and at its solution of `casscf_sa_gradient.toml`, the same
-  energy to 1e-12, the Z-vector's `pcg` meets `p·Ap < 0` (−8.5e-20 at
-  ‖r‖ 7.4e-10, sweep 14) where the signed one's converges in 14 products
-  to 9.4e-12; `casscf_dw_gradient.toml` the same. A floor of 1e-8 leaves
-  the cap.
-- **The signed one floored at 1e-2** takes `casscf_sa.toml` to a higher
-  solution, −75.952016 hartree against −75.955972.
+| Example | Products a solve, fixed → shifted | Macro iterations at `MAX_MICRO`, fixed → shifted |
+|---|---|---|
+| `casscf.toml` | 46 → 34 | 1 (the first, 16 → 6) → 0 |
+| `casscf_sa.toml` | 81 → 55 | 2 (the second, 16 → 5; the third, 16 → 8) → 0 |
+| `casscf_dw.toml` | 81 → 65 | 1 (the third, 16 → 6) → 0 |
+| `casscf_gradient.toml` | 53 → 41 | 1 → 0 |
+| `casscf_sa_gradient.toml`, `casscf_dw_gradient.toml`, `casscf_nac.toml`, `casscf_dw_nac.toml` | 25 to 28 → one fewer | 0 → 0 |
 
-The form that keeps both is the Davidson's own, `(diag(H) − θ)⁻¹` at each
-iteration's Ritz value θ: the signed one at the start, where θ is 0, and
-positive once θ is below the diagonal. It needs `trah`'s solve to hand
-the Davidson a shift.
+Whole solves with either take the same macro iterations to the same
+energy, to 1e-12 (dynamic weights' to 2e-9, within their own run-to-run
+spread of 6e-9, `WEIGHTS_TOL` holding the weights to 1e-8), and each
+Z-vector converges (`casscf_sa_gradient.toml`'s in 14 products to
+4.8e-11, `casscf_nac.toml`'s in 15 to 2.5e-11). Near convergence, where
+diag(H) is positive and well above θ, the two take the same products to
+the same μ.
+
+A Davidson from the head's unit vector can still converge on a pair
+above the lowest while θ is above part of the diagonal: `casscf_sa.toml`'s
+second macro iteration converges at μ −6.2e-3, where the fixed one's
+capped Ritz value, an upper bound on the lowest, is −5.1e-2. The trust
+region and the energy's rejection hold the step, and the solve reaches
+the same solution. #3215 measured the fixed positive forms that did not
+keep it: `1 / max(|diag(H)|, 1e-2)` converged there too, but at its
+solution of `casscf_sa_gradient.toml` and `casscf_dw_gradient.toml` the
+Z-vector's `pcg` met `p·Ap < 0`; the signed one floored at 1e-2 took
+`casscf_sa.toml` to a higher solution, −75.952016 hartree against
+−75.955972.
 
 **The trial** is C exp(κ(x)). Its weighted energy needs the next
 iteration's integrals and CI, so the trial is the next macro iteration's

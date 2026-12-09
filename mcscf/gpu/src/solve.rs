@@ -30,8 +30,9 @@
 //!    subspace at [`SHRINK`] of its length ([`Trah::within`]), with no new
 //!    product.
 //! 6. **The step**: [`Trah::solve`] over [`RelaxedHessian`], H̃, the
-//!    gradient g and the preconditioner `1 / diag(H)`, |diag(H)| held off
-//!    zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
+//!    gradient g and H's diagonal, the Davidson's preconditioner
+//!    `(diag − θ)⁻¹` at each iteration's Ritz value θ, its denominator held
+//!    off zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
 //!    `C exp(κ(x))` ([`rotation::exp`]). An accepted trial sets the radius
 //!    by [`updated`] from the ratio of the actual change to the model's
 //!    `q`, which carries no factor: g and H̃ are the energy's own
@@ -88,6 +89,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpans, updated};
 use fb_recipes::LinearOperator;
+use fb_recipes::davidson::Preconditioner;
 
 use crate::dynamic_weights::DynamicWeights;
 use crate::fock::{self, Matrices};
@@ -122,7 +124,8 @@ const CI_ROUNDOFF: f64 = 1e-14;
 /// The CI's most Davidson iterations a solve, the C++ tree's.
 const CI_ITERATIONS: usize = 100;
 
-/// The preconditioner's denominator, |diag(H)|, held off zero at this.
+/// The preconditioner's denominator, |diag(H) − θ| at the Davidson's Ritz
+/// value θ, held off zero at this.
 const DIAGONAL_FLOOR: f64 = 1e-8;
 
 /// With dynamic weights, the largest change of a weight over the last
@@ -328,7 +331,6 @@ pub struct Spans {
     fock_matrices: [Span<f64>; 4],
     fock: Span<f64>,
     store: Span<f64>,
-    inverse: Span<f64>,
     kappa: Span<f64>,
     exp: Span<f64>,
     rotation: Span<f64>,
@@ -423,7 +425,7 @@ impl Spans {
         let solver = Solver::new(device, pinned, sigma, (alpha, beta), r, &mut lwork)?;
         let response = Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1));
         let rotation = rotation::scratch_len(m, &mut lwork)?;
-        let trah = TrahSpans::new(device, pinned, count, &mut lwork)?;
+        let trah = TrahSpans::new(device, pinned, count, &mut lwork)?.shifted(device, pinned);
         let blocks = [n_core, m - n_core - a].into_iter().filter(|&k| k > 0);
         let canonical_work = syevd_lwork(blocks, &mut lwork)?.max(1);
         Ok(Spans {
@@ -440,7 +442,6 @@ impl Spans {
             fock_matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
             fock: device.span(fock::scratch_len(n, m, a)),
             store: device.span(hessian::store_len(n, m, n_core, a)),
-            inverse: device.span(count),
             kappa: device.span(m * m),
             exp: device.span(m * m),
             rotation: device.span(rotation),
@@ -493,7 +494,6 @@ impl Spans {
             fock_matrices: self.fock_matrices.map(dev),
             fock: dev(self.fock),
             store: dev(self.store),
-            inverse: dev(self.inverse),
             kappa: dev(self.kappa),
             exp: dev(self.exp),
             rotation: dev(self.rotation),
@@ -542,7 +542,6 @@ pub struct Tenants<'a> {
     fock_matrices: [DeviceScratch<'a, f64>; 4],
     fock: DeviceScratch<'a, f64>,
     store: DeviceScratch<'a, f64>,
-    inverse: DeviceScratch<'a, f64>,
     kappa: DeviceScratch<'a, f64>,
     exp: DeviceScratch<'a, f64>,
     rotation: DeviceScratch<'a, f64>,
@@ -1047,9 +1046,7 @@ impl<'t> Tenants<'t> {
             gammas,
             fock_matrices,
             store,
-            inverse,
             h_hessian,
-            h_gradient,
             ..
         } = self;
         let into = active_space_into((integrals, ppaa, papa), m, a);
@@ -1065,14 +1062,9 @@ impl<'t> Tenants<'t> {
             &fock,
             (store, home(h_hessian, "Hessian")),
         )?;
-        // 1 / diag(H), |diag(H)| held off zero, uploaded through g's end.
-        let mut up = home(h_gradient, "gradient");
-        for (to, d) in up.iter_mut().zip(&host[..s.count]) {
-            *to = 1.0 / d.abs().max(DIAGONAL_FLOOR).copysign(*d);
-        }
-        *h_hessian = Some(host);
-        let stream = held.gpu(GPU0).stream();
-        *h_gradient = Some(turn_read!(stream.upload(inverse, up)?)?);
+        // H's diagonal on the host, the Davidson's shifted
+        // preconditioner's: kept here until the solve, then home.
+        let diagonal = host;
         let mut relaxed = RelaxedHessian::new(
             hessian,
             held,
@@ -1104,9 +1096,14 @@ impl<'t> Tenants<'t> {
             held,
             "mcscf: TRAH",
             &mut counted,
-            (&gradient, &part(&*inverse, 0, s.count)),
+            (
+                &gradient,
+                Preconditioner::Shifted(&diagonal[..s.count], DIAGONAL_FLOOR),
+            ),
             point.norm,
-        )?;
+        );
+        *h_hessian = Some(diagonal);
+        let newton = newton?;
         Ok((newton, products))
     }
 

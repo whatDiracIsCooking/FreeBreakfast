@@ -996,7 +996,9 @@ GPUs onto one of them.
   (`fb_recipes::davidson`: one turn an iteration, the norms, S and the Ritz values with
   the new block's transform, its projected problem diagonalized on gpu0;
   above a subspace of 64, where that is syevd's, the flag's download is
-  joined too). It stays open across the BLAS
+  joined too; with a shifted preconditioner an unconverged iteration's
+  corrections take a second turn, the preconditioner formed at the read's
+  Ritz values going up joined with it). It stays open across the BLAS
   calls because they take the guard's resources shared ("One handle set
   per GPU, under its lock"); a call that takes the guards mutably, such as
   a J/K pass, ends it, so a loop puts such a call between turns.
