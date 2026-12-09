@@ -662,7 +662,7 @@ setup, budget mode and execute mode:
 |---|---|---|---|---|---|---|---|---|---|
 | water (3 atoms) | 24 / 116 / 5 | 0.029 s | 0.17 s | 0.055 s | 0.010 s | 0.63 s | 0.15 s | 0.001 s | 2.1 s |
 | benzene (12 atoms) | 114 / 558 / 21 | 0.16 s | 2.56 s | 0.77 s | 0.31 s | 15.6 s | 5.07 s | 0.010 s | 25.6 s |
-| gly5 (38 atoms), `[eri] mem_per_gpu = 4 GiB`, RTX A6000 | 379 / 1861 / 80 | 2 iterations, seeded | 308 s | not reached | 13.2 s | over 1,640 s, stopped; alone at 40 GiB, over 2,355 s, stopped in E1's fit terms (#3032) | 1,639 s | not reached | stopped at 3,600 s |
+| gly5 (38 atoms), `[eri] mem_per_gpu = 4 GiB`, RTX A6000 | 379 / 1861 / 80 | 2 iterations, seeded | 308 s | not reached | 13.2 s | over 1,640 s, stopped; alone at 40 GiB, about 4,980 s, E1's fit terms about 4,070 s of it, one walk timed and the other its double (#3041) | 1,639 s | not reached | stopped at 3,600 s |
 
 Benzene's `df_cubic` and `cubic_response` by group:
 
@@ -767,6 +767,42 @@ c against every y of the 114, with the row-dots and the host's Coulomb
 metric parts, outlast E2's explicit pass by more than 1.7×, where at
 benzene they were the smallest group, 1.32 s against E2's 11.1 s.
 
+#3041 timed E1's fit terms by part, the release binary at 909e4d93 plus its
+`debug` lines (`log_level = "debug"`), on the same card under its lock,
+at the same keys with `[hessian_shell]` and `[metric]` loaded, stopped at
+a 60-minute cap in the exchange walk. Each part is the gap between two of
+the step's lines, each logged and flushed as its part ends; a walk's line
+follows its download, so it holds the device's time:
+
+| gly5, `df_cubic` alone, one run of 114 coordinates | Time |
+|---|---|
+| E3's fit part | 65.5 s |
+| E2 | 850.0 s |
+| E1: the exchange metric's row-dots on gpu0 | 30.9 s |
+| E1: Coulomb's stores `d^y ⊗ δ_ij` filled and uploaded | 1.3 s |
+| E1: Coulomb's `three_center_walk` | **2,017.6 s** |
+| E1: Coulomb's host metric parts | 0.17 s |
+| E1: exchange's `three_center_walk` | stopped at the cap; the same shape, so about 2,018 s |
+| E1's fit terms | about 4,070 s |
+| `df_cubic` | about 4,980 s |
+
+The walks are all of E1. A walk takes its widest block of stores at one
+left factor, then the widest block of left factors beside it, within the
+ERI buffer, about 1.59 GB here: the plan's 2.51 GiB `eri` row less B's
+resident rows and L. At gly5 (k = n_occ = 80, a largest aux atom of 70
+functions) a store's spans are about 20.8 MB and a left factor's 17.2 MB,
+so a block is 63 stores at one left factor, and a walk 114 × 2 = 228
+blocks, where benzene's is one. Each block forms X (`ssxeri3`, every aux
+atom) and `X_k R` again, and each left factor's block the store side
+(`Y = S Rᵀ`, `Z = S U`) again, so the walk's count, `2 k n_ao n_aux
+(3 n_ao (n_c + 1) + 3 n_c n_s + 4 k n_s)`, about 2.3e13 flops at one
+block, is about `2 k n_ao n_aux (3 n_ao (n_c + 228) + 3 n_c n_s + 114 ·
+4 k n_s)`, 5.2e14, beside 228 `ssxeri3` sweeps: 2,017.6 s is about
+260 GF/s of it, near half the card's fp64 peak, where the one-block count
+would be 12 GF/s. From benzene's walk the one-block count grows 446×, the
+blocked one 9,900×; the time grew about 3,060×, benzene's small gemms
+running further from the card's peak.
+
 #3025 timed `cubic_response` again with the key unset, on the same card
 and keys, its Hessian chain loaded from a seeded run's files: E0's fit
 terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
@@ -786,8 +822,13 @@ terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
   since #3025, below); the CPHF
   at 1e-10 is third, 294 s. Alone in one run (#3032), `df_cubic`'s E1
   fit terms lead, past 1,437 s unfinished, then E2's explicit pass,
-  852 s, and E3's, 66 s; why E1's walks outgrow benzene's 1.32 s so far
-  is the next run's.
+  852 s, and E3's, 66 s. Timed to the end (#3041), E1's fit terms are
+  about 4,070 s, two `three_center_walk` calls of 2,018 s each, and
+  `df_cubic` about 4,980 s, the longest group of the cubic at gly5. The
+  walk is 228 blocks there, one left factor a block, and forms X and the
+  store side again each block ("What a run measured"); restructuring it
+  (the aux atom outermost, or square blocks, or a buffer that holds every
+  left factor) is #3045.
 - **gly5's plan.** The packer overlaps the scratch of steps that hold
   the manager's lock (#2837), `df_cubic`'s and `cubic_response`'s among
   them, and the whole cubic plan for gly5 now fits the RTX 3080's device
