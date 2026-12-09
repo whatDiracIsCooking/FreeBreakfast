@@ -36,6 +36,7 @@ use crate::steps::casscf::gradient::df::CasscfDfGradientOutput;
 use crate::steps::casscf::gradient::nac::CasscfNacOutput;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 use crate::steps::casscf::gradient::sum::CasscfGradientOutput;
+use crate::steps::casscf::hessian::CasscfDfHessianOutput;
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
 use crate::steps::ccsd::gradient::{
     CcsdDensityOutput, CcsdDfGradientOutput, CcsdGradientOutput, CcsdLambdaOutput,
@@ -987,6 +988,7 @@ pub struct MainBus {
     pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
     pub(crate) casscf_gradient: Slot<CasscfGradientOutput>,
     pub(crate) casscf_nac: Slot<CasscfNacOutput>,
+    pub(crate) casscf_df_hessian: Slot<CasscfDfHessianOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1188,6 +1190,7 @@ impl MainBus {
             casscf_df_gradient: Slot::new(),
             casscf_gradient: Slot::new(),
             casscf_nac: Slot::new(),
+            casscf_df_hessian: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),

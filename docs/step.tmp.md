@@ -647,7 +647,8 @@ gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 `hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
 so (#3064, #3067), as are the CASSCF gradient's `casscf_df_gradient` and
 `casscf_gradient` (#3087), `casscf_response` (#3088; its dynamically
-weighted solves #3090) and `casscf_nac` (#3091). The bus says which
+weighted solves #3090) and `casscf_nac` (#3091), and the CASSCF
+Hessian's `casscf_df_hessian` (#3107). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.

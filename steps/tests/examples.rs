@@ -1699,8 +1699,12 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 }
 
 /// The keys no example can set beside the key it shows in a comment
-/// instead: `input` names a previous run's directory, which must exist.
-const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
+/// instead: `input` names a previous run's directory, which must exist;
+/// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
+/// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
+/// then sets.
+const SHOWN_IN_A_COMMENT: [&str; 3] =
+    ["input", "casscf_df_hessian.load", "casscf_df_hessian.write"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

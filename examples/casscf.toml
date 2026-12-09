@@ -29,3 +29,8 @@ max_cycle = 50         # default 50: macro iterations, rejected ones included
 start = "scf"          # default "scf"; "input": an earlier run's casscf_orbitals.npy and casscf_ci.npy from input
 load = false           # load: read the files from the input; write: them, on by default
 write = true
+
+# [casscf_df_hessian]: the CASSCF Hessian's first step's files, off by default,
+# once [hessian] beside [casscf] plans it (#3108); no plan holds it yet:
+# load = false   # read E_xy's pieces and the first-order stacks from the input
+# write = false  # write them at the step's end
