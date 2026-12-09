@@ -386,6 +386,7 @@ dependencies = [
  "fb-integrals",
  "fb-integrals-host",
  "fb-io",
+ "fb-recipes",
  "serde_json",
 ]
 

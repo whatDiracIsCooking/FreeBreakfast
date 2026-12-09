@@ -1,0 +1,733 @@
+//! A (state-averaged) CASSCF's exact orbital Hessian at fixed CI, on gpu0:
+//! the port of the density-fitted overload of
+//! `cpp-final:src/response/hessian`, over the SCF's `EriManager`
+//! (`docs/casscf.md`, "Orbitals, pairs and conventions"). H is the second
+//! derivative of `E(C exp(κ(x)))` at `x = 0` with the RDMs fixed, in the
+//! packed coordinate of the gradient [`fock::build`](crate::fock::build) leaves:
+//!
+//! ```text
+//! E(C exp(κ(x))) = E + g·x + ½ xᵀ H x + O(x³)
+//! ```
+//!
+//! so it is **twice** PySCF's `mc1step.gen_g_hop` `h_op` and `h_diag`, as
+//! g is twice that function's g. [`Hessian`] is its product, a
+//! [`fb_recipes::LinearOperator`] over the packed pairs, and
+//! [`Hessian::new`] leaves its diagonal on the host for a preconditioner.
+//!
+//! **The product** is `gen_g_hop`'s `h_op`, term by term. With D the
+//! 1-RDM (2 on the core diagonal, γ on the active block), `h = Cᵀ h C`,
+//! `V^c = F^I − h`, `V^a = F^A`, F the generalized Fock and κ = κ(x), an
+//! `n_mo × n_mo` X₂ is built and `H x = 2 (X₂ − X₂ᵀ)` packed:
+//!
+//! | Term of X₂ | Rows, columns | From |
+//! |---|---|---|
+//! | `h κ D` | all, occupied | two gemms, D's occupied columns |
+//! | `−½ (F + Fᵀ) κ` | all | two gemms |
+//! | `2 κ[core, rot] (V^c + V^a)[rot, :]` | core, all | three gemms |
+//! | `γ κ[act, :] V^c` | active, all | three gemms |
+//! | `H_act vec(κ[:, act])` | all, active | one gemv |
+//! | `γ C_actᵀ (2 J − K)[D₃] C` | active, all | the pass, then three gemms |
+//! | `C_coreᵀ (2 J − K)[2 D₃ + D₄] C_rot` | core, active and virtual | the pass, then two gemms |
+//!
+//! rot is `[n_core, n_mo)`. `H_act[(p, u), (r, v)] = Σ_wx (pr|wx) Γ_wxuv +
+//! (pw|rx) (Γ_uwxv + Γ_wuxv)` is `gen_g_hop`'s `hdm2`, an `(n_mo n_act)²`
+//! matrix built once by [`Hessian::new`]: for each v, one strided-batched
+//! gemm over r of ppaa's rows against Γ's columns, and one of papa's
+//! against `Γ_uwxv + Γ_wuxv`, gathered by a `geam` a block. `D₃ = C_core
+//! κ[core, rot] C_rotᵀ` and `D₄ = C_act γ κ[act, :] Cᵀ`, each plus its
+//! transpose, are `update_jk_in_ah`'s transition densities.
+//!
+//! **One J/K pass a column, of two factored densities.** The core–virtual
+//! block of H holds `(ai|bj)`-type integrals over two core and two
+//! non-active indices, which no ppaa or papa carries, so a product with a
+//! core takes the J and K of D₃ and of `D′ = 2 D₃ + D₄`. Both are
+//! [`Density::Shared`] against the occupied orbitals `C_occ = C[:, :n_occ]`:
+//! `D₃ = L₃ C_occᵀ + C_occ L₃ᵀ` with `L₃ = [C_rot κ[core, rot]ᵀ, 0]`, and
+//! `D′ = L′ C_occᵀ + C_occ L′ᵀ` with `L′ = [2 C_rot κ[core, rot]ᵀ,
+//! C (γ κ[act, :])ᵀ]`, so the pass half-transforms B by `C_occ` once for
+//! both, and each sum is `2 J − K` of its density. `n_core = 0` makes no
+//! pass.
+//!
+//! **The diagonal** is `gen_g_hop`'s `h_diag`, assembled on the host in
+//! O(pairs) from what the one read brings down: the diagonals of h, F^I,
+//! F^A and F, γ and Γ, the diagonals of ppaa's and papa's blocks
+//! (`(pp|uv)` and `(pu|pv)`, whence `hdm2`'s diagonal and `jkcaa`), and
+//! `6 (pi|pi) − 2 (pp|ii)` over every p and core i, the diagonal of
+//! `Cᵀ (6 K_i − 2 J_i) C` from one J/K pass of each core orbital's
+//! density in turn, so the manager's least is the product's.
+//!
+//! | C++ (`cpp-final:src/response/hessian`) | Rust |
+//! |---|---|
+//! | the density-fitted `Hessian::create` | [`Hessian::new`] |
+//! | `Hessian::apply` | [`Hessian`]'s [`LinearOperator::apply`] |
+//! | `Hessian::size` | [`Pairs::count`] |
+//! | `Hessian::diagonal` | the head of [`Hessian::new`]'s host |
+//! | the integral-direct `create`, the screens, the block J and K | not ported: the DF manager alone (`docs/casscf.md`, "The decisions"), a column a pass |
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_core::error_handling::{Result, Status};
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
+use fb_recipes::LinearOperator;
+use std::ops::DerefMut;
+
+use crate::fock::Matrices;
+use crate::orbital_pairs::Pairs;
+use crate::{OP_N, OP_T};
+
+/// The device store [`Hessian::new`] takes, in doubles, at `n_ao` AOs,
+/// `n_mo` orbitals, `n_core` core and `n_act` active ones: what the
+/// operator keeps, `Cᵀ h C` and `H_act` (`n_mo² (1 + n_act²)`), then the
+/// scratch its build and each product share, the larger of the two.
+#[must_use]
+pub fn store_len(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize {
+    let (n, m, a) = (n_ao, n_mo, n_act);
+    let n_occ = n_core + a;
+    let build = n * n + n * m + pieces_len(m, n_core, a) + a * a * a * a;
+    let product = 2 * m * m + m * n_occ + a * m + 2 * n * n_occ + 2 * n * n + n * m;
+    m * m * (1 + a * a) + build.max(product)
+}
+
+/// The host [`Hessian::new`] takes, in doubles: what its one read brings
+/// down, then the diagonal over the pairs.
+#[must_use]
+pub fn host_len(n_mo: usize, n_core: usize, n_act: usize) -> usize {
+    let count = n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act);
+    pieces_len(n_mo, n_core, n_act) + count
+}
+
+/// What the diagonal's read brings down: four diagonals of `n_mo`, γ, Γ,
+/// `6 (pi|pi) − 2 (pp|ii)` and the two diagonals of ppaa's and papa's
+/// blocks.
+fn pieces_len(m: usize, n_core: usize, a: usize) -> usize {
+    4 * m + a * a + a * a * a * a + m * n_core + 2 * m * a * a
+}
+
+/// The orbital Hessian at fixed CI at one point (the module's doc), and
+/// its product as a [`LinearOperator`] of order [`Pairs::count`]: each
+/// column a [`EriManager::build_jk`] pass of two densities when there is
+/// a core, with the GPU guards and the manager's in the `held` the solver
+/// hands it, and everything else on gpu0's stream.
+pub struct Hessian<'a> {
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    basis: &'a BasisSet,
+    pairs: Pairs,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    c: Part<'a, f64>,
+    gamma: Part<'a, f64>,
+    fock: &'a Matrices<'a>,
+    /// `Cᵀ h C`, then `H_act`.
+    own: PartMut<'a, f64>,
+    scratch: PartMut<'a, f64>,
+}
+
+impl<'a> Hessian<'a> {
+    /// The Hessian at the orbitals `c` and the weighted RDMs `gamma` and
+    /// `gamma2`, returned with `host`, the diagonal over the pairs in its
+    /// first [`Pairs::count`] elements in the packed order. `c`, `h`, the
+    /// RDMs, `n_core` and `n_act` are as for [`fock::build`](crate::fock::build); `integrals`
+    /// are [`EriManager::active_space`]'s at the same C, of which ppaa and
+    /// papa are read here and not kept; `fock` is [`fock::build`](crate::fock::build)'s at the
+    /// same point, which the products read, as they read `c` and `gamma`.
+    ///
+    /// Each J/K pass, here and in every product, is the manager's over
+    /// every GPU, as for [`EriManager::build_jk`]: the manager made at a
+    /// `least` holding
+    /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2, ring))`, a pass of
+    /// two left factors of `n_occ = n_core + n_act` columns, each with its
+    /// own sum. Everything else is enqueued on gpu0's stream; `store` is
+    /// [`store_len`] long and the operator keeps it, and the one read is
+    /// the diagonal's, into `host`, [`host_len`] long.
+    ///
+    /// # Errors
+    /// A pass's, an enqueue's or the read's failure; `InvalidConfig` or
+    /// `Unsupported` from [`Pairs::new`].
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere, as for
+    /// [`EriManager::build_jk`].
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao))
+            && fits_i32!(n_mo.checked_mul(n_mo).and_then(|x| x.checked_mul(n_act * n_act))),
+        "n_ao² and n_mo² n_act² are 32-bit extents"
+    )]
+    #[debug_requires(
+        eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(c.len(), dims.n_ao * n_mo),
+        "h is n_ao × n_ao and C n_ao × n_mo"
+    )]
+    #[debug_requires(
+        eq!(integrals.ppaa.len(), n_mo * n_mo * n_act * n_act)
+            && eq!(integrals.papa.len(), n_mo * n_mo * n_act * n_act),
+        "ppaa and papa are n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(gamma.len(), n_act * n_act) && eq!(gamma2.len(), n_act * n_act * n_act * n_act),
+        "γ is n_act² and Γ n_act⁴"
+    )]
+    #[debug_requires(
+        eq!(fock.inactive.len(), n_mo * n_mo)
+            && eq!(fock.active.len(), n_mo * n_mo)
+            && eq!(fock.generalized.len(), n_mo * n_mo),
+        "F^I, F^A and F are n_mo × n_mo"
+    )]
+    #[debug_requires(
+        le!(store_len(dims.n_ao, n_mo, n_core, n_act), store.len())
+            && le!(host_len(n_mo, n_core, n_act), host.len()),
+        "the store holds store_len and host host_len"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the orbitals, the integrals, the RDMs, the Fock and the store"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the build, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn new<H>(
+        manager: &'a EriManager,
+        (dims, basis): (&'a EriDims, &'a BasisSet),
+        held: &mut Held<'_>,
+        (h, c, n_mo): (Part<'_, f64>, Part<'a, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        integrals: &ActiveSpaceInto<'_>,
+        (gamma, gamma2): (Part<'a, f64>, Part<'_, f64>),
+        fock: &'a Matrices<'a>,
+        (store, host): (&'a mut impl DeviceSliceMut<f64>, H),
+    ) -> Result<(Self, H)>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let pairs = Pairs::new(n_mo, n_core, n_act)?;
+        let (n, m, a, nc) = (dims.n_ao, n_mo, n_act, n_core);
+        let (m2, a2) = (m * m, a * a);
+        let (mut own, mut scratch) = split_at_mut(store, m2 * (1 + a2));
+        // The extents the BLAS takes, each within the contracts' i32.
+        let (ni, mi, ai) = (n as i32, m as i32, a as i32);
+        let (mut s, mut rest) = split_at_mut(&mut scratch, n * n);
+        let (mut y, mut rest) = split_at_mut(&mut rest, n * m);
+        let (mut pieces, mut big) = split_at_mut(&mut rest, pieces_len(m, nc, a));
+        let mut big = part_mut(&mut big, 0, a2 * a2);
+        let (mut h_mo, mut h_act) = split_at_mut(&mut own, m2);
+        let gpu = held.gpu(0);
+
+        // Cᵀ h C.
+        gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut y, ni)?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &y, ni, 0.0, &mut h_mo, mi,
+        )?;
+
+        // Γ_uwxv + Γ_wuxv at (w + a x) + a² (u + a v): block (x, v) of
+        // Γ is S_wu = Γ_wuxv, so S + Sᵀ lands at rows w, columns u.
+        for v in 0..a {
+            for x in 0..a {
+                let s = part(&gamma2, a2 * (x + a * v), a2);
+                let at = a * x + a2 * a * v;
+                let len = big.len() - at;
+                gpu.geam(
+                    OP_N,
+                    OP_T,
+                    ai,
+                    ai,
+                    1.0,
+                    &s,
+                    ai,
+                    1.0,
+                    &s,
+                    ai,
+                    &mut part_mut(&mut big, at, len),
+                    (a2) as i32,
+                )?;
+            }
+        }
+        // H_act's block v, (p, u, r) at p + m u + m a r: over r, ppaa's
+        // rows (p, r) against Γ's columns (u, v), then papa's against
+        // the gathered sum.
+        for v in 0..a {
+            let mut block = part_mut(&mut h_act, m2 * a * v, m2 * a);
+            for (integral, rdm, beta) in [
+                (&integrals.ppaa, part(&gamma2, a2 * a * v, a2 * a), 0.0),
+                (&integrals.papa, part(&big, a2 * a * v, a2 * a), 1.0),
+            ] {
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    mi,
+                    ai,
+                    ai * ai,
+                    1.0,
+                    integral,
+                    (m2) as i32,
+                    m as i64,
+                    &rdm,
+                    ai * ai,
+                    0,
+                    beta,
+                    &mut block,
+                    mi,
+                    (m * a) as i64,
+                    mi,
+                )?;
+            }
+        }
+
+        // The pieces: the diagonals at a stride of n_mo + 1, γ and Γ.
+        let diagonal = (m + 1) as i32;
+        for (i, matrix) in [&h_mo, &fock.inactive, &fock.active, &fock.generalized]
+            .into_iter()
+            .enumerate()
+        {
+            let from = part(matrix, 0, m2);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                1,
+                mi,
+                1.0,
+                &from,
+                diagonal,
+                0.0,
+                &from,
+                diagonal,
+                &mut part_mut(&mut pieces, i * m, m),
+                1,
+            )?;
+        }
+        let mut at = 4 * m;
+        for rdm in [&gamma, &gamma2] {
+            let len = rdm.len();
+            gpu.stream()
+                .copy_device(&mut part_mut(&mut pieces, at, len), rdm)?;
+            at += len;
+        }
+        // ppaa's and papa's block diagonals, past 6 K − 2 J's place.
+        let blocks = at + m * nc;
+        for (k, integral) in [&integrals.ppaa, &integrals.papa].into_iter().enumerate() {
+            for b in 0..a2 {
+                let from = part(integral, m2 * b, m2);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    1,
+                    mi,
+                    1.0,
+                    &from,
+                    diagonal,
+                    0.0,
+                    &from,
+                    diagonal,
+                    &mut part_mut(&mut pieces, blocks + m * (b + a2 * k), m),
+                    1,
+                )?;
+            }
+        }
+
+        // 6 (pi|pi) − 2 (pp|ii): of each core orbital's D = 2 C_i C_iᵀ,
+        // the pass's 3 K − J, then diag(Cᵀ S C) by a batch of dots.
+        for i in 0..nc {
+            manager.build_jk(
+                dims,
+                basis,
+                held,
+                (&[Density::Occupied(part(&c, n * i, n), 1)], false),
+                &mut [JkSum {
+                    j: &[-1.0],
+                    k: &[3.0],
+                    into: part_mut(&mut s, 0, n * n),
+                }],
+            )?;
+            let gpu = held.gpu(0);
+            gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &s, ni, &c, ni, 0.0, &mut y, ni)?;
+            gpu.gemm_strided_batched(
+                OP_T,
+                OP_N,
+                1,
+                1,
+                ni,
+                1.0,
+                &c,
+                ni,
+                n as i64,
+                &y,
+                ni,
+                n as i64,
+                0.0,
+                &mut part_mut(&mut pieces, at + m * i, m),
+                1,
+                1,
+                mi,
+            )?;
+        }
+
+        // The one read, and the diagonal on the host.
+        let len = pieces.len();
+        let mut host = turn_read!(held.gpu(0).stream().download(host, &pieces)?)?;
+        let (got, rest) = host.split_at_mut(len);
+        let count = pairs.count();
+        diagonal_of(&pairs, (m, nc, a), got, &mut rest[..count]);
+        host.copy_within(len..len + count, 0);
+        Ok((
+            Hessian {
+                manager,
+                dims,
+                basis,
+                pairs,
+                n_mo,
+                n_core,
+                n_act,
+                c,
+                gamma,
+                fock,
+                own,
+                scratch,
+            },
+            host,
+        ))
+    }
+
+    /// `y = H x` for one packed column (the module's table).
+    #[allow(clippy::too_many_lines, reason = "the product, term by term")]
+    fn product(
+        &mut self,
+        held: &mut Held<'_>,
+        x: &Part<'_, f64>,
+        out: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let (n, m, nc, a) = (self.dims.n_ao, self.n_mo, self.n_core, self.n_act);
+        let (no, nr, m2) = (nc + a, m - nc, m * m);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (ni, mi, ci, ai, oi, ri) = (
+            n as i32, m as i32, nc as i32, a as i32, no as i32, nr as i32,
+        );
+        let (c, gamma) = (self.c, self.gamma);
+        let h_mo = part(&self.own, 0, m2);
+        let h_act = part(&self.own, m2, m2 * a * a);
+        let f_i = part(&self.fock.inactive, 0, m2);
+        let f_a = part(&self.fock.active, 0, m2);
+        let f = part(&self.fock.generalized, 0, m2);
+        let (mut kappa, mut rest) = split_at_mut(&mut self.scratch, m2);
+        let (mut x2, mut rest) = split_at_mut(&mut rest, m2);
+        let (mut w, mut rest) = split_at_mut(&mut rest, m * no);
+        let (mut t, mut rest) = split_at_mut(&mut rest, a * m);
+        let (mut l3, mut rest) = split_at_mut(&mut rest, n * no);
+        let (mut lp, mut rest) = split_at_mut(&mut rest, n * no);
+        let (mut g3, mut rest) = split_at_mut(&mut rest, n * n);
+        let (mut gp, mut y) = split_at_mut(&mut rest, n * n);
+
+        let gpu = held.gpu(0);
+        self.pairs.unpack(gpu, x, &mut kappa)?;
+        let k_core_rot = part(&kappa, m * nc, m2 - m * nc);
+        let k_act = part(&kappa, nc, m2 - nc);
+
+        // h κ D: W = h κ[:, :n_occ], then 2 W on the core columns and W γ
+        // on the active ones.
+        gpu.gemm(
+            OP_N, OP_N, mi, oi, mi, 1.0, &h_mo, mi, &kappa, mi, 0.0, &mut w, mi,
+        )?;
+        gpu.stream().zero(&mut x2)?;
+        if nc > 0 {
+            gpu.geam(OP_N, OP_N, mi, ci, 2.0, &w, mi, 0.0, &w, mi, &mut x2, mi)?;
+        }
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            ai,
+            ai,
+            1.0,
+            &part(&w, m * nc, m * a),
+            mi,
+            &gamma,
+            ai,
+            0.0,
+            &mut part_mut(&mut x2, m * nc, m * a),
+            mi,
+        )?;
+        // −½ (F + Fᵀ) κ.
+        for op in [OP_N, OP_T] {
+            gpu.gemm(
+                op, OP_N, mi, mi, mi, -0.5, &f, mi, &kappa, mi, 1.0, &mut x2, mi,
+            )?;
+        }
+        // 2 κ[core, rot] (F^I + F^A − h)[rot, :].
+        if nc > 0 {
+            for (matrix, alpha) in [(&f_i, 2.0), (&f_a, 2.0), (&h_mo, -2.0)] {
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ci,
+                    mi,
+                    ri,
+                    alpha,
+                    &k_core_rot,
+                    mi,
+                    &part(matrix, nc, m2 - nc),
+                    mi,
+                    1.0,
+                    &mut x2,
+                    mi,
+                )?;
+            }
+        }
+        // T = γ κ[act, :], then γ κ[act, :] (F^I − h) on the active rows.
+        gpu.gemm(
+            OP_N, OP_N, ai, mi, ai, 1.0, &gamma, ai, &k_act, mi, 0.0, &mut t, ai,
+        )?;
+        {
+            let len = m2 - nc;
+            let mut rows = part_mut(&mut x2, nc, len);
+            for (matrix, alpha) in [(&f_i, 1.0), (&h_mo, -1.0)] {
+                gpu.gemm(
+                    OP_N, OP_N, ai, mi, mi, alpha, &t, ai, matrix, mi, 1.0, &mut rows, mi,
+                )?;
+            }
+        }
+        // H_act vec(κ[:, act]) on the active columns.
+        let (ma, mai) = (m * a, (m * a) as i32);
+        gpu.gemv(
+            OP_N,
+            mai,
+            mai,
+            1.0,
+            &h_act,
+            mai,
+            &part(&kappa, m * nc, ma),
+            1.0,
+            &mut part_mut(&mut x2, m * nc, ma),
+        )?;
+
+        if nc > 0 {
+            // L₃ = [C_rot κ[core, rot]ᵀ, 0] and L′ = [2 L₃'s first, C Tᵀ].
+            gpu.stream().zero(&mut l3)?;
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ci,
+                ri,
+                1.0,
+                &part(&c, n * nc, n * nr),
+                ni,
+                &k_core_rot,
+                mi,
+                0.0,
+                &mut l3,
+                ni,
+            )?;
+            gpu.geam(OP_N, OP_N, ni, ci, 2.0, &l3, ni, 0.0, &l3, ni, &mut lp, ni)?;
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ai,
+                mi,
+                1.0,
+                &c,
+                ni,
+                &t,
+                ai,
+                0.0,
+                &mut part_mut(&mut lp, n * nc, n * a),
+                ni,
+            )?;
+            // 2 J − K of D₃ and of D′, against C_occ.
+            let c_occ = part(&c, 0, n * no);
+            self.manager.build_jk(
+                self.dims,
+                self.basis,
+                held,
+                (
+                    &[
+                        Density::Shared(part(&l3, 0, n * no), c_occ, no),
+                        Density::Shared(part(&lp, 0, n * no), c_occ, no),
+                    ],
+                    false,
+                ),
+                &mut [
+                    JkSum {
+                        j: &[2.0, 0.0],
+                        k: &[-1.0, 0.0],
+                        into: part_mut(&mut g3, 0, n * n),
+                    },
+                    JkSum {
+                        j: &[0.0, 2.0],
+                        k: &[0.0, -1.0],
+                        into: part_mut(&mut gp, 0, n * n),
+                    },
+                ],
+            )?;
+            let gpu = held.gpu(0);
+            // γ C_actᵀ G₃ C on the active rows, through T's place.
+            gpu.gemm(
+                OP_N, OP_N, ni, mi, ni, 1.0, &g3, ni, &c, ni, 0.0, &mut y, ni,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ai,
+                mi,
+                ni,
+                1.0,
+                &part(&c, n * nc, n * a),
+                ni,
+                &y,
+                ni,
+                0.0,
+                &mut t,
+                ai,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ai,
+                mi,
+                ai,
+                1.0,
+                &gamma,
+                ai,
+                &t,
+                ai,
+                1.0,
+                &mut part_mut(&mut x2, nc, m2 - nc),
+                mi,
+            )?;
+            // C_coreᵀ G′ C_rot on the core rows of the rot columns.
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                ri,
+                ni,
+                1.0,
+                &gp,
+                ni,
+                &part(&c, n * nc, n * nr),
+                ni,
+                0.0,
+                &mut y,
+                ni,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ci,
+                ri,
+                ni,
+                1.0,
+                &c,
+                ni,
+                &y,
+                ni,
+                1.0,
+                &mut part_mut(&mut x2, m * nc, m * nr),
+                mi,
+            )?;
+        }
+
+        // H x = 2 (X₂ − X₂ᵀ) packed, through κ's place.
+        let gpu = held.gpu(0);
+        gpu.geam(
+            OP_N, OP_T, mi, mi, 2.0, &x2, mi, -2.0, &x2, mi, &mut kappa, mi,
+        )?;
+        self.pairs.pack(gpu, &kappa, out)
+    }
+}
+
+impl LinearOperator for Hessian<'_> {
+    /// `output = H input`, a column at a time, each a J/K pass of two
+    /// densities when there is a core; there is no fp32 product.
+    fn apply(
+        &mut self,
+        held: &mut Held<'_>,
+        columns: &[usize],
+        input: &Part<'_, f64>,
+        output: &mut PartMut<'_, f64>,
+        _: bool,
+    ) -> Status {
+        let count = self.pairs.count();
+        for j in 0..columns.len() {
+            let x = part(input, j * count, count);
+            let mut y = part_mut(output, j * count, count);
+            self.product(held, &x, &mut y)?;
+        }
+        Ok(())
+    }
+}
+
+/// `gen_g_hop`'s `h_diag`, doubled, over the pairs into `into` in the
+/// packed order, from the pieces `got` the read brought down (laid out as
+/// [`Hessian::new`] gathers them) at `(n_mo, n_core, n_act)`.
+fn diagonal_of(pairs: &Pairs, (m, nc, a): (usize, usize, usize), got: &[f64], into: &mut [f64]) {
+    let (a2, no) = (a * a, nc + a);
+    let (h, rest) = got.split_at(m);
+    let (f_i, rest) = rest.split_at(m);
+    let (f_a, rest) = rest.split_at(m);
+    let (f, rest) = rest.split_at(m);
+    let (gamma, rest) = rest.split_at(a2);
+    let (gamma2, rest) = rest.split_at(a2 * a2);
+    let (core, rest) = rest.split_at(m * nc);
+    let (ppaa, papa) = rest.split_at(m * a2);
+    let active = |p: usize| (nc..no).contains(&p).then(|| p - nc);
+    // The 1-RDM's diagonal: 2 on the core, γ_tt on the active space.
+    let d = |p: usize| match active(p) {
+        Some(t) => gamma[t + a * t],
+        None if p < nc => 2.0,
+        None => 0.0,
+    };
+    let v_c = |p: usize| f_i[p] - h[p];
+    let v_ca = |p: usize| f_i[p] + f_a[p] - h[p];
+    // jkcaa_iu = Σ_v (6 (iu|iv) − 2 (ii|uv)) γ_uv over i < n_occ.
+    let jkcaa = |i: usize, u: usize| -> f64 {
+        (0..a)
+            .map(|v| {
+                let b = u + a * v;
+                (6.0 * papa[i + m * b] - 2.0 * ppaa[i + m * b]) * gamma[b]
+            })
+            .sum()
+    };
+    // hdm2's diagonal, Σ_wx (pp|wx) Γ_wxuu + (pw|px) (Γ_uwxu + Γ_wuxu).
+    let hdm2 = |p: usize, u: usize| -> f64 {
+        let mut sum = 0.0;
+        for x in 0..a {
+            for w in 0..a {
+                let b = w + a * x;
+                let at = |i, j, k, l| i + a * (j + a * (k + a * l));
+                sum += ppaa[p + m * b] * gamma2[at(w, x, u, u)]
+                    + papa[p + m * b] * (gamma2[at(u, w, x, u)] + gamma2[at(w, u, x, u)]);
+            }
+        }
+        sum
+    };
+    for q in 0..m {
+        for p in q + 1..m {
+            let Some(at) = pairs.position(p, q) else {
+                continue;
+            };
+            let mut x = h[p] * d(q) + h[q] * d(p) - f[p] - f[q];
+            if q < nc {
+                x += 2.0 * v_ca(p) + core[p + m * q];
+            }
+            if let Some(t) = active(q) {
+                x += v_c(p) * gamma[t + a * t] + hdm2(p, t);
+                if p < no {
+                    x -= jkcaa(p, t);
+                }
+            }
+            if let Some(t) = active(p) {
+                x += v_c(q) * gamma[t + a * t] + hdm2(q, t) - jkcaa(q, t);
+            }
+            into[at] = 2.0 * x;
+        }
+    }
+}

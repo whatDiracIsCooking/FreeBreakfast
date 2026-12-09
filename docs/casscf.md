@@ -87,8 +87,10 @@ that coordinate:
 E(C exp(κ(x))) = E + g·x + ½ xᵀ H x + O(x³)       g_pq = 2 (F_pq − F_qp)
 ```
 
-with F the generalized Fock below: twice PySCF's `gen_g_hop` g, `h_op`
-and `h_diag`.
+with F the generalized Fock below: twice PySCF's `mc1step.gen_g_hop` g,
+`h_op` and `h_diag`. `newton_casscf.gen_g_hop`, which the state-averaged
+gradients call through `get_wfn_response`, already returns the tree's g:
+only `mc1step`'s is half of it.
 
 **exp(κ)** of the full `n_mo × n_mo` κ is taken by a real route: −κ² is
 symmetric positive semi-definite, `−κ² = V Θ² Vᵀ` by one `syevd` on gpu0,
