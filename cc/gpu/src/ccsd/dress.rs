@@ -1,0 +1,658 @@
+//! The dress phase (`docs/ccsd.md`, "The phases"): the MO store's blocks
+//! carried through the similarity transform by `exp(T1)` a batch of aux
+//! rows at a time, `B̃_Q = (1 − t) B_Q (1 + t)` ("The dressing"), into the
+//! host slabs the ladder and residual phases read, and each batch's share
+//! of `G̃ − 𝒯(G)` for the dressed Fock matrix ("The dressed Fock matrix"):
+//! [`DressPhase`] and its host's ends, [`Dressed`] and
+//! [`DressPhase::fock`]. Written from the safe wrappers alone.
+
+use std::ops::DerefMut;
+use std::sync::{Mutex, PoisonError};
+
+use contracts::debug_requires;
+use fb_core::error_handling::{Error, Result};
+use fb_core::{eq, lt};
+use fb_core_gpu::device::{
+    DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Pending, part, part_mut, split_at_mut,
+};
+
+use crate::{Block, contract, permute};
+
+/// The dress phase of a closed-shell DF-CCSD turn on one GPU, cut from the
+/// device bytes its caller grants: the batch width, in aux rows.
+///
+/// A task is a batch of aux rows of the MO store: the host unpacks the
+/// batch's rows of the three blocks into dense `n_mo × n_mo` matrices
+/// `B_Q`, in the order frozen, active occupied, virtual, and uploads them;
+/// each row is dressed by two gemms of its own, `B_Q (1 + t)` and then
+/// `(1 − t)` times that, so a row's arithmetic is the same at any batch
+/// width and on any GPU; the batch's rows of the four slabs the later
+/// phases read are laid out aux-fastest by the permute and come down; and
+/// the batch's share of `G̃ − 𝒯(G)`, `n_mo²`, is formed by contractions
+/// over the batch's rows and comes down beside them. `t1 = 0` is the same
+/// call: `1 ± t` is the identity, and the slabs are the store's blocks
+/// unpacked.
+///
+/// **Over several GPUs** the batches are independent tasks, dealt in aux
+/// order: batch `p` is GPU `p mod n`'s, of a run's `n`
+/// ([`run_share`](DressPhase::run_share)). One phase serves them all, cut
+/// from the smallest grant any GPU has. Each batch's rows of the slabs and
+/// its share are written by it alone, and [`fock`](DressPhase::fock) adds
+/// the shares in batch order, so the slabs do not depend on the width or
+/// the GPU count and F̃ does not depend on the GPU count.
+///
+/// ```
+/// use fb_cc::ccsd::dress::DressPhase;
+///
+/// // 116 aux functions; one frozen, 4 active occupied and 19 virtual orbitals.
+/// let (q, orbitals) = (116, (1, 4, 19));
+/// let phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
+/// assert_eq!((phase.width(), phase.batches()), (116, 1));
+/// // The least: one aux row.
+/// let least = DressPhase::least_bytes(q, orbitals);
+/// let phase = DressPhase::new(q, orbitals, least).unwrap();
+/// assert_eq!((phase.width(), phase.batches()), (1, 116));
+/// assert_eq!(8 * phase.device_len(), least);
+/// // A byte under it is refused, naming the bytes.
+/// let refused = DressPhase::new(q, orbitals, least - 1).unwrap_err();
+/// assert!(refused.to_string().contains(&least.to_string()));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DressPhase {
+    n_aux: usize,
+    n_frz: usize,
+    n_act: usize,
+    n_vir: usize,
+    width: usize,
+}
+
+/// The host's ends of a dress phase, written by every GPU's
+/// [`run_share`](DressPhase::run_share), each batch's elements by its task
+/// alone: the four slabs of `docs/ccsd.md`, "The phases", aux-fastest over
+/// the active occupied orbitals (`o`) and the virtuals (`v`), and every
+/// batch's share of `G̃ − 𝒯(G)`.
+#[derive(Debug)]
+pub struct Dressed<'a> {
+    /// `B̃_Q,ki` at `Q + n_aux (k + o i)`.
+    pub oo: &'a mut [f64],
+    /// `B̃_Q,ai` at `Q + n_aux (a + v i)`.
+    pub vo: &'a mut [f64],
+    /// `B_Q,ia`, undressed, at `Q + n_aux (a + v i)`.
+    pub ov: &'a mut [f64],
+    /// `B̃_Q,ac` at `Q + n_aux (c + v a)`.
+    pub vv: &'a mut [f64],
+    /// Batch `p`'s share of `G̃ − 𝒯(G)` at `p n_mo²`, row-major
+    /// `n_mo × n_mo`.
+    pub shares: &'a mut [f64],
+}
+
+/// The staging buffer's host end: home, or held by the copy that last
+/// used it.
+enum Staging<'s, H> {
+    Home(H),
+    Copy(Pending<'s, H>),
+    Down(Pending<'s, H, false>),
+}
+
+impl<H> Staging<'_, H> {
+    /// The host end, once the copy that last used it has run, its data as
+    /// the copy left it.
+    fn home(self) -> Result<H> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a ring waits on one ring buffer's copy before it rewrites or reads that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
+        )]
+        match self {
+            Staging::Home(host) => Ok(host),
+            Staging::Copy(copy) => copy.sync(),
+            Staging::Down(copy) => copy.sync(),
+        }
+    }
+}
+
+impl DressPhase {
+    /// The fewest device bytes the phase runs at, [`DressPhase::new`]'s
+    /// floor: [`device_len`](DressPhase::device_len) at a batch of one aux
+    /// row, a few `n_mo²`; `usize::MAX` past a `usize`.
+    #[must_use]
+    pub fn least_bytes(n_aux: usize, orbitals: (usize, usize, usize)) -> usize {
+        let (n_frz, n_act, n_vir) = orbitals;
+        Self::doubles(1, n_frz + n_act, n_act + n_vir, n_frz + n_act + n_vir)
+            .and_then(|w| w.checked_mul(size_of::<f64>()))
+            .filter(|_| n_aux > 0)
+            .unwrap_or(if n_aux == 0 { 0 } else { usize::MAX })
+    }
+
+    /// The phase over `n_aux` aux rows and `orbitals`, `(n_frz, n_act,
+    /// n_vir)` frozen, active occupied and virtual, within `device_bytes`
+    /// of device scratch: the widest batch that fits, up to every aux row.
+    ///
+    /// # Errors
+    /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind)
+    /// for a grant under [`least_bytes`](DressPhase::least_bytes), naming
+    /// both bytes.
+    pub fn new(
+        n_aux: usize,
+        orbitals: (usize, usize, usize),
+        device_bytes: usize,
+    ) -> Result<DressPhase> {
+        let (n_frz, n_act, n_vir) = orbitals;
+        let (n_occ, n) = (n_frz + n_act, n_frz + n_act + n_vir);
+        let words = device_bytes / size_of::<f64>();
+        let fits = |w: usize| Self::doubles(w, n_occ, n_act + n_vir, n).is_some_and(|d| d <= words);
+        let least = Self::least_bytes(n_aux, orbitals);
+        if device_bytes < least {
+            return Err(Error::config(format!(
+                "the dress phase's grant of {device_bytes} bytes is under its least, {least} \
+                 bytes: one aux row of {n} orbitals"
+            )));
+        }
+        // The widest fitting width: the doubles grow with it.
+        let (mut lo, mut hi) = (n_aux.min(1), n_aux);
+        while lo < hi {
+            let mid = hi - (hi - lo) / 2;
+            if fits(mid) { lo = mid } else { hi = mid - 1 }
+        }
+        Ok(DressPhase {
+            n_aux,
+            n_frz,
+            n_act,
+            n_vir,
+            width: lo,
+        })
+    }
+
+    /// The doubles of device scratch at a batch of `w` rows over `n`
+    /// orbitals, `n_occ` occupied and `active = n_act + n_vir`: `1 + t`,
+    /// `1 − t` and the occupied projector; the batch undressed and
+    /// dressed; two `n²` temporaries; the batch's Coulomb sums; its slabs'
+    /// rows and share as they come down; and the exchange's two laid-out
+    /// operands.
+    fn doubles(w: usize, n_occ: usize, active: usize, n: usize) -> Option<usize> {
+        let sq = n.checked_mul(n)?;
+        let rows = w.checked_mul(sq)?;
+        let slabs = w.checked_mul(active.checked_mul(active)?)?;
+        let exchange = 2usize.checked_mul(w)?.checked_mul(n)?.checked_mul(n_occ)?;
+        sq.checked_mul(6)?
+            .checked_add(rows.checked_mul(2)?)?
+            .checked_add(w)?
+            .checked_add(slabs)?
+            .checked_add(exchange)
+    }
+
+    fn n_occ(&self) -> usize {
+        self.n_frz + self.n_act
+    }
+
+    fn n_mo(&self) -> usize {
+        self.n_occ() + self.n_vir
+    }
+
+    /// The aux rows a batch holds; 0 with no aux row.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The batches, `⌈n_aux / width⌉`, the last one ragged.
+    #[must_use]
+    pub fn batches(&self) -> usize {
+        if self.width == 0 {
+            0
+        } else {
+            self.n_aux.div_ceil(self.width)
+        }
+    }
+
+    /// The device scratch [`run_share`](DressPhase::run_share) takes, in
+    /// doubles.
+    #[must_use]
+    pub fn device_len(&self) -> usize {
+        Self::doubles(
+            self.width,
+            self.n_occ(),
+            self.n_act + self.n_vir,
+            self.n_mo(),
+        )
+        .unwrap_or(usize::MAX)
+    }
+
+    /// The pinned staging [`run_share`](DressPhase::run_share) takes, in
+    /// doubles: the three `n_mo²` constants, a batch's rows unpacked, or a
+    /// batch's slabs and share coming down, whichever is largest.
+    #[must_use]
+    pub fn staging_len(&self) -> usize {
+        let (n, active) = (self.n_mo(), self.n_act + self.n_vir);
+        (3 * n * n)
+            .max(self.width * n * n)
+            .max(self.width * active * active + n * n)
+    }
+
+    /// The lengths of [`Dressed`]'s five slices, in doubles: `oo`, `vo`,
+    /// `ov`, `vv` and `shares`.
+    #[must_use]
+    pub fn host_lens(&self) -> [usize; 5] {
+        let (q, o, v, n) = (self.n_aux, self.n_act, self.n_vir, self.n_mo());
+        [
+            q * o * o,
+            q * v * o,
+            q * o * v,
+            q * v * v,
+            self.batches() * n * n,
+        ]
+    }
+
+    /// Enqueue one GPU's share of the phase on `gpu`'s stream and bring
+    /// its results down into `out`: `share` is `(k, n)`, GPU `k` of the
+    /// `n` the phase is dealt over, its batches those `p ≡ k (mod n)`. One
+    /// GPU's run is the share `(0, 1)`. The shares are independent, each
+    /// enqueued from its GPU's thread; `out` is locked only while a
+    /// batch's results are copied into it.
+    ///
+    /// `store` is the MO store's three blocks (`docs/memory.md`, "The MO
+    /// store"), `(ij|Q)`, `(ai|Q)` and `(ab|Q)` over every occupied and
+    /// every virtual orbital, row `Q` of each contiguous: the triangles'
+    /// `(p, q)`, `p ≥ q`, at `p (p + 1) / 2 + q` and `(ai|Q)`'s at
+    /// `a + n_vir i`. `t1` is `t_i^a` at `a + n_vir i` over the active
+    /// occupied orbitals. `scratch` is [`device_len`](DressPhase::device_len)
+    /// doubles and `staging` [`staging_len`](DressPhase::staging_len);
+    /// neither's contents on entry are read, and the staging is handed
+    /// back. `out`'s slices are [`host_lens`](DressPhase::host_lens) long,
+    /// and only the share's batches' elements of them are written.
+    ///
+    /// The staging is a ring of one on `ring`, a stream of its own, forked
+    /// from the GPU's stream behind what last read the device end and
+    /// joined back into it; the host waits on that one copy, never on the
+    /// GPU's stream (`docs/gpu_layer.md`, "The runtime"), before it
+    /// rewrites the buffer or reads what came down.
+    ///
+    /// # Errors
+    /// An enqueue's or a contraction's failure, or a fault a wait on the
+    /// staging's copy surfaces; the staging is then leaked, since a copy of
+    /// it may still run.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(
+        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+        "the store's blocks are n_aux rows of the occupied triangle, the vir-occ block and the virtual triangle"
+    )]
+    #[debug_requires(eq!(t1.len(), self.n_act * self.n_vir), "t1 is n_act × n_vir")]
+    #[debug_requires(
+        eq!(self.device_len(), scratch.len()) && eq!(self.staging_len(), staging.len()),
+        "the scratch and the staging are what the phase declared"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: H,
+        store: [&[f64]; 3],
+        t1: &[f64],
+        scratch: &mut impl DeviceSliceMut<f64>,
+        out: &Mutex<Dressed<'_>>,
+    ) -> Result<H> {
+        let (k, n_gpus) = share;
+        let (q, w) = (self.n_aux, self.width);
+        let (f, o, v, n_occ, n) = (
+            self.n_frz,
+            self.n_act,
+            self.n_vir,
+            self.n_occ(),
+            self.n_mo(),
+        );
+        let sq = n * n;
+        if (k..self.batches()).step_by(n_gpus).next().is_none() {
+            return Ok(staging);
+        }
+        let (mut consts, rest) = split_at_mut(scratch, 3 * sq);
+        let mut rest = rest;
+        let (mut b, rest) = split_at_mut(&mut rest, w * sq);
+        let mut rest = rest;
+        let (mut bt, rest) = split_at_mut(&mut rest, w * sq);
+        let mut rest = rest;
+        let (mut x, rest) = split_at_mut(&mut rest, sq);
+        let mut rest = rest;
+        let (mut g, rest) = split_at_mut(&mut rest, sq);
+        let mut rest = rest;
+        let (mut j, rest) = split_at_mut(&mut rest, w);
+        let mut rest = rest;
+        let active = o + v;
+        let (mut down, mut laid) = split_at_mut(&mut rest, w * active * active + sq);
+
+        // 1 + t, 1 − t and the occupied projector, row-major n × n.
+        let mut host = staging;
+        host[..3 * sq].fill(0.0);
+        for p in 0..n {
+            host[p * n + p] = 1.0;
+            host[sq + p * n + p] = 1.0;
+        }
+        for p in 0..n_occ {
+            host[2 * sq + p * n + p] = 1.0;
+        }
+        for i in 0..o {
+            for a in 0..v {
+                let at = (n_occ + a) * n + f + i;
+                host[at] = t1[a + v * i];
+                host[sq + at] = -t1[a + v * i];
+            }
+        }
+        let mut staging = Staging::<H>::Home(host);
+        staging = upload(gpu, ring, staging, &mut consts)?;
+        let one_plus = part(&consts, 0, sq);
+        let one_minus = part(&consts, sq, sq);
+        let projector = part(&consts, 2 * sq, sq);
+        let square = Block::whole(&[n, n]);
+
+        for p in (k..self.batches()).step_by(n_gpus) {
+            let (q0, m) = (p * w, w.min(q - p * w));
+            // The batch's rows unpacked, B_Q,pq at r n² + p n + q.
+            let mut host = staging.home()?;
+            for r in 0..m {
+                unpack(self, store, q0 + r, &mut host[r * sq..][..sq]);
+            }
+            let staging_up = upload(
+                gpu,
+                ring,
+                Staging::<H>::Home(host),
+                &mut part_mut(&mut b, 0, m * sq),
+            )?;
+            // Each row's dressing: X = B_Q (1 + t), then B̃_Q = (1 − t) X.
+            for r in 0..m {
+                let row = part(&b, r * sq, sq);
+                contract(
+                    gpu,
+                    1.0,
+                    "pr,rs->ps",
+                    (&row, &square),
+                    (&one_plus, &square),
+                    0.0,
+                    (&mut x, &square),
+                    &mut part_mut(&mut laid, 0, 0),
+                )?;
+                let mut dressed = part_mut(&mut bt, r * sq, sq);
+                contract(
+                    gpu,
+                    1.0,
+                    "pr,rs->ps",
+                    (&one_minus, &square),
+                    (&x, &square),
+                    0.0,
+                    (&mut dressed, &square),
+                    &mut part_mut(&mut laid, 0, 0),
+                )?;
+            }
+            // The four slabs' rows of the batch, aux-fastest: oo (i, k, Q),
+            // vo (i, a, Q), ov (i, a, Q) undressed, vv (a, c, Q).
+            let batch = [m, n, n];
+            let lay = [
+                (
+                    &bt,
+                    Block::of(&batch, &[0, f, f], &[m, o, o]).permuted(&[2, 1, 0]),
+                    o * o,
+                ),
+                (
+                    &bt,
+                    Block::of(&batch, &[0, n_occ, f], &[m, v, o]).permuted(&[2, 1, 0]),
+                    v * o,
+                ),
+                (
+                    &b,
+                    Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
+                    o * v,
+                ),
+                (
+                    &bt,
+                    Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v]).permuted(&[1, 2, 0]),
+                    v * v,
+                ),
+            ];
+            let mut at = 0;
+            for (from, block, pairs) in &lay {
+                let to = Block::whole(block.dims());
+                permute(
+                    gpu,
+                    1.0,
+                    (*from, block),
+                    0.0,
+                    (&mut part_mut(&mut down, at, pairs * m), &to),
+                )?;
+                at += pairs * m;
+            }
+            // The share: −𝒯(G) over B, then G̃ over B̃ added.
+            let mut share_out = part_mut(&mut down, at, sq);
+            fock_part(gpu, self, m, &b, (&projector, &mut j), &mut g, &mut laid)?;
+            contract(
+                gpu,
+                1.0,
+                "pr,rs->ps",
+                (&g, &square),
+                (&one_plus, &square),
+                0.0,
+                (&mut x, &square),
+                &mut part_mut(&mut laid, 0, 0),
+            )?;
+            contract(
+                gpu,
+                -1.0,
+                "pr,rs->ps",
+                (&one_minus, &square),
+                (&x, &square),
+                0.0,
+                (&mut share_out, &square),
+                &mut part_mut(&mut laid, 0, 0),
+            )?;
+            // G̃ apart, then added: at t1 = 0 it is 𝒯(G) bitwise, and the
+            // share is zero.
+            fock_part(gpu, self, m, &bt, (&projector, &mut j), &mut x, &mut laid)?;
+            permute(gpu, 1.0, (&x, &square), 1.0, (&mut share_out, &square))?;
+            // Down, then into the host's ends.
+            let host = staging_up.home()?;
+            ring.fork_from(gpu.stream())?;
+            let copy = Staging::Down(ring.stream().download(host, &part(&down, 0, at + sq))?);
+            ring.record_join()?;
+            ring.join_into(gpu.stream())?;
+            let host = copy.home()?;
+            {
+                let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+                let Dressed {
+                    oo,
+                    vo,
+                    ov,
+                    vv,
+                    shares,
+                } = &mut *out;
+                let mut from = 0;
+                for (slab, (_, _, pairs)) in [&mut **oo, &mut **vo, &mut **ov, &mut **vv]
+                    .into_iter()
+                    .zip(&lay)
+                {
+                    for pair in 0..*pairs {
+                        slab[q0 + q * pair..][..m].copy_from_slice(&host[from + m * pair..][..m]);
+                    }
+                    from += pairs * m;
+                }
+                shares[p * sq..][..sq].copy_from_slice(&host[from..][..sq]);
+            }
+            staging = Staging::Home(host);
+        }
+        staging.home()
+    }
+
+    /// F̃, the dressed Fock matrix, `n_mo × n_mo` row-major into `fock`:
+    /// `𝒯(ε) = diag(ε)` with `(ε_a − ε_i) t_i^a` at `(a, i)`, then every
+    /// batch's share of `G̃ − 𝒯(G)` added in batch order, whatever the GPU
+    /// count and the deal. `eps` is every orbital's energy, `t1` and
+    /// `shares` as [`run_share`](DressPhase::run_share) takes and leaves
+    /// them.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::dress::DressPhase;
+    ///
+    /// // One active occupied orbital and one virtual, one aux row.
+    /// let phase = DressPhase::new(1, (0, 1, 1), usize::MAX).unwrap();
+    /// let mut fock = [f64::NAN; 4];
+    /// phase.fock(&[-1.0, 0.5], &[0.25], &[0.0, 1.0, 2.0, 3.0], &mut fock);
+    /// assert_eq!(fock, [-1.0, 1.0, 2.0 + 1.5 * 0.25, 3.5]);
+    /// ```
+    #[debug_requires(
+        eq!(eps.len(), self.n_mo())
+            && eq!(t1.len(), self.n_act * self.n_vir)
+            && eq!(shares.len(), self.host_lens()[4])
+            && eq!(fock.len(), self.n_mo() * self.n_mo()),
+        "an energy an orbital, t1 n_act × n_vir, every batch's share and F̃ n_mo × n_mo"
+    )]
+    pub fn fock(&self, eps: &[f64], t1: &[f64], shares: &[f64], fock: &mut [f64]) {
+        let (n, f, o, v) = (self.n_mo(), self.n_frz, self.n_act, self.n_vir);
+        let n_occ = self.n_occ();
+        fock.fill(0.0);
+        for p in 0..n {
+            fock[p * n + p] = eps[p];
+        }
+        for i in 0..o {
+            for a in 0..v {
+                fock[(n_occ + a) * n + f + i] = (eps[n_occ + a] - eps[f + i]) * t1[a + v * i];
+            }
+        }
+        for share in shares.chunks_exact(n * n) {
+            for (x, s) in fock.iter_mut().zip(share) {
+                *x += s;
+            }
+        }
+    }
+}
+
+/// Aux row `row` of the store unpacked into `dense`, `n_mo × n_mo`
+/// row-major and symmetric.
+fn unpack(phase: &DressPhase, store: [&[f64]; 3], row: usize, dense: &mut [f64]) {
+    let (n_occ, v, n) = (phase.n_occ(), phase.n_vir, phase.n_mo());
+    let (t_occ, t_vir) = (n_occ * (n_occ + 1) / 2, v * (v + 1) / 2);
+    let oo = &store[0][row * t_occ..][..t_occ];
+    let vo = &store[1][row * v * n_occ..][..v * n_occ];
+    let vv = &store[2][row * t_vir..][..t_vir];
+    let mut set = |p: usize, q: usize, x: f64| {
+        dense[p * n + q] = x;
+        dense[q * n + p] = x;
+    };
+    for p in 0..n_occ {
+        for q in 0..=p {
+            set(p, q, oo[p * (p + 1) / 2 + q]);
+        }
+    }
+    for i in 0..n_occ {
+        for a in 0..v {
+            set(n_occ + a, i, vo[a + v * i]);
+        }
+    }
+    for a in 0..v {
+        for c in 0..=a {
+            set(n_occ + a, n_occ + c, vv[a * (a + 1) / 2 + c]);
+        }
+    }
+}
+
+/// `G = Σ_Q [2 B_Q J_Q − B_Q,po′ B_Q,o′q]` over the batch's `m` rows of
+/// `rows` into `out`, `J_Q = Σ_o′ B_Q,o′o′` by the occupied projector.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the batch, its sums and their scratch"
+)]
+fn fock_part(
+    gpu: &GpuResources,
+    phase: &DressPhase,
+    m: usize,
+    rows: &impl fb_core_gpu::device::DeviceSlice<f64>,
+    (projector, j): (
+        &impl fb_core_gpu::device::DeviceSlice<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    out: &mut impl DeviceSliceMut<f64>,
+    laid: &mut impl DeviceSliceMut<f64>,
+) -> Result<()> {
+    let (n, n_occ) = (phase.n_mo(), phase.n_occ());
+    let (batch, square) = (Block::whole(&[m, n, n]), Block::whole(&[n, n]));
+    let sums = Block::whole(&[m]);
+    let none = &mut part_mut(laid, 0, 0);
+    contract(
+        gpu,
+        1.0,
+        "Qrs,rs->Q",
+        (rows, &batch),
+        (projector, &square),
+        0.0,
+        (&mut *j, &sums),
+        none,
+    )?;
+    contract(
+        gpu,
+        2.0,
+        "Q,Qpq->pq",
+        (&*j, &sums),
+        (rows, &batch),
+        0.0,
+        (&mut *out, &square),
+        none,
+    )?;
+    let left = Block::of(&[m, n, n], &[0, 0, 0], &[m, n, n_occ]);
+    let right = Block::of(&[m, n, n], &[0, 0, 0], &[m, n_occ, n]);
+    contract(
+        gpu,
+        -1.0,
+        "Qpo,Qoq->pq",
+        (rows, &left),
+        (rows, &right),
+        1.0,
+        (out, &square),
+        laid,
+    )
+}
+
+/// The staging's host end uploaded into `dst` on `ring`, forked from the
+/// GPU's stream behind whatever last read `dst` and joined back into it,
+/// so the next work on the GPU's stream waits for it.
+fn upload<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    ring: &'s ForkStream,
+    staging: Staging<'s, H>,
+    dst: &mut impl DeviceSliceMut<f64>,
+) -> Result<Staging<'s, H>> {
+    let host = staging.home()?;
+    ring.fork_from(gpu.stream())?;
+    let copy = ring.stream().upload(dst, host)?;
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    Ok(Staging::Copy(copy))
+}
+
+#[cfg(test)]
+mod tests {
+    //! The phase's cut (host arithmetic, no device).
+
+    use super::*;
+    use fb_core::error_handling::ErrorKind;
+
+    /// `docs/rules.md`, "The DF-CCSD energy": a grant one byte under the
+    /// least is refused as `InvalidConfig` naming the bytes; the least
+    /// holds a batch of one row, and every aux row fits a large grant.
+    #[test]
+    fn a_grant_a_byte_under_the_least_is_refused_naming_the_bytes() {
+        let (q, orbitals) = (23, (1, 3, 7));
+        let least = DressPhase::least_bytes(q, orbitals);
+        let refused = DressPhase::new(q, orbitals, least - 1).unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::InvalidConfig);
+        let message = refused.to_string();
+        assert!(
+            message.contains(&least.to_string()) && message.contains(&(least - 1).to_string()),
+            "{message}"
+        );
+        assert_eq!(DressPhase::new(q, orbitals, least).unwrap().width(), 1);
+        let phase = DressPhase::new(q, orbitals, 8 * (least / 8 + 1000)).unwrap();
+        assert!(phase.width() > 1 && 8 * phase.device_len() <= 8 * (least / 8 + 1000));
+        assert_eq!(
+            DressPhase::new(q, orbitals, usize::MAX).unwrap().batches(),
+            1
+        );
+    }
+}
