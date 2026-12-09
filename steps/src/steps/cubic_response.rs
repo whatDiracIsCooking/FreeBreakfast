@@ -119,6 +119,9 @@ use crate::steps::metric::MetricStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, LEFT, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu, log_widths};
 
+mod least;
+use least::{calls_least, z_block};
+
 const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
 const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 
@@ -227,30 +230,6 @@ fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
 fn run_bytes(shared: &Shared, aux: &BasisSet, (s, b, a): (usize, usize, usize)) -> u64 {
     let least = calls_least(&shared.dims, aux, (s, b)).0;
     (least + Tenants::new(shared, (s, b, a)).own()) as u64
-}
-
-/// The `(device, pinned)` bytes of the ERI buffer the calls of a run of
-/// `s` atoms at blocks of `b` left factors take at their least: the
-/// derivative J/K's at one atom and R's `n_occ` columns whole, the
-/// derivative transform's between C_o and C_o, the transform's of a block
-/// of the run's left factors against C_o ([`z_block`]), and the stack's,
-/// a block of left factors against the run's `ṽ^z`.
-fn calls_least(dims: &Dims, aux: &BasisSet, (s, b): (usize, usize)) -> (usize, usize) {
-    let (n, o) = (dims.n_ao, dims.n_beta);
-    [
-        EriManager::jk_derivative_least(&dims.eri, aux, o, 1),
-        EriManager::transform_derivative_least(&dims.eri, aux, (o, o)),
-        EriManager::transform_least(&dims.eri, (z_block(n, o, s, b) * o, o)),
-        EriManager::lambda_stack_least(&dims.eri, (o, 3 * s * o), b),
-    ]
-    .into_iter()
-    .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
-}
-
-/// The left factors a transform of `Z^z` takes: the block, at most the
-/// run's `3 s` and `n_ao / n_occ` (a left block of at most `n_ao`).
-fn z_block(n: usize, o: usize, s: usize, b: usize) -> usize {
-    b.min(3 * s).min(n / o.max(1)).max(1)
 }
 
 /// The step's scratch on gpu0: the derivative J/K's records at the start
