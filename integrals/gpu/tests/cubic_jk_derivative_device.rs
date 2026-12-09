@@ -60,9 +60,11 @@ const SYMMETRY_BAR: f64 = 1e-10;
 /// The bar of blocks and runs against one of each, relative.
 const BLOCKS_BAR: f64 = 1e-10;
 
-/// R's columns, and the left factors (R first).
+/// R's columns, and the left factors (R first): more than the least
+/// buffer's block holds, 275 at R's five columns with R folded into K's
+/// right side (#3068), so the least run takes them in two blocks.
 const K: usize = 5;
-const LEFTS: usize = 4;
+const LEFTS: usize = 300;
 
 /// What every step of a plan reads.
 struct Shared {

@@ -321,11 +321,13 @@ sum depends on the device count:
   L_y (d_P I − c_P)` at several first-order left factors `L_y = C U^y_o`
   against the right factor C_o, the fit (d and C_o's pairs c) held fixed
   and formed once a call, ssxeri3's blocks X once a walk and each left
-  factor adding its own contractions; `4 ⟨L_x, V^z_y⟩` is item 4's
-  `⟨D_2^xy, J_d^(z)⟩` and `(C U^x_o | T^z | C U^y_o) · c` together. Its
-  least and its plan's question are `jk_derivative_least` and
-  `jk_derivative_fits` at C_o's columns, its run of one atom at one left
-  factor the derivative J/K's at one block.
+  factor adding its own contractions, C_o folded into c first so each
+  forms `K_y C_o`, `n_ao × n_occ`, and never `K_y` (#3068);
+  `4 ⟨L_x, V^z_y⟩` is item 4's `⟨D_2^xy, J_d^(z)⟩` and
+  `(C U^x_o | T^z | C U^y_o) · c` together. Its least and its plan's
+  question are `jk_derivative_least` and `jk_derivative_fits` at C_o's
+  columns, its run of one atom at one left factor within the derivative
+  J/K's at one block.
 - `EriManager::lambda_stack` (#3025): `Λ^x = Σ_Q (B_Q F_x) G_Q` for every
   factor `F_x` of a stack against one host slab G, `EriManager::lambda`'s
   density with B half-transformed by the whole stack in one pass, a gemm of
@@ -881,6 +883,21 @@ derivative J/K 949.8 s (1,706 syncs, 92.3 s blocked), 13 runs of 34 to
 108 s; E0's MO products 5.1 s and E1's one-electron terms 0.90 s;
 `cubic_response` about 1,382 s, against about 1,656 s unset in the run above.
 
+#3068 folded R into the first-order K's right factors before the sums:
+`EriManager::jk_derivative_first_order` forms each left factor's
+`K_y C_o`, `n_ao × n_occ` a coordinate, against `c C_o` in place of c,
+where it formed `K_y` whole, `n_ao²`, and read only `K_y C_o`. Its K terms
+go from about `18 n_ao³ n_aux + 18 n_ao² k n_aux` a left factor over the
+molecule, 2.2e12 at gly5, to `24 n_ao² k n_aux + 12 n_ao k² n_aux`, 5.7e11:
+3.8× fewer, 6.5e13 over the 114. Timed once on the same card under its
+lock, the release binary at e9d8754f plus the change, #3044's keys (the
+key unset, the Hessian's chain loaded from #3025's seeded run's files,
+`log_level = "debug"`): E1's derivative J/K **230.7 s**, from 996.6 s, a
+run of one atom at a block of every left factor as before; E0's fit
+terms 652.4 s; `cubic_response` about 890 s, from about 1,656 s. At 4 GiB it is
+unmeasured since. E0's fit
+terms now lead the step.
+
 ## Open
 
 - **The cost.** Benzene's `df_cubic` is 15.6 s, led by E2's six explicit
@@ -935,8 +952,10 @@ derivative J/K 949.8 s (1,706 syncs, 92.3 s blocked), 13 runs of 34 to
   not the walk: under `nsys` its gemms are 940 s and `ssxeri3` 3.95 s
   ("What a run measured", #3044). The call forms each coordinate's whole
   `n_ao × n_ao` K a left factor and reads only `K_y R`; folding R into
-  the right factors first cuts the leading terms by `n_ao / n_occ`, about
-  3.5× fewer flops at gly5, and is #3068.
+  the right factors first cuts the leading terms by `n_ao / n_occ`, and
+  #3068 did: 3.8× fewer flops at gly5, and E1's derivative J/K takes
+  **230.7 s** unset, so E0's fit terms, 652 s, lead `cubic_response`
+  again ("What a run measured").
 - **The gate's budget.** The push gate's tier 4 on gfx1200 is past its
   five minutes since the cubic suites joined it, 324 s and 342 s at
   #2828 and #2829 (#2830).
