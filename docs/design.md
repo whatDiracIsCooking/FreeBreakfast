@@ -55,6 +55,12 @@ t1-dressed B in three-index form with no four-index tensor past `o² v²`,
 the dress, ladder and residual phases and their deal over the GPUs, the
 step, the config, what it holds, the bars, the dense script that checked
 the equations, and the issue that builds each piece.
+[`ccsd_gradient.md`](ccsd_gradient.md), the DF-CCSD gradient under
+`[ccsd]` with `[gradient]`, is written the same way: Λ over the
+t1-dressed blocks, the densities by block with Γ only as its three-index
+contraction, the Z-vector and the store, the steps and what each holds,
+the bars, the dense script that checked the equations, and the issue that
+builds each piece.
 [`cubic.md`](cubic.md), the DF-RHF cubic force constants under
 `[scf]` with `[cubic]`, is written the same way: the 2n + 1 form over a
 robust fit in four groups by integral derivative order, the CPHF's
