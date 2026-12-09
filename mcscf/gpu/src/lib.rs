@@ -34,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 pub mod casci;
+pub mod derivative;
 pub mod dynamic_response;
 pub mod dynamic_weights;
 pub mod fock;
