@@ -6,6 +6,9 @@
 //!   method, and budgets dry.
 //! - A `nelecas` and multiplicity that do not fit `ncas`, `InvalidConfig`
 //!   naming `[casci] nelecas`, at setup, before anything is allocated.
+//! - `nroots` outside the space, a `nelecas` past the electrons, an
+//!   `ncas` past the orbitals and an `active` not `ncas` long, each
+//!   `InvalidConfig` naming its key at the table's line.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - A property table under `[casci]`, which implements none,
 //!   `InvalidConfig` naming the property and the method.
@@ -83,6 +86,37 @@ fn a_nelecas_that_does_not_fit_is_refused_naming_the_key() {
         error.message.contains("[casci] ncas: is required"),
         "{error}"
     );
+}
+
+/// Roots outside the space, a core that is not whole, an active space past
+/// the orbitals and an `active` list not `ncas` long are refused at setup,
+/// each `InvalidConfig` naming its key at the table's line: water's ten
+/// electrons in cc-pVDZ's 24 orbitals, whose CAS(4,4) has 21 distinct
+/// determinant pairs.
+#[test]
+fn the_roots_and_a_space_past_the_molecule_are_refused_naming_the_key() {
+    let cases = [
+        ("ncas = 4\nnelecas = 4\nnroots = 0\n", "[casci] nroots = 0"),
+        (
+            "ncas = 4\nnelecas = 4\nnroots = 22\n",
+            "[casci] nroots = 22",
+        ),
+        ("ncas = 12\nnelecas = 12\n", "[casci] nelecas"),
+        ("ncas = 30\nnelecas = 4\n", "[casci] ncas"),
+        (
+            "ncas = 4\nnelecas = 4\nactive = [3, 4, 5]\n",
+            "[casci] active",
+        ),
+    ];
+    for (keys, names) in cases {
+        let error = refused(keys, dry("", FITTED, &format!("[casci]\n{keys}")));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(error.message.contains(names), "{names}: {error}");
+        assert!(
+            error.message.contains("config:"),
+            "at the table's line: {error}"
+        );
+    }
 }
 
 /// `[eri] mode = "conventional"` is refused, `Unsupported` naming the key

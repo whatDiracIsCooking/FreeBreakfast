@@ -193,7 +193,8 @@ fn a_start_from_its_own_files_reaches_its_energy() {
 }
 
 /// The step's files' round trip: the load reads them back into the same
-/// `Output`, bitwise.
+/// `Output`, bitwise; and a `casscf.json` of one more root is refused at
+/// the load.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_casscf_files_round_trip() {
@@ -216,4 +217,36 @@ fn the_casscf_files_round_trip() {
     assert_eq!(ran.weights(), loaded.weights());
     assert_eq!(ran.orbital_energies(), loaded.orbital_energies());
     assert_eq!(ran.macro_iterations(), loaded.macro_iterations());
+    an_extra_root_is_refused(text, "casscf", "casscf.json");
+}
+
+/// `common::round_trip`'s written `{name}_ran` copied, its `record` given
+/// one more root's energy, and loaded by `text` with `load = true`: the
+/// load is refused, `InvalidConfig` naming the record, which the shapes
+/// setup checks do not see.
+fn an_extra_root_is_refused(text: &str, name: &str, record: &str) {
+    let ran = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}_ran"));
+    let input = common::fresh_output(&format!("{name}_extra_root"));
+    std::fs::create_dir(&input).unwrap();
+    for entry in std::fs::read_dir(&ran).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, input.join(path.file_name().unwrap())).unwrap();
+    }
+    let at = input.join(record);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+    value["energies"].as_array_mut().unwrap().push(0.0.into());
+    std::fs::write(&at, value.to_string()).unwrap();
+    let mut config = Config::parse(&format!("{text}load = true\n"), &common::geometry("")).unwrap();
+    (config.input, config.output) = (Some(input), None);
+    let Err(error) = run(config, Backing::Real) else {
+        panic!("{record} of one more root is refused");
+    };
+    println!("{record} of one more root: {error}");
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::InvalidConfig,
+        "{error}"
+    );
+    assert!(error.message.contains(record), "{error}");
 }
