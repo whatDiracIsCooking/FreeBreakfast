@@ -24,9 +24,20 @@
 //!    (`S̃ = D^(-1/2) S D^(-1/2) = U σ Uᵀ`, `D = diag(S)`, the directions of
 //!    σ above `KEEP` kept, so the new block is orthonormal to round-off
 //!    over σ's smallest), dropping a correction the projection left under
-//!    `KEEP` of its norm (it lies in V already), into Z; collapses V to X
-//!    first when the subspace is full; and applies the operator to the
-//!    kept corrections T, which the next iteration's Z combines.
+//!    `KEEP` of its norm (it lies in V already), into Z. When every open
+//!    pair's correction is dropped, the open residuals take their place,
+//!    in a turn of their own: projected off V twice, their Gram matrix
+//!    read and orthonormalized the same way. A correction's kept share is
+//!    only bounded below by `rᵀ P r / (‖r‖ ‖P r‖)`, since `Vᵀ r = 0`: by
+//!    `1 / cond(P)` for a definite P, by nothing for an indefinite one
+//!    (the CASSCF's `1 / diag(H)` at negative curvature), so the
+//!    preconditioner alone can map r into V, where whether the share
+//!    clears `KEEP` is rounding's choice. The residual itself is
+//!    orthogonal to V but for G's asymmetry, the operator's products'
+//!    disagreement, so for an operator symmetric to its rounding and a
+//!    residual above the tolerance it extends V. Collapses V to X first
+//!    when the subspace is full; and applies the operator to the kept
+//!    vectors T, which the next iteration's Z combines.
 //!
 //! **The projected problem is diagonalized on the device**, by one of two
 //! solvers the layout's subspace picks, never the iteration's `m`: at a
@@ -42,10 +53,12 @@
 //! `cpp-final:src/recipes/davidson/README.md`; the orbital Hessian is of
 //! order one).
 //!
-//! **One turn an iteration**, ending in one host read after its last
-//! enqueue (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): the
-//! residuals' and the corrections' squared norms, S, the k Ritz values
-//! and, on the large path, the solver's flag, joined with Z's upload. An
+//! **One turn an iteration**, two in one whose corrections all lie in V
+//! (step 3), each ending in one host read after its last enqueue
+//! (`turn_read!`, `docs/gpu_layer.md`, "The runtime"): the residuals'
+//! and the corrections' squared norms, S, the k Ritz values and, on the
+//! large path, the solver's flag, joined with Z's upload (the second
+//! turn's, the projected residuals' Gram matrix alone). An
 //! upload is ordered before the BLAS calls that read it by the stream,
 //! and its `Pending` stays open across them, since a BLAS call takes
 //! gpu0's resources shared; so no upload is a wait of its own. The
@@ -357,8 +370,10 @@ impl Eigensolver<'_> {
     /// # Errors
     /// `MaxIterationsExceeded`, naming `step`, when a pair is still above
     /// the tolerance after `max_iterations` iterations; `Numerical`, naming
-    /// `step`, when every correction of an unconverged pair lies in the
-    /// subspace already (it has stagnated), when a start of vectors spans
+    /// `step`, when every correction of an unconverged pair, and then
+    /// every residual, lies in the subspace already (it has stagnated: the
+    /// operator's products disagree with each other past the tolerance),
+    /// when a start of vectors spans
     /// fewer directions than the pairs asked for, or when the large path's
     /// `syevd` of the projected problem reports a nonzero flag; or the
     /// operator's, an enqueue's or a read's failure.
@@ -783,13 +798,80 @@ impl Eigensolver<'_> {
             // c columns and the operator applied to them, so AX's first c
             // hold A T and V's next columns' products are (A T) Z, with no
             // operator between Z's upload and its read.
-            let (candidates, kept) = new_block(
+            let (mut candidates, mut kept) = new_block(
                 (&gram, &t2, &norms),
                 (tolerance, k),
                 &mut basis,
                 &mut h_z[..k * k],
             );
             let gpu = &*held.gpu(GPU0);
+            // Every open pair's correction lies in V: the residuals in its
+            // place, projected off V and their Gram matrix read in a turn
+            // of its own (the module doc's step 3).
+            let residual = kept == 0;
+            if residual {
+                let v_m = part(&*v, 0, n * m);
+                for _ in 0..2 {
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        mi,
+                        ki,
+                        ni,
+                        1.0,
+                        &v_m,
+                        ni,
+                        &part(&*t, 0, nk),
+                        ni,
+                        0.0,
+                        &mut part_mut(projection, 0, m * k),
+                        mi,
+                    )?;
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        ki,
+                        mi,
+                        -1.0,
+                        &v_m,
+                        ni,
+                        &part(&*projection, 0, m * k),
+                        mi,
+                        1.0,
+                        &mut part_mut(t, 0, nk),
+                        ni,
+                    )?;
+                }
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ki,
+                    ki,
+                    ni,
+                    1.0,
+                    &part(&*t, 0, nk),
+                    ni,
+                    &part(&*t, 0, nk),
+                    ni,
+                    0.0,
+                    &mut part_mut(scalars, at_s, k * k),
+                    ki,
+                )?;
+                let read = gpu
+                    .stream()
+                    .download(h, &part(&*scalars, 0, at_s + k * k))?;
+                h = turn_read!(read)?;
+                for q in 0..k {
+                    gram[k * q..k * (q + 1)].copy_from_slice(&h[at_s + k * q..at_s + k * (q + 1)]);
+                }
+                (candidates, kept) = new_block(
+                    (&gram, &r2, &norms),
+                    (tolerance, k),
+                    &mut basis,
+                    &mut h_z[..k * k],
+                );
+            }
             if m + kept > s {
                 // The subspace is full: collapse it to X and AX.
                 gpu.stream()
@@ -805,13 +887,21 @@ impl Eigensolver<'_> {
                 *home_info = h_info;
                 return Err(Error::numerical(format!(
                     "{step}: the Davidson stagnated at iteration {iterations}: {open} of {k} \
-                     eigenpairs above the tolerance {tolerance:.1e} and no correction outside \
-                     the subspace"
+                     eigenpairs above the tolerance {tolerance:.1e} and neither a correction nor \
+                     a residual outside the subspace"
                 )));
             }
             for (p, &j) in candidates.iter().enumerate() {
-                gpu.stream()
-                    .copy_device(&mut part_mut(t, n * p, n), &part(&*w, n * j, n))?;
+                if !residual {
+                    gpu.stream()
+                        .copy_device(&mut part_mut(t, n * p, n), &part(&*w, n * j, n))?;
+                } else if p != j {
+                    // p < j: the residual moves down into one already
+                    // moved or dropped.
+                    let (mut head, tail) = split_at_mut(t, n * j);
+                    gpu.stream()
+                        .copy_device(&mut part_mut(&mut head, n * p, n), &part(&tail, 0, n))?;
+                }
             }
             op(held, &part(&*t, 0, n * c), &mut part_mut(ax, 0, n * c))?;
         }

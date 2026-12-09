@@ -312,7 +312,9 @@ stays in its module's crate.
   times above 0.75, at most 1 rad; 0.4 at first) and is the next
   reference. Its constants are constants, not keys. A trial keeps the
   turn's one host read; a macro-iteration adds the Davidson's one an
-  iteration, one more of its projected problem, and nothing else. fp64: `"trah"`
+  iteration (two in one whose every correction lies in its subspace,
+  its residuals' turn), one more of its projected problem, and nothing
+  else. fp64: `"trah"`
   is refused beside `[eri] fp32_copy`, `"diis+trah"`'s switch ends the
   fp32 passes, and both beside `[eri] mode = "conventional"`. Its state,
   GDM's and the Davidson's at one root over `n_vir n_occ + 1` with the
