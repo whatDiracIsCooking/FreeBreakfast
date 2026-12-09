@@ -1,0 +1,858 @@
+//! A (state-averaged) CASSCF's orbital Hessian with the CI relaxed, on
+//! gpu0: the energy side of `cpp-final:src/response/relaxed_hessian`
+//! (`docs/casscf.md`, "The CI-relaxed Hessian"). With the CI re-solved at
+//! every orbital point, the energy `Σ_r w_r E_r` is a function of the
+//! packed rotation x alone, and its Hessian in that coordinate is the
+//! Schur complement of the coupled one over (x, δ), δ_r ⊥ c_r root r's
+//! change:
+//!
+//! ```text
+//! H̃ = H − H_oc H_cc⁻¹ H_co      (H_co x)_r = 2 w_r (1 − c_r c_rᵀ) H′(x) c_r
+//! (H_cc)_r = 2 w_r (H₀ − E_r)    H_oc δ = Σ_r 2 w_r ⟨δ_r| H′(·) |c_r⟩
+//! ```
+//!
+//! H is [`Hessian`], the orbital Hessian at fixed CI, H₀ the CI's
+//! Hamiltonian at the point (the caller's [`Sigma`]), and H′(x) its
+//! derivative along κ(x). [`RelaxedHessian`] is H̃'s product, a
+//! [`LinearOperator`] over the packed pairs: H's, then per column, on its
+//! direction `x̂ = x / ‖x‖` and scaled back by `‖x‖`:
+//!
+//! 1. **H′(x̂) on the host**, from F^I, ppaa and papa, read back once by
+//!    [`RelaxedHessian::new`]. With C ← C(1 + κ) and T = n_core + t,
+//!    `(tu|vw)′ = X_tuvw + X_utvw + X_vwtu + X_wvtu`,
+//!    `X_tuvw = Σ_p κ_pT (pU|vw)`, and `h_eff′_tu = Σ_p (κ_pT F^I_pU +
+//!    κ_pU F^I_Tp) + Σ_p,i κ_pi (4 (pi|tu) − (pt|iu) − (pu|it))`, i core.
+//!    No J or K: every integral it takes has two active indices. E_core′
+//!    is left out: it multiplies c_r, which the projector removes.
+//! 2. **b_r = H′ c_r**, the second sigma (the caller's `response`) with
+//!    its integrals set to (0, h_eff′, (tu|vw)′), applied to the roots.
+//! 3. **δ_r = −(H₀ − E_r)⁻¹ (1 − c_r c_rᵀ) b_r.** Off every root, by
+//!    `fb_recipes::pcg` on `P (H₀ − E_r)`, `P = 1 − Σ_s c_s c_sᵀ`,
+//!    unpreconditioned (the C++ tree's loops were), each right-hand side
+//!    `P b_r` scaled to `1 / max(‖P b_r‖, 1e-4 ‖b_r‖)` so that one
+//!    tolerance of 1e-8 is the C++ tree's stop, 1e-8 of `‖P b_r‖` or
+//!    1e-12 of `‖b_r‖`, whichever is larger; a `P b_r` at or under 1e-12
+//!    of `‖b_r‖` is the rounding of b's part along the roots, and its
+//!    response is zero. The other roots' part is exact,
+//!    `−(c_s · b_r) / (E_s − E_r) c_s`, left out for a gap under 1e-8
+//!    hartree: it is what makes H̃ the Hessian of `Σ_r w_r E_r` at unequal
+//!    weights, and it cancels at equal ones. A root of weight 0 takes no
+//!    solve.
+//! 4. **H_oc δ** is the gradient in x of `h_eff′·γ_T + ½ (tu|vw)′·Γ_T`,
+//!    `γ_T = Σ_r w_r (⟨c_r|E|δ_r⟩ + ⟨δ_r|E|c_r⟩)`: half the difference of
+//!    the RDMs of `c + δ` and of `c − δ` at the weights, two
+//!    `fb_ci::rdm::rdm12` calls, then the adjoint of step 1's map on the
+//!    host, packed.
+//!
+//! The CI runs on the layout the solver's roots are sought in: the
+//! symmetric one when `N_α = N_β`, so a solve over a singlet sector never
+//! meets a triplet below an excited root, the full one otherwise.
+//! Every product is fp64: [`Sigma`]'s `apply` takes no precision, so an
+//! operator over it has its fp64 product alone, and asked for fp32 this
+//! one gives that.
+//!
+//! **Its scratch is the caller's step scratch**, laid out by
+//! [`Response::new`] in `mem_budget` and carved once a body
+//! ([`Response::carve`]), with [`fb_recipes::pcg::Pcg`]'s among it.
+//!
+//! | C++ (`cpp-final:src/response/relaxed_hessian`) | Rust |
+//! |---|---|
+//! | `RelaxedHessian::create` | [`RelaxedHessian::new`], over [`Response::carve`]'s tenants |
+//! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], a block a root's solve |
+//! | `ResponseIntegrals`, `response_integrals`, `response_gradient` | private: the host read and its two maps |
+//! | `response_tolerance`, `response_max_iterations` | fixed at the C++ defaults, 1e-8 and 200 sweeps; the cap is `MaxIterationsExceeded`, not a silent stop |
+//! | `respond`, `couple`, `apply_coupled`, `coupling`, the mixing flags, the rotations among the roots, `pcg_ci_response` | not ported: the Z-vector's half (`docs/casscf.md`, "The CI-relaxed Hessian") |
+
+use contracts::debug_requires;
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, Sigma, pack};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Result, Status};
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut, split_at_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_recipes::LinearOperator;
+use fb_recipes::pcg::{Pcg, Solver};
+
+use crate::hessian::Hessian;
+use crate::orbital_pairs::Pairs;
+use crate::{OP_N, OP_T};
+
+/// The GPU the response runs on: the privileged one.
+const GPU0: usize = 0;
+
+/// The CI response's stop, relative to its right-hand side off the roots.
+const TOLERANCE: f64 = 1e-8;
+/// Its stop at rounding, relative to the whole right-hand side.
+const ROUNDOFF: f64 = 1e-12;
+/// The most sweeps of one root's solve: the C++ tree's cap.
+const MAX_SWEEPS: usize = 200;
+/// The least gap, in hartree, between two roots whose mixing is carried.
+const GAP_FLOOR: f64 = 1e-8;
+
+/// What a product is over: the orbitals, the CI's layout and lengths, the
+/// roots and the widest block.
+#[derive(Clone, Copy)]
+struct Shape {
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    layout: CiLayout,
+    /// A CI vector's length in the layout.
+    length: usize,
+    /// The α set's strings, the symmetric layout's m.
+    strings: usize,
+    roots: usize,
+    /// The most columns a product takes.
+    k: usize,
+}
+
+impl Shape {
+    fn count(&self) -> usize {
+        let (m, nc, a) = (self.n_mo, self.n_core, self.n_act);
+        nc * (m - nc) + a * (m - nc - a)
+    }
+}
+
+/// The response's tenants of the caller's scratch, for products of at
+/// most `k` columns: the one layout `mem_budget` declares and the body
+/// carves.
+pub struct Response {
+    shape: Shape,
+    c: Span<f64>,
+    b: Span<f64>,
+    delta: Span<f64>,
+    rhs: Span<f64>,
+    x: Span<f64>,
+    plus_minus: Span<f64>,
+    rdms: Span<f64>,
+    projection: Span<f64>,
+    dots: Span<f64>,
+    added: Span<f64>,
+    ones: Span<f64>,
+    sigma_scratch: Span<f64>,
+    rdm_scratch: Span<f64>,
+    pcg: Pcg,
+    h_integrals: [Span<f64>; 3],
+    h_io: Span<f64>,
+    h_columns: Span<f64>,
+    h_work: Span<f64>,
+}
+
+/// The response's tenants carved from a lease for one body
+/// ([`Response::carve`]).
+pub struct Responding<'a> {
+    shape: Shape,
+    c: DeviceScratch<'a, f64>,
+    b: DeviceScratch<'a, f64>,
+    delta: DeviceScratch<'a, f64>,
+    rhs: DeviceScratch<'a, f64>,
+    x: DeviceScratch<'a, f64>,
+    plus_minus: DeviceScratch<'a, f64>,
+    rdms: DeviceScratch<'a, f64>,
+    projection: DeviceScratch<'a, f64>,
+    dots: DeviceScratch<'a, f64>,
+    added: DeviceScratch<'a, f64>,
+    ones: DeviceScratch<'a, f64>,
+    sigma_scratch: DeviceScratch<'a, f64>,
+    rdm_scratch: DeviceScratch<'a, f64>,
+    solver: Solver<'a>,
+    /// F^I, ppaa and papa's host ends, which [`RelaxedHessian::new`]
+    /// reads them into and keeps.
+    h_integrals: Option<[PinnedScratch<'a, f64>; 3]>,
+    /// Every other read's and upload's host end, home between them.
+    h_io: Option<PinnedScratch<'a, f64>>,
+    /// The block's columns, then their responses.
+    h_columns: Option<PinnedScratch<'a, f64>>,
+    /// The host's own work: κ, H′, X, the symmetrized Γ_T, the adjoint,
+    /// the norms, the residuals and the dots.
+    h_work: PinnedScratch<'a, f64>,
+}
+
+/// The host work's pieces: κ and the adjoint (`n_mo²` each), h_eff′
+/// (`n_act²`), (tu|vw)′, X and the symmetrized Γ_T (`n_act⁴` each), then
+/// the columns' norms and the solve's residuals (`k` each) and the dots
+/// (`R² k + 2 R k`).
+fn work_len(s: &Shape) -> usize {
+    let (m, a, r, k) = (s.n_mo, s.n_act, s.roots, s.k);
+    2 * m * m + a * a + 3 * a.pow(4) + 2 * k + dots_len(r, k)
+}
+
+/// The dots of a block: `c_s · b_(j, r)`, then `‖b‖²` and `‖P b‖²` for
+/// each of its `R k` vectors.
+fn dots_len(roots: usize, k: usize) -> usize {
+    roots * roots * k + 2 * roots * k
+}
+
+impl Response {
+    /// The response's tenants for the roots `n_roots` of the sector over
+    /// `alpha` and `beta` that `sigma` is over, at `n_mo` orbitals of which
+    /// `n_core` core and `n_act` active, for products of at most `k`
+    /// columns, after what `device` and `pinned` already hold. On gpu0,
+    /// with L a CI vector's length in the layout and R the roots: the roots,
+    /// b and δ (`L R` and `L R k` each), a solve's right-hand sides and
+    /// solutions (`L k` each), `c ± δ` (`L R`), two γ and Γ, the
+    /// projections and dots, the packed responses, a vector of ones, the
+    /// sigma's scratch and `rdm12`'s, then [`Pcg::new`]'s at order L and
+    /// `k` columns. Pinned: F^I, ppaa and papa (`n_mo² (1 + 2 n_act²)`),
+    /// the reads' host end, the block's columns and the host's work.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(1, n_roots) && le!(1, k),
+        "an active orbital, the spaces within n_mo, a root and a column"
+    )]
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), n_act) && eq!(beta.n_orbitals(), n_act),
+        "the strings span the active orbitals"
+    )]
+    pub fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        sigma: &Sigma,
+        (alpha, beta): (&StringSet, &StringSet),
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        (n_roots, k): (usize, usize),
+    ) -> Response {
+        let layout = match alpha.n_electrons() == beta.n_electrons() {
+            true => CiLayout::Symmetric,
+            false => CiLayout::Full,
+        };
+        let length = sigma.dim(layout);
+        let shape = Shape {
+            n_mo,
+            n_core,
+            n_act,
+            layout,
+            length,
+            strings: alpha.count(),
+            roots: n_roots,
+            k,
+        };
+        let (m, a, r) = (n_mo, n_act, n_roots);
+        let (a2, a4) = (a * a, a.pow(4));
+        let count = shape.count();
+        let io = [
+            count * k,
+            dots_len(r, k),
+            2 * (a2 + a4),
+            sigma.staging_len(),
+            length,
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        Response {
+            shape,
+            c: device.span(length * r),
+            b: device.span(length * r * k),
+            delta: device.span(length * r * k),
+            rhs: device.span(length * k),
+            x: device.span(length * k),
+            plus_minus: device.span(length * r),
+            rdms: device.span(2 * (a2 + a4)),
+            projection: device.span(r * r * k),
+            dots: device.span(dots_len(r, k)),
+            added: device.span(count * k),
+            ones: device.span(length),
+            sigma_scratch: device.span(sigma.scratch_len(layout)),
+            rdm_scratch: device.span(rdm::scratch_len(a, length)),
+            pcg: Pcg::new(device, pinned, length, k),
+            h_integrals: [m * m, m * m * a2, m * m * a2].map(|len| pinned.span(len)),
+            h_io: pinned.span(io),
+            h_columns: pinned.span(count * k),
+            h_work: pinned.span(work_len(&shape)),
+        }
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Responding<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        Responding {
+            shape: self.shape,
+            c: dev(self.c),
+            b: dev(self.b),
+            delta: dev(self.delta),
+            rhs: dev(self.rhs),
+            x: dev(self.x),
+            plus_minus: dev(self.plus_minus),
+            rdms: dev(self.rdms),
+            projection: dev(self.projection),
+            dots: dev(self.dots),
+            added: dev(self.added),
+            ones: dev(self.ones),
+            sigma_scratch: dev(self.sigma_scratch),
+            rdm_scratch: dev(self.rdm_scratch),
+            solver: self.pcg.carve(scratch),
+            h_integrals: Some(self.h_integrals.map(|span| scratch.pinned(GPU0, span))),
+            h_io: Some(scratch.pinned(GPU0, self.h_io)),
+            h_columns: Some(scratch.pinned(GPU0, self.h_columns)),
+            h_work: scratch.pinned(GPU0, self.h_work),
+        }
+    }
+}
+
+/// The CI-relaxed Hessian at one point (the module's doc), its product a
+/// [`LinearOperator`] of order [`Pairs::count`]: [`Hessian`]'s, its J/K
+/// passes over every GPU, and the CI's response on gpu0's stream.
+pub struct RelaxedHessian<'a> {
+    hessian: Hessian<'a>,
+    pairs: Pairs,
+    sigma: &'a Sigma,
+    response: &'a mut Sigma,
+    sets: (&'a DeviceStringSet, &'a DeviceStringSet),
+    energies: &'a [f64],
+    weights: &'a [f64],
+    /// F^I, ppaa and papa on the host.
+    integrals: [PinnedScratch<'a, f64>; 3],
+    t: Responding<'a>,
+}
+
+impl<'a> RelaxedHessian<'a> {
+    /// H̃ over `hessian`, H at the same orbitals and weighted RDMs, and the
+    /// roots `roots`, unit vectors in the full layout side by side, of the
+    /// H₀ `sigma` holds over `alpha` and `beta`, with their `energies` and
+    /// `weights`; `response` is a second sigma over the same sets, which
+    /// each product sets to its H′. `inactive`, `ppaa` and `papa` are F^I
+    /// and the active-space integrals at the point
+    /// (`fb_mcscf::fock::build`'s and `EriManager::active_space`'s), read
+    /// back here once, into `t`'s host; the roots are copied into `t` in
+    /// its layout, and the vector of ones the solve's preconditioner is
+    /// uploaded. `t` is [`Response::carve`]'s, laid out for these sets,
+    /// orbitals and roots.
+    ///
+    /// # Errors
+    /// An enqueue's, a launch's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through `t` failed, which took a host end with
+    /// it.
+    #[debug_requires(
+        eq!(energies.len(), t.shape.roots) && eq!(weights.len(), t.shape.roots),
+        "an energy and a weight a root"
+    )]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), t.shape.n_mo * t.shape.n_mo)
+            && eq!(ppaa.len(), t.shape.n_mo.pow(2) * t.shape.n_act.pow(2))
+            && eq!(papa.len(), t.shape.n_mo.pow(2) * t.shape.n_act.pow(2)),
+        "F^I is n_mo² and ppaa and papa n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(roots.len(), t.shape.roots * alpha.strings().len() * beta.strings().len()),
+        "the roots are R vectors in the full layout"
+    )]
+    #[debug_requires(
+        fits_i32!(t.shape.length.checked_mul(t.shape.roots * t.shape.k)),
+        "a block's CI vectors fit a 32-bit index"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "H, the two sigmas and their sets, the roots and the integrals"
+    )]
+    pub fn new(
+        hessian: Hessian<'a>,
+        held: &mut Held<'_>,
+        (sigma, response): (&'a Sigma, &'a mut Sigma),
+        (alpha, beta): (&'a DeviceStringSet, &'a DeviceStringSet),
+        (energies, weights, roots): (&'a [f64], &'a [f64], Part<'_, f64>),
+        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        mut t: Responding<'a>,
+    ) -> Result<Self> {
+        let s = t.shape;
+        let pairs = Pairs::new(s.n_mo, s.n_core, s.n_act)?;
+        let gpu = held.gpu(GPU0);
+        match s.layout {
+            CiLayout::Symmetric => pack(gpu, s.strings, s.roots, &roots, &mut t.c)?,
+            CiLayout::Full => gpu.stream().copy_device(&mut t.c, &roots)?,
+        }
+        let mut io = t.h_io.take().expect("the host end is home");
+        io[..s.length].fill(1.0);
+        io = turn_read!(gpu.stream().upload(&mut t.ones, io)?)?;
+        t.h_io = Some(io);
+        let [fi, pp, pa] = t.h_integrals.take().expect("the host ends are home");
+        let fi = turn_read!(gpu.stream().download(fi, &inactive)?)?;
+        let pp = turn_read!(gpu.stream().download(pp, &ppaa)?)?;
+        let pa = turn_read!(gpu.stream().download(pa, &papa)?)?;
+        let integrals = [fi, pp, pa];
+        Ok(RelaxedHessian {
+            hessian,
+            pairs,
+            sigma,
+            response,
+            sets: (alpha, beta),
+            energies,
+            weights,
+            integrals,
+            t,
+        })
+    }
+}
+
+impl LinearOperator for RelaxedHessian<'_> {
+    /// `output = H̃ input`: H's product, then each column's CI response
+    /// (the module's four steps), one solve a root over the block; there
+    /// is no fp32 product.
+    #[allow(clippy::too_many_lines, reason = "the product, step by step")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    fn apply(
+        &mut self,
+        held: &mut Held<'_>,
+        columns: &[usize],
+        input: &Part<'_, f64>,
+        output: &mut PartMut<'_, f64>,
+        _: bool,
+    ) -> Status {
+        self.hessian.apply(held, columns, input, output, false)?;
+        let s = self.t.shape;
+        let (m, a, l, r, k) = (s.n_mo, s.n_act, s.length, s.roots, columns.len());
+        let (a2, a4) = (a * a, a.pow(4));
+        let count = self.pairs.count();
+        let vectors = r * k;
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri) = (l as i32, r as i32);
+        let (alpha, beta) = self.sets;
+        let (sigma, layout) = (self.sigma, s.layout);
+        let [fi, ppaa, papa] = &self.integrals;
+        let ints = Integrals {
+            shape: s,
+            fi,
+            ppaa,
+            papa,
+        };
+        let Responding {
+            c,
+            b,
+            delta,
+            rhs,
+            x,
+            plus_minus,
+            rdms,
+            projection,
+            dots,
+            added,
+            ones,
+            sigma_scratch,
+            rdm_scratch,
+            solver,
+            h_io,
+            h_columns,
+            h_work,
+            ..
+        } = &mut self.t;
+        let (kappa, rest) = h_work.split_at_mut(m * m);
+        let (adjoint, rest) = rest.split_at_mut(m * m);
+        let (h1, rest) = rest.split_at_mut(a2);
+        let (eri1, rest) = rest.split_at_mut(a4);
+        let (xs, rest) = rest.split_at_mut(a4);
+        let (sym, rest) = rest.split_at_mut(a4);
+        let (norms, rest) = rest.split_at_mut(k);
+        let (residuals, read) = rest.split_at_mut(k);
+
+        // The columns on the host, each's norm, and b = H′(x̂) c a column.
+        let mut host = h_columns.take().expect("the host end is home");
+        host = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(host, &part(input, 0, count * k))?
+        )?;
+        for (j, norm) in norms.iter_mut().enumerate() {
+            let column = &host[j * count..][..count];
+            *norm = column.iter().map(|v| v * v).sum::<f64>().sqrt();
+        }
+        for j in 0..k {
+            let mut bj = part_mut(b, j * r * l, r * l);
+            if norms[j] == 0.0 {
+                held.gpu(GPU0).stream().zero(&mut bj)?;
+                continue;
+            }
+            kappa.fill(0.0);
+            for q in 0..m {
+                for p in q + 1..m {
+                    if let Some(at) = self.pairs.position(p, q) {
+                        let v = host[j * count + at] / norms[j];
+                        kappa[p + m * q] = v;
+                        kappa[q + m * p] = -v;
+                    }
+                }
+            }
+            ints.derivative(kappa, h1, eri1, xs);
+            let gpu = held.gpu(GPU0);
+            let io = h_io.take().expect("the host end is home");
+            let pending = self
+                .response
+                .set_integrals(gpu.stream(), 0.0, h1, eri1, io)?;
+            *h_io = Some(turn_read!(pending)?);
+            self.response
+                .apply(gpu, alpha, beta, layout, &*c, &mut bj, sigma_scratch)?;
+        }
+
+        // Each b's overlaps with the roots and its norm, then b off the
+        // roots and that norm: one read.
+        {
+            let gpu = held.gpu(GPU0);
+            let nb = vectors as i32;
+            let o = r * vectors;
+            let mut overlaps = part_mut(dots, 0, o);
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ri,
+                nb,
+                li,
+                1.0,
+                &*c,
+                li,
+                &part(b, 0, l * vectors),
+                li,
+                0.0,
+                &mut overlaps,
+                ri,
+            )?;
+            for (at, projected) in [(o, false), (o + vectors, true)] {
+                if projected {
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        li,
+                        nb,
+                        ri,
+                        -1.0,
+                        &*c,
+                        li,
+                        &part(dots, 0, o),
+                        ri,
+                        1.0,
+                        &mut part_mut(b, 0, l * vectors),
+                        li,
+                    )?;
+                }
+                let every = part(b, 0, l * vectors);
+                gpu.gemm_strided_batched(
+                    OP_T,
+                    OP_N,
+                    1,
+                    1,
+                    li,
+                    1.0,
+                    &every,
+                    li,
+                    l as i64,
+                    &every,
+                    li,
+                    l as i64,
+                    0.0,
+                    &mut part_mut(dots, at, vectors),
+                    1,
+                    1,
+                    nb,
+                )?;
+            }
+            let io = h_io.take().expect("the host end is home");
+            let io = turn_read!(gpu.stream().download(io, &part(dots, 0, o + 2 * vectors))?)?;
+            read[..o + 2 * vectors].copy_from_slice(&io[..o + 2 * vectors]);
+            *h_io = Some(io);
+        }
+        let (overlap, rest) = read.split_at(r * vectors);
+        let (whole, off) = rest.split_at(vectors);
+
+        // δ: a solve a root of weight, over the block, then the other
+        // roots' part.
+        held.gpu(GPU0)
+            .stream()
+            .zero(&mut part_mut(delta, 0, l * vectors))?;
+        for root in (0..r).filter(|&root| self.weights[root] > 0.0) {
+            let e_r = self.energies[root];
+            let scale = |j: usize| {
+                let (whole, off) = (whole[j * r + root].sqrt(), off[j * r + root].sqrt());
+                match off <= ROUNDOFF * whole {
+                    true => 0.0,
+                    false => 1.0 / off.max(ROUNDOFF / TOLERANCE * whole),
+                }
+            };
+            if (0..k).any(|j| scale(j) > 0.0) {
+                let gpu = held.gpu(GPU0);
+                for j in 0..k {
+                    let from = part(b, (j * r + root) * l, l);
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        li,
+                        1,
+                        scale(j),
+                        &from,
+                        li,
+                        0.0,
+                        &from,
+                        li,
+                        &mut part_mut(rhs, j * l, l),
+                        li,
+                    )?;
+                }
+                let mut op = |held: &mut Held<'_>,
+                              block: &[usize],
+                              input: &Part<'_, f64>,
+                              output: &mut PartMut<'_, f64>,
+                              _: bool|
+                 -> Status {
+                    let gpu = held.gpu(GPU0);
+                    let nc = block.len();
+                    let (ln, nci) = ((l * nc) as i32, nc as i32);
+                    sigma.apply(gpu, alpha, beta, layout, input, output, sigma_scratch)?;
+                    gpu.gemm(
+                        OP_N, OP_N, ln, 1, 1, -e_r, input, ln, &*ones, 1, 1.0, output, ln,
+                    )?;
+                    gpu.gemm(
+                        OP_T, OP_N, ri, nci, li, 1.0, &*c, li, &*output, li, 0.0, projection, ri,
+                    )?;
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        li,
+                        nci,
+                        ri,
+                        -1.0,
+                        &*c,
+                        li,
+                        &*projection,
+                        ri,
+                        1.0,
+                        output,
+                        li,
+                    )
+                };
+                solver.solve(
+                    held,
+                    "the CI-relaxed Hessian's response",
+                    (&part(rhs, 0, l * k), &*ones),
+                    &mut part_mut(x, 0, l * k),
+                    (TOLERANCE, MAX_SWEEPS, false),
+                    &mut residuals[..k],
+                    &mut op,
+                )?;
+            }
+            let gpu = held.gpu(GPU0);
+            for j in 0..k {
+                let mut to = part_mut(delta, (j * r + root) * l, l);
+                if scale(j) > 0.0 {
+                    let from = part(x, j * l, l);
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        li,
+                        1,
+                        -1.0 / scale(j),
+                        &from,
+                        li,
+                        0.0,
+                        &from,
+                        li,
+                        &mut to,
+                        li,
+                    )?;
+                }
+                for other in (0..r).filter(|&other| other != root) {
+                    let gap = self.energies[other] - e_r;
+                    if gap.abs() < GAP_FLOOR {
+                        continue;
+                    }
+                    let coefficient = -overlap[other + r * (j * r + root)] / gap;
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        li,
+                        1,
+                        1,
+                        coefficient,
+                        &part(c, other * l, l),
+                        li,
+                        &*ones,
+                        1,
+                        1.0,
+                        &mut to,
+                        li,
+                    )?;
+                }
+            }
+        }
+
+        // H_oc δ a column: γ_T and Γ_T from c ± δ, then the adjoint.
+        for j in 0..k {
+            let packed = &mut host[j * count..][..count];
+            if norms[j] == 0.0 {
+                packed.fill(0.0);
+                continue;
+            }
+            let gpu = held.gpu(GPU0);
+            let dj = part(delta, j * r * l, r * l);
+            for (sign, at) in [(1.0, 0), (-1.0, a2 + a4)] {
+                gpu.geam(
+                    OP_N, OP_N, li, ri, 1.0, &*c, li, sign, &dj, li, plus_minus, li,
+                )?;
+                let mut region = part_mut(rdms, at, a2 + a4);
+                let (mut gamma, mut gamma2) = split_at_mut(&mut region, a2);
+                rdm::rdm12(
+                    gpu,
+                    (alpha, beta),
+                    layout,
+                    self.weights,
+                    &*plus_minus,
+                    &mut gamma,
+                    &mut gamma2,
+                    rdm_scratch,
+                )?;
+            }
+            let io = h_io.take().expect("the host end is home");
+            let io = turn_read!(gpu.stream().download(io, &part(rdms, 0, 2 * (a2 + a4)))?)?;
+            let (plus, minus) = io[..2 * (a2 + a4)].split_at(a2 + a4);
+            for (i, v) in h1.iter_mut().enumerate() {
+                *v = 0.5 * (plus[i] - minus[i]);
+            }
+            for (i, v) in eri1.iter_mut().enumerate() {
+                *v = 0.5 * (plus[a2 + i] - minus[a2 + i]);
+            }
+            *h_io = Some(io);
+            ints.adjoint(h1, eri1, sym, adjoint);
+            for q in 0..m {
+                for p in q + 1..m {
+                    if let Some(at) = self.pairs.position(p, q) {
+                        packed[at] = norms[j] * (adjoint[p + m * q] - adjoint[q + m * p]);
+                    }
+                }
+            }
+        }
+
+        // The responses up, and onto H's products.
+        let gpu = held.gpu(GPU0);
+        let mut to = part_mut(added, 0, count * k);
+        *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+        let ck = (count * k) as i32;
+        gpu.gemm(
+            OP_N, OP_N, ck, 1, 1, 1.0, &to, ck, &*ones, 1, 1.0, output, ck,
+        )
+    }
+}
+
+/// F^I, ppaa and papa on the host, column-major as on the device, and the
+/// two maps of the module's steps 1 and 4.
+struct Integrals<'h> {
+    shape: Shape,
+    fi: &'h [f64],
+    ppaa: &'h [f64],
+    papa: &'h [f64],
+}
+
+impl Integrals<'_> {
+    /// `(pq|uv)`, p and q over every orbital, u and v active.
+    fn pq_uv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
+        let (m, a) = (self.shape.n_mo, self.shape.n_act);
+        self.ppaa[p + m * (q + m * (u + a * v))]
+    }
+
+    /// `(pu|qv)`, p and q over every orbital, u and v active.
+    fn pu_qv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
+        let (m, a) = (self.shape.n_mo, self.shape.n_act);
+        self.papa[p + m * (q + m * (u + a * v))]
+    }
+
+    /// H′ along `kappa` (`n_mo²`, column-major): h_eff′ into `h1`, row-major
+    /// `n_act²`, and (tu|vw)′ into `eri1`, row-major `n_act⁴`, X in
+    /// `xs` (the module's step 1).
+    fn derivative(&self, kappa: &[f64], h1: &mut [f64], eri1: &mut [f64], xs: &mut [f64]) {
+        let (m, nc, n) = (self.shape.n_mo, self.shape.n_core, self.shape.n_act);
+        let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
+        for t in 0..n {
+            for u in 0..n {
+                for v in 0..n {
+                    for w in 0..n {
+                        xs[at(t, u, v, w)] = (0..m)
+                            .map(|p| kappa[p + m * (nc + t)] * self.pq_uv(p, nc + u, v, w))
+                            .sum();
+                    }
+                }
+            }
+        }
+        for t in 0..n {
+            for u in 0..n {
+                for v in 0..n {
+                    for w in 0..n {
+                        eri1[at(t, u, v, w)] = xs[at(t, u, v, w)]
+                            + xs[at(u, t, v, w)]
+                            + xs[at(v, w, t, u)]
+                            + xs[at(w, v, t, u)];
+                    }
+                }
+                let mut sum = 0.0;
+                for p in 0..m {
+                    sum += kappa[p + m * (nc + t)] * self.fi[p + m * (nc + u)]
+                        + kappa[p + m * (nc + u)] * self.fi[nc + t + m * p];
+                    for i in 0..nc {
+                        sum += kappa[p + m * i]
+                            * (4.0 * self.pq_uv(p, i, t, u)
+                                - self.pu_qv(p, i, t, u)
+                                - self.pu_qv(p, i, u, t));
+                    }
+                }
+                h1[t * n + u] = sum;
+            }
+        }
+    }
+
+    /// The gradient in κ of `h_eff′·gamma + ½ (tu|vw)′·gamma2`, κ's
+    /// elements taken apart, into `into` (`n_mo²`, column-major), the
+    /// symmetrized Γ in `sym` (the module's step 4): the adjoint of
+    /// [`Integrals::derivative`].
+    fn adjoint(&self, gamma: &[f64], gamma2: &[f64], sym: &mut [f64], into: &mut [f64]) {
+        let (m, nc, n) = (self.shape.n_mo, self.shape.n_core, self.shape.n_act);
+        let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
+        for t in 0..n {
+            for u in 0..n {
+                for v in 0..n {
+                    for w in 0..n {
+                        sym[at(t, u, v, w)] = 0.5
+                            * (gamma2[at(t, u, v, w)]
+                                + gamma2[at(u, t, v, w)]
+                                + gamma2[at(v, w, t, u)]
+                                + gamma2[at(v, w, u, t)]);
+                    }
+                }
+            }
+        }
+        into.fill(0.0);
+        for p in 0..m {
+            for t in 0..n {
+                let mut sum = 0.0;
+                for u in 0..n {
+                    sum += gamma[t * n + u] * self.fi[p + m * (nc + u)]
+                        + gamma[u * n + t] * self.fi[nc + u + m * p];
+                    for v in 0..n {
+                        for w in 0..n {
+                            sum += sym[at(t, u, v, w)] * self.pq_uv(p, nc + u, v, w);
+                        }
+                    }
+                }
+                into[p + m * (nc + t)] += sum;
+            }
+            for i in 0..nc {
+                let mut sum = 0.0;
+                for t in 0..n {
+                    for u in 0..n {
+                        sum += gamma[t * n + u]
+                            * (4.0 * self.pq_uv(p, i, t, u)
+                                - self.pu_qv(p, i, t, u)
+                                - self.pu_qv(p, i, u, t));
+                    }
+                }
+                into[p + m * i] += sum;
+            }
+        }
+    }
+}
