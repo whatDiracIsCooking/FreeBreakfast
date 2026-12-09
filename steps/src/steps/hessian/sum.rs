@@ -35,7 +35,7 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, read_record};
 
 use super::df::DfHessianStep;
-use super::{ORIGIN, sum_rule};
+use super::{ORIGIN, rows, sum_rule};
 
 /// The `hessian` step, on gpu0 (`docs/hessian.md`, "Steps", "Frequencies",
 /// "What a run writes"): `Σ W d²(P|Q)` at each W of the gradient pass in
@@ -557,15 +557,6 @@ fn finish(
     )?;
     (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
     Ok(())
-}
-
-/// `h`, `x × x`, as rows.
-fn rows(h: &[f64], x: usize) -> Value {
-    Value::from(
-        h.chunks_exact(x.max(1))
-            .map(<[f64]>::to_vec)
-            .collect::<Vec<_>>(),
-    )
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").

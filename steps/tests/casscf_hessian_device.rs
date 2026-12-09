@@ -1,32 +1,45 @@
-//! `casscf_df_hessian` on a card (tier 4, `docs/casscf_hessian.md`,
+//! The CASSCF Hessian's steps on a card (tier 4, `docs/casscf_hessian.md`,
 //! "The bars"): the stretched water of `fb-mcscf`'s `casscf_hessian.json`,
 //! 6-31G / cc-pVDZ-JKFIT CAS(4,4) state-specific, through the steps from
 //! the run's own RHF, the CASSCF started from the fixture's orbitals and
-//! CI (`[casscf] start = "input"`), in a plan built by hand: no table
-//! plans the step yet.
+//! CI (`[casscf] start = "input"`), and H₂CO CAS(4,3) cc-pVDZ along the
+//! committed direction of `casscf_hessian_directional.json`.
 //!
-//! - **E_xy against the fixture's `exy`**: the step's seven device pieces
-//!   summed with the host's one-electron terms at D (`Σ D (T + V)^xy`), its
-//!   overlap term at W (`−Σ W S^xy`), the metric's at W_PQ and V_nn^xy,
-//!   each by the host function `one_electron_hessian` and `fb-mcscf`'s
-//!   test use, within 1e-7 hartree/bohr²: the run re-converges the
-//!   CASSCF to its own `conv_tol_grad`, so the fixture's 1e-8 of the
-//!   pieces at its own orbitals loosens to the loop's first-order bar (the
-//!   CASSCF Hessian's, `docs/casscf_hessian.md`, "The bars").
+//! - **E_xy against the fixture's `exy`**, `casscf_df_hessian` in a plan
+//!   built by hand: the step's seven device pieces summed with the host's
+//!   one-electron terms at D (`Σ D (T + V)^xy`), its overlap term at W
+//!   (`−Σ W S^xy`), the metric's at W_PQ and V_nn^xy, each by the host
+//!   function `one_electron_hessian` and `fb-mcscf`'s test use, within
+//!   1e-7 hartree/bohr²: the run re-converges the CASSCF to its own
+//!   `conv_tol_grad`, so the fixture's 1e-8 of the pieces at its own
+//!   orbitals loosens to the loop's first-order bar (the CASSCF Hessian's,
+//!   `docs/casscf_hessian.md`, "The bars").
 //! - **A run of one atom at a time gives a run of all**: the same chain at
 //!   the plan's least `[eri] mem_per_gpu`, where the derivative's runs are
 //!   of one atom, the CASSCF loaded from the first run's files (`[casscf]
 //!   load`, so both are at one solution), against the default's one run of
 //!   every atom, every piece and stack within 1e-10 of its largest
 //!   element: the J/K derivative's summation order is all that differs.
-//! - **Its round trip** (`docs/step_files.md`, "The round-trip tests"), by
-//!   hand, since no table plans the step for `common::round_trip`: the
-//!   first run writes the step's files, a third plan loads the step and
-//!   the CASSCF from them, and every array of the loaded `Output` is the
-//!   writer's bitwise. Nothing reads the step yet, so there is no
-//!   downstream product.
-//!
-//! It is its family's only case, so no slow case: one run of three plans.
+//! - **`casscf_df_hessian`'s round trip** (`docs/step_files.md`, "The
+//!   round-trip tests"), by hand in that plan: the first run writes the
+//!   step's files, a third plan loads the step and the CASSCF from them,
+//!   and every array of the loaded `Output` is the writer's bitwise.
+//! - **The total against the fixture's `hessian`**, `[hessian]` beside
+//!   `[casscf]` through `plan`: within 1e-7 hartree/bohr², the response
+//!   against `response` within 1e-7, the asymmetry before symmetrizing
+//!   under 1e-8 and the sum over the atoms per axis under 1e-7 (the CP
+//!   residuals' and the loop's convergence through the first-order form),
+//!   and every CP column's unreduced residual under `[casscf]
+//!   response_tolerance` ("The bound on the response tolerance"); the
+//!   rigid-body eigenvalues are not gated, the water not at a minimum.
+//!   Its round trip: a second run loads the CASSCF and the three steps
+//!   from the first's files, and the loaded response's and Hessian's
+//!   `Output`s are the writer's bitwise.
+//! - **H₂CO's H·d**, slow: the state-specific CAS(4,3) from the file's
+//!   orbitals and CI, against the committed difference of PySCF's
+//!   gradient within twice its recorded error estimate plus 1e-7, the two
+//!   codes' solves; `the_stretched_waters_hessian_matches_the_fixture` is
+//!   its fast representative.
 
 #![allow(
     clippy::disallowed_macros,
@@ -42,6 +55,7 @@ use std::sync::Arc;
 use fb_basis::molecule::nuclear_repulsion_hessian;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Backing;
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
@@ -49,14 +63,27 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use fb_steps::{
-    CasscfDfHessianStep, CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep,
-    HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config,
+    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
+    OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// E_xy against the fixture's, hartree/bohr².
 const EXY_BAR: f64 = 1e-7;
 /// A run of one atom against one of all, of each array's largest.
 const RUNS_BAR: f64 = 1e-10;
+/// The total and the response against the fixture's, hartree/bohr².
+const TOTAL_BAR: f64 = 1e-7;
+/// The asymmetry before symmetrizing, hartree/bohr².
+const ASYMMETRY_BAR: f64 = 1e-8;
+/// The sum over the atoms per axis, hartree/bohr².
+const SUM_RULE_BAR: f64 = 1e-7;
+/// `[casscf] response_tolerance`'s default.
+const RESPONSE_TOLERANCE: f64 = 1e-10;
+/// The two codes' solves, beside the difference's error, hartree/bohr².
+const DIRECTIONAL_BAR: f64 = 1e-7;
+/// A root's energy against the reference's, hartree.
+const ENERGY_BAR: f64 = 1e-8;
 /// `[casscf] conv_tol_grad`.
 const CONV_TOL_GRAD: f64 = 1e-9;
 /// The fixture's case.
@@ -307,5 +334,209 @@ fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
             same && a.len() == b.len(),
             "{name}: the loaded array is the writer's"
         );
+    }
+}
+
+/// The fixture's root-0 array `key`, `3 n_atom × 3 n_atom` at `(x, y)`
+/// `x + n3 y`, read at ours, `x n3 + y`.
+fn fixture_square(case: &serde_json::Value, key: &str, n3: usize) -> Vec<f64> {
+    let file = case["roots"][0]["arrays"][key].as_str().unwrap();
+    let fixture = fb_io::npy::read_npy(&mcscf_data(file)).unwrap().data;
+    (0..n3 * n3)
+        .map(|at| fixture[at / n3 + n3 * (at % n3)])
+        .collect()
+}
+
+/// The response's and the Hessian's `Output`s, every array and record of
+/// them, named, as a round trip compares them.
+fn hessian_arrays(plan: &Plan<MainBus>) -> Arrays {
+    let response = plan.output(CasscfHessianResponseStep);
+    let hessian = plan.output(CasscfHessianStep);
+    let (orbital, ci) = response.lambda();
+    let products: Vec<f64> = response.products().iter().map(|&p| p as f64).collect();
+    let (energy, norm) = hessian.energy();
+    Vec::from([
+        ("lambda_orbital".to_owned(), orbital.to_vec()),
+        ("lambda_ci".to_owned(), ci.to_vec()),
+        ("response".to_owned(), response.response().to_vec()),
+        ("products".to_owned(), products),
+        ("residuals".to_owned(), response.residuals().to_vec()),
+        ("rho".to_owned(), Vec::from([response.rho()])),
+        ("total".to_owned(), hessian.total().to_vec()),
+        (
+            "checks".to_owned(),
+            Vec::from([hessian.asymmetry(), hessian.sum_rule(), energy, norm]),
+        ),
+    ])
+}
+
+/// The rest of the module's list: `[hessian]` beside `[casscf]` against
+/// the fixture, then its round trip.
+// FULL CHAIN: the fixture's stretched water has no committed run directory;
+// its CASSCF starts from the fixture's orbitals and CI.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_stretched_waters_hessian_matches_the_fixture() {
+    let _card = common::hold_the_card();
+    let case = case();
+    let first = common::fresh_output("casscf_hessian_total");
+    let mut writing = config(&case, "", (&first, Mode::Write));
+    writing.set_table("hessian", "").unwrap();
+    writing
+        .set_table("casscf_hessian_response", "write = true\n")
+        .unwrap();
+    let run = fb_steps::run(writing, Backing::Real).expect("the run");
+    let plan = &run.plan;
+    let n3 = 3 * plan.bus().shared().dims.n_atom;
+    let (response, hessian) = (
+        plan.output(CasscfHessianResponseStep),
+        plan.output(CasscfHessianStep),
+    );
+    println!(
+        "CP: {} columns in batches of {}, products {:?}, residuals {:?}, ρ {:.3e}",
+        response.products().len(),
+        response.columns(),
+        response.products(),
+        response.residuals(),
+        response.rho()
+    );
+    for (name, got, want) in [
+        (
+            "response",
+            response.response(),
+            fixture_square(&case, "response", n3),
+        ),
+        (
+            "hessian",
+            hessian.total(),
+            fixture_square(&case, "hessian", n3),
+        ),
+    ] {
+        let off = gap(got, &want);
+        println!(
+            "{name}: {off:.3e} of max {:.4e} hartree/bohr² (bar {TOTAL_BAR:.0e})",
+            largest(&want)
+        );
+        assert!(off <= TOTAL_BAR, "{name} is off by {off:e}");
+    }
+    let (asymmetry, sum_rule) = (hessian.asymmetry(), hessian.sum_rule());
+    println!("asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}");
+    assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
+    assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
+    for (x, r) in response.residuals().iter().enumerate() {
+        assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
+    }
+    println!("frequencies {:?} cm⁻¹", hessian.frequencies());
+    drop((response, hessian));
+    let wrote = hessian_arrays(plan);
+    drop(run);
+
+    // The round trip: the CASSCF and the three steps loaded from the first
+    // run's files.
+    let mut loading = config(&case, "", (&first, Mode::Load));
+    loading.set_table("hessian", "").unwrap();
+    for table in ["casscf_hessian_response", "casscf_hessian"] {
+        loading.set_table(table, "load = true\n").unwrap();
+    }
+    let run = fb_steps::run(loading, Backing::Real).expect("the loading run");
+    for step in [
+        "casscf",
+        "casscf_df_hessian",
+        "casscf_hessian_response",
+        "casscf_hessian",
+    ] {
+        assert!(run.loaded(step), "{step} loaded");
+    }
+    for ((name, a), (_, b)) in wrote.iter().zip(&hessian_arrays(&run.plan)) {
+        let same = a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+        assert!(
+            same && a.len() == b.len(),
+            "{name}: the loaded array is the writer's"
+        );
+    }
+}
+
+/// H₂CO's state-specific H·d against the committed difference (the
+/// module's list), slow.
+// FULL CHAIN: the file's geometry has no committed run directory, and the
+// CASSCF's start is the file's orbitals and CI.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_hessian_along_the_direction_matches_pyscfs_difference() {
+    if fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    let path = mcscf_data("casscf_hessian_directional.json");
+    let file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (file["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2co_ccpvdz")
+        .expect("the state-specific case");
+    let root = &case["roots"][0];
+    let reference = serde_json::json!({
+        "name": "h2co_ccpvdz",
+        "atoms": case["atoms"],
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "casscf_hessian_");
+    // The file's orbitals are in the tree's AO order, its CI α by β
+    // row-major: `[casscf] start = "input"`'s two files as they are.
+    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join("casscf_hessian_h2co_start");
+    std::fs::create_dir_all(&input).unwrap();
+    for (key, to) in [("c", "casscf_orbitals.npy"), ("ci", "casscf_ci.npy")] {
+        let a = fb_io::npy::read_npy(&mcscf_data(case["arrays"][key].as_str().unwrap())).unwrap();
+        fb_io::npy::write_npy(&input.join(to), &a.shape, &a.data).unwrap();
+    }
+    config.input = Some(input);
+    let casscf = format!(
+        "ncas = {}\nnelecas = {}\nstart = \"input\"\nconv_tol = 1e-12\n\
+         conv_tol_grad = {CONV_TOL_GRAD:e}\n",
+        case["ncas"], case["nelecas"]
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    config.set_table("hessian", "").unwrap();
+    let run = fb_steps::run(config, Backing::Real).expect("the run");
+    let hessian = run.plan.output(CasscfHessianStep);
+    let (energy, _) = hessian.energy();
+    let want_energy = root["energy"].as_f64().unwrap();
+    assert!(
+        (energy - want_energy).abs() < ENERGY_BAR,
+        "E {energy} against the file's {want_energy}"
+    );
+    let flat = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+            .collect()
+    };
+    let (d, want) = (flat(&case["direction"]), flat(&root["hessian_direction"]));
+    let n3 = d.len();
+    let h = hessian.total();
+    let hd: Vec<f64> = (0..n3)
+        .map(|x| (0..n3).map(|y| h[x * n3 + y] * d[y]).sum())
+        .collect();
+    let off = gap(&hd, &want);
+    let estimate = root["error_estimate"].as_f64().unwrap();
+    let bar = 2.0 * estimate + DIRECTIONAL_BAR;
+    println!(
+        "H·d: {off:.3e} of max {:.4e} (bar {bar:.3e}, the estimate {estimate:.1e}); \
+         asymmetry {:.2e}, sum rule {:.2e}",
+        largest(&want),
+        hessian.asymmetry(),
+        hessian.sum_rule()
+    );
+    assert!(off <= bar, "H·d is off by {off:e}");
+    let response = run.plan.output(CasscfHessianResponseStep);
+    for (x, r) in response.residuals().iter().enumerate() {
+        assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
 }

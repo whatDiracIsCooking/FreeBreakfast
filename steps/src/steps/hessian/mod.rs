@@ -24,9 +24,11 @@ mod request;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::widest;
+use fb_core_gpu::budget::{Layout, widest};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
@@ -121,7 +123,8 @@ impl Table for HessianTable {
     /// `cross_pair_threshold` that is not a positive finite number,
     /// `InvalidConfig` naming the key; beside `[mp2]`, whose Hessian's
     /// files are `[mp2_hessian]`'s and which takes `[hessian]`'s `terms` alone, a load or write and a
-    /// `cross_pair_threshold`.
+    /// `cross_pair_threshold`; beside `[casscf]`, the same and the
+    /// CASSCF's refusals (`casscf::hessian`'s `refused`).
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<HessianStep>() {
             return Ok(());
@@ -141,6 +144,9 @@ impl Table for HessianTable {
                 "{at}: [hessian] cross_pair_threshold = {tau}, which is not a positive finite \
                  number"
             )));
+        }
+        if config.written::<crate::CasscfStep>() {
+            return crate::steps::casscf::hessian::refused(self, config, at);
         }
         if !crate::steps::mp2::hessian::planned(config) {
             return Ok(());
@@ -231,6 +237,23 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
 /// `hessian_response`'s dipole columns share. A neutral molecule's
 /// derivative does not depend on it.
 pub(crate) const ORIGIN: [f64; 3] = [0.0; 3];
+
+/// `h`, `x × x`, as rows: `hessian.json`'s arrays.
+pub(crate) fn rows(h: &[f64], x: usize) -> Value {
+    Value::from(
+        h.chunks_exact(x.max(1))
+            .map(<[f64]>::to_vec)
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The harmonic analysis's tenants of gpu0's scratch at syevd's `lwork`,
+/// a Hessian step's with no moments' derivatives of its own.
+pub(crate) fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic) {
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
+    (device, pinned, harmonic)
+}
 
 /// The largest `|Σ_A h[3 A + k][y]|` of `h`, `x × x`.
 pub(crate) fn sum_rule(h: &[f64], x: usize) -> f64 {

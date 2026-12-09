@@ -384,6 +384,8 @@ steps! {
     casscf::gradient::sum::CasscfGradientStep,
     casscf::gradient::nac::CasscfNacStep,
     casscf::hessian::df::CasscfDfHessianStep,
+    casscf::hessian::response::CasscfHessianResponseStep,
+    casscf::hessian::sum::CasscfHessianStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by
@@ -524,7 +526,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 48, "the steps");
+        assert_eq!(steps, 50, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -587,7 +589,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 48, "the step tables the registry parses");
+        assert_eq!(parsed, 50, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -609,9 +611,8 @@ mod tests {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
-                | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac" => {
-                    StepKind::Property
-                }
+                | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac"
+                | "casscf_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };
@@ -715,17 +716,9 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        // Planned by no table yet: `[hessian]` beside `[casscf]` (#3108)
-        // plans it, and this list goes then, which the check below holds.
-        let unplanned = ["casscf_df_hessian"];
         for r in STEPS {
             let held = planned_rows.contains(&std::ptr::from_ref(r));
-            assert_eq!(
-                held,
-                !unplanned.contains(&r.name),
-                "step '{}' is planned by no config, or a listed one is planned",
-                r.name
-            );
+            assert!(held, "step '{}' is planned by no config", r.name);
         }
     }
 

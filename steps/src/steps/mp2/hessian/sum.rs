@@ -16,11 +16,10 @@
 //! which still run.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::r_moment_gradient::moment_gradient;
-use fb_recipes::harmonic::Harmonic;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,7 +28,7 @@ use super::df::Mp2DfHessianStep;
 use super::response::Mp2HessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
-use crate::steps::hessian::{ORIGIN, sum_rule};
+use crate::steps::hessian::{ORIGIN, harmonic_layout, rows, sum_rule};
 use crate::steps::hessian_response::{DIPOLE, HessianResponseStep};
 use crate::steps::mp2::gradient::{Mp2GradientStep, Mp2ResponseStep};
 use crate::steps::scf::ScfStep;
@@ -196,13 +195,6 @@ struct Record {
     asymmetry: f64,
     sum_rule: f64,
     gradient_max_abs: f64,
-}
-
-/// The harmonic analysis's tenants of gpu0's scratch at syevd's `lwork`.
-fn harmonic_layout(dims: &Dims, lwork: usize) -> (Layout, Layout, Harmonic) {
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let harmonic = Harmonic::new(&mut device, &mut pinned, dims.n_atom, lwork);
-    (device, pinned, harmonic)
 }
 
 impl Step<MainBus> for Mp2HessianStep {
@@ -425,15 +417,6 @@ fn dipole_derivative(out: &mut Mp2HessianOutput, view: &View<'_, MainBus, Mp2Hes
         let (c, d) = (i / DIPOLE, i % DIPOLE);
         *alpha = -0.5 * (h(d, c) + h(c, d));
     }
-}
-
-/// `h`, `x × x`, as rows.
-fn rows(h: &[f64], x: usize) -> Value {
-    Value::from(
-        h.chunks_exact(x.max(1))
-            .map(<[f64]>::to_vec)
-            .collect::<Vec<_>>(),
-    )
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").

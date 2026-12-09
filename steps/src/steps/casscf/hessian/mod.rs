@@ -1,13 +1,20 @@
 //! The DF-CASSCF Hessian after `casscf` (`docs/casscf_hessian.md`,
 //! "Steps"): `casscf_df_hessian` ([`df`]), the fixed-parameter second
 //! derivative's device pieces and the first-order stacks the response
-//! reads. No config plans it yet: `[hessian]` beside `[casscf]` is the
-//! next step's to add; a test builds its plan by hand.
+//! reads; `casscf_hessian_response` ([`response`]), the CP-CASSCF columns
+//! and the response; and `casscf_hessian` ([`sum`]), the host's terms, the
+//! sum and the frequencies. `[casscf]` with `[hessian]` plans the three
+//! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's steps;
+//! a `[casscf]` of more than one root or with `dynamic_weights_beta` is
+//! refused at setup, `Unsupported` naming the key, until a state
+//! average's root is built.
 //!
-//! **Its files** (`docs/step_files.md`, "Files"), the step's one declared
+//! **Its files** (`docs/step_files.md`, "Files"), each step's one declared
 //! list, written from its `Output` at the step's end when it writes and
-//! read into the same `Output` by its load in place of the work, off by
-//! default: `casscf_explicit_hessian.npy`, the pieces in
+//! read into the same `Output` by its load in place of the work; each
+//! module lists its own but `casscf_df_hessian`'s, here. `[hessian]` gives
+//! `terms` alone: the files are each step's own table's, as the
+//! gradient's are. `casscf_df_hessian`'s, off by default: `casscf_explicit_hessian.npy`, the pieces in
 //! [`CasscfDfHessianOutput::terms`]' order, `7 × 3 n_atom × 3 n_atom` in C
 //! order; `casscf_hessian_metric_weight.npy`, W_PQ, `n_aux × n_aux`;
 //! `casscf_hessian_densities.npy`, D then W, `n_ao × n_ao × 2`;
@@ -18,15 +25,56 @@
 //! each Fortran. The store and its partner are in no file.
 
 pub mod df;
+mod files;
+pub mod response;
+pub mod sum;
 mod tenants;
 
 use fb_ci::strings::StringSet;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::HeapSlab;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray};
+use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::hessian::HessianTable;
+
+/// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
+/// alone, its `load` and `write` refused, `InvalidConfig`, the files being
+/// `[casscf_hessian]`'s, and its `cross_pair_threshold`, `Unsupported`,
+/// the DF-RHF's cross terms' screen; a `[casscf]` of more than one root or
+/// with `dynamic_weights_beta`, `Unsupported` naming the key at
+/// `[casscf]`'s line: a state average's root has no Hessian yet.
+///
+/// # Errors
+/// Those refusals.
+pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result<()> {
+    if table.load || table.write.is_some() {
+        return Err(Error::config(format!(
+            "{at}: [hessian] load or write beside [casscf], whose Hessian's files are \
+             [casscf_hessian]'s"
+        )));
+    }
+    if table.cross_pair_threshold.is_some() {
+        return Err(Error::unsupported(format!(
+            "{at}: [hessian] cross_pair_threshold beside [casscf]: it screens the DF-RHF's \
+             cross terms, and the CASSCF's take every pair"
+        )));
+    }
+    let casscf = config.options::<CasscfStep>();
+    let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
+    let key = match (casscf.nroots, casscf.dynamic_weights_beta) {
+        (1, None) => return Ok(()),
+        (1, Some(beta)) => format!("dynamic_weights_beta = {beta}"),
+        (roots, _) => format!("nroots = {roots}"),
+    };
+    Err(Error::unsupported(format!(
+        "{line}: [casscf] {key} beside [hessian]: a state average's root has no Hessian yet, \
+         only a single root's"
+    )))
+}
 
 /// The pieces by name, in [`CasscfDfHessianOutput::terms`]' order: the
 /// explicit pass's four ([`fb_mcscf::hessian_explicit::Pieces`]) and the
