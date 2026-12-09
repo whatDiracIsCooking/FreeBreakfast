@@ -37,6 +37,7 @@ floor = 98.0
 
 [crates]
 fb-basis = { floor = 97.3 }
+fb-ci = { floor = 96.1 }
 fb-core = { floor = 99.2 }
 fb-core-gpu = { floor = 96.3 }
 fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
