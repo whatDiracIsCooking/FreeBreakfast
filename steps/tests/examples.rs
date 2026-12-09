@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 28] = [
+const EXAMPLES: [&str; 29] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -74,6 +74,7 @@ const EXAMPLES: [&str; 28] = [
     "mp2_gradient.toml",
     "mp2_hessian.toml",
     "ccsd.toml",
+    "ccsd_gradient.toml",
     "resources.toml",
     "two_gpus.toml",
     "multipoles.toml",
@@ -597,6 +598,30 @@ fn ccsd_example() {
     let t2 = fb_io::npy::read_npy(&dir.join("ccsd_t2.npy")).unwrap();
     assert_eq!(
         (&t1.shape[..], &t2.shape[..]),
+        (&[4, 19][..], &[4, 4, 19, 19][..])
+    );
+}
+
+/// The CCSD gradient's example, its chain built as far as `ccsd_lambda`:
+/// its SCF energy at the DF-RHF's bar, `ccsd.json` written by default and
+/// `ccsd_lambda.json` and the multipliers `write = true` asks for, at the
+/// four active occupied and 19 virtual orbitals, the record's last update
+/// under its tolerance. λ is held to PySCF's by `ccsd_lambda_device.rs`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ccsd_gradient_example() {
+    let dir = ran("example_ccsd_gradient", "ccsd_gradient.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    assert!(dir.join("ccsd.json").exists(), "ccsd.json is on by default");
+    let text = std::fs::read_to_string(dir.join("ccsd_lambda.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("ccsd_lambda.json parses");
+    println!("ccsd_lambda.json: {text}");
+    assert_eq!(json["active_occupied_orbitals"], 4, "{text}");
+    assert!(json["update"].as_f64().unwrap() < 1e-9, "{text}");
+    let l1 = fb_io::npy::read_npy(&dir.join("ccsd_lambda_l1.npy")).unwrap();
+    let l2 = fb_io::npy::read_npy(&dir.join("ccsd_lambda_l2.npy")).unwrap();
+    assert_eq!(
+        (&l1.shape[..], &l2.shape[..]),
         (&[4, 19][..], &[4, 4, 19, 19][..])
     );
 }

@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use super::CcsdStep;
 use super::cut::Cut;
+use super::gradient::CcsdLambdaStep;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
@@ -210,6 +211,88 @@ impl Table for CcsdTable {
                 "{at}: [ccsd] mem_per_gpu = {limit} is under the {least} bytes the resident \
                  tensors and the phases' least take, the resident t2 {} of them",
                 cut.t2_bytes()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `[ccsd_lambda]`: the DF-CCSD gradient's Λ iteration, the
+/// `ccsd_lambda` step's options
+/// ([`CcsdLambdaStep`](crate::CcsdLambdaStep)), every key at its default
+/// when absent (`docs/ccsd_gradient.md`, "Config"). Its grant is `[ccsd]
+/// mem_per_gpu` and its ring `[ccsd] diis_space`. A tolerance that is not
+/// a positive finite number and a `max_iterations` of 0 are refused by
+/// setup, `InvalidConfig` naming the key; an unknown key as parsing
+/// refuses one, naming it and its line.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{CcsdLambdaStep, Config};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let config = Config::parse(base, Path::new(".")).unwrap();
+/// let lambda = config.options::<CcsdLambdaStep>();
+/// assert_eq!((lambda.tolerance, lambda.max_iterations), (1e-9, 100));
+/// assert_eq!((lambda.load, lambda.write), (false, None));
+/// let text = format!("{base}[ccsd_lambda]\ntolerance = 1e-10\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<CcsdLambdaStep>().tolerance, 1e-10);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CcsdLambdaTable {
+    /// Λ's stopping rule: the bound on the largest element of the last
+    /// Jacobi update over `[λ1, λ2]`. Default 1e-9.
+    pub tolerance: f64,
+    /// Turns before a run that has not converged is an error naming the
+    /// last update's largest element. Default 100, `[ccsd]
+    /// max_iterations`' default.
+    pub max_iterations: usize,
+    /// Whether the `ccsd_lambda` step reads its files from the run's
+    /// input instead of iterating: `ccsd_lambda.json`, `ccsd_lambda_l1.npy`
+    /// and `ccsd_lambda_l2.npy`. Default false.
+    pub load: bool,
+    /// Whether the `ccsd_lambda` step writes its files at its end;
+    /// absent, the step's default, false ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Default for CcsdLambdaTable {
+    fn default() -> Self {
+        CcsdLambdaTable {
+            tolerance: 1e-9,
+            max_iterations: CcsdTable::default().max_iterations,
+            load: false,
+            write: None,
+        }
+    }
+}
+
+impl Table for CcsdLambdaTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Refuse a tolerance that is not a positive finite number and a
+    /// `max_iterations` of 0, `InvalidConfig` naming the key at the
+    /// table's line.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        let at = config.tables.at(CcsdLambdaStep::TABLE).unwrap_or_default();
+        if !(self.tolerance > 0.0 && self.tolerance.is_finite()) {
+            return Err(Error::config(format!(
+                "{at}: [ccsd_lambda] tolerance = {}, which is not a positive finite number",
+                self.tolerance
+            )));
+        }
+        if self.max_iterations == 0 {
+            return Err(Error::config(format!(
+                "{at}: [ccsd_lambda] max_iterations = 0: Λ takes a turn at least"
             )));
         }
         Ok(())

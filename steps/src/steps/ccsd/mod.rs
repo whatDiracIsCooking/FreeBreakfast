@@ -27,6 +27,7 @@ use crate::steps::{Entry, StepKind};
 
 mod buffers;
 mod cut;
+pub mod gradient;
 pub mod options;
 mod start;
 mod turn;
