@@ -1,0 +1,337 @@
+//! A (state-averaged) CASSCF's energy, its inactive, active and
+//! generalized Fock matrices and its orbital gradient at fixed orbitals C
+//! and fixed weighted RDMs γ and Γ, on gpu0: the port of the
+//! density-fitted overload of `cpp-final:src/response/fock`, over the
+//! SCF's `EriManager` (`docs/casscf.md`, "The energy at fixed orbitals").
+//!
+//! With `P_c = C_core C_coreᵀ`, every matrix over C's `n_mo` orbitals,
+//! column-major, `(p, q)` at `p + n_mo q`:
+//!
+//! | Quantity | From |
+//! |---|---|
+//! | `F^I = Cᵀ h C + Cᵀ (2 J[P_c] − K[P_c]) C` | one J/K pass of the core's factor, then two gemms; no pass for `n_core = 0` |
+//! | `F^A_pq = Σ_tu γ_tu [(pq\|tu) − ½ (pt\|qu)]` | two gemvs, ppaa and papa as `n_mo² × n_act²` matrices against γ |
+//! | `F_pq`, q core | `2 (F^I + F^A)_pq`, one `geam` |
+//! | `F_pt`, t active | `Σ_v F^I_pv γ_vt + Σ_uvw (pu\|vw) Γ_tuvw`, two gemms |
+//! | `F_pq`, q virtual | 0 |
+//! | `g_pq = 2 (F_pq − F_qp)` | one `geam`, then [`Pairs::pack`] |
+//! | `E = E_core + Σ_tu h_eff,tu γ_tu + ½ Σ_tuvw (tu\|vw) Γ_tuvw` | two gemvs, read on the host |
+//!
+//! This is Helgaker's generalized Fock written out for a CASSCF's
+//! block-diagonal densities, PySCF's `mc1step.gen_g_hop` `g` with column
+//! q for orbital q, and its gradient twice `gen_g_hop`'s: the derivative
+//! of E itself (`docs/casscf.md`, "Orbitals, pairs and conventions").
+//!
+//! **F^A takes no J or K.** `Cᵀ (J[P_a] − ½ K[P_a]) C` with
+//! `P_a = C_act γ C_actᵀ` is the sum over ppaa and papa above, which the
+//! active-space integrals already hold, so it costs `2 n_mo² n_act²`
+//! multiply-adds and is exactly as fitted as they are.
+//!
+//! **(pu|vw) is one gemm.** ppaa's block `(v, w)` is `(pq|vw)` over every
+//! p and q, so the active `u` are `n_act` contiguous columns,
+//! `q = n_core + u`, of each block: one `geam` gathers them into an
+//! `n_mo × n_act³` matrix at `p + n_mo (u + n_act (v + n_act w))`, PySCF's
+//! `paaa`, and Γ in its t-fastest order is an `n_act × n_act³` matrix, so
+//! `F_act += paaa Γᵀ` is a single gemm.
+//!
+//! **The energy is the active-space integrals' own formula**, over E_core,
+//! h_eff and (tu|vw) as [`EriManager::active_space`] leaves them at the
+//! same C: no J or K past F^I's.
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_core::error_handling::Result;
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
+use std::ops::DerefMut;
+
+use crate::orbital_pairs::Pairs;
+use crate::{OP_N, OP_T};
+
+/// What [`build`] leaves on gpu0, each column-major over C's `n_mo`
+/// orbitals (the module's table).
+pub struct Matrices<'a> {
+    /// `F^I`, `n_mo × n_mo`. Its active block is h_eff.
+    pub inactive: PartMut<'a, f64>,
+    /// `F^A`, `n_mo × n_mo`.
+    pub active: PartMut<'a, f64>,
+    /// The generalized Fock F, `n_mo × n_mo`, column q for orbital q.
+    pub generalized: PartMut<'a, f64>,
+    /// g over the non-redundant pairs, in [`Pairs`]' packed order.
+    pub gradient: PartMut<'a, f64>,
+}
+
+/// The device scratch [`build`] takes, in doubles, at `n_ao` AOs, `n_mo`
+/// orbitals and `n_act` active ones: the core's `G = 2 J − K` and then
+/// `2 (F − Fᵀ)`, one `n_ao × n_mo` intermediate, the gathered
+/// `n_mo n_act³` (pu|vw), and the energy's two sums.
+#[must_use]
+pub fn scratch_len(n_ao: usize, n_mo: usize, n_act: usize) -> usize {
+    n_ao * n_ao + n_ao * n_mo + n_mo * n_act * n_act * n_act + 2
+}
+
+/// The energy and `into`'s F^I, F^A, F and g (the module's table) of the
+/// orbitals `c` with the weighted RDMs `gamma` and `gamma2`, returned with
+/// `host`. C's columns `[0, n_core)` are the core, `[n_core, n_core +
+/// n_act)` the active space and the rest to `n_mo` the virtuals: `c` is
+/// `n_ao × n_mo` and `h`, the core Hamiltonian, `n_ao × n_ao`, both on
+/// gpu0. `e_core` and `integrals` are what [`EriManager::active_space`]
+/// returned and left at the same C; γ is `n_act × n_act`, `γ_tu` at
+/// `t + n_act u`, and Γ `n_act⁴`, `Γ_tuvw` at
+/// `t + n_act (u + n_act (v + n_act w))`, so that
+/// `E = E_core + Σ h_eff γ + ½ Σ (tu|vw) Γ` (`docs/casscf.md`, "Orbitals,
+/// pairs and conventions").
+///
+/// The core's J/K pass is the manager's, over every GPU, with the GPU
+/// guards and the manager's in `held`, as for [`EriManager::build_jk`]:
+/// the manager made at a `least` that holds a pass of one density, as
+/// [`EriManager::active_space_least`] does. Everything else is enqueued
+/// on gpu0's stream, `scratch` there is [`scratch_len`] long, and the one
+/// read is the energy's two sums, into `host`'s first two elements.
+///
+/// # Errors
+/// The pass's, an enqueue's or the read's failure; `InvalidConfig` or
+/// `Unsupported` from [`Pairs::new`].
+///
+/// # Panics
+/// If the manager's state is held elsewhere, as for
+/// [`EriManager::build_jk`].
+#[debug_requires(
+    le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+    "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+)]
+#[debug_requires(
+    fits_i32!(dims.n_ao.checked_mul(dims.n_ao))
+        && fits_i32!(n_mo.checked_mul(n_mo).and_then(|x| x.checked_mul(n_act * n_act))),
+    "n_ao² and n_mo² n_act² are 32-bit extents"
+)]
+#[debug_requires(
+    eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(c.len(), dims.n_ao * n_mo),
+    "h is n_ao × n_ao and C n_ao × n_mo"
+)]
+#[debug_requires(
+    eq!(integrals.h_eff.len(), n_act * n_act)
+        && eq!(integrals.eri.len(), n_act * n_act * n_act * n_act)
+        && eq!(integrals.ppaa.len(), n_mo * n_mo * n_act * n_act)
+        && eq!(integrals.papa.len(), n_mo * n_mo * n_act * n_act),
+    "the integrals are n_act², n_act⁴ and twice n_mo² n_act²"
+)]
+#[debug_requires(
+    eq!(gamma.len(), n_act * n_act) && eq!(gamma2.len(), n_act * n_act * n_act * n_act),
+    "γ is n_act² and Γ n_act⁴"
+)]
+#[debug_requires(
+    le!(scratch_len(dims.n_ao, n_mo, n_act), scratch.len()) && le!(2, host.len()),
+    "the scratch holds scratch_len and host the energy's two sums"
+)]
+#[debug_requires(
+    eq!(into.inactive.len(), n_mo * n_mo)
+        && eq!(into.active.len(), n_mo * n_mo)
+        && eq!(into.generalized.len(), n_mo * n_mo),
+    "F^I, F^A and F are n_mo × n_mo"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager's pass, the orbitals, the integrals, the RDMs and their scratch"
+)]
+#[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
+#[track_caller]
+pub fn build<H>(
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    (h, c, n_mo): (Part<'_, f64>, Part<'_, f64>, usize),
+    (n_core, n_act): (usize, usize),
+    (e_core, integrals): (f64, &ActiveSpaceInto<'_>),
+    (gamma, gamma2): (Part<'_, f64>, Part<'_, f64>),
+    (scratch, host): (&mut impl DeviceSliceMut<f64>, H),
+    into: &mut Matrices<'_>,
+) -> Result<(f64, H)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let pairs = Pairs::new(n_mo, n_core, n_act)?;
+    let (n, m, a) = (dims.n_ao, n_mo, n_act);
+    let (n2, m2) = (n * n, m * m);
+    let (mut g, mut rest) = split_at_mut(scratch, n2);
+    let (mut t, mut rest) = split_at_mut(&mut rest, n * m);
+    let (mut paaa, mut rest) = split_at_mut(&mut rest, m * a * a * a);
+    let mut e = part_mut(&mut rest, 0, 2);
+    // The extents the BLAS takes, each within the contracts' i32.
+    let (ni, mi, ai, ci) = (n as i32, m as i32, a as i32, n_core as i32);
+
+    // G of the core, 2 J[P_c] − K[P_c]: the pass's J − K/2 of D = 2 P_c.
+    if n_core > 0 {
+        manager.build_jk(
+            dims,
+            basis,
+            held,
+            (&[Density::Occupied(part(&c, 0, n * n_core), n_core)], false),
+            &mut [JkSum {
+                j: &[1.0],
+                k: &[-0.5],
+                into: part_mut(&mut g, 0, n2),
+            }],
+        )?;
+    }
+    let gpu = held.gpu(0);
+
+    // F^I = Cᵀ (h C + G C).
+    gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut t, ni)?;
+    if n_core > 0 {
+        gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &g, ni, &c, ni, 1.0, &mut t, ni)?;
+    }
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        ni,
+        1.0,
+        &c,
+        ni,
+        &t,
+        ni,
+        0.0,
+        &mut into.inactive,
+        mi,
+    )?;
+
+    // F^A: ppaa and papa as m² × a² matrices, column t + a u block (t, u),
+    // against γ as the vector of the same pairs.
+    let (rows, cols) = ((m2) as i32, ai * ai);
+    gpu.gemv(
+        OP_N,
+        rows,
+        cols,
+        1.0,
+        &integrals.ppaa,
+        rows,
+        &gamma,
+        0.0,
+        &mut into.active,
+    )?;
+    gpu.gemv(
+        OP_N,
+        rows,
+        cols,
+        -0.5,
+        &integrals.papa,
+        rows,
+        &gamma,
+        1.0,
+        &mut into.active,
+    )?;
+
+    // F, column by column of q's space.
+    gpu.stream().zero(&mut into.generalized)?;
+    if n_core > 0 {
+        gpu.geam(
+            OP_N,
+            OP_N,
+            mi,
+            ci,
+            2.0,
+            &into.inactive,
+            mi,
+            2.0,
+            &into.active,
+            mi,
+            &mut into.generalized,
+            mi,
+        )?;
+    }
+    {
+        let at = m * n_core;
+        let mut f_act = part_mut(&mut into.generalized, at, m * a);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            ai,
+            ai,
+            1.0,
+            &part(&into.inactive, at, m * a),
+            mi,
+            &gamma,
+            ai,
+            0.0,
+            &mut f_act,
+            mi,
+        )?;
+        // (pu|vw): rows [0, m) of ppaa's columns n_core + u of each block
+        // (v, w), m a contiguous doubles at a stride of m².
+        let from = part(&integrals.ppaa, at, integrals.ppaa.len() - at);
+        let (gather, blocks) = ((m * a) as i32, ai * ai);
+        gpu.geam(
+            OP_N, OP_N, gather, blocks, 1.0, &from, m2 as i32, 0.0, &from, m2 as i32, &mut paaa,
+            gather,
+        )?;
+        // F_pt += Σ_k paaa_pk Γ_tk, k = u + a (v + a w).
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            mi,
+            ai,
+            ai * ai * ai,
+            1.0,
+            &paaa,
+            mi,
+            &gamma2,
+            ai,
+            1.0,
+            &mut f_act,
+            mi,
+        )?;
+    }
+
+    // g = 2 (F − Fᵀ) over the packed pairs, through G's place.
+    let mut block = part_mut(&mut g, 0, m2);
+    gpu.geam(
+        OP_N,
+        OP_T,
+        mi,
+        mi,
+        2.0,
+        &into.generalized,
+        mi,
+        -2.0,
+        &into.generalized,
+        mi,
+        &mut block,
+        mi,
+    )?;
+    pairs.pack(gpu, &block, &mut into.gradient)?;
+
+    // The energy's two sums, h_eff · γ and (tu|vw) · Γ, and the one read.
+    let (aa, a4) = (ai * ai, ai * ai * ai * ai);
+    gpu.gemv(
+        OP_T,
+        aa,
+        1,
+        1.0,
+        &integrals.h_eff,
+        aa,
+        &gamma,
+        0.0,
+        &mut part_mut(&mut e, 0, 1),
+    )?;
+    gpu.gemv(
+        OP_T,
+        a4,
+        1,
+        1.0,
+        &integrals.eri,
+        a4,
+        &gamma2,
+        0.0,
+        &mut part_mut(&mut e, 1, 1),
+    )?;
+    let host = turn_read!(gpu.stream().download(host, &e)?)?;
+    Ok((e_core + host[0] + 0.5 * host[1], host))
+}

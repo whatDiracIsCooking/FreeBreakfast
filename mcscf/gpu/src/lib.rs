@@ -1,13 +1,15 @@
-//! The CASSCF's orbital side on one GPU's guard, gpu0's in a run, from
-//! plain device arrays: the packed
-//! order of the non-redundant orbital pairs, pack and unpack between it
-//! and the full `nmo × nmo` matrix ([`orbital_pairs`]), and the rotation
-//! `exp(κ)` of a full real antisymmetric κ ([`rotation`]). The orbitals
-//! are rotated as `C exp(κ)`, κ unpacked from the step the optimiser takes
-//! over the pairs.
+//! The CASSCF's orbital side on one GPU's guard, gpu0's in a run: the
+//! packed order of the non-redundant orbital pairs, pack and unpack
+//! between it and the full `nmo × nmo` matrix ([`orbital_pairs`]), the
+//! rotation `exp(κ)` of a full real antisymmetric κ ([`rotation`]), and
+//! the energy, the Fock matrices and the orbital gradient at fixed
+//! orbitals and RDMs ([`fock`]), whose one J/K pass is the SCF's
+//! `EriManager`'s. The orbitals are rotated as `C exp(κ)`, κ unpacked
+//! from the step the optimiser takes over the pairs.
 //!
-//! **It knows nothing of a basis, the CI or a step**: it takes device
-//! slices and the dimensions of the three spaces, and allocates nothing.
+//! **It knows nothing of the CI or a step**: it takes device slices, the
+//! dimensions of the three spaces and, for the Fock, the manager and its
+//! active-space integrals, and allocates nothing.
 //! **One crate, not a module of a neighbour** (`docs/testing.md`,
 //! "Selection: the workspace graph is the selection graph"): it links,
 //! through `fb-core-gpu`, where `fb-core` beside it does not, and
@@ -16,6 +18,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod fock;
 pub mod orbital_pairs;
 pub mod rotation;
 

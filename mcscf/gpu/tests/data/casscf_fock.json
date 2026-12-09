@@ -1,0 +1,52 @@
+{
+  "case": "h2o_ccpvdz",
+  "fixture": "casscf_df.json",
+  "atoms": [
+    {
+      "symbol": "O",
+      "coord": [
+        0.0,
+        0.0,
+        0.2216
+      ]
+    },
+    {
+      "symbol": "H",
+      "coord": [
+        0.0,
+        1.4309,
+        -0.8867
+      ]
+    },
+    {
+      "symbol": "H",
+      "coord": [
+        0.0,
+        -1.4309,
+        -0.8867
+      ]
+    }
+  ],
+  "basis": "cc-pvdz",
+  "aux_basis": "cc-pvdz-jkfit",
+  "nao": 24,
+  "naux": 116,
+  "nmo": 24,
+  "ncore": 3,
+  "ncas": 4,
+  "e_nuc": 9.189609208689328,
+  "h": "casscf_fock_h.npy",
+  "points": {
+    "start": {
+      "c": "casscf_fock_start_c.npy",
+      "gamma": "casscf_fock_start_gamma.npy",
+      "gamma2": "casscf_fock_start_gamma2.npy"
+    },
+    "converged": {
+      "c": "casscf_fock_converged_c.npy",
+      "gamma": "casscf_fock_converged_gamma.npy",
+      "gamma2": "casscf_fock_converged_gamma2.npy"
+    }
+  },
+  "provenance": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_fock_reference.py"
+}
