@@ -254,6 +254,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-cc"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-core",
+ "fb-core-gpu",
+ "fb-kernel-abi",
+ "wwr-sys",
+]
+
+[[package]]
 name = "fb-ci"
 version = "0.1.0"
 dependencies = [

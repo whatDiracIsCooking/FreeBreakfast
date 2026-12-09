@@ -22,6 +22,7 @@ members = [
     "scf/gpu",
     "mp2/gpu",
     "ci/gpu",
+    "cc/gpu",
     "mcscf/gpu",
     "steps",
 ]
@@ -56,6 +57,7 @@ fb-orbital-opt = { path = "orbital_opt/gpu" }
 fb-scf = { path = "scf/gpu" }
 fb-mp2 = { path = "mp2/gpu" }
 fb-ci = { path = "ci/gpu" }
+fb-cc = { path = "cc/gpu" }
 fb-mcscf = { path = "mcscf/gpu" }
 fb-steps = { path = "steps" }
 
