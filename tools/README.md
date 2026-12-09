@@ -11,7 +11,7 @@ reads are at `cpp-final:tools/emit/` (#2371), and so are the CASCI, CASSCF
 and NEVPT2 references that `nevpt2_hessian/` imported
 (`active_integrals`, `fci`, `casci`, `casscf`, `casscf_nac`,
 `nevpt2`, `nevpt2_gradient` and `qd_nevpt2`'s `_reference.py`, #2956;
-`casscf_gradient`'s came back with the crates' gradient, #3078, and `casci`'s, rewritten over density fitting, with the `[casci]` step, #3064). The C++ generators that sat here (`sad`,
+`casscf_gradient`'s came back with the crates' gradient, #3078, `casscf_nac`'s with its coupling, #3080, and `casci`'s, rewritten over density fitting, with the `[casci]` step, #3064). The C++ generators that sat here (`sad`,
 `mmd_records`, `qd_nevpt2_gradient`, `qd_nevpt2_hessian`,
 `nevpt2_hessian/`, and `extract_integral_golden.py`, which copied
 FelizJueves's libcint fixtures into `cpp-final:test/gtest/data/`) are at
@@ -141,6 +141,15 @@ emit/casscf_stretched_reference.py
                   weights and three roots, where PySCF has no method; the
                   C++ Hessian generator cut down to the gradient. Needs
                   PySCF.
+emit/casscf_nac_reference.py
+                  Write mcscf/gpu/tests/data/casscf_nac.json and its .npy
+                  orbitals: PySCF's DF SA-CASSCF nonadiabatic couplings and
+                  their pieces for every ordered pair of H2CO SA-2 and the
+                  skew H2CO SA-3 at equal weights, and the skew SA-3's
+                  directional couplings at (0.5, 0.3, 0.2) by a five-point
+                  difference of the states' overlaps, the references
+                  fb-mcscf's fixed-weight coupling is tested against.
+                  Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
