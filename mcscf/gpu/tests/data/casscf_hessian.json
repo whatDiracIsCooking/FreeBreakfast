@@ -274,7 +274,15 @@
       "coupling": "casscf_hessian_h2o_631g_sa2_root0_coupling.npy",
       "rot": "casscf_hessian_h2o_631g_sa2_root0_rot.npy",
       "hessian": "casscf_hessian_h2o_631g_sa2_root0_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_root0_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_root0_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa2_root0_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa2_root0_lxl_z_fd_ci.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 2.6001166619077365e-09,
+      "lxl_z_vs_fd": 2.2273138606913878e-10
      }
     },
     {
@@ -334,7 +342,15 @@
       "coupling": "casscf_hessian_h2o_631g_sa2_root1_coupling.npy",
       "rot": "casscf_hessian_h2o_631g_sa2_root1_rot.npy",
       "hessian": "casscf_hessian_h2o_631g_sa2_root1_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_root1_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_root1_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa2_root1_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa2_root1_lxl_z_fd_ci.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 2.5653738096494128e-09,
+      "lxl_z_vs_fd": 2.4726540346492465e-10
      }
     }
    ],
@@ -489,7 +505,16 @@
       "lxl_z_theta": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_theta.npy",
       "lxl_lambda": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_lambda.npy",
       "hessian": "casscf_hessian_h2o_631g_sa2_unequal_root0_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_unequal_root0_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_unequal_root0_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_fd_ci.npy",
+      "lxl_z_fd_theta": "casscf_hessian_h2o_631g_sa2_unequal_root0_lxl_z_fd_theta.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 2.5801612495851556e-09,
+      "lxl_z_vs_fd": 2.8472592122560925e-10
      }
     },
     {
@@ -550,7 +575,16 @@
       "lxl_z_theta": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_theta.npy",
       "lxl_lambda": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_lambda.npy",
       "hessian": "casscf_hessian_h2o_631g_sa2_unequal_root1_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_unequal_root1_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa2_unequal_root1_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_fd_ci.npy",
+      "lxl_z_fd_theta": "casscf_hessian_h2o_631g_sa2_unequal_root1_lxl_z_fd_theta.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 6.0228803819284416e-09,
+      "lxl_z_vs_fd": 7.459848155866311e-10
      }
     }
    ],
@@ -716,7 +750,15 @@
       "coupling": "casscf_hessian_h2o_631g_sa3_root0_coupling.npy",
       "rot": "casscf_hessian_h2o_631g_sa3_root0_rot.npy",
       "hessian": "casscf_hessian_h2o_631g_sa3_root0_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root0_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root0_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa3_root0_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa3_root0_lxl_z_fd_ci.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 6.139965272322634e-09,
+      "lxl_z_vs_fd": 8.933801250859963e-10
      }
     },
     {
@@ -776,7 +818,15 @@
       "coupling": "casscf_hessian_h2o_631g_sa3_root1_coupling.npy",
       "rot": "casscf_hessian_h2o_631g_sa3_root1_rot.npy",
       "hessian": "casscf_hessian_h2o_631g_sa3_root1_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root1_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root1_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa3_root1_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa3_root1_lxl_z_fd_ci.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 1.1325882509627405e-08,
+      "lxl_z_vs_fd": 1.2881586283763902e-09
      }
     },
     {
@@ -836,7 +886,15 @@
       "coupling": "casscf_hessian_h2o_631g_sa3_root2_coupling.npy",
       "rot": "casscf_hessian_h2o_631g_sa3_root2_rot.npy",
       "hessian": "casscf_hessian_h2o_631g_sa3_root2_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root2_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_root2_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa3_root2_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa3_root2_lxl_z_fd_ci.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 6.009279879259921e-09,
+      "lxl_z_vs_fd": 9.644546331271514e-10
      }
     }
    ],
@@ -1001,7 +1059,16 @@
       "lxl_z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_theta.npy",
       "lxl_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_lambda.npy",
       "hessian": "casscf_hessian_h2o_631g_sa3_unequal_root0_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root0_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root0_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_fd_ci.npy",
+      "lxl_z_fd_theta": "casscf_hessian_h2o_631g_sa3_unequal_root0_lxl_z_fd_theta.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 4.223594564367605e-09,
+      "lxl_z_vs_fd": 3.099652089362005e-10
      }
     },
     {
@@ -1062,7 +1129,16 @@
       "lxl_z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_theta.npy",
       "lxl_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_lambda.npy",
       "hessian": "casscf_hessian_h2o_631g_sa3_unequal_root1_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root1_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root1_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_fd_ci.npy",
+      "lxl_z_fd_theta": "casscf_hessian_h2o_631g_sa3_unequal_root1_lxl_z_fd_theta.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 8.943124560345517e-09,
+      "lxl_z_vs_fd": 8.547607205366958e-10
      }
     },
     {
@@ -1123,7 +1199,16 @@
       "lxl_z_theta": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_theta.npy",
       "lxl_lambda": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_lambda.npy",
       "hessian": "casscf_hessian_h2o_631g_sa3_unequal_root2_hessian.npy",
-      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root2_relaxed_fd.npy"
+      "relaxed_fd": "casscf_hessian_h2o_631g_sa3_unequal_root2_relaxed_fd.npy",
+      "lxl_z_fd_orb": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_fd_orb.npy",
+      "lxl_z_fd_ci": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_fd_ci.npy",
+      "lxl_z_fd_theta": "casscf_hessian_h2o_631g_sa3_unequal_root2_lxl_z_fd_theta.npy"
+     },
+     "lxl_z_fd": {
+      "coordinate": 4,
+      "step": 0.001,
+      "error_estimate": 1.2507766905534012e-08,
+      "lxl_z_vs_fd": 6.057794669535321e-10
      }
     }
    ],
