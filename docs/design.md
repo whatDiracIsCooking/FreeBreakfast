@@ -49,6 +49,12 @@ the bars, and the issue that builds each piece.
 with no derivative Z-vector, the first-order response and the Hessian's
 three parts, the steps and what each holds, the bars, the dense script
 that checked the equations, and the issue that builds each piece.
+[`ccsd.md`](ccsd.md), the closed-shell DF-CCSD energy under
+`[ccsd]`, is written the same way: the decisions, the residuals over a
+t1-dressed B in three-index form with no four-index tensor past `o² v²`,
+the dress, ladder and residual phases and their deal over the GPUs, the
+step, the config, what it holds, the bars, the dense script that checked
+the equations, and the issue that builds each piece.
 [`cubic.md`](cubic.md), the DF-RHF cubic force constants under
 `[scf]` with `[cubic]`, is written the same way: the 2n + 1 form over a
 robust fit in four groups by integral derivative order, the CPHF's

@@ -1,0 +1,109 @@
+{
+  "generator": "steps/tests/data/ccsd_dense.py",
+  "pyscf": "2.14.0",
+  "geometry": "experimental/ccsd/water_skew.xyz, Angstrom",
+  "basis": "cc-pVDZ / cc-pVDZ-JKFIT, this tree's documents",
+  "bars": {
+    "residual": 1e-09,
+    "ccsd": 1e-09,
+    "mp2": 1e-12
+  },
+  "cases": [
+    {
+      "name": "h2o_ccpvdz",
+      "frozen": 0,
+      "n_occ": 5,
+      "n_act": 5,
+      "n_vir": 19,
+      "n_aux": 116,
+      "scf_energy": -76.02633631128536,
+      "mp2_correlation_energy": -0.20413461472291652,
+      "ccsd_correlation_energy": -0.2135056459299136,
+      "pyscf_dfmp2_correlation_energy": -0.2041346147229165,
+      "pyscf_mp2_correlation_energy": -0.2041346147229166,
+      "pyscf_ccsd_correlation_energy": -0.21350564593695825,
+      "iterations": 15,
+      "at_pyscf_amplitudes": {
+        "r1": 3.185126077817624e-11,
+        "r2": 4.000240069745864e-11,
+        "r1_over_d": 4.1809337909700507e-11,
+        "r2_over_d": 2.625443776946545e-11
+      },
+      "term_largest": {
+        "A1": 0.040284575447517706,
+        "B1": 0.04438240920778763,
+        "C1": 0.0001855978586220851,
+        "D1": 0.018305628415885844,
+        "A2": 0.1239112906677218,
+        "A2 ladder": 0.03569949667455569,
+        "B2": 0.03961194407864567,
+        "C2": 0.05485414820843425,
+        "D2": 0.005616360868611859,
+        "E2": 0.09138746063879734
+      },
+      "converged": {
+        "update_norm": 1.4166780225122151e-11,
+        "r1_over_d": 7.471344902694964e-12,
+        "r2_over_d": 1.1526773862171935e-12,
+        "t1_norm": 0.016612675959606086,
+        "t2_norm": 0.21579824570571887,
+        "t1_diagnostic": 0.005253389406267862
+      },
+      "found": {
+        "residual_at_pyscf": 4.1809337909700507e-11,
+        "ccsd_against_pyscf": 7.0446426470027745e-12,
+        "mp2_against_dfmp2": 2.7755575615628914e-17,
+        "mp2_against_pyscf_rccsd": 8.326672684688674e-17,
+        "dressing_block_against_whole": 6.661338147750939e-16
+      }
+    },
+    {
+      "name": "h2o_ccpvdz_fc",
+      "frozen": 1,
+      "n_occ": 5,
+      "n_act": 4,
+      "n_vir": 19,
+      "n_aux": 116,
+      "scf_energy": -76.02633631128535,
+      "mp2_correlation_energy": -0.2017884435618985,
+      "ccsd_correlation_energy": -0.2114028806340731,
+      "pyscf_dfmp2_correlation_energy": -0.20178844356189846,
+      "pyscf_mp2_correlation_energy": -0.20178844356189837,
+      "pyscf_ccsd_correlation_energy": -0.21140288064108562,
+      "iterations": 15,
+      "at_pyscf_amplitudes": {
+        "r1": 3.48847196789126e-11,
+        "r2": 4.0119959437978636e-11,
+        "r1_over_d": 4.5791186826115725e-11,
+        "r2_over_d": 2.6331594104670333e-11
+      },
+      "term_largest": {
+        "A1": 0.04008351817919917,
+        "B1": 0.044132093894638444,
+        "C1": 0.00017818912153056478,
+        "D1": 0.01833580173272853,
+        "A2": 0.12389174590742033,
+        "A2 ladder": 0.035717389290733315,
+        "B2": 0.03954639083380091,
+        "C2": 0.054800034581877176,
+        "D2": 0.005578533176927743,
+        "E2": 0.09139417894609525
+      },
+      "converged": {
+        "update_norm": 1.4101837713545383e-11,
+        "r1_over_d": 7.675951254900515e-12,
+        "r2_over_d": 1.1676840771916407e-12,
+        "t1_norm": 0.016659493267268188,
+        "t2_norm": 0.2158365219756764,
+        "t1_diagnostic": 0.005890020330208484
+      },
+      "found": {
+        "residual_at_pyscf": 4.5791186826115725e-11,
+        "ccsd_against_pyscf": 7.012529446015492e-12,
+        "mp2_against_dfmp2": 5.551115123125783e-17,
+        "mp2_against_pyscf_rccsd": 1.3877787807814457e-16,
+        "dressing_block_against_whole": 1.6653345369377348e-16
+      }
+    }
+  ]
+}
