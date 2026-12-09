@@ -1,0 +1,22 @@
+[package]
+name = "fb-ci"
+description = "ci/gpu: the determinant CI over an active space, from plain arrays: the occupation strings of one spin, their addresses in PySCF's cistring order and their single-replacement lists, on the host and as the one device copy the GPU consumers read; it knows nothing of a basis, the integrals or a step"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The contracts of the strings' accessors and the device copy's upload.
+contracts.workspace = true
+# The device copy's buffer (budget), and its upload's stream, staging and
+# slices (device).
+fb-core-gpu.workspace = true
+# The error value, and the value checks of the contracts.
+fb-core.workspace = true
+
+[dev-dependencies]
+# `tests/data/cistring.json`, PySCF's strings and lists.
+serde_json.workspace = true

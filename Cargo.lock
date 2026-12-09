@@ -254,6 +254,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-ci"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-core",
+ "fb-core-gpu",
+ "serde_json",
+]
+
+[[package]]
 name = "fb-core"
 version = "0.1.0"
 dependencies = [

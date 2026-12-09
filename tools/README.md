@@ -89,6 +89,11 @@ emit/one_center_reference.py
                   cc-pVDZ, an even-tempered aux set through l = 10), sampled
                   per shell block, the reference fb_stamps' one_center is
                   tested against. Needs PySCF.
+emit/fci_reference.py
+                  Write ci/gpu/tests/data/cistring.json: PySCF's
+                  cistring.make_strings and gen_linkstr_index over seven
+                  small shapes of one spin, the reference fb-ci's strings
+                  are tested against. Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
