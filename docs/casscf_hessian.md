@@ -290,6 +290,119 @@ the 1e-7 bar by more than a hundred. The same τ is the Z-vector's
 (the gradient's), and the CP columns share it. Unreduced residuals, not
 H̃'s, are what is bounded: the CI rows of a column carry the same τ.
 
+### The dipole derivative
+
+**A perturbation is generic**: a nuclear coordinate x or a field
+component F_c, which enters as H → H − μ_c F_c, μ_c = −r_c an electron's
+dipole about the xyz frame's origin; the nuclei's energy does not see the
+field. Root I's dipole is then μ_c = Σ_A Z_A R_Ac − ∂E_I/∂F_c, and its
+derivative, at `x = 3 A + k`,
+
+```text
+∂μ_c/∂x = Z_A δ_kc − d²E_I/dx dF_c
+```
+
+as [`hessian.md`](hessian.md), "Intensities", has it. **A field's
+integral derivative** is one-electron alone:
+
+```text
+I^F = (h^F, 0),     h^F = −Cᵀ μ_c C = Cᵀ r_c C
+```
+
+no two-electron part, no fit response (the metric and (mn|P) do not see a
+field) and no connection (S^F = 0, so τ^F = τ^xF = 0). Everything a
+coordinate takes of I^x a field takes of I^F by the same formula:
+F^[F] = h^F D, the right-hand sides (the orbital rows 2 (F(I^F) − F(I^F)ᵀ),
+the CI rows 2 w_r Q H(I^F) c_r, the Θ rows 2 (w_r − w_s) H_rs(I^F)) and each
+root's E_r^(F) = ⟨c_r|H(I^F)|c_r⟩, minus its electrons' dipole: the
+`derivative` module's formulas at `h1 = h^F` with every two-electron and
+τ term zero, no `jk_derivative`, `transform_derivative` or `build_jk` pass
+run for it.
+
+**The field is the second slot**, as in the DF-MP2 Hessian
+([`mp2_hessian.md`](mp2_hessian.md), "The dipole derivative"): the element
+(x, F_c) is the Hessian's own sum of "The state-specific Hessian" and "The
+state-averaged Hessian" with y → F_c. Its explicit part is
+
+```text
+E_xF = Σ D^AO h^[xF] + 2 Σ F^[F]_pq τ^x_pq,        h^[xF] = −∂μ_c/∂x
+```
+
+the dipole's gradient integrals at the root's D (the host's
+`fb_integrals_host::r_moment_gradient::moment_gradient` at order 1, as the
+DF-RHF Hessian's explicit term) and the connection against F^[F]; every
+other term of E_xy is zero at a field: the explicit pass and the cross term
+(no two-electron part), the connection's second order (τ^xF = 0) and
+E^(2)[τ^x, τ^F] (τ^F = 0). `EriManager::hessian` sees no field.
+
+- **State-specific**: d²E/dx dF_c = E_xF + E_xλ λ^F, A λ^F = −∂_F g.
+- **State-averaged**, root I: d²E_I/dx dF_c = L_xF + L_xλ λ^F + λ^xᵀ L_λF
+  + λ^xᵀ L_λλ λ^F, each term the coordinate's at y = F_c:
+  - L_xF is E_xF at root I's densities plus E_xF at z's: z_c's transition
+    density and z_o's rotated one K D̄ − D̄ K (z's densities of "The
+    state-averaged Hessian"), against the same dipole integrals and τ^x;
+    only the one-particle density enters, E_xF having no two-electron
+    part.
+  - L_xλ λ^F: x's own stack, G_I^x + I^x z, against λ^F.
+  - λ^xᵀ L_λF, L_λF = G_I^F + I^F z: I^F z is the third derivative's
+    `ThirdDerivative::apply_integrals` at (h = h^F, τ = 0, W = 0), the
+    averaged parameter Hessian at I^F along z.
+  - λ^xᵀ L_λλ λ^F: root I's own parameter Hessian against λ^F, and
+    Λᵀ T(·, Λ^F, z), the field's three columns joining the block of columns
+    `ThirdDerivative::apply` takes.
+  - Each equal-weight pair holding root I: 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s),
+    ℋ^F_Is = H_Is(I^F) + ∇_λ H_Is · λ^F, H_Is(I^F) minus the transition
+    dipole ("Root rotations").
+
+So the dipole derivative costs **three more CP columns**, λ^F, beside the
+3 n_atom (solved in the same block solve, their right-hand sides from the
+same formulas), their columns of the response terms, and nothing in the
+explicit pass and no derivative integral past the dipole's.
+
+**Why the two slots agree.** The 2n+1 sum is symmetric in its slots term by
+term: L_xF = L_Fx, L_xλ λ^F and λ^xᵀ L_λF trade places, and λ^xᵀ L_λλ λ^F
+is symmetric up to the parameter Hessians' rounding. In the state-specific
+n+1 form the field second is E_xF + E_xλ λ^F and the field first
+E_Fx + E_Fλ λ^x; at converged columns E_xλ λ^F = −λ^xᵀ A λ^F = E_Fλ λ^x by
+A's symmetry, so the two are one number. At residuals r^x and r^F the n+1
+forms differ by λ^xᵀ r^F − λ^Fᵀ r^x, and the 2n+1 sum moves by
+r^x·z^F + r^F·z^x, z^F the field's second-order multiplier: first order
+either way, and under the same bound as a coordinate's ("The bound on the
+response tolerance", at y = F_c), ‖z^F‖ of the size of λ^F over A's least
+curvature. At exact solves the prototype's field block and its transpose
+agree to 2.7e-11 e at most, the parameter Hessians' differences ("What the
+equations were checked against").
+
+**Dynamic weights.** The same W′ and W″ terms of "Dynamic weights" with
+the field in the second slot: E_s^(F) for e_s^y, c_r^F = z·G_r^F for c_r^y
+and g_s·λ^F, h_r·λ^F against λ^F, so
+
+```text
+L_xF += Σ_rs W′_rs (e_s^x c_r^F + e_s^F c_r^x)        + Σ_rst W″_rst a_r e_s^x e_t^F
+L_Fλ += Σ_rs W′_rs (e_s^F h_r + c_r^F g_s)            + Σ_rst W″_rst a_r e_s^F g_t
+```
+
+and λ^xᵀ L_λλ λ^F's corrections at g_s·λ^F and h_r·λ^F. The field's
+right-hand side is ∂_F F = Σ_r w_r G_r^F + Σ_rs W′_rs E_s^(F) g_r, and λ^F is
+solved by the same Woodbury step as the coordinates' columns. The
+fixed-weight field terms run at the mix v = e_I + u.
+
+**Not built: the polarizability.** Both slots a field, α_cd =
+−d²E_I/dF_c dF_d, is the same sum's field-field block, its explicit part
+zero (E is linear in h at fixed parameters); it is out of scope here and
+nothing checks it.
+
+### Intensities
+
+A mode's IR intensity is the dipole derivative projected on the normal
+modes, I_q = K |Σ_x L_xq ∂μ/∂x|² in km/mol, as [`hessian.md`](hessian.md),
+"Intensities", has it: `fb_recipes::harmonic`'s modes of the root's
+Hessian, the dipole derivative handed to it as the DF-RHF and DF-MP2
+Hessians hand theirs. `hessian.json` gains `dipole_derivative`, its
+`3 n_atom × 3` rows in e (element `(x, c)` at `3 x + c`), and
+`intensities`, each internal mode's in km/mol, as the DF-RHF Hessian
+writes them, with the field columns' CP record beside the coordinates'.
+
 ## Steps
 
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
@@ -330,7 +443,7 @@ and `−Σ W S^xy`, the −½ S^xy of τ^xy) and `response`.
 | `casscf_response` | As in the gradient ([`casscf_gradient.md`](casscf_gradient.md), "Steps"): z, and with dynamic weights the per-root solves, M, u and v | z_o, z_c, Θ, v | #3088, #3090 |
 | `casscf_df_hessian` | Under the manager's lock and every GPU's, at one root's RDMs: `derivative`'s walk over the atoms, a run at a time (the widest whose derivative J/K the ERI buffer holds), I^x's F^[x], h_eff^x and (tu\|vw)^x through `jk_derivative` and `transform_derivative` and the CP right-hand sides; the gradient's store, partner and pairs at the Lagrangian's functional (the mix v's with dynamic weights), one `EriManager::hessian` pass with the J and core-exchange cross sides, and the active block's Gram matrix from `transform_derivative`; `exy`'s connection terms at F^[x] | E_xy's device pieces by term: explicit pass, J, K and active cross terms, the connection's three; W_PQ, D^AO and W for the host's one-electron, overlap and metric terms, which `casscf_hessian` contracts with V_nn^xy; F^[x], the right-hand sides and H̃^x, a coordinate each | #3097, #3098, #3103, #3106, #3107 |
 | `casscf_hessian_response` | From `casscf_df_hessian`'s stacks: the 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections | λ^x, the response terms by name, the residuals | #3099, #3108, #3100, #3102, #3104, #3105, #3109, #3110, #3111 |
-| `casscf_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrized form, the frequencies (and the dipole derivative, #3113) | `hessian.npy`, `hessian.json` | #3108 |
+| `casscf_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrized form, the frequencies (and the dipole derivative and intensities, "The dipole derivative", #3116, #3117) | `hessian.npy`, `hessian.json` | #3108 |
 
 ## Config
 
@@ -379,6 +492,14 @@ row is its Acceptance.
 | W″ against the difference of W′ at 1e-5 Eh; its sums | 1e-8; 1e-13 | the h² truncation; rounding | #3102 |
 | The total, state-specific and every fixed-weight root, against the fixture's `hessian`; asymmetry; sum rule | 1e-7; 1e-8; 1e-7 | the CP residuals through the first-order form | #3108, #3110 |
 | The dynamically weighted H_I·d against the reference's difference | twice its recorded error estimate (under 1e-7) plus 1e-7 | the difference's error and the loop's convergence | #3101, #3111 |
+| The prototype's dipole derivative against the Richardson difference in the field (F = 2.5e-4, 5e-4 a.u.) of its own analytic gradient | 1e-7 e | the gradient's 1e-10 over a field step of 1e-3, with the difference's residual truncation, [`mp2_hessian.md`](mp2_hessian.md)'s bar for the same construction; the step is a quarter of that because the truncation, not the rounding, binds ("What the equations were checked against") | #3113 |
+| The prototype's dipole derivative's sum over atoms per axis, less the charge times the identity | 1e-8 e | translational invariance; the terms' rounding | #3113 |
+| Three equal weights without the eliminated term; dynamic weights at β = 10 with W′ = W″ = 0 | the dipole derivative misses by more than 1e-6 e, ten times the bar | the term is what the case tests | #3113 |
+| The dipole derivative's references: each element's recorded error estimate (the two field steps' difference); their sum over atoms, less the charge | under 1e-7 e, or the generator refuses to write; 1e-7 e | the analytic gradients' 1e-10 over the field step; on a water with an equal-weight pair a step of 1e-3 a.u. leaves a truncation of 2e-7 to 4e-6 e, so the step is the prototype's 2.5e-4 or whatever meets the estimate's bar | #3114 |
+| A field's orbital and CI right-hand sides against the central difference in the field (±1e-4 a.u.) of the orbital gradient and the CI residual at fixed parameters; E_r^(F) against minus each root's dipole from its 1-RDM | 1e-10 of the largest element; 1e-12 | the energy is linear in the field at fixed parameters, so the difference is exact to rounding | #3115 |
+| The device dipole derivative against #3114's references | each element within twice its recorded error estimate plus 1e-7 e | the references' own error; the two codes' solves through dipole integrals of a few bohr | #3116, #3117 |
+| The device dipole derivative's sum over atoms per axis, less the charge times the identity | 1e-7 e | translational invariance, at the device bar | #3116, #3117 |
+| The IR intensities, the stretched water state-specific, against the reference's | 0.1 km/mol | [`hessian.md`](hessian.md)'s intensities' bar: the dipole derivative's error and the modes' turn by the Hessian's 1e-7 | #3116 |
 
 ## What the equations were checked against
 
@@ -398,7 +519,8 @@ reference. The water is the stretched C1 water, CAS(4,4), 6-31G /
 cc-pVDZ-JKFIT; the dynamically weighted cases the skew H₂CO, SA-2
 CAS(4,3), cut to STO-3G / cc-pVDZ-JKFIT, the smallest basis that has every
 term (at 6-31G one such case took 528 s for the same 2.5e-10). One run,
-`OMP_NUM_THREADS=8`, 238 s, every check within its bar:
+`OMP_NUM_THREADS=8`, 459 s with the dipole derivative's field differences,
+every check within its bar:
 
 | Case | Off the Richardson difference, by root (hartree/bohr²) | Asymmetry / max \|H\| | Sum over atoms | Control |
 |---|---|---|---|---|
@@ -420,17 +542,51 @@ max \|H\| = 0.126, past the bar (#3143).
 **The closed form against the difference.** The prototype keeps that
 difference (step 2e-2) as a printed cross-check of Λᵀ T Λ at every root's
 z, its bar the difference's own error estimate, its distance from the same
-difference at step 4e-2 (truncation 64 times, rounding a quarter):
+difference at step 4e-2 (truncation 64 times, rounding a quarter). Λ is
+the 3 n_atom columns and the three field columns, the field's λ^F, a
+response to 1 a.u., the larger:
 
 | Case | Closed form off the difference, by root | The difference's error estimate, by root | max \|Λᵀ T Λ\| |
 |---|---|---|---|
-| (0.5, 0.5) | 7.1e-13, 6.7e-13 | 4.2e-11, 4.2e-11 | 5.5e-3 |
-| (0.7, 0.3) | 5.9e-13, 1.5e-12 | 3.3e-11, 7.6e-11 | 1.2e-2 |
-| Three equal | 5.8e-12, 2.0e-12, 1.3e-12 | 3.6e-10, 1.5e-10, 8.0e-11 | 1.9e-2 |
-| (0.5, 0.3, 0.2) | 3.9e-12, 9.6e-12, 7.8e-12 | 2.6e-10, 5.3e-11, 9.4e-11 | 5.0e-2 |
-| (0.4, 0.4, 0.2) | 4.1e-11, 1.2e-11, 1.6e-11 | 8.4e-10, 4.8e-10, 1.6e-10 | 0.12 |
-| H₂CO, β = 3, root 0 | 2.5e-12 | 1.6e-10 | 4.5e-3 |
-| H₂CO, β = 10, root 0 | 8.2e-13 | 5.1e-11 | 1.5e-3 |
+| (0.5, 0.5) | 2.4e-11, 2.4e-11 | 1.3e-9, 1.3e-9 | 0.11 |
+| (0.7, 0.3) | 2.7e-11, 4.8e-11 | 9.1e-10, 2.2e-9 | 0.28 |
+| Three equal | 5.7e-10, 2.5e-10, 1.3e-10 | 3.6e-8, 1.4e-8, 7.0e-9 | 1.5 |
+| (0.5, 0.3, 0.2) | 2.1e-10, 1.3e-10, 8.8e-10 | 6.6e-9, 6.0e-9, 1.8e-8 | 2.2 |
+| (0.4, 0.4, 0.2) | 7.0e-10, 1.1e-9, 3.6e-10 | 1.6e-8, 1.3e-8, 3.2e-8 | 4.3 |
+| H₂CO, β = 3, root 0 | 2.5e-12 | 1.6e-10 | 2.9e-2 |
+| H₂CO, β = 10, root 0 | 8.6e-13 | 5.4e-11 | 8.5e-3 |
+
+**The dipole derivative.** The same run assembled each root's Hessian
+over the 3 n_atom coordinates and the three field components ("The dipole
+derivative") and held its field block, ∂μ_c/∂x, against a Richardson
+central difference in the field (F = 2.5e-4, 5e-4 a.u.) of its own
+analytic relaxed gradient at H − μ·F, re-solved at every field point; the
+difference's error estimate is its gap to the same difference at twice the
+step, over 15. **The step is a quarter of the issue's 1e-3**: at 1e-3 and
+2e-3 the three-equal water's roots 1 and 2 stood 3.7e-6 e off and the
+(0.5, 0.5) water's root 1 2.0e-7, the difference's h⁴ truncation (16
+times smaller a halving, 8.6e-10 at 1.25e-4, the analytic value the limit):
+their transition dipoles over gaps of 0.07 and 0.12 Eh turn the roots into
+each other within a few 1e-3 a.u. The bar stays 1e-7 e:
+
+| Case | Off the field difference, by root (e) | The difference's error estimate, by root | Sum over atoms less the charge | Control |
+|---|---|---|---|---|
+| Water, state-specific | 2.2e-10 | 1.2e-10 | 6.6e-15 | |
+| (0.5, 0.5) | 2.3e-10, 6.3e-10 | 4.3e-10, 8.3e-10 | 2.6e-14 | without the eliminated term 5.6e-2, 5.6e-2 |
+| (0.7, 0.3) | 4.4e-11, 2.5e-10 | 1.1e-10, 4.1e-10 | 3.4e-14 | |
+| Three equal | 1.2e-9, 1.4e-8, 1.4e-8 | 7.8e-11, 1.4e-8, 1.4e-8 | 7.2e-14 | without the eliminated terms 6.8e-2, 3.0, 3.0 |
+| (0.5, 0.3, 0.2) | 2.4e-9, 2.3e-8, 2.0e-8 | 2.1e-9, 2.2e-8, 1.9e-8 | 5.2e-14 | |
+| (0.4, 0.4, 0.2) | 3.0e-8, 7.9e-8, 6.6e-8 | 2.4e-8, 7.0e-8, 5.9e-8 | 8.6e-14 | roots 0 and 1 without the eliminated term 6.1e-2 |
+| H₂CO, β = 3, root 0 | 5.4e-10 | 3.5e-11 | 1.1e-14 | with W′ = W″ = 0 1.8e-3 |
+| H₂CO, β = 10, root 0 | 3.2e-10 | 2.7e-12 | 2.3e-14 | with W′ = W″ = 0 1.7e-3 |
+
+Each gap tracks its difference's error estimate: what is left is the
+difference's, not the equations'. The largest, (0.4, 0.4, 0.2) root 1 at
+7.9e-8 against an estimate of 7.0e-8, has a thin margin, and it is the
+difference's own truncation, as the estimate shows. The field block and
+its transpose agree to 2.7e-11 e at most, the parameter Hessians'
+differences; the largest |∂μ/∂x| is 3.4 e, on the three-root averages'
+upper roots.
 
 Beside them, at every case's reference geometry, to rounding:
 
@@ -438,12 +594,15 @@ Beside them, at every case's reference geometry, to rounding:
 |---|---|
 | The cross term's J pairs, core-exchange sides and active Gram matrix against the dense r^x Γ^AO r^y, at each root's densities | 4.2e-14 at most |
 | The explicit pass from the gradient's store and pairs (widened by z_o, Θ in z_c) against the dense Γ^AO, at every root's whole Lagrangian | 4.7e-14 at most |
-| λ^x by Woodbury against the direct solve of (A + G W′ Gᵀ) | 1.0e-15 |
+| λ^x by Woodbury against the direct solve of (A + G W′ Gᵀ), the field columns among them | 1.0e-15 |
+| The dipole's gradient integrals (`int1e_irp`) against a fourth-order difference of `int1e_r` at 1e-4 bohr | 6.3e-12 |
 
 Not checked by it: anything about batches, layouts, GPUs or the store
 forms' device calls, which are the pieces' own cases; the refusals'
 bounds (a degenerate pair, the mixing rate, the weight floor), which no
-case comes near; and the dipole derivative (#3113).
+case comes near; the intensities, which are [`hessian.md`](hessian.md)'s
+projection of the checked dipole derivative; and the polarizability, which
+is not built.
 
 ## What a run measured
 
@@ -475,7 +634,11 @@ device bytes against the budget's charge.
 | A state average's root at any fixed weights | #3110 |
 | The dynamically weighted Hessian | #3111 |
 | "What a run measured" | #3112 |
-| The dipole derivative and IR intensities | #3113 to #3117 |
+| "The dipole derivative" and "Intensities", the prototype's finite-field check | #3113 |
+| The dipole derivative's references | #3114 |
+| A field as a perturbation in `fb-mcscf` | #3115 |
+| The dipole derivative and intensities in the steps, fixed weights | #3116 |
+| The same with dynamic weights | #3117 |
 
 ## Out of scope
 
