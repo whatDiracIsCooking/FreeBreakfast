@@ -914,7 +914,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "rustflow"
 version = "0.0.0"
-source = "git+https://github.com/whatDiracIsCooking/rustflow?rev=22f8b575708add0b258e7b8061f25cbd09be3a14#22f8b575708add0b258e7b8061f25cbd09be3a14"
+source = "git+https://github.com/whatDiracIsCooking/rustflow?rev=a3577700e32b36d9490d6f2fd701908df2fc7a3b#a3577700e32b36d9490d6f2fd701908df2fc7a3b"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
