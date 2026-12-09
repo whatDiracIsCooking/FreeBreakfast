@@ -12,8 +12,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, PartMut,
-    Pending, part, part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Ring, part,
+    part_mut, split_at_mut, wwr_blas_operation,
 };
 use fb_core_gpu::scope;
 
@@ -107,27 +107,6 @@ pub struct LadderPhase {
     n_vir: usize,
     width: usize,
     resident: bool,
-}
-
-/// A pinned buffer's host end: home, or held by the copy that last used
-/// it.
-enum Ring<'s, H, const UPLOAD: bool> {
-    Home(H),
-    Copy(Pending<'s, H, UPLOAD>),
-}
-
-impl<H, const UPLOAD: bool> Ring<'_, H, UPLOAD> {
-    /// The host end, once the copy that last used it has run.
-    fn home(self) -> Result<H> {
-        match self {
-            Ring::Home(host) => Ok(host),
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "a ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
-            )]
-            Ring::Copy(copy) => copy.sync(),
-        }
-    }
 }
 
 impl LadderPhase {
@@ -468,19 +447,19 @@ impl LadderPhase {
                 let len = run * w.min(v - up);
                 let dst = &mut part_mut(&mut b, run * up, len);
                 let src = &b_vv[run * up..][..len];
-                staging = upload(gpu, ring, staging, src, dst, up == 0)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
                 up += w;
             }
             if !self.resident && held_a != Some(a0) {
                 let dst = &mut part_mut(&mut b, 0, run * na);
                 let src = &b_vv[run * a0..][..run * na];
-                staging = upload(gpu, ring, staging, src, dst, true)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                 held_a = Some(a0);
             }
             if !self.resident && b0 != a0 {
                 let dst = &mut part_mut(&mut b, run * w, run * nb);
                 let src = &b_vv[run * b0..][..run * nb];
-                staging = upload(gpu, ring, staging, src, dst, true)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
             }
             stage.end([gpu.stream()])?;
             // Where blocks A and B lie in the scratch: slices of B_vv, or
@@ -542,20 +521,17 @@ impl LadderPhase {
             let stage = scope!(trace, "download");
             let host = match landing {
                 Ring::Home(host) => host,
-                copy => land(copy.home()?, tasks[at - 1]),
+                copy => copy.land(tasks[at - 1])?,
             };
-            ring.fork_from(gpu.stream())?;
             let down = part(&slices, 0, tasks[at].len());
-            landing = Ring::Copy(ring.stream().download(host, &down)?);
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
+            landing = Ring::download(gpu.stream(), ring, host, &down)?;
             stage.end([gpu.stream()])?;
         }
         let stage = scope!(trace, "download");
         let staging = staging.home()?;
         // The last task's slices; a share with a task has enqueued one.
         let last = tasks.len() - 1;
-        let landing = land(landing.home()?, tasks[last]);
+        let landing = landing.land(tasks[last])?;
         drop(stage);
         Ok((staging, landing))
     }
@@ -610,37 +586,4 @@ impl LadderPhase {
             from += self.task_len((a0, na), (b0, nb));
         }
     }
-}
-
-/// `src`, a block of `B̃_vv`, into device `dst` through the staging: the
-/// staging's last copy waited for, `src` copied into its host end, and
-/// that uploaded on `ring` and joined back into the GPU's stream, so the
-/// next gemm waits for it. With `fork` the ring is first forked from the
-/// GPU's stream, behind whatever last read or wrote `dst`; without, the
-/// copy runs beside what the GPU's stream holds, which must not touch
-/// `dst`. `fb_mp2`'s pair phase's own, which is private to it.
-fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    ring: &'s ForkStream,
-    staging: Ring<'s, H, true>,
-    src: &[f64],
-    dst: &mut PartMut<'_, f64>,
-    fork: bool,
-) -> Result<Ring<'s, H, true>> {
-    let mut host = staging.home()?;
-    host[..src.len()].copy_from_slice(src);
-    if fork {
-        ring.fork_from(gpu.stream())?;
-    }
-    let copy = ring.stream().upload(dst, host)?;
-    ring.record_join()?;
-    ring.join_into(gpu.stream())?;
-    Ok(Ring::Copy(copy))
-}
-
-/// A task's slices out of the landing buffer's head into its host end;
-/// the buffer, to be rewritten.
-fn land<H: Deref<Target = [f64]>>(host: H, task: &mut [f64]) -> H {
-    task.copy_from_slice(&host[..task.len()]);
-    host
 }

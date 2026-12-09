@@ -12,11 +12,10 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Part, part, part_mut,
-    split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Part, Ring, part,
+    part_mut, split_at_mut, wwr_blas_operation,
 };
 
-use crate::pair_phase::{Staging, upload, wait};
 use crate::{PairPhase, combine_tiles, density_factors};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
@@ -532,8 +531,8 @@ impl ResponsePhase {
         let (mut t_row, mut rest) = split_at_mut(&mut rest, row_len);
         let other_len = if blocks > 1 { row_len } else { 0 };
         let (mut other, mut n_rows) = split_at_mut(&mut rest, other_len);
-        let mut staging = Staging::Home(staging);
-        let mut landing = Staging::<H, false>::Home(landing);
+        let mut staging = Ring::Home(staging);
+        let mut landing = Ring::<H, false>::Home(landing);
         // Where blocks I and J of B_ia, or of a B̃^x, lie in their part:
         // slices of it, or the two streamed blocks, the diagonal's both I's.
         let at = |i0: usize, j0: usize| match (self.resident, j0 == i0) {
@@ -546,7 +545,13 @@ impl ResponsePhase {
         for up in (0..if self.resident { o } else { 0 }).step_by(w) {
             let len = run * w.min(o - up);
             let dst = &mut part_mut(&mut b, run * up, len);
-            staging = upload(gpu, ring, staging, &b_ia[run * up..][..len], dst, up == 0)?;
+            staging = Ring::upload(
+                gpu.stream(),
+                ring,
+                staging.fill(&b_ia[run * up..][..len])?,
+                dst,
+                up == 0,
+            )?;
         }
         let mut loaded = None;
         for at_task in 0..tasks.len() {
@@ -563,7 +568,7 @@ impl ResponsePhase {
                         let dst = &mut part_mut(&mut bx, b_len * xl + run * up, len);
                         let src = &b_x[whole * (x0 + xl) + run * up..][..len];
                         let fork = xl == 0 && up == 0;
-                        staging = upload(gpu, ring, staging, src, dst, fork)?;
+                        staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, fork)?;
                     }
                 }
                 loaded = Some(pass);
@@ -577,11 +582,17 @@ impl ResponsePhase {
                 let (k0, nk) = (w * kb, w.min(o - w * kb));
                 if !self.resident {
                     let dst = &mut part_mut(&mut b, 0, run * nk);
-                    staging = upload(gpu, ring, staging, &b_ia[run * k0..][..run * nk], dst, true)?;
+                    staging = Ring::upload(
+                        gpu.stream(),
+                        ring,
+                        staging.fill(&b_ia[run * k0..][..run * nk])?,
+                        dst,
+                        true,
+                    )?;
                     for xl in (0..kx).filter(|_| own) {
                         let dst = &mut part_mut(&mut bx, b_len * xl, run * nk);
                         let src = &b_x[whole * (x0 + xl) + run * k0..][..run * nk];
-                        staging = upload(gpu, ring, staging, src, dst, true)?;
+                        staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                     }
                 }
                 let mut row = part_mut(if own { &mut t_row } else { &mut other }, 0, nk * slab);
@@ -589,12 +600,18 @@ impl ResponsePhase {
                     let nj = w.min(o - j0);
                     if !self.resident && j0 != k0 {
                         let dst = &mut part_mut(&mut b, run * w, run * nj);
-                        staging =
-                            upload(gpu, ring, staging, &b_ia[run * j0..][..run * nj], dst, true)?;
+                        staging = Ring::upload(
+                            gpu.stream(),
+                            ring,
+                            staging.fill(&b_ia[run * j0..][..run * nj])?,
+                            dst,
+                            true,
+                        )?;
                         for xl in (0..kx).filter(|_| own) {
                             let dst = &mut part_mut(&mut bx, b_len * xl + run * w, run * nj);
                             let src = &b_x[whole * (x0 + xl) + run * j0..][..run * nj];
-                            staging = upload(gpu, ring, staging, src, dst, true)?;
+                            staging =
+                                Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                         }
                     }
                     let (at_k, at_j) = at(k0, j0);
@@ -693,11 +710,17 @@ impl ResponsePhase {
                 let nj = w.min(o - j0);
                 if !self.resident && j0 != i0 {
                     let dst = &mut part_mut(&mut b, run * w, run * nj);
-                    staging = upload(gpu, ring, staging, &b_ia[run * j0..][..run * nj], dst, true)?;
+                    staging = Ring::upload(
+                        gpu.stream(),
+                        ring,
+                        staging.fill(&b_ia[run * j0..][..run * nj])?,
+                        dst,
+                        true,
+                    )?;
                     for xl in 0..kx {
                         let dst = &mut part_mut(&mut bx, b_len * xl + run * w, run * nj);
                         let src = &b_x[whole * (x0 + xl) + run * j0..][..run * nj];
-                        staging = upload(gpu, ring, staging, src, dst, true)?;
+                        staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                     }
                 }
                 let (_, at_j) = at(i0, j0);
@@ -761,24 +784,18 @@ impl ResponsePhase {
             // The task before's results, landed while this one was
             // enqueued: out of the landing buffer before it is rewritten.
             let host = match landing {
-                Staging::Home(host) => host,
-                Staging::Copy(copy) => self.land(wait(copy)?, &mut tasks[at_task - 1]),
+                Ring::Home(host) => host,
+                copy => self.land(copy.home()?, &mut tasks[at_task - 1]),
             };
-            ring.fork_from(gpu.stream())?;
             let down = part(&results, 0, kp * shares + w * run * kx);
-            landing = Staging::Copy(ring.stream().download(host, &down)?);
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
+            landing = Ring::download(gpu.stream(), ring, host, &down)?;
         }
-        let staging = match staging {
-            Staging::Home(host) => host,
-            Staging::Copy(copy) => wait(copy)?,
-        };
+        let staging = staging.home()?;
         // The last task's results; a share with a task has enqueued one.
         let last = tasks.len() - 1;
         let landing = match landing {
-            Staging::Home(host) => host,
-            Staging::Copy(copy) => self.land(wait(copy)?, &mut tasks[last]),
+            Ring::Home(host) => host,
+            copy => self.land(copy.home()?, &mut tasks[last]),
         };
         Ok((staging, landing))
     }

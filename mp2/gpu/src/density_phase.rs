@@ -11,12 +11,11 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Ring, part, part_mut,
     split_at_mut, wwr_blas_operation,
 };
 use fb_core_gpu::scope;
 
-use crate::pair_phase::{Staging, upload, wait};
 use crate::{amplitudes, density_factors, pair_energies};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
@@ -442,8 +441,8 @@ impl DensityPhase {
         let (qi, oi, vi) = (q as i32, o as i32, v as i32);
         let (mut results, mut rest) = split_at_mut(scratch, self.landing_len());
         let (mut b, mut row) = split_at_mut(&mut rest, self.b_len());
-        let mut staging = Staging::Home(staging);
-        let mut landing = Staging::<H, false>::Home(landing);
+        let mut staging = Ring::Home(staging);
+        let mut landing = Ring::<H, false>::Home(landing);
         // Resident, B_ia whole ahead of the first row. Only the first copy
         // is forked from the GPU's stream, behind what the caller enqueued
         // on the scratch; the rest run beside it, into parts nothing has
@@ -455,7 +454,13 @@ impl DensityPhase {
         for up in (0..if self.resident { o } else { 0 }).step_by(w) {
             let len = run * w.min(o - up);
             let dst = &mut part_mut(&mut b, run * up, len);
-            staging = upload(gpu, ring, staging, &b_ia[run * up..][..len], dst, up == 0)?;
+            staging = Ring::upload(
+                gpu.stream(),
+                ring,
+                staging.fill(&b_ia[run * up..][..len])?,
+                dst,
+                up == 0,
+            )?;
         }
         stage.end([gpu.stream()])?;
         for at in 0..blocks.len() {
@@ -466,7 +471,7 @@ impl DensityPhase {
                 let stage = scope!(trace, "rows");
                 let dst = &mut part_mut(&mut b, 0, run * ni);
                 let src = &b_ia[run * i0..][..run * ni];
-                staging = upload(gpu, ring, staging, src, dst, true)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                 stage.end([gpu.stream()])?;
             }
             let mut row = part_mut(&mut row, 0, ni * slab);
@@ -476,7 +481,7 @@ impl DensityPhase {
                     let stage = scope!(trace, "rows");
                     let dst = &mut part_mut(&mut b, run * w, run * nj);
                     let src = &b_ia[run * j0..][..run * nj];
-                    staging = upload(gpu, ring, staging, src, dst, true)?;
+                    staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                     stage.end([gpu.stream()])?;
                 }
                 // Where blocks I and J lie in the scratch: slices of B_ia,
@@ -606,26 +611,20 @@ impl DensityPhase {
             // enqueued: out of the landing buffer before it is rewritten.
             let stage = scope!(trace, "download");
             let host = match landing {
-                Staging::Home(host) => host,
-                Staging::Copy(copy) => land(wait(copy)?, &mut blocks[at - 1]),
+                Ring::Home(host) => host,
+                copy => land(copy.home()?, &mut blocks[at - 1]),
             };
-            ring.fork_from(gpu.stream())?;
             let down = part(&results, 0, shares + run * ni);
-            landing = Staging::Copy(ring.stream().download(host, &down)?);
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
+            landing = Ring::download(gpu.stream(), ring, host, &down)?;
             stage.end([gpu.stream()])?;
         }
         let stage = scope!(trace, "download");
-        let staging = match staging {
-            Staging::Home(host) => host,
-            Staging::Copy(copy) => wait(copy)?,
-        };
+        let staging = staging.home()?;
         // The last row's results; a share with a block has enqueued one.
         let last = blocks.len() - 1;
         let landing = match landing {
-            Staging::Home(host) => host,
-            Staging::Copy(copy) => land(wait(copy)?, &mut blocks[last]),
+            Ring::Home(host) => host,
+            copy => land(copy.home()?, &mut blocks[last]),
         };
         drop(stage);
         Ok((staging, landing))
