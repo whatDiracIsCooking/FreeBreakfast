@@ -300,7 +300,7 @@ impl Response {
 /// The CI-relaxed Hessian at one point (the module's doc), its product a
 /// [`LinearOperator`] of order [`Pairs::count`]: [`Hessian`]'s, its J/K
 /// passes over every GPU, and the CI's response on gpu0's stream.
-pub struct RelaxedHessian<'a> {
+pub struct RelaxedHessian<'a, 't> {
     hessian: Hessian<'a>,
     pairs: Pairs,
     sigma: &'a Sigma,
@@ -308,12 +308,13 @@ pub struct RelaxedHessian<'a> {
     sets: (&'a DeviceStringSet, &'a DeviceStringSet),
     energies: &'a [f64],
     weights: &'a [f64],
-    /// F^I, ppaa and papa on the host.
-    integrals: [PinnedScratch<'a, f64>; 3],
-    t: Responding<'a>,
+    /// The tenants, borrowed for the point and kept by the caller across
+    /// points (a loop's macro iterations): F^I, ppaa and papa on their
+    /// host ends, which [`RelaxedHessian::new`] reads them into.
+    t: &'a mut Responding<'t>,
 }
 
-impl<'a> RelaxedHessian<'a> {
+impl<'a, 't> RelaxedHessian<'a, 't> {
     /// H̃ over `hessian`, H at the same orbitals and weighted RDMs, and the
     /// roots `roots`, unit vectors in the full layout side by side, of the
     /// H₀ `sigma` holds over `alpha` and `beta`, with their `energies` and
@@ -324,7 +325,8 @@ impl<'a> RelaxedHessian<'a> {
     /// back here once, into `t`'s host; the roots are copied into `t` in
     /// its layout, and the vector of ones the solve's preconditioner is
     /// uploaded. `t` is [`Response::carve`]'s, laid out for these sets,
-    /// orbitals and roots.
+    /// orbitals and roots, and borrowed: a loop builds H̃ at each point
+    /// over the one carve.
     ///
     /// # Errors
     /// An enqueue's, a launch's or a read's failure.
@@ -365,7 +367,7 @@ impl<'a> RelaxedHessian<'a> {
         (alpha, beta): (&'a DeviceStringSet, &'a DeviceStringSet),
         (energies, weights, roots): (&'a [f64], &'a [f64], Part<'_, f64>),
         (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        mut t: Responding<'a>,
+        t: &'a mut Responding<'t>,
     ) -> Result<Self> {
         let s = t.shape;
         let pairs = Pairs::new(s.n_mo, s.n_core, s.n_act)?;
@@ -382,7 +384,7 @@ impl<'a> RelaxedHessian<'a> {
         let fi = turn_read!(gpu.stream().download(fi, &inactive)?)?;
         let pp = turn_read!(gpu.stream().download(pp, &ppaa)?)?;
         let pa = turn_read!(gpu.stream().download(pa, &papa)?)?;
-        let integrals = [fi, pp, pa];
+        t.h_integrals = Some([fi, pp, pa]);
         Ok(RelaxedHessian {
             hessian,
             pairs,
@@ -391,13 +393,12 @@ impl<'a> RelaxedHessian<'a> {
             sets: (alpha, beta),
             energies,
             weights,
-            integrals,
             t,
         })
     }
 }
 
-impl LinearOperator for RelaxedHessian<'_> {
+impl LinearOperator for RelaxedHessian<'_, '_> {
     /// `output = H̃ input`: H's product, then each column's CI response
     /// (the module's four steps), one solve a root over the block; there
     /// is no fp32 product.
@@ -421,13 +422,6 @@ impl LinearOperator for RelaxedHessian<'_> {
         let (li, ri) = (l as i32, r as i32);
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
-        let [fi, ppaa, papa] = &self.integrals;
-        let ints = Integrals {
-            shape: s,
-            fi,
-            ppaa,
-            papa,
-        };
         let Responding {
             c,
             b,
@@ -443,11 +437,19 @@ impl LinearOperator for RelaxedHessian<'_> {
             sigma_scratch,
             rdm_scratch,
             solver,
+            h_integrals,
             h_io,
             h_columns,
             h_work,
             ..
-        } = &mut self.t;
+        } = &mut *self.t;
+        let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
+        let ints = Integrals {
+            shape: s,
+            fi,
+            ppaa,
+            papa,
+        };
         let (kappa, rest) = h_work.split_at_mut(m * m);
         let (adjoint, rest) = rest.split_at_mut(m * m);
         let (h1, rest) = rest.split_at_mut(a2);

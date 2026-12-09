@@ -1,0 +1,84 @@
+{
+  "fixture": "casscf_df.json",
+  "aux_basis": "cc-pvdz-jkfit",
+  "provenance": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_reference.py",
+  "cases": {
+    "h2o_631g": {
+      "c": "casscf_start_h2o_631g_c.npy",
+      "nao": 13,
+      "nmo": 13,
+      "ncore": 3,
+      "ncas": 4,
+      "nelec": [
+        2,
+        2
+      ]
+    },
+    "h2o_ccpvdz": {
+      "c": "casscf_start_h2o_ccpvdz_c.npy",
+      "nao": 24,
+      "nmo": 24,
+      "ncore": 3,
+      "ncas": 4,
+      "nelec": [
+        2,
+        2
+      ]
+    },
+    "n2_ccpvdz": {
+      "c": "casscf_start_n2_ccpvdz_c.npy",
+      "nao": 28,
+      "nmo": 28,
+      "ncore": 4,
+      "ncas": 6,
+      "nelec": [
+        3,
+        3
+      ]
+    },
+    "h2co_ccpvdz_sa2": {
+      "c": "casscf_start_h2co_ccpvdz_sa2_c.npy",
+      "nao": 38,
+      "nmo": 38,
+      "ncore": 6,
+      "ncas": 3,
+      "nelec": [
+        2,
+        2
+      ]
+    },
+    "h2co_ccpvdz_sa2_weighted": {
+      "c": "casscf_start_h2co_ccpvdz_sa2_weighted_c.npy",
+      "nao": 38,
+      "nmo": 38,
+      "ncore": 6,
+      "ncas": 3,
+      "nelec": [
+        2,
+        2
+      ]
+    },
+    "n2_ccpvdz_triplet": {
+      "c": "casscf_start_n2_ccpvdz_triplet_c.npy",
+      "nao": 28,
+      "nmo": 28,
+      "ncore": 4,
+      "ncas": 6,
+      "nelec": [
+        4,
+        2
+      ]
+    },
+    "h2o_ccpvdz_avas": {
+      "c": "casscf_start_h2o_ccpvdz_avas_c.npy",
+      "nao": 24,
+      "nmo": 24,
+      "ncore": 1,
+      "ncas": 6,
+      "nelec": [
+        4,
+        4
+      ]
+    }
+  }
+}

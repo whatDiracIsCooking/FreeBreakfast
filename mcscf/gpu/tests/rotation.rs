@@ -96,7 +96,7 @@ fn exp_kappa_is_orthogonal_and_its_series() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     for n in [2, 7, 100] {
-        let len = scratch_len(&gpu, n).unwrap();
+        let len = scratch_len(n, |k| gpu.syevd_lwork(k)).unwrap();
         let mut scratch = budget.device::<f64>(0, len);
         let mut info = budget.device::<i32>(0, 1);
         for (seed, norm) in [1e-6, 0.1, 1.0].into_iter().enumerate() {

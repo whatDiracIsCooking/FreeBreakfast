@@ -139,8 +139,10 @@ natural occupations.
 `fb-recipes`' Davidson over the sigma, σ = Hc, the spin held by the
 penalty λ (S² − S(S+1)), with ⟨S²⟩ per root. The spin is the molecule's:
 N_α − N_β = 2S of `nelecas`, so a singlet's roots are singlets and a
-triplet's triplets. The residual tolerance is relative, to
-max(|θ|, ‖H‖₂), θ the root's energy, total. A `start` warm-starts it: a
+triplet's triplets. The residual tolerance is relative, to max |H̃_ii|,
+the penalized diagonal's largest element, total: a lower bound of ‖H̃‖₂,
+so at least as tight a bar as the C++ tree's max(|θ|, ‖H‖₂), and the
+scale the loop's schedule and its floor are relative to. A `start` warm-starts it: a
 solve from its own converged roots takes no iteration.
 
 ## The loop
@@ -188,7 +190,7 @@ the schedule at its floor. A CASCI's one solve is at the floor.
 summing to 1 within 1e-12; empty means equal, 1 / `nroots` exactly.
 
 **The solution** holds C, the roots at C (each energy, ⟨S²⟩ and the CI
-vectors on gpu0), the weighted energy, ‖g‖, the weighted γ and Γ, each
+vectors on gpu0, C and the vectors in the caller's buffers), the weighted energy, ‖g‖, the weighted γ and Γ, each
 root's γ, the weights, and one record per macro iteration: the energy,
 ΔE, ‖g‖, the radius, the CI's Davidson iterations, the step's
 micro-iterations and Hessian products, and whether it was accepted.
@@ -253,7 +255,8 @@ point: a rise past 1e-11 hartree over the last accepted iteration rejects
 it, C returns to the accepted orbitals, and the step is searched again in
 the same subspace at `SHRINK` of its length, with no new product; an
 accepted trial sets the radius by `trah`'s `updated`, from the ratio of
-the actual to the predicted change.
+the actual to the predicted change; a predicted change under the
+rejection's 1e-11 is the energy's noise, and its ratio leaves the radius.
 
 **`trah`'s own radius policy**, not the C++ loop's: its initial radius,
 its `SHRINK` and growth and its largest radius. The C++ doubled the
@@ -409,11 +412,21 @@ tree's is a follow-up naming it.
 
 | Case | C++: macro | Macro | Hx | J/K passes |
 |---|---|---|---|---|
-| H₂O CAS(4,4) | 7 | | | |
-| N₂ CAS(6,6) | 8 | | | |
-| H₂CO SA2 [0.5, 0.5] | 6 | | | |
-| H₂CO SA2 [0.7, 0.3] | 6 | | | |
-| H₂O AVAS CAS(8,6) | 8 | | | |
+| H₂O CAS(4,4) | 7 | 11 | 58 | 121 |
+| N₂ CAS(6,6) | 8 | 13 | 58 | 145 |
+| H₂CO SA2 [0.5, 0.5] | 6 | 9 | 25 | 100 |
+| H₂CO SA2 [0.7, 0.3] | 6 | 9 | 25 | 100 |
+| H₂O AVAS CAS(8,6) | 8 | 9 | 38 | 73 |
+| N₂ triplet CAS(6,6) | — | 12 | 62 | 142 |
+| H₂O 6-31G CAS(4,4) | — | 10 | 44 | 101 |
+
+At `conv_tol_grad` 1e-9 (`mcscf/gpu/tests/solve_device.rs`), the RTX 3080,
+CUDA. Macro counts the converged iteration; a J/K pass is the manager's,
+the integrals', F^I's, H's diagonal's (one a core orbital) and one a
+product's. Past the radius's growth the loop converges linearly, ‖g‖
+falling 20 to 40 times an iteration, the step's Davidson solved to
+`trah`'s tenth of ‖g‖; four cases are more than two macro iterations
+over the C++ tree's, each a follow-up of #3066.
 
 ## Where each piece is built
 

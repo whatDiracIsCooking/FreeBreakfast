@@ -640,7 +640,7 @@ impl Step<Run> for Probe {
             let nroots = case.weights.len();
             let (solver, response) = &mut out.layouts[index];
             let mut solving = solver.take().expect("the layout is home").carve(lease);
-            let response = response.take().expect("the layout is home").carve(lease);
+            let mut response = response.take().expect("the layout is home").carve(lease);
             let mut got = Got::default();
             staging = upload(held, &case.c, &mut out.c, staging)?;
             staging = upload(held, &case.ci, &mut out.start, staging)?;
@@ -717,7 +717,7 @@ impl Step<Run> for Probe {
                         part(&integrals.ppaa, 0, m * m * a * a),
                         part(&integrals.papa, 0, m * m * a * a),
                     ),
-                    response,
+                    &mut response,
                 )?;
                 let all: Vec<usize> = (0..columns).collect();
                 relaxed.apply(

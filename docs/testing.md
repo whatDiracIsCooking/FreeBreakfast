@@ -1118,6 +1118,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`src/accd/tests.rs`), every element of the nine committed acCD sets
   against the generator at its defaults, function for function;
   `contraction_matches_the_scaled_reference` is its fast representative.
+- `fb-mcscf`'s `the_cc_pvdz_cases_reach_pyscfs_df_casscf`
+  (`tests/solve_device.rs`), the CASSCF loop on `casscf_df.json`'s six
+  cc-pVDZ cases in turn, each to PySCF's DF-CASSCF;
+  `h2o_631g_reaches_pyscfs_df_casscf` is its fast representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of
