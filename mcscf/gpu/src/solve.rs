@@ -9,8 +9,9 @@
 //! 2. **The CI**, `fb_ci::solver`'s, warm-started from the last
 //!    iteration's roots, accepted or rejected (the first from the caller's
 //!    guess, or the solver's own), to the relative residual
-//!    `min(1e-8, 1e-4 ‖g‖²)` of the last iteration's ‖g‖, held at or above
-//!    [`ci_tolerance_for`]'s floor.
+//!    `min(1e-8, 1e-4 ‖g‖²)`, ‖g‖ the last iteration's or, when larger,
+//!    the last step's model gradient at its trial, `|μ| ‖x‖`, held at or
+//!    above [`ci_tolerance_for`]'s floor.
 //! 3. **The RDMs, the energy and the gradient** at the weights,
 //!    `fb_ci::rdm::rdm12` and [`fock::build`]. With dynamic weights
 //!    ([`DynamicWeights`], `docs/casscf.md`, "Dynamic weights") the
@@ -235,6 +236,15 @@ pub struct Solution {
 pub fn ci_tolerance_for(conv_tol_grad: f64, energy: f64, tolerance: f64) -> f64 {
     let scale = energy.abs().max(1.0);
     tolerance.min(CI_ROUNDOFF.max(CI_PER_GRADIENT_BAR * conv_tol_grad / scale))
+}
+
+/// The CI's relative tolerance at a macro iteration (`docs/casscf.md`,
+/// "The loop"): `min(1e-8, 1e-4 ‖g‖²)`, ‖g‖ the larger of the last
+/// iteration's `last` and the last step's model gradient at its trial,
+/// `trial` (`|μ| ‖x‖`), held at or above `floor`.
+fn scheduled(floor: f64, last: f64, trial: f64) -> f64 {
+    let expected = last.max(trial);
+    floor.max(CI_LOOSEST.min(CI_PER_GRADIENT * expected * expected))
 }
 
 /// The weights of `n_roots` roots: `weights` when they are `n_roots`
@@ -693,6 +703,10 @@ impl<'t> Tenants<'t> {
         // The schedule's inputs: the last iteration's ‖g‖ and energy (0
         // before the first, whose schedule is CI_LOOSEST anyway).
         let (mut last_norm, mut last_energy) = (f64::INFINITY, 0.0);
+        // The last step's model gradient at its trial, |μ| ‖x‖: a step
+        // along negative curvature lands where ‖g‖ is far above the last
+        // (`docs/casscf.md`, "The loop").
+        let mut trial_norm = 0.0_f64;
         let mut guess = ci_guess;
         for cycle in 1..=options.max_cycle {
             let passes = manager.passes();
@@ -702,8 +716,7 @@ impl<'t> Tenants<'t> {
             // 2.–3. The CI from the last roots, or the guess, then the RDMs,
             // the energy and g.
             let floor = |energy: f64| ci_tolerance_for(options.conv_tol_grad, energy, CI_FLOOR);
-            let tolerance =
-                floor(last_energy).max(CI_LOOSEST.min(CI_PER_GRADIENT * last_norm * last_norm));
+            let tolerance = scheduled(floor(last_energy), last_norm, trial_norm);
             let start = match cycle {
                 1 => Start::Guess(guess.take()),
                 _ => Start::Last,
@@ -777,6 +790,7 @@ impl<'t> Tenants<'t> {
                 radius = SHRINK * s_last.length;
                 let s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
                 step = Some((s_new, newton));
+                trial_norm = newton.mu.abs() * s_new.length;
                 record.accepted = false;
                 record.trust_radius = radius;
                 record.jk_passes = manager.passes() - passes;
@@ -835,6 +849,7 @@ impl<'t> Tenants<'t> {
                 self.newton(&over, held, (&*sigma, response), (&*c, &point), &*vectors)?;
             let s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
             step = Some((s_new, newton));
+            trial_norm = newton.mu.abs() * s_new.length;
             record.micro_iterations = newton.micro;
             record.hessian_products = products;
             record.jk_passes = manager.passes() - passes;
@@ -1400,5 +1415,21 @@ mod tests {
         assert!((floor - 1e-13).abs() <= 1e-28, "{floor:e}");
         assert!((ci_tolerance_for(1e-9, 0.5, CI_FLOOR) - 1e-11_f64.min(CI_FLOOR)).abs() <= 0.0);
         assert_eq!(ci_tolerance_for(1e-14, -100.0, CI_FLOOR), CI_ROUNDOFF);
+    }
+
+    /// The schedule: 1e-4 ‖g‖² between the floor and 1e-8, ‖g‖ the last
+    /// one unless the last step's model gradient at its trial is larger,
+    /// as a step along negative curvature from a near-converged point's
+    /// is (#3235: ‖g‖ 1.0e-6, |μ| ‖x‖ 2.6e-3).
+    #[test]
+    fn the_ci_schedule_takes_the_larger_gradient() {
+        let floor = 1.44e-13;
+        assert_eq!(scheduled(floor, f64::INFINITY, 0.0), CI_LOOSEST);
+        assert_eq!(scheduled(floor, 1e-6, 0.0), floor);
+        assert_eq!(scheduled(floor, 1e-6, 1e-7), floor);
+        let at = scheduled(floor, 1e-6, 2.6e-3);
+        assert!((at - 1e-4 * 2.6e-3 * 2.6e-3).abs() <= 1e-24, "{at:e}");
+        assert_eq!(scheduled(floor, 1e-3, 2.6e-3), at);
+        assert_eq!(scheduled(floor, 1.0, 2.6e-3), CI_LOOSEST);
     }
 }
