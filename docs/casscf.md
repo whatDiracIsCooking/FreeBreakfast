@@ -1,0 +1,444 @@
+# Rust rebuild: the CASSCF energy
+
+This page is the design of record for `[casci]` and `[casscf]`: the
+complete-active-space CI over the SCF's orbitals, and the two-step,
+state-averaged CASSCF that optimizes the orbitals and the CI of `nroots`
+roots until the weighted energy is stationary in both, each over the
+density fitting of the SCF's `EriManager`. It is written before its
+milestone, as [`conventional_eri.md`](conventional_eri.md) was, from
+`cpp-final:src/ci`, `cpp-final:src/response` and
+`cpp-final:src/mcscf/solve`, with the milestone's decisions in place of
+the C++ tree's, and keeps only what spans the pieces: the crates and
+their edges, the conventions every piece shares, the loop, the step, what
+runs where, the config, the bars and the issue that builds each piece.
+Each piece's own spec is its rustdoc page ([`design.md`](design.md),
+"Where a design lives"). Each rule it states has a row in
+[`rules.md`](rules.md), "The CASSCF energy", naming its check. The
+CASSCF gradient and the nonadiabatic coupling are designed on a page of
+their own (#3077).
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy"); the C++ tree's integral-direct and approximate-Hessian modes have no counterpart here |
+| Where the CI runs | gpu0, fp64 alone | Its size is the active space's, not the molecule's, so there is nothing to split; the C++ tree's single-precision first stage saved iterations it no longer needs once warm-started, and is not ported |
+| Which crates | `fb-ci`, the determinant CI over plain arrays; `fb-mcscf`, the orbital side and the loop; the steps in `fb-steps` | "The two crates" |
+| The step | `fb-orbital-opt`'s TRAH, generalized (#3054), over the CI-relaxed Hessian as a `LinearOperator` | One trust-region augmented Hessian in the tree rather than the C++ loop's own subspace code beside the SCF's |
+| The trust region | `trah`'s own radius policy | The C++ loop's doubling and halving, and its negative-curvature cut, were tuned against its own subspace solver ("The step") |
+| The CI's response | Computed per product, the Schur complement over the orbital pairs alone | No joint (x, c) augmented Hessian: the CI is re-solved each macro iteration, so only the orbital step needs the coupling |
+
+## The two crates
+
+- **`fb-ci`** (`ci/gpu` over `ci/kernels/`) is determinant CI over plain
+  arrays: a number of orbitals, electron counts and, for the sigma, E_core,
+  h_eff and (tu|vw) as arrays set per call. It never sees a basis, a
+  molecule or an SCF, so it **never depends on `fb-integrals`, `fb-basis`
+  or `fb-io`**, by an edge of any kind or a chain of them. Its modules are
+  `strings` (#3055), `sigma` (#3059), `rdm` (#3061) and `solver` (#3062):
+  the 2-RDM is a module of it, not a crate, since it shares the kernel
+  library, the `unsafe` status and the dependents.
+- **`fb-mcscf`** (`mcscf/gpu`) is the orbital side, over `fb-ci`,
+  `fb-integrals` (the active-space integrals and the J/K passes) and
+  `fb-orbital-opt` (the step): the packed pairs and exp(κ) (#3057), the
+  Fock matrices, the energy and the gradient (#3060), the orbital Hessian
+  at fixed CI (#3063), the CI-relaxed Hessian (#3065) and the loop
+  (#3066). It launches no kernel of its own and forbids `unsafe`.
+- **`fb-orbital-opt` depends on neither.** Its boundary with `fb-scf` is
+  its link footprint ([`design.md`](design.md), "What it depends on, and
+  what depends on it"), and a second caller does not change it: the
+  CASSCF hands `Trah` its gradient, its preconditioner and its Hessian as
+  a `fb_recipes::LinearOperator`, as the SCF does.
+- **`fb-steps`** holds `[casci]` (#3064) and `[casscf]` (#3067), and the
+  selection by index both share.
+
+## Orbitals, pairs and conventions
+
+**The orbital order.** C's columns are the core [0, n_core), the active
+space [n_core, n_occ), n_occ = n_core + n_cas, then the virtuals, the
+order `EriManager::active_space` takes them in. The selection puts the
+SCF's orbitals in it: `active` names the active orbitals by their 0-based
+index, and with none given they are the frontier orbitals.
+
+**The packed pairs.** A rotation is C exp(κ), κ real antisymmetric, and
+only the pairs that change the energy are kept: core–active, core–virtual
+and active–virtual. Rotations within one space are redundant and are not
+carried. The pairs are x_pq, **p > q**, κ_pq = x_pq and κ_qp = −x_pq,
+packed **column by column of κ's lower triangle**, q outer, p ascending:
+
+| Packed | Pairs | Count |
+|---|---|---|
+| [0, n_core (n_mo − n_core)) | q core, p in [n_core, n_mo) | n_core (n_mo − n_core) |
+| then | q active, p in [n_occ, n_mo) | n_cas (n_mo − n_occ) |
+
+so x_pq with q core is at q (n_mo − n_core) + (p − n_core), and with q
+active at n_core (n_mo − n_core) + (q − n_core)(n_mo − n_occ) + (p − n_occ).
+The packed vector is two column-major blocks of an `n_mo × n_mo`
+column-major matrix, so a pack or an unpack is two 2D copies on gpu0 and
+no kernel. Everything over the pairs shares this order: the gradient, the
+Hessians' products and diagonal, the step. It is PySCF's
+`uniq_var_indices` mask read column-major, where PySCF reads it row-major,
+so a test comparing with PySCF matches pairs by (p, q), not by position.
+
+**The gradient and the Hessian** are the first and second derivatives in
+that coordinate:
+
+```text
+E(C exp(κ(x))) = E + g·x + ½ xᵀ H x + O(x³)       g_pq = 2 (F_pq − F_qp)
+```
+
+with F the generalized Fock below: twice PySCF's `gen_g_hop` g, `h_op`
+and `h_diag`.
+
+**exp(κ)** of the full `n_mo × n_mo` κ is taken by a real route: −κ² is
+symmetric positive semi-definite, `−κ² = V Θ² Vᵀ` by one `syevd` on gpu0,
+and
+
+```text
+exp(κ) = V cos Θ Vᵀ + κ V (sin Θ / Θ) Vᵀ
+```
+
+the eigenvalues read once and the two diagonals formed on the host, sin θ / θ
+by its series where θ² is under 1e-8. No complex eigensolve and no kernel.
+GDM's rotation serves the occupied–virtual block alone, so it is not
+reused.
+
+**The CI's conventions are PySCF's.** The occupation strings of one spin
+are in `cistring` order, addressed lexically onto [0, C(n_cas, N)); a
+determinant is a pair of strings, and a CI vector is laid out alpha-major,
+so it matches `fci.direct_spin1`'s element for element. γ and Γ are
+spin-summed, state-averaged at the weights, in `make_rdm12`'s convention,
+γ_tu at t + n_cas u and Γ_tuvw at t + n_cas (u + n_cas (v + n_cas w)).
+
+## The energy at fixed orbitals
+
+Each macro iteration starts from the active-space integrals at the current
+C, `EriManager::active_space`: E_core (V_nn included), h_eff, (tu|vw), ppaa
+= (pq|uv) and papa = (pu|qv), on gpu0, from the manager's J/K passes over
+every GPU and its orbital-block transform. The CI is solved over them, γ
+and Γ taken at the weights, and then, with P_c = C_core C_coreᵀ:
+
+| Quantity | From |
+|---|---|
+| F^I = Cᵀ h C + Cᵀ (2 J[P_c] − K[P_c]) C | the manager's J/K pass of the core's factor |
+| F^A_pq = Σ_tu γ_tu [(pq\|tu) − ½ (pt\|qu)] | ppaa and papa |
+| F_pq, q core | 2 (F^I + F^A)_pq |
+| F_pt, t active | Σ_v F^I_pv γ_vt + Σ_uvw (pu\|vw) Γ_tuvw |
+| F_pq, q virtual | 0 |
+| g_pq = 2 (F_pq − F_qp) | packed |
+| E = E_core + Σ_tu h_eff,tu γ_tu + ½ Σ_tuvw (tu\|vw) Γ_tuvw | the weighted energy |
+
+A CASCI is this once, at the SCF's orbitals, with each root's γ and its
+natural occupations.
+
+## The CI
+
+`fb-ci`'s `solve` finds the lowest `nroots` roots of one spin through
+`fb-recipes`' Davidson over the sigma, σ = Hc, the spin held by the
+penalty λ (S² − S(S+1)), with ⟨S²⟩ per root. The spin is the molecule's:
+N_α − N_β = 2S of `nelecas`, so a singlet's roots are singlets and a
+triplet's triplets. The residual tolerance is relative, to
+max(|θ|, ‖H‖₂), θ the root's energy, total. A `start` warm-starts it: a
+solve from its own converged roots takes no iteration.
+
+## The loop
+
+`fb-mcscf`'s `solve`. Each macro iteration, at the current C:
+
+1. **The integrals**, as above.
+2. **The CI**, warm-started from the last iteration's roots, those of the
+   last orbitals, accepted or rejected (the first from `ci_guess`, or the
+   solver's own guesses). Its relative tolerance is
+   **min(1e-8, 1e-4 ‖g‖²)** of the last iteration's ‖g‖, held at or above
+   the floor below, so the early iterations do not over-solve. ‖g‖², not
+   ‖g‖: the steps converge quadratically, so the CI has to keep ahead of
+   the next ‖g‖ (at 1e-4 ‖g‖ the C++ tree measured one macro iteration
+   more on every case).
+3. **The RDMs, the energy and the gradient** at the weights.
+4. **Convergence**: |ΔE| < `conv_tol` over the last accepted iteration and
+   ‖g‖ < `conv_tol_grad`. The first iteration has no ΔE, so the loop takes
+   at least two.
+5. **Rejection**: a rise of the weighted energy past 1e-11 hartree over
+   the last accepted iteration rejects the trial ("The step").
+6. **The step** over the CI-relaxed Hessian, and the trial C exp(κ).
+
+**The CI's floor under ‖g‖.** The CI's tolerance is relative, so its
+absolute residual is about tolerance · max(1, |E|), and late in the loop,
+where a warm start already under it takes no Davidson step, ‖g‖ is free
+to drift to a few times that residual (the C++ tree measured up to ~3.5).
+So the floor is `ci_tolerance_for(conv_tol_grad, E, ci)`: the CI's own
+floor, 1e-12 by default, tightened until the absolute residual it allows
+is 1e-2 of `conv_tol_grad`, and never below 1e-14 relative, where
+Davidson still converges. With the default `conv_tol_grad` it is the CI's
+own floor.
+
+**The final CI.** The schedule sets an iteration's CI tolerance from the
+previous ‖g‖, so an iteration can converge on a CI looser than the floor.
+Its energies are second order in the residual, but the CI vectors, the
+RDMs and ‖g‖ are first order, and so is every non-variational consumer (a
+state-specific gradient, a coupling). So a converged iteration whose CI
+was looser re-solves it at the same orbitals to the floor, warm from its
+own roots, and rebuilds the RDMs, the energy and the gradient over it; if
+‖g‖ or ΔE is then no longer under its bar, the loop goes on from there,
+the schedule at its floor. A CASCI's one solve is at the floor.
+
+**The weights** are refused unless non-negative, `nroots` of them and
+summing to 1 within 1e-12; empty means equal, 1 / `nroots` exactly.
+
+**The solution** holds C, the roots at C (each energy, ⟨S²⟩ and the CI
+vectors on gpu0), the weighted energy, ‖g‖, the weighted γ and Γ, each
+root's γ, the weights, and one record per macro iteration: the energy,
+ΔE, ‖g‖, the radius, the CI's Davidson iterations, the step's
+micro-iterations and Hessian products, and whether it was accepted.
+
+## The CI-relaxed Hessian
+
+H is the orbital Hessian at fixed CI (#3063), each product's J and K
+through the manager. With the CI re-solved each macro iteration, the
+energy the loop minimizes is E(x) with the CI relaxed, whose Hessian is
+the Schur complement of the coupled one over (x, δ), δ_r ⊥ c_r the change
+of root r:
+
+```text
+H̃ = H − H_oc H_cc⁻¹ H_co      (H_co x)_r = 2 w_r (1 − c_r c_rᵀ) H′(x) c_r
+(H_cc)_r = 2 w_r (H₀ − E_r)    H_oc δ = Σ_r 2 w_r ⟨δ_r| H′(·) |c_r⟩
+```
+
+H′(x) the derivative of the active-space Hamiltonian along κ(x). A
+product of H̃ is H's plus, per column:
+
+- **H′(x)** on the host, from F^I, ppaa and papa read back once a macro
+  iteration. With C ← C(1 + κ) and T = n_core + t,
+  (tu|vw)′ = X_tuvw + X_utvw + X_vwtu + X_wvtu, X_tuvw = Σ_p κ_pT (pU|vw),
+  and h_eff′_tu = Σ_p (κ_pT F^I_pU + κ_pU F^I_Tp) + Σ_p,i κ_pi
+  (4 (pi|tu) − (pt|iu) − (pu|it)), i core. **No J or K**: every integral
+  it takes has two active indices. E_core′ is left out, since it
+  multiplies c_r, which the projector removes.
+- **b_r = H′ c_r**: a second sigma, its integrals set to (0, h_eff′,
+  (tu|vw)′), applied to the roots.
+- **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
+  root (the projector 1 − Σ_s c_s c_sᵀ), to 1e-8 of the right-hand side.
+  The other roots' part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
+  what makes H̃ the Hessian of Σ_r w_r E_r at unequal weights, and cancels
+  at equal ones.
+- **H_oc δ** is the gradient in x of h_eff′·γ_T + ½ (tu|vw)′·Γ_T,
+  γ_T = Σ_r w_r (⟨c_r|E|δ_r⟩ + ⟨δ_r|E|c_r⟩): half the difference of the
+  RDMs of c + δ and of c − δ at the weights, two `rdm12` calls, and the
+  adjoint of the H′ map on the host, packed.
+
+So H̃ costs H's J and K, and per product adds (1 + the CG's iterations)
+sigmas a root, two RDMs and O(n_mo n_cas⁴) host work: 0.7 to 4% of a
+product's time on the C++ tree's cases.
+
+## The step
+
+**`fb-orbital-opt`'s `Trah`, generalized** (#3054): it takes its variable
+count, the gradient as a vector of that length and the preconditioner's
+tail, and its model is `q(x) = gᵀx + ½ xᵀMx` with no factor of the
+caller's. The CASSCF hands it n_pairs, g, H̃ as its `LinearOperator`, and
+1 / diag(H), |diag(H)| held off zero at 1e-8 (H's diagonal, not H̃'s: the
+CI's response to it is not built, and the C++ tree measured H's
+preconditioning well enough). Its augmented Hessian's Davidson takes the
+micro-iterations, to `trah`'s residual and at most its `MAX_MICRO`
+products, and the step is searched in the Davidson's subspace by α, the
+level-shifted Newton step `x = −(H̃ − μ)⁻¹ g`, μ below H̃'s lowest
+eigenvalue, so it descends past a saddle along the negative curvature;
+`Trah::within` fits it to the trust radius with no further product.
+
+**The trial** is C exp(κ(x)). Its weighted energy needs the next
+iteration's integrals and CI, so the trial is the next macro iteration's
+point: a rise past 1e-11 hartree over the last accepted iteration rejects
+it, C returns to the accepted orbitals, and the step is searched again in
+the same subspace at `SHRINK` of its length, with no new product; an
+accepted trial sets the radius by `trah`'s `updated`, from the ratio of
+the actual to the predicted change.
+
+**`trah`'s own radius policy**, not the C++ loop's: its initial radius,
+its `SHRINK` and growth and its largest radius. The C++ doubled the
+radius from 0.5 and halved it on a rejection, and measured those against
+its own subspace solver, which a generalized TRAH replaces.
+
+**Not carried:**
+
+- **The negative-curvature cut.** The C++ loop cut a step along negative
+  curvature to a quarter of the radius unless the last step's model had
+  agreed and the gradient drove it. It was measured against the C++ loop's
+  own augmented-Hessian solves, on one case (H₂O by AVAS, where a mode
+  nearly orthogonal to g was found or not on the last digits), and at its
+  shipped CI ceiling it cut nothing on any case. TRAH's α search and its
+  radius policy are a different path along such a mode. A case more than
+  two macro iterations over the C++ tree's count is filed naming the case,
+  where the cut would be tried (#3066).
+- **The level shift.** The C++ model was H̃ + 1e-8, to bound a step along
+  a mode flatter than H̃'s products resolve (~1e-10, the CG's and the CI's
+  residuals). TRAH's step is bounded by its radius, and the shift is the
+  second thing a case that cycles near convergence would try.
+- **The persistent subspace** across a macro iteration's solves: TRAH takes
+  one solve a macro iteration and re-searches its own subspace on a
+  rejection.
+
+## Where it runs and what it holds
+
+Every J and K of the loop is the SCF manager's pass over every GPU, under
+the manager's lock and every GPU's: F^I's, H's products' and the
+active-space integrals', each fragment reduced onto gpu0 by the manager
+([`programming_model.md`](programming_model.md), "The EriManager"). Every
+other piece runs on gpu0: the CI, the RDMs, the Fock's gemms, exp(κ), the
+step's Davidson and the trial's rotation. The H′ map and its adjoint run
+on the host. So `[casci]` and `[casscf]` are all-GPU steps that reach the
+other GPUs through the manager alone.
+
+What the steps hold besides the manager's own, each a function of
+(n_mo, n_cas, `nelecas`, `nroots`) declared in `mem_budget`'s scratch
+layout ([`memory.md`](memory.md), "Step scratch"):
+
+| Held on gpu0 | Size |
+|---|---|
+| The strings and their replacement lists, one copy a spin | C(n_cas, N_σ) strings and their links |
+| The CI vectors, the last roots and the new | 2 `nroots` · dim, dim = C(n_cas, N_α) C(n_cas, N_β) |
+| The Davidson's subspace and the sigma's scratch | the solver's query |
+| The integrals | n_cas² + n_cas⁴ + 2 n_mo² n_cas² |
+| The Fock matrices and the gradient | 3 n_mo² + n_pairs |
+| γ and Γ | n_cas² + n_cas⁴ |
+| The relaxed Hessian's blocks b, δ and its CG's vectors | a few `nroots` · dim |
+| TRAH's subspace | `MAX_MICRO` + 1 columns of n_pairs |
+| exp(κ) | a few n_mo² and its `syevd` work |
+
+The host holds F^I, ppaa and papa for the H′ map. At a fixed active space
+every one of these is O(n_mo²) in the molecule, so none is batched
+([`memory.md`](memory.md), "Batched only"): the O(N³) work is the
+manager's passes, which are.
+
+## Config
+
+`[casci]` and `[casscf]` each follow the SCF, RHF or ROHF, with the
+selection's keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ncas` | (required) | Active orbitals |
+| `nelecas` | (required) | Active electrons; with the multiplicity, N_α and N_β |
+| `active` | the frontier orbitals | The active orbitals' 0-based indices in the SCF's order |
+| `nroots` | 1 | Roots of the molecule's spin |
+
+`[casscf]` adds:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `weights` | equal | `nroots` non-negative weights summing to 1 within 1e-12 |
+| `conv_tol` | 1e-10 | \|ΔE\| of the weighted energy at convergence, hartree |
+| `conv_tol_grad` | 1e-6 | ‖g‖ at convergence |
+| `max_cycle` | 50 | Macro iterations, rejected ones included |
+| `dynamic_weights_beta` | none | β of the dynamic weights, Eh⁻¹ ("Dynamic weights") |
+
+and a start from another run's orbitals and CI vectors, which the step's
+issue names (#3067). The defaults of `conv_tol`, `conv_tol_grad` and
+`max_cycle` are the C++ tree's. Setup refuses, before anything is
+allocated: a `nelecas` and multiplicity that do not fit `ncas` (2S above
+`nelecas`, of the other parity, or N_α above `ncas`), a config error
+naming the key; `weights` that are not `nroots` non-negative numbers
+summing to 1; `[eri] mode = "conventional"`, `Unsupported` naming the key;
+and an unknown key.
+
+`conv_tol_grad` settles the per-root quantities: the weighted energy is
+quadratic in the orbitals' error at convergence, but each root's energy
+and the natural occupations are first order, about ‖g‖ over H̃'s least
+eigenvalue, so the tests run at `conv_tol_grad` 1e-9 for 1e-8 per-root
+energies.
+
+## Dynamic weights
+
+`[casscf] dynamic_weights_beta = β` sets the weights from the roots'
+energies (Deskevich, Nesbitt and Werner, J. Chem. Phys. 120, 7281 (2004)):
+
+```text
+w_r = sech²(β (E_r − E_0)) / Σ_s sech²(β (E_s − E_0))
+```
+
+E_0 the lowest root's, the function in one place in `fb-mcscf`. The
+weights are held through a macro iteration, so a trial is judged at the
+weights its step was taken at, and set from the new roots after each
+accepted one; the step is over H̃ at the held weights, the weights' own
+derivative left out of it. Convergence adds a third condition: the
+weights' largest change over the last accepted iteration under 1e-8.
+Refused beside `weights`, and at β ≤ 0 (#3076).
+
+## What a run writes
+
+`[casci]` writes each root's energy and 1-RDM; `[casscf]` the orbitals
+and the CI vectors as `.npy`, which a later run's `[casscf]` or `[casci]`
+reads as its start, and its stages are timed in the run's table. Each
+file and its load are [`step_files.md`](step_files.md)'s, added by the
+step's issue (#3064, #3067).
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"). The reference is
+PySCF over the tree's own basis JSON, density-fitted over the same aux
+set, never the C++ tree's numbers.
+
+- **The CI's pieces**: σ, diag(H), the 1-RDM, γ, Γ and S² on a vector
+  against the host oracles (plain loops in `ci/gpu/tests/`) at 1e-12
+  relative to the largest element, the same sums in another order; σ and
+  the RDMs against PySCF's `fci.direct_spin1` and `make_rdm12` at 1e-10;
+  the roots' energies at 1e-10 hartree, second order in a 1e-12 relative
+  residual.
+- **The orbital side**: F^I, F^A, F and g against dense host formulas at
+  1e-12 relative (rounding alone); H x and H̃ x against the central
+  difference of the gradient (H̃'s with the CI re-solved at each displaced
+  point) to the bar the difference's h² truncation and the CG's 1e-8 set,
+  stated in each test; exp(κ) orthogonal to 1e-13 at ‖κ‖_F ≤ 1.
+- **CASCI**: the roots' energies against PySCF's density-fitted CASCI at
+  1e-8 hartree, first order in the run's own SCF's error.
+- **CASSCF**: the weighted energy of each case of `casscf_df.json`
+  (carried from `cpp-final:test/gtest/data/casscf/`, over cc-pVDZ-JKFIT)
+  against PySCF's DF-CASSCF at 1e-8 hartree, over PySCF's own 1e-9
+  agreement of `mc1step` and `mc2step`; each with ‖g‖ under
+  `conv_tol_grad` recomputed over the final CI. A restart from a run's own
+  files reaches its energy to 1e-10.
+
+## Measured
+
+The C++ tree's macro iterations on its five DF cases beside this loop's,
+with the loop's Hessian products and J/K passes: filled by #3066, all on
+CUDA on one card. A case more than two macro iterations over the C++
+tree's is a follow-up naming it.
+
+| Case | C++: macro | Macro | Hx | J/K passes |
+|---|---|---|---|---|
+| H₂O CAS(4,4) | 7 | | | |
+| N₂ CAS(6,6) | 8 | | | |
+| H₂CO SA2 [0.5, 0.5] | 6 | | | |
+| H₂CO SA2 [0.7, 0.3] | 6 | | | |
+| H₂O AVAS CAS(8,6) | 8 | | | |
+
+## Where each piece is built
+
+| Piece | Issue |
+|---|---|
+| `Trah` over a variable count, a gradient and a preconditioner, its model with no factor | #3054 |
+| `fb-ci` and its strings | #3055 |
+| `EriManager::active_space` | #3056 |
+| `fb-mcscf`, the packed pairs and exp(κ) | #3057 |
+| This page | #3058 |
+| `fb-ci`'s kernel library and the sigma | #3059 |
+| The Fock matrices, the energy and the gradient | #3060 |
+| The state-averaged γ and Γ | #3061 |
+| The CI's solver | #3062 |
+| The orbital Hessian at fixed CI | #3063 |
+| `[casci]` and the selection by index | #3064 |
+| The CI-relaxed Hessian | #3065 |
+| The loop, and "Measured" | #3066 |
+| `[casscf]` | #3067 |
+| Dynamic weights | #3076 |
+
+## Out of scope
+
+AVAS, the CI's single-precision first stage, the conventional ERI, Molden,
+an FCI step, and everything past the energy: the gradient and the coupling
+(#3077) and the rest. Not done, as in the C++ tree: active–active
+rotations (RAS, GAS), frozen orbitals, root following, a preconditioned
+response CG. A state average over some components of a degenerate state
+and not the others is ill-posed (the C++ tree's ¹Π of HF): average every
+component or none, which nothing detects.
