@@ -12,6 +12,14 @@ other), to the `free-breakfast` binary's config or files, or to WarpWraps
 need not keep it building or running, and no PR has to touch it to stay
 green. Fix it when you next want it, or delete it.
 
+**The energy and the gradient now live in the workspace.** `fb-cc`
+(`cc/gpu`) and the `ccsd` to `ccsd_gradient` steps run them blocked,
+over the dressed three-index integrals, on every GPU of a run, frozen
+core included (`docs/ccsd.md`, `docs/ccsd_gradient.md`); use `[ccsd]`
+and `[ccsd]` with `[gradient]` under `free-breakfast` for either. This
+directory stays for the Hessian (4. below), which nothing in the
+workspace has yet.
+
 ## What it does
 
 1. `free-breakfast water.toml` runs the DF-RHF and writes the MO store,
