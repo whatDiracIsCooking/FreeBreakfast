@@ -8,6 +8,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_df.json` | `tests/fock_device.rs`: the water case's recorded CASCI and converged energies, \|g\| and per-pair g; `tests/hessian_device.rs`: its per-pair `hessian_diagonal`, `g_hessian_g` and `hessian_g_norm` at the CASCI start | Carried from `cpp-final:test/gtest/data/casscf/casscf_df.json`, written by `cpp-final:tools/emit/casscf_reference.py --only df` (its README there documents the cases, the keys and the drift, 1e-9) |
 | `casscf_fock.json`, `casscf_fock_h.npy`, `casscf_fock_{start,converged}_{c,gamma,gamma2}.npy` | `tests/fock_device.rs` and `tests/hessian_device.rs`: the orbitals and weighted RDMs the Fock and the Hessian are evaluated at | `tools/emit/casscf_fock_reference.py`, which checks its CASCI and converged energies against `casscf_df.json` at 1e-9: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_fock_reference.py` |
 | `hessian_device_fd.json` | `tests/hessian_device.rs`: the central difference of the corrected gradient along two unit directions at the water's CASCI start, and g there, its guard | `tests/hessian_device.rs`'s `writes_the_difference_references` (`tests/common/fd.rs`'s command): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1` |
+| `relaxed_hessian_device_fd.json` | `tests/relaxed_hessian_device.rs`: the central difference of the corrected gradient, the CI re-solved at each point, along two unit directions at `casscf_stretched.json`'s `h2o_631g_sa3` and `h2o_631g_sa2_unequal` minima, and g there, its guard | `tests/relaxed_hessian_device.rs`'s `writes_the_difference_references` (`tests/common/fd.rs`'s command): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test relaxed_hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1` |
 | `casscf_gradient.json` | The fixed-weight gradient and Z-vector tests (#3083, #3084, #3085): PySCF's `df.grad.casscf` terms on H₂O and the skew H₂O, and `df.grad.sacasscf`'s on both roots of H₂CO SA-2 with each root's `Lvec` | `tools/emit/casscf_gradient_reference.py`, carried from `cpp-final:tools/emit/casscf_gradient_reference.py`, which checks its energies against `casscf_df.json`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_gradient_reference.py` |
 | `casscf_stretched.json`, `casscf_stretched_<case>_{c,ci}.npy`, `casscf_stretched_<case>_root<I>_z_{orb,ci,theta}.npy` | The Z-vector and SA gradient tests (#3083, #3085): the stretched water's exact gradients and z where PySCF has no method (unequal weights, Θ at three roots) | `tools/emit/casscf_stretched_reference.py`, cut down from `cpp-final:tools/emit/casscf_hessian_reference.py` to the gradient: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py` |
 
@@ -62,6 +63,12 @@ own (its docstring): the CASSCF along the Löwdin connection, C T(x) e^K,
 the roots rotated within the singlet CI space, every derivative in λ exact,
 taken from PySCF's start to a minimum (`descent`: PySCF's (0.7, 0.3)
 solution is a saddle) and polished to |dE_SA/dλ| < 1e-12.
+
+**`c`'s rows are in PySCF's AO order**, which sorts each atom's shells
+by angular momentum: 6-31G's O is `1s 2s 3s 2p 3p` there and
+`1s 2s 2p 3s 3p` in the tree, so a reader permutes the rows first
+(`tests/relaxed_hessian_device.rs`'s `pyscf_rows`). The CI vectors and z
+are over MOs and need nothing.
 
 Per case: `weights`, `equal_weights`, `energies`, `e_sa`, `descent`,
 `checks`, `roots` and `arrays` ('<f8' Fortran-order `.npy`): `c` (nao ×

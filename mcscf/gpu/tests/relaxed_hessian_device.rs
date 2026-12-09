@@ -1,0 +1,1042 @@
+//! `fb_mcscf::relaxed_hessian::RelaxedHessian` (tier 4) on
+//! `casscf_stretched.json`'s water, 6-31G / cc-pVDZ-JKFIT CAS(4,4) over 3
+//! core orbitals, at two of its converged state averages: `h2o_631g_sa3`,
+//! equal weights, and `h2o_631g_sa2_unequal`, (0.7, 0.3)
+//! (`tools/emit/casscf_stretched_reference.py`). The plan is
+//! `hessian_device.rs`'s: a step that builds the manager's B, and a probe
+//! that, at each case's committed orbitals, takes the active-space
+//! integrals, solves the CI from the committed roots, forms the weighted
+//! RDMs and the Fock, builds H and then H̃, and applies H̃ to a block of
+//! two unit directions and every unit vector; in the generator alone it
+//! then takes the gradient at `C exp(±h κ(x))` along each direction with
+//! the CI re-solved there.
+//!
+//! - **The roots are the fixture's** (its guard): each energy within 1e-8
+//!   hartree of the committed one, the CASCI bar of `docs/casscf.md`, "The
+//!   bars", since the fixture is PySCF's DF over the same aux set.
+//! - **H̃ is positive definite at the minimum** (`cpp-final:test/gtest/
+//!   response_zvector_gpu.cpp`'s
+//!   `ResponseRelaxedHessianRoundoff.WaterSa2IsSymmetricPositiveDefinite`,
+//!   its check of `RelaxedHessian::apply`): H̃ over every unit vector,
+//!   symmetrized, has a Cholesky factor. Each case is a minimum of the
+//!   state-averaged energy with the CI relaxed (the fixture's `descent`,
+//!   its least eigenvalue positive), and H̃ is the Schur complement of
+//!   that Hessian over the CI, so it is positive definite too. Its
+//!   asymmetry is printed, not gated (the issue's: it is implied by H̃
+//!   being the difference of the relaxed gradient, below). The C++ test's
+//!   other checks of `apply` are not ported: the response cap
+//!   (`response_max_iterations`, `ResponseZvectorTuning`) is fixed here,
+//!   and the `pcg_ci_response` and block paths are one path.
+//! - **H̃ x is the derivative of the relaxed gradient** (the issue's bar):
+//!   along two pseudo-random unit x (`fd::direction`), against the
+//!   central difference of the corrected gradient `G + t [κ, G] / 2`
+//!   (`hessian_device.rs`'s) at `C exp(±h κ(x))` with the CI re-solved
+//!   there to `CI_TOLERANCE` and the RDMs re-formed, which
+//!   `writes_the_difference_references` takes once and commits to
+//!   `tests/data/relaxed_hessian_device_fd.json` with g at the minimum
+//!   beside it; the check holds this run's g to that copy first, within
+//!   twice F's rounding. The bar is the sum of the difference's
+//!   truncation `h² |G‴| / 6 ≤ h² (2√2)³ max |diag H| / 6`
+//!   (`hessian_device.rs`'s argument; H̃'s diagonal is under H's), F's
+//!   rounding `1e-12 max |F|` over h, the CI's at the displaced points,
+//!   estimated as a residual of `CI_TOLERANCE max |H₀_ii|` over the least
+//!   gap between the averaged roots moving the RDMs by that and g by
+//!   `max |F|` times that, over h, and the CI response's 1e-8 of the
+//!   product.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::solver::{Solver as CiSolver, Solving};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
+use fb_recipes::LinearOperator;
+
+mod common;
+use common::{corrected, fd, kappa_of, rotated};
+
+/// The roots against the fixture's, in hartree.
+const ENERGY_BAR: f64 = 1e-8;
+/// The CI's relative residual, at the minimum and at the displaced points.
+const CI_TOLERANCE: f64 = 1e-13;
+/// The CI's Davidson iterations at most.
+const CI_ITERATIONS: usize = 200;
+/// The difference's step, F's relative rounding and the CI response's
+/// tolerance.
+const STEP: f64 = 1e-4;
+const F_ROUNDING: f64 = 1e-12;
+const RESPONSE: f64 = 1e-8;
+/// The seeds of the difference's two directions.
+const DIRECTIONS: [u64; 2] = [0x3065_0001, 0x3065_0002];
+/// This file's references, and what they were taken at.
+const TEST: &str = "relaxed_hessian_device";
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: 0,
+    directions: DIRECTIONS,
+};
+/// The cases: equal weights, then unequal.
+const CASES: [&str; 2] = ["h2o_631g_sa3", "h2o_631g_sa2_unequal"];
+/// The ring of the manager's passes.
+const RING: usize = 2;
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+fn read(file: &str) -> Vec<f64> {
+    fb_io::npy::read_npy(&data().join(file))
+        .expect("the array")
+        .data
+}
+
+/// One state average of the fixture.
+struct Case {
+    name: String,
+    weights: Vec<f64>,
+    energies: Vec<f64>,
+    c: Vec<f64>,
+    /// The committed roots, full layout, side by side.
+    ci: Vec<f64>,
+}
+
+/// The fixture's molecule, sizes and cases.
+struct Reference {
+    molecule: Molecule,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    n_alpha: usize,
+    n_beta: usize,
+    cases: Vec<Case>,
+}
+
+fn reference() -> Reference {
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(data().join("casscf_stretched.json")).expect("the fixture"),
+    )
+    .expect("the fixture");
+    let all = doc["cases"].as_array().expect("cases");
+    let first = &all[0];
+    let atoms = first["atoms"]
+        .as_array()
+        .expect("atoms")
+        .iter()
+        .map(|a| {
+            let at: Vec<f64> = (a["coord"].as_array().expect("a coordinate").iter())
+                .map(|v| v.as_f64().expect("a number"))
+                .collect();
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect();
+    let size = |key: &str| first[key].as_u64().expect("a size") as usize;
+    let floats = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().expect("numbers").iter())
+            .map(|x| x.as_f64().expect("a number"))
+            .collect()
+    };
+    let electrons = floats(&first["nelecas"]);
+    let cases = CASES
+        .iter()
+        .map(|name| {
+            let case = all.iter().find(|c| c["name"] == *name).expect("the case");
+            assert_eq!(case["basis"], "6-31g");
+            assert_eq!(case["aux_basis"], "cc-pvdz-jkfit");
+            let array = |key: &str| read(case["arrays"][key].as_str().expect("a file"));
+            Case {
+                name: (*name).to_owned(),
+                weights: floats(&case["weights"]),
+                energies: floats(&case["energies"]),
+                c: array("c"),
+                ci: array("ci"),
+            }
+        })
+        .collect();
+    Reference {
+        molecule: Molecule::new(atoms, 0, 1),
+        n_mo: size("nmo"),
+        n_core: size("ncore"),
+        n_act: size("ncas"),
+        n_alpha: electrons[0] as usize,
+        n_beta: electrons[1] as usize,
+        cases,
+    }
+}
+
+/// What every step of the plan reads.
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    /// `T + V`, square.
+    h: Vec<f64>,
+    e_nuc: f64,
+    reference: Reference,
+    alpha: StringSet,
+    beta: StringSet,
+    /// Whether the probe takes the displaced points, the generator's run.
+    displace: bool,
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    probe: Slot<ProbeOutput>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// The manager's lock and every GPU's.
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let demand = budget.demand();
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            RING,
+            None,
+            (0.0, false, false),
+            (demand.device, demand.pinned),
+            budget,
+        );
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn compute(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// What the probe read back for one case.
+#[derive(Default)]
+struct Got {
+    /// The roots' energies at the minimum.
+    energies: Vec<f64>,
+    /// g at the minimum, packed.
+    gradient: Vec<f64>,
+    /// H's diagonal, packed.
+    diagonal: Vec<f64>,
+    /// The directions x, unit, each packed.
+    directions: Vec<Vec<f64>>,
+    /// H̃ x for each direction.
+    products: Vec<Vec<f64>>,
+    /// H̃, column-major, from the block of unit vectors.
+    full: Vec<f64>,
+    /// Along each direction, the corrected gradient at `+h` and at `−h`,
+    /// in the generator's run alone.
+    displaced: Vec<[Vec<f64>; 2]>,
+    /// max |F| and max |H₀_ii| at the minimum.
+    f_scale: f64,
+    ci_scale: f64,
+}
+
+/// The probe's device buffers on gpu0, its scratch's layouts, and what it
+/// read back.
+struct ProbeOutput {
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    h_eff: DeviceBuf<f64>,
+    eri: DeviceBuf<f64>,
+    ppaa: DeviceBuf<f64>,
+    papa: DeviceBuf<f64>,
+    matrices: [DeviceBuf<f64>; 4],
+    scratch: DeviceBuf<u8>,
+    fock_scratch: DeviceBuf<f64>,
+    store: DeviceBuf<f64>,
+    input: DeviceBuf<f64>,
+    output: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    start: DeviceBuf<f64>,
+    ci_diagonal: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    sets: (DeviceStringSet, DeviceStringSet),
+    sigma: Sigma,
+    response: Sigma,
+    /// Per case, the CI solver's and the response's layouts.
+    layouts: Vec<(Option<CiSolver>, Option<Response>)>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+    slab: Vec<f64>,
+    got: Vec<Got>,
+}
+
+/// The columns of the probe's block: the directions, every unit vector.
+fn block_columns(count: usize) -> usize {
+    DIRECTIONS.len() + count
+}
+
+/// The roots and the full layout's length of the probe's CI.
+fn ci_dim(s: &Shared) -> usize {
+    s.alpha.count() * s.beta.count()
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// Upload `host` into the head of `device` through `staging`.
+fn upload(
+    held: &mut Held<'_>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+    mut staging: PinnedBuf<f64>,
+) -> Result<PinnedBuf<f64>> {
+    staging[..host.len()].copy_from_slice(host);
+    held.gpu(0)
+        .stream()
+        .upload(&mut part_mut(device, 0, host.len()), staging)?
+        .sync()
+}
+
+/// Download the head `len` of `device` through `staging`.
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    len: usize,
+    staging: PinnedBuf<f64>,
+) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
+    let staging = held
+        .gpu(0)
+        .stream()
+        .download(staging, &part(device, 0, len))?
+        .sync()?;
+    Ok((staging[..len].to_vec(), staging))
+}
+
+impl ProbeOutput {
+    /// At the orbitals in `c`: the active-space integrals, H₀ into the
+    /// sigma, the CI's roots from `start` (the committed ones, or the
+    /// minimum's) into `roots`, the weighted RDMs and the Fock; the roots'
+    /// energies and the staging back.
+    fn point(
+        &mut self,
+        s: &Shared,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        (solving, weights): (&mut Solving<'_>, &[f64]),
+        staging: PinnedBuf<f64>,
+    ) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
+        let r = &s.reference;
+        let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(&mut self.h_eff, 0, a * a),
+            eri: part_mut(&mut self.eri, 0, a * a * a * a),
+            ppaa: part_mut(&mut self.ppaa, 0, m * m * a * a),
+            papa: part_mut(&mut self.papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (r.n_core, a),
+            s.e_nuc,
+            (&mut self.scratch, &mut self.slab),
+            &mut into,
+        )?;
+        // H₀ from the integrals: (tu|vw) column-major is its row-major
+        // order, by its 8-fold symmetry, and h_eff is symmetric.
+        let (h_eff, staging) = download(held, &into.h_eff, a * a, staging)?;
+        let (eri, staging) = download(held, &into.eri, a.pow(4), staging)?;
+        let staging = self
+            .sigma
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, staging)?
+            .sync()?;
+        let dim = ci_dim(s);
+        let roots = solving.solve(
+            held,
+            &self.sigma,
+            (&self.sets.0, &self.sets.1),
+            (CI_TOLERANCE, CI_ITERATIONS),
+            Some(part(&self.start, 0, dim * weights.len())),
+            &mut part_mut(&mut self.roots, 0, dim * weights.len()),
+        )?;
+        let len = self.rdm_scratch.len();
+        rdm::rdm12(
+            held.gpu(0),
+            (&self.sets.0, &self.sets.1),
+            CiLayout::Full,
+            weights,
+            &part(&self.roots, 0, dim * weights.len()),
+            &mut part_mut(&mut self.gamma, 0, a * a),
+            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+            &mut part_mut(&mut self.rdm_scratch, 0, len),
+        )?;
+        let [inactive, active, generalized, gradient] = &mut self.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, gradient.len()),
+        };
+        let (_, staging) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (r.n_core, a),
+            (e_core, &into),
+            (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+            (&mut self.fock_scratch, staging),
+            &mut matrices,
+        )?;
+        Ok((roots.energies, staging))
+    }
+}
+
+impl Step<Run> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let r = &s.reference;
+        let integrals = EriManager::active_space_least(&s.dims, (r.n_mo, r.n_act), RING);
+        let pass = EriManager::jk_least(&s.dims, (Some(r.n_core + r.n_act), 1), (2, RING));
+        on.bytes(EriS, integrals.0.max(pass.0), integrals.1.max(pass.1));
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let r = &s.reference;
+        let (m, a) = (r.n_mo, r.n_act);
+        let count = Pairs::new(m, r.n_core, a)?.count();
+        let columns = block_columns(count);
+        let block = count * columns;
+        let dim = ci_dim(s);
+        let most = r.cases.iter().map(|c| c.weights.len()).max().unwrap_or(1);
+        let sigma = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
+        let response = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let mut layouts = Vec::new();
+        for case in &r.cases {
+            let roots = case.weights.len();
+            let solver = CiSolver::new(
+                &mut device,
+                &mut pinned,
+                &sigma,
+                (&s.alpha, &s.beta),
+                roots,
+                |order| Err(Error::config(format!("no syevd at order {order}"))),
+            )?;
+            let relaxed = Response::new(
+                &mut device,
+                &mut pinned,
+                &sigma,
+                (&s.alpha, &s.beta),
+                (m, r.n_core, a),
+                (roots, columns),
+            );
+            layouts.push((Some(solver), Some(relaxed)));
+        }
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        Ok(ProbeOutput {
+            c: budget.device(0, n * m),
+            h: budget.device(0, n * n),
+            gamma: budget.device(0, a * a),
+            gamma2: budget.device(0, a.pow(4)),
+            h_eff: budget.device(0, a * a),
+            eri: budget.device(0, a.pow(4)),
+            ppaa: budget.device(0, m * m * a * a),
+            papa: budget.device(0, m * m * a * a),
+            matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
+            scratch: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
+            fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
+            store: budget.device(0, store_len(n, m, r.n_core, a)),
+            input: budget.device(0, block),
+            output: budget.device(0, block),
+            roots: budget.device(0, dim * most),
+            start: budget.device(0, dim * most),
+            ci_diagonal: budget.device(0, dim),
+            rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            sets: (
+                DeviceStringSet::new(budget, 0, &s.alpha),
+                DeviceStringSet::new(budget, 0, &s.beta),
+            ),
+            staging: Some(
+                budget.pinned(
+                    0,
+                    [
+                        n * m,
+                        n * n,
+                        block,
+                        host_len(m, r.n_core, a),
+                        sigma.staging_len(),
+                        dim * most,
+                    ]
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0),
+                ),
+            ),
+            sigma,
+            response,
+            layouts,
+            strings_staging: Some(budget.pinned(0, strings)),
+            slab: vec![f64::NAN; q * a * m],
+            got: Vec::new(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, check by check")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = &s.reference;
+        let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
+        let pairs = Pairs::new(m, r.n_core, a)?;
+        let count = pairs.count();
+        let dim = ci_dim(s);
+        let manager = &view.read(EriS).manager;
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [(&mut out.sets.0, &s.alpha), (&mut out.sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, &s.h, &mut out.h, staging)?;
+        for (index, case) in r.cases.iter().enumerate() {
+            let nroots = case.weights.len();
+            let (solver, response) = &mut out.layouts[index];
+            let mut solving = solver.take().expect("the layout is home").carve(lease);
+            let response = response.take().expect("the layout is home").carve(lease);
+            let mut got = Got::default();
+            staging = upload(held, &case.c, &mut out.c, staging)?;
+            staging = upload(held, &case.ci, &mut out.start, staging)?;
+            (got.energies, staging) =
+                out.point(s, manager, held, (&mut solving, &case.weights), staging)?;
+            (got.gradient, staging) = download(held, &out.matrices[3], count, staging)?;
+            let f;
+            (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
+            got.f_scale = f.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+            out.sigma.diagonal(
+                held.gpu(0),
+                &out.sets.0,
+                &out.sets.1,
+                &mut part_mut(&mut out.ci_diagonal, 0, dim),
+            )?;
+            let diagonal;
+            (diagonal, staging) = download(held, &out.ci_diagonal, dim, staging)?;
+            got.ci_scale = diagonal.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+            got.directions = DIRECTIONS
+                .iter()
+                .map(|&seed| fd::direction(seed, count))
+                .collect();
+
+            // The block: the directions, then every unit vector.
+            let columns = block_columns(count);
+            let mut block = vec![0.0; count * columns];
+            for (j, x) in got.directions.iter().enumerate() {
+                block[count * j..][..count].copy_from_slice(x);
+            }
+            let units = got.directions.len();
+            for i in 0..count {
+                block[count * (units + i) + i] = 1.0;
+            }
+            staging = upload(held, &block, &mut out.input, staging)?;
+            {
+                let [inactive, active, generalized, gradient] = &mut out.matrices;
+                let matrices = Matrices {
+                    inactive: part_mut(inactive, 0, m * m),
+                    active: part_mut(active, 0, m * m),
+                    generalized: part_mut(generalized, 0, m * m),
+                    gradient: part_mut(gradient, 0, count),
+                };
+                let integrals = ActiveSpaceInto {
+                    h_eff: part_mut(&mut out.h_eff, 0, a * a),
+                    eri: part_mut(&mut out.eri, 0, a * a * a * a),
+                    ppaa: part_mut(&mut out.ppaa, 0, m * m * a * a),
+                    papa: part_mut(&mut out.papa, 0, m * m * a * a),
+                };
+                let (hessian, host) = Hessian::new(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                    (r.n_core, a),
+                    &integrals,
+                    (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+                    &matrices,
+                    (&mut out.store, staging),
+                )?;
+                got.diagonal = host[..count].to_vec();
+                staging = host;
+                let mut relaxed = RelaxedHessian::new(
+                    hessian,
+                    held,
+                    (&out.sigma, &mut out.response),
+                    (&out.sets.0, &out.sets.1),
+                    (
+                        &got.energies,
+                        &case.weights,
+                        part(&out.roots, 0, dim * nroots),
+                    ),
+                    (
+                        part(&matrices.inactive, 0, m * m),
+                        part(&integrals.ppaa, 0, m * m * a * a),
+                        part(&integrals.papa, 0, m * m * a * a),
+                    ),
+                    response,
+                )?;
+                let all: Vec<usize> = (0..columns).collect();
+                relaxed.apply(
+                    held,
+                    &all,
+                    &part(&out.input, 0, count * columns),
+                    &mut part_mut(&mut out.output, 0, count * columns),
+                    false,
+                )?;
+            }
+            let products;
+            (products, staging) = download(held, &out.output, count * columns, staging)?;
+            got.products = (0..units)
+                .map(|j| products[count * j..][..count].to_vec())
+                .collect();
+            got.full = products[count * units..].to_vec();
+
+            // The corrected gradient at C exp(±h κ), the CI re-solved from
+            // the minimum's roots.
+            if s.displace {
+                let (roots, held_staging) = download(held, &out.roots, dim * nroots, staging)?;
+                staging = held_staging;
+                for x in got.directions.clone() {
+                    let kappa = kappa_of(&pairs, m, &x);
+                    let mut pair = [Vec::new(), Vec::new()];
+                    for (side, t) in [STEP, -STEP].into_iter().enumerate() {
+                        staging = upload(
+                            held,
+                            &rotated(&case.c, n, m, &kappa, t),
+                            &mut out.c,
+                            staging,
+                        )?;
+                        staging = upload(held, &roots, &mut out.start, staging)?;
+                        (_, staging) =
+                            out.point(s, manager, held, (&mut solving, &case.weights), staging)?;
+                        let f;
+                        (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
+                        pair[side] = corrected(&pairs, m, &f, &kappa, t);
+                    }
+                    got.displaced.push(pair);
+                }
+            }
+            out.got.push(got);
+        }
+        out.staging = Some(staging);
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// For each of the tree's AOs, its row in the fixture's `c`: PySCF orders
+/// an atom's shells by angular momentum, where the tree keeps the BSE
+/// document's order, so 6-31G's sp shells, `1s 2s 2p 3s 3p` here, are
+/// `1s 2s 3s 2p 3p` there (cc-pVDZ's are sorted already, and the two
+/// agree). Within a shell the functions agree.
+fn pyscf_rows(basis: &BasisSet) -> Vec<usize> {
+    let shells = basis.shells();
+    let mut tree = Vec::new();
+    let mut at = 0;
+    for shell in shells {
+        let width = shell.function_count_sphe() as usize;
+        tree.push((shell.center(), shell.angular_momentum(), at, width));
+        at += width;
+    }
+    // PySCF's order: atom by atom, each atom's shells stably by l.
+    let mut pyscf = Vec::new();
+    let mut start = 0;
+    while start < tree.len() {
+        let centre = tree[start].0;
+        let mut end = start;
+        while end < tree.len() && tree[end].0 == centre {
+            end += 1;
+        }
+        let mut atom: Vec<_> = tree[start..end].to_vec();
+        atom.sort_by_key(|shell| shell.1);
+        pyscf.extend(atom);
+        start = end;
+    }
+    let mut row_of = vec![0; at];
+    let mut row = 0;
+    for &(_, _, from, width) in &pyscf {
+        for k in 0..width {
+            row_of[from + k] = row + k;
+        }
+        row += width;
+    }
+    row_of
+}
+
+/// The plan on gpu0, budgeted and run.
+fn run(displace: bool) -> Plan<Run> {
+    let reference = reference();
+    let place = |stamp: fb_basis::BasisStamp| {
+        stamp
+            .primitive_normalized()
+            .place(&reference.molecule)
+            .unwrap()
+    };
+    let basis = place(fb_io::basis::resolve_basis("6-31g").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let mut reference = reference;
+    let order = pyscf_rows(&basis);
+    for case in &mut reference.cases {
+        let rows = order.len();
+        let c = case.c.clone();
+        for (to, &from) in order.iter().enumerate() {
+            for i in 0..c.len() / rows {
+                case.c[to + rows * i] = c[from + rows * i];
+            }
+        }
+    }
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
+    let charges = fb_integrals_host::v_potential_en::point_charges(&reference.molecule);
+    let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
+    // Both are the packed lower triangle, row p's columns `q <= p` at
+    // `p (p + 1) / 2 + q`, as the metric's.
+    let mut h = vec![0.0; n * n];
+    for p in 0..n {
+        for r in 0..=p {
+            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
+            h[p + n * r] = v;
+            h[r + n * p] = v;
+        }
+    }
+    let e_nuc = nuclear_repulsion_energy(&reference.molecule);
+    let alpha = StringSet::new(reference.n_act, reference.n_alpha).unwrap();
+    let beta = StringSet::new(reference.n_act, reference.n_beta).unwrap();
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            h,
+            e_nuc,
+            reference,
+            alpha,
+            beta,
+            displace,
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Probe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan
+}
+
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+/// Whether the symmetric `a` (`n × n`) has a Cholesky factor, by the host's
+/// plain recurrence.
+fn positive_definite(a: &[f64], n: usize) -> bool {
+    let mut l = vec![0.0; n * n];
+    for j in 0..n {
+        let d = a[j + n * j] - (0..j).map(|k| l[j + n * k] * l[j + n * k]).sum::<f64>();
+        if d <= 0.0 {
+            return false;
+        }
+        l[j + n * j] = d.sqrt();
+        for i in j + 1..n {
+            let s = a[i + n * j] - (0..j).map(|k| l[i + n * k] * l[j + n * k]).sum::<f64>();
+            l[i + n * j] = s / l[j + n * j];
+        }
+    }
+    true
+}
+
+/// Every check, over one run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
+    let plan = run(false);
+    let r = &plan.bus().shared.reference;
+    let count = Pairs::new(r.n_mo, r.n_core, r.n_act).unwrap().count();
+    for (case, got) in r.cases.iter().zip(&plan.output(Probe).got) {
+        let name = &case.name;
+        assert!(
+            got.full.iter().all(|x| x.is_finite()),
+            "{name}: every element of H̃"
+        );
+        // The roots against the fixture's.
+        for (root, (e, want)) in got.energies.iter().zip(&case.energies).enumerate() {
+            let off = (e - want).abs();
+            println!("{name} root {root}: E {e:.12}, off the fixture {off:.2e}");
+            assert!(off <= ENERGY_BAR, "{name} root {root} is off by {off:e}");
+        }
+
+        // Positive definite, its symmetric part; the asymmetry printed.
+        let full = |i: usize, j: usize| got.full[i + count * j];
+        let mut asymmetry = 0.0_f64;
+        let mut symmetric = vec![0.0; count * count];
+        for j in 0..count {
+            for i in 0..count {
+                asymmetry = asymmetry.max((full(i, j) - full(j, i)).abs());
+                symmetric[i + count * j] = 0.5 * (full(i, j) + full(j, i));
+            }
+        }
+        let scale = largest(&got.diagonal);
+        println!(
+            "{name}: {count} pairs, max |diag H| {scale:.4e}, max |H̃ - H̃ᵀ| {asymmetry:.2e} \
+             (not gated)"
+        );
+        assert!(
+            positive_definite(&symmetric, count),
+            "{name}: H̃ is not positive definite at the minimum"
+        );
+
+        // H̃ x against the committed difference, behind its guard.
+        let reference = fd::read(TEST, &TAKEN, name);
+        let moved = fd::guard(
+            TEST,
+            &reference,
+            &got.gradient,
+            2.0 * F_ROUNDING * got.f_scale,
+        );
+        println!("{name}: the guard: g moved by {moved:.2e} since the reference");
+        for (j, (hx, difference)) in got.products.iter().zip(&reference.difference).enumerate() {
+            let truncation = STEP * STEP / 6.0 * 8.0_f64.sqrt().powi(3) * scale;
+            let rounding = F_ROUNDING * got.f_scale / STEP;
+            let gap = (got.energies.windows(2))
+                .map(|e| (e[1] - e[0]).abs())
+                .fold(f64::INFINITY, f64::min);
+            let ci = CI_TOLERANCE * got.ci_scale / gap * got.f_scale / STEP;
+            let response = RESPONSE * largest(hx);
+            let bar = truncation + rounding + ci + response;
+            let off = hx
+                .iter()
+                .zip(difference)
+                .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+            println!(
+                "{name} direction {j}: max |H̃x| {:.4e}, off the difference {off:.2e} (bar \
+                 {bar:.2e}: truncation {truncation:.1e}, rounding {rounding:.1e}, CI {ci:.1e}, \
+                 response {response:.1e})",
+                largest(hx)
+            );
+            assert!(
+                off <= bar,
+                "{name} direction {j}: H̃ x is off the difference by {off:e}"
+            );
+        }
+    }
+}
+
+/// The central difference of the corrected gradient along each direction,
+/// the CI re-solved at each point, committed with g at the minimum: under
+/// `FB_WRITE_FD_REFERENCES=1` alone, by `fd::command`'s line.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let started = std::time::Instant::now();
+    let plan = run(true);
+    println!("the run took {:.1} s", started.elapsed().as_secs_f64());
+    let r = &plan.bus().shared.reference;
+    let cases = r
+        .cases
+        .iter()
+        .zip(&plan.output(Probe).got)
+        .map(|(case, got)| {
+            let difference = got
+                .displaced
+                .iter()
+                .map(|[plus, minus]| {
+                    plus.iter()
+                        .zip(minus)
+                        .map(|(p, m)| (p - m) / (2.0 * STEP))
+                        .collect()
+                })
+                .collect();
+            (
+                case.name.clone(),
+                fd::Case {
+                    value: got.gradient.clone(),
+                    difference,
+                },
+            )
+        })
+        .collect();
+    fd::write(TEST, &TAKEN, &cases);
+}

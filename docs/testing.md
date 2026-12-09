@@ -1878,8 +1878,10 @@ Hessian pass (#2506) and the cubic's explicit and first-order passes
 `cubic_explicit_device.rs`, `cubic_first_order_device.rs`),
 `fb-integrals-host`'s integral gradients, one-electron and metric Hessians
 and their third derivatives (`one_electron_cubic.rs`,
-`df_metric_cubic.rs`), and `fb-steps`' whole Hessian (#2506) and the
-cubic's fit pass (`hessian_device.rs`, `df_cubic_device.rs`).
+`df_metric_cubic.rs`), `fb-steps`' whole Hessian (#2506) and the
+cubic's fit pass (`hessian_device.rs`, `df_cubic_device.rs`), and
+`fb-mcscf`'s orbital Hessian at fixed CI and with the CI relaxed
+(`hessian_device.rs`, `relaxed_hessian_device.rs`).
 
 Where the difference is of a whole calculation, the binary's run at each
 displaced geometry rather than one call or step a test can make, its
