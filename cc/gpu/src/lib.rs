@@ -21,6 +21,12 @@
 //! - **The denominators** ([`divide_t1`], [`divide_t2`]): the Jacobi step's
 //!   division of the new amplitudes by `ε_i − ε_a` and
 //!   `ε_i + ε_j − ε_a − ε_b`, over the active orbitals' energies.
+//! - **The unpack** ([`unpack`]): packed lower triangles of symmetric
+//!   matrices, the MO store's `(ij|Q)` and `(ab|Q)` rows, into both
+//!   triangles of a block, so the store crosses the link packed.
+//! - **The dressing** ([`dress`]): a batch of rows `B_Q` carried to
+//!   `(1 − t) B_Q (1 + t)` by its blocks, a row's arithmetic the same in
+//!   any batch.
 //!
 //! Like `fb-mp2` it takes its inputs as buffers and slices and knows
 //! nothing of steps: every call runs on the caller's `GpuResources` and its
@@ -57,7 +63,7 @@ mod launch;
 pub use bindings::*;
 pub use block::Block;
 pub use contraction::{contract, contract_bytes};
-pub use launch::{divide_t1, divide_t2, permute};
+pub use launch::{divide_t1, divide_t2, dress, permute, unpack};
 
 use fb_kernel_abi::Backend;
 
