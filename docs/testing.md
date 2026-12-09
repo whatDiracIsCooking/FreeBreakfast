@@ -1155,6 +1155,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
   and CI, against its overlap difference;
   `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` there
   is its fast representative.
+- `fb-steps`' `skew_formaldehyde_at_beta_3_matches_the_difference`
+  (`tests/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
+  = 3` with `[gradient]` over the skew H₂CO's two roots, each root a run
+  from `dw_casscf_derivatives.json`'s orbitals and CI, against its outer
+  loop's difference; `examples.rs`' `casscf_dw_gradient_example` is its
+  fast representative.
+- `fb-steps`' `skew_formaldehyde_at_beta_10_matches_the_difference_and_u_matters`
+  (`tests/casscf_dw_gradient_device.rs`), the same at β = 10, beside each
+  root's u = 0 control; `examples.rs`' `casscf_dw_gradient_example` is its
+  fast representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

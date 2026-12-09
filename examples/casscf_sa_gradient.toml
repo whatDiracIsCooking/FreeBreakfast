@@ -17,7 +17,7 @@ name = "cc-pvdz"
 [eri]                  # required: the gradient reads the SCF's fitted ERI, with no aux set of its own
 aux_basis = "cc-pvdz-jkfit"
 
-[casscf]               # the run's method: any fixed weights; dynamic_weights_beta is refused under [gradient]
+[casscf]               # the run's method: any fixed weights; casscf_dw_gradient.toml has dynamic ones
 ncas = 4
 nelecas = 4
 active = [2, 3, 5, 6]

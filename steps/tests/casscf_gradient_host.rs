@@ -6,8 +6,9 @@
 //!   `casscf_gradient` after `casscf`, and not the DF-RHF gradient's
 //!   steps, and budgets dry; of two roots `casscf_response` before them,
 //!   which one root does not plan.
-//! - `dynamic_weights_beta` is refused, `Unsupported` naming the key: the
-//!   dynamically weighted gradient is not built.
+//! - With `dynamic_weights_beta` two roots plan `casscf_response` before
+//!   the two steps, and budget dry; one root plans the state-specific
+//!   chain, the key changing nothing.
 //! - `[gradient] root` past the last root, a non-positive `[casscf]
 //!   response_tolerance`, and `[gradient] root` under the SCF's gradient,
 //!   each `InvalidConfig` naming the key.
@@ -136,17 +137,21 @@ fn a_root_under_the_scfs_gradient_is_refused_at_its_line() {
     );
 }
 
-/// Dynamic weights are refused naming the key.
+/// Dynamic weights plan the response at two roots, and at one root the
+/// state-specific chain, the key changing nothing.
 #[test]
-fn dynamic_weights_are_refused_naming_the_key() {
+fn dynamic_weights_plan_the_response_and_one_root_does_not() {
     let casscf = "nroots = 2\ndynamic_weights_beta = 3.0\n";
-    let error = refused("dynamic_weights_beta", dry("", casscf, "[gradient]\n"));
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(
-        error.message.contains("[casscf] dynamic_weights_beta")
-            && error.message.contains("not built"),
-        "{error}"
-    );
+    let run = dry("", casscf, "[gradient]\nroot = 1\n").unwrap();
+    println!("{}", run.table);
+    let steps = planned(&run);
+    for step in ["casscf_response", "casscf_df_gradient", "casscf_gradient"] {
+        assert!(steps.contains(&step), "{step}: {steps:?}");
+    }
+    let one = dry("", "dynamic_weights_beta = 3.0\n", "[gradient]\n").unwrap();
+    let steps = planned(&one);
+    assert!(!steps.contains(&"casscf_response"), "{steps:?}");
+    assert!(steps.contains(&"casscf_gradient"), "{steps:?}");
 }
 
 /// `[gradient] write` under `[casscf]`: the files are `[casscf_gradient]`'s.

@@ -197,7 +197,7 @@ impl Step<MainBus> for CasscfNacStep {
         combine(&mut out.total, (&out.numerator, &out.csf), gap, out.options);
         let (bra, ket) = out.states;
         out.energies = (casscf.energies()[bra], casscf.energies()[ket]);
-        out.response = (response.residual(), response.products());
+        out.response = response.report();
         Ok(())
     }
 

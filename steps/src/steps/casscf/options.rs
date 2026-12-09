@@ -157,7 +157,10 @@ impl CasscfTable {
     }
 
     /// `dynamic_weights_beta`'s weights, if given.
-    fn dynamic_weights(&self) -> Result<Option<DynamicWeights>> {
+    ///
+    /// # Errors
+    /// [`DynamicWeights::new`]'s, which setup refuses first.
+    pub(crate) fn dynamic_weights(&self) -> Result<Option<DynamicWeights>> {
         self.dynamic_weights_beta
             .map(DynamicWeights::new)
             .transpose()

@@ -5,6 +5,7 @@
 //! module of their own beside the steps, which would pass their length's
 //! cap with them.
 
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
@@ -13,7 +14,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
 
 use super::coupling::pair;
-use super::response::{CasscfResponseOutput, CasscfResponseStep};
+use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
@@ -50,8 +51,8 @@ pub struct CasscfDfGradientOutput {
     /// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s
     /// scratch, which it takes as a buffer.
     pub(super) work: DeviceBuf<u8>,
-    /// Root I's one-hot weights: its RDMs', and a state average's mix;
-    /// a coupling's zero correction u.
+    /// Root I's one-hot weights: its RDMs', and a state average's mix,
+    /// with dynamic weights v; a coupling's zero correction u.
     pub(super) mix: HeapSlab<f64>,
     /// Of a coupling, Dᵀ − D, `n_ao × n_ao`; empty otherwise.
     pub(super) csf_matrix: HeapSlab<f64>,
@@ -91,18 +92,61 @@ impl CasscfDfGradientOutput {
     }
 }
 
+/// The multipliers of root I's state-averaged Lagrangian
+/// (`docs/casscf_gradient.md`, "The state-averaged Lagrangian"),
+///
+/// ```text
+/// H̃ z_o = −g_I        (H₀ − E_r) z_c,r + P H′(z_o) c_r = 0
+/// ```
+///
+/// z_o over the packed pairs and z_c, unweighted in PySCF's `gen_g_hop`
+/// coordinates, on gpu0, Θ on the heap, and each solve's true residual
+/// `‖H̃ z_o + b‖` and products; with dynamic weights the mix's
+/// multipliers, Σ_s v_s of the roots' at their own g_r, v on the heap and
+/// a report a root (`docs/casscf_gradient.md`, "Dynamic weights"). The
+/// strings, the two sigmas' tables and
+/// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s
+/// scratch on gpu0, held for the body.
+pub struct CasscfResponseOutput {
+    pub(super) z_o: DeviceBuf<f64>,
+    pub(super) z_c: DeviceBuf<f64>,
+    pub(super) theta: HeapSlab<f64>,
+    /// A solve's each: one, or one a root with dynamic weights.
+    pub(super) residuals: HeapSlab<f64>,
+    pub(super) products: HeapSlab<usize>,
+    /// v = e_I + u with dynamic weights; empty at fixed weights.
+    pub(super) mix: HeapSlab<f64>,
+    /// A root's one-hot weights, its RDMs'.
+    pub(super) one_hot: HeapSlab<f64>,
+    pub(super) sets: (StringSet, StringSet),
+    pub(super) strings: (DeviceStringSet, DeviceStringSet),
+    /// H₀'s sigma, and the response's of H′.
+    pub(super) sigmas: (Sigma, Sigma),
+    pub(super) work: DeviceBuf<u8>,
+}
+
 impl CasscfResponseOutput {
-    /// The true residual `‖H̃ z_o + b‖`, b the right-hand side: g_I, or a
-    /// coupling's g^(IJ).
+    /// Each solve's true residual `‖H̃ z_o + b‖`, b its right-hand side:
+    /// the one of g_I or a coupling's g^(IJ), or with dynamic weights each
+    /// root's at its own g_r, in the roots' order.
     #[must_use]
-    pub fn residual(&self) -> f64 {
-        self.residual
+    pub fn residuals(&self) -> &[f64] {
+        &self.residuals
     }
 
-    /// The products of H̃ the solve took, the true residual's among them.
+    /// The products of H̃ each solve took, the true residual's among them,
+    /// as [`Self::residuals`].
     #[must_use]
-    pub fn products(&self) -> usize {
-        self.products
+    pub fn products(&self) -> &[usize] {
+        &self.products
+    }
+
+    /// With dynamic weights the mix v = e_I + u, summing to 1, whose
+    /// multipliers z_o, z_c and Θ are (`docs/casscf_gradient.md`, "Dynamic
+    /// weights"); empty at fixed weights.
+    #[must_use]
+    pub fn mix(&self) -> &[f64] {
+        &self.mix
     }
 
     /// Θ_sr for the root pairs r < s in (r, s) order, zero for a pair at
@@ -110,6 +154,13 @@ impl CasscfResponseOutput {
     #[must_use]
     pub fn theta(&self) -> &[f64] {
         &self.theta
+    }
+
+    /// The largest of [`Self::residuals`], NaN for none, and the sum of
+    /// [`Self::products`]: what a gradient's or a coupling's record holds.
+    pub(super) fn report(&self) -> (f64, usize) {
+        let residual = self.residuals.iter().fold(f64::NAN, |l, r| l.max(*r));
+        (residual, self.products.iter().sum())
     }
 
     /// z_o over the packed pairs and z_c, root r's from `r dim`, on gpu0.
@@ -174,9 +225,10 @@ const Z_CI: &str = "casscf_z_ci.npy";
 /// `casscf_response.json`'s fields, every one a load's.
 #[derive(Serialize, Deserialize)]
 struct Record {
-    residual: f64,
-    products: usize,
+    residuals: Vec<f64>,
+    products: Vec<usize>,
     theta: Vec<f64>,
+    mix: Vec<f64>,
 }
 
 /// `casscf_response`'s files: `casscf_response.json`,
@@ -196,25 +248,29 @@ pub(super) fn response_files(config: &Config, dims: &Dims) -> Vec<File<CasscfRes
             RECORD,
             |out, _| {
                 let record = Record {
-                    residual: out.residual,
-                    products: out.products,
+                    residuals: out.residuals.to_vec(),
+                    products: out.products.to_vec(),
                     theta: out.theta.to_vec(),
+                    mix: out.mix.to_vec(),
                 };
                 serde_json::to_value(record).expect("the record is plain numbers")
             },
             |out, _, value| {
                 let r: Record = read_back::<CasscfResponseStep, _>(RECORD, value)?;
-                if r.theta.len() != out.theta.len() {
+                let lengths = |r: &Record| (r.theta.len(), r.residuals.len(), r.mix.len());
+                let want = (out.theta.len(), out.residuals.len(), out.mix.len());
+                if lengths(&r) != want || r.products.len() != want.1 {
                     return Err(Error::config(format!(
-                        "[{}] load = true: '{RECORD}' holds {} rotations, not the {} of \
-                         [casscf]'s roots",
+                        "[{}] load = true: '{RECORD}' holds {:?} rotations, solves and \
+                         weights of v, not the {want:?} of [casscf]'s roots and weights",
                         CasscfResponseStep::NAME,
-                        r.theta.len(),
-                        out.theta.len()
+                        lengths(&r)
                     )));
                 }
                 out.theta.copy_from_slice(&r.theta);
-                (out.residual, out.products) = (r.residual, r.products);
+                out.residuals.copy_from_slice(&r.residuals);
+                out.products.copy_from_slice(&r.products);
+                out.mix.copy_from_slice(&r.mix);
                 Ok(())
             },
         ),
@@ -234,15 +290,25 @@ pub(super) fn response_files(config: &Config, dims: &Dims) -> Vec<File<CasscfRes
 }
 
 /// `casscf_response`'s line: the root or the coupling's pair, H̃'s
-/// products and the true residual.
+/// products and the largest true residual, and with dynamic weights v.
 pub(super) fn response_lines(out: &CasscfResponseOutput, shared: &Shared) -> Vec<String> {
     let of = match pair(&shared.config) {
         Some((bra, ket)) => format!("the coupling <{bra}|d{ket}>'s"),
         None => format!("root {}'s", root(&shared.config)),
     };
+    let ((residual, products), solves) = (out.report(), out.residuals.len());
+    let mix = match out.mix.is_empty() {
+        true => String::new(),
+        false => format!(", dynamic weights' mix v = {:.6?}", &out.mix[..]),
+    };
     Vec::from([format!(
-        "casscf_response: {of} Z-vector, {} products of the CI-relaxed Hessian, true residual \
-         {:.2e}",
-        out.products, out.residual
+        "casscf_response: {of} Z-vector{}, {} products of the CI-relaxed Hessian, true residual \
+         {residual:.2e}{mix}",
+        if solves > 1 {
+            format!(" from {solves} roots'")
+        } else {
+            String::new()
+        },
+        products,
     )])
 }

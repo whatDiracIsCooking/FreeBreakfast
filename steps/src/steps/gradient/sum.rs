@@ -89,9 +89,7 @@ impl Table for GradientTable {
     /// `[casscf]`, whose gradients' files are `[mp2_gradient]`'s and
     /// `[casscf_gradient]`'s, a load or write refused, `[gradient]` giving
     /// them `terms` alone. Under `[casscf]`, a `root` past the last root
-    /// refused, `InvalidConfig` naming the key, and a
-    /// `dynamic_weights_beta`, `Unsupported` naming the key: the dynamically
-    /// weighted gradient is not built. Otherwise a `root` refused,
+    /// refused, `InvalidConfig` naming the key. Otherwise a `root` refused,
     /// `InvalidConfig` naming the key, and an open shell, `Unsupported` at
     /// `[molecule]`'s spin line; the CASSCF's RDMs are spin-summed, so its
     /// ROHF start is taken.
@@ -113,14 +111,6 @@ impl Table for GradientTable {
         }
         if config.written::<CasscfStep>() {
             let casscf = config.options::<CasscfStep>();
-            let at = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-            if let Some(beta) = casscf.dynamic_weights_beta {
-                return Err(Error::unsupported(format!(
-                    "{at}: [casscf] dynamic_weights_beta = {beta}: [gradient] under [casscf] is \
-                     a root's at fixed weights, and the dynamically weighted gradient is not \
-                     built; remove the key"
-                )));
-            }
             let root = self.root.unwrap_or(0);
             if root >= casscf.nroots {
                 let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
