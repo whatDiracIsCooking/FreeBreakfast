@@ -137,15 +137,14 @@ fn tier5_the_cliques_device_memory_is_a_small_part_of_the_margin() {
     let before = used();
     join_clique(&mut gpus);
     let init = used();
-    let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let mut held: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
+    let held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
     let sends: Vec<Vec<_>> = (0..2)
         .map(|_| (0..n).map(|r| DeviceBuf::on(r as i32, len)).collect())
         .collect();
     let mut recv: Vec<_> = (0..2).map(|_| DeviceBuf::on(0, len)).collect();
     let buffers = used();
     for (s, r) in sends.iter().zip(&mut recv) {
-        reduce(&mut held, s, r, 0).unwrap();
+        reduce(&held, s, r, 0).unwrap();
     }
     for g in &held {
         g.stream().sync().unwrap();
@@ -181,8 +180,7 @@ fn tier5_a_reduce_sums_every_rank_and_a_rank_moves_between_streams() {
     let len = 1 << 16;
     let mut gpus: Vec<_> = (0..n).map(|g| GpuResources::new(g, g as i32)).collect();
     join_clique(&mut gpus);
-    let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let mut held: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
+    let held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
     assert!(held.iter().all(|g| g.in_clique()));
     let sends: Vec<_> = (held.iter().enumerate())
         .map(|(r, g)| device(g.stream(), &piece(r, len)))
@@ -190,7 +188,7 @@ fn tier5_a_reduce_sums_every_rank_and_a_rank_moves_between_streams() {
 
     for root in [0, n - 1] {
         let mut recv = DeviceBuf::on(held[root].physical(), len);
-        reduce(&mut held, &sends, &mut recv, root).unwrap();
+        reduce(&held, &sends, &mut recv, root).unwrap();
         let got = host(held[root].stream(), &recv, len);
         check_sum(&got, n, &format!("onto gpu {root}, the GPUs' streams"));
     }
@@ -211,7 +209,7 @@ fn tier5_a_reduce_sums_every_rank_and_a_rank_moves_between_streams() {
     }
 
     let mut recv = DeviceBuf::on(held[0].physical(), len);
-    reduce(&mut held, &sends, &mut recv, 0).unwrap();
+    reduce(&held, &sends, &mut recv, 0).unwrap();
     let got = host(held[0].stream(), &recv, len);
     check_sum(&got, n, "back on the GPUs' streams");
     for g in &held {
