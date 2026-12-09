@@ -10,8 +10,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, PartMut, Pending, part,
-    part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
+    split_at_mut, wwr_blas_operation,
 };
 use fb_core_gpu::scope;
 
@@ -90,13 +90,6 @@ pub struct PairPhase {
     n_vir: usize,
     width: usize,
     resident: bool,
-}
-
-/// The staging buffer's host end: home, or held by the copy that last
-/// read it.
-pub(crate) enum Staging<'s, H, const UPLOAD: bool = true> {
-    Home(H),
-    Copy(Pending<'s, H, UPLOAD>),
 }
 
 impl PairPhase {
@@ -339,7 +332,7 @@ impl PairPhase {
         let (qi, oi, vi) = (q as i32, o as i32, v as i32);
         let b_len = self.device_len() - (w * v) * (w * v);
         let (mut b, mut v_buf) = split_at_mut(scratch, b_len);
-        let mut staging = Staging::Home(staging);
+        let mut staging = Ring::Home(staging);
         // Resident, the orbitals of B_ia already up: the blocks under it.
         let mut up = 0;
         // Streamed, the block I the scratch's first slot holds.
@@ -357,19 +350,19 @@ impl PairPhase {
                 let len = run * w.min(o - up);
                 let dst = &mut part_mut(&mut b, run * up, len);
                 let src = &b_ia[run * up..][..len];
-                staging = upload(gpu, ring, staging, src, dst, up == 0)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
                 up += w;
             }
             if !self.resident && held_i != Some(i0) {
                 let dst = &mut part_mut(&mut b, 0, run * ni);
                 let src = &b_ia[run * i0..][..run * ni];
-                staging = upload(gpu, ring, staging, src, dst, true)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                 held_i = Some(i0);
             }
             if !self.resident && j0 != i0 {
                 let dst = &mut part_mut(&mut b, run * w, run * nj);
                 let src = &b_ia[run * j0..][..run * nj];
-                staging = upload(gpu, ring, staging, src, dst, true)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
             }
             stage.end([gpu.stream()])?;
             // Where blocks I and J lie in the scratch: slices of B_ia,
@@ -414,10 +407,7 @@ impl PairPhase {
             )?;
             stage.end([gpu.stream()])?;
         }
-        match staging {
-            Staging::Home(host) => Ok(host),
-            Staging::Copy(copy) => wait(copy),
-        }
+        staging.home()
     }
 
     /// Every pair energy `i ≥ j` into `pairs`, `n_occ × n_occ × 2` on the
@@ -473,45 +463,6 @@ impl PairPhase {
             }
         }
     }
-}
-
-/// `src`, a block of `B_ia`, into device `dst` through the staging: the
-/// staging's last copy waited for, `src` copied into its host end, and
-/// that uploaded on `ring` and joined back into the GPU's stream, so the
-/// next gemm waits for it. With `fork` the ring is first forked from the
-/// GPU's stream, behind whatever last read or wrote `dst`; without, the
-/// copy runs beside what the GPU's stream holds, which must not touch
-/// `dst`.
-pub(crate) fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    ring: &'s ForkStream,
-    staging: Staging<'s, H>,
-    src: &[f64],
-    dst: &mut PartMut<'_, f64>,
-    fork: bool,
-) -> Result<Staging<'s, H>> {
-    let mut host = match staging {
-        Staging::Home(host) => host,
-        Staging::Copy(copy) => wait(copy)?,
-    };
-    host[..src.len()].copy_from_slice(src);
-    if fork {
-        ring.fork_from(gpu.stream())?;
-    }
-    let copy = ring.stream().upload(dst, host)?;
-    ring.record_join()?;
-    ring.join_into(gpu.stream())?;
-    Ok(Staging::Copy(copy))
-}
-
-/// The staging's host end, once the copy that read it has run.
-pub(crate) fn wait<H, const UPLOAD: bool>(copy: Pending<'_, H, UPLOAD>) -> Result<H> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a ring waits on one ring buffer's copy before it rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
-    )]
-    let host = copy.sync();
-    host
 }
 
 /// `E_os` and `E_ss`, in that order, hartree, from the pair energies

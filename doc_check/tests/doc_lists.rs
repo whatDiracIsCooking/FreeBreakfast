@@ -27,6 +27,14 @@
 //!   exists, since a row lists them in prose (`Stream` with `raw`, …) with
 //!   no shape a scan can tell from an argument or a config key (#1969's
 //!   stale `wait(event)`).
+//! - **The rings of one**: `docs/gpu_layer.md`, "The runtime", names every
+//!   place a ring of one may make the host wait: each function of the
+//!   workspace's non-test code outside `fb-core-gpu`, the type's home,
+//!   that names `Ring`, by a backticked path from its crate
+//!   (`fb_mp2::…::PairPhase::run_share`; a free function's path ends at
+//!   its name). Not held: that a listed path still holds a ring, since the
+//!   list names the manager's rings beside them, nor a ring reached through
+//!   a renamed import or a generic standing for it.
 //!
 //! Tier 3: it reads text and runs `cargo metadata`, and links nothing.
 
@@ -35,7 +43,8 @@
 use fb_doc_check::graph::package_graph;
 use fb_doc_check::items::{self, Crates};
 use fb_doc_check::{
-    FnItem, code_only, fn_items, is_ident, without_comments, workspace_root, workspace_sources,
+    FnItem, closing, code_only, fn_items, is_ident, is_test_path, test_modules, without_comments,
+    words, workspace_root, workspace_sources,
 };
 use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
@@ -653,4 +662,157 @@ fn raw_section<'a>(doc: &'a str, heading: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no section \"{heading}\""));
     let body = &doc[start + 1..];
     &body[..body[3..].find("\n## ").map_or(body.len(), |e| e + 3)]
+}
+
+/// The document whose "The runtime" lists every function holding a ring of
+/// one.
+const GPU_LAYER_DOC: &str = "docs/gpu_layer.md";
+
+/// The type of the `impl` block holding byte `at` of `code` ([`code_only`]),
+/// its last path segment with its generics dropped (a trait `impl`'s
+/// type, after its `for`); `None` when no `impl` holds it. An `impl` item
+/// is one whose keyword opens its line, as rustfmt lays it out.
+fn enclosing_impl(code: &str, at: usize) -> Option<String> {
+    for (i, w) in words(code).into_iter().rev() {
+        // An item's `impl` opens its line (after an `unsafe`); one in a
+        // type, `impl Trait`, does not.
+        let line = code[..i].rsplit('\n').next().unwrap_or("").trim();
+        if i >= at || w != "impl" || !(line.is_empty() || line == "unsafe") {
+            continue;
+        }
+        let brace = i + code[i..].find('{')?;
+        if closing(code, brace + 1).is_none_or(|close| close < at) {
+            continue;
+        }
+        let head = &code[i + 4..brace];
+        let head = head.split(" where").next().unwrap_or(head);
+        let head = head.rsplit(" for ").next().unwrap_or(head);
+        let mut bare = String::new();
+        let mut depth = 0usize;
+        for c in head.chars() {
+            match c {
+                '<' => depth += 1,
+                '>' if depth > 0 => depth -= 1,
+                _ if depth == 0 => bare.push(c),
+                _ => {}
+            }
+        }
+        return bare.trim().rsplit("::").next().map(str::to_owned);
+    }
+    None
+}
+
+/// The crate name of the package holding `path`, from the root: the
+/// nearest `Cargo.toml` above it with a `[package]`, its name with `-`
+/// spelled `_`.
+fn crate_of(root: &Path, path: &str) -> String {
+    let mut dir = root.join(path);
+    while dir.pop() {
+        let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+            continue;
+        };
+        let manifest: toml::Table = text.parse().unwrap();
+        if let Some(name) = manifest
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+        {
+            return name.replace('-', "_");
+        }
+    }
+    panic!("{path}: no package above it")
+}
+
+/// Each function of `sources`' non-test code outside `core/gpu/` that
+/// names `Ring`: its file, and the path a list gives it, `crate::Type::name`
+/// for a method and `crate::name` for a free function, `crate` from
+/// `krate` of its file.
+fn ring_holders(
+    sources: &[(String, String)],
+    krate: impl Fn(&str) -> String,
+) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    for (path, text) in sources {
+        if path.starts_with("core/gpu/") || is_test_path(path) {
+            continue;
+        }
+        let code = code_only(text);
+        let tests = test_modules(&code);
+        let items = fn_items(&code);
+        for (at, w) in words(&code) {
+            if w != "Ring" || tests.iter().any(|&(a, b)| (a..b).contains(&at)) {
+                continue;
+            }
+            let Some(name) = enclosing_fn(&items, at) else {
+                continue;
+            };
+            let named = match enclosing_impl(&code, at) {
+                Some(ty) => format!("{}::{ty}::{name}", krate(path)),
+                None => format!("{}::{name}", krate(path)),
+            };
+            out.insert((path.clone(), named));
+        }
+    }
+    out
+}
+
+/// Each holder of `holders` that `runtime`, the text of "The runtime",
+/// names by no backticked path from its crate ending at its type and name.
+fn check_ring_list(holders: &BTreeSet<(String, String)>, runtime: &str) -> Vec<String> {
+    let spans = backticked(runtime);
+    let mut failures = Vec::new();
+    for (path, named) in holders {
+        let (krate, rest) = named.split_once("::").unwrap();
+        let found = spans.iter().any(|span| {
+            span.strip_prefix(krate)
+                .and_then(|s| s.strip_prefix("::"))
+                .is_some_and(|s| s == rest || s.ends_with(&format!("::{rest}")))
+        });
+        if !found {
+            failures.push(format!(
+                "{path}: `{named}` holds a ring of one, and gpu_layer.md, \"The runtime\", does not name it"
+            ));
+        }
+    }
+    failures
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-09): scans the tree's sources"
+)]
+fn every_ring_of_one_is_listed() {
+    let root = workspace_root();
+    let doc = std::fs::read_to_string(root.join(GPU_LAYER_DOC)).unwrap();
+    let holders = ring_holders(&workspace_sources(), |p| crate_of(&root, p));
+    assert!(!holders.is_empty(), "the scan found no ring of one");
+    let failures = check_ring_list(&holders, &section(&doc, "The runtime"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_ring_of_one_not_listed_is_found() {
+    let src = "use fb_core_gpu::device::Ring;\n\
+               struct Phase;\n\
+               impl<'s> Phase {\n    pub fn run_share(&self) {\n        let _ = Ring::Home(0);\n    }\n\
+               \x20   fn quiet(&self) {}\n}\n\
+               fn download<'s>(r: Ring<'s, u8>, d: &mut impl Copy) {}\n\
+               // Ring in a comment\n\
+               #[cfg(test)]\nmod tests {\n    fn t() { let _ = super::Ring::Home(1); }\n}\n";
+    let holders = ring_holders(&[("x/src/phase.rs".to_owned(), src.to_owned())], |_| {
+        "fb_x".to_owned()
+    });
+    let names: Vec<_> = holders.iter().map(|(_, n)| n.as_str()).collect();
+    // The `use` names it outside a function: no holder.
+    assert_eq!(names, ["fb_x::Phase::run_share", "fb_x::download"]);
+    let listed = "`fb_x::phase::Phase::run_share` and `fb_x::phase::download`";
+    assert!(check_ring_list(&holders, listed).is_empty());
+    let failures = check_ring_list(&holders, "`fb_x::Phase::run` and `fb_y::download`");
+    assert_eq!(failures.len(), 2, "{failures:#?}");
+    assert!(
+        failures[0].contains("`fb_x::Phase::run_share`"),
+        "{}",
+        failures[0]
+    );
 }

@@ -945,7 +945,25 @@ GPUs onto one of them.
   GPU's stream behind the row's last gemm and joined back before the next
   row's first write, and the host waits on that copy alone, once the next
   row is enqueued, before it reads the buffer and hands it to the next
-  download). Between a ring buffer's stream and the GPU's the order
+  download; and the phases built the same way, a staging ring of one and,
+  but for the residual's and the Λ's, a landing on the same fork stream:
+  `fb_mp2::ResponsePhase::run_share`,
+  `fb_cc::ccsd::ladder::LadderPhase::run_share`,
+  `fb_cc::ccsd::dress::DressPhase::run_share`, whose one buffer goes up
+  and then down, waited on before the host reads what came down,
+  `fb_cc::ccsd::residual::ResidualPhase::run_share`,
+  `fb_cc::ccsd::lambda::LambdaPhase::run_share`, and the CCSD density
+  phase's `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,
+  `fb_cc::ccsd::density::DensityPhase::densities` (the body of its
+  `run_share` and `run_lambda_share`) and
+  `fb_cc::ccsd::density::DensityPhase::run_fock_share`, through
+  `fb_cc::ccsd::density::download`). A ring of one is one type,
+  `fb_core_gpu::device::Ring`: its host end home or held by the
+  `Pending` of the copy that last used it, `Ring::upload` and
+  `Ring::download` its copies, each forked from the GPU's stream (an
+  upload, as the caller says) and joined back into it, and `Ring::home`
+  its one wait, which carries the one `allow`; every function outside
+  `fb-core-gpu` that names it is named in this list. Between a ring buffer's stream and the GPU's the order
   is the ring buffer's `ForkStream`, never a sync and never an event found
   by index: the build's fit runs after the ring buffer is joined into the
   GPU's stream behind the batch's kernels, and the ring buffer's download

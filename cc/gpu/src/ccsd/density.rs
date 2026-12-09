@@ -15,7 +15,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut,
-    Pending, part, part_mut, split_at_mut,
+    Ring, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 
@@ -169,27 +169,6 @@ const SLOTS: usize = 19;
 /// The ops of [`DensityPhase::batch_ops`] that form B̃ and Γ̃3, before
 /// the undressing.
 const BLOCKS: usize = 29;
-
-/// A pinned buffer's host end: home, or held by the copy that last used
-/// it. `LadderPhase`'s own, which is private to it.
-enum Ring<'s, H, const UPLOAD: bool> {
-    Home(H),
-    Copy(Pending<'s, H, UPLOAD>),
-}
-
-impl<H, const UPLOAD: bool> Ring<'_, H, UPLOAD> {
-    /// The host end, once the copy that last used it has run.
-    fn home(self) -> Result<H> {
-        match self {
-            Ring::Home(host) => Ok(host),
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "a ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
-            )]
-            Ring::Copy(copy) => copy.sync(),
-        }
-    }
-}
 
 impl DensityPhase {
     /// The fewest device bytes the phase runs at, [`DensityPhase::new`]'s
@@ -558,7 +537,7 @@ impl DensityPhase {
                         let mut host = staging.home()?;
                         host[..len].copy_from_slice(&b_vv[run * c0..][..len]);
                         let dst = &mut part_mut(slot(&mut slots, 0)?, run * c0, len);
-                        staging = upload(gpu, ring, host, len, dst, c0 == 0)?;
+                        staging = Ring::upload(gpu.stream(), ring, host, dst, c0 == 0)?;
                     }
                     up = true;
                 }
@@ -567,7 +546,7 @@ impl DensityPhase {
                     let mut host = staging.home()?;
                     host[..len].copy_from_slice(&b_vv[run * b0..][..len]);
                     let dst = &mut part_mut(slot(&mut slots, 0)?, 0, len);
-                    staging = upload(gpu, ring, host, len, dst, true)?;
+                    staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
                 }
                 stage.end([gpu.stream()])?;
                 let stage = scope!(trace, "ladder");
@@ -593,7 +572,7 @@ impl DensityPhase {
         }
         let staging = staging.home()?;
         let last = tasks.len() - 1;
-        let landing = landed(landing, Some(&mut *tasks[last]))?;
+        let landing = landing.land(tasks[last])?;
         Ok((staging, landing))
     }
 
@@ -1337,7 +1316,7 @@ impl DensityPhase {
         host[..n * n].fill(0.0);
         (0..n).for_each(|p| host[p * (n + 1)] = 1.0);
         let dst = &mut part_mut(slot(&mut slots, XM)?, 0, n * n);
-        staging = upload(gpu, ring, host, n * n, dst, true)?;
+        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
         exec(gpu, &self.setup_ops(), &mut slots, &inputs, SLOTS)?;
         if d.is_some() {
             exec(gpu, &self.d_ops(), &mut slots, &inputs, SLOTS)?;
@@ -1346,7 +1325,7 @@ impl DensityPhase {
         if let Some(d) = d {
             let stage = scope!(trace, "download");
             landing = download(gpu, ring, landing, slots[H].as_ref(), n * n, None)?;
-            landing = Ring::Home(landed(landing, Some(d))?);
+            landing = Ring::Home(landing.land(d)?);
             drop(stage);
         }
         let mine = self.batches().enumerate().filter(|(p, _)| p % n_gpus == k);
@@ -1364,7 +1343,7 @@ impl DensityPhase {
             }
             let len = nr * (n * n + v * v);
             let dst = &mut part_mut(slot(&mut slots, IN)?, 0, len);
-            staging = upload(gpu, ring, host, len, dst, true)?;
+            staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "densities");
             let ops = self.batch_ops(nr);
@@ -1380,7 +1359,7 @@ impl DensityPhase {
                         let mut host = staging.home()?;
                         host[..n * n].copy_from_slice(h);
                         let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
-                        staging = upload(gpu, ring, host, n * n, dst, true)?;
+                        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
                         exec(gpu, &lambda[2..], &mut slots, &inputs, SLOTS)?;
                     }
                     Z
@@ -1403,8 +1382,8 @@ impl DensityPhase {
         }
         let staging = staging.home()?;
         let landing = match tasks.last_mut() {
-            Some(last) => landed(landing, Some(last))?,
-            None => landed(landing, None)?,
+            Some(last) => landing.land(last)?,
+            None => landing.home()?,
         };
         Ok((staging, landing))
     }
@@ -1680,7 +1659,7 @@ impl DensityPhase {
                 len += 2 * n * n;
             }
             let dst = &mut part_mut(slot(&mut slots, 0)?, 0, len);
-            staging = upload(gpu, ring, host, len, dst, true)?;
+            staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "fock");
             let ops = self.fock_ops(nr);
@@ -1697,7 +1676,7 @@ impl DensityPhase {
         }
         let staging = staging.home()?;
         let last = tasks.len() - 1;
-        let landing = landed(landing, Some(&mut *tasks[last]))?;
+        let landing = landing.land(tasks[last])?;
         Ok((staging, landing))
     }
 
@@ -1821,29 +1800,6 @@ fn view<'s>(
     }
 }
 
-/// The staging's head of `len` doubles, written by the caller, into
-/// device `dst`: uploaded on `ring` and joined back into the GPU's stream,
-/// so the next enqueue there waits for it. With `fork` the ring is first
-/// forked from the GPU's stream, behind whatever last read or wrote `dst`;
-/// without, the copy runs beside what the GPU's stream holds, which must
-/// not touch `dst`.
-fn upload<'s, H: HostSlice<f64>>(
-    gpu: &GpuResources,
-    ring: &'s ForkStream,
-    host: H,
-    len: usize,
-    dst: &mut PartMut<'_, f64>,
-    fork: bool,
-) -> Result<Ring<'s, H, true>> {
-    if fork {
-        ring.fork_from(gpu.stream())?;
-    }
-    let copy = ring.stream().upload(&mut part_mut(dst, 0, len), host)?;
-    ring.record_join()?;
-    ring.join_into(gpu.stream())?;
-    Ok(Ring::Copy(copy))
-}
-
 /// The head `len` doubles of device `src` down into the landing on `ring`,
 /// forked from the GPU's stream behind the task's last write and joined
 /// back into it; the landing's last copy waited for first and landed in
@@ -1857,24 +1813,9 @@ fn download<'s, H: HostSliceMut<f64> + Deref<Target = [f64]>>(
     last: Option<&mut [f64]>,
 ) -> Result<Ring<'s, H, false>> {
     let src = src.ok_or_else(|| Error::config("the density phase's result slot is in use"))?;
-    let host = landed(landing, last)?;
-    ring.fork_from(gpu.stream())?;
-    let copy = ring.stream().download(host, &part(src, 0, len))?;
-    ring.record_join()?;
-    ring.join_into(gpu.stream())?;
-    Ok(Ring::Copy(copy))
-}
-
-/// The landing's host end once its last copy has run, that copy's result
-/// first copied out of its head into `task`, the host end it was for, when
-/// there is one; the buffer, to be rewritten.
-fn landed<H: Deref<Target = [f64]>, const UPLOAD: bool>(
-    landing: Ring<'_, H, UPLOAD>,
-    task: Option<&mut [f64]>,
-) -> Result<H> {
-    let host = landing.home()?;
-    if let Some(task) = task {
-        task.copy_from_slice(&host[..task.len()]);
-    }
-    Ok(host)
+    let host = match last {
+        Some(last) => landing.land(last)?,
+        None => landing.home()?,
+    };
+    Ring::download(gpu.stream(), ring, host, &part(src, 0, len))
 }

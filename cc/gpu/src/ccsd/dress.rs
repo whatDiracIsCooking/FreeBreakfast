@@ -13,7 +13,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, lt};
 use fb_core_gpu::device::{
-    DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Pending, part, part_mut, split_at_mut,
+    DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Ring, part, part_mut, split_at_mut,
 };
 
 use crate::{Block, contract, permute};
@@ -84,30 +84,6 @@ pub struct Dressed<'a> {
     /// Batch `p`'s share of `G̃ − 𝒯(G)` at `p n_mo²`, row-major
     /// `n_mo × n_mo`.
     pub shares: &'a mut [f64],
-}
-
-/// The staging buffer's host end: home, or held by the copy that last
-/// used it.
-enum Staging<'s, H> {
-    Home(H),
-    Copy(Pending<'s, H>),
-    Down(Pending<'s, H, false>),
-}
-
-impl<H> Staging<'_, H> {
-    /// The host end, once the copy that last used it has run, its data as
-    /// the copy left it.
-    fn home(self) -> Result<H> {
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a ring waits on one ring buffer's copy before it rewrites or reads that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
-        )]
-        match self {
-            Staging::Home(host) => Ok(host),
-            Staging::Copy(copy) => copy.sync(),
-            Staging::Down(copy) => copy.sync(),
-        }
-    }
 }
 
 impl DressPhase {
@@ -339,8 +315,7 @@ impl DressPhase {
                 host[sq + at] = -t1[a + v * i];
             }
         }
-        let mut staging = Staging::<H>::Home(host);
-        staging = upload(gpu, ring, staging, &mut consts)?;
+        let mut staging = Ring::upload(gpu.stream(), ring, host, &mut consts, true)?;
         let one_plus = part(&consts, 0, sq);
         let one_minus = part(&consts, sq, sq);
         let projector = part(&consts, 2 * sq, sq);
@@ -353,11 +328,12 @@ impl DressPhase {
             for r in 0..m {
                 unpack(self, store, q0 + r, &mut host[r * sq..][..sq]);
             }
-            let staging_up = upload(
-                gpu,
+            let staging_up = Ring::upload(
+                gpu.stream(),
                 ring,
-                Staging::<H>::Home(host),
+                host,
                 &mut part_mut(&mut b, 0, m * sq),
+                true,
             )?;
             // Each row's dressing: X = B_Q (1 + t), then B̃_Q = (1 − t) X.
             for r in 0..m {
@@ -450,10 +426,7 @@ impl DressPhase {
             permute(gpu, 1.0, (&x, &square), 1.0, (&mut share_out, &square))?;
             // Down, then into the host's ends.
             let host = staging_up.home()?;
-            ring.fork_from(gpu.stream())?;
-            let copy = Staging::Down(ring.stream().download(host, &part(&down, 0, at + sq))?);
-            ring.record_join()?;
-            ring.join_into(gpu.stream())?;
+            let copy = Ring::download(gpu.stream(), ring, host, &part(&down, 0, at + sq))?;
             let host = copy.home()?;
             {
                 let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
@@ -476,7 +449,7 @@ impl DressPhase {
                 }
                 shares[p * sq..][..sq].copy_from_slice(&host[from..][..sq]);
             }
-            staging = Staging::Home(host);
+            staging = Ring::Home(host);
         }
         staging.home()
     }
@@ -607,23 +580,6 @@ fn fock_part(
         (out, &square),
         laid,
     )
-}
-
-/// The staging's host end uploaded into `dst` on `ring`, forked from the
-/// GPU's stream behind whatever last read `dst` and joined back into it,
-/// so the next work on the GPU's stream waits for it.
-fn upload<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    ring: &'s ForkStream,
-    staging: Staging<'s, H>,
-    dst: &mut impl DeviceSliceMut<f64>,
-) -> Result<Staging<'s, H>> {
-    let host = staging.home()?;
-    ring.fork_from(gpu.stream())?;
-    let copy = ring.stream().upload(dst, host)?;
-    ring.record_join()?;
-    ring.join_into(gpu.stream())?;
-    Ok(Staging::Copy(copy))
 }
 
 #[cfg(test)]

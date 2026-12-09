@@ -18,10 +18,10 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part_mut, split_at_mut,
 };
 
-use super::residual::{Spec, Staging, scratch, upload, wait};
+use super::residual::{Spec, scratch};
 use crate::{Block, contract, permute};
 
 /// The Λ phase of a closed-shell DF-CCSD gradient on one GPU, cut from the
@@ -619,7 +619,7 @@ impl LambdaPhase {
         let (mut s, _) = split_at_mut(out, self.amplitudes());
         let run = v * q;
         let nv = self.vir_width;
-        let mut staging = Staging::Home(staging);
+        let mut staging = Ring::Home(staging);
 
         // The adjoints, whole, once a share.
         let [fb_vv, fb_oo, xb1, xb2, ybs, wbs, vbs, _] = self.setup_specs((0, nv));
@@ -632,13 +632,19 @@ impl LambdaPhase {
         on(gpu, 1.0, &vbs, (oo, l1), 0.0, &mut vb, &mut cs)?;
         if self.resident() {
             let dst = &mut part_mut(&mut vv_d, 0, run * v);
-            staging = upload(gpu, ring, staging, vv, dst)?;
+            staging = Ring::upload(gpu.stream(), ring, staging.fill(vv)?, dst, true)?;
         }
         for a0 in (0..v).step_by(nv) {
             let na = nv.min(v - a0);
             if !self.resident() {
                 let dst = &mut part_mut(&mut vv_d, 0, run * na);
-                staging = upload(gpu, ring, staging, &vv[run * a0..][..run * na], dst)?;
+                staging = Ring::upload(
+                    gpu.stream(),
+                    ring,
+                    staging.fill(&vv[run * a0..][..run * na])?,
+                    dst,
+                    true,
+                )?;
             }
             let zbs = &self.setup_specs((a0, na))[7];
             let beta = if a0 == 0 { 0.0 } else { 1.0 };
@@ -653,7 +659,13 @@ impl LambdaPhase {
                 let na = nv.min(v - a0);
                 if !self.resident() {
                     let dst = &mut part_mut(&mut vv_d, 0, run * na);
-                    staging = upload(gpu, ring, staging, &vv[run * a0..][..run * na], dst)?;
+                    staging = Ring::upload(
+                        gpu.stream(),
+                        ring,
+                        staging.fill(&vv[run * a0..][..run * na])?,
+                        dst,
+                        true,
+                    )?;
                 }
                 let kiac = &self.task_specs((k0, nk), (a0, na))[0];
                 on(gpu, 1.0, kiac, (oo, &vv_d), 0.0, &mut x, &mut cs)?;
@@ -721,10 +733,7 @@ impl LambdaPhase {
                 (&mut s, &rows),
             )?;
         }
-        match staging {
-            Staging::Home(host) => Ok(host),
-            Staging::Copy(copy) => wait(copy),
-        }
+        staging.home()
     }
 
     /// Every task's rows of `Ŝ^Λ` into `out`, [`out_len`](LambdaPhase::out_len)

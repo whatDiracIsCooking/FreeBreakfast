@@ -18,6 +18,9 @@
 //! - [`ForkStream`]: a stream with a fork and a join event, forked from a
 //!   parent stream and joined back into one: the one way a stream is
 //!   ordered against another.
+//! - [`Ring`]: a ring of one, a pinned buffer's host end home or held by
+//!   the copy that last used it, on a [`ForkStream`] of its own, and its
+//!   one wait ([`Ring::home`]) before the host reads or rewrites it.
 //! - [`Event`]: a point on a stream that the host waits for.
 //! - [`DeviceSlice`] and [`DeviceSliceMut`]: device memory with its length,
 //!   which every call here takes in place of a pointer, and [`Part`] and
@@ -62,6 +65,7 @@ mod gpu;
 #[cfg(test)]
 mod gpu_tests;
 mod range;
+mod ring;
 mod slice;
 mod stream;
 #[cfg(test)]
@@ -81,6 +85,7 @@ pub use ccl::reduce;
 pub use fork::ForkStream;
 pub use gpu::{Blas, GpuResources, HANDLE_WORKSPACE_BYTES, extent, syevd_lwork};
 pub use range::Range;
+pub use ring::Ring;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, write_address,

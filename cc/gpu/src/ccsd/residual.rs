@@ -15,8 +15,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, PartMut, Pending, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part_mut, split_at_mut,
 };
 
 use crate::{Block, contract, contract_bytes, divide_t1, divide_t2, permute};
@@ -99,13 +98,6 @@ pub struct ResidualPhase {
 /// A contraction of a task or of gpu0's calls: its spec, its two operands'
 /// blocks and its target's, as [`contract`] takes them.
 pub(super) type Spec = (&'static str, Block, Block, Block);
-
-/// The staging buffer's host end: home, or held by the copy that last
-/// read it. The Λ phase's too.
-pub(super) enum Staging<'s, H> {
-    Home(H),
-    Copy(Pending<'s, H>),
-}
 
 impl ResidualPhase {
     /// The device bytes a phase of blocks of `width` occupied orbitals
@@ -454,12 +446,12 @@ impl ResidualPhase {
         let (mut vv_d, mut cs) = split_at_mut(&mut rest, lvv);
         let (mut s, mut r1) = split_at_mut(out, self.amplitudes());
         let run = v * q;
-        let mut staging = Staging::Home(staging);
+        let mut staging = Ring::Home(staging);
         let mut first = true;
         for (_, (i0, ni)) in self.tasks().filter(|&(p, _)| p % n_gpus == k) {
             if self.resident() && first {
                 let dst = &mut part_mut(&mut vv_d, 0, run * v);
-                staging = upload(gpu, ring, staging, vv, dst)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(vv)?, dst, true)?;
             }
             first = false;
             let [
@@ -532,7 +524,13 @@ impl ResidualPhase {
                 let na = self.vir_width.min(v - a0);
                 if !self.resident() {
                     let dst = &mut part_mut(&mut vv_d, 0, run * na);
-                    staging = upload(gpu, ring, staging, &vv[run * a0..][..run * na], dst)?;
+                    staging = Ring::upload(
+                        gpu.stream(),
+                        ring,
+                        staging.fill(&vv[run * a0..][..run * na])?,
+                        dst,
+                        true,
+                    )?;
                 }
                 let specs = self.task_specs((i0, ni), (a0, na));
                 let [a1, kiac] = [&specs[4], &specs[5]];
@@ -695,10 +693,7 @@ impl ResidualPhase {
                 &mut cs,
             )?;
         }
-        match staging {
-            Staging::Home(host) => Ok(host),
-            Staging::Copy(copy) => wait(copy),
-        }
+        staging.home()
     }
 
     /// Every task's rows into `out`, [`out_len`](ResidualPhase::out_len)
@@ -981,38 +976,4 @@ pub(super) fn scratch(specs: &[Spec]) -> usize {
         .map(|(spec, a, b, out)| contract_bytes(spec, a, b, out).map_or(usize::MAX, |n| n / 8))
         .max()
         .unwrap_or(0)
-}
-
-/// `src`, rows of `B̃_vv`, into device `dst` through the staging: its
-/// last copy waited for, `src` copied into its host end, and that
-/// uploaded on `ring`, forked from the GPU's stream behind whatever last
-/// read `dst` and joined back into it, so the next contraction waits for
-/// it.
-pub(super) fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    ring: &'s ForkStream,
-    staging: Staging<'s, H>,
-    src: &[f64],
-    dst: &mut PartMut<'_, f64>,
-) -> Result<Staging<'s, H>> {
-    let mut host = match staging {
-        Staging::Home(host) => host,
-        Staging::Copy(copy) => wait(copy)?,
-    };
-    host[..src.len()].copy_from_slice(src);
-    ring.fork_from(gpu.stream())?;
-    let copy = ring.stream().upload(dst, host)?;
-    ring.record_join()?;
-    ring.join_into(gpu.stream())?;
-    Ok(Staging::Copy(copy))
-}
-
-/// The staging's host end, once the copy that read it has run.
-pub(super) fn wait<H>(copy: Pending<'_, H>) -> Result<H> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a ring waits on one ring buffer's copy before it rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
-    )]
-    let host = copy.sync();
-    host
 }
