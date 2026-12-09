@@ -372,6 +372,110 @@ and `‖t2‖` 0.216.
 Not checked by it: anything about batches, blocks, layouts or GPUs, which
 are the phases' own cases.
 
+## Measured
+
+Benzene (`tests/data/benzene.xyz`) and tetracene in cc-pVDZ over
+cc-pVDZ-JKFIT with the core frozen, `[scf]` at `examples/ccsd.toml`'s
+tolerances; release builds, one run each, on one A100-PCIE-40GB (card 0,
+`devices = [0]`, CUDA 13.0) beside an EPYC 7H12 at the default host
+threads, the card to itself. Tetracene is idealized, the geometry being
+nothing these rows depend on: regular hexagons with C–C 1.40 Å, C–H
+1.09 Å, planar. Benzene correlates 15 occupied orbitals with 93 virtuals
+over 558 aux functions, `t2` 15.6 MB; tetracene 42 with 252 over 1536,
+`t2` 896 MB. The binary is the tree at #3173's `ccsd` step (36a23e7e);
+the timings are recorded and held to no bar.
+
+**Tetracene is the largest acene the card holds at the defaults.** At
+`diis_space` 8 gpu0 holds the DIIS ring's 16 columns of `o v + o² v²`
+beside the resident set, so the device bytes are about 24 columns of
+`t2`: tetracene plans 20.30 GiB of the 35.05 GiB cap. Pentacene (51
+occupied, 305 virtuals, 1862 aux functions, `t2` 1.94 GB) plans
+43.74 GiB, 30.97 GB of it the ring, and is refused; at `diis_space` 4 it
+plans 29.31 GiB. gly5 (59, 299, 1861) plans 56.19 GiB, 39.84 GB of it
+the ring. The resident `t2`, times the ring's columns, is what limits the
+next size, not the phases' scratch.
+
+Each run times four iterations (`energy_tolerance` 1e-3 and
+`amplitude_tolerance` 2e-2, met at the fourth on both molecules); the
+converged runs, at the page's example tolerances 1e-10 and 1e-8, give the
+counts. The step has no scopes of its own and the ladder phase's are its
+tasks' (`rows`, `tile`, `ladder`, `download`), so the phases were split
+(until #3227 adds the step's) from an Nsight Systems trace of the same config under a build with
+`fb-core-gpu`'s `tx` feature, on the step's host thread: the dress phase
+from its first copy to the turn's upload, F̃ on the host included; the
+ladder from its first range to its last; the residual phase to its rows'
+download, and the wait on that download less the copy itself (its work
+is enqueued, so the wait is its device time); the host's sum (the
+ladder's gather, the residual's and Ω) to Ω's upload; the update to the
+next dress, of which the DIIS step (the ring's copies, its Gram, solve
+and extrapolation, to the copy back into the amplitudes) and the copies
+are device times. The copies are the turn's slabs up and the residual's
+rows down, and the update's Ω up and amplitudes down, about 40 ms each of
+tetracene's 896 MB. Each iteration's phases are its interval exactly, so
+what the step's `run` holds past them is its own setup and the start (the
+dress at `t1 = 0` and the MP2 amplitudes).
+
+| | Benzene | Tetracene | Tetracene |
+|---|---|---|---|
+| `[ccsd] mem_per_gpu` | default, 2 GiB | default, the least: 5.66 GB | 12 GB |
+| Dress batch; ladder block; residual block | 558; 15, `B̃_vv` resident; 15 | 701; 31, resident; 1 | 1536; 42, resident; 42 |
+| Dress phase | 35.8 ms | 0.468 s | 0.475 s |
+| Ladder phase | 14.6 ms | 1.338 s | 1.311 s |
+| Residual phase | 11.4 ms | **3.882 s** | 1.415 s |
+| The host's sum | 13.9 ms | 0.674 s | 0.754 s |
+| The update but the DIIS step and the copies | 2.7 ms | 0.140 s | 0.146 s |
+| The DIIS step | 0.5 ms | 0.027 s | 0.028 s |
+| The copies | 2.1 ms | 0.114 s | 0.120 s |
+| An iteration, the mean of the second to the fourth | 81.1 ms | 6.643 s | 4.248 s |
+| The start and the step's setup | 48.5 ms | 0.618 s | 0.593 s |
+| Four iterations; the trace's step `run`; unattributed | 296.0 ms; 344.4 ms; 0.0 % | 26.08 s; 26.70 s; 0.0 % | 16.38 s; 16.98 s; 0.0 % |
+| The step's `run`, four iterations, no trace | 333.6 ms | 26.63 s | 16.53 s |
+| Converged: iterations; the step's `run` | 16; 1.190 s | 24; 159.68 s | 24; 99.15 s |
+| E_corr, converged | −0.822590748298 Eh | −2.397524796133 Eh | −2.397524796133 Eh |
+
+The first iteration has no dress phase, the start's being its, and is
+left out of the mean. The traced runs' `run` was within 3.3 % of the plain runs', and the
+two tetracene grants converge to the same E_corr to the digit.
+
+The ladder's block width, from its scopes in `timing.json` (all four
+tasks' rows summed, a turn's mean), at the narrowest grant each molecule
+takes and up to the width's bound, `o`:
+
+| Molecule | Grant | Ladder block | A turn's ladder |
+|---|---|---|---|
+| Benzene | the least, 107 MB | 12, `B̃_vv` streamed | 22.3 ms |
+| Benzene | 150 MB; 400 MB; the default, 2 GiB | 15, resident | 13.5 ms; 13.5 ms; 15.4 ms |
+| Tetracene | the default, the least: 5.66 GB | 31, resident | 1.337 s |
+| Tetracene | 8 GB; 12 GB; 18 GB | 42, resident | 1.301 s; 1.313 s; 1.318 s |
+
+What the rows say:
+
+- **The ladder runs near the card's fp64 rate and its width does not
+  move it.** Tetracene's ladder is about 1.5e13 flops a turn, the tiles'
+  `n_aux v⁴` and the contraction's `o² v⁴`, each times `1 + w / v` for the
+  diagonal pairs: 11 TFLOP/s in 1.34 s, of the A100's 19.5 with its fp64
+  tensor cores. 31 virtuals a block is within 3 % of 42, so the default is
+  a bound that is not the slow end; only benzene's streamed `B̃_vv`, at a
+  grant no default gives, is.
+- **At tetracene the default grant is the residual phase's slow end.**
+  The default is the least, 5.66 GB, which leaves the residual phase one
+  occupied orbital a block: 3.88 s of a 6.64 s iteration, 58 %. At 8 GB
+  its blocks are 26 orbitals and at 12 GB all 42, and the phase takes
+  1.42 s, the iteration 4.25 s and the converged run 99 s against 160 s.
+  The default's `max(2 GiB, the least)` suits benzene, whose 2 GiB holds
+  every block whole, and not a molecule whose resident set is most of the
+  grant (#3224).
+- **The dress phase matters**: 0.47 s of tetracene's 4.25 s at 12 GB,
+  11 %, and benzene's largest phase, 44 % of its iteration. It dresses
+  each aux row by dense `1 ± t`, `2 n_mo³` a row in two small gemms (1402
+  launches a batch of 701 rows), where "The dressing"'s block formulas
+  are about `n_mo² o` (#3225).
+- **The host's sum is the next**: 0.67–0.75 s a turn on tetracene, 16 %
+  at 12 GB, for the ladder's gather and Ω over three `o² v²` arrays on
+  one host thread (#3226).
+- **The update, the DIIS step and the copies are small**: together 0.29 s
+  of tetracene's iteration, 7 %, each copy near the link's 23 GB/s.
+
 ## Where the code goes
 
 | Piece | Where |
