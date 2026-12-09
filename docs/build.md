@@ -106,7 +106,7 @@ tests (the fake handle kind, error codes and contracts) need no GPU, and
 with it missing.
 Only `fb-recipes`, `fb-integrals-sys`, `fb-localization-sys`,
 `fb-core-gpu`, `fb-integrals`, `fb-orbital-opt`, `fb-scf`, `fb-mp2`,
-`fb-ci` and `fb-steps` always
+`fb-ci`, `fb-mcscf` and `fb-steps` always
 link (`fb-doc-check`'s `doc_lists.rs` holds these two lists to the package
 graph). Use a separate `CARGO_TARGET_DIR` per backend: each `build.rs`
 bakes the library's path into the rpath.
