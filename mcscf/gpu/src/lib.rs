@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fock;
+pub mod gradient;
 pub mod hessian;
 pub mod orbital_pairs;
 pub mod relaxed_hessian;

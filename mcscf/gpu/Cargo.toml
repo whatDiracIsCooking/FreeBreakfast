@@ -1,6 +1,6 @@
 [package]
 name = "fb-mcscf"
-description = "mcscf/gpu: the CASSCF's orbital side on gpu0: the packed order of the non-redundant orbital pairs (core-active, core-virtual, active-virtual), pack and unpack between it and the full nmo x nmo matrix, the rotation exp(kappa) of a full real antisymmetric kappa by one syevd, and the energy, the inactive, active and generalized Fock matrices and the orbital gradient at fixed orbitals and RDMs over the SCF's EriManager, the orbital Hessian at fixed CI and with the CI relaxed through fb-ci's sigma and RDMs, and the two-step state-averaged CASSCF loop over fb-orbital-opt's TRAH"
+description = "mcscf/gpu: the CASSCF's orbital side on gpu0: the packed order of the non-redundant orbital pairs (core-active, core-virtual, active-virtual), pack and unpack between it and the full nmo x nmo matrix, the rotation exp(kappa) of a full real antisymmetric kappa by one syevd, and the energy, the inactive, active and generalized Fock matrices and the orbital gradient at fixed orbitals and RDMs over the SCF's EriManager, the orbital Hessian at fixed CI and with the CI relaxed through fb-ci's sigma and RDMs, and the two-step state-averaged CASSCF loop over fb-orbital-opt's TRAH, and the state-specific gradient's densities, store and Coulomb pairs through one EriManager::gradient_stores pass"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
