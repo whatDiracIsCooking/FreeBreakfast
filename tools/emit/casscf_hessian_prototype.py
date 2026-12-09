@@ -33,6 +33,18 @@ second-derivative integrals, held against the dense Gamma^AO form; the
 cross term is the J pairs, the core-exchange sides and the active Gram
 matrix, held against the dense r^x Gamma^AO r^y.
 
+The dipole derivative: a perturbation is generic, a nuclear coordinate or
+a field component F_c, H -> H - mu_c F_c (mu = -r an electron's dipole about
+the frame's origin). A field's I^F is (h^F, 0), h^F = C^T r_c C: no
+two-electron part, no connection. Every per-perturbation quantity (e^F,
+G^F, lambda^F, I^F z, the eliminated pairs' coupling) is the coordinates'
+code at I^F, and E_xF is the dipole's gradient integrals at D plus
+2 <h^F D, tau^x>; the Hessian's own sum over the 3 n_atom + 3 columns gives
+d2E/dx dF_c in its field block, and d mu_c / dx = Z_A delta_kc - d2E/dx dF_c.
+It is held against a Richardson central difference (F = 2.5e-4 and 5e-4 a.u.)
+of the same analytic relaxed gradient at H - mu . F, re-solved at every
+field point. F = 2.5e-4 and 5e-4, not 1e-3 and 2e-3: see FIELD_STEP.
+
 Cases:
 
 1. The stretched C1 water, CAS(4,4), 6-31G / cc-pVDZ-JKFIT: state-specific;
@@ -119,10 +131,19 @@ THIRD_STEP = 2e-2
 MAX_STEP = 0.2
 SADDLE_STEP = 0.3
 X_STEP = 1e-3
+# The field's step, a.u.: the Richardson difference over 2.5e-4 and 5e-4.
+# At 1e-3 and 2e-3 the three-equal water's roots 1 and 2 stood 3.7e-6 off
+# and the (0.5, 0.5) water's root 1 2.0e-7, the difference's h^4
+# truncation (16 times smaller a halving, down to 8.6e-10 at 1.25e-4): the
+# roots' transition dipoles over gaps of 0.07 and 0.12 Eh turn them into
+# each other within a few 1e-3 a.u. The rounding, the re-solves' 1e-11
+# over the step, stays near 1e-9.
+FIELD_STEP = 2.5e-4
 # The acceptance bars (docs/casscf_hessian.md, "The bars").
 BAR = 1e-7
 EQUAL_PAIR_MISS = 1e-2
 DYNAMIC_MISS = 10 * BAR
+DIPOLE_MISS = 10 * BAR
 ASYMMETRY = 1e-10
 SUM_RULE = 1e-8
 EXACT = 1e-11
@@ -193,17 +214,52 @@ def two_center_second(ipip, ipip_mixed, atoms):
     return out
 
 
+def dipole_first(mol, atoms):
+    """d r_c / dx in the AO basis, (3 n_atom, 3, nao, nao): int1e_irp is
+    <m| r_c nabla_k |n> at 3 c + k, nabla minus the derivative by n's centre."""
+    irp = mol.intor("int1e_irp", comp=9).reshape(3, 3, mol.nao, mol.nao)
+    out = np.zeros((3 * len(atoms), 3, mol.nao, mol.nao))
+    for a, sa in enumerate(atoms):
+        for k in range(3):
+            m = np.zeros((3, mol.nao, mol.nao))
+            m[:, :, sa] = -irp[:, k][:, :, sa]
+            out[3 * a + k] = m + m.transpose(0, 2, 1)
+    return out
+
+
+def dipole_first_difference(case, coords, step=1e-4):
+    """dipole_first's guard: the fourth-order central difference of
+    int1e_r along every coordinate."""
+    out = []
+    for k in range(coords.size):
+        acc = 0.0
+        for s, cf in FOURTH:
+            mol, _ = molecules(case, displaced(coords, k, s * step))
+            acc = acc + cf * mol.intor("int1e_r", comp=3)
+        out.append(acc / step)
+    return np.array(out)
+
+
 class Geometry:
     """The AO and fitted integrals at one geometry and their derivatives to
     `order`; pair space (nao^2, naux), B = T L^-T."""
 
-    def __init__(self, case, coords, order=0):
+    def __init__(self, case, coords, order=0, field=None):
         self.case, self.coords = case, coords
         mol, aux = molecules(case, coords)
         self.mol, self.aux = mol, aux
         nao, naux = mol.nao, aux.nao
         self.nao, self.naux, self.n = nao, naux, 3 * mol.natm
-        self.h = mol.intor("int1e_kin") + mol.intor("int1e_nuc")
+        # A uniform field F couples to the electrons alone, H - mu . F with
+        # mu = -r an electron's dipole about the xyz frame's origin: h gains
+        # F . r, and the nuclei's energy does not change.
+        self.field = np.zeros(3) if field is None else np.asarray(field, float)
+        self.dip = mol.intor("int1e_r", comp=3)
+        self.h = (
+            mol.intor("int1e_kin")
+            + mol.intor("int1e_nuc")
+            + np.einsum("c,cmn->mn", self.field, self.dip)
+        )
         self.s = mol.intor("int1e_ovlp")
         self.t = df.incore.aux_e2(mol, aux, "int3c2e", aosym="s1").reshape(
             nao * nao, naux
@@ -221,7 +277,10 @@ class Geometry:
         mol, aux, nao, naux, n = self.mol, self.aux, self.nao, self.naux, self.n
         ao, ax = slices(mol), slices(aux)
         hcore = scf.RHF(mol).nuc_grad_method().hcore_generator(mol)
-        self.h1 = np.array([hcore(a)[k] for a in range(mol.natm) for k in range(3)])
+        self.dip1 = dipole_first(mol, ao)
+        self.h1 = np.array(
+            [hcore(a)[k] for a in range(mol.natm) for k in range(3)]
+        ) + np.einsum("c,xcmn->xmn", self.field, self.dip1)
         self.s1 = two_center_first(mol.intor("int1e_ipovlp"), ao)
         self.m1 = two_center_first(aux.intor("int2c2e_ip1"), ax)
         ip1 = df.incore.aux_e2(mol, aux, "int3c2e_ip1", aosym="s1", comp=3)
@@ -557,7 +616,10 @@ class Point:
 
     def derivatives(self):
         """I^x: h^x and the fitted (pq|rs)^x in the MO basis plus the
-        tau^x = -S^x/2 one-index transform."""
+        tau^x = -S^x/2 one-index transform; then the three field
+        components' I^F = (h^F, 0), h^F = C^T r_c C = -C^T mu_c C, no
+        two-electron part and no connection: a perturbation is generic, the
+        n coordinates and the three fields its 3 n_atom + 3 columns."""
         geom, c = self.geom, self.c
         nmo, nao = c.shape[1], geom.nao
 
@@ -577,18 +639,21 @@ class Point:
             self.gx.append(g)
             ht, gt = one_index(self.hm, self.gm, self.tau[x])
             self.ix.append((self.hx[x] + ht, g + gt))
+        self.hf = np.array([c.T @ d @ c for d in geom.dip])
+        zero = np.zeros((nmo,) * 4)
+        self.ix += [(h, zero) for h in self.hf]
+        # V_nn does not see the field: the nuclei's dipole is added apart.
+        self.enuc1 = np.concatenate([geom.enuc1, np.zeros(3)])
 
-    # Per-root, one-hot quantities: e^x, g, G^x.
+    # Per-root, one-hot quantities: e^x, g, G^x, over every perturbation.
     def e1(self, w):
         return (
-            np.array(
-                [np.sum(w * self.hmat(ints=self.ix[x])) for x in range(self.geom.n)]
-            )
-            + np.trace(w) * self.geom.enuc1
+            np.array([np.sum(w * self.hmat(ints=ix)) for ix in self.ix])
+            + np.trace(w) * self.enuc1
         )
 
     def gx_of(self, w):
-        return np.array([self.gradient(w, ints=self.ix[x]) for x in range(self.geom.n)])
+        return np.array([self.gradient(w, ints=ix) for ix in self.ix])
 
 
 # --- the weights ------------------------------------------------------------
@@ -720,8 +785,8 @@ def minimum(solver, geom, c, v):
     raise RuntimeError("no minimum of E_SA")
 
 
-def relaxed(solver, ref, coords, jac):
-    geom = Geometry(ref.geom.case, coords, 1)
+def relaxed(solver, ref, coords, jac, field=None):
+    geom = Geometry(ref.geom.case, coords, 1, field)
     point = newton(solver, geom, ref.c, ref.v, jac, RELAX_GRADIENT)
     m = solver.model
     overlap = np.abs(np.diag(point.cs.T @ ref.cs))
@@ -886,6 +951,28 @@ def exy_terms(point, d, g, split=False):
         + out["connection_fock"]
         + out["connection_twice"]
     )
+    return out
+
+
+def exf_terms(point, d):
+    """E_xF at the MO density d, (3 n_atom, 3): the field's second slot of
+    E_xy. h^[xF] = d r_c / dx (the dipole's gradient integrals, against
+    D^AO) and the connection against F^[F] = h^F D, 2 sum F^[F] tau^x;
+    every other term of E_xy is zero at a field (no two-electron part, no
+    S^F, so no tau^F, tau^xF or E^(2)[tau^x, tau^F])."""
+    geom, c = point.geom, point.c
+    one = np.einsum("xcmn,mn->xc", geom.dip1, c @ d @ c.T)
+    fock_f = point.hf @ d
+    return one + 2 * np.einsum("cpq,xpq->xc", fock_f, point.tau)
+
+
+def widen(exy, exf):
+    """The perturbations' explicit block, (3 n_atom + 3)^2: E_xy, E_xF and
+    its transpose; the fields' own block (the polarizability's) is zero,
+    E being linear in h at fixed parameters."""
+    n = exy.shape[0]
+    out = np.zeros((n + 3, n + 3))
+    out[:n, :n], out[:n, n:], out[n:, :n] = exy, exf, exf.T
     return out
 
 
@@ -1256,6 +1343,11 @@ def case_run(case):
         f"rotating pairs {model.thetas}, eliminated {model.equal_pairs}, "
         f"|F| {np.abs(solver.residual(ref)).max():.1e}"
     )
+    ok = report(
+        "d r_c / dx (int1e_irp) vs the difference of int1e_r",
+        np.abs(geom.dip1 - dipole_first_difference(case, geom.coords)).max(),
+        EXACT * 100,
+    )
     a = ref.hessian(wd)
     lo = np.linalg.eigvalsh(a)[0]
     assert lo > 1e-3, ("A is not positive", lo)
@@ -1263,16 +1355,20 @@ def case_run(case):
     # Per-root, one-hot pieces.
     e1 = np.array([ref.e1(model.one_hot(s)) for s in range(nroots)])  # [s, x]
     gx = np.array([ref.gx_of(model.one_hot(s)) for s in range(nroots)])  # [s, x, p]
-    terms = [
-        exy_terms(ref, *model.weighted_rdms(ref.cs, model.one_hot(s)), split=True)
-        for s in range(nroots)
-    ]
-    ok = True
+    rdms = [model.weighted_rdms(ref.cs, model.one_hot(s)) for s in range(nroots)]
+    terms = [exy_terms(ref, *rdm, split=True) for rdm in rdms]
+    # The perturbations: n coordinates, then the three field components.
+    npert = n + 3
     split = max(t["split_off"] for t in terms)
     ok &= report(
         "cross term: J pairs + core-exchange sides + active Gram vs dense", split, EXACT
     )
-    e2 = np.array([t["exy"] for t in terms]) + geom.enuc2  # [s, x, y]
+    e2 = np.array(
+        [
+            widen(t["exy"] + geom.enuc2, exf_terms(ref, rdm[0]))
+            for t, rdm in zip(terms, rdms, strict=True)
+        ]
+    )  # [s, x, y] over every perturbation
 
     roots = case.get("roots", range(nroots))
     results = {}
@@ -1313,7 +1409,9 @@ def case_run(case):
             v[s]
             * (
                 lam.T
-                @ np.array([ref.hvp(model.one_hot(s), lam[:, k]) for k in range(n)]).T
+                @ np.array(
+                    [ref.hvp(model.one_hot(s), lam[:, k]) for k in range(npert)]
+                ).T
             )
             for s in range(nroots)
             if abs(v[s]) > 0
@@ -1321,8 +1419,9 @@ def case_run(case):
         if nroots > 1:
             dz, gz, (zg1, zg2, kz) = z_densities(ref, wd, z)
             zt = exy_terms(ref, dz, gz)
-            lxy = lxy + zt["exy"]
-            lxl = lxl + np.array([ref.hvp(wd, z, ints=ref.ix[x]) for x in range(n)])
+            lxy = lxy + widen(zt["exy"], exf_terms(ref, dz))
+            # I^x z, and at a field I^F z: the averaged product at h^F alone.
+            lxl = lxl + np.array([ref.hvp(wd, z, ints=ix) for ix in ref.ix])
             third = third_action(ref, wd, z, lam)
             lll = lll + third
             ok &= third_check(ref, wd, z, lam, third)
@@ -1369,12 +1468,12 @@ def case_run(case):
         mixed = lxl @ lam
         hess = lxy + mixed + mixed.T + lll
         # The eliminated pairs: 2 H^x_Is H^y_Is / (E_I - E_s).
-        elim = np.zeros((n, n))
+        elim = np.zeros((npert, npert))
         for r, s in model.equal_pairs:
             if root not in (r, s):
                 continue
             other = s if root == r else r
-            hrs = np.array([ref.hmat(ints=ref.ix[x])[root, other] for x in range(n)])
+            hrs = np.array([ref.hmat(ints=ix)[root, other] for ix in ref.ix])
             coupling = hrs + ref.gradient(model.one_hot(root, other)) @ lam
             elim += (
                 2 * np.outer(coupling, coupling) / (energies[root] - energies[other])
@@ -1382,7 +1481,7 @@ def case_run(case):
         hess = hess + elim
         # The same assembled with W' = W'' = 0 (the dynamic case's check).
         if solver.beta is not None:
-            fixed = fixed_weight_hessian(ref, model, wd, gx, e2, a, root, n)
+            fixed = fixed_weight_hessian(ref, model, wd, gx, e2, a, root, npert)
         print(
             f"  root {root}: analytic in {time.time() - t1:.0f} s, u {np.round(u, 6)}"
         )
@@ -1398,8 +1497,9 @@ def fixed_weight_hessian(ref, model, wd, gx, e2, a, root, n):
     nroots = model.nroots
     lam = -np.linalg.solve(a, np.einsum("r,rxp->xp", np.diag(wd), gx).T)
     z = -np.linalg.solve(a, ref.gradient(model.one_hot(root)))
-    hess = e2[root] + exy_terms(ref, *z_densities(ref, wd, z)[:2])["exy"]
-    lxl = gx[root] + np.array([ref.hvp(wd, z, ints=ref.ix[x]) for x in range(n)])
+    dz, gz, _ = z_densities(ref, wd, z)
+    hess = e2[root] + widen(exy_terms(ref, dz, gz)["exy"], exf_terms(ref, dz))
+    lxl = gx[root] + np.array([ref.hvp(wd, z, ints=ix) for ix in ref.ix])
     hl = np.array([ref.hvp(model.one_hot(root), lam[:, k]) for k in range(n)]).T
     mixed = lxl @ lam
     del nroots
@@ -1408,56 +1508,109 @@ def fixed_weight_hessian(ref, model, wd, gx, e2, a, root, n):
 
 def check_roots(solver, ref, a, results):
     """Each root's Hessian against the Richardson difference of its
-    analytic gradient, one re-solve a displacement for every root."""
-    n = ref.geom.n
-    x0 = ref.geom.coords
+    analytic gradient, one re-solve a displacement for every root; then its
+    dipole derivative against the Richardson difference of the same
+    gradient in the field, one re-solve a field point."""
+    geom = ref.geom
+    n = geom.n
+    x0 = geom.coords
     m = solver.model
     ok = True
+
+    def gradients(fd, coords, field, k, cf, step):
+        pt = relaxed(solver, ref, coords, a, field)
+        pt.derivatives()
+        a_pt = (
+            pt.hessian(np.diag(solver.weights(pt))) if m.nroots > 1 else np.eye(m.npar)
+        )
+        for root in results:
+            g, _ = relaxed_gradient(solver, pt, root, a_pt)
+            fd[root][:, k] += cf * g[:n] / step
+
     t1 = time.time()
     fd = {root: np.zeros((n, n)) for root in results}
     for k in range(n):
         for s, cf in FOURTH:
-            pt = relaxed(solver, ref, displaced(x0, k, s * X_STEP), a)
-            pt.derivatives()
-            a_pt = (
-                pt.hessian(np.diag(solver.weights(pt)))
-                if m.nroots > 1
-                else np.eye(m.npar)
-            )
-            for root in results:
-                g, _ = relaxed_gradient(solver, pt, root, a_pt)
-                fd[root][:, k] += cf * g / X_STEP
+            gradients(fd, displaced(x0, k, s * X_STEP), None, k, cf, X_STEP)
     print(f"    {4 * n} re-solves and gradients in {time.time() - t1:.0f} s")
+    t1 = time.time()
+    # The difference at FIELD_STEP and at twice it: their gap over 15 is
+    # the first's error estimate, its truncation being h^4.
+    fdf, fdf2 = ({root: np.zeros((n, 3)) for root in results} for _ in range(2))
+    for c in range(3):
+        for s, cf in FOURTH:
+            for out, h in ((fdf, FIELD_STEP), (fdf2, 2 * FIELD_STEP)):
+                gradients(out, x0, s * h * np.eye(3)[c], c, cf, h)
+    print(f"    24 field re-solves and gradients in {time.time() - t1:.0f} s")
+    # The nuclei's part of d mu_c / dx: Z_A delta_kc; the molecule's charge.
+    nuclei = np.repeat(geom.mol.atom_charges(), 3)[:, None] * np.tile(
+        np.eye(3), (geom.mol.natm, 1)
+    )
+    charge = geom.mol.charge
     for root, (hess, elim, fixed) in results.items():
         diff = fd[root]
+        hxx = hess[:n, :n]
         print(f"  root {root}: max |H| {np.abs(diff).max():.3f}")
         ok &= report(
             "Hessian vs Richardson difference of the analytic gradient",
-            np.abs(hess - diff).max(),
+            np.abs(hxx - diff).max(),
             BAR,
         )
         ok &= report(
             "asymmetry / max |H|",
-            np.abs(hess - hess.T).max() / np.abs(hess).max(),
+            np.abs(hxx - hxx.T).max() / np.abs(hxx).max(),
             ASYMMETRY,
         )
         ok &= report(
             "sum over atoms per axis",
-            np.abs(hess.reshape(n, n // 3, 3).sum(axis=1)).max(),
+            np.abs(hxx.reshape(n, n // 3, 3).sum(axis=1)).max(),
             SUM_RULE,
         )
-        if np.abs(elim).max() > 0:
+        if np.abs(elim[:n, :n]).max() > 0:
             ok &= report(
                 "without the eliminated pair term, miss",
-                np.abs(hess - elim - diff).max(),
+                np.abs(hxx - elim[:n, :n] - diff).max(),
                 EQUAL_PAIR_MISS,
                 above=True,
             )
         if fixed is not None:
             ok &= report(
                 "with W' = W'' = 0, miss",
-                np.abs(fixed - diff).max(),
+                np.abs(fixed[:n, :n] - diff).max(),
                 DYNAMIC_MISS,
+                above=True,
+            )
+        # d mu_c / dx = Z_A delta_kc - d2E / dx dF_c, the field the second slot.
+        dmu = nuclei - hess[:n, n:]
+        dmu_fd = nuclei - fdf[root]
+        print(
+            f"  root {root}: max |d mu / dx| {np.abs(dmu).max():.3f} e, "
+            f"the slots' asymmetry {np.abs(hess[:n, n:] - hess[n:, :n].T).max():.1e}, "
+            f"the field difference's error estimate "
+            f"{np.abs(fdf[root] - fdf2[root]).max() / 15:.1e}"
+        )
+        ok &= report(
+            "dipole derivative vs Richardson difference in the field (e)",
+            np.abs(dmu - dmu_fd).max(),
+            BAR,
+        )
+        ok &= report(
+            "dipole derivative's sum over atoms less the charge (e)",
+            np.abs(dmu.reshape(n // 3, 3, 3).sum(axis=0) - charge * np.eye(3)).max(),
+            SUM_RULE,
+        )
+        if np.abs(elim[:n, n:]).max() > 0:
+            ok &= report(
+                "dipole derivative without the eliminated pair term, miss",
+                np.abs(hess[:n, n:] - elim[:n, n:] - fdf[root]).max(),
+                DIPOLE_MISS,
+                above=True,
+            )
+        if fixed is not None:
+            ok &= report(
+                "dipole derivative with W' = W'' = 0, miss",
+                np.abs(fixed[:n, n:] - fdf[root]).max(),
+                DIPOLE_MISS,
                 above=True,
             )
     return ok
