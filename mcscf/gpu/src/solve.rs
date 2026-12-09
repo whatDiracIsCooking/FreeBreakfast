@@ -34,8 +34,7 @@
 //!    `C exp(κ(x))` ([`rotation::exp`]). An accepted trial sets the radius
 //!    by [`updated`] from the ratio of the actual change to the model's
 //!    `q`, which carries no factor: g and H̃ are the energy's own
-//!    derivatives in the packed pairs. A `q` under the rise's 1e-11 is the
-//!    energy's noise, and its ratio leaves the radius.
+//!    derivatives in the packed pairs.
 //!
 //! **Dynamic weights are held through a macro iteration**: a trial is
 //! judged at the weights its step was taken at, and an accepted one sets
@@ -788,12 +787,7 @@ impl Tenants<'_> {
                 self.rotate(held, &pairs, (n, m), s_new.t, c)?;
                 continue;
             }
-            // A ratio of two changes at the energy's noise is noise, and
-            // leaves the radius: near convergence it would shrink the radius
-            // to a step whose length is itself at rounding.
-            if let (Some(_), Some((s_last, _))) = (accepted, step)
-                && s_last.predicted.abs() > ENERGY_RISE
-            {
+            if let (Some(_), Some((s_last, _))) = (accepted, step) {
                 let ratio = change / s_last.predicted;
                 radius = updated(radius, &s_last, ratio);
                 record.trust_radius = radius;
