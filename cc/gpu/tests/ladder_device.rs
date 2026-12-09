@@ -4,7 +4,9 @@
 //! two virtuals with `B̃_vv` resident and streamed and the phase dealt over
 //! two logical GPUs of one card, against the widest one-GPU run; a deal
 //! that leaves the second GPU no task against the one-GPU run, exactly;
-//! and, with no device, a grant a byte under the least refused and a deal
+//! `Ω^lad` formed on gpu0, its share run into it and the other GPU's
+//! slices placed there, against the host's gather of the same deal,
+//! exactly; and, with no device, a grant a byte under the least refused and a deal
 //! covering every element once.
 
 #![allow(
@@ -179,6 +181,78 @@ impl Cards<'_> {
         let mut omega = vec![f64::NAN; o * o * v * v];
         phase.gather(&slices, &mut omega);
         omega
+    }
+
+    /// `Ω^lad` of `phase` dealt over the first `n` GPUs, formed on gpu0
+    /// and read back: gpu0's share run into it
+    /// ([`LadderPhase::run_share_into`]), every other GPU's slices down,
+    /// then up to gpu0 and placed there ([`LadderPhase::gather_rest`]).
+    /// `Ω^lad`, every buffer and the host's slices start as NaN, gpu0's
+    /// tasks' host ends among them, so an element no task wrote or one
+    /// placed from the wrong GPU's slices shows.
+    fn ladder_on_gpu0(&mut self, phase: &LadderPhase, n: usize, b_vv: &[f64]) -> Vec<f64> {
+        let (_, o, v) = DIMS;
+        let budget = &self.budget;
+        let mut omega = budget.device::<f64>(0, o * o * v * v);
+        self.held[0].0.stream().fill(&mut omega, 0xFF).unwrap();
+        let mut slices = vec![f64::NAN; phase.slices_len()];
+        let dealt = phase.deal(n, &mut slices);
+        let mut into = Some(&mut omega);
+        let work: Vec<_> = (self.held.iter_mut().take(n).zip(dealt).enumerate())
+            .map(|(k, ((held, ring, t2), tasks))| {
+                let held = &mut **held;
+                let mut scratch = budget.device::<f64>(k, phase.device_len().max(1));
+                held.stream().fill(&mut scratch, 0xFF).unwrap();
+                let mut staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
+                let mut landing = budget.pinned::<f64>(k, phase.landing_len().max(1));
+                staging.fill(f64::NAN);
+                landing.fill(f64::NAN);
+                let to = if k == 0 { into.take() } else { None };
+                (k, held, ring, t2, scratch, staging, landing, tasks, to)
+            })
+            .collect();
+        fan_out(
+            work,
+            |(k, held, ring, t2, mut scratch, staging, landing, mut tasks, to)| {
+                let vv = Vv::Host(b_vv);
+                match to {
+                    Some(omega) => drop(phase.run_share_into(
+                        (k, n),
+                        held,
+                        ring,
+                        staging,
+                        vv,
+                        &*t2,
+                        &mut scratch,
+                        omega,
+                    )?),
+                    None => drop(phase.run_share(
+                        (k, n),
+                        held,
+                        ring,
+                        staging,
+                        landing,
+                        vv,
+                        &*t2,
+                        &mut scratch,
+                        &mut tasks,
+                    )?),
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let gpu0 = &*self.held[0].0;
+        let rest = device_on(budget, 0, gpu0.stream(), &slices);
+        phase.gather_rest(gpu0, n, &rest, &mut omega).unwrap();
+        let down = budget.pinned::<f64>(0, omega.len());
+        let got = gpu0
+            .stream()
+            .download(down, &omega)
+            .unwrap()
+            .sync()
+            .unwrap();
+        got.to_vec()
     }
 }
 
@@ -357,6 +431,40 @@ fn a_deal_that_leaves_the_second_gpu_no_task_is_the_one_gpu_run() {
             a.to_bits() == b.to_bits() && a.is_finite(),
             "element {at}: {b} on two GPUs, {a} on one"
         );
+    }
+}
+
+/// `Ω^lad` formed on gpu0 is the host's gather of the same deal, bit for
+/// bit, on one GPU and dealt over two logical GPUs of one card, at the
+/// widest blocks, blocks of two (resident) and of one (streamed): each
+/// task's slice is the same gemm and contraction on the same GPU either
+/// way, and the host's gather and gpu0's placing are copies of it, the
+/// mirror's the same permutation of its elements. Every element must be
+/// written: `Ω^lad` starts as NaN.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ladder_formed_on_gpu0_is_the_hosts_gather_exactly() {
+    let (q, o, v) = DIMS;
+    let (b_vv, t2) = inputs(DIMS);
+    let (ledger, gpus) = two_gpus();
+    let mut cards = cards(&ledger, &gpus, &t2);
+    for (width, resident) in [(5, true), (2, true), (1, false)] {
+        let phase = if width == 5 {
+            LadderPhase::new(q, o, v, usize::MAX).unwrap()
+        } else {
+            LadderPhase::new(q, o, v, grant(width, resident)).unwrap()
+        };
+        assert_eq!((phase.width(), phase.resident()), (width, resident));
+        for n in [1, 2] {
+            let want = cards.ladder(&phase, n, &b_vv, false);
+            let got = cards.ladder_on_gpu0(&phase, n, &b_vv);
+            for (at, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert!(
+                    g.to_bits() == w.to_bits() && g.is_finite(),
+                    "width {width}, {n} GPU(s), element {at}: {g} on gpu0, {w} on the host"
+                );
+            }
+        }
     }
 }
 

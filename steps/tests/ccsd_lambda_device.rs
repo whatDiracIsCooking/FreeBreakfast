@@ -21,10 +21,13 @@
 //! - **Between placements, 1e-8** in λ's largest difference, two logical
 //!   GPUs of one card and the narrowest blocks `[ccsd] mem_per_gpu`
 //!   allows against the plain run, each converged to 1e-9: each slice is
-//!   one task's and the host adds in a fixed order, so only the stopping
+//!   one task's and gpu0 adds in a fixed order, so only the stopping
 //!   points differ. No bitwise check.
 //! - **The round trip, exactly**: λ written, then loaded by a second run
 //!   with no iteration, bit for bit.
+//!
+//! And where the step's `run` goes, by stage (`docs/ccsd_gradient.md`,
+//! "Λ"; `docs/diagnostics.md`, "Scopes"): its rows, held to no bar.
 
 #![allow(
     clippy::disallowed_macros,
@@ -35,7 +38,7 @@
 mod common;
 
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
+use fb_core_gpu::flow::{Bus, ScopeTime};
 use fb_steps::{CcsdLambdaStep, CcsdStep, Config, Run, run};
 use serde_json::Value;
 
@@ -221,4 +224,81 @@ fn lambda_round_trips_with_no_iteration() {
     assert_eq!(bits(a.l2()), bits(b.l2()));
     assert_eq!(a.iterations(), b.iterations(), "the record's count");
     assert_eq!(a.convergence(), b.convergence(), "the record's update");
+}
+
+/// A Λ turn's stages on gpu0's thread, in order: gpu0's rows stay where g
+/// is summed, so it brings nothing down.
+const ON_GPU0: [&str; 4] = ["ladder", "lambda", "density", "lambda1"];
+
+/// A Λ turn's stages on another GPU's thread, in order.
+const ON_ANOTHER: [&str; 5] = ["ladder", "lambda", "density", "download", "lambda1"];
+
+/// The `ccsd_lambda` step says where its `run` went: its rows `start`
+/// once, a `turn` and an `update` each iteration; a turn's stages on
+/// each GPU's thread and its `sum` on the step's; an update's `jacobi`,
+/// `diis` and `download` on the step's; each parent holding its
+/// children's time on one thread, and the three no more than the step's
+/// `run`. Water on two logical GPUs of the card under `sync_stages`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_lambda_turn_reports_its_stages() {
+    let _card = common::hold_the_card();
+    let mut config = lambda(0);
+    config.resources.devices = Vec::from([0, 0]);
+    config.sync_stages = true;
+    let run = ran(config);
+    let iterations = run.plan.output(CcsdLambdaStep).iterations() as u64;
+    assert!(iterations > 1, "the iteration takes more than one turn");
+    let time = (run.steps.iter())
+        .find(|t| t.name == "ccsd_lambda")
+        .expect("ccsd_lambda ran");
+    let total = |rows: &[&ScopeTime]| -> std::time::Duration { rows.iter().map(|r| r.total).sum() };
+    let names = |rows: &[&ScopeTime]| -> Vec<&str> { rows.iter().map(|r| r.name).collect() };
+    let under = |parent: Option<usize>, gpu: Option<usize>| -> Vec<&ScopeTime> {
+        (time.scopes.iter())
+            .filter(|r| r.parent == parent && r.gpu == gpu)
+            .collect()
+    };
+    let at = |name: &str| -> usize {
+        (time.scopes.iter())
+            .position(|r| r.parent.is_none() && r.name == name)
+            .unwrap_or_else(|| panic!("no top-level row {name}"))
+    };
+    let top = under(None, None);
+    assert_eq!(names(&top), ["start", "turn", "update"], "the step's rows");
+    let counts: Vec<u64> = top.iter().map(|r| r.count).collect();
+    assert_eq!(counts, [1, iterations, iterations], "start, turns, updates");
+    assert!(total(&top) <= time.run, "the step's rows within its run");
+
+    let (turn, update) = (at("turn"), at("update"));
+    let host = under(Some(turn), None);
+    assert_eq!(names(&host), ["sum"], "a turn's step-thread stages");
+    for (gpu, want) in [(0, &ON_GPU0[..]), (1, &ON_ANOTHER[..])] {
+        let on = under(Some(turn), Some(gpu));
+        assert_eq!(names(&on), want, "a turn's stages on GPU {gpu}");
+        assert!(
+            on.iter().all(|r| r.count == iterations),
+            "each closed once a turn on GPU {gpu}"
+        );
+        assert!(
+            total(&host) + total(&on) <= top[1].total,
+            "a turn holds its stages on GPU {gpu}"
+        );
+    }
+    let stages = under(Some(update), None);
+    assert_eq!(
+        names(&stages),
+        ["jacobi", "diis", "download"],
+        "an update's stages"
+    );
+    assert!(
+        stages.iter().all(|r| r.count == iterations),
+        "each closed once an update"
+    );
+    assert!(total(&stages) <= top[2].total, "an update holds its stages");
+    println!(
+        "ccsd_lambda: run {:.3?} over {iterations} iterations, its rows {:.3?}",
+        time.run,
+        total(&top)
+    );
 }

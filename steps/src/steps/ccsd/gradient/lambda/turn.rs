@@ -4,25 +4,40 @@
 //! the amplitudes, `u` and `λ = t`, and on gpu0 Φ, for the host's `F′ =
 //! F̃ ∓ Φ`, then F̃'s blocks up to every GPU. A turn: on every GPU Λ2's
 //! ladder (the ladder phase over `B̃_vv` with its virtual indices
-//! exchanged, λ2 in `t2`'s place), the Λ phase's rows and the density
-//! phase's ladder part of Γ̃3; on the host their gathers; on every GPU
-//! Λ1's residual by aux batch; on the host g1 into the result and
-//! `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ`; on gpu0 the Jacobi update and DIIS over
-//! `[λ2, λ1]`, λ then down for the next turn's upload to every other GPU.
+//! exchanged, λ2 in `t2`'s place; gpu0's share straight into g), the Λ
+//! phase's rows and the density phase's ladder part of Γ̃3; on every GPU
+//! Λ1's residual by aux batch; on the host g1; on gpu0
+//! `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ` with g1 beside it, then the Jacobi update
+//! and DIIS over `[λ2, λ1]`, λ then down for the next turn's upload to
+//! every other GPU. On one GPU nothing of g2 crosses the link.
 //!
-//! **The host waits** are the amplitude step's: each GPU's rows down
-//! before the host's gather, Λ1's shares down before g1, and gpu0's λ
-//! down before the next turn reads it, each one read of joined downloads
-//! after the GPU's last enqueue (`fb_core_gpu::turn_read!`); the phases'
-//! rings wait on their own copies inside them.
+//! **The host waits** are the amplitude step's: each other GPU's rows
+//! down before they go up to gpu0, and gpu0's copies up (g1, and the
+//! other GPUs' slices and rows) before their pinned ends are reused, and
+//! gpu0's update and λ down before the next turn reads them, each one read
+//! of joined copies after the GPU's last enqueue
+//! (`fb_core_gpu::turn_read!`); the phases' rings wait on their own copies
+//! inside them.
+//!
+//! **Its scopes** (`docs/diagnostics.md`, "Scopes"): `start`; a `turn`
+//! each iteration, holding on each GPU's thread `ladder` (with λ's upload
+//! on another GPU than gpu0), `lambda`, `density`, on another GPU than
+//! gpu0 `download` (its rows, read), and `lambda1` (Λ1's batches, their
+//! g1 shares read), then on gpu0 `sum` (g1 gathered and up, the other
+//! GPUs' slices and rows up and placed, and g); and its `update` on gpu0,
+//! holding `jacobi`, `diis` and `download` (the update, λ and the ring's
+//! flag, read). Each but `update` is a stage ended over the streams it
+//! ran on; `steps/tests/ccsd_lambda_device.rs` keeps the rows.
+//!
+//! The sum on gpu0 and the update are `gpu0.rs`'s.
 
 use fb_cc::ccsd::Vv;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
-use fb_core_gpu::device::{part, split_at_mut};
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, View, fan_out};
-use fb_core_gpu::turn_read;
-use fb_recipes::diis::{Diis, Spins};
+use fb_core_gpu::{scope, turn_read};
+use fb_recipes::diis::Diis;
 
 use super::cut::{Gpu0, OnGpu, Phases, Work, gpu_of, gpu0_of, layout_of};
 use super::{CcsdLambdaOutput, CcsdLambdaStep};
@@ -30,6 +45,7 @@ use crate::bus::MainBus;
 use crate::steps::ccsd::CcsdStep;
 use crate::steps::ccsd::buffers::{home, up_at};
 use crate::steps::ccsd::cut::Cut;
+use crate::steps::ccsd::scopes::everywhere;
 use crate::steps::ccsd::turn::ring_of;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
@@ -87,29 +103,33 @@ pub(super) fn iterate(
         store: [store.oo(), store.vo(), store.vv()],
     };
     let CcsdLambdaOutput { l1, l2, work, .. } = out;
+    let stage = scope!("start");
     ctx.h_mo(held, view, &mut zero, work)?;
     ctx.dress(held, streams, &mut gpus, ccsd.t1(), work)?;
     ctx.start(held, &mut gpus, &mut zero, work, (ccsd.t1(), ccsd.t2()))?;
+    everywhere(stage, held, streams)?;
     l1.copy_from_slice(ccsd.t1());
     l2.copy_from_slice(ccsd.t2());
     let mut diis = Diis::new(space);
     let mut last = (f64::NAN, f64::NAN);
     let mut ended = None;
     for iteration in 1..=options.max_iterations {
+        let stage = scope!("turn");
         ctx.turn(
             held,
             streams,
             &mut gpus,
+            &mut zero,
             work,
             iteration == 1,
             (&l1[..], &l2[..]),
         )?;
+        everywhere(stage, held, streams)?;
         last = ctx.update(
             held,
             &mut gpus,
             &mut zero,
             &mut diis,
-            work,
             (&mut l1[..], &mut l2[..]),
         )?;
         log::debug!(
@@ -146,42 +166,56 @@ pub(super) struct Context<'a> {
 
 impl Context<'_> {
     /// On every GPU, with λ up from the host past the first turn on
-    /// another GPU than gpu0: Λ2's ladder, the Λ phase's rows and the
-    /// density phase's ladder part; on the host their gathers; then on
-    /// every GPU Λ1's shares; on the host g1 and `g = t̄^lad + Ŝ^Λ + P
-    /// Ŝ^Λ` into the slices' buffer.
+    /// another GPU than gpu0: Λ2's ladder, gpu0's share straight into
+    /// g's buffer, the Λ phase's rows, kept on gpu0 and down from every
+    /// other GPU, and the density phase's ladder part; then on every GPU
+    /// Λ1's shares; on the host g1; and on gpu0
+    /// `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ` with g1 ([`sum`](Context::sum)).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the turn's GPUs, buffers and multipliers"
+    )]
     fn turn(
         &self,
         held: &mut Held<'_>,
         streams: &StepStreams,
         gpus: &mut [OnGpu<'_>],
+        zero: &mut Gpu0<'_>,
         work: &mut Work,
         first: bool,
         (l1, l2): (&[f64], &[f64]),
     ) -> Status {
         let (c, p) = (&self.cut, &self.p);
-        let (len2, ov, column) = (c.l2(), c.o * c.v, c.column());
+        let (len2, ov) = (c.l2(), c.o * c.v);
         let at = up_at(c);
         let Work {
             vv,
             exchanged,
             slices,
-            ladder,
-            residual,
             lad,
             g1,
             h,
             ..
         } = work;
         let (vv, exchanged, h): (&[f64], &[f64], &[f64]) = (vv, exchanged, h);
-        let dealt = p.ladder.deal(self.n, &mut slices[..len2]);
+        let dealt = p.ladder.deal(self.n, slices);
         let rows = p.density.deal_ladder(self.n, lad);
+        // gpu0's ladder share lands in g's head.
+        let mut lands = Some(part_mut(&mut zero.omega, 0, len2));
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(streams.gpus())
             .zip(gpus.iter_mut())
             .zip(dealt.into_iter().zip(rows))
+            .map(|(item, dealt)| {
+                let to = if item.0.0.gpu() == GPU0 {
+                    lands.take()
+                } else {
+                    None
+                };
+                (item, dealt, to)
+            })
             .collect();
-        fan_out(items, |(((gpu, its), on), (mut tasks, mut rows))| {
+        fan_out(items, |(((gpu, its), on), (mut tasks, mut rows), to)| {
             let (k, ring) = (gpu.gpu(), ring_of(its)?);
             let lambda = if k > GPU0 && !first {
                 let mut h = home(&mut on.h_amps)?;
@@ -193,19 +227,39 @@ impl Context<'_> {
             };
             let t2 = part(&on.amps, 0, len2);
             let (l2d, l1d) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
-            let (staging, landing) = (home(&mut on.h_stage)?, home(&mut on.h_land)?);
+            let staging = home(&mut on.h_stage)?;
             let share = (k, self.n);
-            let (staging, landing) = (p.ladder).run_share(
-                share,
-                gpu,
-                ring,
-                staging,
-                landing,
-                Vv::Host(exchanged),
-                &l2d,
-                &mut on.phases,
-                &mut tasks,
-            )?;
+            let stage = scope!("ladder");
+            let vv_x = Vv::Host(exchanged);
+            let staging = match to {
+                Some(mut omega) => (p.ladder).run_share_into(
+                    share,
+                    gpu,
+                    ring,
+                    staging,
+                    vv_x,
+                    &l2d,
+                    &mut on.phases,
+                    &mut omega,
+                )?,
+                None => {
+                    let (staging, landing) = (p.ladder).run_share(
+                        share,
+                        gpu,
+                        ring,
+                        staging,
+                        home(&mut on.h_land)?,
+                        vv_x,
+                        &l2d,
+                        &mut on.phases,
+                        &mut tasks,
+                    )?;
+                    on.h_land = Some(landing);
+                    staging
+                }
+            };
+            stage.end([gpu.stream(), ring.stream()])?;
+            let stage = scope!("lambda");
             let block = |i: usize| part(&on.up, at[i].0, at[i].1);
             let staging = (p.lambda).run_share(
                 share,
@@ -220,12 +274,14 @@ impl Context<'_> {
                 &mut on.phases,
                 &mut on.out,
             )?;
+            stage.end([gpu.stream(), ring.stream()])?;
+            let stage = scope!("density");
             let (staging, landing) = (p.density).run_ladder_share(
                 share,
                 gpu,
                 ring,
                 staging,
-                landing,
+                home(&mut on.h_land)?,
                 vv,
                 &t2,
                 &l2d,
@@ -233,6 +289,12 @@ impl Context<'_> {
                 &mut rows,
             )?;
             (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            stage.end([gpu.stream(), ring.stream()])?;
+            // gpu0's rows stay where g is summed; the rest come down.
+            if k == GPU0 {
+                return Ok(());
+            }
+            let stage = scope!("download");
             let down = gpu.stream().download(home(&mut on.h_out)?, &on.out)?;
             let h_out = match lambda {
                 Some(copy) => {
@@ -243,15 +305,8 @@ impl Context<'_> {
                 None => turn_read!(down)?,
             };
             on.h_out = Some(h_out);
-            Ok(())
+            stage.end([gpu.stream()])
         })?;
-        p.ladder.gather(&slices[..len2], ladder);
-        let shares: Option<Vec<&[f64]>> = (gpus.iter())
-            .map(|on| on.h_out.as_deref().map(|h| &h[..column]))
-            .collect();
-        let shares = shares
-            .ok_or_else(|| Error::config("the ccsd_lambda step's results are held by a copy"))?;
-        p.lambda.gather(&shares, residual);
         let lad: &[f64] = lad;
         let dealt = p.density.deal_lambda(self.n, g1);
         let items: Vec<_> = (held.all_gpus().into_iter())
@@ -261,6 +316,7 @@ impl Context<'_> {
             .collect();
         fan_out(items, |(((gpu, its), on), mut tasks)| {
             let (k, ring) = (gpu.gpu(), ring_of(its)?);
+            let stage = scope!("lambda1");
             let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
             let (l2d, l1d) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
             let (staging, landing) = (p.density).run_lambda_share(
@@ -280,96 +336,11 @@ impl Context<'_> {
                 &mut tasks,
             )?;
             (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-            Ok(())
+            stage.end([gpu.stream(), ring.stream()])
         })?;
-        p.density.gather_lambda(g1, &mut residual[len2..]);
-        p.residual.omega(ladder, residual, slices);
-        Ok(())
-    }
-
-    /// On gpu0: g (the slices' buffer) up, the Jacobi update `λ += g / D`,
-    /// DIIS over `[λ2, λ1]`, λ and the ring's flag read into `l1` and
-    /// `l2`, the ring restarted at the update's scale where its subspace
-    /// was singular. The update's largest element and 2-norm, from g and
-    /// the orbital energies on the host.
-    fn update(
-        &self,
-        held: &mut Held<'_>,
-        gpus: &mut [OnGpu<'_>],
-        zero: &mut Gpu0<'_>,
-        diis: &mut Diis,
-        work: &Work,
-        (l1, l2): (&mut [f64], &mut [f64]),
-    ) -> Result<(f64, f64)> {
-        let (c, p) = (&self.cut, &self.p);
-        let (o, v, len2, column) = (c.o, c.v, c.l2(), c.column());
-        let found = self.measure(&work.slices);
+        let stage = scope!("sum");
         let gpu = held.gpu(GPU0);
-        let on = &mut gpus[GPU0];
-        let mut h = home(&mut on.h_out)?;
-        h[..column].copy_from_slice(&work.slices);
-        let up = gpu.stream().upload(&mut zero.omega, h)?;
-        {
-            let (mut l2d, mut l1d) = split_at_mut(&mut on.lam, len2);
-            let e = up_at(c)[6].0;
-            let (e_occ, e_vir) = (part(&on.up, e, o), part(&on.up, e + o, v));
-            (p.residual).update(gpu, &e_occ, &e_vir, &mut zero.omega, &mut l1d, &mut l2d)?;
-        }
-        let turn = diis.advance();
-        // The ring has no energy half, so the energy it is handed is not
-        // read.
-        let unread = part(&zero.phi, 0, 1);
-        (zero.ring).extrapolate(
-            gpu,
-            column,
-            turn,
-            (&on.lam, &zero.omega),
-            (Spins::Closed(&on.lam), &unread),
-            &mut zero.star,
-        )?;
-        gpu.stream().copy_device(&mut on.lam, &zero.star)?;
-        let lam = gpu.stream().download(home(&mut on.h_amps)?, &on.lam)?;
-        let flag = gpu
-            .stream()
-            .download(home(&mut zero.h_singular)?, &zero.ring.singular)?;
-        let ((h_lam, h_flag), h_out) = turn_read!(lam.join(flag)?.join(up)?)?;
-        l2.copy_from_slice(&h_lam[..len2]);
-        l1.copy_from_slice(&h_lam[len2..column]);
-        if h_flag[0] != 0 && found.1 > 0.0 {
-            // The solve's pivot test is absolute and the Gram is squares
-            // of the updates: restart at the update's scale, as the
-            // amplitudes' ring does.
-            log::info!("step 'ccsd_lambda': the DIIS subspace is singular; restarting it");
-            diis.reset(1.0 / found.1);
-        }
-        zero.h_singular = Some(h_flag);
-        (on.h_amps, on.h_out) = (Some(h_lam), Some(h_out));
-        Ok(found)
-    }
-
-    /// The Jacobi update `g / D` of `g`, `[g2, g1]`, over the active
-    /// orbitals' energies, `D_ij^ab = ε_i + ε_j − ε_a − ε_b` and `D_i^a =
-    /// ε_i − ε_a`: its largest element's magnitude and its 2-norm.
-    fn measure(&self, g: &[f64]) -> (f64, f64) {
-        let c = &self.cut;
-        let (f, o, v) = (c.f, c.o, c.v);
-        let (occ, vir) = (&self.eps[f..f + o], &self.eps[f + o..f + o + v]);
-        let (g2, g1) = g.split_at(c.l2());
-        let mut largest = 0.0_f64;
-        let mut squares = 0.0;
-        let mut add = |x: f64| {
-            largest = largest.max(x.abs());
-            squares += x * x;
-        };
-        for (ij, row) in g2.chunks_exact(v * v).enumerate() {
-            let d_ij = occ[ij / o] + occ[ij % o];
-            for (ab, x) in row.iter().enumerate() {
-                add(x / (d_ij - vir[ab / v] - vir[ab % v]));
-            }
-        }
-        for (ia, x) in g1.iter().enumerate() {
-            add(x / (occ[ia / v] - vir[ia % v]));
-        }
-        (largest, squares.sqrt())
+        self.sum(gpu, gpus, zero, (slices, g1))?;
+        stage.end([gpu.stream()])
     }
 }

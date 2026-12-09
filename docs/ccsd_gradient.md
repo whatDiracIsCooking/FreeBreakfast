@@ -146,6 +146,24 @@ residual phase's and the ladder phase's transposes over λ, then the
 density phase's oo, vo and vv blocks of Γ̃3, contracted into g1 as they
 are formed; none of Γ̃3 is kept past the turn.
 
+**g is summed on gpu0**, as the amplitudes' Ω is ([`ccsd.md`](ccsd.md),
+"The phases"): gpu0's share of Λ2's ladder goes straight into g's buffer
+and its rows of Ŝ^Λ stay in its result; every other GPU's slices and rows
+come down, go up to gpu0 and are placed by task
+(`LadderPhase::gather_rest`, `LambdaPhase::gather_rest`); g1, the host's
+sum of the density phase's batches in batch order, goes up into the
+result's Λ1 part; and `g2 = t̄^lad + Ŝ^Λ + P Ŝ^Λ` is the permute-add
+(`ResidualPhase::sum`), in the host's order an element, so g does not
+depend on the GPU count. On one GPU nothing of g2 crosses the link. The
+Jacobi update divides g in place, and the update comes down beside λ for
+the stopping rule's largest element and the DIIS restart's norm, the
+turn's one read. Its scopes, `timing.json`'s rows: `start`, then each
+iteration a `turn`, holding on each GPU's thread `ladder`, `lambda`,
+`density`, on another GPU than gpu0 `download` (its rows, read), and
+`lambda1`, then on gpu0 `sum`; and an `update` on gpu0, holding
+`jacobi`, `diis` and `download`, each a stage ended over the streams it
+ran on.
+
 ### The dressed densities
 
 ```text
@@ -492,6 +510,22 @@ the 35.05 GiB cap, `ccsd_lambda`'s 26.64 GiB of scratch the most
 (`ccsd`'s 20.88 GiB, `ccsd_density`'s 8.85 GiB). Benzene's and
 naphthalene's plans are unchanged. The gradient at the new default was
 not run.
+
+**Since #3256 Λ's g is summed on gpu0** ("Λ"). Naphthalene at the settings
+above, one A100 (card 0, the card held alone), the release binary, one run
+each before and after, `ccsd_lambda`'s rows from `timing.json`:
+
+| | Before | After |
+|---|---|---|
+| `ccsd_lambda`'s `run`, 20 iterations | 13.60 s | 10.90 s |
+| A turn; an update, each the mean | 585.8 ms; 87.3 ms | 500.8 ms; 37.2 ms |
+| `ccsd_lambda`'s step heap, no longer holding `t̄^lad` or the gathered rows | 858.01 MiB | 670.61 MiB |
+| Under `sync_stages`: the host's gather and sum; gpu0's sum | 39.9 + 41.7 ms; — | —; 1.6 ms |
+| Under `sync_stages`: the update's g upload; its host time outside its stages, the measure's | 10.9 ms; 76.0 ms | gone; 23.6 ms |
+
+The host's measure now reads the update itself, with no division, and
+λ's norms are the same to their twelve printed digits and the gradient
+to 8.5e-13 hartree/bohr.
 
 ## Where the code goes
 
