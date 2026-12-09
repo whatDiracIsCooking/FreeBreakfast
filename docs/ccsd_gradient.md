@@ -22,7 +22,7 @@ contraction with B.
 |---|---|---|
 | What is held | Nothing past `o² v²` and `n_aux n_mo²`. Γ exists only as the three-index density `Γ3_Q,pq = Σ_rs Γ_pqrs B_Q,rs`, formed by blocks; the ladder's adjoint `M_abcd` only by virtual block pairs, as the ladder's integrals are | The prototype's Γ is `n_mo⁴`, about 150 orbitals on a 10 GB card. Every term of the gradient meets Γ through B, so Γ3 is all any step reads |
 | Λ's form | Over the **t1-dressed** B ("The dressing and the Lagrangian", "Λ"): Λ2's residual is the amplitudes' residual terms transposed, term by term, over the same dressed blocks and the same walks, its ladder through the ladder phase over B̃_vv with its virtual indices exchanged and the rest by occupied block; Λ1's is one element of the dressed generalized Fock matrix's commutator | The undressed form (PySCF's `ccsd_lambda`) carries t1 in every intermediate, `W_vvvo`, `W_ovvv` and the t1 pieces of `W_vvvv`, each `o v³` or past it, unless each is rewritten three-index by hand. Over the dressed blocks t1 is in B̃ alone, so Λ2 is a CCD-like adjoint with intermediates of `o² v²` at most, and Λ1 is the derivative of the dressing, which needs the dressed densities the density phase forms anyway |
-| Λ's normalisation | The multipliers of the residuals as [`ccsd.md`](ccsd.md) writes them: `L = E + Σ λ1·Ω1 + Σ λ2·Ω2`. PySCF's are `l1 = ½ λ1`, `l2 = (2 λ2 + λ2ᵀ) / 6`, `ᵀ` exchanging a and b | The residuals are the code's; a multiplier of another normalisation would carry a factor into every adjoint |
+| Λ's normalisation | The multipliers of the residuals as [`ccsd.md`](ccsd.md) writes them: `L = E + Σ λ1·Ω1 + Σ λ2·Ω2`. PySCF's are `l1 = ½ λ1`, `l2 = (2 λ2 + λ2ᵀ) / 3`, `ᵀ` exchanging a and b: `λ2 = 2 l2 − l2ᵀ`, the dense script's map | The residuals are the code's; a multiplier of another normalisation would carry a factor into every adjoint |
 | The frozen core | The frozen-active block of the relaxed density by its own formula, from F^g ("The Z-vector"), as [`mp2_gradient.md`](mp2_gradient.md) has P_cj; the Z-vector over every occupied orbital | The energy is not invariant under a frozen-active rotation, but the canonical condition `F_cj = 0` is decoupled from the occupied-virtual one, so its multiplier is a division |
 | The Z-vector | `M z = ℓ` as `mp2_response` solves its own: the CPHF's operator as one function (#2592, `fb_scf::cphf`) and `fb_recipes::pcg`, one column from zero, to `[ccsd_response] tolerance` 1e-10 | One right-hand side against the RHF orbital Hessian, the DF-MP2 gradient's solve with its ℓ replaced |
 | The derivative integrals | Through the store: `EriManager::gradient_stores` at `n_mo × n_mo` with both factors C, the store `S⁰ = −½ Γ3_rel`, its partner the fitted MO B, the scale `s = −1`, no Coulomb pair; swept once over the total Γ ("The store"). `df_gradient` and `one_electron_gradient` do not run in this chain | The gradient is linear in Γ3. The separable part is already in Γ3 and the store is `n_mo × n_mo` whatever is put in it, so a Coulomb pair would save nothing; the prototype's `derivatives.rs` is this call by hand |
@@ -311,11 +311,21 @@ references, generated and committed, are #3172's; the timings #3181's.
 | Key | Default | Meaning |
 |---|---|---|
 | `[ccsd_lambda] tolerance` | 1e-9 | Λ's stopping rule, the largest element of the Jacobi update |
-| `[ccsd_lambda] max_iterations` | `[ccsd] max_iterations`'s default | Λ's iterations before `NotConverged` |
+| `[ccsd_lambda] max_iterations` | `[ccsd] max_iterations`'s default | Λ's iterations before `MaxIterationsExceeded`, naming the last update's largest element |
 | `[ccsd_response] tolerance` | 1e-10 | The Z-vector's, an absolute bound on the recurrence's residual norm, as `[mp2_response]`'s |
 
+`ccsd_lambda` is cut from `[ccsd] mem_per_gpu` and its ring is `[ccsd]
+diis_space`'s; a grant the amplitudes take but Λ, which holds λ beside
+them, does not is refused by its `mem_budget`, `InvalidConfig` naming
+the key. `[ccsd]` tightens nothing for the gradient by itself: Λ and the
+densities are first order in the amplitudes' error, so a gradient wants
+`[ccsd] amplitude_tolerance` at 1e-9 or under, and the chain's cases and
+its example set it. Until the chain's last step is built, `[ccsd]` with
+`[gradient]` plans it as far as it is built.
+
 Setup refuses what `[ccsd]` and `[scf]` with `[gradient]` refuse, a
-tolerance that is not positive (`InvalidConfig` naming the key), and a
+tolerance that is not positive and a `[ccsd_lambda] max_iterations` of 0
+(`InvalidConfig` naming the key), and a
 `load` or `write` in `[gradient]` (`InvalidConfig` at that table's line,
 naming `[ccsd_gradient]`). Each of the five steps has its `[<step>]`
 table of `load` and `write`; `ccsd_gradient` writes `gradient.npy` and

@@ -68,7 +68,10 @@
 //! for, and the four, and not
 //! the DF-RHF Hessian's other steps (`docs/mp2_hessian.md`, "Steps").
 //! With `[ccsd]`, the run's method, `ccsd` reads `scf` and `mo_store`,
-//! which it plans, and implements no property (`docs/ccsd.md`, "Steps").
+//! which it plans (`docs/ccsd.md`, "Steps"); `[ccsd]` with `[gradient]`
+//! plans the gradient's chain after it as far as it is built, today
+//! `ccsd_lambda`, which reads `scf`, `core_hamiltonian`, `mo_store` and
+//! `ccsd` (`docs/ccsd_gradient.md`, "Steps").
 //! With `[casci]`, the run's method, `casci` reads `eri`, `core_hamiltonian`
 //! and `scf`, and implements no property (`docs/casscf.md`); `casscf`
 //! with `[casscf]` reads the same and implements the gradient and the
@@ -117,6 +120,7 @@
 //! | [`Mp2HessianResponseStep`] | every GPU, over the [`EriManager`], the products on gpu0 and the host | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's response part and its eight terms, `3 n_atom × 3 n_atom` each, and seven `n_mo² × 3 n_atom` stacks, on the host | the derivative calls' records and the fit's; on gpu0 M¹, `½ C P`, `S C`, the MO-basis D̄, W, P and `G(P)`, U^x and its four products, and a run's `3 s` slabs and their MO images, and pinned their host ends; the fit's on every other GPU |
 //! | [`Mp2HessianStep`] | gpu0 | gpu0 | the DF-MP2 Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the CPHF's and the Z-vector's records, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CcsdStep`] | every GPU, one ring stream each | every GPU's | the DF-CCSD amplitudes `t1` and `t2`, the MP2 and CCSD correlation energies and the total, on the host; the dress phase's slabs, F̃, the ladder's slices and the residual's rows on the heap | on every GPU, within `[ccsd] mem_per_gpu`: `[t2, t1]`, `u`, `(ia\|jb)`, F̃'s blocks and the slabs `B̃_oo`, `B_ov`, `B̃_vo`, the residual's result, and the three phases' one scratch; on gpu0 beside it the update's Ω, the extrapolation and the DIIS ring; pinned, the uploads' and downloads' host ends and the phases' staging |
+//! | [`CcsdLambdaStep`] | every GPU, one ring stream each | every GPU's | the DF-CCSD multipliers λ1 and λ2 and the iteration's record, on the host; the dress phase's slabs at the converged `t1`, F̃, `B̃_vv` exchanged, the ladder's slices, the Λ phase's rows, the ladder part of Γ̃3, Λ1's shares and h on the heap | on every GPU, within `[ccsd] mem_per_gpu`: `[t2, t1]`, `u`, `(ia\|jb)`, F̃'s blocks and the slabs `B̃_oo`, `B_ov`, `B̃_vo`, `[λ2, λ1]`, the Λ phase's result, and the five phases' one scratch; on gpu0 beside it the update's Ω, the extrapolation, the DIIS ring, Φ, `H C` and h; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
 //! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
 //! | [`CasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the weighted energy, each root's energy and ⟨S²⟩, the weights, ‖g‖, each root's 1-RDM and the canonical orbital energies on the host; on gpu0 the canonical C, the CI vectors, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch | on gpu0: a start's orbitals and CI, then [`fb_mcscf::solve::Spans`]' (the CI solver's, the CI response's and TRAH's, the integrals, the Fock matrices, H's store, exp(κ), the canonicalization's); pinned, their host ends and the strings' staging |
 //! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ, each solve's residual and products and with dynamic weights v on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I (with dynamic weights every root's g_r), then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]' (with dynamic weights [`fb_mcscf::dynamic_response::Spans`]' and every root's z_o and z_c, their Θ pinned); pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
@@ -192,7 +196,8 @@ pub use steps::casscf_gradient::df::{CasscfDfGradientOutput, CasscfDfGradientSte
 pub use steps::casscf_gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable};
 pub use steps::casscf_gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf_gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
-pub use steps::ccsd::options::CcsdTable;
+pub use steps::ccsd::gradient::{CcsdLambdaOutput, CcsdLambdaStep};
+pub use steps::ccsd::options::{CcsdLambdaTable, CcsdTable};
 pub use steps::ccsd::{CcsdOutput, CcsdStep};
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubes::CubicTable;
@@ -404,7 +409,9 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         };
         let target = match method.name {
             Mp2Step::NAME => of_mp2,
-            CcsdStep::NAME => None,
+            // The gradient's chain until its last step is built: its
+            // first, `ccsd_lambda`.
+            CcsdStep::NAME => (table == GradientStep::TABLE).then(of::<CcsdLambdaStep>),
             CasscfStep::NAME => of_casscf,
             CasciStep::NAME => None,
             _ => scf,
