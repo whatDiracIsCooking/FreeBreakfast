@@ -216,8 +216,10 @@ order an element; then on gpu0 the update: Ω up, the denominators'
 division (#3167's kernel), `t + Δt`, the DIIS step, then from the
 extrapolated amplitudes `u`, the energy over `(ia|jb)` and Φ; the new
 `t1` and `t2` and Φ down, and the amplitudes up to every other GPU, each
-forming its own `u`. The start is the same update with no Ω: on gpu0,
-`t2 = (ia|jb) / D` and its energy. A GPU the deal leaves no task enqueues
+forming its own `u`, at the start of the next turn's ladder and residual
+phases. The start is the same update with no Ω, on every GPU: each
+forms `(ia|jb)` from its `B_ov` and `t2 = (ia|jb) / D` itself, so no
+amplitude crosses at the start, and gpu0 their energy and Φ. A GPU the deal leaves no task enqueues
 nothing but the copies of the amplitudes.
 
 ## Steps
@@ -247,7 +249,7 @@ the host's sum, and gpu0's amplitudes down before the other GPUs' copies.
 | `energy_tolerance` | 1e-10 | Eh, the bound on the last turn's `\|ΔE\|` |
 | `amplitude_tolerance` | 1e-8 | The bound on the last update's 2-norm over `[t1, t2]` |
 | `diis_space` | 8 | The ring's pairs, at most `FB_DIIS_SOLVE_MAX_DIM` |
-| `load`, `write` | `false`, `true` | As every step's ([`step_files.md`](step_files.md), "Config") |
+| `load`, `write` | `false`, absent | As every step's ([`step_files.md`](step_files.md), "Config"): `write` absent writes `ccsd.json` alone, `true` the amplitudes too, `false` nothing; `load` reads `ccsd.json` and the amplitudes |
 
 Setup refuses, each before anything is allocated:
 
@@ -271,16 +273,18 @@ Setup refuses, each before anything is allocated:
 - **On the host heap**, charged by `ccsd` and refused past the host cap
   in its `mem_budget`, `Unsupported` naming the bytes and the cap's, so
   `--budget-only` says so before the SCF: the `Output`'s `t1` and `t2`;
-  the four dressed slabs, `n_aux (o² + 2 o v + v²)`; the two families'
-  slices, `2 o² v²`, and `Ω_i^a`; F̃ and `G̃ − 𝒯(G)`'s batch shares. The
-  MO store is `mo_store`'s.
+  the four dressed slabs, `n_aux (o² + 2 o v + v²)`; the ladder's slices
+  and its gathered `Ω^lad`, `2 o² v²`, and the residual phase's gathered
+  rows, `o² v² + o v` (the slices' buffer, `o² v² + o v`, then takes Ω);
+  F̃ and `G̃ − 𝒯(G)`'s batch shares. The MO store is `mo_store`'s.
 - **On every GPU**, the same bytes on each, within `[ccsd] mem_per_gpu`:
   the resident set of "The phases" and the larger of the three phases'
   scratch, each declared from `fb-cc`'s own functions.
-- **On gpu0 beside its grant**: the update's Ω and the DIIS ring, `2 ×
-  diis_space` vectors of `o v + o² v²` doubles with its Gram,
-  coefficients and flag. The plan refuses a ring that with the grant
-  passes gpu0's device cap, naming `[ccsd] diis_space`.
+- **On gpu0 beside its grant**: the update's Ω, the extrapolation, and
+  the DIIS ring, `2 × diis_space` vectors of `o v + o² v²` doubles with
+  its Gram, coefficients and flag, and the turn's scalars and Φ. A plan
+  the device cap refuses under `[ccsd]` says so naming `[ccsd]
+  diis_space` and the ring's bytes, the refusal's context.
 - **The SCF's resident rows of B stay held**, as under `[mp2]`: nothing
   reads them after `mo_store`, and the plan's device caps count them.
 
@@ -292,8 +296,9 @@ Setup refuses, each before anything is allocated:
 `iterations`, the last `energy_change` and `update_norm`, and
 `t1_diagnostic`. The amplitudes, `ccsd_t1.npy` (`n_act × n_vir`) and
 `ccsd_t2.npy` (`n_act × n_act × n_vir × n_vir`, the order of
-"Conventions"), are off by default; with `load` the step reads them and
-fills its `Output` with no iteration ([`step_files.md`](step_files.md),
+"Conventions"), are off by default, written under `[ccsd] write = true`;
+with `load` the step reads them and `ccsd.json`'s energies and fills its
+`Output` with no iteration ([`step_files.md`](step_files.md),
 "Files"). `steps/tests/examples.rs` runs `examples/ccsd.toml` and finds
 `energy` equal to `scf_energy + correlation_energy` in `ccsd.json`.
 
@@ -316,9 +321,12 @@ analysis").
   (#3166, `mp2.json`'s first four): the SCF's orbital error near 1e-10 Eh
   and the two codes' stopping points, ten times them, with
   `energy_tolerance` 1e-11 and `amplitude_tolerance` 1e-9 in the cases.
-- **Between placements, 1e-10 Eh** on water (#3173), each against the
-  widest one-GPU run: the narrowest ladder and residual blocks, the
-  narrowest dress batch, `B̃_vv` streamed. A placement reassociates sums
+- **Between placements, 1e-10 Eh** on water (#3173), against the
+  widest one-GPU run: the least `[ccsd] mem_per_gpu`, where the phase
+  with the largest least, the residual phase, runs at one orbital a block
+  with `B̃_vv` streamed a virtual row at a time, and the dress and ladder
+  phases at the narrowest batch and block that one grant leaves them
+  (water's: aux batches of 9, ladder blocks of 3 with `B̃_vv` streamed). A placement reassociates sums
   inside an iteration converged to 1e-11 Eh, and the bar is ten times
   that. It is not a bitwise check.
 - **Between GPU counts, 1e-10 Eh** on water (#3173), two logical GPUs of

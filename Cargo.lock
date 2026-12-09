@@ -481,6 +481,7 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "fb-basis",
+ "fb-cc",
  "fb-ci",
  "fb-core",
  "fb-core-gpu",

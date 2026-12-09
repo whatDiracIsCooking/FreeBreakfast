@@ -94,7 +94,7 @@ pub struct Mp2Table {
 /// `[mp2] frozen_core`'s value: `true` is `None`, the chemical core;
 /// `false` is `Some(0)`; a count N is `Some(N)`. Anything else is refused
 /// naming what the key takes.
-fn frozen_core<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn frozen_core<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<usize>, D::Error> {
     struct Visitor;

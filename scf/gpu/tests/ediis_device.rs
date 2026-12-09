@@ -826,7 +826,7 @@ impl Step<Run> for OpenProbe {
             let (fa, fb) = (&out.f[2 * i], &out.f[2 * i + 1]);
             ring.extrapolate(
                 held.gpu(0),
-                n,
+                n * n,
                 turn,
                 (fa, &out.e[i]),
                 (Spins::Open([da, db], [fa, fb]), &part(&out.energies, i, 1)),

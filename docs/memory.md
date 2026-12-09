@@ -671,7 +671,7 @@ manager declares its own calls' the same way.
 The fitted tensor carried to the SCF's orbitals by blocks, the
 `mo_store` step's `Output` (#2490), for the readers that work in the
 orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
-(#2491), the gradient's `A` (#2583).
+(#2491), the gradient's `A` (#2583), the CCSD's dress phase (#3173).
 
 | Block | Row `Q` | Doubles |
 |---|---|---|
@@ -707,8 +707,10 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   Hessian"): at gly5 a sweep's pass over the 2.29 GB triangle is short
   beside the fitted pass it replaces, so the remainder stays B's.
 - **Every block, where it is wanted.** The plan holds `mo_store` exactly
-  where `hessian_response`'s options request it, and the step builds all
-  three blocks: with `[scf.response] mo_store_product` (on by default; a plan
+  where `[ccsd]` reads it, a required read of `ccsd`, whose dress phase
+  takes the three blocks each turn ([`ccsd.md`](ccsd.md), "The phases";
+  #3173), and where `hessian_response`'s options request it; the step
+  builds all three blocks: with `[scf.response] mo_store_product` (on by default; a plan
   the host cap refuses with the store is refused, naming the key, the
   store's bytes and the cap: the CPHF's products and G(D_S^x) read them,
   [`hessian.md`](hessian.md), "The CPHF's product from the MO store") or
@@ -727,8 +729,8 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   rows' bytes as they are, so numpy's transpose is PySCF's transformed
   `cderi` and a written store is a direct check against it
   ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table
-  holds `write` and `load`, under the Hessians' calculations, and is
-  refused where nothing requests the store; it writes
+  holds `write` and `load`, under the Hessians' calculations and
+  `[ccsd]`, and is refused where nothing requests the store; it writes
   nothing by default, and a load needs the SCF loaded from the same run,
   since the blocks are in its orbitals.
 - **What the plan refuses**: a set `[eri] mem_per_gpu` under the store's
