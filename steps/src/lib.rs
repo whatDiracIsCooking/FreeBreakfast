@@ -199,12 +199,12 @@ pub use fb_integrals::df_eri::{
 };
 pub use steps::casci::options::{CasciStart, CasciTable};
 pub use steps::casci::{CasciOutput, CasciStep};
+pub use steps::casscf::gradient::df::{CasscfDfGradientOutput, CasscfDfGradientStep};
+pub use steps::casscf::gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable};
+pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
+pub use steps::casscf::gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
-pub use steps::casscf_gradient::df::{CasscfDfGradientOutput, CasscfDfGradientStep};
-pub use steps::casscf_gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable};
-pub use steps::casscf_gradient::response::{CasscfResponseOutput, CasscfResponseStep};
-pub use steps::casscf_gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
 pub use steps::ccsd::gradient::{
     CcsdDensityOutput, CcsdDensityStep, CcsdDfGradientOutput, CcsdDfGradientStep,
     CcsdGradientOutput, CcsdGradientStep, CcsdLambdaOutput, CcsdLambdaStep, CcsdResponseOutput,

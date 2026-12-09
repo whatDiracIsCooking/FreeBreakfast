@@ -15,6 +15,7 @@
 //! ncas`. The orbitals and the CI are a later run's start (`[casscf]
 //! start = "input"`).
 
+pub mod gradient;
 pub mod options;
 mod tenants;
 
