@@ -9,11 +9,12 @@
 use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
+use fb_core_gpu::budget::HeapSlab;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Ring, part,
-    part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, PartMut, Ring,
+    part, part_mut, split_at_mut, wwr_blas_operation,
 };
 use fb_core_gpu::scope;
 
@@ -107,6 +108,13 @@ pub struct LadderPhase {
     n_vir: usize,
     width: usize,
     resident: bool,
+}
+
+/// Where a share's slices go: down through the landing into each task's
+/// host end, or into `Ω^lad` on the device.
+enum Lands<'t, 'u, 'o, L> {
+    Host(L, &'t mut [&'u mut [f64]]),
+    Device(&'t mut PartMut<'o, f64>),
 }
 
 impl LadderPhase {
@@ -417,10 +425,145 @@ impl LadderPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
+        let to = Lands::Host(landing, tasks);
+        let (staging, landing) = self.run(share, gpu, ring, staging, b_vv, x, scratch, to)?;
+        let landing = landing.ok_or_else(|| Error::config("the ladder's landing is held"))?;
+        Ok((staging, landing))
+    }
+
+    /// [`run_share`](LadderPhase::run_share) with nothing down: each
+    /// task's slice and its mirror go into `omega`, `Ω^lad` on this GPU,
+    /// `n_occ × n_occ × n_vir × n_vir` row-major as `x` is, each element
+    /// of the share's tasks written once and every other element left;
+    /// the staging is handed back. With every GPU's share on one device,
+    /// or the rest placed by [`gather_rest`](LadderPhase::gather_rest),
+    /// every element of `Ω^lad` is written by the one task that holds it,
+    /// so the result does not depend on the deal.
+    ///
+    /// # Errors
+    /// An enqueue's failure, or a fault a wait on the staging's copy
+    /// surfaces; the staging is then leaked.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(
+        eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir),
+        "B_vv is n_aux × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        eq!(x.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir)
+            && eq!(omega.len(), x.len()),
+        "x and Ω are n_occ × n_occ × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        le!(self.device_len(), scratch.len()) && le!(self.staging_len(), HostSlice::len(&staging)),
+        "the scratch and the staging hold what the phase declared"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run_share_into<S>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        b_vv: &[f64],
+        x: &impl DeviceSlice<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        omega: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<S>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+    {
+        let len = omega.len();
+        let to = Lands::<HeapSlab<f64>>::Device(&mut part_mut(omega, 0, len));
+        let (staging, _) = self.run(share, gpu, ring, staging, b_vv, x, scratch, to)?;
+        Ok(staging)
+    }
+
+    /// The tasks of every GPU but gpu0 of a deal over `n` into `omega`,
+    /// `Ω^lad` on gpu0 as [`run_share_into`](LadderPhase::run_share_into)
+    /// places its share's, from `slices` on the device, laid out by task
+    /// as [`deal`](LadderPhase::deal) cut the host buffer that every other
+    /// GPU's [`run_share`](LadderPhase::run_share) filled: each task's
+    /// slice and mirror from its slice, in the walk's order. With
+    /// gpu0's share run into the same `omega`, every element is written.
+    /// Enqueue-only; one GPU's deal places nothing.
+    ///
+    /// # Errors
+    /// A permute's failure.
+    #[debug_requires(lt!(0, n), "a GPU at least")]
+    #[debug_requires(
+        eq!(slices.len(), self.slices_len())
+            && eq!(omega.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir),
+        "slices holds every task's slice and mirror, and Ω is n_occ × n_occ × n_vir × n_vir"
+    )]
+    pub fn gather_rest(
+        &self,
+        gpu: &GpuResources,
+        n: usize,
+        slices: &impl DeviceSlice<f64>,
+        omega: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let mut from = 0;
+        for (p, a, b) in self.block_pairs() {
+            let len = self.task_len(a, b);
+            if p % n != 0 {
+                self.place(gpu, a, b, &part(slices, from, len), omega)?;
+            }
+            from += len;
+        }
+        Ok(())
+    }
+
+    /// A task's slice `Ω^lad[:, :, A, B]`, the head of `slice`, into its
+    /// block of `omega`, and for `A > B` its mirror `Ω^lad[:, :, B, A]`
+    /// from the same slice with i ↔ j and a ↔ b.
+    fn place(
+        &self,
+        gpu: &GpuResources,
+        (a0, na): (usize, usize),
+        (b0, nb): (usize, usize),
+        slice: &impl DeviceSlice<f64>,
+        omega: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (o, v) = (self.n_occ, self.n_vir);
+        let (all, whole) = ([o, o, v, v], Block::whole(&[o, o, na, nb]));
+        let to = Block::of(&all, &[0, 0, a0, b0], &[o, o, na, nb]);
+        permute(gpu, 1.0, (slice, &whole), 0.0, (omega, &to))?;
+        if a0 != b0 {
+            let to = Block::of(&all, &[0, 0, b0, a0], &[o, o, nb, na]);
+            let from = whole.permuted(&[1, 0, 3, 2]);
+            permute(gpu, 1.0, (slice, &from), 0.0, (omega, &to))?;
+        }
+        Ok(())
+    }
+
+    /// The one body of [`run_share`](LadderPhase::run_share) and
+    /// [`run_share_into`](LadderPhase::run_share_into): `to` is where the
+    /// slices go, and the landing comes back with a host one.
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    fn run<S, L>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        b_vv: &[f64],
+        x: &impl DeviceSlice<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        to: Lands<'_, '_, '_, L>,
+    ) -> Result<(S, Option<L>)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
         let (q, o, v, w) = (self.n_aux, self.n_occ, self.n_vir, self.width);
         let (k, n_gpus) = share;
-        if w == 0 || tasks.is_empty() {
-            return Ok((staging, landing));
+        let (mut landing, tasks, mut omega) = match to {
+            Lands::Host(landing, tasks) => (Some(Ring::<L, false>::Home(landing)), tasks, None),
+            Lands::Device(omega) => (None, &mut [][..], Some(omega)),
+        };
+        let none = self.block_pairs().all(|(p, ..)| p % n_gpus != k);
+        if w == 0 || none {
+            return Ok((staging, landing.map(Ring::home).transpose()?));
         }
         // One virtual row of B_vv.
         let run = q * v;
@@ -432,7 +575,6 @@ impl LadderPhase {
         let (mut tile, mut rest) = split_at_mut(&mut rest, tile_len);
         let (mut laid, mut slices) = split_at_mut(&mut rest, laid_len);
         let mut staging = Ring::Home(staging);
-        let mut landing = Ring::<L, false>::Home(landing);
         // Resident, the virtuals of B_vv already up: the blocks under it.
         let mut up = 0;
         // Streamed, the block A the scratch's first slot holds.
@@ -504,6 +646,11 @@ impl LadderPhase {
                 (&mut head, &whole),
                 &mut laid,
             )?;
+            if let Some(omega) = omega.as_deref_mut() {
+                self.place(gpu, (a0, na), (b0, nb), &head, omega)?;
+                stage.end([gpu.stream()])?;
+                continue;
+            }
             if a0 != b0 {
                 // Ω^lad_ij^ba = Ω^lad_ji^ab: the slice with i ↔ j and
                 // a ↔ b.
@@ -519,19 +666,22 @@ impl LadderPhase {
             // The task before's slices, landed while this one was
             // enqueued: out of the landing buffer before it is rewritten.
             let stage = scope!(trace, "download");
-            let host = match landing {
-                Ring::Home(host) => host,
-                copy => copy.land(tasks[at - 1])?,
+            let host = match landing.take() {
+                Some(Ring::Home(host)) => host,
+                Some(copy) => copy.land(tasks[at - 1])?,
+                None => return Err(Error::config("the ladder's landing is held")),
             };
             let down = part(&slices, 0, tasks[at].len());
-            landing = Ring::download(gpu.stream(), ring, host, &down)?;
+            landing = Some(Ring::download(gpu.stream(), ring, host, &down)?);
             stage.end([gpu.stream()])?;
         }
         let stage = scope!(trace, "download");
         let staging = staging.home()?;
         // The last task's slices; a share with a task has enqueued one.
-        let last = tasks.len() - 1;
-        let landing = landing.land(tasks[last])?;
+        let landing = match (landing, tasks.last_mut()) {
+            (Some(copy), Some(last)) => Some(copy.land(last)?),
+            (landing, _) => landing.map(Ring::home).transpose()?,
+        };
         drop(stage);
         Ok((staging, landing))
     }

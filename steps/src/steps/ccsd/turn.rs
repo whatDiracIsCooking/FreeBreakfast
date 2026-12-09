@@ -1,17 +1,19 @@
 //! The `ccsd` step's iteration (`docs/ccsd.md`, "The phases", a turn):
 //! the dress phase at the turn's `t1` on every GPU, F̃ and `F′ = F̃ ∓ Φ`
 //! on the host, the ladder and residual phases on every GPU, their slices
-//! summed on the host by index, and on gpu0 the Jacobi update, DIIS over
+//! summed on gpu0 by index, and there the Jacobi update, DIIS over
 //! `[t2, t1]`, `u`, the energy and Φ; the amplitudes then up to every
 //! other GPU at the next turn's start. The start is the dress phase at
 //! `t1 = 0` and the MP2 amplitudes on every GPU, their energy and Φ on
 //! gpu0.
 //!
-//! **The host waits** are the page's: each GPU's residual rows down
-//! before the host's sum, and gpu0's turn down before the next turn reads
-//! its amplitudes, each one read of joined downloads after the GPU's last
-//! enqueue (`fb_core_gpu::turn_read!`); the phases' rings wait on their
-//! own copies inside them. Its scopes are `scopes.rs`'s.
+//! **The host waits** are the page's: each other GPU's slices and
+//! residual rows down before they go up to gpu0, and those copies up
+//! before their pinned ends are reused, and gpu0's turn down before the
+//! next turn reads its amplitudes, each one read of joined copies after
+//! the GPU's last enqueue (`fb_core_gpu::turn_read!`); the phases' rings
+//! wait on their own copies inside them. On one GPU nothing of Ω crosses
+//! the link. Its scopes are `scopes.rs`'s.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
@@ -21,7 +23,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, Spins};
 
 use super::buffers::{
-    Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_fock, home, up_at,
+    Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_fock, home, sum_on_gpu0, up_at,
 };
 use super::cut::{Cut, Phases, tenants};
 use super::scopes::everywhere;
@@ -91,14 +93,21 @@ pub(super) fn iterate(
             ctx.dress(held, streams, &mut gpus, t1, work)?;
         }
         let first = iteration == 1;
-        ctx.turn(held, streams, &mut gpus, &zero, work, first, (&**t1, &**t2))?;
+        ctx.turn(
+            held,
+            streams,
+            &mut gpus,
+            &mut zero,
+            work,
+            first,
+            (&**t1, &**t2),
+        )?;
         everywhere(stage, held, streams)?;
         let energy = ctx.update(
             held,
             &mut gpus,
             &mut zero,
             &mut diis,
-            work,
             (&mut **t1, &mut **t2),
         )?;
         last = ((energy.0 - previous).abs(), energy.1);
@@ -150,8 +159,10 @@ pub(super) fn ring_of(
 impl Context<'_> {
     /// The ladder and residual phases on every GPU, each with the turn's
     /// F̃ blocks and slabs up first, and on another GPU than gpu0 past the
-    /// first turn the last update's amplitudes and their `u`; then on the
-    /// host the slices gathered and Ω, into the slices' buffer.
+    /// first turn the last update's amplitudes and their `u`; gpu0's
+    /// ladder share straight into Ω's buffer and its residual rows kept,
+    /// every other GPU's slices and rows down; then on gpu0 the other
+    /// GPUs' slices and rows up and placed, and Ω summed there.
     #[allow(
         clippy::too_many_arguments,
         reason = "the turn's GPUs, buffers and amplitudes"
@@ -161,17 +172,20 @@ impl Context<'_> {
         held: &mut Held<'_>,
         streams: &StepStreams,
         gpus: &mut [OnGpu<'_>],
-        zero: &Gpu0<'_>,
+        zero: &mut Gpu0<'_>,
         work: &mut Work,
         first: bool,
         (t1, t2): (&[f64], &[f64]),
     ) -> Status {
         let (c, p) = (&self.cut, &self.p);
-        let (l2, column) = (c.l2(), c.column());
-        let at = up_at(c);
-        let turn_len = c.up_lens().0;
-        let phi = &zero
-            .h_scalars
+        let (l2, at, turn_len) = (c.l2(), up_at(c), c.up_lens().0);
+        let Gpu0 {
+            omega,
+            star,
+            h_scalars,
+            ..
+        } = zero;
+        let phi = &h_scalars
             .as_deref()
             .ok_or_else(|| Error::config("the ccsd step's scalars are held by a copy"))?[2..];
         let Work {
@@ -180,18 +194,26 @@ impl Context<'_> {
             vv,
             fock,
             slices,
-            ladder,
-            residual,
             ..
         } = work;
         let (oo, vo, vv, fock): (&[f64], &[f64], &[f64], &[f64]) = (oo, vo, vv, fock);
-        let dealt = p.ladder.deal(self.n, &mut slices[..l2]);
+        let dealt = p.ladder.deal(self.n, slices);
+        // gpu0's ladder share lands in Ω's head.
+        let mut lands = Some(part_mut(omega, 0, l2));
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(streams.gpus())
             .zip(gpus.iter_mut())
             .zip(dealt)
+            .map(|(item, tasks)| {
+                let to = if item.0.0.gpu() == GPU0 {
+                    lands.take()
+                } else {
+                    None
+                };
+                (item, tasks, to)
+            })
             .collect();
-        fan_out(items, |(((gpu, its), on), mut tasks)| {
+        fan_out(items, |(((gpu, its), on), mut tasks, to)| {
             let (k, ring) = (gpu.gpu(), ring_of(its)?);
             let stage = scope!("upload");
             let mut h = home(&mut on.h_up)?;
@@ -214,19 +236,34 @@ impl Context<'_> {
             stage.end([gpu.stream()])?;
             let stage = scope!("ladder");
             let x = part(&on.amps, 0, l2);
-            let (staging, landing) = (home(&mut on.h_ladder)?, home(&mut on.h_landing)?);
-            let (staging, landing) = (p.ladder).run_share(
-                (k, self.n),
-                gpu,
-                ring,
-                staging,
-                landing,
-                vv,
-                &x,
-                &mut on.phases,
-                &mut tasks,
-            )?;
-            (on.h_ladder, on.h_landing) = (Some(staging), Some(landing));
+            let staging = home(&mut on.h_ladder)?;
+            on.h_ladder = Some(match to {
+                Some(mut omega) => (p.ladder).run_share_into(
+                    (k, self.n),
+                    gpu,
+                    ring,
+                    staging,
+                    vv,
+                    &x,
+                    &mut on.phases,
+                    &mut omega,
+                )?,
+                None => {
+                    let (staging, landing) = (p.ladder).run_share(
+                        (k, self.n),
+                        gpu,
+                        ring,
+                        staging,
+                        home(&mut on.h_landing)?,
+                        vv,
+                        &x,
+                        &mut on.phases,
+                        &mut tasks,
+                    )?;
+                    on.h_landing = Some(landing);
+                    staging
+                }
+            });
             stage.end([gpu.stream(), ring.stream()])?;
             let stage = scope!("residual");
             let block = |i: usize| part(&on.up, at[i].0, at[i].1);
@@ -244,35 +281,36 @@ impl Context<'_> {
             )?;
             on.h_residual = Some(staging);
             stage.end([gpu.stream(), ring.stream()])?;
+            // gpu0's rows stay where Ω is summed; the rest come down.
             let stage = scope!("download");
-            let down = gpu
-                .stream()
-                .download(home(&mut on.h_out)?, &on.out)?
-                .join(up)?;
-            let (h_out, h_up) = match amps {
-                Some(copy) => {
-                    let (read, h_amps) = turn_read!(down.join(copy)?)?;
-                    on.h_amps = Some(h_amps);
-                    read
-                }
-                None => turn_read!(down)?,
+            let h_up = if k == GPU0 {
+                turn_read!(up)?
+            } else {
+                let down = gpu
+                    .stream()
+                    .download(home(&mut on.h_out)?, &on.out)?
+                    .join(up)?;
+                let (h_out, h_up) = match amps {
+                    Some(copy) => {
+                        let (read, h_amps) = turn_read!(down.join(copy)?)?;
+                        on.h_amps = Some(h_amps);
+                        read
+                    }
+                    None => turn_read!(down)?,
+                };
+                on.h_out = Some(h_out);
+                h_up
             };
-            (on.h_out, on.h_up) = (Some(h_out), Some(h_up));
+            on.h_up = Some(h_up);
             stage.end([gpu.stream()])
         })?;
         let stage = scope!("sum");
-        p.ladder.gather(&slices[..l2], ladder);
-        let shares: Option<Vec<&[f64]>> = (gpus.iter())
-            .map(|on| on.h_out.as_deref().map(|h| &h[..column]))
-            .collect();
-        let shares =
-            shares.ok_or_else(|| Error::config("the ccsd step's results are held by a copy"))?;
-        p.residual.gather(&shares, residual);
-        p.residual.omega(ladder, residual, slices);
-        stage.end([])
+        let gpu = held.gpu(GPU0);
+        sum_on_gpu0(gpu, (c, p), self.n, gpus, (omega, star), slices)?;
+        stage.end([gpu.stream()])
     }
 
-    /// On gpu0: Ω (the slices' buffer) up, the Jacobi update, `‖Δt‖²`,
+    /// On gpu0, from the turn's Ω: the Jacobi update, `‖Δt‖²`,
     /// DIIS over `[t2, t1]`, `u`, the energy and Φ; the scalars, the
     /// amplitudes and the ring's flag read into `t1` and `t2`, the ring
     /// restarted at the update's scale where its subspace was singular.
@@ -283,7 +321,6 @@ impl Context<'_> {
         gpus: &mut [OnGpu<'_>],
         zero: &mut Gpu0<'_>,
         diis: &mut Diis,
-        work: &Work,
         (t1, t2): (&mut [f64], &mut [f64]),
     ) -> Result<(f64, f64)> {
         let (c, p) = (&self.cut, &self.p);
@@ -293,11 +330,6 @@ impl Context<'_> {
         let _update = scope!("update");
         let gpu = held.gpu(GPU0);
         let on = &mut gpus[GPU0];
-        let stage = scope!("upload");
-        let mut h = home(&mut on.h_out)?;
-        h.copy_from_slice(&work.slices);
-        let up = gpu.stream().upload(&mut zero.omega, h)?;
-        stage.end([gpu.stream()])?;
         let stage = scope!("jacobi");
         {
             let (mut t2d, mut t1d) = split_at_mut(&mut on.amps, l2);
@@ -348,8 +380,7 @@ impl Context<'_> {
         let flag = gpu
             .stream()
             .download(home(&mut zero.h_singular)?, &zero.ring.singular)?;
-        let (((h_scalars, h_amps), h_flag), h_out) =
-            turn_read!(scalars.join(amps)?.join(flag)?.join(up)?)?;
+        let ((h_scalars, h_amps), h_flag) = turn_read!(scalars.join(amps)?.join(flag)?)?;
         stage.end([gpu.stream()])?;
         t2.copy_from_slice(&h_amps[..l2]);
         t1.copy_from_slice(&h_amps[l2..]);
@@ -362,7 +393,7 @@ impl Context<'_> {
             diis.reset(1.0 / found.1);
         }
         (zero.h_scalars, zero.h_singular) = (Some(h_scalars), Some(h_flag));
-        (on.h_amps, on.h_out) = (Some(h_amps), Some(h_out));
+        on.h_amps = Some(h_amps);
         Ok(found)
     }
 }

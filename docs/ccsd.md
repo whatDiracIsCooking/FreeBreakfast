@@ -21,7 +21,7 @@ prototype's, which holds every block of integrals whole on one GPU,
 | The equations | Written over a t1-dressed B (DePrince and Sherrill, J. Chem. Theory Comput. 9, 2687 (2013); Koch et al., J. Chem. Phys. 106, 1808 (1997)) at a canonical closed-shell DF-RHF: the residuals are those of `t2` alone over the dressed blocks and the dressed Fock matrix, `t1` entering only through the dressing. The prototype's equations, PySCF's `cc/rccsd.py` (Hirata et al., J. Chem. Phys. 120, 2581 (2004)), are what the dense script holds them to | Dressing B is `n_aux n_mo²` work a turn and leaves every `t1` term of the undressed equations inside a dressed integral: the residual phases contract `t2` with dressed blocks and never see `t1` but through F̃ and the energy |
 | The integrals | The `mo_store` step's three blocks on the host ([`memory.md`](memory.md), "The MO store"), the active occupied orbitals a slice of them: the SCF's `EriManager`, no aux set of the method's own ([`mp2.md`](mp2.md), "The energy"), and no new manager call | Every correlated method uses the ERI of the preceding SCF. The store is already the fitted tensor in the SCF's orbitals by block, built batched on every GPU; the dress phase reads it and nothing else of the manager |
 | Where `t2` is | Resident on every GPU within `[ccsd] mem_per_gpu`, the same grant on each. A `t2` that does not fit beside the phases' least is refused by name; there is no streamed-`t2` regime | Every term of the residual reads `t2` whole for some index. A streamed `t2` would be read once a task; the sizes this milestone serves (benzene to what a 10 GB card holds, #3176) fit, and a streamed regime is a later decision, not a silent fallback |
-| How the work is dealt | The particle-particle ladder by virtual block pair ("The ladder phase"), every other term by occupied block ("The residual phase"), task `p` of a fixed order GPU `p mod n`'s, as `fb_mp2::PairPhase::run_share` deals. Each slice of the residual is written by one task; the host adds the two families in one fixed order. No collective, no communicator | The ladder is the one term of order `o² v⁴`, and its natural tile is a pair of virtual blocks; every other term's natural row is an occupied orbital. A slice written by one task and summed by index, never by GPU, makes the result independent of the GPU count by construction ([`mp2.md`](mp2.md), "The two phases") |
+| How the work is dealt | The particle-particle ladder by virtual block pair ("The ladder phase"), every other term by occupied block ("The residual phase"), task `p` of a fixed order GPU `p mod n`'s, as `fb_mp2::PairPhase::run_share` deals. Each slice of the residual is written by one task; gpu0 adds the two families in one fixed order, the other GPUs' slices copied onto it by task first. No collective, no communicator | The ladder is the one term of order `o² v⁴`, and its natural tile is a pair of virtual blocks; every other term's natural row is an occupied orbital. A slice written by one task and summed by index, never by GPU, makes the result independent of the GPU count by construction ([`mp2.md`](mp2.md), "The two phases") |
 | DIIS | Over `[t1, t2]`, the error the Jacobi update, with `fb-recipes`' device ring (`recipes/gpu/src/diis`): the history on gpu0, its Gram, solve and extrapolation on gpu0's stream | One home for the history and one device for the dots, so the extrapolation is the same arithmetic at any GPU count. A column of the ring is the amplitude vector, `n_act n_vir + n_act² n_vir²` doubles, where the SCF's is `n²`: the step (#3173) takes the ring at that length |
 | Frozen core | As `[mp2] frozen_core` spells it (`fb_basis::molecule::atom::core_orbital_count`), under `[ccsd] frozen_core` | One spelling for every correlated method; the frozen orbitals stay in the reference and its Fock matrix and carry no amplitude |
 | The start | The MP2 amplitudes, `t1 = 0` and `t2 = (ia\|jb) / D`, whose energy is the DF-MP2 correlation energy and is reported | The standard start, and a free check: the first energy is `[mp2]`'s over the same fit |
@@ -210,9 +210,12 @@ slice of each.
 **A turn** is the dress phase at the turn's `t1`, and on the host
 `F′ = F̃ ∓ Φ` from its F̃ and the last update's Φ, up to every GPU; the
 ladder and residual phases, each GPU running its share on its thread of
-the step's fan-out; each task's slice down to its family's host slab; the
-host's `Ω_ij^ab = Ω^lad_ij^ab + Ŝ_ij^ab + Ŝ_ji^ba` and `Ω_i^a`, in that
-order an element; then on gpu0 the update: Ω up, the denominators'
+the step's fan-out; gpu0's ladder slices placed straight into Ω's
+buffer and its residual rows kept where they are, and every other GPU's
+slices and rows down to the host and up to gpu0, each placed there by
+task; gpu0's `Ω_ij^ab = Ω^lad_ij^ab + Ŝ_ij^ab + Ŝ_ji^ba` and `Ω_i^a` by
+the permute-add, in that order an element (#3226), so on one GPU nothing
+of Ω crosses the link; then on gpu0 the update: the denominators'
 division (#3167's kernel), `t + Δt`, the DIIS step, then from the
 extrapolated amplitudes `u`, the energy over `(ia|jb)` and Φ; the new
 `t1` and `t2` and Φ down, and the amplitudes up to every other GPU, each
@@ -233,8 +236,9 @@ One step of `fb-steps` after the SCF, `steps/src/steps/ccsd/` (#3173):
   SCF's energy and the total, and the iteration's record; its report
   prints them with the frozen count and the T1 diagnostic.
 
-The step makes the host waits of the turn: each GPU's slices down before
-the host's sum, and gpu0's amplitudes down before the other GPUs' copies.
+The step makes the host waits of the turn: each other GPU's slices and
+rows down before they go up to gpu0, and gpu0's amplitudes down before
+the other GPUs' copies.
 
 ## Config
 
@@ -273,14 +277,15 @@ Setup refuses, each before anything is allocated:
 - **On the host heap**, charged by `ccsd` and refused past the host cap
   in its `mem_budget`, `Unsupported` naming the bytes and the cap's, so
   `--budget-only` says so before the SCF: the `Output`'s `t1` and `t2`;
-  the four dressed slabs, `n_aux (o² + 2 o v + v²)`; the ladder's slices
-  and its gathered `Ω^lad`, `2 o² v²`, and the residual phase's gathered
-  rows, `o² v² + o v` (the slices' buffer, `o² v² + o v`, then takes Ω);
-  F̃ and `G̃ − 𝒯(G)`'s batch shares. The MO store is `mo_store`'s.
+  the four dressed slabs, `n_aux (o² + 2 o v + v²)`; the ladder's slices,
+  `o² v²`, the other GPUs' on their way to gpu0; F̃ and `G̃ − 𝒯(G)`'s
+  batch shares. Ω is summed on gpu0 and never held on the host. The MO store is `mo_store`'s.
 - **On every GPU**, the same bytes on each, within `[ccsd] mem_per_gpu`:
   the resident set of "The phases" and the larger of the three phases'
   scratch, each declared from `fb-cc`'s own functions.
-- **On gpu0 beside its grant**: the update's Ω, the extrapolation, and
+- **On gpu0 beside its grant**: the update's Ω, which takes the ladder's
+  slices as the turn writes them, the extrapolation, which stages the
+  other GPUs' slices and rows on their way into Ω and the rows, and
   the DIIS ring, `2 × diis_space` vectors of `o v + o² v²` doubles with
   its Gram, coefficients and flag, and the turn's scalars and Φ. A plan
   the device cap refuses under `[ccsd]` says so naming `[ccsd]
@@ -331,7 +336,7 @@ analysis").
   that. It is not a bitwise check.
 - **Between GPU counts, 1e-10 Eh** on water (#3173), two logical GPUs of
   one card against the one-GPU run at the same `mem_per_gpu`: each slice
-  is one task's and the host's sums run by index, so the result does not
+  is one task's and gpu0's sums run by index, so the result does not
   depend on the deal by construction; the bar is the placements'.
 - **Each phase against the host's dense evaluation** (#3168, #3169,
   #3170), on seeded operands, within its contraction's worst-case
@@ -476,7 +481,7 @@ What the rows say:
   are about `n_mo² o` (#3225).
 - **The host's sum is the next**: 0.67–0.75 s a turn on tetracene, 16 %
   at 12 GB, for the ladder's gather and Ω over three `o² v²` arrays on
-  one host thread (#3226).
+  one host thread; #3226 moved it to gpu0 (below).
 - **The update, the DIIS step and the copies are small**: together 0.29 s
   of tetracene's iteration, 7 %, each copy near the link's 23 GB/s.
 
@@ -488,9 +493,10 @@ second turn on, the first's being the start's) and the host's `sum` on
 the step's thread, and on each GPU's thread `upload` (F̃'s blocks and the
 slabs, and on another GPU than gpu0 the amplitudes and their `u`),
 `ladder` (its tasks' rows beneath it), `residual` and `download` (the
-residual's rows, read); an update holds gpu0's `upload` (Ω), `jacobi`
-(with `‖Δt‖²`), `diis`, `energy` (`u`, the energy and Φ) and `download`
-(the scalars, the amplitudes and the ring's flag, read). Each is a stage
+residual's rows, read; on gpu0 since #3226 only the upload's host end);
+an update holds gpu0's `jacobi` (with `‖Δt‖²`), `diis`, `energy` (`u`,
+the energy and Φ) and `download` (the scalars, the amplitudes and the
+ring's flag, read), and until #3226 an `upload` (Ω) first. Each is a stage
 ended over the streams it ran on, so under the run's `sync_stages` its
 row is the device's time, and the binary's line gives a turn and an
 update by stage, each its mean (`steps/tests/ccsd_scopes_device.rs`
@@ -530,6 +536,29 @@ stages is its host work after them, chiefly `t2` (98 MB) copied out of
 its pinned end. The copies, the turn's two and the update's two, are
 21.7 ms of an iteration's 382.6 ms, 6 %; the host's sum is 20 %, and the
 dress phase 25 % of an iteration that has one.
+
+**Ω summed on gpu0 (#3226).** The same config, binary and card at
+#3226: gpu0's ladder slices go straight into Ω's buffer, its residual
+rows stay, and Ω is the permute-add's on gpu0, so on one GPU the turn's
+`download` and the update's `upload` carry nothing of Ω and the host
+holds no `Ω^lad` or gathered rows (the step's heap 570.18 → 382.78 MiB).
+21 iterations, E_corr −1.347205155948 Eh, the same to the digit.
+
+| Row | #3227 | #3226 |
+|---|---|---|
+| `ladder` | 96.3 ms | 82.2 ms |
+| `download` | 4.3 ms | 0.005 ms |
+| `sum` | 77.6 ms | 1.9 ms |
+| **`turn`**, `sync_stages` | 350.9 ms | 254.7 ms |
+| `update`'s `upload` | 9.9 ms | (gone) |
+| **`update`**, `sync_stages` | 31.7 ms | 23.2 ms |
+| A turn and its update, without `sync_stages` | 364.6 ms | 258.9 ms |
+| The step's `run`; without `sync_stages` | 8.156 s; 7.780 s | 5.951 s; 5.564 s |
+
+The ladder's 14 ms are its tasks' slices no longer coming down. Without
+`sync_stages` nothing on gpu0 waits for the turn's device work until the
+update's `download`, so the plain run's split between `turn` (169.7 ms)
+and `update` (89.2 ms) moves while their sum is the iteration's.
 
 ## Where the code goes
 

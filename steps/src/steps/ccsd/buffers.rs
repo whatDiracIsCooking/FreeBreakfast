@@ -6,15 +6,15 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Lease, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut};
+use fb_core_gpu::turn_read;
 use fb_recipes::diis::DiisRing;
 
 use super::cut::{Cut, Phases, Tenants, scalars_len};
 use crate::steps::GPU0;
 
 /// The turn's host buffers, on the heap, charged by `mem_budget`: the
-/// dress phase's four slabs and its batches' shares, F̃, the ladder's
-/// slices and its gathered `Ω^lad`, and the residual phase's gathered
-/// rows, whose buffer then takes Ω.
+/// dress phase's four slabs and its batches' shares, F̃, and the ladder's
+/// slices of every GPU but gpu0, on their way to gpu0's sum.
 pub(super) struct Work {
     pub(super) oo: HeapSlab<f64>,
     pub(super) vo: HeapSlab<f64>,
@@ -23,31 +23,19 @@ pub(super) struct Work {
     pub(super) shares: HeapSlab<f64>,
     pub(super) fock: HeapSlab<f64>,
     pub(super) slices: HeapSlab<f64>,
-    pub(super) ladder: HeapSlab<f64>,
-    pub(super) residual: HeapSlab<f64>,
 }
 
 impl Work {
     /// Its buffers' lengths at `cut` and `p`, in its fields' order.
-    pub(super) fn lens(cut: &Cut, p: &Phases) -> [usize; 9] {
+    pub(super) fn lens(cut: &Cut, p: &Phases) -> [usize; 7] {
         let [oo, vo, ov, vv, shares] = p.dress.host_lens();
         let n = cut.f + cut.o + cut.v;
-        [
-            oo,
-            vo,
-            ov,
-            vv,
-            shares,
-            n * n,
-            cut.column(),
-            cut.l2(),
-            cut.column(),
-        ]
+        [oo, vo, ov, vv, shares, n * n, p.ladder.slices_len()]
     }
 
     /// The buffers charged on `budget`'s heap at `lens`.
-    pub(super) fn budget(lens: [usize; 9], budget: &Budget<'_>) -> Work {
-        let [oo, vo, ov, vv, shares, fock, slices, ladder, residual] = lens.map(|l| budget.heap(l));
+    pub(super) fn budget(lens: [usize; 7], budget: &Budget<'_>) -> Work {
+        let [oo, vo, ov, vv, shares, fock, slices] = lens.map(|l| budget.heap(l));
         Work {
             oo,
             vo,
@@ -56,8 +44,6 @@ impl Work {
             shares,
             fock,
             slices,
-            ladder,
-            residual,
         }
     }
 }
@@ -198,4 +184,45 @@ pub(super) fn energy_and_phi(
     let (mut vv, mut oo) = split_at_mut(&mut rest, c.v * c.v);
     p.residual
         .phi(gpu, &on.g, &on.u, &mut vv, &mut oo, &mut on.phases)
+}
+
+/// On gpu0, Ω from the turn's results into `omega`, whose head holds
+/// gpu0's ladder share: over `n > 1` GPUs first the other GPUs' residual
+/// rows (each read into `h_out`) and their ladder `slices` up through
+/// gpu0's pinned ends into `star` and placed by task, then
+/// `Ω^lad + Ŝ + Ŝᵀ` by the permute-add. One host wait, for those copies.
+///
+/// # Errors
+/// A copy's, a permute's or a pinned end's failure.
+pub(super) fn sum_on_gpu0(
+    gpu: &GpuResources,
+    (c, p): (&Cut, &Phases),
+    n: usize,
+    gpus: &mut [OnGpu<'_>],
+    (omega, star): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    slices: &[f64],
+) -> Status {
+    let (l2, column) = (c.l2(), c.column());
+    if n > 1 {
+        // The other GPUs' rows into gpu0's pinned amplitudes' end, its own
+        // read from its stale results' end and never placed.
+        let mut rows = home(&mut gpus[GPU0].h_amps)?;
+        let shares: Option<Vec<&[f64]>> = (gpus.iter())
+            .map(|on| on.h_out.as_deref().map(|h| &h[..column]))
+            .collect();
+        let shares =
+            shares.ok_or_else(|| Error::config("the ccsd step's results are held by a copy"))?;
+        p.residual.gather(&shares, &mut rows[..column]);
+        let mut lands = home(&mut gpus[GPU0].h_out)?;
+        lands[..l2].copy_from_slice(slices);
+        let on = &mut gpus[GPU0];
+        let lands = (gpu.stream()).upload(&mut part_mut(star, 0, l2), lands)?;
+        let mut lad = part_mut(omega, 0, l2);
+        (p.ladder).gather_rest(gpu, n, &part(star, 0, l2), &mut lad)?;
+        let rows = gpu.stream().upload(star, rows)?;
+        p.residual.gather_rest(gpu, n, star, &mut on.out)?;
+        let (h_out, h_amps) = turn_read!(lands.join(rows)?)?;
+        (on.h_out, on.h_amps) = (Some(h_out), Some(h_amps));
+    }
+    p.residual.sum(gpu, &gpus[GPU0].out, omega)
 }

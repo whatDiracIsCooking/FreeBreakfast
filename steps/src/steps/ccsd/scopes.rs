@@ -2,8 +2,10 @@
 //! holding the start's `dress`; a `turn` each iteration, holding `dress`
 //! (from the second on), on each GPU's thread `upload` (F̃'s blocks and
 //! the slabs, and on another GPU than gpu0 the amplitudes and their `u`),
-//! `ladder`, `residual` and `download` (the residual's rows, read), then
-//! on the host `sum`; and its `update` on gpu0, holding `upload` (Ω),
+//! `ladder`, `residual` and `download` (on another GPU than gpu0 the
+//! residual's rows, read; on gpu0 the upload's host end), then on gpu0
+//! `sum` (the other GPUs' slices and rows up and placed, and Ω); and its
+//! `update` on gpu0, holding
 //! `jacobi` (with `‖Δt‖²`), `diis`, `energy` (`u`, the energy and Φ) and
 //! `download` (the scalars, the amplitudes and the ring's flag, read).
 //! Each but `update`, whose last stage reads, is a stage ended over the

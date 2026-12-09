@@ -412,7 +412,7 @@ locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_df_gradient: Gpu(0)
 memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
-ccsd                              -            -   670.69 KiB
+ccsd                              -            -   579.25 KiB
 core_hamiltonian           4.50 KiB            -            -
 eri                        2.22 MiB   602.25 KiB          0 B
 guess                      4.50 KiB            -            -
@@ -421,13 +421,13 @@ mo_store                          -            -   305.86 KiB
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.35 MiB   602.25 KiB   985.73 KiB
+outputs (sum)              2.35 MiB   602.25 KiB   894.30 KiB
 scratch (packed)           2.86 MiB     1.15 MiB            -
   plain sum                3.43 MiB     1.24 MiB            -
   lower bound              2.86 MiB     1.15 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    133.50 MiB     1.73 MiB   985.73 KiB
+total                    133.50 MiB     1.73 MiB   894.30 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -455,7 +455,7 @@ locks declared: ccsd: Gpu(0), eri: Gpu(0), eri: Manager(Eri), mo_store: Gpu(0), 
 memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
-ccsd                              -            -   670.69 KiB
+ccsd                              -            -   579.25 KiB
 ccsd_density                      -            -     1.32 MiB
 ccsd_df_gradient                  -            -     1.12 MiB
 ccsd_gradient                     -            -         72 B
@@ -469,13 +469,13 @@ mo_store                          -            -   305.86 KiB
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.35 MiB   602.25 KiB     5.23 MiB
+outputs (sum)              2.35 MiB   602.25 KiB     5.14 MiB
 scratch (packed)           5.08 MiB     2.30 MiB            -
   plain sum               12.88 MiB     5.83 MiB            -
   lower bound              5.08 MiB     2.30 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    135.72 MiB     2.89 MiB     5.23 MiB
+total                    135.72 MiB     2.89 MiB     5.14 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
