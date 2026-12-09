@@ -2,8 +2,12 @@
 //! (tier 4), in a step of its own, since the Davidson runs on a step's
 //! guards: a solve started from a cold solve's converged Ritz vectors
 //! returns after one iteration, its start's products alone, at the same
-//! values; and a start holding a vector nearly dependent on the others
-//! drops its direction and still converges.
+//! values; a start holding a vector nearly dependent on the others drops
+//! its direction and still converges, and so does one led by a zero
+//! column, its others moved down over it. Refused, each `Numerical`
+//! naming the step: a start spanning fewer directions than the pairs
+//! asked for, and a solve whose subspace holds its block alone, which
+//! has no room for a correction and stagnates.
 
 #![allow(
     clippy::disallowed_methods,
@@ -16,7 +20,7 @@ mod common;
 use std::sync::Arc;
 
 use common::uniform;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
@@ -24,7 +28,7 @@ use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_recipes::davidson::{Davidson, Start};
+use fb_recipes::davidson::{Davidson, Eigensolver, Start};
 
 /// The operator's order.
 const N: usize = 40;
@@ -92,7 +96,12 @@ struct Solved {
     start: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
     davidson: Option<Davidson>,
+    /// A solver whose subspace is its block, `K` wide.
+    narrow: Option<Davidson>,
     solves: Vec<Solve>,
+    /// The refused solves' errors: the start short of the pairs, then the
+    /// narrow solver's.
+    refusals: Vec<Error>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,9 +123,9 @@ impl Step<Run> for Probe {
 
     fn mem_budget(_: &Vec<f64>, budget: &Budget<'_>) -> Result<Solved> {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let davidson = Davidson::new(&mut device, &mut pinned, N, K, 16, |order| {
-            Err(Error::config(format!("no syevd at order {order}")))
-        })?;
+        let lwork = |order| Err(Error::config(format!("no syevd at order {order}")));
+        let davidson = Davidson::new(&mut device, &mut pinned, N, K, 16, lwork)?;
+        let narrow = Davidson::new(&mut device, &mut pinned, N, K, K, lwork)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(0)]);
@@ -128,7 +137,9 @@ impl Step<Run> for Probe {
             start: budget.device(0, N * K),
             staging: Some(budget.pinned(0, N * N)),
             davidson: Some(davidson),
+            narrow: Some(narrow),
             solves: Vec::new(),
+            refusals: Vec::new(),
         })
     }
 
@@ -152,11 +163,13 @@ impl Step<Run> for Probe {
             .upload(&mut out.diagonal, staging)?
             .sync()?;
         let mut solver = out.davidson.take().expect("home").carve(scratch);
+        let mut narrow = out.narrow.take().expect("home").carve(scratch);
         let (ad, n) = (&out.a, N as i32);
         let products = std::cell::Cell::new(0);
-        let mut solve = |held: &mut Held<'_>,
-                         start: Start<'_>,
-                         vectors: &mut DeviceBuf<f64>|
+        let solve = |solver: &mut Eigensolver<'_>,
+                     held: &mut Held<'_>,
+                     start: Start<'_>,
+                     vectors: &mut DeviceBuf<f64>|
          -> Result<Solve> {
             products.set(0);
             let (mut values, mut residuals) = (vec![0.0; PAIRS], vec![0.0; PAIRS]);
@@ -182,9 +195,15 @@ impl Step<Run> for Probe {
                 products: products.get(),
             })
         };
-        let cold = solve(held, Start::Units(&[0, 1, 2, 3], None), &mut out.cold)?;
+        let cold = solve(
+            &mut solver,
+            held,
+            Start::Units(&[0, 1, 2, 3], None),
+            &mut out.cold,
+        )?;
         out.solves.push(cold);
         let warm = solve(
+            &mut solver,
             held,
             Start::Vectors(part(&out.cold, 0, N * PAIRS)),
             &mut out.warm,
@@ -206,11 +225,55 @@ impl Step<Run> for Probe {
             .upload(&mut out.start, staging)?
             .sync()?;
         let dependent = solve(
+            &mut solver,
             held,
             Start::Vectors(part(&out.start, 0, N * K)),
             &mut out.warm,
         )?;
         out.solves.push(dependent);
+        // A zero column, then the cold vectors: no candidate, so the
+        // three kept move down over it.
+        staging.copy_within(0..N * PAIRS, N);
+        staging[..N].fill(0.0);
+        staging = held
+            .gpu(0)
+            .stream()
+            .upload(&mut out.start, staging)?
+            .sync()?;
+        let led = solve(
+            &mut solver,
+            held,
+            Start::Vectors(part(&out.start, 0, N * K)),
+            &mut out.warm,
+        )?;
+        out.solves.push(led);
+        // The first two cold vectors and the first plus 1e-6 of the
+        // second: two directions for three pairs.
+        staging.copy_within(N..N * PAIRS, 0);
+        for i in 0..N {
+            staging[N * 2 + i] = staging[i] + 1e-6 * staging[N + i];
+        }
+        staging = held
+            .gpu(0)
+            .stream()
+            .upload(&mut out.start, staging)?
+            .sync()?;
+        let short = solve(
+            &mut solver,
+            held,
+            Start::Vectors(part(&out.start, 0, N * PAIRS)),
+            &mut out.warm,
+        );
+        out.refusals
+            .push(short.expect_err("two directions for three pairs"));
+        let stagnated = solve(
+            &mut narrow,
+            held,
+            Start::Units(&[0, 1, 2, 3], None),
+            &mut out.warm,
+        );
+        out.refusals
+            .push(stagnated.expect_err("a subspace of its block alone"));
         out.staging = Some(staging);
         Ok(())
     }
@@ -241,7 +304,13 @@ impl Step<Run> for Probe {
 /// whose last is the first plus 1e-6 of the second, whose dependent
 /// direction is dropped, returns after one iteration at the same values
 /// too, its four start products alone: had the direction been kept, V
-/// would not be orthonormal and the Ritz values would move.
+/// would not be orthonormal and the Ritz values would move. A start of a
+/// zero column and the three Ritz vectors returns after one iteration at
+/// the same values, its three products alone: the zero column is no
+/// candidate. A start of two Ritz vectors and the first plus 1e-6 of the
+/// second spans two directions for three pairs, and a solver whose
+/// subspace is its block of four collapses with no room for a correction:
+/// each refused `Numerical`, naming the step.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_start_from_converged_vectors_takes_one_iteration() {
@@ -261,11 +330,15 @@ fn a_start_from_converged_vectors_takes_one_iteration() {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let solves = plan.output(Probe).solves.clone();
-    let [cold, warm, dependent] = &solves[..] else {
-        panic!("three solves, not {}", solves.len())
+    let [cold, warm, dependent, led] = &solves[..] else {
+        panic!("four solves, not {}", solves.len())
     };
     assert!(cold.iterations > 1, "the cold solve: {cold:?}");
-    for (what, s, width) in [("warm", warm, PAIRS), ("dependent", dependent, K)] {
+    for (what, s, width) in [
+        ("warm", warm, PAIRS),
+        ("dependent", dependent, K),
+        ("zero-led", led, PAIRS),
+    ] {
         assert_eq!(s.iterations, 1, "the {what} solve: {s:?}");
         assert_eq!(s.products, width, "the {what} solve: {s:?}");
         for (v, c) in s.values.iter().zip(&cold.values) {
@@ -274,5 +347,19 @@ fn a_start_from_converged_vectors_takes_one_iteration() {
                 "the {what} solve: {s:?} against {cold:?}"
             );
         }
+    }
+    let refusals = &plan.output(Probe).refusals;
+    let [short, stagnated] = &refusals[..] else {
+        panic!("two refusals, not {refusals:?}")
+    };
+    for (error, says) in [
+        (short, "span 2 directions, fewer than the 3 pairs"),
+        (stagnated, "stagnated"),
+    ] {
+        assert_eq!(error.kind, ErrorKind::Numerical, "{error}");
+        assert!(
+            error.message.contains(Probe::NAME) && error.message.contains(says),
+            "{error}"
+        );
     }
 }
