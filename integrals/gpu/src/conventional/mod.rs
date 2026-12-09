@@ -19,8 +19,10 @@
 //!   through the ring.
 //! - The packing (`pack.rs`): a product's densities combined into one
 //!   symmetric `n_ao × n_ao` matrix, that matrix packed into its vector
-//!   `Dp` over pairs `m >= n`, and a packed product back to its symmetric
-//!   matrix, on gpu0, outside the pass ("The packing").
+//!   `Dp` over pairs `m >= n` (`fb_integrals_sys::pack_lower`), and a
+//!   packed product back to its symmetric matrix
+//!   (`fb_integrals_sys::unpack_lower`), one launch each, on gpu0, outside
+//!   the pass ("The packing").
 //! - The triangle pass (`pass.rs`): `y = S x` for a slab `S` held as its
 //!   lower triangle, or `y = G x_G + X x_X` through both, one packed
 //!   vector or several, a row batch at a time, each GPU over its own rows,

@@ -1,7 +1,9 @@
 /* The packed lower triangle unpacked into the full symmetric matrix on the
  * device: what the host integrals write (S, T + V, the fitting metric) is
  * that triangle, so a host step uploads half the bytes and the device
- * writes the square. No C++ bridge to fork: the C++ tree builds these on
+ * writes the square. And a square packed into that triangle as the
+ * conventional ERI's packed pairs, each pair's two elements summed, one
+ * launch each way for its density and its product. No C++ bridge to fork: the C++ tree builds these on
  * the device square, so this header and unpack_lower_launch.cu are the workspace's
  * own. fb_integrals.h includes this, and devtools/rust-bindings.py reads it
  * into fb-integrals-sys. Plain C: no templates, no vendor types.
@@ -37,6 +39,17 @@ extern "C" {
 /// Launch errors only: a fault inside the kernel surfaces at the next
 /// synchronization.
 fb_launch_status fb_unpack_lower(wwr_stream stream, int32_t n, const double *packed, double *full);
+
+/// Writes packed, the n (n + 1) / 2 doubles of a packed lower triangle,
+/// from full, n x n doubles, on stream: element (p, q), q < p, set to
+/// full's (p, q) plus its (q, p), and (p, p) to full's (p, p), so a sum
+/// over every ordered pair is a sum over packed pairs (the conventional
+/// ERI's Dp). A non-symmetric full packs its symmetric part, twice it off
+/// the diagonal. Every element of packed is written and none read. Both
+/// arrays are device memory and must not overlap.
+///
+/// Returns as fb_unpack_lower does.
+fb_launch_status fb_pack_lower(wwr_stream stream, int32_t n, const double *full, double *packed);
 
 #ifdef __cplusplus
 }

@@ -18,7 +18,8 @@
 //! and the reference's own libcint integrals are good to ~1e-14.
 //!
 //! On one GPU and two logical GPUs sharing gpu0's device (the reduce's
-//! host sum; a clique needs two devices), each with its rows streamed in
+//! host sum; a clique needs two devices, and the clique's reduce is
+//! `build_tests.rs`' tier-5 case's), each with its rows streamed in
 //! several batches through a ring of two, half resident, and all resident,
 //! for one vector and for three in one pass.
 
@@ -36,8 +37,8 @@ use std::path::Path;
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_integrals_sys::{pack_lower, unpack_lower};
 
-use super::pack::{pack, unpack};
 use super::pass::{pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, runs_by_area, shell_rows};
@@ -132,12 +133,11 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
             let mut up = budget.pinned::<f64>(GPU0, k * n * n);
             up.copy_from_slice(&dms[..k * n * n]);
             drop(gpu0.stream().upload(&mut d, up).unwrap().sync().unwrap());
-            let mut w = budget.device::<f64>(GPU0, n * n);
             let mut x = budget.device::<f64>(GPU0, k * n_pp);
             let mut y = budget.device::<f64>(GPU0, k * n_pp);
             for i in 0..k {
                 let di = part(&d, i * n * n, n * n);
-                pack(gpu0, n, &di, &mut w, &mut part_mut(&mut x, i * n_pp, n_pp)).unwrap();
+                pack_lower(gpu0.stream(), n, &di, &mut part_mut(&mut x, i * n_pp, n_pp)).unwrap();
             }
 
             let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
@@ -159,7 +159,13 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
             let mut f = budget.device::<f64>(GPU0, k * n * n);
             for i in 0..k {
                 let yi = part(&y, i * n_pp, n_pp);
-                unpack(gpu0, n, &yi, &mut part_mut(&mut f, i * n * n, n * n)).unwrap();
+                unpack_lower(
+                    gpu0.stream(),
+                    n,
+                    &yi,
+                    &mut part_mut(&mut f, i * n * n, n * n),
+                )
+                .unwrap();
             }
             let back = budget.pinned::<f64>(GPU0, k * n * n);
             let got = gpu0.stream().download(back, &f).unwrap().sync().unwrap();
