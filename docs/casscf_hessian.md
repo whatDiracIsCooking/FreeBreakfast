@@ -166,8 +166,9 @@ L_λλ  = ∇²E_I + Σ_r w_r T_r(z, ·, ·)               = root I's parameter 
   scaled by 1 (not w_I) and the other roots' rows zero, its Θ rows
   2 (δ_Ir − δ_Is)(…), against each λ^y.
 - **Λᵀ T(·, ·, z) Λ** is the third derivative of E_SA along z between every
-  two columns: `third_derivative`'s product at displaced parameters, or its
-  closed form, an n_atom-wide block of columns at a time (#3100).
+  two columns: `third_derivative`'s closed form, an n_atom-wide block of
+  columns at a time (#3100), whose host reference is the prototype's
+  `ThirdDerivative`.
 
 ### Root rotations
 
@@ -361,30 +362,53 @@ row is its Acceptance.
 
 Before any code, `tools/emit/casscf_hessian_prototype.py` (numpy and
 PySCF, the `tools` group) assembled every term as this page gives it over
-PySCF's analytic first and second derivative integrals, the parameters'
-derivatives from the exact gradient (the exponentials' Fréchet
-derivatives) differenced to fourth order, and compared each root's total
-with a Richardson central difference (h = 1e-3, 2e-3 bohr) of its own
-analytic relaxed gradient, re-solved at every displaced geometry. Its
-energy and integrals are `cpp-final:tools/emit/casscf_hessian_reference.py`'s;
-the derivatives in the parameters are sixth-order differences of the exact
-gradient (the third-derivative action a mixed sixth-order difference at
-step 2e-2). The water is the stretched C1 water, CAS(4,4), 6-31G /
+PySCF's analytic first and second derivative integrals and compared each
+root's total with a Richardson central difference (h = 1e-3, 2e-3 bohr)
+of its own analytic relaxed gradient, re-solved at every displaced
+geometry. Its energy and integrals are
+`cpp-final:tools/emit/casscf_hessian_reference.py`'s. The parameter
+Hessians are sixth-order differences of the exact gradient (the
+exponentials' Fréchet derivatives); the third-derivative action
+T(·, ·, z) is the closed form of `cpp-final:src/mcscf/third_derivative`
+(Faà di Bruno over (e^K, V e^A), the energy a polynomial in a general U
+and in the roots), the prototype's `ThirdDerivative`, #3100's host
+reference. The water is the stretched C1 water, CAS(4,4), 6-31G /
 cc-pVDZ-JKFIT; the dynamically weighted cases the skew H₂CO, SA-2
 CAS(4,3), cut to STO-3G / cc-pVDZ-JKFIT, the smallest basis that has every
 term (at 6-31G one such case took 528 s for the same 2.5e-10). One run,
-`OMP_NUM_THREADS=8`, 637 s:
+`OMP_NUM_THREADS=8`, 238 s, every check within its bar:
 
 | Case | Off the Richardson difference, by root (hartree/bohr²) | Asymmetry / max \|H\| | Sum over atoms | Control |
 |---|---|---|---|---|
 | Water, state-specific | 2.1e-9 | 1.1e-11 | 5.6e-12 | |
-| (0.5, 0.5) | 3.0e-9, 3.0e-9 | 6.2e-12, 1.1e-11 | 6.5e-12 | without the eliminated term 4.9e-2, 4.9e-2 |
-| (0.7, 0.3) | 7.7e-10, 1.8e-9 | 6.6e-12, 2.9e-11 | 9.0e-12 | |
-| Three equal | 8.6e-9, 2.4e-8, 1.5e-8 | 1.7e-11, 2.5e-12, 1.7e-12 | 6.5e-12 | without the eliminated terms 5.2e-2, 0.48, 0.48 |
-| (0.5, 0.3, 0.2) | 5.3e-9, 2.2e-8, 2.3e-8 | 4.0e-11, 4.0e-11, 1.2e-11 | 1.7e-11 | |
-| (0.4, 0.4, 0.2): pair (0, 1) eliminated, (0, 2) and (1, 2) rotating | 8.7e-10, 1.7e-9, 1.1e-9 | **1.1e-10**, 1.8e-11, 3.6e-11 | 1.4e-11 | roots 0 and 1 without the eliminated term 4.8e-2 |
-| H₂CO, β = 3 Eh⁻¹ (weights 0.546, 0.454; u = ±1.2e-3), root 0 | 1.0e-10 | 1.4e-12 | 6.4e-12 | with W′ = W″ = 0 1.7e-3 |
-| H₂CO, β = 10 Eh⁻¹ (weights 0.839, 0.161; u = ±1.7e-3), root 0 | 1.7e-10 | 4.5e-13 | 5.0e-12 | with W′ = W″ = 0 8.5e-4 |
+| (0.5, 0.5) | 3.0e-9, 3.0e-9 | 2.9e-12, 5.0e-12 | 6.1e-12 | without the eliminated term 4.9e-2, 4.9e-2 |
+| (0.7, 0.3) | 7.7e-10, 1.8e-9 | 2.7e-12, 3.0e-12 | 5.9e-12 | |
+| Three equal | 8.6e-9, 2.4e-8, 1.5e-8 | 5.0e-12, 8.4e-13, 4.7e-13 | 6.0e-12 | without the eliminated terms 5.2e-2, 0.48, 0.48 |
+| (0.5, 0.3, 0.2) | 5.3e-9, 2.2e-8, 2.3e-8 | 4.7e-12, 9.5e-12, 7.3e-12 | 6.1e-12 | |
+| (0.4, 0.4, 0.2): pair (0, 1) eliminated, (0, 2) and (1, 2) rotating | 8.3e-10, 1.7e-9, 1.1e-9 | 4.9e-12, 4.5e-12, 1.8e-12 | 5.9e-12 | roots 0 and 1 without the eliminated term 4.8e-2 |
+| H₂CO, β = 3 Eh⁻¹ (weights 0.546, 0.454; u = ±1.2e-3), root 0 | 1.1e-10 | 1.4e-12 | 6.5e-12 | with W′ = W″ = 0 1.7e-3 |
+| H₂CO, β = 10 Eh⁻¹ (weights 0.839, 0.161; u = ±1.7e-3), root 0 | 1.7e-10 | 4.8e-13 | 5.2e-12 | with W′ = W″ = 0 8.5e-4 |
+
+The asymmetry left is the parameter Hessians' differences: each term of
+E_xy is symmetric to 3e-15 and Λᵀ T Λ to 4.1e-15. Before the closed form,
+T was a mixed sixth-order difference of the exact gradient, its rounding
+1.3e-11 absolute, and (0.4, 0.4, 0.2) root 0 stood at 1.12e-10 of
+max \|H\| = 0.126, past the bar (#3143).
+
+**The closed form against the difference.** The prototype keeps that
+difference (step 2e-2) as a printed cross-check of Λᵀ T Λ at every root's
+z, its bar the difference's own error estimate, its distance from the same
+difference at step 4e-2 (truncation 64 times, rounding a quarter):
+
+| Case | Closed form off the difference, by root | The difference's error estimate, by root | max \|Λᵀ T Λ\| |
+|---|---|---|---|
+| (0.5, 0.5) | 7.1e-13, 6.7e-13 | 4.2e-11, 4.2e-11 | 5.5e-3 |
+| (0.7, 0.3) | 5.9e-13, 1.5e-12 | 3.3e-11, 7.6e-11 | 1.2e-2 |
+| Three equal | 5.8e-12, 2.0e-12, 1.3e-12 | 3.6e-10, 1.5e-10, 8.0e-11 | 1.9e-2 |
+| (0.5, 0.3, 0.2) | 3.9e-12, 9.6e-12, 7.8e-12 | 2.6e-10, 5.3e-11, 9.4e-11 | 5.0e-2 |
+| (0.4, 0.4, 0.2) | 4.1e-11, 1.2e-11, 1.6e-11 | 8.4e-10, 4.8e-10, 1.6e-10 | 0.12 |
+| H₂CO, β = 3, root 0 | 2.5e-12 | 1.6e-10 | 4.5e-3 |
+| H₂CO, β = 10, root 0 | 8.2e-13 | 5.1e-11 | 1.5e-3 |
 
 Beside them, at every case's reference geometry, to rounding:
 
@@ -393,18 +417,6 @@ Beside them, at every case's reference geometry, to rounding:
 | The cross term's J pairs, core-exchange sides and active Gram matrix against the dense r^x Γ^AO r^y, at each root's densities | 4.2e-14 at most |
 | The explicit pass from the gradient's store and pairs (widened by z_o, Θ in z_c) against the dense Γ^AO, at every root's whole Lagrangian | 4.7e-14 at most |
 | λ^x by Woodbury against the direct solve of (A + G W′ Gᵀ) | 1.0e-15 |
-
-**One check missed its bar.** On (0.4, 0.4, 0.2) root 0's asymmetry is
-1.12e-10 of max \|H\| = 0.126 against 1e-10. Each term of E_xy is
-symmetric to 3e-15 and root I's own parameter Hessian to 6e-13; the
-asymmetry is the third-derivative action's, a difference of a difference
-of the exact gradient, 1.3e-11 absolute on that root (1.0e-11 and 1.8e-11
-on the other two), its floor where the rounding of the double difference
-meets its truncation (4.0e-11 at step 1e-2, 1.3e-11 at 2e-2; at fourth
-order 1.4e-10 of max \|H\| at best). It is the prototype's numerics, not
-the form: the device's T(·, ·, z) is a closed form (#3100), and the
-same Hessian meets the difference to 8.7e-10. A closed-form third
-derivative in the prototype is the follow-up.
 
 Not checked by it: anything about batches, layouts, GPUs or the store
 forms' device calls, which are the pieces' own cases; the refusals'
