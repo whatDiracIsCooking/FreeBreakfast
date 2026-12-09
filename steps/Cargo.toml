@@ -34,6 +34,9 @@ fb-localization-sys.workspace = true
 # The mp2 step's pair phase, its sizing and the pair energies' sum, and the
 # library's load check before a real run.
 fb-mp2.workspace = true
+# The casci step's CI: the strings, the sigma, the solver and the 1-RDM,
+# and the library's load check before a real run.
+fb-ci.workspace = true
 # The SCF's loop, which the scf step runs, and the open shell's spin
 # densities, which the guess from orbitals forms.
 fb-scf.workspace = true
