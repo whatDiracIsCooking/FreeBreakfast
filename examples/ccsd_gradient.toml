@@ -1,7 +1,7 @@
 # The analytic nuclear gradient of water's closed-shell DF-CCSD energy in
 # cc-pVDZ, over the DF-RHF's own fit in cc-pVDZ-JKFIT through the MO store,
-# the 1s core of oxygen frozen. Its chain is built as far as ccsd_density,
-# the unrelaxed densities after the multipliers, where the plan ends until
+# the 1s core of oxygen frozen. Its chain is built as far as ccsd_response,
+# the Z-vector and the relaxed densities, where the plan ends until
 # the rest is (docs/ccsd_gradient.md, "Steps"). Writes the SCF's files and
 # ccsd.json, then ccsd_lambda.json and the multipliers, ccsd_lambda_l1.npy
 # and ccsd_lambda_l2.npy, beside budget.txt and timing.json.
@@ -35,3 +35,8 @@ write = true           # absent or false: nothing, the default; true: ccsd_lambd
 [ccsd_density]         # the unrelaxed densities, F^g and the Z-vector's right-hand side; within [ccsd] mem_per_gpu
 load = false           # load: read ccsd_density.json and its five arrays from the input instead of running the phases
 write = false          # absent or false: nothing, the default; true: ccsd_density.json, D, Γ3, F^g, the right-hand side and x
+
+[ccsd_response]        # the Z-vector, the relaxed densities and W; on gpu0 under the ERI manager's lock
+tolerance = 1e-10      # default 1e-10: an absolute bound on the recurrence's residual norm
+load = false           # load: read ccsd_response.json and its five arrays from the input instead of solving
+write = false          # absent or false: nothing, the default; true: ccsd_response.json, z, D_rel twice, W and Γ3_rel

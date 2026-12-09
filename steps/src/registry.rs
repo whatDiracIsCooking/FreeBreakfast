@@ -373,6 +373,7 @@ steps! {
     ccsd::CcsdStep,
     ccsd::gradient::CcsdLambdaStep,
     ccsd::gradient::CcsdDensityStep,
+    ccsd::gradient::CcsdResponseStep,
     casci::CasciStep,
     casscf::CasscfStep,
     casscf_gradient::response::CasscfResponseStep,
@@ -519,7 +520,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 44, "the steps");
+        assert_eq!(steps, 45, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -582,7 +583,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 44, "the step tables the registry parses");
+        assert_eq!(parsed, 45, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),

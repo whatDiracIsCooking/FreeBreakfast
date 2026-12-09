@@ -247,6 +247,12 @@ W_pq = ½ (F^g_pq + F^g_qp) + ½ (ε_p + ε_q) Dz_pq + (O_pp + O_qq) G(Dz)_pq
 exchange, so `Σ Dz F = ½ Σ Γ3z B`, and W is `½ (F^L + F^Lᵀ)`: the
 generalized Fock matrix of D_rel and Γ3_rel, symmetrized. `G(Dz)` is one
 `build_jk` over `C Dz Cᵀ`, as `mp2_response`'s over z's block.
+At the solution of `M z = ℓ` its occupied-virtual block is
+`W_ai = F^g_ia + ε_i z_ai`, off the formula by half the solve's residual:
+the form `fb_mp2::relaxed_densities` assembles, with `X⁰ = ½ (F^g +
+F^gᵀ) + ½ (ε_p + ε_q) x` on the other blocks and `2 G(Dz)` on the
+occupied one (`fb_cc::ccsd::relaxation`), so `G(Dz)` is needed there
+alone and is the J/K passes over D^x and z's block.
 
 ### The store
 
@@ -341,7 +347,7 @@ In doubles. `w` is an occupied block's width and `v_b` a virtual block's.
 |---|---|---|
 | `ccsd_lambda` | λ1 `o v`, λ2 `o² v²`; B̃_vv's exchanged copy, `n_aux v²`, a slab of the dress phase's layout | Within `[ccsd] mem_per_gpu`, the same on every GPU: t2, u and λ2 resident, `o² v²` each, beside the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases"); X̄, Ȳ, Ō `o² v²`, W̄ `o⁴`, Z̄ and V̄ `n_aux o v`; the ladder's tile and M's block, `v_b² v²` each; on gpu0 the DIIS ring, `2 × [ccsd] diis_space` vectors of `o v + o² v²` |
 | `ccsd_density` | D, F^g and h `n_mo²`; Γ3 in aux rows, `Γ3_Q,pq` at `q + n_mo (p + n_mo Q)`, `n_aux n_mo²`, each batch's rows formed, undressed and written by one task, so Γ̃3 is never whole; the ladder's part of Γ̃3_vv, `n_aux v²`; the dress phase's slabs at the converged t1, B̃_vv among them; ℓ's three-index part `n_vir n_occ` and x `n_frz n_act`; all charged and refused past the host cap, naming Γ3 | Within `[ccsd] mem_per_gpu`, the same on every GPU: t2, t1, λ2 and λ1 resident beside the dress and the density phases' one scratch, which holds a batch of Γ̃3's rows and the intermediates of `ccsd_lambda`'s; on gpu0 `H C` and h |
-| `ccsd_response` | z `n_vir n_occ`; Dz, D_rel, W `n_mo²`; Γ3_rel in place of Γ3 | The CPHF's system at one column, as `mp2_response`'s; the `build_jk` over Dz |
+| `ccsd_response` | z `n_vir n_occ`; D_rel, D_rel,AO, W_AO `n_mo²`; Γ3_rel beside Γ3, `n_aux n_mo²`, charged and refused past the host cap: a step's `Output` is read, never rewritten, by the next | The CPHF's system at one column, as `mp2_response`'s; the `build_jk` over Dz |
 | `ccsd_df_gradient` | S⁰ in place of Γ3_rel, then the store; the partner, `n_aux n_mo²`; W_PQ `n_aux²` | `gradient_stores`' batches in the ERI buffer at k = `n_mo` |
 | `ccsd_gradient` | The terms, `3 n_atom` each; D_rel,AO and W_AO `n_ao²` | Nothing |
 
@@ -358,6 +364,8 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | `F^g − F^gᵀ` on the active-occupied and virtual-virtual blocks | 1e-9 | Λ's convergence, 1e-9 | #3171, #3175 |
 | The sum over atoms, per axis | 1e-8 | translational invariance by the arithmetic alone, the energy's noise over h | #3171, #3180 |
 | The true residual of z | 1e-9 | ten times the tolerance | #3179 |
+| z, D_rel and W against the dense equations at the run directory's water (`ccsd_response.json`), in the AO basis | 1e-8 in the largest element | the unrelaxed density's bar: ℓ is linear in F^g, and M is the SCF's orbital Hessian; the solve's 1e-10 under it | #3179 |
+| The SCF's densities through the response: z, and W against the SCF's energy-weighted density | 0 exactly; 1e-10 | ℓ = 0 stops the solve before its first sweep; W the assembly's rounding | #3179 |
 | The narrowest batches and two logical GPUs against the plain run | 1e-11 hartree/bohr | the adds' rounding | #3180 |
 | The chain's densities at `[ccsd_lambda] tolerance` 1e-9: D against `make_rdm1` in the AO basis; `F^g − F^gᵀ` on the active-occupied and virtual-virtual blocks; two logical GPUs' D and ℓ's three-index part against the plain run | 1e-8 each | the amplitudes' and Λ's convergence, 1e-9 in the update over a denominator of order 0.1 Eh, and the orbitals' first-order error | #3178 |
 | The chain's energy identity; `tr D` against the electron count | 1e-9 Eh; 1e-10 | the identity is `λ · Ω(t)`, first order in the amplitudes' convergence; the trace is exact at any t and λ | #3178 |
@@ -408,4 +416,6 @@ GPUs, and the `terms` split, which are the pieces' own cases.
 | The Λ phase | `fb-cc` (`cc/gpu`) | #3174 |
 | The density phase, F^g | `fb-cc` (`cc/gpu`) | #3175 |
 | The five steps, the config, the example | `fb-steps`, `steps/src/steps/ccsd/gradient/`, one step to a file | #3177, #3178, #3179, #3180 |
+| The relaxation's host parts, X⁰ and P⁰, D_rel and Γ3z | `fb-cc` (`cc/gpu/src/ccsd/relaxation.rs`) | #3179 |
+| The response's reference | `steps/tests/data/ccsd_response_reference.py`, `ccsd_response.json`: the dense script's equations at the run directory's water, in the AO basis | #3179 |
 | The timings | this page, "What a run measured" | #3181 |
