@@ -144,6 +144,22 @@ build_tree_compiler_drift() {
 # driver tool cannot report is `?`, and the lock alone then decides.
 
 GPU_CARD_LOCKS="0 1"
+GPU_BACKENDS="cuda hip"
+
+# The one spelling of a backend every lock path is formed from: $1 lower-cased,
+# and refused (status 2, a message naming GPU_BACKENDS) unless it is one of
+# them. Before #2532 each path took its argument as given, so
+# `with_gpu_card CUDA` and `with_gpu_card cuda` held different files for the
+# same card and two runs shared it. Every function below that forms a lock
+# path or reads a card passes its argument through this first.
+gpu_backend_name() {
+  local b=${1,,} k
+  for k in $GPU_BACKENDS; do
+    [ "$b" = "$k" ] && { echo "$b"; return 0; }
+  done
+  echo "devtools: unknown GPU backend '${1}' -- known: ${GPU_BACKENDS// /, }" >&2
+  return 2
+}
 
 gpu_lock_dir() {
   if [[ $GPU_LOCK_DIR == /* ]]; then
@@ -338,8 +354,9 @@ version_ge() {
 # (cuda) or HIP_VISIBLE_DEVICES read through ROCR_VISIBLE_DEVICES (hip), 0
 # when unset, made safe for a file name.
 gpu_shared_lock() {
-  local sel outer first list
-  case "$1" in
+  local backend sel outer first list
+  backend=$(gpu_backend_name "$1") || return
+  case "$backend" in
     cuda) sel=${CUDA_VISIBLE_DEVICES:-} outer= ;;
     *) sel=${HIP_VISIBLE_DEVICES:-} outer=${ROCR_VISIBLE_DEVICES:-} ;;
   esac
@@ -353,7 +370,7 @@ gpu_shared_lock() {
     fi
   fi
   first=${first//[^A-Za-z0-9-]/_}
-  local path=${GPU_LOCK_PATH//\{backend\}/$1}
+  local path=${GPU_LOCK_PATH//\{backend\}/$backend}
   printf '%s\n' "${path//\{index\}/$first}"
 }
 
@@ -361,11 +378,12 @@ gpu_shared_lock() {
 # shares with FelizJueves, is locked. Probes each with a non-blocking flock
 # that is released at once.
 gpu_card_held() {
-  local dir path fd i paths=()
+  local backend dir path fd i paths=()
+  backend=$(gpu_backend_name "$1") || return
   dir=$(gpu_lock_dir)
   mkdir -p "$dir"
-  for i in $GPU_CARD_LOCKS; do paths+=("$dir/$1.$i.lock"); done
-  paths+=("$(gpu_shared_lock "$1")")
+  for i in $GPU_CARD_LOCKS; do paths+=("$dir/$backend.$i.lock"); done
+  paths+=("$(gpu_shared_lock "$backend")")
   for path in "${paths[@]}"; do
     exec {fd}>>"$path"
     if flock -n "$fd"; then
@@ -395,7 +413,8 @@ gpu_auto_preset() {
   local entry backend p load mem held key
   local best="" best_key="" report=""
   for entry in $GPU_AUTO_PRESETS; do
-    backend=${entry%%:*} p=${entry#*:}
+    backend=$(gpu_backend_name "${entry%%:*}") || return
+    p=${entry#*:}
     gpu_card_alive "$backend" || { report+=" $backend=absent"; continue; }
     load=$(gpu_card_load "$backend")
     mem=$(gpu_card_mem "$backend")
@@ -430,12 +449,13 @@ gpu_auto_preset() {
 # of the same file does not share it -- which is what lets gpu_card_held see
 # our own lock alongside everyone else's.
 gpu_take_card() {
-  local dir fd path i paths=()
+  local backend dir fd path i paths=()
+  GPU_HELD_FDS=()
+  backend=$(gpu_backend_name "$1") || return
   dir=$(gpu_lock_dir)
   mkdir -p "$dir"
-  GPU_HELD_FDS=()
-  for i in $GPU_CARD_LOCKS; do paths+=("$dir/$1.$i.lock"); done
-  paths+=("$(gpu_shared_lock "$1")")
+  for i in $GPU_CARD_LOCKS; do paths+=("$dir/$backend.$i.lock"); done
+  paths+=("$(gpu_shared_lock "$backend")")
   for path in "${paths[@]}"; do
     exec {fd}>>"$path"
     flock -n "$fd" || { exec {fd}>&-; return 1; }
@@ -463,7 +483,8 @@ gpu_drop_card() {
 # that takes no lock, and it is waited out with no timeout, because starting
 # into a full card only ends in an abort. Compute load never makes it wait.
 with_gpu_card() {
-  local backend=$1
+  local backend
+  backend=$(gpu_backend_name "$1") || return
   shift
   if ! command -v flock >/dev/null 2>&1; then
     echo "devtools: flock not found -- running without cross-session GPU admission" >&2
