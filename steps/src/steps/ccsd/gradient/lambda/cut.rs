@@ -157,6 +157,7 @@ pub(crate) struct Tenants {
     h_phi: Span<f64>,
     h_singular: Span<i32>,
     h_h: Span<f64>,
+    h_g1: Span<f64>,
 }
 
 /// Φ's two blocks, `Φ_vv` then `Φ_oo`, which gpu0 forms once.
@@ -206,6 +207,7 @@ pub(crate) fn layout_of(cut: &Cut, p: &Phases, space: usize) -> Tenants {
         h_phi: pinned.span(phi_len(cut)),
         h_singular: pinned.span(1),
         h_h: pinned.span(n * n),
+        h_g1: pinned.span(cut.o * cut.v),
         device_common,
         pinned_common,
         device,
@@ -234,9 +236,9 @@ pub(crate) struct OnGpu<'l> {
     pub(crate) h_land: Option<PinnedScratch<'l, f64>>,
 }
 
-/// gpu0's tenants beside the grant, carved once: the update's Ω, the
-/// extrapolation and the ring; Φ; h C and h in the orbitals; their host
-/// ends.
+/// gpu0's tenants beside the grant, carved once: the turn's g, which the
+/// update turns into its step, the extrapolation and the ring; Φ; h C and
+/// h in the orbitals; their host ends, and g1's on its way up.
 pub(crate) struct Gpu0<'l> {
     pub(crate) omega: DeviceScratch<'l, f64>,
     pub(crate) star: DeviceScratch<'l, f64>,
@@ -247,6 +249,7 @@ pub(crate) struct Gpu0<'l> {
     pub(crate) h_phi: Option<PinnedScratch<'l, f64>>,
     pub(crate) h_singular: Option<PinnedScratch<'l, i32>>,
     pub(crate) h_h: Option<PinnedScratch<'l, f64>>,
+    pub(crate) h_g1: Option<PinnedScratch<'l, f64>>,
 }
 
 /// One GPU's tenants of `t`, carved from `scratch`.
@@ -287,16 +290,16 @@ pub(crate) fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
         h_phi: Some(scratch.pinned(GPU0, t.h_phi)),
         h_singular: Some(scratch.pinned(GPU0, t.h_singular)),
         h_h: Some(scratch.pinned(GPU0, t.h_h)),
+        h_g1: Some(scratch.pinned(GPU0, t.h_g1)),
     }
 }
 
 /// The turn's host buffers, on the heap, charged by `mem_budget`: the
 /// dress phase's four slabs and its batches' shares and F̃, once at the
 /// converged `t1`; `B̃_vv` with its virtual indices exchanged; the
-/// ladder's slices, whose buffer then takes the residual, and their
-/// gathered `t̄^lad`; the Λ phase's gathered rows with g1; the density
-/// phase's ladder part of Γ̃3 and its batches' g1 shares; and h in the
-/// orbitals.
+/// ladder's slices of every GPU but gpu0, on their way to gpu0's sum; the
+/// density phase's ladder part of Γ̃3 and its batches' g1 shares; and h
+/// in the orbitals.
 pub(crate) struct Work {
     pub(crate) oo: HeapSlab<f64>,
     pub(crate) vo: HeapSlab<f64>,
@@ -306,8 +309,6 @@ pub(crate) struct Work {
     pub(crate) fock: HeapSlab<f64>,
     pub(crate) exchanged: HeapSlab<f64>,
     pub(crate) slices: HeapSlab<f64>,
-    pub(crate) ladder: HeapSlab<f64>,
-    pub(crate) residual: HeapSlab<f64>,
     pub(crate) lad: HeapSlab<f64>,
     pub(crate) g1: HeapSlab<f64>,
     pub(crate) h: HeapSlab<f64>,
@@ -315,7 +316,7 @@ pub(crate) struct Work {
 
 impl Work {
     /// Its buffers' lengths at `cut` and `p`, in its fields' order.
-    pub(crate) fn lens(cut: &Cut, p: &Phases) -> [usize; 13] {
+    pub(crate) fn lens(cut: &Cut, p: &Phases) -> [usize; 11] {
         let [oo, vo, ov, vv, shares] = p.dress.host_lens();
         let n = cut.f + cut.o + cut.v;
         [
@@ -326,9 +327,7 @@ impl Work {
             shares,
             n * n,
             vv,
-            cut.column(),
-            cut.l2(),
-            cut.column(),
+            p.ladder.slices_len(),
             vv,
             p.density.batch_tasks() * cut.o * cut.v,
             n * n,
@@ -336,22 +335,9 @@ impl Work {
     }
 
     /// The buffers charged on `budget`'s heap at `lens`.
-    pub(crate) fn budget(lens: [usize; 13], budget: &Budget<'_>) -> Work {
-        let [
-            oo,
-            vo,
-            ov,
-            vv,
-            shares,
-            fock,
-            exchanged,
-            slices,
-            ladder,
-            residual,
-            lad,
-            g1,
-            h,
-        ] = lens.map(|l| budget.heap(l));
+    pub(crate) fn budget(lens: [usize; 11], budget: &Budget<'_>) -> Work {
+        let [oo, vo, ov, vv, shares, fock, exchanged, slices, lad, g1, h] =
+            lens.map(|l| budget.heap(l));
         Work {
             oo,
             vo,
@@ -361,8 +347,6 @@ impl Work {
             fock,
             exchanged,
             slices,
-            ladder,
-            residual,
             lad,
             g1,
             h,

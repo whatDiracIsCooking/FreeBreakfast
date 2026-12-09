@@ -6,8 +6,8 @@
 //! ([`DensityPhase::run_lambda_share`](crate::ccsd::density::DensityPhase::run_lambda_share));
 //! the host's copy of `B̃_vv` with its virtual indices exchanged, over
 //! which the ladder phase forms Λ2's ladder
-//! ([`LambdaPhase::exchange`]); the start `λ = t`; and the host's gather
-//! of the tasks' rows. Written from the safe wrappers alone: the
+//! ([`LambdaPhase::exchange`]); the start `λ = t`; and the gather of the
+//! tasks' rows, on the host or onto gpu0. Written from the safe wrappers alone: the
 //! contraction and the permute-add of this crate.
 
 #![forbid(unsafe_code)]
@@ -18,7 +18,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
+    split_at_mut,
 };
 
 use super::residual::{Spec, scratch};
@@ -69,10 +70,13 @@ use crate::{Block, contract, permute};
 /// The ladder's term, `t̄^lad_ijcd = Σ_ab λ_ij^ab (ac|bd)~`, is the ladder
 /// phase's ([`LadderPhase`]) with `λ2` in `t2`'s place, over the host copy
 /// of `B̃_vv` with its two virtual indices exchanged that
-/// [`exchange`](LambdaPhase::exchange) writes; the host's
+/// [`exchange`](LambdaPhase::exchange) writes;
 /// `g2 = t̄^lad + Ŝ^Λ + P Ŝ^Λ`, an element in that order, is
-/// [`ResidualPhase::omega`]'s over the ladder's and this phase's
-/// [`gather`](LambdaPhase::gather)ed result, and the Jacobi step
+/// [`ResidualPhase::sum`]'s on gpu0 over the ladder's and this phase's
+/// result there, the other GPUs' rows placed by
+/// [`gather_rest`](LambdaPhase::gather_rest) (or the host's
+/// [`ResidualPhase::omega`] over the [`gather`](LambdaPhase::gather)ed
+/// result, the same element for element), and the Jacobi step
 /// `λ += g / D` is [`ResidualPhase::update`]'s, `λ1` and `λ2` in `t1`'s
 /// and `t2`'s places.
 ///
@@ -83,8 +87,7 @@ use crate::{Block, contract, permute};
 /// included, and contracts into g1 as they are formed
 /// ([`DensityPhase::run_lambda_share`], [`DensityPhase::gather_lambda`]),
 /// keeping none of Γ̃3 past the batch. The caller writes that g1 into the
-/// result's Λ1 part, after [`gather`](LambdaPhase::gather), before
-/// [`ResidualPhase::omega`].
+/// result's Λ1 part before the sum.
 ///
 /// [`DensityPhase::run_lambda_share`]: crate::ccsd::density::DensityPhase::run_lambda_share
 /// [`DensityPhase::gather_lambda`]: crate::ccsd::density::DensityPhase::gather_lambda
@@ -102,12 +105,14 @@ use crate::{Block, contract, permute};
 /// ascending: task `p` is GPU `p mod n`'s ([`run_share`]). One phase serves
 /// them all, cut from the smallest grant any GPU has; each GPU forms the
 /// adjoints itself. Each row of the result is written by one task, and
-/// [`gather`] takes it from the GPU that ran it, so the result does not
-/// depend on the GPU count.
+/// [`gather`] (or [`gather_rest`](LambdaPhase::gather_rest), onto gpu0)
+/// takes it from the GPU that ran it, so the result does not depend on the
+/// GPU count.
 ///
 /// [`LadderPhase`]: crate::ccsd::ladder::LadderPhase
 /// [`ResidualPhase`]: crate::ccsd::residual::ResidualPhase
 /// [`ResidualPhase::omega`]: crate::ccsd::residual::ResidualPhase::omega
+/// [`ResidualPhase::sum`]: crate::ccsd::residual::ResidualPhase::sum
 /// [`ResidualPhase::update`]: crate::ccsd::residual::ResidualPhase::update
 /// [`run_share`]: LambdaPhase::run_share
 /// [`gather`]: LambdaPhase::gather
@@ -754,6 +759,39 @@ impl LambdaPhase {
             let (at, len) = (row * k0, row * nk);
             out[at..at + len].copy_from_slice(&from[at..at + len]);
         }
+    }
+
+    /// The rows of `Ŝ^Λ` of every GPU's tasks but gpu0's, of a deal over
+    /// `n`, from `from` into `out` on gpu0, each a device copy: `from`
+    /// holds them where [`gather`](LambdaPhase::gather) puts them, and
+    /// `out` is what gpu0's [`run_share`](LambdaPhase::run_share) left,
+    /// whose own rows stay. Every row of `out`'s `Ŝ^Λ` is then one task's;
+    /// its Λ1 part is not touched. Enqueue-only; one GPU's deal copies
+    /// nothing.
+    ///
+    /// # Errors
+    /// A copy's failure.
+    #[debug_requires(lt!(0, n), "a GPU at least")]
+    #[debug_requires(
+        eq!(from.len(), self.out_len()) && eq!(out.len(), self.out_len()),
+        "from and out are the phase's result"
+    )]
+    pub fn gather_rest(
+        &self,
+        gpu: &GpuResources,
+        n: usize,
+        from: &impl DeviceSlice<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let row = self.n_act * self.n_vir * self.n_vir;
+        for (p, (k0, nk)) in self.tasks() {
+            if p % n == 0 {
+                continue;
+            }
+            let (at, len) = (row * k0, row * nk);
+            (gpu.stream()).copy_device(&mut part_mut(out, at, len), &part(from, at, len))?;
+        }
+        Ok(())
     }
 }
 

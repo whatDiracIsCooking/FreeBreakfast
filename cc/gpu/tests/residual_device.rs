@@ -7,7 +7,9 @@
 //! card) within the term's rounding and
 //! each against the widest run; the start's energy against
 //! `fb_mp2::PairPhase`'s on the same slab; the update, `u`, Φ and the
-//! energy against the host's; and a grant a byte under the least refused.
+//! energy against the host's; Ω formed on gpu0, the other GPU's rows
+//! placed there and the permute-add's sum, against the host's gather and
+//! sum, exactly; and a grant a byte under the least refused.
 //!
 //! **The bar** of an element is the forward error bound of a sum of
 //! products, `n ε Σ|products|`, summed over the terms that reach it: the
@@ -518,6 +520,89 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
         r1_one[..],
         "Ω1 as the phase left it"
     );
+}
+
+/// Ω formed on gpu0 is the host's, bit for bit, on one GPU and dealt over
+/// two logical GPUs of one card, at the widest blocks and at blocks of
+/// one orbital: gpu0's rows kept in its result, every other GPU's down,
+/// up to gpu0 and copied in by task ([`ResidualPhase::gather_rest`]), and
+/// `Ω^lad + Ŝ + Ŝᵀ` added there ([`ResidualPhase::sum`]), against every
+/// GPU's rows down, the host's [`ResidualPhase::gather`] and
+/// [`ResidualPhase::omega`] over the same seeded `Ω^lad`. The rows are
+/// one run's either way, the placing copies, and the sum's two adds an
+/// element are the host's in its order, each exact to its rounding. The
+/// rows gpu0 is given up are NaN where its own tasks' are, and Ω's
+/// singles NaN on entry, so a row taken from the wrong GPU or one not
+/// written shows.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn omega_formed_on_gpu0_is_the_hosts_exactly() {
+    let (q, o, v) = DIMS;
+    let x = inputs();
+    let (ledger, gpus) = cards(2);
+    let budget = ledger.budget("test");
+    let held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
+    let resident: Vec<_> = (held.iter().enumerate())
+        .map(|(k, h)| Resident::new(&budget, k, h.stream(), &x))
+        .collect();
+    let ladder = seeded(o * o * v * v, 47);
+    let widest = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
+    let narrowest = ResidualPhase::new(q, o, v, ResidualPhase::bytes(q, o, v, 1, v)).unwrap();
+    for (phase, n) in [(widest, 1), (widest, 2), (narrowest, 1), (narrowest, 2)] {
+        let what = format!("width {}, {n} GPU(s)", phase.width());
+        // Each GPU's result on its device and read back.
+        let mut outs = Vec::new();
+        for (k, (h, r)) in held.iter().zip(&resident).take(n).enumerate() {
+            let h = &**h;
+            let mut scratch = budget.device::<f64>(k, phase.device_len());
+            let mut out = budget.device::<f64>(k, phase.out_len());
+            h.stream().fill(&mut scratch, 0xFF).unwrap();
+            h.stream().fill(&mut out, 0xFF).unwrap();
+            let staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
+            phase
+                .run_share(
+                    (k, n),
+                    h,
+                    &ForkStream::new(0),
+                    staging,
+                    Vv::Host(&x.vv),
+                    (&r.t2, &r.u),
+                    (&r.g, &r.oo, &r.ov, &r.vo),
+                    (&r.f_ov, &r.f_vo, &r.fp_oo, &r.fp_vv),
+                    &mut scratch,
+                    &mut out,
+                )
+                .unwrap();
+            let read = download(&budget, k, h.stream(), &out);
+            outs.push((out, read));
+        }
+        let shares: Vec<&[f64]> = outs.iter().map(|(_, read)| &read[..]).collect();
+        let mut gathered = vec![f64::NAN; phase.out_len()];
+        phase.gather(&shares, &mut gathered);
+        let mut want = vec![f64::NAN; phase.out_len()];
+        phase.omega(&ladder, &gathered, &mut want);
+
+        let gpu0 = &*held[0];
+        let nan = vec![f64::NAN; phase.out_len()];
+        let mut shares = shares;
+        shares[0] = &nan;
+        let mut rest = vec![f64::NAN; phase.out_len()];
+        phase.gather(&shares, &mut rest);
+        let rest = upload(&budget, 0, gpu0.stream(), &rest);
+        let out0 = &mut outs[0].0;
+        phase.gather_rest(gpu0, n, &rest, out0).unwrap();
+        let mut start = ladder.clone();
+        start.resize(phase.out_len(), f64::NAN);
+        let mut omega = upload(&budget, 0, gpu0.stream(), &start);
+        phase.sum(gpu0, &*out0, &mut omega).unwrap();
+        let got = download(&budget, 0, gpu0.stream(), &omega);
+        for (at, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert!(
+                g.to_bits() == w.to_bits() && g.is_finite(),
+                "{what}: element {at} is {g} on gpu0, {w} on the host"
+            );
+        }
+    }
 }
 
 /// The start's energy, the DF-MP2 correlation energy, against

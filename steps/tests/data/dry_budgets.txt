@@ -511,7 +511,7 @@ ccsd                              -            -   252.09 KiB
 ccsd_density                      -            -     1.32 MiB
 ccsd_df_gradient                  -            -     1.12 MiB
 ccsd_gradient                     -            -         72 B
-ccsd_lambda                       -            -     1.30 MiB
+ccsd_lambda                       -            -     1.21 MiB
 ccsd_response                     -            -   536.24 KiB
 core_hamiltonian           4.50 KiB            -            -
 eri                        2.22 MiB   602.25 KiB          0 B
@@ -521,13 +521,13 @@ mo_store                          -            -   305.86 KiB
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.35 MiB   602.25 KiB     4.82 MiB
+outputs (sum)              2.35 MiB   602.25 KiB     4.73 MiB
 scratch (packed)           5.08 MiB     2.30 MiB            -
   plain sum               13.20 MiB     5.44 MiB            -
   lower bound              5.08 MiB     2.30 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    135.72 MiB     2.89 MiB     4.82 MiB
+total                    135.72 MiB     2.89 MiB     4.73 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)

@@ -30,6 +30,7 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind};
 
 mod cut;
+mod gpu0;
 mod start;
 mod turn;
 
