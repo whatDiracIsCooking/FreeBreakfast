@@ -67,6 +67,13 @@ one store and its pairs, the state-averaged Lagrangian and its orbital
 response, the dynamic weights' correction, the coupling, the steps and
 what each holds, the config, the bars, the prototype that checked the
 store, and the issue that builds each piece.
+[`casscf_hessian.md`](casscf_hessian.md), the CASSCF Hessian under
+`calculation = "casscf_hessian"`, is written the same way: the 2n+1 form
+at the gradient's z, E_xy and its store forms through the manager, the
+state-averaged terms, the root rotations per pair, the dynamic weights'
+W′ and W″ corrections, the steps and what each holds, the config, the
+bars, the dense prototype that checked every term, and the issue that
+builds each piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by

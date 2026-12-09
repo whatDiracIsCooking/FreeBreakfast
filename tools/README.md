@@ -173,6 +173,14 @@ emit/casscf_gradient_prototype.py
                   df.grad.sacasscf, and the dynamic weights' formula
                   against a five-point difference of its outer loop.
                   Exits non-zero past a bar. Needs PySCF.
+emit/casscf_hessian_prototype.py
+                  Writes nothing: the check of docs/casscf_hessian.md's
+                  equations before they are built, every term of the
+                  DF-CASSCF Hessian of one root (state-specific, fixed
+                  weights with rotating and eliminated pairs, dynamic
+                  weights) over PySCF's derivative integrals against a
+                  Richardson difference of its own analytic gradient.
+                  Exits non-zero past a bar. Needs PySCF.
 emit/accd_reference.py
                   Write stamps/tests/data/accd_selection.json: the retired
                   Python tool's uncontracted acCD pivots for C/cc-pVTZ and

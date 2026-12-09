@@ -1,0 +1,449 @@
+# Rust rebuild: the CASSCF Hessian
+
+This page is the design of record for `calculation = "casscf_hessian"`,
+the analytic nuclear Hessian and harmonic frequencies of one root of a
+converged DF-CASSCF ([`casscf.md`](casscf.md)), state-specific,
+state-averaged at any fixed weights and dynamically weighted. It is
+written before its milestone, from `cpp-final:src/hessian/README.md` (its
+CASSCF sections), `cpp-final:src/mcscf/derivative/README.md`,
+`cpp-final:src/mcscf/third_derivative/README.md`,
+`cpp-final:src/mcscf/root_rotation/README.md`,
+`cpp-final:src/response/zvector/README.md`,
+`cpp-final:src/response/relaxed_hessian/README.md` and
+`cpp-final:docs/hessian/hessian.tex` (its eqs. df2, exy, fock, rhs-orb,
+rhs-ci, ss, sa, rot and theta), with the milestone's decisions in place of
+the C++ tree's; the partly equal weights and the dynamically weighted case
+are new. It keeps what spans the pieces: the equations with every factor
+fixed, the store forms each term takes through the manager, the steps and
+what each holds, the config, the bars and the issue that builds each
+piece. Each piece's own spec is its rustdoc page ([`design.md`](design.md),
+"Where a design lives"). Each rule it states has a row in
+[`rules.md`](rules.md), "The CASSCF Hessian". It builds on
+[`casscf_gradient.md`](casscf_gradient.md), whose functional, store,
+pairs, Z-vector and dynamic weights' correction it takes as written.
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| The formulation | The 2n+1 form: the second derivative of the gradient's Lagrangian along 3 n_atom CP-CASSCF columns λ^x at the gradient's one z. No z^x is solved | z^x enters only through z^x·(A λ^y + ∂_y F), the CP residual, so it drops at converged λ^x; the gradient's z is all the second-order response needs ("The bound on the response tolerance") |
+| The orbitals' connection | The symmetric one: τ^x = −½ S^x, τ^xy = −½ S^xy + ⅜ (S^x S^y + S^y S^x) in the MO basis | C(R) = C (Cᵀ S(R) C)^−½, the gradient's and the C++ tree's; the ⅜ term is what makes the second order of that square root, and dropping it misses E_xy by 0.93 on the stretched water (`cpp-final`'s measurement) |
+| Which ERI | The SCF's `EriManager` and its aux set alone, as the energy's and the gradient's; no new kernel | The correlated methods' rule ([`casscf.md`](casscf.md), "The decisions") |
+| The explicit two-electron pass | `EriManager::hessian` over **the gradient's store and Coulomb pairs**: `n_occ × n_occ` state-specific, `n_occ × n_mo` once z_o widens it ("The explicit part") | E_xy is the gradient's functional differentiated once more at fixed parameters: the second-derivative integrals see the same Γ and W_PQ the gradient's pass sees, so the store, its partner and the pairs carry over unchanged (the prototype holds the two against the dense Γ^AO form, "What the equations were checked against") |
+| The fit's cross term | The J pairs and the core-exchange sides as `HessianInto::cross`, the active-Γ term Σ Γ_tuvw r^x_tu·r^y_vw a Gram matrix of `transform_derivative`'s active block, all in the fit's whole-response gauge r^x | [`mp2_hessian.md`](mp2_hessian.md), "The decisions": in r^x every part is of the Hessian's size; the active block is `n_aux n_act²` a coordinate, which no `cross` side's `n_occ × k` shape fits without a Γ-weighted partner of `n_act⁴` |
+| The first-order MO quantities | F^[x], h_eff^x and (tu\|vw)^x from `jk_derivative` at the core's and the active density's two factors and `transform_derivative` over (C, C_act), a run of atoms at a time, in r^x | Every CP right-hand side and every L_xλ term is a contraction of these with the zeroth-order RDMs; nothing past them is formed |
+| Root rotations | Per pair: a pair whose weights differ past 1e-8 of the larger (#3083's `rotating_pairs`) carries Θ in z and λ^x; a pair whose weights agree is eliminated, 2 ℋ^x_Is ℋ^y_Is / (E_I − E_s) | At equal weights E_SA is invariant to the pair's rotation and Θ is no parameter; at unequal ones it is, with curvature 2 (w_r − w_s)(E_s − E_r). The C++ tree handled all-equal and all-unequal weights only; per pair covers the mixed case with no third path ("Root rotations") |
+| Dynamic weights | The fixed-weight machinery at the mix v = e_I + u plus rank-`nroots` corrections from per-root contractions and W′ and W″; the CP operator A + G W′ Gᵀ inverted by Woodbury from the per-root Y_r | The weights' response is rank `nroots`, as in the gradient: the operator is never formed, and every correction is a product of per-root quantities the fixed-weight pieces give at one-hot weights ("Dynamic weights") |
+| Where it runs | The CI, the CP solve and the third derivative on gpu0 in fp64; every J/K and derivative pass through the manager over every GPU; the one-electron terms and the assembly on the host | As the gradient's: a result is the same on any GPU count by construction |
+
+## The equations
+
+### Conventions
+
+The gradient's, [`casscf_gradient.md`](casscf_gradient.md), "Conventions":
+core i, j, active t, u, v, w, virtual a, any p, q; the fit M = L Lᵀ,
+B = L⁻¹ (P|mn); G(X) = J(X) − ½ K(X). Coordinates x and y each name one
+Cartesian component of one nucleus, `x = 3 A + k`; the Hessian is
+`3 n_atom × 3 n_atom`, element `(x, y)` at `x · 3 n_atom + y`,
+hartree/bohr².
+
+The parameters λ are the gradient's: the packed orbital pairs, each
+root's rotations into the CI complement of the roots, and Θ_rs for each
+rotating pair r < s (none state-specific). E_r(x, λ) is root r's energy at
+C(x, κ) = C T(x) e^K, T = (Cᵀ S(x) C)^−½, the connection first and the
+rotation second, and the roots (V e^A) over an orthonormal basis V of the
+CI space. The averaged energy's stationarity is F(x, λ) = Σ_r w_r ∇_λ E_r = 0,
+and
+
+```text
+A       = Σ_r w_r ∇²_λ E_r                   the unreduced parameter Hessian; H̃ its CI-eliminated Schur complement
+g_r     = ∇_λ E_r                             nonzero on the orbital pairs alone at a solution
+e_r^x   = ∂_x E_r,      G_r^x = ∂_x ∇_λ E_r   at fixed λ: the integrals' first derivative I^x
+e_r^xy  = ∂_x ∂_y E_r                         at fixed λ: E_xy at root r's densities
+T_r(a, b, c)                                  the third derivative of E_r in λ along a, b, c
+```
+
+A partial at fixed λ is the energy at the integrals' derivative in the MO
+basis: I^x = (h^x, (pq|rs)^x) plus the one-index transform of (h, (pq|rs))
+by τ^x on every index. E_r is linear in the integrals at fixed λ, so
+e_r^x = E_r(I^x) and G_r^x = ∇_λ E_r(I^x).
+
+### E_xy
+
+At fixed parameters and MO densities (D, Γ) over every MO (the functional
+ω E_cc + E_act(γ, Γ) of the gradient, written out over the core),
+
+```text
+E_xy = Σ D^AO h^xy + V_nn^xy                                  one-electron and nuclear
+     + Σ Γ_P,mn (mn|P)^xy + Σ W_PQ (P|Q)^xy                   the explicit pass
+     + Σ r^x Γ^AO r^y                                         the cross term
+     + 2 Σ F_pq τ^xy_pq                                       the connection, second order
+     + 2 Σ (F^[x]_pq τ^y_pq + F^[y]_pq τ^x_pq)                the connection against F^[x]
+     + E^(2)[τ^x, τ^y]                                        the connection, twice
+```
+
+- **The explicit pass.** Γ_P,mn and W_PQ are the gradient's
+  (`gradient_stores`' Γᴷ + Γᴶ and Wᴷ + Wᴶ, [`casscf_gradient.md`](casscf_gradient.md),
+  "The store and the pairs") at the same functional, and
+  `EriManager::hessian` contracts them with the second-derivative
+  integrals as the DF-RHF and DF-MP2 Hessians do. Its store is the
+  gradient's `n_occ × n_occ` slab state-specific and the widened
+  `n_occ × n_mo` slab with z_o folded in at a state average, its partner
+  T (T^w), its scale −1, its pairs the gradient's two (four with z_o).
+- **The cross term**, r^x = L⁻¹ (T^x − M^x c), [`hessian.md`](hessian.md)'s
+  whole-response gauge, in three pieces at a root's densities, n_occ
+  pairs a side:
+
+| Piece | Form | Through |
+|---|---|---|
+| J | r^x·(d_{D_c} + d_{D_a}) ⊗ r^y·D_c + r^x·D_c ⊗ r^y·D_a, symmetrized: the gradient's two pairs | `HessianInto::cross`'s Coulomb sides, one fitted vector a pair |
+| Core exchange | −2 Σ_i Σ_pq G_pq r^x_ip·r^y_iq, G = diag(1_core, γ) | `HessianInto::cross` at the side (C_core, C_occ G), the DF-RHF exchange at γ = 0 |
+| Active | Σ_tuvw Γ_tuvw r^x_tu·r^y_vw | a Gram matrix of `transform_derivative`'s active block, `n_aux n_act²` a coordinate, contracted with Γ on gpu0 |
+
+  At a mix or z's densities the same three at the mix's (γ, Γ, ω) and,
+  with z_o, the cross term of the widened store's pairs. The prototype
+  holds the three pieces' sum against the dense r^x Γ^AO r^y at each
+  root's densities, and the store and pairs' explicit pass against the
+  dense Γ^AO at the whole Lagrangian's (z_o, z_c and Θ in), both to
+  rounding.
+- **F and F^[x]** are the generalized Fock of [`casscf.md`](casscf.md),
+  "The energy at fixed orbitals", over every MO,
+  `F_pq = Σ_r h_pr D_rq + Σ_rst (pr|st) Γ_qrst`, at the integrals and at
+  their fixed-orbital derivative (h^x, (pq|rs)^x): F^[x]'s core columns
+  are `jk_derivative`'s at the core's factors (C_core, C_core) and the
+  active density's (C_act, C_act γ), its active columns the derivative
+  integrals' active block `transform_derivative` gives over (C, C_act)
+  against Γ.
+- **The connection.** τ^xy = −½ S^xy + ⅜ (S^x S^y + S^y S^x), S^x and
+  S^xy in the MO basis. E^(2)[a, b] is the energy at the integrals
+  one-index transformed by a on one index and b on another, every ordered
+  pair of positions: 2 Σ D (aᵀ h b) + ½ Σ Γ (4 · (a on p)(b on q) + 8 · (a
+  on p)(b on r)) over the 8-fold symmetric (pq|rs) and Γ, `cpp-final`'s
+  `e2_matrix`.
+
+### The state-specific Hessian
+
+```text
+d²E/dx dy = E_xy + E_xλ λ^y        A λ^y = −∂_y g,   A = ∇²_λ E
+```
+
+E_xλ λ^y = Σ_p G^x_p λ^y_p, the CP right-hand side against the response;
+by A's symmetry E_xλ λ^y = −λ^xᵀ A λ^y, symmetric. λ^x's orbital part is
+the packed pairs and its CI part one vector of `dim` a coordinate; the
+right-hand side ∂_x g is G^x: the orbital rows 2 (F(I^x) − F(I^x)ᵀ) at the
+root's RDMs, the CI rows 2 (H(I^x) − E^x) c projected off the root.
+
+### The state-averaged Hessian
+
+Root I of a state average is the Lagrangian L = E_I + z·F of the gradient
+([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
+Lagrangian"), A z = −g_I, and by 2n+1
+
+```text
+d²E_I/dx dy = L_xy + L_xλ λ^y + λ^xᵀ L_λy + λ^xᵀ L_λλ λ^y        A λ^x = −∂_x F
+L_xy  = e_I^xy + Σ_r w_r z·∂_x ∂_y ∇E_r          = E_xy at root I's densities + E_xy at z's
+L_xλ  = G_I^x + Σ_r w_r ∂_x (∇²E_r) z              = G_I^x + I^x z
+L_λλ  = ∇²E_I + Σ_r w_r T_r(z, ·, ·)               = root I's parameter Hessian + T(·, ·, z)
+```
+
+- **z's densities.** E_xy is linear in (D, Γ), so L_xy's z part is E_xy at
+  the derivative of the averaged densities along z: z_o's
+  `K D̄ − D̄ K` (K on every index of Γ̄) and z_c's transition RDMs
+  Σ_r w_r (⟨z_r|E|c_r⟩ + ⟨c_r|E|z_r⟩), z_r = z_c,r + Σ_s Θ_sr c_s; no
+  core weight. z_c's part is formed **by exact polarization**, half the
+  difference of `rdm12` at c_r + z_r and c_r − z_r; z_o's as the
+  derivative along C → C (1 + ε K): every C in turn replaced by C K, the
+  gradient's widened store and its four pairs. One explicit pass then
+  takes root I's densities and z's together, the Lagrangian's
+  functional ω = 1 at (γ_I + γ_T, Γ_I + Γ_T) with z_o folded, the gradient's
+  own store.
+- **I^x z** is the averaged parameter Hessian at the integrals I^x
+  applied to z: the block and coupled product of #3096 at I^x in place
+  of the integrals, against z's orbital, CI and Θ parts, one product a
+  coordinate.
+- **Root I's own parameter Hessian**, λ^xᵀ ∇²E_I λ^y, is the one-hot
+  unreduced product: the averaged product at weights e_I, root I's CI rows
+  scaled by 1 (not w_I) and the other roots' rows zero, its Θ rows
+  2 (δ_Ir − δ_Is)(…), against each λ^y.
+- **Λᵀ T(·, ·, z) Λ** is the third derivative of E_SA along z between every
+  two columns: `third_derivative`'s product at displaced parameters, or its
+  closed form, an n_atom-wide block of columns at a time (#3100).
+
+### Root rotations
+
+Each pair r < s of a state average is one of two kinds, by #3083's
+`rotating_pairs`: weights differing past 1e-8 of the larger, or not.
+
+- **A rotating pair** is a parameter. Θ_rs is in λ and in z; A's Θ row is
+  2 (w_r − w_s)(E_s − E_r) on the diagonal and its couplings, the CP
+  right-hand side's Θ row is 2 (w_r − w_s) H_rs(I^x), and root I's own
+  Hessian's Θ rows are 2 (δ_Ir − δ_Is) times the same products (the
+  `theta` rows of `hessian.tex`).
+- **An eliminated pair**, w_r = w_s, is no parameter: E_SA is invariant to
+  it. Root I's dependence on it is eliminated in closed form: for each s
+  with w_s = w_I,
+
+```text
+H_I += 2 ℋ^x_Is ℋ^y_Is / (E_I − E_s)        ℋ^x_Is = H_Is(I^x) + ∇_λ H_Is · λ^x
+```
+
+  ℋ^x_Is the orbital-relaxed coupling, H_Is(I^x) the transition energy at
+  I^x and ∇_λ H_Is the gradient of the symmetrized transition functional
+  ½ (⟨I|H|s⟩ + ⟨s|H|I⟩) over the parameters. **The factor 2** is the
+  second derivative of E_I(φ) = E_I cos² φ + E_s sin² φ + H_Is sin 2φ at the
+  angle φ^x = ℋ^x_Is / (E_I − E_s) that keeps the pair diagonal: the
+  eliminated term enters once, not once from each side. z does not see the
+  pair: F, and so z·F, is invariant to it.
+- **A mixed state average**, some pairs of each kind, needs nothing more:
+  Θ for the rotating pairs in A, z and λ^x, the eliminated term for each
+  equal pair holding root I. At (0.4, 0.4, 0.2) roots 0 and 1 each take one
+  eliminated term, root 2 none, and Θ_02 and Θ_12 are parameters.
+- **Refusals.** An eliminated pair under 1e-8 hartree apart is a degenerate
+  pair, refused: the term divides by the gap. A mixing rate
+  |ℋ^x_Is / (E_I − E_s)| above 10 per bohr is refused naming the pair: the
+  roots are so near an intersection that the Hessian of one root is not a
+  smooth function of the geometry over a step of the size frequencies
+  assume. Both bounds are chosen by this argument; no case of the
+  prototype comes near either.
+
+### Dynamic weights
+
+With `[casscf] dynamic_weights_beta` the weights are w_r(E), sech² of the
+energies ([`casscf.md`](casscf.md), "Dynamic weights"), the orbital
+condition is Σ_r w_r(E) g_r = 0 with the CI at eigenvectors, and over every
+parameter (each pair rotating: the weights differ wherever the energies
+do) that is
+
+```text
+F(x, λ) = Σ_r w_r(E(x, λ)) ∇_λ E_r(x, λ) = 0
+W′_rs = ∂w_r/∂E_s,    W″_rst = ∂²w_r/∂E_s ∂E_t        each row, column and slab sums to 0
+```
+
+The gradient ([`casscf_gradient.md`](casscf_gradient.md), "Dynamic
+weights") is L = E_I + zᵀ F with (A + G W′ᵀ Gᵀ) z = −g_I, G = [g_r], so
+z = −Y (e_I + u), Y = A⁻¹ G, M = Gᵀ Y, (1 + M W′ᵀ) a = −M e_I,
+u = W′ᵀ a, a_r = z·g_r, v = e_I + u. The 2n+1 form holds unchanged; F's
+Jacobian is no longer symmetric, so λ^x and z solve transposed systems:
+
+```text
+(A + G W′ Gᵀ) λ^x = −∂_x F,          ∂_x F = Σ_r w_r G_r^x + Σ_rs W′_rs e_s^x g_r
+```
+
+**The CP solve by Woodbury.** With λ₀^x = −A⁻¹ ∂_x F, the fixed-weight
+solve against the whole right-hand side,
+
+```text
+(1 + M W′) b^x = Gᵀ λ₀^x           λ^x = λ₀^x − Y W′ b^x
+```
+
+an `nroots × nroots` LU on the host a column, the Y_r the gradient's
+(one A⁻¹ a root, already solved for z).
+
+**The second derivative of zᵀ F** against any two of (x, λ), each a sum of
+per-root quantities:
+
+```text
+∂_a ∂_b (zᵀF) = Σ_r w_r z·∂_a ∂_b ∇E_r                                        the fixed-weight term
+              + Σ_rs W′_rs [ E_s,a (z·∂_b ∇E_r) + E_s,b (z·∂_a ∇E_r) ]          the W′ cross terms
+              + Σ_s u_s E_s,ab                                                  the W′ curvature term
+              + Σ_rst W″_rst a_r E_s,a E_t,b                                    the W″ term
+```
+
+E_s,x = e_s^x and E_s,λ = g_s; z·∂_x ∇E_r = z·G_r^x and z·∂_λ ∇E_r =
+∇²E_r z. The curvature term joins root I's: **E_I,ab + Σ_s u_s E_s,ab is
+the mix v's**, so every fixed-weight piece of "The state-averaged
+Hessian" runs at the mix v = e_I + u in place of e_I (its densities, its
+G^x, its own parameter Hessian Σ_s v_s ∇²E_s) and at z, the dynamic
+weights' z. The rest, written out with the per-root covectors
+c_r^x = z·G_r^x (a number a coordinate) and h_r = ∇²E_r z (one vector a
+root):
+
+```text
+L_xy += Σ_rs W′_rs (e_s^x c_r^y + e_s^y c_r^x)        + Σ_rst W″_rst a_r e_s^x e_t^y
+L_xλ += Σ_rs W′_rs (e_s^x h_r + c_r^x g_s)            + Σ_rst W″_rst a_r e_s^x g_t
+L_λλ += Σ_rs W′_rs (g_s h_rᵀ + h_r g_sᵀ)              + Σ_rst W″_rst a_r g_s g_tᵀ
+```
+
+each a rank-`nroots` product; against λ^x only g_s·λ^x and h_r·λ^x are
+formed, `nroots` dots a column. With W′ = W″ = 0 it is the fixed-weight
+Hessian at the converged weights, which misses by more than ten times the
+bar ("What the equations were checked against").
+
+**What it takes beyond the gradient's**: e_s^x, g_s and G_s^x per root,
+the per-root products h_r = ∇²E_r z (one-hot unreduced products), W″ (the
+weight function's second derivative, in `fb-mcscf` beside W′), and the
+Woodbury LU a column. **A root whose weight is under 1e-6 is refused**,
+naming β: A's CI rows for root r scale with w_r, so its CP columns' error
+at a residual τ grows as τ / w_r, and past the floor the bound below no
+longer holds the 1e-7 bar at the default τ. The floor is chosen by this
+argument; the prototype's least weight is far above it.
+
+### The bound on the response tolerance
+
+The 2n+1 form is first order in the CP residual: a column solved to
+residual r^x moves the Hessian by r^x·z^y + r^y·z^x, z^y the second-order
+multiplier not formed, so at `[casscf] response_tolerance` τ an element
+moves by at most 2 max_y ‖z^y‖ τ. ‖z^y‖ is of the size of λ^y over A's
+least curvature; at the default 1e-10 and the cases here that is under
+the 1e-7 bar by more than a hundred. The same τ is the Z-vector's
+(the gradient's), and the CP columns share it. Unreduced residuals, not
+H̃'s, are what is bounded: the CI rows of a column carry the same τ.
+
+## Steps
+
+After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
+
+```text
+hessian_shell ─┬───────────────────────────────────────────────────────────┐
+scf ─ … ─ casscf ─ casscf_response ─ casscf_df_hessian ─ casscf_hessian_response ─ casscf_hessian
+```
+
+`casscf_response` is the gradient's (a state average's z, and with dynamic
+weights each root's Y_r, M, u and v); a one-root plan has none.
+
+| Step | What it does | Its `Output` | Built by |
+|---|---|---|---|
+| `hessian_shell` | The DF-RHF Hessian's ([`hessian.md`](hessian.md), "Steps"): the one-electron second and first derivatives and M¹ by shell pair, on the host, reading nothing | The one-electron store | exists |
+| `casscf_response` | As in the gradient ([`casscf_gradient.md`](casscf_gradient.md), "Steps"): z, and with dynamic weights the per-root solves, M, u and v | z_o, z_c, Θ, v | #3088, #3090 |
+| `casscf_df_hessian` | Under the manager's lock and every GPU's: the gradient's store, partner and pairs at the Lagrangian's functional (the mix v's with dynamic weights), one `EriManager::hessian` pass with the J and core-exchange cross sides, and the active block's Gram matrix from `transform_derivative`; E_xy's one-electron, metric and V_nn terms on the host from `hessian_shell` | E_xy by term: explicit pass, J, K and active cross terms, the connection's three | #3098, #3103, #3106, #3107 |
+| `casscf_hessian_response` | A run of atoms at a time: I^x's F^[x], h_eff^x and (tu\|vw)^x through `jk_derivative` and `transform_derivative`, the CP right-hand sides, the 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections | λ^x, the response terms by name, the residuals | #3097, #3099, #3100, #3102, #3104, #3105, #3109, #3110, #3111 |
+| `casscf_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrized form, the frequencies (and the dipole derivative, #3113) | `hessian.npy`, `hessian.json` | #3108 |
+
+## Config
+
+| Key | Default | Meaning |
+|---|---|---|
+| `calculation = "casscf_hessian"` | | The Hessian of one root |
+| `[hessian] root` | 0 | The root; past the last is `InvalidConfig`; under another calculation refused at its line |
+| `[casscf] response_tolerance` | 1e-10 | The Z-vector's and every CP column's bound on its unreduced true residual ("The bound on the response tolerance"); not positive is `InvalidConfig` |
+| `[hessian] terms` | | As the DF-RHF Hessian reads it ([`hessian.md`](hessian.md), "Config"): which terms `hessian.json` lists |
+
+Refused, each naming what it found: a saddle, a negative curvature of A met
+by the CP solve; a singular H̃, by the probe column's ρ under its bar
+(#3099); an eliminated pair under 1e-8 hartree apart; a mixing rate above
+10 per bohr; with dynamic weights a root's weight under 1e-6 and a singular
+`1 + M W′`. `hessian.json` gains `root`, the weights, the Z-vector's and
+the CP columns' residuals and products, the eliminated pairs, and with
+dynamic weights β and v. Each file and its load are
+[`step_files.md`](step_files.md)'s, added by the step's issue.
+
+## What it holds
+
+In doubles. `dim` is the CI's determinant count, `n = 3 n_atom`, s a run's
+atoms.
+
+| Step | On the host | On gpu0 |
+|---|---|---|
+| `casscf_df_hessian` | the gradient's store and partner, `n_aux n_occ n_mo` each (`n_occ²` state-specific), charged and refused past the host cap; the pairs' fitted vectors; the terms, `n²` each | the pass's batches in the ERI buffer; the active block's Gram, `3 s n_aux n_act²` |
+| `casscf_hessian_response` | F^[x], h_eff^x and (tu\|vw)^x, `n (n_mo² + n_act⁴)`; λ^x, `n (n_pairs + nroots · dim + n_Θ)`; the terms, `n²` each; with dynamic weights e^x, G^x and h_r, `nroots (n + n · n_pairs + n_pairs)` | a block of CP columns and their four CG vectors; one product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds") |
+| `casscf_hessian` | the sum and the modes, `n²` each | the eigensolve |
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"); each issue's own
+row is its Acceptance.
+
+| Held | Bar | From | Issue |
+|---|---|---|---|
+| The prototype's Hessian against the Richardson difference (h = 1e-3, 2e-3 bohr) of its own analytic gradient | 1e-7 hartree/bohr² | the gradient's 1e-10 over h, with the difference's residual truncation, [`mp2_hessian.md`](mp2_hessian.md)'s bar for the same construction | #3094 |
+| The prototype's asymmetry; its sum over atoms per axis | 1e-10 of max \|H\|; 1e-8 | the terms' rounding and the λ derivatives' differences; translational invariance | #3094 |
+| Equal weights without the eliminated term; dynamic weights with W′ = W″ = 0 | miss by more than 1e-2; by more than ten times the bar | the term is what the case tests | #3094 |
+| The fixed-weight references regenerate; their `hessian` against `relaxed_fd` | 1e-8 of each array's largest; 1e-6 | the solves at 1e-10; the fixture's bar | #3095 |
+| `fock_x`, the CP right-hand sides; the explicit pass's pieces; `exy` and its connection terms | 1e-9 of the largest; 1e-9; 1e-8 hartree/bohr² | the fit's solves at the JKFIT conditioning, no CASSCF solve in them | #3097, #3098, #3103 |
+| λ^x against the fixture; the Θ rows against a hand elimination | 1e-7 of each block's largest; 1e-9 | the fixture's own solve tolerance | #3099 |
+| T(·, ·, z), I^x z, root rotations, L_xy's z part | 1e-7 hartree/bohr² each | `df_sacasscf_hessian_gpu.cpp`'s bars | #3100, #3104, #3105, #3106, #3109 |
+| W″ against the difference of W′ at 1e-5 Eh; its sums | 1e-8; 1e-13 | the h² truncation; rounding | #3102 |
+| The total, state-specific and every fixed-weight root, against the fixture's `hessian`; asymmetry; sum rule | 1e-7; 1e-8; 1e-7 | the CP residuals through the first-order form | #3108, #3110 |
+| The dynamically weighted H_I·d against the reference's difference | twice its recorded error estimate (under 1e-7) plus 1e-7 | the difference's error and the loop's convergence | #3101, #3111 |
+
+## What the equations were checked against
+
+Before any code, `tools/emit/casscf_hessian_prototype.py` (numpy and
+PySCF, the `tools` group) assembled every term as this page gives it over
+PySCF's analytic first and second derivative integrals, the parameters'
+derivatives from the exact gradient (the exponentials' Fréchet
+derivatives) differenced to fourth order, and compared each root's total
+with a Richardson central difference (h = 1e-3, 2e-3 bohr) of its own
+analytic relaxed gradient, re-solved at every displaced geometry. Its
+energy and integrals are `cpp-final:tools/emit/casscf_hessian_reference.py`'s;
+the derivatives in the parameters are sixth-order differences of the exact
+gradient (the third-derivative action a mixed sixth-order difference at
+step 2e-2). The water is the stretched C1 water, CAS(4,4), 6-31G /
+cc-pVDZ-JKFIT; the dynamically weighted cases the skew H₂CO, SA-2
+CAS(4,3), cut to STO-3G / cc-pVDZ-JKFIT, the smallest basis that has every
+term (at 6-31G one such case took 528 s for the same 2.5e-10). One run,
+`OMP_NUM_THREADS=8`, 637 s:
+
+| Case | Off the Richardson difference, by root (hartree/bohr²) | Asymmetry / max \|H\| | Sum over atoms | Control |
+|---|---|---|---|---|
+| Water, state-specific | 2.1e-9 | 1.1e-11 | 5.6e-12 | |
+| (0.5, 0.5) | 3.0e-9, 3.0e-9 | 6.2e-12, 1.1e-11 | 6.5e-12 | without the eliminated term 4.9e-2, 4.9e-2 |
+| (0.7, 0.3) | 7.7e-10, 1.8e-9 | 6.6e-12, 2.9e-11 | 9.0e-12 | |
+| Three equal | 8.6e-9, 2.4e-8, 1.5e-8 | 1.7e-11, 2.5e-12, 1.7e-12 | 6.5e-12 | without the eliminated terms 5.2e-2, 0.48, 0.48 |
+| (0.5, 0.3, 0.2) | 5.3e-9, 2.2e-8, 2.3e-8 | 4.0e-11, 4.0e-11, 1.2e-11 | 1.7e-11 | |
+| (0.4, 0.4, 0.2): pair (0, 1) eliminated, (0, 2) and (1, 2) rotating | 8.7e-10, 1.7e-9, 1.1e-9 | **1.1e-10**, 1.8e-11, 3.6e-11 | 1.4e-11 | roots 0 and 1 without the eliminated term 4.8e-2 |
+| H₂CO, β = 3 Eh⁻¹ (weights 0.546, 0.454; u = ±1.2e-3), root 0 | 1.0e-10 | 1.4e-12 | 6.4e-12 | with W′ = W″ = 0 1.7e-3 |
+| H₂CO, β = 10 Eh⁻¹ (weights 0.839, 0.161; u = ±1.7e-3), root 0 | 1.7e-10 | 4.5e-13 | 5.0e-12 | with W′ = W″ = 0 8.5e-4 |
+
+Beside them, at every case's reference geometry, to rounding:
+
+| Checked | Found |
+|---|---|
+| The cross term's J pairs, core-exchange sides and active Gram matrix against the dense r^x Γ^AO r^y, at each root's densities | 4.2e-14 at most |
+| The explicit pass from the gradient's store and pairs (widened by z_o, Θ in z_c) against the dense Γ^AO, at every root's whole Lagrangian | 4.7e-14 at most |
+| λ^x by Woodbury against the direct solve of (A + G W′ Gᵀ) | 1.0e-15 |
+
+**One check missed its bar.** On (0.4, 0.4, 0.2) root 0's asymmetry is
+1.12e-10 of max \|H\| = 0.126 against 1e-10. Each term of E_xy is
+symmetric to 3e-15 and root I's own parameter Hessian to 6e-13; the
+asymmetry is the third-derivative action's, a difference of a difference
+of the exact gradient, 1.3e-11 absolute on that root (1.0e-11 and 1.8e-11
+on the other two), its floor where the rounding of the double difference
+meets its truncation (4.0e-11 at step 1e-2, 1.3e-11 at 2e-2; at fourth
+order 1.4e-10 of max \|H\| at best). It is the prototype's numerics, not
+the form: the device's T(·, ·, z) is a closed form (#3100), and the
+same Hessian meets the difference to 8.7e-10. A closed-form third
+derivative in the prototype is the follow-up.
+
+Not checked by it: anything about batches, layouts, GPUs or the store
+forms' device calls, which are the pieces' own cases; the refusals'
+bounds (a degenerate pair, the mixing rate, the weight floor), which no
+case comes near; and the dipole derivative (#3113).
+
+## What a run measured
+
+Filled by #3112: one molecule past the test sizes, state-specific, a
+state average and dynamically weighted, all on CUDA on one card, the
+stage table's rows, the CP columns' products and J/K passes, and the peak
+device bytes against the budget's charge.
+
+## Where each piece is built
+
+| Piece | Issue |
+|---|---|
+| This page and its prototype | #3094 |
+| The fixed-weight references | #3095 |
+| The relaxed Hessian's block and coupled products | #3096 |
+| `derivative`: F^[x] and the CP right-hand sides | #3097 |
+| The explicit two-electron part | #3098 |
+| `zvectors`, the CP block solve | #3099 |
+| `third_derivative` | #3100 |
+| The dynamically weighted references | #3101 |
+| W″ and the dynamic corrections | #3102 |
+| `exy`, the connection terms | #3103 |
+| `root_rotation` | #3104 |
+| I^x z | #3105 |
+| L_xy's z_o part | #3106 |
+| `casscf_df_hessian` | #3107 |
+| `casscf_hessian`, state-specific, and its frequencies | #3108 |
+| The state-averaged z terms | #3109 |
+| A state average's root at any fixed weights | #3110 |
+| The dynamically weighted Hessian | #3111 |
+| "What a run measured" | #3112 |
+| The dipole derivative and IR intensities | #3113 to #3117 |
+
+## Out of scope
+
+As the milestone states: the polarizability, the conventional path, a
+semi-numerical Hessian, NEVPT2 and the cubic.

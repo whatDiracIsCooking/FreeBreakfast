@@ -609,6 +609,23 @@ birth").
 | `calculation = "casscf_gradient"` and `"casscf_nac"` run the steps of "Steps"; `[gradient] root` past the last root, a non-positive `[casscf] response_tolerance`, and `[nac] states` equal, missing or past the last root are refused naming the key | [`casscf_gradient.md`](casscf_gradient.md), "Steps", "Config" | **unenforced** (not built: the steps, #3087, #3088, #3091) |
 | The gradient and the coupling are held to PySCF's density-fitted references over the same aux set at the bars of "The bars", and where PySCF has no method to a committed difference within twice its recorded error estimate | [`casscf_gradient.md`](casscf_gradient.md), "The bars" | **unenforced** (not built: the references, #3078, #3079, #3080; the tests of #3084 to #3092) |
 
+## The CASSCF Hessian
+
+The rows of [`casscf_hessian.md`](casscf_hessian.md), written before its
+code, each waiting for the milestone issue that builds it ("Enforced at
+birth").
+
+| Rule | Stated | Checked by |
+|---|---|---|
+| The Hessian is the 2n+1 form at the gradient's z and 3 n_atom CP columns λ^x; no z^x is solved | [`casscf_hessian.md`](casscf_hessian.md), "The decisions", "The state-averaged Hessian" | **unenforced** (not built: the CP solve, #3099; the steps, #3108, #3110) |
+| The orbitals follow the symmetric connection, τ^x = −½ S^x and τ^xy = −½ S^xy + ⅜ (S^x S^y + S^y S^x) | [`casscf_hessian.md`](casscf_hessian.md), "E_xy" | **unenforced** (not built: `exy`, #3103) |
+| E_xy's explicit two-electron part is one `EriManager::hessian` pass over the gradient's store, partner and Coulomb pairs at the Lagrangian's functional, `n_occ × n_occ` state-specific and `n_occ × n_mo` with z_o; the J and core-exchange cross terms are `HessianInto::cross` sides and the active cross term a Gram matrix of `transform_derivative`'s active block, all in the r^x gauge | [`casscf_hessian.md`](casscf_hessian.md), "The decisions", "E_xy" | **unenforced** (not built: the explicit part, #3098; `casscf_df_hessian`, #3107) |
+| F^[x], h_eff^x and the active (tu, vw)^x come from `jk_derivative` at the core's and the active density's factors and `transform_derivative` over (C, C_act), a run of atoms at a time; no other first-order MO quantity is formed | [`casscf_hessian.md`](casscf_hessian.md), "The decisions", "E_xy" | **unenforced** (not built: `derivative`, #3097) |
+| Root rotations are per pair: a pair whose weights differ past 1e-8 of the larger carries Θ in z and λ^x, a pair whose weights agree gets 2 ℋ^x_Is ℋ^y_Is / (E_I − E_s) for root I; an eliminated pair under 1e-8 hartree apart and a mixing rate above 10 per bohr are refused | [`casscf_hessian.md`](casscf_hessian.md), "Root rotations" | **unenforced** (not built: `root_rotation`, #3104; the fixed-weight step, #3110) |
+| With dynamic weights the Hessian is the fixed-weight machinery at the mix v = e_I + u plus the W′ and W″ corrections of per-root quantities, λ^x by Woodbury from the per-root Y_r; a root's weight under 1e-6 and a singular 1 + M W′ are refused | [`casscf_hessian.md`](casscf_hessian.md), "Dynamic weights" | **unenforced** (not built: W″ and the corrections, #3102; the step, #3111) |
+| `calculation = "casscf_hessian"` runs the steps of "Steps"; `[hessian] root` past the last root or under another calculation, a non-positive `[casscf] response_tolerance`, a saddle and a singular H̃ are refused | [`casscf_hessian.md`](casscf_hessian.md), "Steps", "Config" | **unenforced** (not built: the steps, #3107, #3108, #3110, #3111) |
+| The Hessian is held to the generated references at the bars of "The bars", each met in one run | [`casscf_hessian.md`](casscf_hessian.md), "The bars" | **unenforced** (not built: the references, #3095, #3101; the tests of #3097 to #3111) |
+
 ## A step's files
 
 The rows of [`step_files.md`](step_files.md). It retired the rule that no
