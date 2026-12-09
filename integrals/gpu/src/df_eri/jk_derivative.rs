@@ -19,6 +19,7 @@ use fb_core_gpu::device::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
+use fb_core_gpu::scope;
 use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET, gather_tables,
     packed_gather, three_center_derivative_class,
@@ -1302,6 +1303,14 @@ impl EriManager {
     /// gpu0, whose scratch holds the records. A run on one GPU is the same
     /// arithmetic, but for the order of the sums over the GPUs.
     ///
+    /// **Its stages** are scopes of the caller's step
+    /// (`docs/diagnostics.md`, "Scopes"), each ended as a stage: `fit`,
+    /// step 1 over every GPU's stream; `walk`, gpu0's alone, a block's
+    /// metric terms and its walk over the aux atoms, and each run's trsm;
+    /// `sums`, each run's `Σ_Q B_Q G_Q` over every GPU's stream and its sum
+    /// onto gpu0. What is left of the call is the slabs' symmetrization and
+    /// `carry`.
+    ///
     /// # The steps
     ///
     /// 1. **The fit, once a block.** The records formed on gpu0 by the
@@ -1574,6 +1583,7 @@ impl EriManager {
                 let c = part(&left, n * j0, no);
                 let rb = right.as_ref().map(|r| part(r, n * j0, no));
                 if fitted != Some(j0) {
+                    let stage = scope!("fit");
                     fit_block(
                         &mut gpus,
                         &mut state,
@@ -1583,8 +1593,10 @@ impl EriManager {
                         (fitted.is_none(), per_run),
                         [&mut dm, &mut dv, &mut cf],
                     )?;
+                    stage.end(gpus.iter().map(|g| g.stream()))?;
                     fitted = Some(j0);
                 }
+                let stage = scope!("walk");
                 // L's fitted pairs, which the metric term alone reads: R's
                 // with one factor.
                 let lc = if two { q * no } else { 0 };
@@ -1701,7 +1713,9 @@ impl EriManager {
                         first_block.then_some((&dm, &mut g)),
                     )?;
                 }
+                stage.end([gpus[GPU0].stream(), ring.stream()])?;
             }
+            let stage = scope!("walk");
             fb_recipes::trsm(
                 gpus[GPU0],
                 side,
@@ -1716,9 +1730,11 @@ impl EriManager {
                 &mut part_mut(&mut g, 0, gs),
                 qi,
             )?;
+            stage.end([gpus[GPU0].stream()])?;
             // Σ_Q B_Q G_Q, every GPU over its share of B's rows, G crossing
             // from gpu0 through the host, then summed onto gpu0 on the
             // host in GPU order, a run of whole slabs at a time.
+            let stage = scope!("sums");
             if several {
                 state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
                 let to_g = l.r.span(l.g, gs);
@@ -1785,6 +1801,7 @@ impl EriManager {
                     )?;
                 }
             }
+            stage.end(gpus.iter().map(|g| g.stream()))?;
             let gpu: &mut GpuResources = &mut *gpus[GPU0];
             // K = 2 (S + Sᵀ); J = S + Sᵀ + Σ_Q B_Q G_Q, its symmetric part
             // halved into S first, in K's half once K is formed.
