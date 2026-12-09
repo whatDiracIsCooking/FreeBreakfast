@@ -21,13 +21,12 @@
 
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
+use fb_integrals::df_eri::{ActiveSpaceInto, GradientInto};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
 use fb_mcscf::nac;
@@ -82,9 +81,9 @@ impl Step<MainBus> for CasscfDfGradientStep {
         }
     }
 
-    /// On the heap the terms, W_PQ, D and W, the store and its partner;
-    /// on gpu0 the strings and [`EriManager::active_space`]'s scratch.
-    /// Its scratch on gpu0 (the `tenants` module's layout), the manager's tenants
+    /// On the heap the terms, W_PQ, D and W, the store and its partner.
+    /// Its scratch on gpu0 (the `tenants` module's layout, the strings and
+    /// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s among it), the manager's tenants
     /// on every other GPU ([`gradient::Spans::others`]), and the files'
     /// staging; the manager's lock and every GPU's.
     ///
@@ -116,29 +115,20 @@ impl Step<MainBus> for CasscfDfGradientStep {
         }
         files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
-        let strings = (
-            DeviceStringSet::new(budget, GPU0, &sets.0),
-            DeviceStringSet::new(budget, GPU0, &sets.1),
-        );
         Ok(CasscfDfGradientOutput {
             three_center: budget.heap(3 * dims.n_atom),
             w_pq: budget.heap(q * q),
             densities: budget.heap(2 * n * n),
             store: budget.heap(len),
             partner: budget.heap(len),
-            work: budget.device(
-                GPU0,
-                EriManager::active_space_scratch(&dims.eri, (n, space.n_act)),
-            ),
             mix: budget.heap(r),
             csf_matrix: budget.heap(if coupling { n * n } else { 0 }),
             sets,
-            strings,
         })
     }
 
     /// At the CASSCF's canonical C and its root's CI vector: the
-    /// active-space integrals ([`EriManager::active_space`]), γ and Γ
+    /// active-space integrals ([`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)), γ and Γ
     /// ([`rdm::rdm12`]), the generalized Fock ([`fock::build`]), then γ
     /// and Γ read to the host and [`gradient::build`] at ω = 1, D and W
     /// read back; of a state average's root,
@@ -178,15 +168,8 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
 
         let integrals = scope!(info, "integrals");
-        {
-            let stream = held.gpu(GPU0).stream();
-            // Each copy is dropped: its host end is a tenant of the lease,
-            // and what reads it is on the same stream.
-            let staging = scratch.pinned(GPU0, t.h_strings.0);
-            drop(out.strings.0.upload(stream, &out.sets.0, staging)?);
-            let staging = scratch.pinned(GPU0, t.h_strings.1);
-            drop(out.strings.1.upload(stream, &out.sets.1, staging)?);
-        }
+        let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
+        let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
         let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
         let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
         let mut into = ActiveSpaceInto {
@@ -203,7 +186,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
             (h, c, m),
             (nc, a),
             shared.e_nuc,
-            (&mut out.work, &mut slab),
+            (&mut t.active_space.carve(scratch), &mut slab),
             &mut into,
         )?;
         let (mut gamma, mut gamma2) = (
@@ -212,7 +195,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
         );
         rdm::rdm12(
             held.gpu(GPU0),
-            (&out.strings.0, &out.strings.1),
+            sets,
             CiLayout::Full,
             &[1.0],
             &part(casscf.vectors(), root * dim, dim),
@@ -278,11 +261,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let (mut d, mut w) = (scratch.device(GPU0, t.d), scratch.device(GPU0, t.w));
         if let Some(response) = &response {
             let ((z_o, z_c), mut body) = (response.z(), t.body.carve(scratch)?);
-            let solution = (
-                (&out.strings.0, &out.strings.1),
-                part(casscf.vectors(), 0, r * dim),
-                casscf.weights(),
-            );
+            let solution = (sets, part(casscf.vectors(), 0, r * dim), casscf.weights());
             let z = (part(z_o, 0, count), part(z_c, 0, r * dim), response.theta());
             let fock = (
                 part(&inactive, 0, m * m),
@@ -347,7 +326,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
             let gpu = held.gpu(GPU0);
             nac::csf_matrix(
                 gpu,
-                (&out.strings.0, &out.strings.1),
+                sets,
                 (
                     &part(casscf.vectors(), bra * dim, dim),
                     &part(casscf.vectors(), ket * dim, dim),

@@ -1,8 +1,10 @@
 //! `[casci]` on a card (tier 4): each case of `tests/data/casci.json`
 //! through [`fb_steps::run`], against PySCF's density-fitted CASCI over
 //! the same documents, aux set and geometries (`examples/`' XYZ files),
-//! written by `tools/emit/casci_reference.py`; and the step's files'
-//! round trip (`docs/step_files.md`, "The round-trip tests").
+//! written by `tools/emit/casci_reference.py`; the step's files' round
+//! trip (`docs/step_files.md`, "The round-trip tests"); and its start from
+//! a `[casscf]` run's written orbitals (`docs/step_files.md`, "The
+//! CASSCF's start").
 //!
 //! **The bars, by analysis, one run** (`docs/casscf.md`, "The bars").
 //! Each root's energy: `|E - E_ref| <= 1e-8` hartree. The start is the
@@ -30,7 +32,7 @@ mod common;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasciStep, Config, ScfStep, run};
+use fb_steps::{CasciStep, CasscfStep, Config, ScfStep, run};
 
 use common::{ENERGY_BAR, data, max_abs_difference};
 
@@ -39,6 +41,15 @@ const BAR: f64 = 1e-8;
 
 /// ⟨S²⟩'s slack, the solver's.
 const SPIN_BAR: f64 = 1e-6;
+
+/// A CASCI at a `[casscf]` run's written orbitals against that run's
+/// roots, hartree: the same orbitals (the written ones are the loop's
+/// accepted C with the core and the virtuals canonicalized, a rotation
+/// within each space, which leaves every CASCI energy as it is), the same
+/// fitted integrals, and each CI at the 1e-12 relative residual floor, an
+/// energy error at second order; what is left is the two runs' rounding,
+/// about 1e-12. The bar is `[casscf]`'s own start from its files.
+const START_BAR: f64 = 1e-10;
 
 /// `casci.json`'s cases.
 fn cases() -> Vec<serde_json::Value> {
@@ -58,6 +69,8 @@ fn numbers(v: &serde_json::Value) -> Vec<f64> {
 
 /// The config of `case`: its molecule from `examples/`, the SCF tightened
 /// as the example's, and its `[casci]`, writing nothing.
+// FULL CHAIN: the reference's molecules, the cation's ROHF among them,
+// have no committed run directory; the SCF is the CASCI's start.
 fn config_of(case: &serde_json::Value) -> Config {
     let active: Vec<String> = match case["active"].as_array() {
         Some(list) => list.iter().map(|i| i.to_string()).collect(),
@@ -136,6 +149,7 @@ fn the_roots_are_pyscfs_density_fitted_casci() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_casci_files_round_trip() {
+    // FULL CHAIN: a round trip, which runs the chain to write its files.
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n\
                 [casci]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -152,4 +166,37 @@ fn the_casci_files_round_trip() {
     for k in 0..2 {
         assert_eq!(ran.natural_occupations(k), loaded.natural_occupations(k));
     }
+}
+
+/// `[casci] start = "input"` over a `[casscf]` run's written
+/// `casscf_orbitals.npy` (water's SA-2 CAS(4,4) in 6-31G, `active` left
+/// out, so the frontier over the file is the CASSCF's own space): each
+/// root's energy is the CASSCF's at [`START_BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_start_from_a_casscf_runs_orbitals_gives_its_roots() {
+    // FULL CHAIN: the [casscf] run writes the orbitals the [casci] starts
+    // from.
+    let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"6-31g\"\n\
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\nenergy_tolerance = 1e-12\n\
+                commutator_tolerance = 1e-10\n";
+    let space = "ncas = 4\nnelecas = 4\nnroots = 2\n";
+    let parse =
+        |tables: String| Config::parse(&format!("{base}{tables}"), &common::geometry("")).unwrap();
+    let dir = common::fresh_output("casci_start_casscf");
+    let mut config = parse(format!("[casscf]\n{space}"));
+    config.output = Some(dir.clone());
+    let casscf = run(config, Backing::Real).expect("the casscf run");
+    casscf.write().unwrap();
+    let mut config = parse(format!("[casci]\n{space}start = \"input\"\n"));
+    (config.input, config.output) = (Some(dir), None);
+    let casci = run(config, Backing::Real).expect("the casci from its orbitals");
+    let (want, got) = (casscf.plan.output(CasscfStep), casci.plan.output(CasciStep));
+    let miss = max_abs_difference(got.energies(), want.energies());
+    println!(
+        "casci at the casscf's orbitals: {:?} against {:?}, max |dE| = {miss:.1e}",
+        got.energies(),
+        want.energies()
+    );
+    assert!(miss <= START_BAR, "max |dE| = {miss:e} over {START_BAR:e}");
 }

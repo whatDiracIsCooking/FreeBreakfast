@@ -10,7 +10,7 @@ use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceBuf, LockId, ManagerId};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, LockId, ManagerId, Span};
 use fb_core_gpu::device::{
     DeviceSlice, Part, PartMut, part, part_mut, split_at_mut, wwr_blas_operation,
 };
@@ -44,43 +44,54 @@ pub struct ActiveSpaceInto<'a> {
     pub papa: PartMut<'a, f64>,
 }
 
-/// gpu0's scratch of the call, regions of doubles: the core's G, then F =
-/// h + G and `2h + G`, one gemm's intermediate (`n_ao × n_mo`), E_core's
-/// sum, each active pair's density and its J, the half-transform L
-/// uploaded from the host, and its active columns side by side, γ.
-struct Scratch {
-    r: Regions,
-    g: usize,
-    f: usize,
-    t: usize,
-    e: usize,
-    d: Vec<usize>,
-    j: Vec<usize>,
-    l: usize,
-    gamma: usize,
+/// [`EriManager::active_space`]'s scratch on gpu0, doubles: the core's
+/// G, then F = h + G and `2h + G`, one gemm's intermediate
+/// (`n_ao × n_mo`), E_core's sum, each active pair's density and its J,
+/// the half-transform L uploaded from the host, and its active columns
+/// side by side, γ. Laid out as tenants of the caller's step scratch,
+/// `T = Span<f64>`, by [`EriManager::active_space_scratch`] in its
+/// `mem_budget`, and carved once a body into `T = DeviceScratch<f64>`
+/// ([`ActiveSpaceScratch::carve`]), which every call of the body reuses.
+pub struct ActiveSpaceScratch<T> {
+    /// `(n_ao, n_aux, n_mo, n_act)`, the call's it was laid out for.
+    shape: (usize, usize, usize, usize),
+    g: T,
+    f: T,
+    t: T,
+    e: T,
+    d: Vec<T>,
+    j: Vec<T>,
+    l: T,
+    gamma: T,
+}
+
+impl ActiveSpaceScratch<Span<f64>> {
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> ActiveSpaceScratch<DeviceScratch<'a, f64>> {
+        let dev = |span| scratch.device(GPU0, span);
+        ActiveSpaceScratch {
+            shape: self.shape,
+            g: dev(self.g),
+            f: dev(self.f),
+            t: dev(self.t),
+            e: dev(self.e),
+            d: self.d.into_iter().map(dev).collect(),
+            j: self.j.into_iter().map(dev).collect(),
+            l: dev(self.l),
+            gamma: dev(self.gamma),
+        }
+    }
 }
 
 /// The active pairs `(u, v)`, `u <= v`, in the order of the pair pass's
 /// densities: `v` outer.
 fn pairs(n_act: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..n_act).flat_map(|v| (0..=v).map(move |u| (u, v)))
-}
-
-fn scratch_layout(d: &EriDims, (n_mo, n_act): (usize, usize)) -> Scratch {
-    let (n, q) = (d.n_ao, d.n_aux);
-    let n_pairs = n_act * (n_act + 1) / 2;
-    let mut r = Regions::default();
-    Scratch {
-        g: r.add::<f64>(n * n),
-        f: r.add::<f64>(n * n),
-        t: r.add::<f64>(n * n_mo),
-        e: r.add::<f64>(1),
-        d: (0..n_pairs).map(|_| r.add::<f64>(n * n)).collect(),
-        j: (0..n_pairs).map(|_| r.add::<f64>(n * n)).collect(),
-        l: r.add::<f64>(q * n_act * n_mo),
-        gamma: r.add::<f64>(q * n_act * n_act),
-        r,
-    }
 }
 
 impl EriManager {
@@ -143,15 +154,48 @@ impl EriManager {
         }
     }
 
-    /// The bytes of the caller's scratch on gpu0 that
-    /// [`Self::active_space`] carves at `(n_mo, n_act)` orbitals: what the
-    /// caller's `mem_budget` allocates, `budget.device::<u8>(0, bytes)`.
-    /// Past its outputs' own size, about one ppaa (the pairs' densities
-    /// and their J) and the half-transform L twice,
-    /// `n_aux n_act n_mo` doubles.
+    /// [`Self::active_space`]'s scratch at `(n_mo, n_act)` orbitals, the
+    /// next tenants of `device`, the caller's step scratch on gpu0, which
+    /// its `mem_budget` declares and its body carves
+    /// ([`ActiveSpaceScratch::carve`]). Past its outputs' own size, about
+    /// one ppaa (the pairs' densities and their J) and the half-transform
+    /// L twice, `n_aux n_act n_mo` doubles.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::Layout;
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// let mut device = Layout::new();
+    /// let _scratch = EriManager::active_space_scratch(&mut device, &dims, (14, 4));
+    /// // Ten pairs' densities and their J are twenty n_ao² of the bytes.
+    /// assert!(device.bytes() > 20 * 14 * 14 * size_of::<f64>());
+    /// ```
     #[must_use]
-    pub fn active_space_scratch(dims: &EriDims, (n_mo, n_act): (usize, usize)) -> usize {
-        scratch_layout(dims, (n_mo, n_act)).r.bytes()
+    pub fn active_space_scratch(
+        device: &mut Layout,
+        dims: &EriDims,
+        (n_mo, n_act): (usize, usize),
+    ) -> ActiveSpaceScratch<Span<f64>> {
+        let (n, q) = (dims.n_ao, dims.n_aux);
+        let n_pairs = n_act * (n_act + 1) / 2;
+        ActiveSpaceScratch {
+            shape: (n, q, n_mo, n_act),
+            g: device.span(n * n),
+            f: device.span(n * n),
+            t: device.span(n * n_mo),
+            e: device.span(1),
+            d: (0..n_pairs).map(|_| device.span(n * n)).collect(),
+            j: (0..n_pairs).map(|_| device.span(n * n)).collect(),
+            l: device.span(q * n_act * n_mo),
+            gamma: device.span(q * n_act * n_act),
+        }
     }
 
     /// The active-space integrals of the orbitals `c` over the fitted B,
@@ -163,10 +207,10 @@ impl EriManager {
     /// column-major on gpu0, and `h`, the core Hamiltonian, `n_ao × n_ao`.
     /// It takes no lock: the GPU guards and the manager's come in `held`,
     /// as for [`Self::build_jk`]; `dims` and `basis` are the ones the
-    /// manager was made and built for. `scratch` is the caller's on gpu0,
-    /// [`Self::active_space_scratch`]'s bytes, and `slab` its host slab of
-    /// the half-transform, `n_aux × n_act × n_mo`; it keeps nothing of
-    /// either.
+    /// manager was made and built for. `scratch` is the caller's tenants
+    /// on gpu0, laid out by [`Self::active_space_scratch`] at the call's
+    /// orbitals, and `slab` its host slab of the half-transform, `n_aux ×
+    /// n_act × n_mo`; it keeps nothing in either.
     ///
     /// | Quantity | From |
     /// |---|---|
@@ -222,8 +266,8 @@ impl EriManager {
         "the outputs are n_act², n_act⁴ and twice n_mo² n_act²"
     )]
     #[requires(
-        le!(Self::active_space_scratch(dims, (n_mo, n_act)), scratch.len()),
-        "the scratch holds active_space_scratch's bytes"
+        eq!(scratch.shape, (dims.n_ao, dims.n_aux, n_mo, n_act)),
+        "the scratch was laid out for this call's extents, which its tenants hold"
     )]
     #[requires(
         eq!(slab.len(), dims.n_aux * n_act * n_mo),
@@ -252,18 +296,22 @@ impl EriManager {
         (h, c, n_mo): (Part<'_, f64>, Part<'_, f64>, usize),
         (n_core, n_act): (usize, usize),
         e_nuc: f64,
-        (scratch, slab): (&mut DeviceBuf<u8>, &mut [f64]),
+        (scratch, slab): (&mut ActiveSpaceScratch<DeviceScratch<'_, f64>>, &mut [f64]),
         into: &mut ActiveSpaceInto<'_>,
     ) -> Result<f64> {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (n2, a) = (n * n, n_act);
-        let s = scratch_layout(dims, (n_mo, n_act));
-        let mut g = scratch.tenant(&s.r.span::<f64>(s.g, n2));
-        let mut f = scratch.tenant(&s.r.span::<f64>(s.f, n2));
-        let mut t = scratch.tenant(&s.r.span::<f64>(s.t, n * n_mo));
-        let mut e = scratch.tenant(&s.r.span::<f64>(s.e, 1));
-        let mut l = scratch.tenant(&s.r.span::<f64>(s.l, q * a * n_mo));
-        let mut gamma = scratch.tenant(&s.r.span::<f64>(s.gamma, q * a * a));
+        let ActiveSpaceScratch {
+            g,
+            f,
+            t,
+            e,
+            d,
+            j,
+            l,
+            gamma,
+            ..
+        } = scratch;
         let (core, act, all) = (
             part(&c, 0, n * n_core),
             part(&c, n * n_core, n * a),
@@ -282,20 +330,20 @@ impl EriManager {
                 &mut [JkSum {
                     j: &[1.0],
                     k: &[-0.5],
-                    into: part_mut(&mut g, 0, n2),
+                    into: part_mut(&mut *g, 0, n2),
                 }],
             )?;
         }
         {
             let gpu = held.gpu(GPU0);
             if n_core > 0 {
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &g, ni, &mut f, ni)?;
+                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &*g, ni, &mut *f, ni)?;
             } else {
-                gpu.stream().copy_device(&mut f, &h)?;
+                gpu.stream().copy_device(&mut *f, &h)?;
             }
-            let mut ft = part_mut(&mut t, 0, n * a);
+            let mut ft = part_mut(&mut *t, 0, n * a);
             gpu.gemm(
-                OP_N, OP_N, ni, ai, ni, 1.0, &f, ni, &act, ni, 0.0, &mut ft, ni,
+                OP_N, OP_N, ni, ai, ni, 1.0, &*f, ni, &act, ni, 0.0, &mut ft, ni,
             )?;
             gpu.gemm(
                 OP_T,
@@ -306,7 +354,7 @@ impl EriManager {
                 1.0,
                 &act,
                 ni,
-                &part(&t, 0, n * a),
+                &part(&*t, 0, n * a),
                 ni,
                 0.0,
                 &mut into.h_eff,
@@ -314,10 +362,10 @@ impl EriManager {
             )?;
             // E_core's sum: g ← h + F = 2h + G, then Σ C_core ∘ (g C_core).
             if n_core > 0 {
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &f, ni, &mut g, ni)?;
-                let mut gc = part_mut(&mut t, 0, n * n_core);
+                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &*f, ni, &mut *g, ni)?;
+                let mut gc = part_mut(&mut *t, 0, n * n_core);
                 gpu.gemm(
-                    OP_N, OP_N, ni, ci, ni, 1.0, &g, ni, &core, ni, 0.0, &mut gc, ni,
+                    OP_N, OP_N, ni, ci, ni, 1.0, &*g, ni, &core, ni, 0.0, &mut gc, ni,
                 )?;
                 gpu.gemv(
                     OP_T,
@@ -326,27 +374,21 @@ impl EriManager {
                     1.0,
                     &core,
                     ni * ci,
-                    &part(&t, 0, n * n_core),
+                    &part(&*t, 0, n * n_core),
                     0.0,
-                    &mut e,
+                    &mut *e,
                 )?;
             }
         }
 
         // ppaa: J of every pair's density in one pass, then Cᵀ J C.
         {
-            let mut d: Vec<_> = (s.d.iter())
-                .map(|&at| scratch.tenant(&s.r.span::<f64>(at, n2)))
-                .collect();
             let gpu = held.gpu(GPU0);
             for ((u, v), d) in pairs(a).zip(d.iter_mut()) {
                 let (cu, cv) = (part(&act, n * u, n), part(&act, n * v, n));
                 gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cu, ni, &cv, ni, 0.0, d, ni)?;
                 gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cv, ni, &cu, ni, 1.0, d, ni)?;
             }
-            let mut j: Vec<_> = (s.j.iter())
-                .map(|&at| scratch.tenant(&s.r.span::<f64>(at, n2)))
-                .collect();
             let n_pairs = d.len();
             let unit: Vec<f64> = (0..2 * n_pairs - 1)
                 .map(|i| f64::from(u8::from(i == n_pairs - 1)))
@@ -367,8 +409,8 @@ impl EriManager {
             drop(sums);
             let gpu = held.gpu(GPU0);
             let block = n_mo * n_mo;
-            for ((u, v), j) in pairs(a).zip(&j) {
-                let mut jc = part_mut(&mut t, 0, n * n_mo);
+            for ((u, v), j) in pairs(a).zip(j.iter()) {
+                let mut jc = part_mut(&mut *t, 0, n * n_mo);
                 gpu.gemm(
                     OP_N, OP_N, ni, mi, ni, 1.0, j, ni, &all, ni, 0.0, &mut jc, ni,
                 )?;
@@ -382,7 +424,7 @@ impl EriManager {
                     1.0,
                     &all,
                     ni,
-                    &part(&t, 0, n * n_mo),
+                    &part(&*t, 0, n * n_mo),
                     ni,
                     0.0,
                     &mut part_mut(&mut into.ppaa, at, block),
@@ -419,7 +461,7 @@ impl EriManager {
             h_l[..from.len()].copy_from_slice(from);
             let up = ring
                 .stream()
-                .upload(&mut part_mut(&mut l, at, from.len()), h_l)?;
+                .upload(&mut part_mut(&mut *l, at, from.len()), h_l)?;
             host = Some(ring_wait!(up)?);
         }
         ring.record_join()?;
@@ -435,10 +477,10 @@ impl EriManager {
                 mi,
                 qi,
                 1.0,
-                &l,
+                &*l,
                 qi,
                 lu as i64,
-                &part(&l, lu * v, lu),
+                &part(&*l, lu * v, lu),
                 qi,
                 0,
                 0.0,
@@ -451,8 +493,8 @@ impl EriManager {
         // (tu|vw): γ's column (u, t) L_t's column n_core + u, then γᵀ γ.
         for tt in 0..a {
             gpu.stream().copy_device(
-                &mut part_mut(&mut gamma, q * a * tt, q * a),
-                &part(&l, lu * tt + q * n_core, q * a),
+                &mut part_mut(&mut *gamma, q * a * tt, q * a),
+                &part(&*l, lu * tt + q * n_core, q * a),
             )?;
         }
         let aa = ai * ai;
@@ -463,9 +505,9 @@ impl EriManager {
             aa,
             qi,
             1.0,
-            &gamma,
+            &*gamma,
             qi,
-            &gamma,
+            &*gamma,
             qi,
             0.0,
             &mut into.eri,
@@ -478,7 +520,7 @@ impl EriManager {
         // E_core's sum down behind the gemv, on the ring stream.
         ring.fork_from(gpu.stream())?;
         let h_e = host.take().expect("the staging's host end is home");
-        let h_e = ring_wait!(ring.stream().download(h_e, &e)?)?;
+        let h_e = ring_wait!(ring.stream().download(h_e, &*e)?)?;
         let sum = h_e[0];
         ring.record_join()?;
         ring.join_into(gpu.stream())?;

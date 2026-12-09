@@ -73,18 +73,18 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::solver::{Roots, Solver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpans, updated};
 use fb_recipes::LinearOperator;
 
@@ -326,6 +326,7 @@ pub struct Spans {
     rdm: Span<f64>,
     rdm1: Span<f64>,
     root_gammas: Span<f64>,
+    active_space: ActiveSpaceScratch<Span<f64>>,
     h_slab: Span<f64>,
     h_integrals: Span<f64>,
     h_staging: Span<f64>,
@@ -362,7 +363,8 @@ impl Spans {
     /// Γ, the Fock matrices and g (`3 n_mo² + P`) and [`fock::build`]'s
     /// scratch, H's store ([`hessian::store_len`]), the preconditioner
     /// (P), κ, exp(κ) and [`rotation::exp`]'s scratch and flag,
-    /// `rdm12`'s and the sigma's 1-RDM's scratch and each root's γ, then
+    /// `rdm12`'s and the sigma's 1-RDM's scratch, each root's γ and the
+    /// manager call's scratch ([`EriManager::active_space_scratch`]), then
     /// [`Solver::new`]'s, [`Response::new`]'s for one column and
     /// [`TrahSpans::new`]'s over P, and [`Tenants::canonicalize`]'s:
     /// the eigenvalues (`n_mo`), `syevd`'s work at the core's and the
@@ -384,7 +386,7 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         dims: &EriDims,
-        (sigma, alpha, beta): (&Sigma, &StringSet, &StringSet),
+        (sigma, alpha, beta): (&SigmaSpans, &StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
@@ -436,6 +438,7 @@ impl Spans {
             rdm: device.span(rdm::scratch_len(a, dim)),
             rdm1: device.span(sigma.scratch_len(CiLayout::Full)),
             root_gammas: device.span(r * a2),
+            active_space: EriManager::active_space_scratch(device, dims, (m, a)),
             h_slab: pinned.span(dims.n_aux * a * m),
             h_integrals: pinned.span(a2 + a4),
             h_staging: pinned.span(sigma.staging_len()),
@@ -488,6 +491,7 @@ impl Spans {
             rdm: dev(self.rdm),
             rdm1: dev(self.rdm1),
             root_gammas: dev(self.root_gammas),
+            active_space: self.active_space.carve(scratch),
             h_slab: scratch.pinned(GPU0, self.h_slab),
             h_integrals: pin(self.h_integrals),
             h_staging: pin(self.h_staging),
@@ -536,6 +540,7 @@ pub struct Tenants<'a> {
     rdm: DeviceScratch<'a, f64>,
     rdm1: DeviceScratch<'a, f64>,
     root_gammas: DeviceScratch<'a, f64>,
+    active_space: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
     h_slab: PinnedScratch<'a, f64>,
     /// The host ends, home between reads; `None` once a read has failed,
     /// which ends the tenants.
@@ -567,7 +572,7 @@ struct Over<'o> {
     basis: &'o BasisSet,
     h: Part<'o, f64>,
     e_nuc: f64,
-    sets: (&'o DeviceStringSet, &'o DeviceStringSet),
+    sets: (&'o DeviceStringSet<'o>, &'o DeviceStringSet<'o>),
     /// The held weights, which dynamic ones reset.
     weights: Vec<f64>,
     dynamic: Option<DynamicWeights>,
@@ -602,7 +607,7 @@ enum Start<'g> {
     Last,
 }
 
-impl Tenants<'_> {
+impl<'t> Tenants<'t> {
     /// The state-averaged CASSCF of the roots the tenants were laid out
     /// for, over the manager `manager` of `dims` and `basis` (the SCF's,
     /// its J/K passes over every GPU, with the GPU guards and the
@@ -611,9 +616,7 @@ impl Tenants<'_> {
     /// `EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, ring))`),
     /// from the orbitals in `c` (`n_ao × n_mo`, the core, the active space
     /// and the virtuals), by the module's loop. `h` is the core
-    /// Hamiltonian on gpu0, `e_nuc` the nuclear repulsion, `work` the
-    /// manager call's scratch ([`EriManager::active_space_scratch`]);
-    /// `sigma` holds each iteration's H₀ and `response` each product's H′,
+    /// Hamiltonian on gpu0, `e_nuc` the nuclear repulsion; `sigma` holds each iteration's H₀ and `response` each product's H′,
     /// both over `alpha` and `beta`, the device copies of the sets the
     /// tenants were laid out for. `weights` are the roots' (empty for
     /// equal ones); `ci_guess`, the roots' block in the full layout,
@@ -658,8 +661,8 @@ impl Tenants<'_> {
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (h, e_nuc, work): (Part<'_, f64>, f64, &mut DeviceBuf<u8>),
-        (sigma, response): (&mut Sigma, &mut Sigma),
+        (h, e_nuc): (Part<'_, f64>, f64),
+        (sigma, response): (&mut Sigma, &mut Sigma<'t>),
         (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
         (weights, options): (&[f64], &Options),
         ci_guess: Option<Part<'_, f64>>,
@@ -694,7 +697,7 @@ impl Tenants<'_> {
         for cycle in 1..=options.max_cycle {
             let passes = manager.passes();
             // 1. The integrals at C, H₀ into the sigma.
-            let e_core = self.integrals(&over, held, &*c, work, sigma)?;
+            let e_core = self.integrals(&over, held, &*c, sigma)?;
 
             // 2.–3. The CI from the last roots, or the guess, then the RDMs,
             // the energy and g.
@@ -862,7 +865,6 @@ impl Tenants<'_> {
         over: &Over<'_>,
         held: &mut Held<'_>,
         c: &impl DeviceSlice<f64>,
-        work: &mut DeviceBuf<u8>,
         sigma: &mut Sigma,
     ) -> Result<f64> {
         let _scope = scope!("integrals");
@@ -884,7 +886,7 @@ impl Tenants<'_> {
                 (over.h, part(c, 0, n * m), m),
                 (s.n_core, a),
                 over.e_nuc,
-                (work, &mut self.h_slab),
+                (&mut self.active_space, &mut self.h_slab),
                 &mut into,
             )?
         };
@@ -1012,7 +1014,7 @@ impl Tenants<'_> {
         &mut self,
         over: &Over<'_>,
         held: &mut Held<'_>,
-        (sigma, response): (&Sigma, &mut Sigma),
+        (sigma, response): (&Sigma, &mut Sigma<'t>),
         (c, point): (&impl DeviceSlice<f64>, &Point),
         vectors: &impl DeviceSlice<f64>,
     ) -> Result<(Newton, usize)> {

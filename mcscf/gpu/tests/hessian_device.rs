@@ -65,13 +65,14 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Lease, Ledger, LockId,
+    ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -329,7 +330,8 @@ struct ProbeOutput {
     ppaa: DeviceBuf<f64>,
     papa: DeviceBuf<f64>,
     matrices: [DeviceBuf<f64>; 4],
-    scratch: DeviceBuf<u8>,
+    /// The active-space call's scratch, laid out in the step's.
+    scratch: Option<ActiveSpaceScratch<Span<f64>>>,
     fock_scratch: DeviceBuf<f64>,
     store: DeviceBuf<f64>,
     input: DeviceBuf<f64>,
@@ -384,6 +386,7 @@ impl ProbeOutput {
         s: &Shared,
         manager: &EriManager,
         held: &mut Held<'_>,
+        work: &mut ActiveSpaceScratch<DeviceScratch<'_, f64>>,
         staging: PinnedBuf<f64>,
     ) -> Result<PinnedBuf<f64>> {
         let r = &s.reference;
@@ -401,7 +404,7 @@ impl ProbeOutput {
             (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
             (r.n_core, a),
             r.e_nuc,
-            (&mut self.scratch, &mut self.slab),
+            (work, &mut self.slab),
             &mut into,
         )?;
         let [inactive, active, generalized, gradient] = &mut self.matrices;
@@ -456,6 +459,9 @@ impl Step<Run> for Probe {
         let (m, a) = (r.n_mo, r.n_act);
         let count = Pairs::new(m, r.n_core, a)?.count();
         let block = count * block_columns(count);
+        let mut device = Layout::new();
+        let scratch = EriManager::active_space_scratch(&mut device, &s.dims, (m, a));
+        budget.scratch(0, Kind::Device, device.bytes());
         lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             c: budget.device(0, n * m),
@@ -467,7 +473,7 @@ impl Step<Run> for Probe {
             ppaa: budget.device(0, m * m * a * a),
             papa: budget.device(0, m * m * a * a),
             matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
-            scratch: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
+            scratch: Some(scratch),
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
             store: budget.device(0, store_len(n, m, r.n_core, a)),
             input: budget.device(0, block),
@@ -492,9 +498,10 @@ impl Step<Run> for Probe {
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
+        let mut work = (out.scratch.take().expect("laid out once")).carve(lease);
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
         let pairs = Pairs::new(m, r.n_core, a)?;
@@ -509,7 +516,7 @@ impl Step<Run> for Probe {
         ] {
             staging = upload(held, host, device, staging)?;
         }
-        staging = out.fock(s, manager, held, staging)?;
+        staging = out.fock(s, manager, held, &mut work, staging)?;
         let mut got = Got::default();
         let f;
         (got.gradient, staging) = download(held, &out.matrices[3], count, staging)?;
@@ -584,7 +591,7 @@ impl Step<Run> for Probe {
             let mut pair = [Vec::new(), Vec::new()];
             for (side, t) in [STEP, -STEP].into_iter().enumerate() {
                 staging = upload(held, &rotated(&r.c, n, m, &kappa, t), &mut out.c, staging)?;
-                staging = out.fock(s, manager, held, staging)?;
+                staging = out.fock(s, manager, held, &mut work, staging)?;
                 let f;
                 (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
                 pair[side] = corrected(&pairs, m, &f, &kappa, t);

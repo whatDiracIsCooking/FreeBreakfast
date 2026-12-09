@@ -20,9 +20,11 @@
 
 mod oracles;
 
-use fb_ci::sigma::{Layout, Sigma, pack, unpack};
+use fb_ci::sigma::{Layout, SigmaSpans, pack, unpack};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
+};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
 use oracles::{host_diagonal, host_rdm1, host_sigma};
 use std::f64::consts::FRAC_1_SQRT_2;
@@ -84,12 +86,29 @@ fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<
     stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }
 
-/// The device copy of `set` on GPU 0, synced.
-fn strings(budget: &Budget<'_>, stream: &Stream, set: &StringSet) -> DeviceStringSet {
-    let mut copy = DeviceStringSet::new(budget, 0, set);
+/// The device copy of `set` in `table` on GPU 0, synced.
+fn strings<'a>(
+    budget: &Budget<'_>,
+    stream: &Stream,
+    table: DeviceScratch<'a, u64>,
+    set: &StringSet,
+) -> DeviceStringSet<'a> {
+    let mut copy = DeviceStringSet::new(table, set);
     let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
     drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
     copy
+}
+
+/// A finished ledger on GPU 0 whose one step, `tables`, holds `device`'s
+/// bytes of scratch: the lease the device tables are carved from, apart
+/// from the test's budget, which allocates its buffers as it goes.
+fn tables(device: &Scratch) -> Ledger {
+    let tables = ledger();
+    tables
+        .budget("tables")
+        .scratch(0, Kind::Device, device.bytes());
+    tables.finish(&["tables"], &[vec![]]).unwrap();
+    tables
 }
 
 /// The full-layout vectors of `x`, `m²` each, packed: the triangle
@@ -147,10 +166,16 @@ fn run(
 ) -> Run {
     let stream = gpu.stream();
     let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
-    let dev_a = strings(budget, stream, alpha);
-    let dev_b = (!one).then(|| strings(budget, stream, beta));
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(alpha));
+    let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
+    let spans = SigmaSpans::new(&mut at, alpha, beta).unwrap();
+    let tables = tables(&at);
+    let lease = tables.lease("tables");
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
-    let mut sigma = Sigma::new(budget, 0, alpha, beta).unwrap();
+    let mut sigma = spans.carve(&lease, 0);
     let staging = budget.pinned::<f64>(0, sigma.staging_len());
     drop(
         sigma

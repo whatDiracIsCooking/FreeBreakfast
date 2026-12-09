@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::{CasciOutput, CasciStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
+use crate::steps::casscf::options::ORBITALS;
+use crate::steps::check_file;
 use crate::steps::selection::Space;
 
 /// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active
@@ -44,8 +46,11 @@ pub struct CasciTable {
     /// The lowest roots of the molecule's spin, at least 1 and at most the
     /// determinants of the space. Default 1.
     pub nroots: usize,
+    /// Where the orbitals come from ([`CasciStart`]). Default `"scf"`.
+    pub start: CasciStart,
     /// Whether the `casci` step reads its files from the run's input
-    /// instead of doing its work. Default false.
+    /// instead of doing its work. Default false; refused beside `start =
+    /// "input"`.
     pub load: bool,
     /// Whether the `casci` step writes `casci.json` and `casci_rdm1.npy` at
     /// its end; absent, the step's default, true ([`Config::writes`]).
@@ -59,10 +64,27 @@ impl Default for CasciTable {
             nelecas: None,
             active: Vec::new(),
             nroots: 1,
+            start: CasciStart::Scf,
             load: false,
             write: None,
         }
     }
+}
+
+/// `[casci] start`: the orbitals the CASCI is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CasciStart {
+    /// The SCF's orbitals.
+    #[default]
+    Scf,
+    /// A `[casscf]` run's `casscf_orbitals.npy`, `n_ao × n_ao`, read from
+    /// `input`: its columns taken by `active` and the core as the SCF's
+    /// would be (left out, `active` is the frontier, which over the file
+    /// is the `[casscf]` run's own core and active columns). Setup refuses
+    /// it beside `load`, with no `input`, and with the file missing or of
+    /// another shape.
+    Input,
 }
 
 impl CasciTable {
@@ -90,9 +112,11 @@ impl Table for CasciTable {
     }
 
     /// Where the document wrote `[casci]`: refuse a space that does not
-    /// fit the SCF ([`Space::new`]) and `nroots` of 0 or past the
+    /// fit the SCF ([`Space::new`]), `nroots` of 0 or past the
     /// determinants of the space (of a singlet's, those symmetric under
-    /// the swap of the two strings), `InvalidConfig` naming the key.
+    /// the swap of the two strings), and `start = "input"` beside `load`,
+    /// with no `input` or with its file missing or of another shape;
+    /// `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<CasciStep>() {
             return Ok(());
@@ -104,12 +128,25 @@ impl Table for CasciTable {
             true => m * (m + 1) / 2,
             false => m * StringSet::new(space.n_act, nb)?.count(),
         };
+        let at = config.tables.at(CasciStep::TABLE).unwrap_or_default();
         if self.nroots == 0 || self.nroots > dim {
-            let at = config.tables.at(CasciStep::TABLE).unwrap_or_default();
             return Err(Error::config(format!(
                 "{at}: [casci] nroots = {}, not between 1 and the space's {dim} determinants",
                 self.nroots
             )));
+        }
+        if self.start == CasciStart::Input {
+            let refused =
+                |why: String| Error::config(format!("{at}: [casci] start = \"input\": {why}"));
+            if self.load {
+                return Err(refused("refused beside load = true".to_owned()));
+            }
+            let Some(input) = &config.input else {
+                return Err(refused(format!(
+                    "no input is set, the directory {ORBITALS} is read from"
+                )));
+            };
+            check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)?;
         }
         Ok(())
     }

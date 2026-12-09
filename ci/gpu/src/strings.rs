@@ -43,11 +43,11 @@
 
 #![forbid(unsafe_code)]
 
-use contracts::debug_requires;
+use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{Budget, DeviceBuf};
-use fb_core_gpu::device::{HostSlice, Part, Pending, Stream, part};
+use fb_core_gpu::budget::DeviceScratch;
+use fb_core_gpu::device::{DeviceSlice, HostSlice, Part, Pending, Stream, part};
 
 /// The most orbitals a string spans: the bits of its `u64`.
 const MAX_ORBITALS: usize = 64;
@@ -309,25 +309,29 @@ fn ascending(n_e: usize, count: usize) -> Vec<u64> {
 /// [`count`](StringSet::count) strings, then every link as its
 /// [`word`](Replacement::word), by address then list order.
 ///
-/// Its buffer is allocated through a step's `mem_budget`
-/// ([`DeviceStringSet::new`]) and filled in its `run`
-/// ([`DeviceStringSet::upload`]), through a staging host end of
-/// [`staging_len`](DeviceStringSet::staging_len) words the caller lays
-/// out in its step scratch.
-pub struct DeviceStringSet {
-    table: DeviceBuf<u64>,
+/// Its buffer is a tenant of a step's scratch, laid out in its
+/// `mem_budget` at [`staging_len`](DeviceStringSet::staging_len) words and
+/// carved in its body ([`DeviceStringSet::new`]), then filled
+/// ([`DeviceStringSet::upload`]) through a staging host end of as many
+/// words the caller lays out beside it.
+pub struct DeviceStringSet<'a> {
+    table: DeviceScratch<'a, u64>,
     n_orbitals: usize,
     count: usize,
     per: usize,
 }
 
-impl DeviceStringSet {
-    /// The device copy of `set`'s shape on GPU `gpu`, allocated through
-    /// `budget` and not yet filled; empty under a dry or refused budget.
+impl<'a> DeviceStringSet<'a> {
+    /// The device copy of `set`'s shape in `table`, a tenant of the
+    /// caller's step scratch, not yet filled.
+    #[requires(
+        eq!(table.len(), Self::staging_len(set)),
+        "the table holds the set's strings and links, which the kernels index by its counts"
+    )]
     #[must_use]
-    pub fn new(budget: &Budget<'_>, gpu: usize, set: &StringSet) -> DeviceStringSet {
+    pub fn new(table: DeviceScratch<'a, u64>, set: &StringSet) -> DeviceStringSet<'a> {
         DeviceStringSet {
-            table: budget.device(gpu, Self::staging_len(set)),
+            table,
             n_orbitals: set.n_orbitals(),
             count: set.count(),
             per: set.per_string(),

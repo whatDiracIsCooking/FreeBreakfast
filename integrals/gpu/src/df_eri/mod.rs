@@ -177,7 +177,7 @@ pub(crate) use layout::Regions;
 pub(crate) use manager::GpuState;
 pub(crate) use rotation::rotate;
 
-pub use active_space::ActiveSpaceInto;
+pub use active_space::{ActiveSpaceInto, ActiveSpaceScratch};
 pub use cubic::CubicInto;
 pub use dims::{ClassDim, EriDims, for_each_pair};
 // The conventional ERI's pass crosses its vectors and sums its fragments as

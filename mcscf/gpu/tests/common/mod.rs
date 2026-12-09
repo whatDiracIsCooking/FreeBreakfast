@@ -1,7 +1,7 @@
 //! What `fb-mcscf`'s tests share: the finite-difference references
 //! ([`fd`]), the host's κ, rotation and corrected gradient a difference
-//! of the orbital gradient is taken over, and PySCF's AO order
-//! ([`pyscf_rows`]).
+//! of the orbital gradient is taken over, PySCF's AO order
+//! ([`pyscf_rows`]), and a step's device tables ([`Tables`]).
 
 #![allow(
     dead_code,
@@ -9,9 +9,71 @@
 )]
 
 use fb_basis::BasisSet;
+use fb_ci::sigma::{Sigma, SigmaSpans};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::orbital_pairs::Pairs;
 
 pub mod fd;
+
+/// A test step's device tables on gpu0, laid out in its scratch: the two
+/// sets' copies, H₀'s and the response's sigma tables, and
+/// `EriManager::active_space`'s scratch.
+pub struct Tables {
+    sets: (Span<u64>, Span<u64>),
+    /// H₀'s sigma, then the response's.
+    pub sigmas: (SigmaSpans, SigmaSpans),
+    work: ActiveSpaceScratch<Span<f64>>,
+}
+
+/// [`Tables`] carved for the run.
+pub struct Carved<'a> {
+    pub sets: (DeviceStringSet<'a>, DeviceStringSet<'a>),
+    pub sigma: Sigma<'a>,
+    pub response: Sigma<'a>,
+    pub work: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+}
+
+impl Tables {
+    /// The tables over `alpha` and `beta` at `(n_mo, n_act)` orbitals,
+    /// the next tenants of `device`.
+    pub fn new(
+        device: &mut Layout,
+        dims: &EriDims,
+        (alpha, beta): (&StringSet, &StringSet),
+        (n_mo, n_act): (usize, usize),
+    ) -> Result<Tables> {
+        let sets = (
+            device.span(DeviceStringSet::staging_len(alpha)),
+            device.span(DeviceStringSet::staging_len(beta)),
+        );
+        let sigmas = (
+            SigmaSpans::new(device, alpha, beta)?,
+            SigmaSpans::new(device, alpha, beta)?,
+        );
+        let work = EriManager::active_space_scratch(device, dims, (n_mo, n_act));
+        Ok(Tables { sets, sigmas, work })
+    }
+
+    /// The tables carved from `lease` on gpu0 for `alpha` and `beta`.
+    pub fn carve<'a>(
+        self,
+        lease: &'a Lease<'_>,
+        (alpha, beta): (&StringSet, &StringSet),
+    ) -> Carved<'a> {
+        Carved {
+            sets: (
+                DeviceStringSet::new(lease.device(0, self.sets.0), alpha),
+                DeviceStringSet::new(lease.device(0, self.sets.1), beta),
+            ),
+            sigma: self.sigmas.0.carve(lease, 0),
+            response: self.sigmas.1.carve(lease, 0),
+            work: self.work.carve(lease),
+        }
+    }
+}
 
 /// `G + t [κ, G] / 2` over the pairs, `G = 2 (F − Fᵀ)` from the full F.
 pub fn corrected(pairs: &Pairs, m: usize, f: &[f64], kappa: &[f64], t: f64) -> Vec<f64> {

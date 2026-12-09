@@ -49,13 +49,16 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, pair_columns};
+use fb_integrals::df_eri::{
+    ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
+};
 use fb_mcscf::fock::{Matrices, build, scratch_len};
 use fb_mcscf::orbital_pairs::Pairs;
 
@@ -293,7 +296,8 @@ struct ProbeOutput {
     ppaa: DeviceBuf<f64>,
     papa: DeviceBuf<f64>,
     matrices: [DeviceBuf<f64>; 4],
-    scratch: DeviceBuf<u8>,
+    /// The active-space call's scratch, laid out in the step's.
+    scratch: Option<ActiveSpaceScratch<Span<f64>>>,
     fock_scratch: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
     slab: Vec<f64>,
@@ -328,6 +332,9 @@ impl Step<Run> for Probe {
         let r = &s.reference;
         let (m, a) = (r.n_mo, r.n_act);
         let pairs = Pairs::new(m, r.n_core, a)?;
+        let mut device = Layout::new();
+        let scratch = EriManager::active_space_scratch(&mut device, &s.dims, (m, a));
+        budget.scratch(0, Kind::Device, device.bytes());
         lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             c: budget.device(0, n * m),
@@ -339,7 +346,7 @@ impl Step<Run> for Probe {
             ppaa: budget.device(0, m * m * a * a),
             papa: budget.device(0, m * m * a * a),
             matrices: [m * m, m * m, m * m, pairs.count()].map(|len| budget.device(0, len)),
-            scratch: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
+            scratch: Some(scratch),
             fock_scratch: budget.device(0, scratch_len(n, m, a)),
             staging: Some(budget.pinned(0, (n * m).max(n * n))),
             slab: vec![f64::NAN; q * a * m],
@@ -352,9 +359,10 @@ impl Step<Run> for Probe {
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
+        let mut work = (out.scratch.take().expect("laid out once")).carve(lease);
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
         let eri = view.read(EriS);
@@ -390,7 +398,7 @@ impl Step<Run> for Probe {
                 (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
                 (r.n_core, a),
                 r.e_nuc,
-                (&mut out.scratch, &mut out.slab),
+                (&mut work, &mut out.slab),
                 &mut into,
             )?;
             let [inactive, active, generalized, gradient] = &mut out.matrices;

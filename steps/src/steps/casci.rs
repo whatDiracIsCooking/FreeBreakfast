@@ -13,10 +13,10 @@
 
 pub mod options;
 
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -24,25 +24,28 @@ use fb_mcscf::casci;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::casscf::options::ORBITALS;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::selection::Space;
-use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
-use options::{RDM1, RECORD, record, report, set_record};
+use crate::steps::selection::{Space, StringSpans};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu, read_file};
+use options::{CasciStart, RDM1, RECORD, record, report, set_record};
 
 /// The CASCI (`[casci]`), the run's method: `casci`, after the SCF, RHF or
 /// ROHF, an all-GPU step that reaches the other GPUs through the
 /// [`EriManager`] alone, under its lock and every GPU's. At the SCF's
-/// orbitals put in the active space's order (`[casci] ncas`, `nelecas`
-/// and `active`, PySCF's `sort_mo`, 0-based):
+/// orbitals, or with `[casci] start = "input"` a `[casscf]` run's written
+/// `casscf_orbitals.npy` ([`CasciStart`](options::CasciStart)), put in the
+/// active space's order (`[casci] ncas`, `nelecas` and `active`, PySCF's
+/// `sort_mo`, 0-based):
 ///
 /// 1. E_core, h_eff and (tu|vw) by [`EriManager::active_space`], the SCF's
 ///    fit, on gpu0, read on the host once, the CI's first turn;
 /// 2. the lowest `[casci] nroots` roots of spin S, `N_α − N_β = 2S` the
 ///    molecule's, by [`fb_ci::solver`]'s Davidson over the sigma on gpu0
 ///    in fp64, at a relative residual of 1e-12 and at most 100 iterations;
-/// 3. each root's spin-summed 1-RDM γ ([`Sigma::rdm1`]), and its natural
+/// 3. each root's spin-summed 1-RDM γ ([`Sigma::rdm1`](fb_ci::sigma::Sigma::rdm1)), and its natural
 ///    occupations, γ's eigenvalues by one `syevd` a root on gpu0,
 ///    descending, read with γ after the step's last enqueue.
 ///
@@ -61,8 +64,8 @@ use options::{RDM1, RECORD, record, report, set_record};
 #[derive(Clone, Copy)]
 pub struct CasciStep;
 
-/// The CASCI's roots, ascending in energy, on the host; the CI's tables on
-/// gpu0, which only a `Budget` makes, held for the body.
+/// The CASCI's roots, ascending in energy, on the host: it holds nothing
+/// on a GPU past its run.
 pub struct CasciOutput {
     space: Space,
     core_energy: f64,
@@ -74,11 +77,6 @@ pub struct CasciOutput {
     occupations: HeapSlab<f64>,
     iterations: usize,
     sets: (StringSet, StringSet),
-    /// The α strings' device copy, and the β's where `N_α ≠ N_β`.
-    strings: (DeviceStringSet, Option<DeviceStringSet>),
-    sigma: Sigma,
-    /// [`EriManager::active_space`]'s scratch, which it takes as a buffer.
-    work: DeviceBuf<u8>,
 }
 
 impl CasciOutput {
@@ -140,15 +138,15 @@ impl Step<MainBus> for CasciStep {
         }
     }
 
-    /// Its scratch on gpu0 (the module's `layout`), the manager's lock and every
-    /// GPU's; in the `Output`, the strings, the sigma's table and the
-    /// manager call's scratch on gpu0, and the roots on the heap.
+    /// Its scratch on gpu0 (the module's `layout`): the strings, the
+    /// sigma's table, the manager call's and the body's; the manager's lock
+    /// and every GPU's; in the `Output`, the roots on the heap.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
     /// extent, and [`EriManager::active_space_fits`]'s, naming `[eri]
     /// mem_per_gpu`; `InvalidConfig` for the table's refusals and the
-    /// CI's ([`Sigma::new`], [`fb_ci::solver::Solver::new`]).
+    /// CI's ([`SigmaSpans::new`], [`fb_ci::solver::Solver::new`]).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasciOutput> {
         if shared.config.conventional() {
             return Err(Error::unsupported(
@@ -170,13 +168,7 @@ impl Step<MainBus> for CasciStep {
         EriManager::active_space_fits(&dims.eri, (n, a), eri.ring, eri.mem_per_gpu)?;
         let (na, nb) = space.electrons;
         let sets = (StringSet::new(a, na)?, StringSet::new(a, nb)?);
-        let strings = (
-            DeviceStringSet::new(budget, GPU0, &sets.0),
-            (na != nb).then(|| DeviceStringSet::new(budget, GPU0, &sets.1)),
-        );
         let out = CasciOutput {
-            sigma: Sigma::new(budget, GPU0, &sets.0, &sets.1)?,
-            work: budget.device(GPU0, EriManager::active_space_scratch(&dims.eri, (n, a))),
             space,
             core_energy: 0.0,
             energies: budget.heap(r),
@@ -185,7 +177,6 @@ impl Step<MainBus> for CasciStep {
             occupations: budget.heap(r * a),
             iterations: 0,
             sets,
-            strings,
         };
         let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
         budget.scratch(GPU0, Kind::Device, l.device.bytes());
@@ -217,28 +208,31 @@ impl Step<MainBus> for CasciStep {
 
         // The orbitals in the space's order, and the strings.
         let mut c = scratch.device(GPU0, l.c);
-        {
+        let strings = {
             let stream = held.gpu(GPU0).stream();
-            out.space.rotate(stream, n, scf.c_device(), &mut c)?;
-            let (alpha, beta) = &mut out.strings;
-            drop(alpha.upload(stream, &out.sets.0, scratch.pinned(GPU0, l.h_strings.0))?);
-            if let Some(beta) = beta {
-                drop(beta.upload(stream, &out.sets.1, scratch.pinned(GPU0, l.h_strings.1))?);
+            match l.start {
+                None => out.space.rotate(stream, n, scf.c_device(), &mut c)?,
+                Some((on, staged)) => {
+                    let mut h_c = scratch.pinned(GPU0, staged);
+                    read_file::<Self>(shared, ORBITALS, &[n, n], &mut h_c)?;
+                    let mut start = scratch.device(GPU0, on);
+                    // Dropped: its host end is a tenant of the lease, and
+                    // what reads the copy is on the same stream.
+                    drop(stream.upload(&mut start, h_c)?);
+                    out.space.rotate(stream, n, &start, &mut c)?;
+                }
             }
-        }
-        let (alpha, beta) = (&out.strings.0, out.strings.1.as_ref());
+            l.strings.carve(stream, &out.sets, scratch)?
+        };
+        let (alpha, beta) = (&strings.0, strings.1.as_ref());
+        let mut sigma = l.sigma.carve(scratch, GPU0);
         let mut body = l.body.carve(scratch);
         let (core_energy, roots) = body.solve(
             manager,
             (&shared.dims.eri, &shared.basis),
             held,
-            (
-                part(h.h(), 0, n * n),
-                part(&c, 0, n * n),
-                shared.e_nuc,
-                &mut out.work,
-            ),
-            &mut out.sigma,
+            (part(h.h(), 0, n * n), part(&c, 0, n * n), shared.e_nuc),
+            &mut sigma,
             (alpha, beta.unwrap_or(alpha)),
             (&mut out.rdm1, &mut out.occupations),
         )?;
@@ -273,14 +267,17 @@ impl Step<MainBus> for CasciStep {
     }
 }
 
-/// The step's scratch on gpu0: the ordered C, then the body's
-/// ([`fb_mcscf::casci::Spans`]); pinned, the strings' staging, then the
-/// body's.
+/// The step's scratch on gpu0: the ordered C, with `start = "input"` the
+/// file's orbitals, the strings, the sigma's table, then the body's
+/// ([`fb_mcscf::casci::Spans`], the manager call's among them); pinned,
+/// the file's host end, the strings' staging, then the body's.
 struct Tenants {
     device: Layout,
     pinned: Layout,
     c: Span<f64>,
-    h_strings: (Span<u64>, Span<u64>),
+    start: Option<(Span<f64>, Span<f64>)>,
+    strings: StringSpans,
+    sigma: SigmaSpans,
     body: casci::Spans,
 }
 
@@ -288,7 +285,7 @@ struct Tenants {
 /// gpu0.
 ///
 /// # Errors
-/// The solver's refusal of the roots; `lwork`'s.
+/// The sigma's and the solver's refusals; `lwork`'s.
 fn layout(
     shared: &Shared,
     out: &CasciOutput,
@@ -298,15 +295,16 @@ fn layout(
     let (n, r) = (dims.n_ao, shared.options::<CasciStep>().nroots);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let c = device.span(n * n);
-    let h_strings = (
-        pinned.span(DeviceStringSet::staging_len(&out.sets.0)),
-        pinned.span(DeviceStringSet::staging_len(&out.sets.1)),
-    );
+    let start = (shared.options::<CasciStep>().start == CasciStart::Input)
+        .then(|| (device.span(n * n), pinned.span(n * n)));
+    let (na, nb) = space.electrons;
+    let strings = StringSpans::new(&mut device, &mut pinned, &out.sets, na != nb);
+    let sigma = SigmaSpans::new(&mut device, &out.sets.0, &out.sets.1)?;
     let body = casci::Spans::new(
         &mut device,
         &mut pinned,
         &dims.eri,
-        (&out.sigma, &out.sets.0, &out.sets.1),
+        (&sigma, &out.sets.0, &out.sets.1),
         (n, space.n_core, space.n_act),
         r,
         lwork,
@@ -315,7 +313,9 @@ fn layout(
         device,
         pinned,
         c,
-        h_strings,
+        start,
+        strings,
+        sigma,
         body,
     })
 }

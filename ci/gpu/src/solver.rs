@@ -70,7 +70,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::davidson::{Davidson, Eigensolver, Start};
 
 use crate::launch::solver as launch;
-use crate::sigma::{Layout, Sigma, pack, unpack};
+use crate::sigma::{Layout, Sigma, SigmaSpans, pack, unpack};
 use crate::strings::{DeviceStringSet, StringSet};
 
 /// The GPU the solver runs on: the privileged one.
@@ -163,7 +163,7 @@ impl Solver {
     /// hold: on gpu0 diag(H), the penalized diagonal and the
     /// preconditioner, the Davidson's block of Ritz vectors, the packed
     /// start (the symmetric layout's), S² X and its dots with X, the
-    /// sigma's scratch ([`Sigma::scratch_len`]) and the Davidson's own
+    /// sigma's scratch ([`SigmaSpans::scratch_len`]) and the Davidson's own
     /// ([`Davidson::new`], `lwork` its `syevd` query); pinned, the
     /// diagonal's and the dots' host ends.
     ///
@@ -173,7 +173,7 @@ impl Solver {
     pub fn new(
         device: &mut Scratch,
         pinned: &mut Scratch,
-        sigma: &Sigma,
+        sigma: &SigmaSpans,
         (alpha, beta): (&StringSet, &StringSet),
         n_roots: usize,
         lwork: impl FnOnce(usize) -> Result<usize>,

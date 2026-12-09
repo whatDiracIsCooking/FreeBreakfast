@@ -95,7 +95,7 @@
 
 use contracts::debug_requires;
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma, pack, unpack};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans, pack, unpack};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
@@ -251,7 +251,7 @@ impl Response {
     pub fn new(
         device: &mut Layout,
         pinned: &mut Layout,
-        sigma: &Sigma,
+        sigma: &SigmaSpans,
         (alpha, beta): (&StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, k): (usize, usize),
@@ -345,9 +345,9 @@ impl Response {
 pub struct RelaxedHessian<'a, 't> {
     hessian: Hessian<'a>,
     pairs: Pairs,
-    sigma: &'a Sigma,
-    response: &'a mut Sigma,
-    sets: (&'a DeviceStringSet, &'a DeviceStringSet),
+    sigma: &'a Sigma<'a>,
+    response: &'a mut Sigma<'t>,
+    sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     energies: &'a [f64],
     /// The weights H̃ was built at, which name its rotating pairs.
     pub(crate) weights: &'a [f64],
@@ -411,8 +411,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     pub fn new(
         hessian: Hessian<'a>,
         held: &mut Held<'_>,
-        (sigma, response): (&'a Sigma, &'a mut Sigma),
-        (alpha, beta): (&'a DeviceStringSet, &'a DeviceStringSet),
+        (sigma, response): (&'a Sigma<'a>, &'a mut Sigma<'t>),
+        (alpha, beta): (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
         (energies, weights, roots): (&'a [f64], &'a [f64], Part<'_, f64>),
         (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         t: &'a mut Responding<'t>,

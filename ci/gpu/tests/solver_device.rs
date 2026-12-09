@@ -30,12 +30,12 @@ mod oracles;
 
 use std::sync::Arc;
 
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Roots, Solver};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{
@@ -95,8 +95,9 @@ impl Bus for Run {
 
 /// A job's buffers.
 struct Buffers {
-    sets: (DeviceStringSet, Option<DeviceStringSet>),
-    sigma: Sigma,
+    /// The sets' device copies, tenants of the step's scratch.
+    sets: Option<(Span<u64>, Option<Span<u64>>)>,
+    sigma: Option<SigmaSpans>,
     solver: Option<Solver>,
     /// The roots of the cold solve, then the warm one's.
     cold: DeviceBuf<f64>,
@@ -141,7 +142,12 @@ impl Step<Run> for Probe {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let mut held = Vec::new();
         for job in jobs {
-            let sigma = Sigma::new(budget, 0, &job.alpha, &job.beta)?;
+            let one = job.symmetric();
+            let sets = (
+                device.span(DeviceStringSet::staging_len(&job.alpha)),
+                (!one).then(|| device.span(DeviceStringSet::staging_len(&job.beta))),
+            );
+            let sigma = SigmaSpans::new(&mut device, &job.alpha, &job.beta)?;
             let solver = Solver::new(
                 &mut device,
                 &mut pinned,
@@ -156,15 +162,11 @@ impl Step<Run> for Probe {
                 .staging_len()
                 .max(width)
                 .max(job.x.as_ref().map_or(0, Vec::len));
-            let one = job.symmetric();
             let strings = DeviceStringSet::staging_len(&job.alpha)
                 .max(DeviceStringSet::staging_len(&job.beta));
             held.push(Buffers {
-                sets: (
-                    DeviceStringSet::new(budget, 0, &job.alpha),
-                    (!one).then(|| DeviceStringSet::new(budget, 0, &job.beta)),
-                ),
-                sigma,
+                sets: Some(sets),
+                sigma: Some(sigma),
                 solver: Some(solver),
                 cold: budget.device(0, width.max(job.x.as_ref().map_or(0, Vec::len))),
                 warm: budget.device(0, width.max(job.x.as_ref().map_or(0, Vec::len))),
@@ -189,13 +191,19 @@ impl Step<Run> for Probe {
         scratch: &Lease<'_>,
     ) -> Status {
         for (job, h) in view.shared().iter().zip(&mut out.held) {
+            let (on_a, on_b) = h.sets.take().expect("home");
+            let mut sets = (
+                DeviceStringSet::new(scratch.device(0, on_a), &job.alpha),
+                on_b.map(|on| DeviceStringSet::new(scratch.device(0, on), &job.beta)),
+            );
+            let mut sigma = h.sigma.take().expect("home").carve(scratch, 0);
             let mut strings = h.strings_staging.take().expect("home");
-            strings = upload_set(held, &mut h.sets.0, &job.alpha, strings)?;
-            if let Some(beta) = h.sets.1.as_mut() {
+            strings = upload_set(held, &mut sets.0, &job.alpha, strings)?;
+            if let Some(beta) = sets.1.as_mut() {
                 strings = upload_set(held, beta, &job.beta, strings)?;
             }
             h.strings_staging = Some(strings);
-            let (alpha, beta) = (&h.sets.0, h.sets.1.as_ref().unwrap_or(&h.sets.0));
+            let (alpha, beta) = (&sets.0, sets.1.as_ref().unwrap_or(&sets.0));
             let mut solving = h.solver.take().expect("home").carve(scratch);
             let mut staging = h.staging.take().expect("home");
             let mut result = Outcome::default();
@@ -209,13 +217,12 @@ impl Step<Run> for Probe {
                 result.spin = staging[..x.len()].to_vec();
             } else {
                 let (e_core, hh, eri) = &job.integrals;
-                staging = h
-                    .sigma
+                staging = sigma
                     .set_integrals(held.gpu(0).stream(), *e_core, hh, eri, staging)?
                     .sync()?;
                 result.cold = Some(solving.solve(
                     held,
-                    &h.sigma,
+                    &sigma,
                     (alpha, beta),
                     (TOLERANCE, 100),
                     None,
@@ -224,7 +231,7 @@ impl Step<Run> for Probe {
                 let start = part(&h.cold, 0, h.cold.len());
                 result.warm = Some(solving.solve(
                     held,
-                    &h.sigma,
+                    &sigma,
                     (alpha, beta),
                     (TOLERANCE, 100),
                     Some(start),
