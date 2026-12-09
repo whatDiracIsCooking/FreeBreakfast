@@ -1,16 +1,54 @@
 //! The determinant CI over an active space, from plain arrays: a number of
-//! orbitals and the electrons of each spin, and later the integrals over
-//! them. Its first module is [`strings`], the occupation strings of one
-//! spin, their addresses and their single-replacement lists, on the host
-//! and as the one device copy the GPU consumers read.
+//! orbitals and the electrons of each spin, and the integrals over them.
+//! [`strings`] is the occupation strings of one spin, their addresses and
+//! their single-replacement lists, on the host and as the one device copy
+//! the GPU consumers read; [`sigma`] is σ = Hc, diag(H) and the 1-RDM over
+//! two such copies, from E_core, h_eff and (tu|vw) set per call.
 //!
 //! **It knows nothing of a basis, the integrals' crates or a step**: it
 //! never depends on `fb-integrals`, `fb-basis` or `fb-io`, and a method
 //! that runs a CI hands it arrays. **One crate, not a module of a
 //! neighbour** (`docs/testing.md`, "Selection: the workspace graph is the
-//! selection graph"): it links, through `fb-core-gpu`, where `fb-core`
-//! beside it does not, and none of the crates that link reads it.
+//! selection graph"): it declares its kernel library's `links` key, so a
+//! change under `ci/kernels/` selects it and the crates above it and no
+//! other.
+//!
+//! `libfb_ci_kernels.so`'s C ABI is bound as raw FFI (`docs/gpu_layer.md`,
+//! "Layering"), generated from `ci/kernels/fb_ci.h` by
+//! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
+//! and diffs it. The header includes one header a kernel family
+//! (`sigma/sigma.h`), and the safe launches are one file a family under
+//! `launch`. `bindings` and `launch` are the two modules that hold
+//! `unsafe` (`docs/programming_model.md`, "Capabilities are enforced by
+//! lints"); every other forbids it.
 
-#![forbid(unsafe_code)]
+#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
+#[rustfmt::skip]
+mod bindings;
+mod launch;
+pub mod sigma;
 pub mod strings;
+
+pub use bindings::*;
+
+use fb_kernel_abi::Backend;
+
+/// Checks that the `libfb_ci_kernels.so` this process loaded is the one
+/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// [`fb_ci_abi_version`] and [`fb_ci_backend`]: call it once, before the
+/// first launch. Needs no device.
+///
+/// # Errors
+///
+/// A mismatch, with a message naming the found and the expected values.
+pub fn check_library() -> Result<(), String> {
+    fb_kernel_abi::check_library(
+        "ci",
+        (fb_ci_abi_version(), fb_ci_backend()),
+        (
+            FB_CI_ABI_VERSION,
+            const { Backend::named(env!("FB_KERNELS_BACKEND")) },
+        ),
+    )
+}

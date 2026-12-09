@@ -260,7 +260,9 @@ dependencies = [
  "contracts",
  "fb-core",
  "fb-core-gpu",
+ "fb-kernel-abi",
  "serde_json",
+ "wwr-sys",
 ]
 
 [[package]]

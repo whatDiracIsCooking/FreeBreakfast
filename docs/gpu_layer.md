@@ -128,6 +128,7 @@ columns' sign convention joined;
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
+`FB_CI_ABI_VERSION` is 1, the sigma's;
 `FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -1222,7 +1223,11 @@ such tiles, each turned in place by one block of threads with no shared
 memory, `(ia|jb)` into `2 t − tᵀ` and that into the unrelaxed density's
 factors: `fb_mp2_amplitudes`, `fb_mp2_density_factors`; and the response
 phase's general pass, any two weights, divided by Δ or by one:
-`fb_mp2_combine_tiles`)
+`fb_mp2_combine_tiles`) and
+`libfb_ci_kernels.so` (the determinant CI's sigma, one thread a
+determinant: its gather of D over the replacement lists, its gather of σ
+from G, diag(H), the 1-RDM's unpacking and the symmetric layout's pack and
+unpack: `fb_ci_*`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each
@@ -1253,12 +1258,14 @@ FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust crate per library declaring its `links` key: the `-sys` crates
 `fb-integrals-sys` and `fb-localization-sys`, and
-three crates with no `-sys` crate, each holding its bindings and its safe
+four crates with no `-sys` crate, each holding its bindings and its safe
 layer together: `fb-recipes` at `recipes/gpu`, with the recipes and the
 DIIS cursor and ring over them (`fb_recipes::diis`),
 `fb-mp2` at `mp2/gpu`, with the DF-MP2 pair phase's block walk over its
 launch (`fb_mp2::PairPhase`) and the gradient's density phase's over its
 two (`fb_mp2::DensityPhase`),
+`fb-ci` at `ci/gpu`, with the occupation strings and the sigma over its
+launches (`fb_ci::sigma::Sigma`),
 and `fb-core-gpu` at `core/gpu`, over the runtime's own
 `libfb_core_kernels.so`,
 which is the workspace graph the test selection runs on. Their `build.rs`

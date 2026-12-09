@@ -1204,7 +1204,7 @@ graph is the selection graph"), and the rest of the merged crate still
 forbids it. The list is in two tiers:
 
 - **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`.
-- **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`, `fb-mp2::bindings`, `fb-mp2::launch`.
+- **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`, `fb-mp2::bindings`, `fb-mp2::launch`, `fb-ci::bindings`, `fb-ci::launch`.
 
 The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
 runtime, BLAS, dense-solver and collectives bindings, with the `unsafe impl Send` of the
@@ -1228,7 +1228,9 @@ and ring over them, `fb_recipes::diis`, forbid `unsafe` as every other
 top-level module does. `fb-mp2` is laid out the same way over
 `libfb_mp2_kernels.so`: its generated `bindings` and its `launch`, the
 pair energies' safe call, hold `unsafe`, and the pair phase's block walk
-over them forbids it. There
+over them forbids it; and `fb-ci` over `libfb_ci_kernels.so`, its
+generated `bindings` and its `launch`, one submodule a kernel family,
+holding `unsafe`, and its `strings` and `sigma` forbidding it. There
 was a third tier, the method crates, whose `unsafe` was a direct call into
 their kernels' launchers, the BLAS or the solver; each such call has moved
 into a safe wrapper in the core and binding crates, and a method crate that

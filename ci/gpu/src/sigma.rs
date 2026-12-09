@@ -1,0 +1,454 @@
+//! σ = Hc and diag(H) for a determinant CI vector over two device string
+//! sets, from the active-space integrals as plain arrays, with the 1-RDM
+//! over the same tables. The port of `cpp-final:src/ci/sigma`, in fp64
+//! alone (`docs/casscf.md`, "The decisions").
+//!
+//! **H is written with the one-electron part absorbed**,
+//!
+//! ```text
+//! H = E_core + Σ_tw k_tw E_tw + ½ Σ_tuvw (tu|vw) E_tu E_vw
+//! k_tw = h_tw − ½ Σ_u (tu|uw)
+//! ```
+//!
+//! `E_tu = E^α_tu + E^β_tu` the spin-summed excitation operator, so the
+//! α–α, β–β and α–β terms all come through the replacement lists with
+//! nothing spin-specific. **The layout is `fci.direct_spin1`'s**:
+//! determinant `(I_α, I_β)` is element `I_α n_β + I_β`, the strings in
+//! PySCF's order ([`crate::strings`]), so a vector compares with PySCF's
+//! element for element.
+//!
+//! **A product is two gathers and a gemm**, one vector of a block at a
+//! time ([`Sigma::apply`]):
+//!
+//! 1. a gather, one thread a determinant K, of
+//!    `D_K[vw] = (E_vw c)_K + (E_wv c)_K` over K's α and β lists, packed
+//!    over the pairs `v ≥ w`, `P = n (n + 1) / 2` of them, since `(tu|vw)`
+//!    is symmetric in each pair;
+//! 2. one gemm a chunk of determinants, `G = D [½ (tu|vw) | k_vw]`, whose
+//!    last column is the one-electron term;
+//! 3. a gather, one thread a determinant I, of
+//!    `σ_I = E_core c_I + G_I[P] + Σ s G_J[pq]` over I's own lists, since
+//!    `⟨I|E_qp|J⟩ = ⟨J|E_pq|I⟩`.
+//!
+//! No thread writes another's element, so nothing is atomic and a run's
+//! result does not depend on scheduling. Its scratch is G for one vector's
+//! rows and D for one chunk of them ([`Sigma::scratch_len`]), the caller's
+//! step scratch: it does not grow with the block.
+//!
+//! **[`Layout::Symmetric`] halves the work when `N_α = N_β`.** Over one
+//! set for both spins, the swap of the two strings commutes with H, and a
+//! singlet's vector is symmetric under it, so only the triangle
+//! `I_α ≥ I_β` is held and computed, each off-diagonal element scaled by
+//! √2, which makes the packing an isometry: the plain dot product, and
+//! with it H's symmetry, are kept, and a solver runs on packed vectors as
+//! it stands. A link to a determinant below the triangle reads its mirror.
+//! [`pack`] and [`unpack`] move a block between the two layouts.
+//!
+//! **diag(H)** is Slater–Condon's diagonal rule over each determinant's
+//! occupied spin orbitals, α ascending then β ascending, `i < j`:
+//! `E_core + Σ_i h_ii + Σ_{i<j} [(ii|jj) − δ_{σ_i σ_j} (ij|ji)]`, summed in
+//! that order ([`Sigma::diagonal`]).
+//!
+//! **The 1-RDM** `γ_vw = ⟨c|E_vw|c⟩ = Σ_K c_K D_K[vw]` is the first
+//! gather and a gemv a chunk, then an unpacking of the packed sums, which
+//! are `2 γ_vw` off the diagonal ([`Sigma::rdm1`]). It reads only the
+//! lists, so it needs no integrals.
+//!
+//! **It is the solver's operator** (`fb_recipes::LinearOperator`) through
+//! a closure over [`Sigma::apply`], which the trait's blanket impl makes
+//! one, holding the two sets, the layout and the scratch: the trait's
+//! product is a block of columns on gpu0, as `apply`'s is. It has no fp32
+//! product, so asked for one it gives its fp64 one (`docs/casscf.md`, "The
+//! decisions").
+//!
+//! The tables are set once and the integrals as often as needed: a
+//! [`Sigma`] holds the packed contraction and the diagonal's terms in one
+//! device buffer its caller's `mem_budget` allocates ([`Sigma::new`]), and
+//! [`Sigma::set_integrals`] rewrites them through a staging host end, as a
+//! CASSCF does each macro-iteration. The two [`DeviceStringSet`]s are
+//! handed to every call, read in place.
+
+#![forbid(unsafe_code)]
+
+use contracts::debug_requires;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, le};
+use fb_core_gpu::budget::{Budget, DeviceBuf};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, Pending, Stream, part, part_mut,
+    split_at_mut, wwr_blas_operation,
+};
+
+use crate::launch::sigma::{self as launch, pairs};
+pub use crate::launch::sigma::{pack, unpack};
+use crate::strings::{DeviceStringSet, StringSet};
+
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+
+/// The bytes of D one chunk of determinants may take: big enough that the
+/// gemm over a chunk is a wide one, small enough that G dominates the
+/// scratch. The C++ tree's.
+const CHUNK_BYTES: usize = 64 << 20;
+
+/// How a device CI vector is laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Every determinant `(I_α, I_β)`, element `I_α n_β + I_β`:
+    /// `fci.direct_spin1`'s layout.
+    Full,
+    /// A vector over one set for both spins, symmetric under the swap of
+    /// the two strings, `c(I_α, I_β) = c(I_β, I_α)`, as every state of even
+    /// S is: only the triangle `I_α ≥ I_β`, element
+    /// `I_α (I_α + 1) / 2 + I_β`, each off-diagonal one scaled by √2. A set
+    /// of m strings packs to `m (m + 1) / 2`.
+    Symmetric,
+}
+
+/// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
+/// device copies (the module's conventions).
+pub struct Sigma {
+    /// `P (P + 1)`, column-major: column `pair(t, u)` is `½ (tu|vw)` down
+    /// the rows `pair(v, w)`, and the last column `k_vw`; then `n + 2 n²`:
+    /// `h_ii`, `(ii|jj)` and `(ij|ji)`, each `n × n` row-major.
+    table: DeviceBuf<f64>,
+    n: usize,
+    /// Each set's strings and its lists' words, α then β.
+    shape: [(usize, usize); 2],
+    e_core: f64,
+    /// Whether [`Sigma::set_integrals`] has enqueued integrals.
+    ready: bool,
+}
+
+impl Sigma {
+    /// A sigma over the strings of `alpha` and `beta`, its integrals'
+    /// buffer on GPU `gpu` allocated through `budget` (empty under a dry or
+    /// refused one) and not yet filled.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for two sets over different orbital counts, or over
+    /// none, or for more determinants than an `int32_t` counts, which the
+    /// kernels and the gemm index with.
+    pub fn new(
+        budget: &Budget<'_>,
+        gpu: usize,
+        alpha: &StringSet,
+        beta: &StringSet,
+    ) -> Result<Sigma> {
+        let n = alpha.n_orbitals();
+        if beta.n_orbitals() != n {
+            return Err(Error::config(format!(
+                "ci sigma: alpha strings span {n} orbitals, beta {}",
+                beta.n_orbitals()
+            )));
+        }
+        if n == 0 {
+            return Err(Error::config("ci sigma: the strings span no orbitals"));
+        }
+        if alpha.count() as u64 * beta.count() as u64 > i32::MAX as u64 {
+            return Err(Error::config(format!(
+                "ci sigma: {} x {} determinants is more than an int32_t counts",
+                alpha.count(),
+                beta.count()
+            )));
+        }
+        let shape = [alpha, beta].map(|s| (s.count(), s.count() * s.per_string()));
+        Ok(Sigma {
+            table: budget.device(gpu, Self::table_len(n)),
+            n,
+            shape,
+            e_core: 0.0,
+            ready: false,
+        })
+    }
+
+    /// The doubles of the integrals' table over n orbitals.
+    fn table_len(n: usize) -> usize {
+        let p = pairs(n);
+        p * (p + 1) + n * (1 + 2 * n)
+    }
+
+    /// The doubles of the staging [`Sigma::set_integrals`] takes.
+    #[must_use]
+    pub fn staging_len(&self) -> usize {
+        Self::table_len(self.n)
+    }
+
+    /// The operator's dimension: every determinant, or for
+    /// [`Layout::Symmetric`] the triangle's.
+    #[must_use]
+    pub fn dim(&self, layout: Layout) -> usize {
+        let [(m, _), (m_b, _)] = self.shape;
+        match layout {
+            Layout::Full => m * m_b,
+            Layout::Symmetric => m * (m + 1) / 2,
+        }
+    }
+
+    /// The determinants of one chunk of D.
+    fn chunk(&self, layout: Layout) -> usize {
+        let per_row = size_of::<f64>() * pairs(self.n);
+        (CHUNK_BYTES / per_row).clamp(1, self.dim(layout).max(1))
+    }
+
+    /// The doubles of step scratch [`Sigma::apply`] and [`Sigma::rdm1`]
+    /// take in `layout`: G for one vector's rows, `dim (P + 1)`, and D for
+    /// one chunk of them, at most 64 MiB.
+    #[must_use]
+    pub fn scratch_len(&self, layout: Layout) -> usize {
+        let p = pairs(self.n);
+        self.dim(layout) * (p + 1) + self.chunk(layout) * p
+    }
+
+    /// Enqueue on `stream` the upload of an H over these strings, written
+    /// into `staging` first: `e_core`, the constant (nuclear repulsion and
+    /// the frozen core's energy); `h_eff`, `n × n` row-major and symmetric,
+    /// the one-electron operator over the active orbitals, the core's mean
+    /// field included; and `eri`, `n⁴` row-major `(t, u, v, w)`, chemists'
+    /// order `(tu|vw)`, real with the 8-fold symmetry. The [`Pending`]
+    /// holds `staging` until its wait; the calls after it on `stream` see
+    /// the new integrals.
+    ///
+    /// # Errors
+    /// The enqueue's failure.
+    #[debug_requires(
+        eq!(h_eff.len(), self.n * self.n) && eq!(eri.len(), self.n.pow(4)),
+        "h_eff is n × n and eri n⁴"
+    )]
+    #[debug_requires(le!(self.staging_len(), staging.len()), "the staging holds the table")]
+    pub fn set_integrals<'s, H>(
+        &mut self,
+        stream: &'s Stream,
+        e_core: f64,
+        h_eff: &[f64],
+        eri: &[f64],
+        mut staging: H,
+    ) -> Result<Pending<'s, H>>
+    where
+        H: HostSlice<f64> + std::ops::DerefMut<Target = [f64]>,
+    {
+        let n = self.n;
+        let p = pairs(n);
+        let at = |t: usize, u: usize, v: usize, w: usize| eri[((t * n + u) * n + v) * n + w];
+        let pair = |t: usize, u: usize| t * (t + 1) / 2 + u;
+        let (contraction, terms) = staging[..self.staging_len()].split_at_mut(p * (p + 1));
+        for v in 0..n {
+            for w in 0..=v {
+                let row = pair(v, w);
+                for t in 0..n {
+                    for u in 0..=t {
+                        contraction[pair(t, u) * p + row] = 0.5 * at(t, u, v, w);
+                    }
+                }
+                let sum: f64 = (0..n).map(|u| at(v, u, u, w)).sum();
+                contraction[p * p + row] = h_eff[v * n + w] - 0.5 * sum;
+            }
+        }
+        for i in 0..n {
+            terms[i] = h_eff[i * n + i];
+            for j in 0..n {
+                terms[n + i * n + j] = at(i, i, j, j);
+                terms[n + n * n + i * n + j] = at(i, j, j, i);
+            }
+        }
+        let pending = stream.upload(&mut self.table, staging)?;
+        self.e_core = e_core;
+        self.ready = true;
+        Ok(pending)
+    }
+
+    /// `Y = H X` for the blocks `x` and `y`, each `dim(layout) × k`
+    /// column-major side by side, on `gpu`'s stream with its BLAS: the
+    /// module's three steps, one vector at a time, in `scratch`: the
+    /// library's [`fb_ci_gather_d`](crate::fb_ci_gather_d), the gemm and
+    /// [`fb_ci_sigma_from_g`](crate::fb_ci_sigma_from_g). Over one
+    /// set for both spins, [`Layout::Symmetric`] takes and gives vectors
+    /// symmetric under the swap of the two strings, packed.
+    ///
+    /// # Errors
+    /// The failure of an enqueue, a launch or the gemm.
+    #[debug_requires(self.ready, "set_integrals before")]
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), self.n) && eq!(beta.n_orbitals(), self.n)
+            && eq!((alpha.strings().len(), alpha.replacements().len()), self.shape[0])
+            && eq!((beta.strings().len(), beta.replacements().len()), self.shape[1]),
+        "the sets this sigma was made for"
+    )]
+    #[debug_requires(
+        layout == Layout::Full || self.shape[0] == self.shape[1],
+        "the symmetric layout is over one set for both spins"
+    )]
+    #[debug_requires(
+        eq!(x.len() % self.dim(layout), 0) && eq!(y.len(), x.len()),
+        "x and y are blocks of whole vectors"
+    )]
+    #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds G and D")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the two sets, the blocks and the scratch"
+    )]
+    pub fn apply(
+        &self,
+        gpu: &GpuResources,
+        alpha: &DeviceStringSet,
+        beta: &DeviceStringSet,
+        layout: Layout,
+        x: &impl DeviceSlice<f64>,
+        y: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let symmetric = layout == Layout::Symmetric;
+        let (n, p) = (self.n, pairs(self.n));
+        let rows = self.dim(layout);
+        let chunk = self.chunk(layout);
+        let contraction = part(&self.table, 0, p * (p + 1));
+        let (mut g, mut d) = split_at_mut(scratch, rows * (p + 1));
+        for j in 0..x.len() / rows {
+            let xj = part(x, j * rows, rows);
+            let mut yj = part_mut(y, j * rows, rows);
+            for begin in (0..rows).step_by(chunk) {
+                let count = chunk.min(rows - begin);
+                let mut dc = part_mut(&mut d, 0, count * p);
+                gpu.stream().zero(&mut dc)?;
+                launch::gather_d(
+                    gpu,
+                    n,
+                    (alpha, beta),
+                    symmetric,
+                    (begin, count),
+                    false,
+                    &xj,
+                    &mut dc,
+                )?;
+                // G's rows [begin, begin + count) of every column, at
+                // leading dimension `rows`.
+                let mut gc = part_mut(&mut g, begin, rows * p + count);
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    count as i32,
+                    (p + 1) as i32,
+                    p as i32,
+                    1.0,
+                    &dc,
+                    count as i32,
+                    &contraction,
+                    p as i32,
+                    0.0,
+                    &mut gc,
+                    rows as i32,
+                )?;
+            }
+            launch::sigma_from_g(
+                gpu,
+                n,
+                (alpha, beta),
+                symmetric,
+                self.e_core,
+                &xj,
+                &g,
+                &mut yj,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// diag(H) into `diagonal`, every determinant's in the full layout, by
+    /// the module's rule and in its order, on `gpu`'s stream: the library's
+    /// [`fb_ci_diagonal`](crate::fb_ci_diagonal).
+    ///
+    /// # Errors
+    /// The launch's failure.
+    #[debug_requires(self.ready, "set_integrals before")]
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), self.n) && eq!(beta.n_orbitals(), self.n)
+            && eq!((alpha.strings().len(), alpha.replacements().len()), self.shape[0])
+            && eq!((beta.strings().len(), beta.replacements().len()), self.shape[1]),
+        "the sets this sigma was made for"
+    )]
+    pub fn diagonal(
+        &self,
+        gpu: &GpuResources,
+        alpha: &DeviceStringSet,
+        beta: &DeviceStringSet,
+        diagonal: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let p = pairs(self.n);
+        let terms = part(&self.table, p * (p + 1), self.n * (1 + 2 * self.n));
+        launch::diagonal(gpu, self.n, (alpha, beta), self.e_core, &terms, diagonal)
+    }
+
+    /// The spin-summed 1-RDM `γ_tu = ⟨c|E_tu|c⟩` of the one vector `c`, of
+    /// `dim(layout)`, into `gamma`, `n × n` and symmetric, PySCF's
+    /// `make_rdm1`, on `gpu`'s stream with its BLAS, in `scratch`: the
+    /// library's [`fb_ci_gather_d`](crate::fb_ci_gather_d), a gemv a chunk
+    /// and [`fb_ci_unpack_rdm1`](crate::fb_ci_unpack_rdm1). Needs no
+    /// integrals. In [`Layout::Symmetric`] the gather walks the triangle's
+    /// rows alone, each off-diagonal one scaled by √2, which with the packed
+    /// c's own √2 gives each the weight of itself and its mirror.
+    ///
+    /// # Errors
+    /// The failure of an enqueue, a launch or a gemv.
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), self.n) && eq!(beta.n_orbitals(), self.n)
+            && eq!((alpha.strings().len(), alpha.replacements().len()), self.shape[0])
+            && eq!((beta.strings().len(), beta.replacements().len()), self.shape[1]),
+        "the sets this sigma was made for"
+    )]
+    #[debug_requires(
+        layout == Layout::Full || self.shape[0] == self.shape[1],
+        "the symmetric layout is over one set for both spins"
+    )]
+    #[debug_requires(eq!(c.len(), self.dim(layout)), "c is one vector")]
+    #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds D")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the two sets, the vector and the scratch"
+    )]
+    pub fn rdm1(
+        &self,
+        gpu: &GpuResources,
+        alpha: &DeviceStringSet,
+        beta: &DeviceStringSet,
+        layout: Layout,
+        c: &impl DeviceSlice<f64>,
+        gamma: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let symmetric = layout == Layout::Symmetric;
+        let (n, p) = (self.n, pairs(self.n));
+        let rows = self.dim(layout);
+        let chunk = self.chunk(layout);
+        // The packed sums, then D for one chunk.
+        let (mut packed, mut d) = split_at_mut(scratch, p);
+        // The first chunk's gemv overwrites the sums, every later one adds.
+        for begin in (0..rows).step_by(chunk) {
+            let count = chunk.min(rows - begin);
+            let mut dc = part_mut(&mut d, 0, count * p);
+            gpu.stream().zero(&mut dc)?;
+            launch::gather_d(
+                gpu,
+                n,
+                (alpha, beta),
+                symmetric,
+                (begin, count),
+                true,
+                c,
+                &mut dc,
+            )?;
+            let beta_sum = if begin == 0 { 0.0 } else { 1.0 };
+            gpu.gemv(
+                OP_T,
+                count as i32,
+                p as i32,
+                1.0,
+                &dc,
+                count as i32,
+                &part(c, begin, count),
+                beta_sum,
+                &mut packed,
+            )?;
+        }
+        launch::unpack_rdm1(gpu, n, &packed, gamma)
+    }
+}

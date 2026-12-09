@@ -14,7 +14,8 @@
 //!   step's body runs, `orbital_opt/gpu/clippy.toml` for
 //!   `fb-orbital-opt`, whose GDM that loop drives, and
 //!   `mp2/gpu/clippy.toml` for `fb-mp2`, whose pair phase a step's body
-//!   runs ([`STEP_CRATES`]).
+//!   runs, and `ci/gpu/clippy.toml` for `fb-ci`, whose sigma it runs
+//!   ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
 //!   internal host sync** (`docs/programming_model.md`, "Granularity"):
@@ -47,6 +48,7 @@ const STEP_CRATES: &[(&str, &str)] = &[
     ("scf/gpu", "fb-scf"),
     ("orbital_opt/gpu", "fb-orbital-opt"),
     ("mp2/gpu", "fb-mp2"),
+    ("ci/gpu", "fb-ci"),
 ];
 
 /// What a step crate's `clippy.toml` bans beyond the workspace's: macros,
