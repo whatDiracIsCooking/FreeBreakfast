@@ -8,8 +8,9 @@
 //!   from a file, and for the one the sum reads, the gradient within
 //!   [`GRADIENT_BAR`] of the run's.
 //! - `casscf_response` written and loaded by hand beside the CASSCF it
-//!   was solved at, whose CI phases and orbitals its z_c and z_o are in:
-//!   its `Output` bitwise and the gradient within [`GRADIENT_BAR`].
+//!   was solved at, whose CI phases and orbitals its z_c and z_o are in,
+//!   the one load of it setup takes: its `Output` bitwise and the
+//!   gradient within [`GRADIENT_BAR`].
 //! - `casscf_nac` written and loaded by hand, its table being `[nac]`:
 //!   the coupling, its numerator and CSF term, the energies and the
 //!   Z-vector's report bitwise.
@@ -104,11 +105,11 @@ fn same_gradient(what: &str, ran: &Run, loaded: &Run) {
 /// at: its rotations, residuals, products and mix bitwise, the loading
 /// run saying it loaded the two alone, and the gradient the sum reads
 /// within the bar; then its record, of no mix, refused at
-/// `dynamic_weights_beta`. By hand, not through `common::round_trip`,
-/// which loads its step alone: z_c and z_o are in the CASSCF's CI phases
-/// and orbitals, which a second CASSCF need not share, so a response is
-/// loaded with the CASSCF it was solved at, as a resumed run loads every
-/// step that finished (`docs/step_files.md`, "Resuming a killed run").
+/// `dynamic_weights_beta`, the CASSCF loaded beside it. By hand, not
+/// through `common::round_trip`, which loads its step alone: z_c and z_o
+/// are in the CASSCF's CI phases and orbitals, which a second CASSCF need
+/// not share, so a response loads only with the CASSCF it was solved at,
+/// and alone is refused at setup (`casscf_gradient_host.rs`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
@@ -155,7 +156,7 @@ fn waters_casscf_response_round_trips_through_its_files() {
     refused(
         "a response of no mix loaded at dynamic_weights_beta",
         config(
-            &text("dynamic_weights_beta = 3.0\n", &tables("load")),
+            &text("load = true\ndynamic_weights_beta = 3.0\n", &tables("load")),
             Some(&ran_at),
         ),
         Backing::Real,

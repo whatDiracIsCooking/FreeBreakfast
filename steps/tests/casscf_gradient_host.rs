@@ -14,6 +14,9 @@
 //!   each `InvalidConfig` naming the key.
 //! - `[gradient] load` or `write` beside `[casscf]`, whose gradient's files
 //!   are `[casscf_gradient]`'s, `InvalidConfig`.
+//! - `[casscf_response] load` beside a `[casscf]` that does not load, in
+//!   the gradient's plan, at dynamic weights and in the coupling's,
+//!   `InvalidConfig` naming both keys; taken with `[casscf] load` too.
 //! - An `[eri] mem_per_gpu` a byte under the plan's least, `Unsupported`
 //!   naming the key, on a dry budget, before the SCF runs.
 
@@ -160,6 +163,64 @@ fn a_gradient_write_beside_the_casscf_is_refused() {
     let error = refused("write", dry("", "", "[gradient]\nwrite = true\n"));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(error.message.contains("[casscf_gradient]"), "{error}");
+}
+
+/// `[casscf_response] load` beside a `[casscf]` that does not load,
+/// `InvalidConfig` naming both keys, in each plan that holds the response:
+/// root 1's gradient, at dynamic weights too, and the (0, 1) coupling;
+/// with `[casscf] load` too the dry budget takes it. Rule: a response loads
+/// only beside the CASSCF it was solved at. Water's SA-2 CAS(4,4) in
+/// cc-pVDZ, the arrays zeros of the right shapes and the records empty:
+/// a dry budget reads the arrays' headers alone and the records not at
+/// all.
+#[test]
+fn a_response_load_without_the_casscfs_is_refused_naming_both_keys() {
+    // 24 orbitals, a core of 3 and 4 active: 3 · 21 + 4 · 17 pairs, and
+    // C(4, 2)² determinants a root.
+    let (n, a, roots, pairs, dim) = (24, 4, 2, 131, 36);
+    let input = common::fresh_output("casscf_gradient_host_response_load");
+    std::fs::create_dir(&input).unwrap();
+    let files: [(&str, &[usize]); 6] = [
+        ("casscf_z_orbital.npy", &[pairs]),
+        ("casscf_z_ci.npy", &[dim, roots]),
+        ("casscf_orbitals.npy", &[n, n]),
+        ("casscf_orbital_energies.npy", &[n]),
+        ("casscf_ci.npy", &[dim, roots]),
+        ("casscf_rdm1.npy", &[roots, a, a]),
+    ];
+    for (file, shape) in files {
+        let zeros: Vec<f64> = std::iter::repeat_n(0.0, shape.iter().product()).collect();
+        fb_io::npy::write_npy(&input.join(file), shape, &zeros).unwrap();
+    }
+    for record in ["casscf_response.json", "casscf.json"] {
+        std::fs::write(input.join(record), "{}").unwrap();
+    }
+    let dry = |casscf: &str, tables: &str| {
+        let text = text("", &format!("nroots = 2\n{casscf}"), tables);
+        let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+        (config.output, config.input) = (None, Some(input.clone()));
+        run(config, Backing::Dry)
+    };
+    let response = "[casscf_response]\nload = true\n";
+    for (casscf, plan) in [
+        ("", "[gradient]\nroot = 1\n"),
+        ("dynamic_weights_beta = 3.0\n", "[gradient]\nroot = 1\n"),
+        ("", "[nac]\nstates = [0, 1]\n"),
+    ] {
+        let tables = format!("{plan}{response}");
+        let error = refused(plan, dry(casscf, &tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for key in ["[casscf_response] load", "[casscf] load"] {
+            assert!(error.message.contains(key), "{key}: {error}");
+        }
+        let both = dry(&format!("{casscf}load = true\n"), &tables);
+        assert!(
+            both.is_ok(),
+            "{plan} beside [casscf] load: {:?}",
+            both.err()
+        );
+    }
+    std::fs::remove_dir_all(&input).unwrap();
 }
 
 /// The least `[eri] mem_per_gpu` a dry budget of `tables` holds, read off
