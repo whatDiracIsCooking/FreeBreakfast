@@ -30,6 +30,7 @@ What a config can ask for today, each with a runnable example under
 | Closed-shell DF-MP2 analytic nuclear gradient over the SCF's own fit, frozen core included | `mp2_gradient.toml` |
 | Closed-shell DF-MP2 analytic Hessian and harmonic frequencies over the SCF's own fit, frozen core included | `mp2_hessian.toml` |
 | Closed-shell DF-CCSD energy over the SCF's own fit through the MO store, t1-dressed, frozen core by default | `ccsd.toml` |
+| Closed-shell DF-CCSD analytic nuclear gradient over the SCF's own fit, Λ over the t1-dressed blocks, frozen core included | `ccsd_gradient.toml` |
 | DF-CASCI over the RHF or ROHF orbitals, an active space by index, the lowest roots of the molecule's spin | `casci.toml` |
 | State-specific, state-averaged and dynamically weighted DF-CASSCF from the RHF or ROHF orbitals, or from an earlier run's, an active space by index | `casscf.toml`, `casscf_sa.toml`, `casscf_dw.toml` |
 | Analytic nuclear gradient of a state-specific DF-CASSCF over the SCF's own fit, from the RHF or ROHF orbitals | `casscf_gradient.toml` |

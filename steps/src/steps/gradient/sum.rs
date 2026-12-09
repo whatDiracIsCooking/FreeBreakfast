@@ -21,6 +21,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::ccsd::CcsdStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::one_electron_gradient::OneElectronGradientStep;
@@ -85,9 +86,9 @@ impl Table for GradientTable {
         self.write
     }
 
-    /// Where the config asks for the gradient: under `[mp2]` or
-    /// `[casscf]`, whose gradients' files are `[mp2_gradient]`'s and
-    /// `[casscf_gradient]`'s, a load or write refused, `[gradient]` giving
+    /// Where the config asks for the gradient: under `[mp2]`, `[casscf]`
+    /// or `[ccsd]`, whose gradients' files are `[mp2_gradient]`'s,
+    /// `[casscf_gradient]`'s and `[ccsd_gradient]`'s, a load or write refused, `[gradient]` giving
     /// them `terms` alone. Under `[casscf]`, a `root` past the last root
     /// refused, `InvalidConfig` naming the key. Otherwise a `root` refused,
     /// `InvalidConfig` naming the key, and an open shell, `Unsupported` at
@@ -101,6 +102,7 @@ impl Table for GradientTable {
         for (written, method) in [
             (config.written::<Mp2Step>(), Mp2Step::NAME),
             (config.written::<CasscfStep>(), CasscfStep::NAME),
+            (config.written::<CcsdStep>(), CcsdStep::NAME),
         ] {
             if written && (self.load || self.write.is_some()) {
                 return Err(Error::config(format!(

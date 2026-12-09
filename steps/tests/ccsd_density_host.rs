@@ -3,7 +3,8 @@
 //! `ccsd_density` and its dry budget, its files' refusals at setup, and
 //! Γ3 past the host cap.
 //!
-//! - The plan ends at `ccsd_density`, the chain's last built step; its
+//! - The plan holds `ccsd_density` (the whole chain's plan is
+//!   `ccsd_gradient_host.rs`'s); its
 //!   phases and heap charged from `fb-cc`'s lengths, Γ3 `n_aux n_mo²` and
 //!   the ladder's part `n_aux n_vir²` among them. The example's budget and
 //!   report lines are `steps/tests/data/dry_budgets.txt`'s and

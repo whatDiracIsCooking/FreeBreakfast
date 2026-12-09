@@ -3,7 +3,8 @@
 //! `ccsd_lambda` and its dry budget, and setup's refusals, each an
 //! `Error` value from parsing, setup or a dry budget naming its key.
 //!
-//! - The plan ends at `ccsd_lambda`, the chain's last built step; its
+//! - The plan holds `ccsd_lambda` (the whole chain's plan is
+//!   `ccsd_gradient_host.rs`'s); its
 //!   phases and heap charged from `fb-cc`'s lengths. The examples' budget
 //!   and report lines are `steps/tests/data/dry_budgets.txt`'s and
 //!   `dry_reports.txt`'s (`examples/ccsd_gradient.toml`).
