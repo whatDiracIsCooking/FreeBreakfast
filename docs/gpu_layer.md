@@ -128,7 +128,8 @@ columns' sign convention joined;
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 1, the sigma's;
+`FB_CI_ABI_VERSION` is 2, the sigma's, then as the solver's joined,
+`fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`;
 `FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'

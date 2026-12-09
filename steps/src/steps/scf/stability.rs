@@ -17,7 +17,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{Density, EriManager, JkSum};
-use fb_recipes::davidson::Davidson;
+use fb_recipes::davidson::{Davidson, Start};
 use fb_scf::OrbitalHessian;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -529,7 +529,7 @@ impl Step<MainBus> for StabilityStep {
                     Self::NAME
                 },
                 &prec,
-                (&start.0, start.1),
+                Start::Units(&start.0, start.1),
                 (
                     options.tolerance,
                     options.max_iterations,

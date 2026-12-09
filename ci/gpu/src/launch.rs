@@ -4,3 +4,4 @@
 //! file added.
 
 pub(crate) mod sigma;
+pub(crate) mod solver;
