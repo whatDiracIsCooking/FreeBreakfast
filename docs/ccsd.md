@@ -190,8 +190,10 @@ two phases"): `B̃_Q,ac` at `Q + n_aux (c + v a)`, so a virtual row a's
 slice of each.
 
 - **The dress phase** (#3168). A task is a batch of aux rows of the MO
-  store: it unpacks the batch's three blocks, dresses them by "The
-  dressing" at `t1`, writes the batch's rows of the four active blocks
+  store: the batch's three blocks go up packed as the store holds them
+  and are unpacked on the device (#3225), it dresses them by "The
+  dressing"'s blocks at `t1`, each element's sum on one thread so a
+  row's dressing is the same in any batch, writes the batch's rows of the four active blocks
   into the host slabs, and forms its share of `G̃ − 𝒯(G)`, `n_mo²`. The
   batches are dealt as the block pairs are; the host adds the shares in
   batch order and forms `F̃ = 𝒯(ε) + Σ_batches (G̃ − 𝒯(G))`. Its least is
@@ -493,7 +495,8 @@ What the rows say:
   11 %, and benzene's largest phase, 44 % of its iteration. It dresses
   each aux row by dense `1 ± t`, `2 n_mo³` a row in two small gemms (1402
   launches a batch of 701 rows), where "The dressing"'s block formulas
-  are about `n_mo² o` (#3225).
+  are about `n_mo² o`; #3225 dressed by the blocks and moved the store's
+  unpack to the device (below).
 - **The host's sum is the next**: 0.67–0.75 s a turn on tetracene, 16 %
   at 12 GB, for the ladder's gather and Ω over three `o² v²` arrays on
   one host thread; #3226 moved it to gpu0 (below).
@@ -592,11 +595,34 @@ pinned 629.92 → 462.52 MiB). 21 iterations, E_corr
 | **`turn`**, `sync_stages` | 261.2 ms | 207.5 ms |
 | The step's `run`; without `sync_stages` | 6.107 s; 5.643 s | 4.961 s; 4.926 s |
 
+**The dressing by its blocks, the store unpacked on the device
+(#3225).** The same config and card over #3222 (db384ea8), the "before"
+its release binary there, `sync_stages` on: a batch's rows of the store
+go up packed, `n_mo (n_mo + 1) / 2` a row where the dense rows were
+`n_mo²`, and are unpacked by `fb_cc_unpack`; the batch is dressed by
+`fb_cc_dress`, "The dressing"'s blocks with each element's sum on one
+thread, where each row was two dense `n_mo³` gemms of its own (the
+step's pinned 462.52 → 439.16 MiB, its device scratch unchanged).
+21 iterations, E_corr −1.347205155948 Eh, the same to the digit;
+benzene's 16 iterations, −0.822590748298 Eh, likewise.
+
+| Row | Naphthalene, #3222 | #3225 | Benzene, #3222 | #3225 |
+|---|---|---|---|---|
+| `dress` | 72.0 ms (×20) | 27.1 ms | 24.2 ms (×15) | 7.8 ms |
+| **`turn`**, `sync_stages` | 207.1 ms | 163.5 ms | 41.4 ms | 26.2 ms |
+| `start` | 105.5 ms | 55.4 ms | 31.9 ms | 16.3 ms |
+| The step's `run` | 4.955 s | 3.990 s | 0.761 s | 0.501 s |
+
+The dress phase is now 17 % of naphthalene's turn; what is left of it is
+the batch's packed rows copied into the pinned staging and up (about
+115 MB on naphthalene), the two `G` sums over the batch and the slabs
+coming down, not the dressing.
+
 ## Where the code goes
 
 | Piece | Where |
 |---|---|
-| The crate, its kernels (the permute-add, the denominators' division) and the pairwise contraction | `fb-cc` (`cc/gpu`, over `cc/kernels/`), #3167 |
+| The crate, its kernels (the permute-add, the denominators' division) and the pairwise contraction | `fb-cc` (`cc/gpu`, over `cc/kernels/`), #3167; the dress phase's unpack and dressing kernels, #3225 |
 | The dress phase | `cc/gpu/src/ccsd/dress.rs`, #3168 |
 | The ladder phase | `cc/gpu/src/ccsd/ladder.rs`, #3169 |
 | The residual phase, the update's division, the energy and the start | `cc/gpu/src/ccsd/residual.rs`, #3170 |

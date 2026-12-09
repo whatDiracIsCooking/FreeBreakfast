@@ -19,17 +19,21 @@ use fb_core_gpu::device::{
     part, part_mut, split_at_mut,
 };
 
-use crate::{Block, contract, permute};
+use crate::{Block, contract, dress, permute, unpack};
 
 /// The dress phase of a closed-shell DF-CCSD turn on one GPU, cut from the
 /// device bytes its caller grants: the batch width, in aux rows.
 ///
-/// A task is a batch of aux rows of the MO store: the host unpacks the
-/// batch's rows of the three blocks into dense `n_mo × n_mo` matrices
-/// `B_Q`, in the order frozen, active occupied, virtual, and uploads them;
-/// each row is dressed by two gemms of its own, `B_Q (1 + t)` and then
-/// `(1 − t)` times that, so a row's arithmetic is the same at any batch
-/// width and on any GPU; the batch's rows of the four slabs the later
+/// A task is a batch of aux rows of the MO store: the batch's rows of the
+/// three blocks go up packed as the store holds them and are unpacked on
+/// the device ([`unpack`]) into dense `n_mo × n_mo`
+/// matrices `B_Q`, in the order frozen, active occupied, virtual; the
+/// batch is dressed by "The dressing"'s blocks ([`dress`]),
+/// `Σ_b B_Q,pb t_j^b` into the active occupied columns and then
+/// `Σ_k t_k^a X_Q,kq` out of the virtual rows, each sum on one thread in
+/// ascending order, so a row's arithmetic is the same at any batch width
+/// and on any GPU; the
+/// batch's rows of the four slabs the later
 /// phases read are laid out aux-fastest by the permute and come down; and
 /// the batch's share of `G̃ − 𝒯(G)`, `n_mo²`, is formed by contractions
 /// over the batch's rows and comes down beside them. `t1 = 0` is the same
@@ -145,7 +149,8 @@ impl DressPhase {
     /// The doubles of device scratch at a batch of `w` rows over `n`
     /// orbitals, `n_occ` occupied and `active = n_act + n_vir`: `1 + t`,
     /// `1 − t` and the occupied projector; the batch undressed and
-    /// dressed; two `n²` temporaries; the batch's Coulomb sums; its slabs'
+    /// dressed, the dressed rows first holding the batch packed as it
+    /// comes up; two `n²` temporaries; the batch's Coulomb sums; its slabs'
     /// rows and share as they come down; and the exchange's two laid-out
     /// operands.
     fn doubles(w: usize, n_occ: usize, active: usize, n: usize) -> Option<usize> {
@@ -198,13 +203,14 @@ impl DressPhase {
     }
 
     /// The pinned staging [`run_share`](DressPhase::run_share) takes, in
-    /// doubles: the three `n_mo²` constants, a batch's rows unpacked, or a
-    /// batch's slabs and share coming down, whichever is largest.
+    /// doubles: the three `n_mo²` constants, a batch's rows packed as the
+    /// store holds them, `n_mo (n_mo + 1) / 2` a row, or a batch's slabs
+    /// and share coming down, whichever is largest.
     #[must_use]
     pub fn staging_len(&self) -> usize {
         let (n, active) = (self.n_mo(), self.n_act + self.n_vir);
         (3 * n * n)
-            .max(self.width * n * n)
+            .max(self.width * (n * (n + 1) / 2))
             .max(self.width * active * active + n * n)
     }
 
@@ -335,43 +341,23 @@ impl DressPhase {
 
         for p in (k..self.batches()).step_by(n_gpus) {
             let (q0, m) = (p * w, w.min(q - p * w));
-            // The batch's rows unpacked, B_Q,pq at r n² + p n + q.
+            // The batch's rows of the store, packed as it holds them, up
+            // into the head of the dressed rows' scratch, then unpacked
+            // into B_Q,pq at r n² + p n + q and dressed beside it.
             let mut host = staging.home()?;
-            for r in 0..m {
-                unpack(self, store, q0 + r, &mut host[r * sq..][..sq]);
-            }
+            let packed = self.pack(store, q0, m, &mut host);
             let staging_up = Ring::upload(
                 gpu.stream(),
                 ring,
                 host,
-                &mut part_mut(&mut b, 0, m * sq),
+                &mut part_mut(&mut bt, 0, packed),
                 true,
             )?;
-            // Each row's dressing: X = B_Q (1 + t), then B̃_Q = (1 − t) X.
-            for r in 0..m {
-                let row = part(&b, r * sq, sq);
-                contract(
-                    gpu,
-                    1.0,
-                    "pr,rs->ps",
-                    (&row, &square),
-                    (&one_plus, &square),
-                    0.0,
-                    (&mut x, &square),
-                    &mut part_mut(&mut laid, 0, 0),
-                )?;
-                let mut dressed = part_mut(&mut bt, r * sq, sq);
-                contract(
-                    gpu,
-                    1.0,
-                    "pr,rs->ps",
-                    (&one_minus, &square),
-                    (&x, &square),
-                    0.0,
-                    (&mut dressed, &square),
-                    &mut part_mut(&mut laid, 0, 0),
-                )?;
-            }
+            self.unpack_batch(gpu, m, &part(&bt, 0, packed), &mut b)?;
+            // B̃ by "The dressing"'s blocks, t_j^b read from 1 + t's
+            // virtual-by-active block.
+            let t = part(&consts, n_occ * n + f, (v.max(1) - 1) * n + o);
+            dress(gpu, m, (f, o, v), (&t, n), &b, &mut bt)?;
             // The four slabs' rows of the batch, aux-fastest: oo (i, k, Q),
             // vo (i, a, Q), ov (i, a, Q) undressed, vv (a, c, Q).
             let batch = [m, n, n];
@@ -513,6 +499,66 @@ impl DressPhase {
         staging.home()
     }
 
+    /// The batch's `m` rows from aux row `q0` of the store's three blocks
+    /// into `host`'s head, packed as the store holds them, one block after
+    /// another: `m` rows of `(ij|Q)`'s triangle, of `(ai|Q)` and of
+    /// `(ab|Q)`'s triangle. Returns the doubles written, `m n_mo (n_mo +
+    /// 1) / 2`.
+    fn pack(&self, store: [&[f64]; 3], q0: usize, m: usize, host: &mut [f64]) -> usize {
+        let mut at = 0;
+        for (block, row) in store.into_iter().zip(self.packed_rows()) {
+            host[at..][..m * row].copy_from_slice(&block[q0 * row..][..m * row]);
+            at += m * row;
+        }
+        at
+    }
+
+    /// A row's doubles in each of the store's three blocks: the occupied
+    /// triangle, the vir-occ block and the virtual triangle.
+    fn packed_rows(&self) -> [usize; 3] {
+        let (n_occ, v) = (self.n_occ(), self.n_vir);
+        [n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2]
+    }
+
+    /// The batch's `m` packed rows, as [`pack`](DressPhase::pack) laid
+    /// them, into `b`'s head, `B_Q,pq` dense at `r n² + p n + q`: the two
+    /// triangles by the unpack, `(ai|Q)` into both of its blocks by the
+    /// permute. A copy, every element one of the store's.
+    fn unpack_batch(
+        &self,
+        gpu: &GpuResources,
+        m: usize,
+        packed: &impl DeviceSlice<f64>,
+        b: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<()> {
+        let (n_occ, v, n) = (self.n_occ(), self.n_vir, self.n_mo());
+        let [t_occ, vo, t_vir] = self.packed_rows();
+        let batch = [m, n, n];
+        let (occ, rest) = (m * t_occ, m * (t_occ + vo));
+        unpack(
+            gpu,
+            &part(packed, 0, occ),
+            (b, &Block::of(&batch, &[0, 0, 0], &[m, n_occ, n_occ])),
+        )?;
+        unpack(
+            gpu,
+            &part(packed, rest, m * t_vir),
+            (b, &Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v])),
+        )?;
+        // (ai|Q) at a + v i: B_Q,ia as it lies, and B_Q,ai transposed.
+        let mixed = part(packed, occ, m * vo);
+        let from = Block::whole(&[m, n_occ, v]);
+        permute(
+            gpu,
+            1.0,
+            (&mixed, &from),
+            0.0,
+            (b, &Block::of(&batch, &[0, 0, n_occ], &[m, n_occ, v])),
+        )?;
+        let into = Block::of(&batch, &[0, n_occ, 0], &[m, v, n_occ]).permuted(&[0, 2, 1]);
+        permute(gpu, 1.0, (&mixed, &from), 0.0, (b, &into))
+    }
+
     /// F̃, the dressed Fock matrix, `n_mo × n_mo` row-major into `fock`:
     /// `𝒯(ε) = diag(ε)` with `(ε_a − ε_i) t_i^a` at `(a, i)`, then every
     /// batch's share of `G̃ − 𝒯(G)` added in batch order, whatever the GPU
@@ -552,35 +598,6 @@ impl DressPhase {
             for (x, s) in fock.iter_mut().zip(share) {
                 *x += s;
             }
-        }
-    }
-}
-
-/// Aux row `row` of the store unpacked into `dense`, `n_mo × n_mo`
-/// row-major and symmetric.
-fn unpack(phase: &DressPhase, store: [&[f64]; 3], row: usize, dense: &mut [f64]) {
-    let (n_occ, v, n) = (phase.n_occ(), phase.n_vir, phase.n_mo());
-    let (t_occ, t_vir) = (n_occ * (n_occ + 1) / 2, v * (v + 1) / 2);
-    let oo = &store[0][row * t_occ..][..t_occ];
-    let vo = &store[1][row * v * n_occ..][..v * n_occ];
-    let vv = &store[2][row * t_vir..][..t_vir];
-    let mut set = |p: usize, q: usize, x: f64| {
-        dense[p * n + q] = x;
-        dense[q * n + p] = x;
-    };
-    for p in 0..n_occ {
-        for q in 0..=p {
-            set(p, q, oo[p * (p + 1) / 2 + q]);
-        }
-    }
-    for i in 0..n_occ {
-        for a in 0..v {
-            set(n_occ + a, i, vo[a + v * i]);
-        }
-    }
-    for a in 0..v {
-        for c in 0..=a {
-            set(n_occ + a, n_occ + c, vv[a * (a + 1) / 2 + c]);
         }
     }
 }
