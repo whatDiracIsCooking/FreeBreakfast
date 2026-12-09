@@ -15,7 +15,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,6 +29,7 @@ mod buffers;
 mod cut;
 pub mod gradient;
 pub mod options;
+mod scopes;
 mod start;
 mod turn;
 
@@ -365,5 +366,9 @@ impl Entry for CcsdStep {
                 out.t1_diagnostic()
             ),
         ])
+    }
+
+    fn timed(_: &CcsdOutput, shared: &Shared, scopes: &[ScopeTime]) -> Vec<String> {
+        scopes::timed(shared, scopes)
     }
 }
