@@ -146,6 +146,16 @@ emit/dw_casscf_derivative_reference.py
                   its error estimate; the references fb-mcscf's dynamically
                   weighted gradient and coupling are tested against.
                   Needs PySCF.
+emit/dw_casscf_hessian_reference.py
+                  Write mcscf/gpu/tests/data/dw_casscf_hessian.json: the
+                  dynamically weighted DF-CASSCF Hessian's references, each
+                  root's H . d of the skew H2CO CAS(4,3) at beta 3 and 10
+                  along two random unit displacements, by a Richardson
+                  difference of casscf_hessian_prototype.py's dense
+                  analytic dynamically weighted gradient, re-converged from
+                  dw_casscf_derivatives.json's fixed point, each with its
+                  error estimate; the references fb-mcscf's dynamically
+                  weighted Hessian is tested against. Needs PySCF.
 emit/casscf_stretched_reference.py
                   Write mcscf/gpu/tests/data/casscf_stretched.json,
                   casscf_hessian.json and casscf_hessian_directional.json
