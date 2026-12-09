@@ -1,0 +1,1269 @@
+#!/usr/bin/env python3
+"""Check `docs/casscf_hessian.md`'s equations before they are built.
+
+Writes nothing. The DF-CASSCF nuclear Hessian of one root, assembled term
+by term as the page gives it, against a Richardson central difference
+(h = 1e-3 and 2e-3 bohr, fourth order) of this script's own analytic
+relaxed gradient, re-solved at every displaced geometry.
+
+The energy, the parameters and the integrals are
+`cpp-final:tools/emit/casscf_hessian_reference.py`'s (the C++ tree's
+Hessian generator, whose cut-down half is `casscf_stretched_reference.py`):
+E(x, lambda) over a Coulomb-metric fit at geometry x along the symmetric
+(Lowdin) connection, C(x, kappa) = C T(x) e^K, T = (C^T S(x) C)^{-1/2}, the
+roots (V e^A)[:, :nroots] over an orthonormal basis V of the singlet CI
+space. The parameters lambda are the non-redundant orbital rotations, the
+root-complement CI rotations and Theta, the rotations among the roots, for
+each pair whose weights differ past 1e-8 of the larger (#3083's
+`rotating_pairs` rule); a pair whose weights agree is no parameter and gets
+the page's eliminated term. Every fixed-parameter quantity (E_xy and its
+pieces, I^x, the CP right-hand sides) is a closed formula over PySCF's
+analytic first and second derivative integrals; derivatives in lambda come
+from the exact gradient (the exponentials' Frechet derivatives) differenced
+to sixth order (the parameter Hessians, H z) and the third-derivative
+action T(z, ., .) a mixed sixth-order difference of it: at fourth order
+rounding and truncation meet near 1.4e-10 of max |H|, past the
+asymmetry bar.
+
+The store forms: the explicit two-electron pass at the Lagrangian's
+densities is the gradient's store and Coulomb pairs
+(`casscf_gradient_prototype.py`'s, widened by z_o) contracted with the
+second-derivative integrals, held against the dense Gamma^AO form; the
+cross term is the J pairs, the core-exchange sides and the active Gram
+matrix, held against the dense r^x Gamma^AO r^y.
+
+Cases:
+
+1. The stretched C1 water, CAS(4,4), 6-31G / cc-pVDZ-JKFIT: state-specific;
+   (0.5, 0.5); (0.7, 0.3); three equal weights; (0.5, 0.3, 0.2); and
+   (0.4, 0.4, 0.2), the mixed case (one equal pair, two rotating pairs).
+   Every root.
+2. The skew H2CO, SA-2 CAS(4,3), STO-3G / cc-pVDZ-JKFIT, at dynamic sech^2
+   weights, beta = 3 and 10 / Eh: root 0, the fixed-weight machinery at the
+   mix v = e_0 + u plus the W' and W'' corrections, the CP solve
+   (A + G W' G^T) lambda^x = -d_x F by Woodbury from Y = A^-1 G.
+
+STO-3G, not the gradient prototype's cc-pVDZ, for H2CO: the smallest basis
+that tests every term. At 6-31G one dynamic case took 528 s, its 48
+re-solves each a dense A over 144 parameters (2.5e-10 against the bar, the
+same terms); STO-3G keeps the whole run near ten minutes.
+
+    OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
+        tools/emit/casscf_hessian_prototype.py
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import scipy
+from pyscf import df, fci, gto, lib, mcscf, scf
+from pyscf.grad import rhf as rhf_grad
+from pyscf.hessian import rhf as rhf_hessian
+from scipy.linalg import expm, expm_frechet, solve_triangular
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from casscf_gradient_prototype import Ints, fock_response, store_slab  # noqa: E402
+from scf_reference import pyscf_basis  # noqa: E402
+
+ANGSTROM = 1.0 / lib.param.BOHR
+# cpp-final's stretched C1 water (O-H 1.40 and 1.51 A), bohr.
+WATER_STRETCHED = [
+    ("O", (0.0, 0.0, 0.1 * ANGSTROM)),
+    ("H", (0.0, 1.25 * ANGSTROM, -0.75 * ANGSTROM)),
+    ("H", (0.1 * ANGSTROM, -1.15 * ANGSTROM, -0.7 * ANGSTROM)),
+]
+# The gradient prototype's skew formaldehyde (C1), bohr.
+FORMALDEHYDE_SKEW = [
+    ("C", (0.0, 0.0, 0.0)),
+    ("O", (0.12, -0.08, 2.29)),
+    ("H", (0.45, 1.74, -1.13)),
+    ("H", (-0.31, -1.81, -1.02)),
+]
+AUX = "../aux_basis/cc-pVDZ-JKFIT.json"
+
+WATER = {"atoms": WATER_STRETCHED, "basis": "6-31g.json", "ncas": 4, "nelecas": (2, 2)}
+H2CO = {
+    "atoms": FORMALDEHYDE_SKEW,
+    "basis": "sto-3g.json",
+    "ncas": 3,
+    "nelecas": (2, 2),
+}
+CASES = [
+    {"name": "state-specific", **WATER, "weights": [1.0]},
+    {"name": "(0.5, 0.5)", **WATER, "weights": [0.5, 0.5]},
+    {"name": "(0.7, 0.3)", **WATER, "weights": [0.7, 0.3]},
+    {"name": "three equal", **WATER, "weights": [1 / 3, 1 / 3, 1 / 3]},
+    {"name": "(0.5, 0.3, 0.2)", **WATER, "weights": [0.5, 0.3, 0.2]},
+    {"name": "(0.4, 0.4, 0.2)", **WATER, "weights": [0.4, 0.4, 0.2]},
+    {"name": "dynamic beta 3", **H2CO, "beta": 3.0, "roots": [0]},
+    {"name": "dynamic beta 10", **H2CO, "beta": 10.0, "roots": [0]},
+]
+
+# #3083's rotating_pairs rule: a pair rotates when its weights differ past
+# this fraction of the larger.
+PAIR_EQUAL = 1e-8
+POLISH_GRADIENT = 1e-12
+RELAX_GRADIENT = 1e-11
+# The parameters' derivatives: sixth-order central differences of the exact
+# gradient, so rounding (1/h) and truncation (h^6) both stay near 1e-12.
+LAMBDA_STEP = 1e-2
+THIRD_STEP = 2e-2
+MAX_STEP = 0.2
+SADDLE_STEP = 0.3
+X_STEP = 1e-3
+# The acceptance bars (docs/casscf_hessian.md, "The bars").
+BAR = 1e-7
+EQUAL_PAIR_MISS = 1e-2
+DYNAMIC_MISS = 10 * BAR
+ASYMMETRY = 1e-10
+SUM_RULE = 1e-8
+EXACT = 1e-11
+
+# Richardson's central difference over h and 2h.
+FOURTH = ((-2, 1 / 12), (-1, -8 / 12), (1, 8 / 12), (2, -1 / 12))
+# The third-derivative action's sixth-order central difference: at the
+# fourth order truncation (h^4) and rounding (1/h^2) meet near 1.4e-10 of
+# max |H|, past the asymmetry bar at every step. At sixth order on
+# (0.5, 0.3, 0.2) root 0 its asymmetry is 1.3e-11, 2.9e-12 and 3.8e-11
+# at THIRD_STEP 1e-2, 2e-2 and 4e-2.
+SIXTH = (
+    (-3, -1 / 60),
+    (-2, 3 / 20),
+    (-1, -3 / 4),
+    (1, 3 / 4),
+    (2, -3 / 20),
+    (3, 1 / 60),
+)
+
+
+# --- integrals ------------------------------------------------------------
+
+
+def molecules(case, coords):
+    symbols = [s for s, _ in case["atoms"]]
+    mol = gto.M(
+        atom=[[s, tuple(r)] for s, r in zip(symbols, coords, strict=True)],
+        unit="Bohr",
+        basis=pyscf_basis(case["basis"], set(symbols)),
+        cart=False,
+        verbose=0,
+    )
+    return mol, df.addons.make_auxmol(mol, pyscf_basis(AUX, set(symbols)))
+
+
+def lower_solve(lower, rhs):
+    return solve_triangular(lower, rhs, lower=True)
+
+
+def slices(mol):
+    return [slice(p0, p1) for _, _, p0, p1 in mol.aoslice_by_atom()]
+
+
+def two_center_first(ip, atoms):
+    n = ip.shape[1]
+    out = np.zeros((3 * len(atoms), n, n))
+    for a, sa in enumerate(atoms):
+        for k in range(3):
+            m = np.zeros((n, n))
+            m[sa] = -ip[k][sa]
+            out[3 * a + k] = m + m.T
+    return out
+
+
+def two_center_second(ipip, ipip_mixed, atoms):
+    n = ipip.shape[1]
+    na = len(atoms)
+    out = np.zeros((3 * na, 3 * na, n, n))
+    for a, sa in enumerate(atoms):
+        for b, sb in enumerate(atoms):
+            for k in range(3):
+                for j in range(3):
+                    m = out[3 * a + k, 3 * b + j]
+                    if a == b:
+                        m[sa] += ipip[3 * k + j][sa]
+                        m[:, sa] += ipip[3 * k + j][sa].T
+                    m[sa, sb] += ipip_mixed[3 * k + j][sa, sb]
+                    m[sb, sa] += ipip_mixed[3 * j + k][sb, sa]
+    return out
+
+
+class Geometry:
+    """The AO and fitted integrals at one geometry and their derivatives to
+    `order`; pair space (nao^2, naux), B = T L^-T."""
+
+    def __init__(self, case, coords, order=0):
+        self.case, self.coords = case, coords
+        mol, aux = molecules(case, coords)
+        self.mol, self.aux = mol, aux
+        nao, naux = mol.nao, aux.nao
+        self.nao, self.naux, self.n = nao, naux, 3 * mol.natm
+        self.h = mol.intor("int1e_kin") + mol.intor("int1e_nuc")
+        self.s = mol.intor("int1e_ovlp")
+        self.t = df.incore.aux_e2(mol, aux, "int3c2e", aosym="s1").reshape(
+            nao * nao, naux
+        )
+        self.metric = aux.intor("int2c2e")
+        self.enuc = mol.energy_nuc()
+        self.chol = np.linalg.cholesky(self.metric)
+        self.b = lower_solve(self.chol, self.t.T).T
+        if order >= 1:
+            self.first()
+        if order >= 2:
+            self.second()
+
+    def first(self):
+        mol, aux, nao, naux, n = self.mol, self.aux, self.nao, self.naux, self.n
+        ao, ax = slices(mol), slices(aux)
+        hcore = scf.RHF(mol).nuc_grad_method().hcore_generator(mol)
+        self.h1 = np.array([hcore(a)[k] for a in range(mol.natm) for k in range(3)])
+        self.s1 = two_center_first(mol.intor("int1e_ipovlp"), ao)
+        self.m1 = two_center_first(aux.intor("int2c2e_ip1"), ax)
+        ip1 = df.incore.aux_e2(mol, aux, "int3c2e_ip1", aosym="s1", comp=3)
+        ip2 = df.incore.aux_e2(mol, aux, "int3c2e_ip2", aosym="s1", comp=3)
+        t1 = np.zeros((n, nao, nao, naux))
+        for a, (sa, pa) in enumerate(zip(ao, ax, strict=True)):
+            for k in range(3):
+                t1[3 * a + k, sa] -= ip1[k][sa]
+                t1[3 * a + k, :, sa] -= ip1[k].transpose(1, 0, 2)[:, sa]
+                t1[3 * a + k, :, :, pa] -= ip2[k][:, :, pa]
+        self.t1 = t1.reshape(n, nao * nao, naux)
+        self.enuc1 = rhf_grad.grad_nuc(mol).reshape(-1)
+        self.y1 = np.array([lower_solve(self.chol, t.T).T for t in self.t1])
+        self.z1 = np.array(
+            [lower_solve(self.chol, lower_solve(self.chol, m).T) for m in self.m1]
+        )
+        # r^x = (T^x - c M^x) L^-T: the fit's whole response, the gauge the
+        # cross term is written in.
+        self.r1 = np.array(
+            [y - self.b @ z for y, z in zip(self.y1, self.z1, strict=True)]
+        )
+
+    def second(self):
+        mol, aux, nao, naux, n = self.mol, self.aux, self.nao, self.naux, self.n
+        ao, ax = slices(mol), slices(aux)
+        hcore = scf.RHF(mol).Hessian().hcore_generator(mol)
+        h2 = np.zeros((n, n, nao, nao))
+        for a in range(mol.natm):
+            for b in range(mol.natm):
+                h2[3 * a : 3 * a + 3, 3 * b : 3 * b + 3] = hcore(a, b)
+        self.h2 = h2
+        self.s2 = two_center_second(
+            mol.intor("int1e_ipipovlp"), mol.intor("int1e_ipovlpip"), ao
+        )
+        self.m2 = two_center_second(
+            aux.intor("int2c2e_ipip1"), aux.intor("int2c2e_ip1ip2"), ax
+        )
+
+        def three(name):
+            return df.incore.aux_e2(mol, aux, name, aosym="s1", comp=9)
+
+        ipip1, ipvip1 = three("int3c2e_ipip1"), three("int3c2e_ipvip1")
+        ip1ip2, ipip2 = three("int3c2e_ip1ip2"), three("int3c2e_ipip2")
+        t2 = np.zeros((n, n, nao, nao, naux))
+        for a, (sa, pa) in enumerate(zip(ao, ax, strict=True)):
+            for b, (sb, pb) in enumerate(zip(ao, ax, strict=True)):
+                for k in range(3):
+                    for j in range(3):
+                        kl, lk = 3 * k + j, 3 * j + k
+                        m = t2[3 * a + k, 3 * b + j]
+                        if a == b:
+                            m[sa] += ipip1[kl][sa]
+                            m[:, sa] += ipip1[kl].transpose(1, 0, 2)[:, sa]
+                            m[:, :, pa] += ipip2[kl][:, :, pa]
+                        m[sa, sb] += ipvip1[kl][sa, sb]
+                        m[sb, sa] += ipvip1[lk][sb, sa]
+                        m[sa, :, pb] += ip1ip2[kl][sa, :, pb]
+                        m[sb, :, pa] += ip1ip2[lk][sb, :, pa]
+                        m[:, sa, pb] += ip1ip2[kl].transpose(1, 0, 2)[:, sa, pb]
+                        m[:, sb, pa] += ip1ip2[lk].transpose(1, 0, 2)[:, sb, pa]
+        self.t2 = t2.reshape(n, n, nao * nao, naux)
+        self.enuc2 = rhf_hessian.hess_nuc(mol).transpose(0, 2, 1, 3).reshape(n, n)
+
+
+def displaced(coords, k, s):
+    out = coords.copy()
+    out.flat[k] += s
+    return out
+
+
+# --- the CASSCF energy and its exact parameter gradient ---------------------
+
+
+def inv_sqrt(a):
+    w, v = np.linalg.eigh(a)
+    return (v / np.sqrt(w)) @ v.T
+
+
+def symmetrize_rdm2(g):
+    g = (g + g.transpose(1, 0, 2, 3)) / 2
+    g = (g + g.transpose(0, 1, 3, 2)) / 2
+    return (g + g.transpose(2, 3, 0, 1)) / 2
+
+
+def one_index(hm, gm, a):
+    h1 = a.T @ hm + hm @ a
+    g = np.einsum("ap,aqrs->pqrs", a, gm)
+    g = g + g.transpose(1, 0, 2, 3)
+    g = g + g.transpose(2, 3, 0, 1)
+    return h1, g
+
+
+def singlet_count(norb, nelec):
+    n = nelec[0] + nelec[1]
+    return math.comb(norb + 1, n // 2) * math.comb(norb + 1, n // 2 + 1) // (norb + 1)
+
+
+def rotating(weights):
+    """#3083's rule: the pairs r < s whose weights differ past PAIR_EQUAL of
+    the larger rotate (Theta is a parameter); the rest are eliminated."""
+    n = len(weights)
+    out, equal = [], []
+    for r in range(n):
+        for s in range(r + 1, n):
+            big = max(abs(weights[r]), abs(weights[s]))
+            (out if abs(weights[r] - weights[s]) > PAIR_EQUAL * big else equal).append(
+                (r, s)
+            )
+    return out, equal
+
+
+class Model:
+    def __init__(self, case, nmo, nelectron, weights):
+        self.weights = np.asarray(weights, dtype=float)
+        self.nroots = len(self.weights)
+        self.thetas, self.equal_pairs = rotating(self.weights)
+        self.nmo = nmo
+        self.ncas, self.nelecas = case["ncas"], tuple(case["nelecas"])
+        self.ncore = (nelectron - sum(self.nelecas)) // 2
+        self.nocc = self.ncore + self.ncas
+        self.core = slice(0, self.ncore)
+        self.act = slice(self.ncore, self.nocc)
+        self.na = fci.cistring.num_strings(self.ncas, self.nelecas[0])
+        self.nb = fci.cistring.num_strings(self.ncas, self.nelecas[1])
+        self.ndet = self.na * self.nb
+        spaces = [
+            range(self.ncore),
+            range(self.ncore, self.nocc),
+            range(self.nocc, nmo),
+        ]
+        self.pairs = [
+            (p, q)
+            for a in range(3)
+            for b in range(a)
+            for p in spaces[a]
+            for q in spaces[b]
+        ]
+        self.nk = len(self.pairs)
+        self.nv = singlet_count(self.ncas, self.nelecas)
+        self.cirot = [
+            (r, q) for r in range(self.nroots) for q in range(self.nroots, self.nv)
+        ]
+        self.ntheta = self.nk + len(self.cirot)
+        self.npar = self.ntheta + len(self.thetas)
+        self.p = np.arange(self.npar)
+
+    def basis(self, roots):
+        shape = (self.na, self.nb)
+        roots = np.array([(0.5 * (c + c.T)).ravel() for c in roots]).T
+        roots = np.linalg.qr(roots)[0]
+        s2 = np.array(
+            [
+                fci.spin_op.contract_ss(
+                    d.reshape(shape), self.ncas, self.nelecas
+                ).ravel()
+                for d in np.eye(self.ndet)
+            ]
+        )
+        w, u = np.linalg.eigh(0.5 * (s2 + s2.T))
+        singlets = u[:, np.abs(w) < 1e-8]
+        assert singlets.shape[1] == self.nv, (singlets.shape, self.nv)
+        rest = singlets - roots @ (roots.T @ singlets)
+        u = np.linalg.svd(rest, full_matrices=False)[0]
+        return np.hstack([roots, u[:, : self.nv - self.nroots]])
+
+    def kmat(self, lam):
+        k = np.zeros((self.nmo, self.nmo))
+        for (p, q), x in zip(self.pairs, lam[: self.nk], strict=True):
+            k[p, q], k[q, p] = x, -x
+        return k
+
+    def amat(self, lam):
+        a = np.zeros((self.nv, self.nv))
+        for (r, q), x in zip(self.cirot, lam[self.nk : self.ntheta], strict=True):
+            a[q, r], a[r, q] = x, -x
+        for (r, s), x in zip(self.thetas, lam[self.ntheta :], strict=True):
+            a[s, r], a[r, s] = x, -x
+        return a
+
+    def full_rdms(self, g1, g2, n0):
+        nmo, act = self.nmo, self.act
+        d = np.zeros((nmo, nmo))
+        g = np.zeros((nmo,) * 4)
+        for i in range(self.ncore):
+            d[i, i] = 2 * n0
+            for j in range(self.ncore):
+                g[i, i, j, j] += 4 * n0
+                g[i, j, j, i] -= 2 * n0
+            g[i, i, act, act] += 2 * g1
+            g[act, act, i, i] += 2 * g1
+            g[act, i, i, act] -= g1
+            g[i, act, act, i] -= g1.T
+        d[act, act] = g1
+        g[act, act, act, act] += g2
+        return d, symmetrize_rdm2(g)
+
+    def active_rdms(self, cs, w):
+        """sum_rs W_rs of the roots' (transition) active RDMs, and the core
+        weight sum W_rs <r|s>."""
+        g1 = np.zeros((self.ncas, self.ncas))
+        g2 = np.zeros((self.ncas,) * 4)
+        n0 = 0.0
+        shape = (self.na, self.nb)
+        for r in range(cs.shape[1]):
+            for s in range(cs.shape[1]):
+                if w[r, s] == 0:
+                    continue
+                t1, t2 = fci.direct_spin1.trans_rdm12(
+                    cs[:, r].reshape(shape),
+                    cs[:, s].reshape(shape),
+                    self.ncas,
+                    self.nelecas,
+                )
+                g1 += w[r, s] * t1
+                g2 += w[r, s] * t2
+                n0 += w[r, s] * (cs[:, r] @ cs[:, s])
+        return 0.5 * (g1 + g1.T), g2, n0
+
+    def weighted_rdms(self, cs, w):
+        return self.full_rdms(*self.active_rdms(cs, w))
+
+    def sigma(self, ho, go, cs):
+        i, a = slice(0, self.ncore), slice(self.ncore, self.nocc)
+        ecore = (
+            2 * np.trace(ho[i, i])
+            + 2 * np.einsum("iijj->", go[i, i, i, i])
+            - np.einsum("ijji->", go[i, i, i, i])
+        )
+        heff = (
+            ho[a, a]
+            + 2 * np.einsum("tuii->tu", go[a, a, i, i])
+            - np.einsum("tiiu->tu", go[a, i, i, a])
+        )
+        h2e = fci.direct_spin1.absorb_h1e(
+            heff, go[a, a, a, a], self.ncas, self.nelecas, 0.5
+        )
+        shape = (self.na, self.nb)
+        out = np.empty_like(cs)
+        for r in range(cs.shape[1]):
+            out[:, r] = (
+                fci.direct_spin1.contract_2e(
+                    h2e, cs[:, r].reshape(shape), self.ncas, self.nelecas
+                ).ravel()
+                + ecore * cs[:, r]
+            )
+        return out
+
+    def one_hot(self, r, s=None):
+        w = np.zeros((self.nroots, self.nroots))
+        if s is None:
+            w[r, r] = 1.0
+        else:
+            w[r, s] = w[s, r] = 0.5
+        return w
+
+
+class Point:
+    """A reference (C, the CI basis V, the roots its first columns) at one
+    geometry: the energy matrix and the exact gradient of any weighted sum
+    of it at any lambda."""
+
+    def __init__(self, model, geom, c, v):
+        self.model, self.geom, self.c, self.v = model, geom, c, v
+        nmo, naux = c.shape[1], geom.naux
+        self.hm = c.T @ geom.h @ c
+        bmo = np.einsum(
+            "mp,nq,mnP->pqP", c, c, geom.b.reshape(geom.nao, geom.nao, naux)
+        )
+        self.bmo = bmo.reshape(nmo * nmo, naux)
+        self.gm = (self.bmo @ self.bmo.T).reshape((nmo,) * 4)
+        self.ints = (self.hm, self.gm)
+        self.cs = v[:, : model.nroots]
+
+    def rotated(self, lam):
+        m = self.model
+        return expm(m.kmat(lam)), self.v @ expm(m.amat(lam))
+
+    def hmat(self, lam=None, ints=None):
+        m = self.model
+        hm, gm = self.ints if ints is None else ints
+        u, y = (np.eye(m.nmo), self.v) if lam is None else self.rotated(lam)
+        uo = u[:, : m.nocc]
+        ho = uo.T @ hm @ uo
+        go = np.einsum("pqrs,pa,qb,rc,sd->abcd", gm, uo, uo, uo, uo, optimize=True)
+        cs = y[:, : m.nroots]
+        h = cs.T @ m.sigma(ho, go, cs)
+        h = 0.5 * (h + h.T)
+        if ints is None:
+            h = h + self.geom.enuc * np.eye(m.nroots)
+        return h
+
+    def gradient(self, w, lam=None, ints=None):
+        m = self.model
+        hm, gm = self.ints if ints is None else ints
+        lam = np.zeros(m.npar) if lam is None else lam
+        kk, aa = m.kmat(lam), m.amat(lam)
+        u, y = expm(kk), self.v @ expm(aa)
+        uo = u[:, : m.nocc]
+        g3 = np.einsum("pqrs,qb,rc,sd->pbcd", gm, uo, uo, uo, optimize=True)
+        go = np.einsum("pa,pbcd->abcd", uo, g3)
+        ho = uo.T @ hm @ uo
+        cs = y[:, : m.nroots]
+        d, g = m.weighted_rdms(cs, w)
+        do, gocc = d[: m.nocc, : m.nocc], g[: m.nocc, : m.nocc, : m.nocc, : m.nocc]
+        gu = np.zeros((m.nmo, m.nmo))
+        gu[:, : m.nocc] = 2 * (
+            hm @ uo @ do + np.einsum("pqrs,tqrs->pt", g3, gocc, optimize=True)
+        )
+        gk = expm_frechet(kk.T, gu, compute_expm=False)
+        dy = np.zeros((m.ndet, m.nv))
+        dy[:, : m.nroots] = 2 * m.sigma(ho, go, cs) @ w
+        ga = expm_frechet(aa.T, self.v.T @ dy, compute_expm=False)
+        out = np.empty(m.npar)
+        out[: m.nk] = [gk[p, q] - gk[q, p] for p, q in m.pairs]
+        out[m.nk : m.ntheta] = [ga[q, r] - ga[r, q] for r, q in m.cirot]
+        out[m.ntheta :] = [ga[s, r] - ga[r, s] for r, s in m.thetas]
+        return out
+
+    def hvp(self, w, vec, ints=None, at=None, step=LAMBDA_STEP):
+        norm = np.linalg.norm(vec)
+        if norm == 0:
+            return np.zeros(self.model.npar)
+        at = np.zeros(self.model.npar) if at is None else at
+        h = step / norm
+        return sum(c * self.gradient(w, at + s * h * vec, ints) for s, c in SIXTH) / h
+
+    def hessian(self, w):
+        m = self.model
+        out = np.array([self.hvp(w, e) for e in np.eye(m.npar)]).T
+        asym = np.abs(out - out.T).max()
+        assert asym < 1e-8 * max(1.0, np.abs(out).max()), ("hessian", asym)
+        return 0.5 * (out + out.T)
+
+    def derivatives(self):
+        """I^x: h^x and the fitted (pq|rs)^x in the MO basis plus the
+        tau^x = -S^x/2 one-index transform."""
+        geom, c = self.geom, self.c
+        nmo, nao = c.shape[1], geom.nao
+
+        def pair_mo(a):
+            return np.einsum(
+                "mp,nq,mnP->pqP", c, c, a.reshape(nao, nao, -1), optimize=True
+            ).reshape(nmo * nmo, -1)
+
+        self.sx = np.array([c.T @ s @ c for s in geom.s1])
+        self.hx = np.array([c.T @ h @ c for h in geom.h1])
+        self.tau = -0.5 * self.sx
+        self.gx, self.ix = [], []
+        for x in range(geom.n):
+            g = pair_mo(geom.y1[x]) @ self.bmo.T
+            g = g + g.T - self.bmo @ geom.z1[x] @ self.bmo.T
+            g = g.reshape((nmo,) * 4)
+            self.gx.append(g)
+            ht, gt = one_index(self.hm, self.gm, self.tau[x])
+            self.ix.append((self.hx[x] + ht, g + gt))
+
+    # Per-root, one-hot quantities: e^x, g, G^x.
+    def e1(self, w):
+        return (
+            np.array(
+                [np.sum(w * self.hmat(ints=self.ix[x])) for x in range(self.geom.n)]
+            )
+            + np.trace(w) * self.geom.enuc1
+        )
+
+    def gx_of(self, w):
+        return np.array([self.gradient(w, ints=self.ix[x]) for x in range(self.geom.n)])
+
+
+# --- the weights ------------------------------------------------------------
+
+
+def sech2_weights(e, beta):
+    e = np.asarray(e)
+    x = 1.0 / np.cosh(beta * (e - e[0])) ** 2
+    return x / x.sum()
+
+
+def sech2_derivatives(e, beta):
+    """W'_rs = dw_r/dE_s and W''_rst = d2w_r/dE_s dE_t of the sech^2
+    weights, analytic: w = x / S, x_k = sech^2(beta (E_k - E_0))."""
+    e = np.asarray(e)
+    n = len(e)
+    y = beta * (e - e[0])
+    x = 1.0 / np.cosh(y) ** 2
+    t = np.tanh(y)
+    dx = -2 * beta * x * t
+    ddx = beta**2 * (4 * x * t**2 - 2 * x**2)
+    p = np.eye(n)
+    p[:, 0] -= 1.0  # P_ks = d(E_k - E_0)/dE_s
+    s = x.sum()
+    dw_dx = np.eye(n) / s - x[:, None] / s**2  # [r, k]
+    d2w_dx2 = (
+        -(np.eye(n)[:, :, None] + np.eye(n)[:, None, :]) / s**2
+        + 2 * x[:, None, None] / s**3
+    )  # [r, k, l]
+    jx = dx[:, None] * p  # dx_k / dE_s
+    w1 = dw_dx @ jx
+    w2 = np.einsum("rkl,ks,lt->rst", d2w_dx2, jx, jx) + np.einsum(
+        "rk,k,ks,kt->rst", dw_dx, ddx, p, p
+    )
+    return w1, w2
+
+
+# --- the solution and re-solving it ------------------------------------------
+
+
+def start(case, geom, weights):
+    mol = geom.mol
+    aux = pyscf_basis(AUX, {s for s, _ in case["atoms"]})
+    mf = scf.RHF(mol).density_fit(auxbasis=aux).run(conv_tol=1e-12)
+    mc = mcscf.DFCASSCF(mf, case["ncas"], case["nelecas"], auxbasis=aux)
+    if len(weights) > 1:
+        mc.fix_spin_(ss=0)
+        mc = mc.state_average_(list(weights))
+    mc.conv_tol, mc.conv_tol_grad, mc.max_cycle_macro = 1e-11, 1e-6, 300
+    mc.verbose = 0
+    mc.kernel()
+    assert mc.converged, case["name"]
+    return mc.mo_coeff, mc.ci if len(weights) > 1 else [mc.ci]
+
+
+class Solver:
+    """The stationarity condition F(lambda) = 0 of a case: sum_r w_r
+    grad E_r at fixed weights, sum_r w_r(E) grad E_r at dynamic ones."""
+
+    def __init__(self, model, beta=None):
+        self.model, self.beta = model, beta
+
+    def weights(self, point):
+        if self.beta is None:
+            return self.model.weights
+        return sech2_weights(np.diag(point.hmat()), self.beta)
+
+    def residual(self, point):
+        return point.gradient(np.diag(self.weights(point)))
+
+    def jacobian(self, point):
+        """dF/dlambda: A + G W' G^T (W' = 0 at fixed weights)."""
+        m = self.model
+        w = self.weights(point)
+        a = point.hessian(np.diag(w))
+        if self.beta is None:
+            return a
+        g = np.array([point.gradient(m.one_hot(r)) for r in range(m.nroots)]).T
+        w1, _ = sech2_derivatives(np.diag(point.hmat()), self.beta)
+        return a + g @ w1 @ g.T
+
+
+def newton(solver, geom, c, v, jac, tolerance, refresh=False):
+    m = solver.model
+    c = c @ inv_sqrt(c.T @ geom.s @ c)
+    for _ in range(80):
+        point = Point(m, geom, c, v)
+        f = solver.residual(point)
+        if np.abs(f).max() < tolerance:
+            break
+        if refresh:
+            jac = solver.jacobian(point)
+        u, v = point.rotated(-np.linalg.solve(jac, f))
+        c = c @ u
+    else:
+        raise RuntimeError(f"Newton stalled at |F| {np.abs(f).max():.1e}")
+    h = point.hmat()
+    if m.nroots > 1:
+        _, rot = np.linalg.eigh(h)
+        rot = rot * np.sign(np.diag(rot))
+        v = v.copy()
+        v[:, : m.nroots] = v[:, : m.nroots] @ rot
+        point = Point(m, geom, c, v)
+        h = point.hmat()
+    off = np.abs(h - np.diag(np.diag(h))).max()
+    assert off < 1e-9, ("roots not diagonal", off)
+    return point
+
+
+def minimum(solver, geom, c, v):
+    """From PySCF's solution to a minimum of E_SA at the model's weights:
+    saddle-free Newton (cpp-final's descent)."""
+    m = solver.model
+    w = np.diag(m.weights)
+    c = c @ inv_sqrt(c.T @ geom.s @ c)
+    for _ in range(200):
+        point = Point(m, geom, c, v)
+        g = point.gradient(w)
+        e, u = np.linalg.eigh(point.hessian(w))
+        if e[0] > 0 and np.abs(g).max() < 1e-8:
+            return point
+        if e[0] <= 0 and np.abs(g).max() < 1e-6:
+            step = SADDLE_STEP * u[:, 0]
+        else:
+            step = -u @ ((u.T @ g) / np.abs(e))
+            step *= min(1.0, MAX_STEP / np.linalg.norm(step))
+        rot, v = point.rotated(step)
+        c = c @ rot
+    raise RuntimeError("no minimum of E_SA")
+
+
+def relaxed(solver, ref, coords, jac):
+    geom = Geometry(ref.geom.case, coords, 1)
+    point = newton(solver, geom, ref.c, ref.v, jac, RELAX_GRADIENT)
+    m = solver.model
+    overlap = np.abs(np.diag(point.cs.T @ ref.cs))
+    assert overlap.min() > 0.9, ("a root changed", overlap)
+    for r in range(m.nroots):
+        if point.cs[:, r] @ ref.cs[:, r] < 0:
+            point.v[:, r] *= -1
+    point.cs = point.v[:, : m.nroots]
+    return point
+
+
+# --- the relaxed gradient (the page's, docs/casscf_gradient.md's) -------------
+
+
+def multipliers(solver, point, root, a=None):
+    """z, v and the per-root pieces at a solution: Y = A^-1 G, M = G^T Y,
+    (1 + M W'^T) a = -M e_I, u = W'^T a, z = -Y (e_I + u)."""
+    m = solver.model
+    w = solver.weights(point)
+    if a is None:
+        a = point.hessian(np.diag(w))
+    g = np.array([point.gradient(m.one_hot(r)) for r in range(m.nroots)]).T
+    y = np.linalg.solve(a, g)
+    mm = g.T @ y
+    eye = np.eye(m.nroots)
+    if solver.beta is None:
+        w1 = w2 = None
+        u = np.zeros(m.nroots)
+    else:
+        w1, w2 = sech2_derivatives(np.diag(point.hmat()), solver.beta)
+        av = np.linalg.solve(eye + mm @ w1.T, -mm[:, root])
+        u = w1.T @ av
+    v = eye[root] + u
+    z = -y @ v
+    return {
+        "w": w,
+        "a": a,
+        "g": g,
+        "y": y,
+        "m": mm,
+        "w1": w1,
+        "w2": w2,
+        "u": u,
+        "v": v,
+        "z": z,
+    }
+
+
+def relaxed_gradient(solver, point, root, a=None):
+    """dE_I/dx = sum_s v_s e_s^x + z . sum_r w_r G_r^x (the mix's
+    Lagrangian at the converged weights)."""
+    m = solver.model
+    mult = multipliers(solver, point, root, a)
+    out = sum(mult["v"][s] * point.e1(m.one_hot(s)) for s in range(m.nroots))
+    if m.nroots > 1:
+        out = out + point.gx_of(np.diag(mult["w"])) @ mult["z"]
+    return out, mult
+
+
+# --- E_xy at any densities ------------------------------------------------------
+
+
+def fock(hm, gm, d, g):
+    return hm @ d + np.einsum("prst,qrst->pq", gm, g, optimize=True)
+
+
+def e2_matrix(point, d, g):
+    hm, gm, tau = point.hm, point.gm, point.tau
+    n = len(tau)
+    ga = [np.einsum("ap,pqrs->aqrs", t, g, optimize=True) for t in tau]
+    gb = [np.einsum("bq,abrs->aqrs", t, gm, optimize=True) for t in tau]
+    gc = [np.einsum("cr,aqcs->aqrs", t, gm, optimize=True) for t in tau]
+    out = np.empty((n, n))
+    for x in range(n):
+        for y in range(n):
+            out[x, y] = 2 * np.sum(d * (tau[x].T @ hm @ tau[y])) + 0.5 * (
+                4 * np.sum(ga[x] * gb[y]) + 8 * np.sum(ga[x] * gc[y])
+            )
+    return out
+
+
+def exy_terms(point, d, g, split=False):
+    """E_xy at MO densities (d, g), no V_nn: the one-electron term, the
+    explicit two-electron pass (three-center, metric), the cross term (at a
+    root's densities by its J, core-exchange and active pieces), and the
+    connection's three terms (the 3/8 one among them)."""
+    geom, c, m = point.geom, point.c, point.model
+    n, nao = geom.n, geom.nao
+    out = {}
+    dao = c @ d @ c.T
+    gao = np.einsum("pqrs,mp,nq,lr,ts->mnlt", g, c, c, c, c, optimize=True).reshape(
+        nao * nao, nao * nao
+    )
+    out["one_electron"] = np.einsum("xymn,mn->xy", geom.h2, dao)
+    cfit = scipy.linalg.cho_solve((geom.chol, True), geom.t.T).T
+    gt = gao @ cfit
+    what = cfit.T @ gt
+    out["gt"], out["what"] = gt, what
+    out["three_center"] = np.einsum("xyaP,aP->xy", geom.t2, gt)
+    out["metric"] = -0.5 * np.einsum("xyPQ,PQ->xy", geom.m2, what)
+    cross = np.einsum("xaP,yaP->xy", geom.r1, np.array([gao @ r for r in geom.r1]))
+    out["cross"] = cross
+    if split:
+        core, act = m.core, m.act
+        co, cc, ca = c[:, : m.nocc], c[:, core], c[:, act]
+        g1, g2 = d[act, act], g[act, act, act, act]
+        dao_a = ca @ g1 @ ca.T
+        dao_c = dao - dao_a
+        # the core-exchange sides' weights: diag(1_core, gamma)
+        gk = d[: m.nocc, : m.nocc].copy()
+        gk[core, core] = np.eye(m.ncore)
+        gk[act, core] = gk[core, act] = 0.0
+        r3 = [r.reshape(nao, nao, -1) for r in geom.r1]
+        uc = np.array([dao_c.ravel() @ r for r in geom.r1])
+        ua = np.array([dao_a.ravel() @ r for r in geom.r1])
+        rk = [np.einsum("mi,np,mnP->ipP", cc, co, r, optimize=True) for r in r3]
+        ra = [np.einsum("mt,nu,mnP->tuP", ca, ca, r, optimize=True) for r in r3]
+        # J: the pairs (D_c + D_a, D_c) and (D_c, D_a) through r^x and r^y.
+        out["cross_j"] = uc @ uc.T + uc @ ua.T + ua @ uc.T
+        out["cross_k"] = np.array(
+            [
+                [-2 * np.einsum("pq,ipP,iqP->", gk, rk[x], rk[y]) for y in range(n)]
+                for x in range(n)
+            ]
+        )
+        out["cross_active"] = np.array(
+            [
+                [
+                    np.einsum("tuvw,tuP,vwP->", g2, ra[x], ra[y], optimize=True)
+                    for y in range(n)
+                ]
+                for x in range(n)
+            ]
+        )
+        out["split_off"] = float(
+            np.abs(out["cross_j"] + out["cross_k"] + out["cross_active"] - cross).max()
+        )
+    out["two_electron"] = out["three_center"] + out["metric"] + cross
+    sx = point.sx
+    s2 = np.einsum("mp,xymn,nq->xypq", c, geom.s2, c, optimize=True)
+    f0 = fock(point.hm, point.gm, d, g)
+    fx = [fock(point.hx[x], point.gx[x], d, g) for x in range(n)]
+    out["connection_second"] = np.array(
+        [
+            [
+                2
+                * np.sum(
+                    f0 * (-0.5 * s2[x, y] + 3 / 8 * (sx[x] @ sx[y] + sx[y] @ sx[x]))
+                )
+                for y in range(n)
+            ]
+            for x in range(n)
+        ]
+    )
+    ft = np.array([[np.sum(fx[x] * point.tau[y]) for y in range(n)] for x in range(n)])
+    out["connection_fock"] = 2 * (ft + ft.T)
+    out["connection_twice"] = e2_matrix(point, d, g)
+    out["exy"] = (
+        out["one_electron"]
+        + out["two_electron"]
+        + out["connection_second"]
+        + out["connection_fock"]
+        + out["connection_twice"]
+    )
+    return out
+
+
+def z_densities(point, w, z):
+    """d/de of sum_r w_r's densities at e z: K D - D K (K on every index of
+    Gamma), and the roots' first-order change (Theta's part included) with
+    the roots; and the active pieces, for the store."""
+    m = point.model
+    k = m.kmat(z)
+    d0, g0 = m.weighted_rdms(point.cs, w)
+    d = k @ d0 - d0 @ k
+    g = np.einsum("ap,pqrs->aqrs", k, g0)
+    g = g + g.transpose(1, 0, 2, 3)
+    g = g + g.transpose(2, 3, 0, 1)
+    dc = point.v @ m.amat(z)
+    shape = (m.na, m.nb)
+    g1 = np.zeros((m.ncas, m.ncas))
+    g2 = np.zeros((m.ncas,) * 4)
+    for r in range(m.nroots):
+        for bra, ket in ((dc[:, r], point.cs[:, r]), (point.cs[:, r], dc[:, r])):
+            t1, t2 = fci.direct_spin1.trans_rdm12(
+                bra.reshape(shape), ket.reshape(shape), m.ncas, m.nelecas
+            )
+            g1 += w[r, r] * t1
+            g2 += w[r, r] * t2
+    g1 = 0.5 * (g1 + g1.T)
+    dci, gci = m.full_rdms(g1, g2, 0.0)
+    return d + dci, symmetrize_rdm2(g) + gci, (g1, g2, k)
+
+
+def third_action(point, w, z, cols, step=THIRD_STEP):
+    """cols^T T(z, ., .) cols: the mixed sixth-order difference of the
+    exact gradient along (col_y, z)."""
+    n = cols.shape[1]
+    out = np.zeros((n, n))
+    hz = step / np.linalg.norm(z)
+    for y in range(n):
+        hv = step / np.linalg.norm(cols[:, y])
+        acc = np.zeros(point.model.npar)
+        for s1, c1 in SIXTH:
+            for s2, c2 in SIXTH:
+                acc += c1 * c2 * point.gradient(w, s1 * hv * cols[:, y] + s2 * hz * z)
+        out[:, y] = cols.T @ acc / (hv * hz)
+    return out
+
+
+# --- the store form of the explicit pass -------------------------------------------
+
+
+def store_form(point, lag, sa, kappa):
+    """The gradient's store and Coulomb pairs (casscf_gradient_prototype's,
+    widened by z_o), as the explicit pass reads them: Gamma_P,mn and W_PQ,
+    in the raw (mn|P) and (P|Q) gauge. lag = (gamma, Gamma, omega) the
+    functional, sa = (gamma_SA, Gamma_SA)."""
+    geom, c, m = point.geom, point.c, point.model
+    nao, naux = geom.nao, geom.naux
+    ints = Ints.__new__(Ints)
+    ints.l, ints.h = geom.chol, geom.h
+    ints.b = geom.b.T.reshape(naux, nao, nao)
+    gamma, gamma2, omega = lag
+    ncore, ncas, nocc = m.ncore, m.ncas, m.nocc
+    cc, ca = c[:, :ncore], c[:, ncore:nocc]
+    dc, da = 2.0 * cc @ cc.T, ca @ gamma @ ca.T
+    tw = np.einsum("xm,Pmn,np->Pxp", c[:, :nocc].T, ints.b, c, optimize=True)
+    t = tw[:, :, :nocc]
+    s0 = np.zeros((naux, nocc, c.shape[1]))
+    s0[:, :, :nocc] = store_slab(t, ncore, gamma, gamma2, omega)
+    d_c, d_a = ints.vec(dc), ints.vec(da)
+    pairs = [(omega * d_c + d_a, dc), (d_c, da)]
+    if kappa is not None:
+        gsa, g2sa = sa
+        _, dcl, dal = fock_response(ints, c, kappa, ncore, ncas, gsa, g2sa)
+        ko = kappa[:, :nocc]
+        tl = np.einsum("px,Pyp->Pxy", ko, tw) + np.einsum("py,Pxp->Pxy", ko, tw)
+        ssa = store_slab(t, ncore, gsa, g2sa, 1.0)
+        s0[:, :, :nocc] += store_slab(tl, ncore, gsa, g2sa, 1.0)
+        s0 += np.einsum("Pxy,py->Pxp", ssa + ssa.transpose(0, 2, 1), ko)
+        dasa = ca @ gsa @ ca.T
+        d_cl, d_al, d_asa = ints.vec(dcl), ints.vec(dal), ints.vec(dasa)
+        pairs = [
+            (omega * d_c + d_a + d_cl + d_al, dc),
+            (d_c, da + dal),
+            (d_c + d_asa, dcl),
+            (d_cl, dasa),
+        ]
+    s = ints.fit(s0)
+    tf = ints.fit(tw)
+    gam = -2.0 * np.einsum("Pxp,mx,np->Pmn", s, c[:, :nocc], c, optimize=True)
+    w = np.einsum("Pxp,Qxp->PQ", s, tf)
+    w = 0.5 * (w + w.T)
+    for v, x in pairs:
+        e = ints.vec(x)
+        gam += np.einsum("P,mn->Pmn", v, x)
+        w -= 0.25 * (np.outer(v, e) + np.outer(e, v))
+    # Already the raw gauge: Gamma against (mn|P)^x, W_PQ against (P|Q)^x,
+    # as the gradient prototype's Derivs contracts them.
+    return gam, w
+
+
+# --- one case ----------------------------------------------------------------------
+
+
+def report(what, off, bar, above=False):
+    good = off > bar if above else off <= bar
+    rel = ">" if above else "<="
+    print(
+        f"    {what}: {off:.2e} ({'needs' if above else 'bar'} {rel} {bar:.0e}) "
+        + ("ok" if good else "FAIL")
+    )
+    return good
+
+
+def solve_case(case):
+    x0 = np.array([r for _, r in case["atoms"]], dtype=float)
+    geom = Geometry(case, x0, 2)
+    beta = case.get("beta")
+    if beta is None:
+        weights = case["weights"]
+        c, cis = start(case, geom, weights)
+        model = Model(case, geom.nao, geom.mol.nelectron, weights)
+        solver = Solver(model)
+        v = model.basis(cis)
+        low = minimum(solver, geom, c, v)
+        ref = newton(
+            solver,
+            geom,
+            low.c,
+            low.v,
+            low.hessian(np.diag(model.weights)),
+            POLISH_GRADIENT,
+        )
+        ref = newton(solver, geom, ref.c, ref.v, solver.jacobian(ref), POLISH_GRADIENT)
+    else:
+        # A fixed-weight start, then Newton on F at the dynamic weights.
+        guess = [0.8, 0.2]
+        c, cis = start(case, geom, guess)
+        model = Model(case, geom.nao, geom.mol.nelectron, guess)
+        low = minimum(Solver(model), geom, c, model.basis(cis))
+        solver = Solver(model, beta)
+        ref = newton(solver, geom, low.c, low.v, None, POLISH_GRADIENT, refresh=True)
+        model.weights = solver.weights(ref)
+        assert rotating(model.weights)[0] == model.thetas, "a pair's weights met"
+    return geom, model, solver, ref
+
+
+def case_run(case):
+    t0 = time.time()
+    geom, model, solver, ref = solve_case(case)
+    n, nroots = geom.n, model.nroots
+    ref.derivatives()
+    energies = np.diag(ref.hmat())
+    w = solver.weights(ref)
+    wd = np.diag(w)
+    print(
+        f"{case['name']}: E {np.round(energies, 8)}, weights {np.round(w, 6)}, "
+        f"rotating pairs {model.thetas}, eliminated {model.equal_pairs}, "
+        f"|F| {np.abs(solver.residual(ref)).max():.1e}"
+    )
+    a = ref.hessian(wd)
+    lo = np.linalg.eigvalsh(a)[0]
+    assert lo > 1e-3, ("A is not positive", lo)
+
+    # Per-root, one-hot pieces.
+    e1 = np.array([ref.e1(model.one_hot(s)) for s in range(nroots)])  # [s, x]
+    gx = np.array([ref.gx_of(model.one_hot(s)) for s in range(nroots)])  # [s, x, p]
+    terms = [
+        exy_terms(ref, *model.weighted_rdms(ref.cs, model.one_hot(s)), split=True)
+        for s in range(nroots)
+    ]
+    ok = True
+    split = max(t["split_off"] for t in terms)
+    ok &= report(
+        "cross term: J pairs + core-exchange sides + active Gram vs dense", split, EXACT
+    )
+    e2 = np.array([t["exy"] for t in terms]) + geom.enuc2  # [s, x, y]
+
+    roots = case.get("roots", range(nroots))
+    results = {}
+    for root in roots:
+        t1 = time.time()
+        mult = multipliers(solver, ref, root, a)
+        g, y, mm, z, v, u = (
+            mult["g"],
+            mult["y"],
+            mult["m"],
+            mult["z"],
+            mult["v"],
+            mult["u"],
+        )
+        w1 = mult["w1"] if mult["w1"] is not None else np.zeros((nroots, nroots))
+        w2 = mult["w2"] if mult["w2"] is not None else np.zeros((nroots,) * 3)
+        av = g.T @ z  # a_r = z . g_r
+        # The CP right-hand side d_x F and lambda^x by Woodbury.
+        fx = np.einsum("r,rxp->xp", w, gx) + np.einsum("rs,pr,sx->xp", w1, g, e1)
+        lam0 = -np.linalg.solve(a, fx.T)
+        b = np.linalg.solve(np.eye(nroots) + mm @ w1, g.T @ lam0)
+        lam = lam0 - y @ (w1 @ b)
+        if nroots > 1 and solver.beta is not None:
+            direct = -np.linalg.solve(a + g @ w1 @ g.T, fx.T)
+            ok &= report(
+                "lambda^x by Woodbury vs the direct solve",
+                np.abs(lam - direct).max(),
+                EXACT,
+            )
+        # The CP residual (z . g_r^x, H_r z) per root.
+        zgx = np.einsum("rxp,p->rx", gx, z)
+        hz = np.array([ref.hvp(model.one_hot(r), z) for r in range(nroots)]).T  # [p, r]
+
+        # L_xy: the mix's E_xy, z's densities' E_xy, the W' and W'' terms.
+        lxy = np.einsum("s,sxy->xy", v, e2)
+        lxl = np.einsum("s,sxp->xp", v, gx)
+        lll = sum(
+            v[s]
+            * (
+                lam.T
+                @ np.array([ref.hvp(model.one_hot(s), lam[:, k]) for k in range(n)]).T
+            )
+            for s in range(nroots)
+            if abs(v[s]) > 0
+        )
+        if nroots > 1:
+            dz, gz, (zg1, zg2, kz) = z_densities(ref, wd, z)
+            zt = exy_terms(ref, dz, gz)
+            lxy = lxy + zt["exy"]
+            lxl = lxl + np.array([ref.hvp(wd, z, ints=ref.ix[x]) for x in range(n)])
+            third = third_action(ref, wd, z, lam)
+            lll = lll + third
+            # The explicit pass in the store form: the gradient's store and
+            # pairs at the Lagrangian's functional, widened by z_o.
+            g1v, g2v, n0v = model.active_rdms(ref.cs, np.diag(v))
+            gsa1, gsa2, _ = model.active_rdms(ref.cs, wd)
+            gam, wpq = store_form(ref, (g1v + zg1, g2v + zg2, n0v), (gsa1, gsa2), kz)
+            dv, gv = model.weighted_rdms(ref.cs, np.diag(v))
+            dense = exy_terms(ref, dv + dz, gv + gz)
+            nao = geom.nao
+            gam_sym = 0.5 * (gam + gam.transpose(0, 2, 1))
+            store3 = np.einsum("xyaP,Pa->xy", geom.t2, gam_sym.reshape(-1, nao * nao))
+            storem = np.einsum("xyPQ,PQ->xy", geom.m2, wpq)
+            off = np.abs(
+                store3 + storem - dense["three_center"] - dense["metric"]
+            ).max()
+            ok &= report(
+                "explicit pass: the gradient's store and pairs vs dense Gamma^AO",
+                off,
+                EXACT * 10,
+            )
+        # The W' and W'' corrections.
+        lxy = (
+            lxy
+            + np.einsum("rs,sx,ry->xy", w1, e1, zgx)
+            + np.einsum("rs,sy,rx->xy", w1, e1, zgx)
+        )
+        lxy = lxy + np.einsum("rst,r,sx,ty->xy", w2, av, e1, e1)
+        lxl = (
+            lxl
+            + np.einsum("rs,sx,pr->xp", w1, e1, hz)
+            + np.einsum("rs,rx,ps->xp", w1, zgx, g)
+        )
+        lxl = lxl + np.einsum("rst,r,sx,pt->xp", w2, av, e1, g)
+        lg = lam.T @ g  # [x, s]
+        lhz = lam.T @ hz  # [x, r]
+        lll = (
+            lll
+            + np.einsum("rs,xs,yr->xy", w1, lg, lhz)
+            + np.einsum("rs,ys,xr->xy", w1, lg, lhz)
+        )
+        lll = lll + np.einsum("rst,r,xs,yt->xy", w2, av, lg, lg)
+        mixed = lxl @ lam
+        hess = lxy + mixed + mixed.T + lll
+        # The eliminated pairs: 2 H^x_Is H^y_Is / (E_I - E_s).
+        elim = np.zeros((n, n))
+        for r, s in model.equal_pairs:
+            if root not in (r, s):
+                continue
+            other = s if root == r else r
+            hrs = np.array([ref.hmat(ints=ref.ix[x])[root, other] for x in range(n)])
+            coupling = hrs + ref.gradient(model.one_hot(root, other)) @ lam
+            elim += (
+                2 * np.outer(coupling, coupling) / (energies[root] - energies[other])
+            )
+        hess = hess + elim
+        # The same assembled with W' = W'' = 0 (the dynamic case's check).
+        if solver.beta is not None:
+            fixed = fixed_weight_hessian(ref, model, wd, gx, e2, a, root, n)
+        print(
+            f"  root {root}: analytic in {time.time() - t1:.0f} s, u {np.round(u, 6)}"
+        )
+        results[root] = (hess, elim, fixed if solver.beta else None)
+    ok &= check_roots(solver, ref, a, results)
+    print(f"  {case['name']} done in {time.time() - t0:.0f} s", flush=True)
+    return ok
+
+
+def fixed_weight_hessian(ref, model, wd, gx, e2, a, root, n):
+    """Root I's Hessian at the converged weights held fixed: the
+    fixed-weight machinery alone, W' = W'' = 0."""
+    nroots = model.nroots
+    lam = -np.linalg.solve(a, np.einsum("r,rxp->xp", np.diag(wd), gx).T)
+    z = -np.linalg.solve(a, ref.gradient(model.one_hot(root)))
+    hess = e2[root] + exy_terms(ref, *z_densities(ref, wd, z)[:2])["exy"]
+    lxl = gx[root] + np.array([ref.hvp(wd, z, ints=ref.ix[x]) for x in range(n)])
+    hl = np.array([ref.hvp(model.one_hot(root), lam[:, k]) for k in range(n)]).T
+    mixed = lxl @ lam
+    del nroots
+    return hess + mixed + mixed.T + lam.T @ hl + third_action(ref, wd, z, lam)
+
+
+def check_roots(solver, ref, a, results):
+    """Each root's Hessian against the Richardson difference of its
+    analytic gradient, one re-solve a displacement for every root."""
+    n = ref.geom.n
+    x0 = ref.geom.coords
+    m = solver.model
+    ok = True
+    t1 = time.time()
+    fd = {root: np.zeros((n, n)) for root in results}
+    for k in range(n):
+        for s, cf in FOURTH:
+            pt = relaxed(solver, ref, displaced(x0, k, s * X_STEP), a)
+            pt.derivatives()
+            a_pt = (
+                pt.hessian(np.diag(solver.weights(pt)))
+                if m.nroots > 1
+                else np.eye(m.npar)
+            )
+            for root in results:
+                g, _ = relaxed_gradient(solver, pt, root, a_pt)
+                fd[root][:, k] += cf * g / X_STEP
+    print(f"    {4 * n} re-solves and gradients in {time.time() - t1:.0f} s")
+    for root, (hess, elim, fixed) in results.items():
+        diff = fd[root]
+        print(f"  root {root}: max |H| {np.abs(diff).max():.3f}")
+        ok &= report(
+            "Hessian vs Richardson difference of the analytic gradient",
+            np.abs(hess - diff).max(),
+            BAR,
+        )
+        ok &= report(
+            "asymmetry / max |H|",
+            np.abs(hess - hess.T).max() / np.abs(hess).max(),
+            ASYMMETRY,
+        )
+        ok &= report(
+            "sum over atoms per axis",
+            np.abs(hess.reshape(n, n // 3, 3).sum(axis=1)).max(),
+            SUM_RULE,
+        )
+        if np.abs(elim).max() > 0:
+            ok &= report(
+                "without the eliminated pair term, miss",
+                np.abs(hess - elim - diff).max(),
+                EQUAL_PAIR_MISS,
+                above=True,
+            )
+        if fixed is not None:
+            ok &= report(
+                "with W' = W'' = 0, miss",
+                np.abs(fixed - diff).max(),
+                DYNAMIC_MISS,
+                above=True,
+            )
+    return ok
+
+
+def main():
+    # PySCF's own OpenMP over the CI's tiny strings costs ~30 ms a call in
+    # thread start-up at 8 threads; numpy's BLAS keeps OMP_NUM_THREADS.
+    lib.num_threads(1)
+    t0 = time.time()
+    names = sys.argv[1:]
+    ok = True
+    for case in CASES:
+        if names and case["name"] not in names:
+            continue
+        ok &= case_run(case)
+    print(f"wall {time.time() - t0:.0f} s")
+    print("all within their bars" if ok else "A CHECK MISSED ITS BAR")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
