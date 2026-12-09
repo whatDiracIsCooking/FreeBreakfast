@@ -344,7 +344,7 @@ fn correct(dots: &[f64], weights: DynamicWeights, energies: &[f64]) -> Result<Ve
 /// x ← A⁻¹ x for the `n × n` column-major `a`, by Gaussian elimination
 /// with partial pivoting, `a` overwritten; false when a pivot is at or
 /// under [`SINGULAR`] of A's largest element.
-fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
+pub(crate) fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
     let floor = SINGULAR * a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
     for k in 0..n {
         let pivot = (k..n).fold(k, |p, i| {

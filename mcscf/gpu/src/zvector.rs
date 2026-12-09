@@ -45,6 +45,60 @@
 //! and carved once a body ([`Spans::carve`]). z_o and z_c are the caller's
 //! buffers, Θ its host slice.
 //!
+//! # The block solve
+//!
+//! The CP-CASSCF's columns λ^x of the Hessian (`docs/casscf_hessian.md`,
+//! "The state-averaged Hessian"), [`BlockTenants::solve`]: `A λ = −b` for
+//! a block of right-hand sides with all three kinds of rows, the energy's
+//! ([`derivative::Stacks`](crate::derivative::Stacks)'), taken into the
+//! single solve's coordinates above: the orbital rows b_o as they are, the
+//! CI rows `y_r = b_c,r / (2 w_r)` (the energy's `2 w_r Q H^x c_r` halved
+//! and unweighted) and the rotation rows `t_sr = b_Θ,sr / (2 (w_r − w_s))`.
+//! The CI and rotation rows are eliminated into the orbital ones (Schur):
+//!
+//! ```text
+//! w_r = −(H₀ − E_r)⁻¹ P y_r        Θ^w_sr = −t_sr / (E_s − E_r)
+//! H̃ λ_o = −(b_o + H_oc (w + Θ^w))
+//! λ_c = δ(λ_o) + w                 Θ = Θ(λ_o) + Θ^w
+//! ```
+//!
+//! 1. **The gaps** E_s − E_r of the rotating pairs, the rotation rows'
+//!    diagonal, from one [`RelaxedHessian::apply_coupled`] at Θ = 1 and
+//!    x_o, x_c zero; none when no pair rotates.
+//! 2. **The probe column** (`cpp-final:src/hessian`, "A singular
+//!    H̃"): H̃ u = −s for a fixed unit s over the pairs (splitmix64 from
+//!    seed 978) with no CI part, solved as a column is. Its Rayleigh
+//!    quotient `ρ = −u·s / u·u ≥ λ_min(H̃)` at or under 1e-8 max diag(H),
+//!    what each product's CI response resolves, or its solve meeting a
+//!    direction H̃ is not positive along or the cap, is a `Divergence`
+//!    calling H̃ singular. ρ is returned; the column is in no result.
+//! 3. **The columns in batches** of the layout's k, the last one shorter.
+//!    w by `fb_recipes::pcg` from zero, unpreconditioned, over the coupled
+//!    product's CI rows at x_o = 0, to `tolerance` (skipped for a batch
+//!    with no CI rows); H_oc (w + Θ^w) by one coupled product at x_o = 0;
+//!    then `pcg` on H̃'s block product, preconditioned by `1 / diag(H)`
+//!    as the single solve is, to `tolerance` per column, each column's
+//!    products counted; λ_c and Θ off the last product's δ per column
+//!    ([`RelaxedHessian::delta`]).
+//! 4. **Dynamic weights** ([`Dynamic`]): the operator is `A + G W′ Gᵀ`
+//!    and λ by Woodbury from the fixed-weight λ₀ above and the roots'
+//!    z_r = −Y_r = −A⁻¹ g_r the caller has: `(1 + M W′) β = Gᵀ λ₀`,
+//!    `M = GᵀY`, by an LU on the host a column (a pivot at or under 1e-12
+//!    of the largest is `Numerical`, naming β), and `λ = λ₀ + Z W′ β`.
+//! 5. **The unreduced equations**, one coupled product at λ a batch (plus
+//!    `G W′ Gᵀ λ_o` with dynamic weights): each column's residual over
+//!    every row, the solve's coordinates, back in [`Lambda`]; above 1e-6
+//!    it is a `Divergence` naming the column. H̃'s inner CI solves stop
+//!    only to their tolerance, and their products' rows are what nothing
+//!    else checks.
+//!
+//! The CI rows' solve takes the coupled product at x_o = 0, whose orbital
+//! rows are H's product of zero, one J/K pass a sweep that the CI rows do
+//! not need: `RelaxedHessian` has no entry for its CI response to a given
+//! right-hand side (`cpp-final`'s `couple`), and the solve is held to the
+//! public products. Its scratch is laid out by [`BlockSpans::new`] and
+//! carved once a body.
+//!
 //! | C++ (`cpp-final:src/response/zvector`) | Rust |
 //! |---|---|
 //! | `zvector` | [`Tenants::solve`], over [`Spans::carve`]'s tenants |
@@ -52,10 +106,13 @@
 //! | `zvector_footprint` | [`Spans::new`] |
 //! | `kRotationWeightTolerance`, `rotating_pairs`, `response_tolerance_for` | [`ROTATION_WEIGHT_TOLERANCE`], [`rotating_pairs`], [`response_tolerance_for`] |
 //! | `zvector`'s `max_iterations` | fixed at the default, 200; the restart's cap is an error too, where the C++ tree's stopped silently |
-//! | a CI right-hand side y, a rotation one t (`couple`, `coupling`), `zvectors`, `CpSolver`, `zvectors_footprint` | not ported (`docs/casscf_gradient.md`, "The decisions"): several columns are several solves |
+//! | `zvectors` with `CpSolver::Schur`, a CI right-hand side y and a rotation one t | [`BlockTenants::solve`], over [`BlockSpans::carve`]'s tenants, with the probe column of `cpp-final:src/hessian` |
+//! | `ZVectors` | the caller's [`Lambda`] stacks |
+//! | `zvectors_footprint` | [`BlockSpans::new`] |
+//! | `CpSolver::PerColumn`, `CpSolver::Coupled`, `couple`, `coupling` | not ported: Schur alone, the C++ tree's default; w's solve over the coupled product's CI rows |
 
 use contracts::debug_requires;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
@@ -64,8 +121,10 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Pcg, Solver};
 
-use crate::OP_N;
+use crate::dynamic_response::lu_solve;
+use crate::dynamic_weights::DynamicWeights;
 use crate::relaxed_hessian::RelaxedHessian;
+use crate::{OP_N, OP_T, home};
 
 /// The GPU the solve runs on: the privileged one.
 const GPU0: usize = 0;
@@ -344,5 +403,755 @@ impl Tenants<'_> {
             products,
             residual: residual[0],
         })
+    }
+}
+
+/// A column's unreduced residual above this is refused: the inner CI
+/// solves inside H̃ can stop on a direction `H₀ − E_r` is not positive
+/// along, and the CP equations are checked on what nothing inner stands
+/// in for.
+const UNREDUCED_CEILING: f64 = 1e-6;
+/// The probe's Rayleigh quotient at or under this share of max diag(H)
+/// calls H̃ singular: each product's CI response leaves H̃ known to about
+/// 1e-8 of ‖H‖ ≥ max diag(H) (`cpp-final:src/hessian`, "A
+/// singular H̃").
+const PROBE_BAR: f64 = 1e-8;
+/// The probe's seed: s is the same on every run (#978's number).
+const PROBE_SEED: u64 = 978;
+
+/// The probe's fixed unit right-hand side over `n` pairs, into `into`:
+/// splitmix64's uniform numbers in [−1, 1), normalized.
+fn probe(into: &mut [f64]) {
+    let mut state = PROBE_SEED;
+    for v in into.iter_mut() {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        // The top 53 bits as a double in [0, 1), then [−1, 1).
+        *v = 2.0 * ((z >> 11) as f64 / (1_u64 << 53) as f64) - 1.0;
+    }
+    let norm = into.iter().map(|v| v * v).sum::<f64>().sqrt();
+    for v in into.iter_mut() {
+        *v /= norm;
+    }
+}
+
+/// The pairs r < s of `weights`' roots, in [`rotating_pairs`]' order, with
+/// their place among every pair: (place, r, s) for each rotating one.
+fn rotations(weights: &[f64]) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+    let r = weights.len();
+    (0..r)
+        .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+        .zip(rotating_pairs(weights))
+        .enumerate()
+        .filter_map(|(at, ((low, high), rotates))| rotates.then_some((at, low, high)))
+}
+
+/// The block solve's host work: Θ's inputs, products and results (five
+/// of `P k`, P the pairs of roots), the rotations' gaps (P), δ's part
+/// along the roots (R²), the probe (`count`), two residuals a column
+/// (2 k), and Woodbury's matrices and vectors (`3 R² + R + 2 R k`).
+fn block_work_len(count: usize, roots: usize, k: usize) -> usize {
+    let p = roots * (roots - 1) / 2;
+    5 * p * k + p + roots * roots + count + 2 * k + 3 * roots * roots + roots + 2 * roots * k
+}
+
+/// The block solve's tenants of the caller's scratch past H̃'s own, for
+/// batches of at most `k` columns: the one layout `mem_budget` declares
+/// and the body carves ([`BlockSpans::carve`]).
+pub struct BlockSpans {
+    count: usize,
+    roots: usize,
+    full: usize,
+    k: usize,
+    pcg: Pcg,
+    ci_pcg: Pcg,
+    orbital: [Span<f64>; 5],
+    ci: [Span<f64>; 4],
+    inverse: Span<f64>,
+    ones: Span<f64>,
+    dots: Span<f64>,
+    h_io: Span<f64>,
+    h_work: Span<f64>,
+}
+
+/// The block solve's tenants carved from a lease for one body
+/// ([`BlockSpans::carve`]): it solves batch after batch in them.
+pub struct BlockTenants<'a> {
+    count: usize,
+    roots: usize,
+    full: usize,
+    k: usize,
+    solver: Solver<'a>,
+    ci_solver: Solver<'a>,
+    /// Over the pairs, `count k` each: b, −b̃ (then the orbital
+    /// residual), λ_o, zeros and a product's orbital rows.
+    orbital: [DeviceScratch<'a, f64>; 5],
+    /// Over the CI rows, `R L k` each: −y, w (then the CI residual), λ_c
+    /// and a product's CI rows.
+    ci: [DeviceScratch<'a, f64>; 4],
+    inverse: DeviceScratch<'a, f64>,
+    ones: DeviceScratch<'a, f64>,
+    dots: DeviceScratch<'a, f64>,
+    h_io: Option<PinnedScratch<'a, f64>>,
+    h_work: PinnedScratch<'a, f64>,
+}
+
+/// What a dynamically weighted average adds to the CP operator, the
+/// rank-R `G W′ Gᵀ` (`docs/casscf_hessian.md`, "Dynamic weights"): the
+/// weights and the roots' energies W′ is taken at, G the roots' orbital
+/// gradients over the pairs side by side (`count R`), and the roots'
+/// Z-vectors z_r = −Y_r = −A⁻¹ g_r as
+/// [`dynamic_response::Tenants::solve`](crate::dynamic_response::Tenants::solve)
+/// leaves them: z_o (`count R`), z_c (a root's `R L` block a root) and Θ
+/// (`R (R − 1) / 2` a root, every pair).
+pub struct Dynamic<'d> {
+    /// The weight function and the energies at which W′ is taken.
+    pub weights: (DynamicWeights, &'d [f64]),
+    /// G, the roots' orbital gradients.
+    pub gradients: Part<'d, f64>,
+    /// The roots' z_o, z_c and Θ.
+    pub z: (Part<'d, f64>, Part<'d, f64>, &'d [f64]),
+}
+
+/// The block solve's results, the caller's host stacks over its columns:
+/// λ_o over the pairs (`count` a column), λ_c (`R L` a column, root r's
+/// from `r L`, the full layout), Θ (a rotating pair a column, in
+/// [`rotating_pairs`]' order), and each column's products of H̃ and its
+/// unreduced residual.
+pub struct Lambda<'s> {
+    /// λ_o.
+    pub orbital: &'s mut [f64],
+    /// λ_c.
+    pub ci: &'s mut [f64],
+    /// Θ.
+    pub theta: &'s mut [f64],
+    /// The products of H̃ each column took, its true residual's among them.
+    pub products: &'s mut [usize],
+    /// Each column's unreduced residual.
+    pub residuals: &'s mut [f64],
+}
+
+impl BlockSpans {
+    /// The block solve's tenants after what `device` and `pinned` already
+    /// hold, for `count` packed pairs, `n_roots` roots whose CI vectors
+    /// are `full` long in the full layout, and batches of at most `k`
+    /// columns. On gpu0: five blocks of `count k` and four of `R L k`
+    /// (`L = full`), the preconditioner (`count`), a vector of ones
+    /// (`R L`) and the dots (`2 k + R² + 2 R k`), then [`Pcg::new`]'s at
+    /// order `count` and at order `R L`, `k` columns each. Pinned: the
+    /// reads' host end and the host's work. H̃'s own are
+    /// [`Response::new`](crate::relaxed_hessian::Response::new)'s at `k`
+    /// columns.
+    #[debug_requires(
+        le!(1, count) && le!(1, n_roots) && le!(1, full) && le!(1, k),
+        "a pair, a root, a determinant and a column"
+    )]
+    pub fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        (count, n_roots, full): (usize, usize, usize),
+        k: usize,
+    ) -> BlockSpans {
+        let rows = n_roots * full;
+        let dots = 2 * k + n_roots * n_roots + 2 * n_roots * k;
+        BlockSpans {
+            count,
+            roots: n_roots,
+            full,
+            k,
+            pcg: Pcg::new(device, pinned, count, k),
+            ci_pcg: Pcg::new(device, pinned, rows, k),
+            orbital: [(); 5].map(|()| device.span(count * k)),
+            ci: [(); 4].map(|()| device.span(rows * k)),
+            inverse: device.span(count),
+            ones: device.span(rows),
+            dots: device.span(dots),
+            h_io: pinned.span((count * k).max(rows * k).max(dots)),
+            h_work: pinned.span(block_work_len(count, n_roots, k)),
+        }
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> BlockTenants<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        BlockTenants {
+            count: self.count,
+            roots: self.roots,
+            full: self.full,
+            k: self.k,
+            solver: self.pcg.carve(scratch),
+            ci_solver: self.ci_pcg.carve(scratch),
+            orbital: self.orbital.map(dev),
+            ci: self.ci.map(dev),
+            inverse: dev(self.inverse),
+            ones: dev(self.ones),
+            dots: dev(self.dots),
+            h_io: Some(scratch.pinned(GPU0, self.h_io)),
+            h_work: scratch.pinned(GPU0, self.h_work),
+        }
+    }
+}
+
+impl BlockTenants<'_> {
+    /// λ for the columns of the CP-CASSCF's right-hand side `rhs` (the
+    /// module's "The block solve"), on `relaxed`, H̃ at the weights it was
+    /// built at, each positive, laid out for at least the layout's `k`
+    /// columns, with `diagonal` H's diagonal over the pairs; each column
+    /// to `tolerance` on H̃'s true residual, then checked on the unreduced
+    /// equations. `rhs` is the energy's rows, as
+    /// [`derivative::Stacks`](crate::derivative::Stacks) holds them, a
+    /// column after another: over the pairs (`count`), each root's CI rows
+    /// `2 w_r Q H^x c_r` off every root in the full layout (`R L`), and
+    /// `2 (w_r − w_s) H^x_rs` a rotating pair ([`rotating_pairs`]); the
+    /// solve's rows are those over `2 w_r` and `2 (w_r − w_s)`. With
+    /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury. Into
+    /// `into`'s stacks; the probe column's Rayleigh quotient ρ back.
+    ///
+    /// # Errors
+    /// `Divergence` for a singular H̃ (the probe's ρ at or under 1e-8 of
+    /// max diag(H), or its solve meeting a direction H̃ is not positive
+    /// along or 200 products), for a column's solve meeting such a
+    /// direction (a saddle), or for a column whose unreduced residual is
+    /// above 1e-6, naming it; `MaxIterationsExceeded` for a column past 200
+    /// products; `Numerical` naming β for a singular `1 + M W′`; a
+    /// product's, an enqueue's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host
+    /// end with it.
+    #[debug_requires(
+        eq!(relaxed.weights.len(), self.roots) && relaxed.weights.iter().all(|w| *w > 0.0),
+        "H̃ is over the layout's roots, each of positive weight"
+    )]
+    #[debug_requires(
+        le!(1, into.products.len())
+            && eq!(rhs.0.len(), into.products.len() * self.count)
+            && eq!(rhs.1.len(), into.products.len() * self.roots * self.full)
+            && eq!(
+                rhs.2.len(),
+                into.products.len() * rotating_pairs(relaxed.weights).filter(|&p| p).count()
+            )
+            && eq!(into.orbital.len(), rhs.0.len())
+            && eq!(into.ci.len(), rhs.1.len())
+            && eq!(into.theta.len(), rhs.2.len())
+            && eq!(into.residuals.len(), into.products.len()),
+        "a column of pairs, CI rows and rotations a column, in and out"
+    )]
+    #[debug_requires(le!(self.count, diagonal.len()), "the diagonal holds the pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its stop, the dynamic weights' term and the results"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the solve, step by step")]
+    pub fn solve(
+        &mut self,
+        held: &mut Held<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        rhs: (&[f64], &[f64], &[f64]),
+        diagonal: &[f64],
+        tolerance: f64,
+        dynamic: Option<&Dynamic<'_>>,
+        into: &mut Lambda<'_>,
+    ) -> Result<f64> {
+        let BlockTenants {
+            count,
+            roots,
+            full,
+            k,
+            solver,
+            ci_solver,
+            orbital,
+            ci,
+            inverse,
+            ones,
+            dots,
+            h_io,
+            h_work,
+        } = self;
+        let [b, minus, lambda_o, zeros, y_o] = orbital;
+        let [minus_y, w, lambda_c, y_c] = ci;
+        let (n, r, k) = (*count, *roots, *k);
+        let l = r * *full;
+        let weights: &[f64] = relaxed.weights;
+        let p = rotating_pairs(weights).filter(|&q| q).count();
+        let columns = into.products.len();
+        // `Pcg::new`'s contracts held count k and R L k within an i32.
+        let (ni, li, ri) = (n as i32, l as i32, r as i32);
+
+        let pk = p * k;
+        let (zero_theta, rest) = h_work.split_at_mut(pk);
+        let (y_theta, rest) = rest.split_at_mut(pk);
+        let (t, rest) = rest.split_at_mut(pk);
+        let (theta_w, rest) = rest.split_at_mut(pk);
+        let (theta, rest) = rest.split_at_mut(pk);
+        let (gaps, rest) = rest.split_at_mut(p);
+        let (along, rest) = rest.split_at_mut(r * r);
+        let (s, rest) = rest.split_at_mut(n);
+        let (residuals, rest) = rest.split_at_mut(k);
+        let (ci_residuals, rest) = rest.split_at_mut(k);
+        let (m, rest) = rest.split_at_mut(r * r);
+        let (lu, rest) = rest.split_at_mut(r * r);
+        let (x, rest) = rest.split_at_mut(r);
+        let (w_prime, rest) = rest.split_at_mut(r * r);
+        let (gl, c) = rest.split_at_mut(r * k);
+        zero_theta.fill(0.0);
+
+        // The preconditioner, the CI's vector of ones and the zeros.
+        let gpu = held.gpu(GPU0);
+        let mut host = home(h_io, "block solve's reads");
+        for (to, d) in host.iter_mut().zip(&diagonal[..n]) {
+            *to = if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 };
+        }
+        host = turn_read!(gpu.stream().upload(inverse, host)?)?;
+        host[..l].fill(1.0);
+        host = turn_read!(gpu.stream().upload(ones, host)?)?;
+        *h_io = Some(host);
+        gpu.stream().zero(zeros)?;
+
+        // The rotations' gaps E_s − E_r, the rotation rows' diagonal: one
+        // coupled product at Θ = 1, x_o and x_c zero.
+        if p > 0 {
+            gpu.stream().zero(&mut part_mut(w, 0, l))?;
+            let ones_theta = &mut theta_w[..p];
+            ones_theta.fill(1.0);
+            relaxed.apply_coupled(
+                held,
+                1,
+                (&part(zeros, 0, n), &part(w, 0, l), ones_theta),
+                (
+                    &mut part_mut(y_o, 0, n),
+                    &mut part_mut(y_c, 0, l),
+                    &mut gaps[..p],
+                ),
+            )?;
+        }
+
+        // The probe: H̃ u = −s, its Rayleigh quotient ρ = −u·s / u·u.
+        probe(s);
+        let gpu = held.gpu(GPU0);
+        let mut host = home(h_io, "block solve's reads");
+        for (to, v) in host.iter_mut().zip(s.iter()) {
+            *to = -v;
+        }
+        host = turn_read!(gpu.stream().upload(&mut part_mut(minus, 0, n), host)?)?;
+        *h_io = Some(host);
+        let singular = |e: fb_core::error_handling::Error| match e.kind {
+            ErrorKind::Divergence | ErrorKind::MaxIterationsExceeded => Error::divergence(format!(
+                "mcscf: the CP-CASSCF's H̃ is singular or not positive: {}",
+                e.message
+            )),
+            _ => e,
+        };
+        solver
+            .solve(
+                held,
+                "the CP-CASSCF's probe column",
+                (&part(minus, 0, n), &*inverse),
+                &mut part_mut(lambda_o, 0, n),
+                (tolerance, MAX_PRODUCTS, false),
+                &mut residuals[..1],
+                relaxed,
+            )
+            .map_err(singular)?;
+        let gpu = held.gpu(GPU0);
+        let host = home(h_io, "block solve's reads");
+        let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, n))?)?;
+        let (us, uu) = (host[..n].iter().zip(s.iter()))
+            .fold((0.0, 0.0), |(us, uu), (u, s)| (us + u * s, uu + u * u));
+        *h_io = Some(host);
+        let rho = -us / uu;
+        let bar = PROBE_BAR * diagonal[..n].iter().fold(0.0_f64, |l, d| l.max(*d));
+        if rho.is_nan() || rho <= bar {
+            return Err(Error::divergence(format!(
+                "mcscf: the CP-CASSCF's H̃ is singular: the probe column's Rayleigh quotient \
+                 {rho:.3e} is not above the bar {bar:.3e}, 1e-8 of max diag(H)"
+            )));
+        }
+
+        for start in (0..columns).step_by(k) {
+            let kb = k.min(columns - start);
+            let (nk, lk, pb) = (n * kb, l * kb, p * kb);
+            let kbi = kb as i32;
+
+            // b and −y up; t and Θ^w = −t / (E_s − E_r) on the host.
+            let gpu = held.gpu(GPU0);
+            let mut host = home(h_io, "block solve's reads");
+            host[..nk].copy_from_slice(&rhs.0[start * n..][..nk]);
+            host = turn_read!(gpu.stream().upload(&mut part_mut(b, 0, nk), host)?)?;
+            for (at, (to, v)) in host[..lk].iter_mut().zip(&rhs.1[start * l..]).enumerate() {
+                *to = -v / (2.0 * weights[(at % l) / *full]);
+            }
+            host = turn_read!(gpu.stream().upload(&mut part_mut(minus_y, 0, lk), host)?)?;
+            *h_io = Some(host);
+            for j in 0..kb {
+                for (place, (_, low, high)) in rotations(weights).enumerate() {
+                    let at = j * p + place;
+                    t[at] = rhs.2[start * p + at] / (2.0 * (weights[low] - weights[high]));
+                    theta_w[at] = -t[at] / gaps[place];
+                }
+            }
+
+            // w = −(H₀ − E_r)⁻¹ P y_r: the CI rows' own solve, its operator
+            // the coupled product's CI rows at x_o = 0.
+            let any_ci = rhs.1[start * l..][..lk].iter().any(|v| *v != 0.0);
+            if any_ci {
+                let mut ci_rows = |held: &mut Held<'_>,
+                                   block: &[usize],
+                                   input: &Part<'_, f64>,
+                                   output: &mut PartMut<'_, f64>,
+                                   _: bool|
+                 -> Status {
+                    let kc = block.len();
+                    relaxed.apply_coupled(
+                        held,
+                        kc,
+                        (&part(&*zeros, 0, n * kc), input, &zero_theta[..p * kc]),
+                        (
+                            &mut part_mut(y_o, 0, n * kc),
+                            output,
+                            &mut y_theta[..p * kc],
+                        ),
+                    )
+                };
+                ci_solver.solve(
+                    held,
+                    "the CP-CASSCF's CI rows",
+                    (&part(minus_y, 0, lk), &*ones),
+                    &mut part_mut(w, 0, lk),
+                    (tolerance, MAX_PRODUCTS, false),
+                    &mut ci_residuals[..kb],
+                    &mut ci_rows,
+                )?;
+            } else {
+                held.gpu(GPU0).stream().zero(&mut part_mut(w, 0, lk))?;
+            }
+
+            // −b̃ = −(b + H_oc (w + Θ^w)).
+            if any_ci || theta_w[..pb].iter().any(|v| *v != 0.0) {
+                relaxed.apply_coupled(
+                    held,
+                    kb,
+                    (&part(zeros, 0, nk), &part(w, 0, lk), &theta_w[..pb]),
+                    (
+                        &mut part_mut(y_o, 0, nk),
+                        &mut part_mut(y_c, 0, lk),
+                        &mut y_theta[..pb],
+                    ),
+                )?;
+            } else {
+                held.gpu(GPU0).stream().zero(&mut part_mut(y_o, 0, nk))?;
+            }
+            held.gpu(GPU0).geam(
+                OP_N,
+                OP_N,
+                ni,
+                kbi,
+                -1.0,
+                &part(b, 0, nk),
+                ni,
+                -1.0,
+                &part(y_o, 0, nk),
+                ni,
+                &mut part_mut(minus, 0, nk),
+                ni,
+            )?;
+
+            // λ_o: H̃ λ_o = −b̃, each column's products counted.
+            let products = &mut into.products[start..start + kb];
+            products.fill(0);
+            let mut counted = |held: &mut Held<'_>,
+                               block: &[usize],
+                               input: &Part<'_, f64>,
+                               output: &mut PartMut<'_, f64>,
+                               fp32: bool|
+             -> Status {
+                for &j in block {
+                    products[j] += 1;
+                }
+                relaxed.apply(held, block, input, output, fp32)
+            };
+            solver.solve(
+                held,
+                "the CP-CASSCF's columns",
+                (&part(minus, 0, nk), &*inverse),
+                &mut part_mut(lambda_o, 0, nk),
+                (tolerance, MAX_PRODUCTS, false),
+                &mut residuals[..kb],
+                &mut counted,
+            )?;
+
+            // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:
+            // the last product was at λ_o, every column.
+            for j in 0..kb {
+                relaxed.delta(held, j, &mut part_mut(y_c, j * l, l), along)?;
+                for (place, (_, low, high)) in rotations(weights).enumerate() {
+                    let at = j * p + place;
+                    theta[at] = 0.5 * (along[high + r * low] - along[low + r * high]) + theta_w[at];
+                }
+            }
+            held.gpu(GPU0).geam(
+                OP_N,
+                OP_N,
+                li,
+                kbi,
+                1.0,
+                &part(y_c, 0, lk),
+                li,
+                1.0,
+                &part(w, 0, lk),
+                li,
+                &mut part_mut(lambda_c, 0, lk),
+                li,
+            )?;
+
+            // Dynamic weights: λ = λ₀ − Y W′ β, (1 + M W′) β = Gᵀ λ₀, M =
+            // GᵀY, Y = −Z.
+            if let Some(d) = dynamic {
+                let (energies, (z_o, z_c, z_theta)) = (d.weights.1, d.z);
+                w_prime.copy_from_slice(&d.weights.0.jacobian(energies));
+                let gpu = held.gpu(GPU0);
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ri,
+                    kbi,
+                    ni,
+                    1.0,
+                    &d.gradients,
+                    ni,
+                    &part(lambda_o, 0, nk),
+                    ni,
+                    0.0,
+                    &mut part_mut(dots, 0, r * kb),
+                    ri,
+                )?;
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ri,
+                    ri,
+                    ni,
+                    -1.0,
+                    &d.gradients,
+                    ni,
+                    &z_o,
+                    ni,
+                    0.0,
+                    &mut part_mut(dots, r * k, r * r),
+                    ri,
+                )?;
+                let host = home(h_io, "block solve's reads");
+                let host = turn_read!(gpu.stream().download(host, &part(dots, 0, r * k + r * r))?)?;
+                gl[..r * kb].copy_from_slice(&host[..r * kb]);
+                m.copy_from_slice(&host[r * k..][..r * r]);
+                *h_io = Some(host);
+                for j in 0..kb {
+                    for (at, a) in lu.iter_mut().enumerate() {
+                        let (row, col) = (at % r, at / r);
+                        let mw: f64 = (0..r).map(|q| m[row + r * q] * w_prime[q + r * col]).sum();
+                        *a = f64::from(u8::from(row == col)) + mw;
+                    }
+                    x.copy_from_slice(&gl[j * r..][..r]);
+                    if !lu_solve(lu, x, r) {
+                        return Err(Error::numerical(format!(
+                            "mcscf: the CP-CASSCF's 1 + M W′ is singular at \
+                             dynamic_weights_beta = {:e}: the weights' fixed point is not \
+                             isolated",
+                            d.weights.0.beta()
+                        )));
+                    }
+                    for row in 0..r {
+                        c[j * r + row] = (0..r).map(|q| w_prime[row + r * q] * x[q]).sum();
+                    }
+                    let all = r * (r - 1) / 2;
+                    for (place, (pair, _, _)) in rotations(weights).enumerate() {
+                        theta[j * p + place] += (0..r)
+                            .map(|q| z_theta[q * all + pair] * c[j * r + q])
+                            .sum::<f64>();
+                    }
+                }
+                let gpu = held.gpu(GPU0);
+                let mut host = home(h_io, "block solve's reads");
+                host[..r * kb].copy_from_slice(&c[..r * kb]);
+                host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
+                *h_io = Some(host);
+                let correction = part(dots, 0, r * kb);
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    kbi,
+                    ri,
+                    1.0,
+                    &z_o,
+                    ni,
+                    &correction,
+                    ri,
+                    1.0,
+                    &mut part_mut(lambda_o, 0, nk),
+                    ni,
+                )?;
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    li,
+                    kbi,
+                    ri,
+                    1.0,
+                    &z_c,
+                    li,
+                    &correction,
+                    ri,
+                    1.0,
+                    &mut part_mut(lambda_c, 0, lk),
+                    li,
+                )?;
+            }
+
+            // The unreduced equations at λ: A λ + b (with G W′ Gᵀ λ_o),
+            // each column's norm.
+            relaxed.apply_coupled(
+                held,
+                kb,
+                (&part(lambda_o, 0, nk), &part(lambda_c, 0, lk), &theta[..pb]),
+                (
+                    &mut part_mut(y_o, 0, nk),
+                    &mut part_mut(y_c, 0, lk),
+                    &mut y_theta[..pb],
+                ),
+            )?;
+            if let Some(d) = dynamic {
+                let gpu = held.gpu(GPU0);
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ri,
+                    kbi,
+                    ni,
+                    1.0,
+                    &d.gradients,
+                    ni,
+                    &part(lambda_o, 0, nk),
+                    ni,
+                    0.0,
+                    &mut part_mut(dots, 0, r * kb),
+                    ri,
+                )?;
+                let mut host = home(h_io, "block solve's reads");
+                host = turn_read!(gpu.stream().download(host, &part(dots, 0, r * kb))?)?;
+                for j in 0..kb {
+                    for row in 0..r {
+                        c[j * r + row] =
+                            (0..r).map(|q| w_prime[row + r * q] * host[j * r + q]).sum();
+                    }
+                }
+                host[..r * kb].copy_from_slice(&c[..r * kb]);
+                host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
+                *h_io = Some(host);
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    kbi,
+                    ri,
+                    1.0,
+                    &d.gradients,
+                    ni,
+                    &part(dots, 0, r * kb),
+                    ri,
+                    1.0,
+                    &mut part_mut(y_o, 0, nk),
+                    ni,
+                )?;
+            }
+            let gpu = held.gpu(GPU0);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                ni,
+                kbi,
+                1.0,
+                &part(y_o, 0, nk),
+                ni,
+                1.0,
+                &part(b, 0, nk),
+                ni,
+                &mut part_mut(minus, 0, nk),
+                ni,
+            )?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                li,
+                kbi,
+                1.0,
+                &part(y_c, 0, lk),
+                li,
+                -1.0,
+                &part(minus_y, 0, lk),
+                li,
+                &mut part_mut(w, 0, lk),
+                li,
+            )?;
+            for (at, (of, len)) in [(&*minus, n), (&*w, l)].into_iter().enumerate() {
+                let every = part(of, 0, len * kb);
+                gpu.gemm_strided_batched(
+                    OP_T,
+                    OP_N,
+                    1,
+                    1,
+                    len as i32,
+                    1.0,
+                    &every,
+                    len as i32,
+                    len as i64,
+                    &every,
+                    len as i32,
+                    len as i64,
+                    0.0,
+                    &mut part_mut(dots, at * kb, kb),
+                    1,
+                    1,
+                    kbi,
+                )?;
+            }
+            let host = home(h_io, "block solve's reads");
+            let host = turn_read!(gpu.stream().download(host, &part(dots, 0, 2 * kb))?)?;
+            for j in 0..kb {
+                let rotation: f64 = (0..p)
+                    .map(|q| (y_theta[j * p + q] + t[j * p + q]).powi(2))
+                    .sum();
+                let residual = (host[j] + host[kb + j] + rotation).sqrt();
+                into.residuals[start + j] = residual;
+                if residual.is_nan() || residual > UNREDUCED_CEILING {
+                    *h_io = Some(host);
+                    return Err(Error::divergence(format!(
+                        "mcscf: the CP-CASSCF's column {}: its unreduced residual {residual:.3e} \
+                         is above {UNREDUCED_CEILING:.0e}, H̃'s true residual {:.3e} (a saddle \
+                         an inner CI solve stopped on, or a singular H̃)",
+                        start + j,
+                        residuals[j]
+                    )));
+                }
+            }
+
+            // λ down into the caller's stacks.
+            let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, nk))?)?;
+            into.orbital[start * n..][..nk].copy_from_slice(&host[..nk]);
+            let host = turn_read!(gpu.stream().download(host, &part(lambda_c, 0, lk))?)?;
+            into.ci[start * l..][..lk].copy_from_slice(&host[..lk]);
+            *h_io = Some(host);
+            into.theta[start * p..][..pb].copy_from_slice(&theta[..pb]);
+        }
+        Ok(rho)
     }
 }

@@ -13,7 +13,8 @@
 //! canonical core and virtual orbitals at its solution
 //! ([`solve::Tenants::canonicalize`]), its weights fixed or set from the
 //! roots' energies ([`dynamic_weights`]); and one root's Lagrange multipliers
-//! over that Hessian, the Z-vector ([`zvector`]), and with dynamic weights
+//! over that Hessian, the Z-vector, and the Hessian's CP columns in one
+//! block solve ([`zvector`]), and with dynamic weights
 //! every root's and the correction their response adds to a functional's
 //! mix ([`dynamic_response`]). The orbitals are rotated
 //! as `C exp(κ)`, κ unpacked from the step TRAH takes over the pairs.
