@@ -4,7 +4,9 @@
 //! rotation `exp(κ)` of a full real antisymmetric κ ([`rotation`]), and
 //! the energy, the Fock matrices and the orbital gradient at fixed
 //! orbitals and RDMs ([`fock`]), whose one J/K pass is the SCF's
-//! `EriManager`'s. The orbitals are rotated as `C exp(κ)`, κ unpacked
+//! `EriManager`'s, and the orbital Hessian at fixed CI, its product a
+//! `fb_recipes::LinearOperator` with a J/K pass a column ([`hessian`]).
+//! The orbitals are rotated as `C exp(κ)`, κ unpacked
 //! from the step the optimiser takes over the pairs.
 //!
 //! **It knows nothing of the CI or a step**: it takes device slices, the
@@ -19,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fock;
+pub mod hessian;
 pub mod orbital_pairs;
 pub mod rotation;
 

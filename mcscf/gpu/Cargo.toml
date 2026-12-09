@@ -21,6 +21,8 @@ fb-core.workspace = true
 # The manager whose J/K pass of the core F^I is, and the active-space
 # integrals the Fock reads (`fock::build`).
 fb-integrals.workspace = true
+# The operator a solver takes the orbital Hessian as (`hessian::Hessian`).
+fb-recipes.workspace = true
 
 [dev-dependencies]
 # The Fock's case over a real manager (`tests/fock_device.rs`): B read back
