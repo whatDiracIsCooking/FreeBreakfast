@@ -50,7 +50,7 @@
 //! | Piece | How |
 //! |---|---|
 //! | ω | `Σ v`: 1 or 0 within 1e-12, else refused |
-//! | `(γ_v, Γ_v)` | each root's one-hot `rdm12`, combined on the host |
+//! | `(γ_v, Γ_v)` | each root's one-hot `rdm12`, combined on the host, and for [`Tenants::coupling`] at ω = 0, the pair's symmetrized `trans_rdm12` plus `Σ_s u_s (γ_s, Γ_s)` ([`crate::nac`]) |
 //! | z_c's `(γ_T, Γ_T)` | z rotated by Θ (`z_r + Σ_s Θ_sr c_s`, one gemm of the roots), half the difference of `rdm12` of c + z and of c − z at the weights |
 //! | κ | z_o unpacked; `C̃ = C κ` |
 //! | D_cL, D_aL | left factors `2 C̃_core` and `C̃_act γ̄` against C_occ, each `L C_occᵀ + C_occ Lᵀ` |
@@ -70,7 +70,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::{eq, fits_i32, le};
+use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
@@ -814,6 +814,159 @@ impl Tenants<'_> {
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
+        self.functional(
+            manager,
+            (dims, bases),
+            held,
+            (c, n_mo),
+            (n_core, n_act),
+            (sets, roots, weights),
+            (mix, None),
+            (z_o, z_c, theta),
+            (inactive, ppaa, papa),
+            (store, partner),
+            (d, w),
+            into,
+        )
+    }
+
+    /// [`Self::lagrangian`]'s call for the numerator h_IJ of the coupling
+    /// ⟨I|∂J/∂R⟩ ([`crate::nac`]; `docs/casscf_gradient.md`, "The
+    /// coupling"): the functional with the core's own part off (ω = 0) at the
+    /// roots' symmetrized transition RDMs `(γ^IJ, Γ^IJ)`
+    /// (`fb_ci::rdm::trans_rdm12`, `bra` I, `ket` J) plus `Σ_s u_s (γ_s,
+    /// Γ_s)`, u a per-root correction summing to 0 within 1e-12 (the dynamic
+    /// weights', or zero at fixed weights), and z_c's transition RDMs and the
+    /// orbital response at the state average, core included, exactly as a
+    /// root's. The multipliers are the pair's, solved at
+    /// [`crate::nac::transition_gradient`]'s g^(IJ) (plus `Σ_s u_s g_s`) to
+    /// [`crate::nac::tolerance`], or the caller's. At the pair (I, I) and a
+    /// zero u it is root I's Lagrangian less the core's own terms and V_nn.
+    /// Every other argument is as for [`Self::lagrangian`].
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a u of another length than the roots', or not
+    /// summing to 0 within 1e-12, before anything is enqueued; then
+    /// [`Self::lagrangian`]'s.
+    ///
+    /// # Panics
+    /// As [`Self::lagrangian`]'s.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_ao² is a 32-bit extent"
+    )]
+    #[debug_requires(
+        eq!(self.shape, (dims.n_ao, n_mo, n_act, dims.n_aux))
+            && eq!(self.roots.0, n_core)
+            && le!(weights.len(), self.roots.1)
+            && eq!(roots.len(), weights.len() * self.roots.2),
+        "the tenants were laid out for these dimensions, these roots' length and at least as many"
+    )]
+    #[debug_requires(
+        lt!(bra, weights.len()) && lt!(ket, weights.len()),
+        "the pair's roots are among the roots"
+    )]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[debug_requires(
+        fits_i32!(Some(roots.len()))
+            && eq!(z_c.len(), roots.len())
+            && eq!(theta.len(), weights.len() * weights.len().saturating_sub(1) / 2),
+        "the roots and z_c are a vector a root, Θ one rotation a pair of them"
+    )]
+    #[debug_requires(
+        eq!(z_o.len(), n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act)),
+        "z_o is over the packed pairs"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo)
+            && eq!(inactive.len(), n_mo * n_mo)
+            && eq!(ppaa.len(), n_mo * n_mo * n_act * n_act)
+            && eq!(papa.len(), ppaa.len()),
+        "C is n_ao × n_mo, F^I n_mo² and ppaa and papa n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(store.len(), dims.n_aux * (n_core + n_act) * n_mo) && eq!(partner.len(), store.len()),
+        "the store and its partner are n_aux × n_occ × n_mo"
+    )]
+    #[debug_requires(
+        eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
+        "D and W are n_ao × n_ao"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the solution, the pair, its multipliers and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn coupling(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (sets, roots, weights): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        ((bra, ket), u): ((usize, usize), &[f64]),
+        (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (store, partner): (&mut [f64], &mut [f64]),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        into: GradientInto<'_>,
+    ) -> Status {
+        if omega_of(u, weights.len())? > 0.5 {
+            return Err(Error::config(format!(
+                "mcscf gradient: a coupling's correction u {u:?} sums to 1, not to 0"
+            )));
+        }
+        self.functional(
+            manager,
+            (dims, bases),
+            held,
+            (c, n_mo),
+            (n_core, n_act),
+            (sets, roots, weights),
+            (u, Some((bra, ket))),
+            (z_o, z_c, theta),
+            (inactive, ppaa, papa),
+            (store, partner),
+            (d, w),
+            into,
+        )
+    }
+
+    /// The body of [`Self::lagrangian`] and [`Self::coupling`]: the
+    /// functional at the mix's RDMs, plus the pair's symmetrized transition
+    /// RDMs when there is one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the solution, the functional, its multipliers and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    fn functional(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (sets, roots, weights): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        (mix, pair): (&[f64], Option<(usize, usize)>),
+        (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (store, partner): (&mut [f64], &mut [f64]),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        into: GradientInto<'_>,
+    ) -> Status {
         let n_roots = weights.len();
         let omega = omega_of(mix, n_roots)?;
         EriManager::derivatives_reach(dims)?;
@@ -925,6 +1078,20 @@ impl Tenants<'_> {
                 one_hot[s] = 1.0;
                 io = rdm_into(gpu, (sets, &roots, one_hot), &mut rdm, io, (gl, g2l, v))?;
             }
+        }
+        // A coupling's symmetrized transition RDMs, bra I and ket J.
+        if let Some((bra, ket)) = pair {
+            rdm::trans_rdm12(
+                gpu,
+                sets,
+                CiLayout::Full,
+                &part(&roots, bra * dim, dim),
+                &part(&roots, ket * dim, dim),
+                &mut part_mut(&mut *rdm.0, 0, a * a),
+                &mut part_mut(&mut *rdm.1, 0, a.pow(4)),
+                &mut *rdm.2,
+            )?;
+            io = add_read(gpu, (&*rdm.0, &*rdm.1), io, (gl, g2l, 1.0))?;
         }
         // z_c's transition RDMs: z_r + Σ_s Θ_sr c_s, then half the difference
         // of the RDMs of c + z and of c − z at the weights.
@@ -1279,11 +1446,28 @@ fn rdm_into<'a>(
         &mut part_mut(*gamma2_device, 0, a4),
         *scratch,
     )?;
-    let io = turn_read!(gpu.stream().download(io, &part(*gamma2_device, 0, a4))?)?;
+    add_read(
+        gpu,
+        (&**gamma_device, &**gamma2_device),
+        io,
+        (gamma, gamma2, scale),
+    )
+}
+
+/// The step's device γ and Γ read back through `io` and added, times
+/// `scale`, into `gamma` and `gamma2`.
+fn add_read<'a>(
+    gpu: &GpuResources,
+    (gamma_device, gamma2_device): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    io: PinnedScratch<'a, f64>,
+    (gamma, gamma2, scale): (&mut [f64], &mut [f64], f64),
+) -> Result<PinnedScratch<'a, f64>> {
+    let (a2, a4) = (gamma.len(), gamma2.len());
+    let io = turn_read!(gpu.stream().download(io, &part(gamma2_device, 0, a4))?)?;
     for (to, from) in gamma2.iter_mut().zip(&io[..a4]) {
         *to += scale * from;
     }
-    let io = turn_read!(gpu.stream().download(io, &part(*gamma_device, 0, a2))?)?;
+    let io = turn_read!(gpu.stream().download(io, &part(gamma_device, 0, a2))?)?;
     for (to, from) in gamma.iter_mut().zip(&io[..a2]) {
         *to += scale * from;
     }

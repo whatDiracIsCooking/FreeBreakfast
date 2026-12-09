@@ -1,0 +1,1485 @@
+//! `fb_mcscf::nac` and the coupling's numerator through
+//! [`gradient::Tenants::coupling`] (tier 4), against
+//! `casscf_nac.json`'s PySCF DF couplings (`docs/casscf_gradient.md`, "The
+//! coupling", "The bars"), the port of
+//! `cpp-final:test/gtest/mcscf_transition_gradient_gpu.cpp`. The plan is
+//! `lagrangian_device.rs`'s: a step that builds the manager's B, and a
+//! probe that per case runs this tree's `solve` to ‖g‖ < 1e-10, puts it in
+//! the reference's canonical orbitals (the core and the virtuals by
+//! [`solve::Tenants::canonicalize`], the active space in the averaged
+//! natural orbitals by descending occupation, PySCF's
+//! `canonicalize(sort=True, cas_natorb=True)`), re-solves the CI there to
+//! 1e-13, and builds H̃ at the weighted RDMs. Then for every ordered pair
+//! (I, J):
+//!
+//! - **no multipliers**: the Lagrangian at the pair's symmetrized
+//!   transition RDMs, a zero mix and zero z, its electronic terms' sum
+//!   against PySCF's `grad_elec_active` (`hellmann_feynman`) to 1e-9
+//!   hartree/bohr (no solve but the CASSCF's and the CI's, whose first
+//!   order the transition terms do not see);
+//! - **g^(IJ)**, [`nac::transition_gradient`] over [`fock::build`]'s at the
+//!   transition RDMs, against `gen_g_hop_active`'s vector by (p, q), in
+//!   magnitude (an orbital's sign flips every element it carries), to 1e-8
+//!   (the CASSCF's convergence, at first order);
+//! - **with the Z-vector** at g^(IJ), solved to [`nac::tolerance`] (1e-10
+//!   times the gap in [1e-2, 1] hartree): the numerator h_IJ against the
+//!   file's `h` to 1e-8 hartree/bohr, and its sum over the atoms under
+//!   1e-9 per component (h_IJ is translation-invariant);
+//! - **the CSF matrix**, [`nac::csf_matrix`], against `C_a (γᵀ − γ) C_aᵀ`
+//!   built on the host from `trans_rdm1` read back to 1e-10 of its largest
+//!   element; that γ against the file's `trans_1`ᵀ in magnitude to 1e-6
+//!   (the C++ tree's RDM bar: the RDMs move with the CI at first order);
+//!   and `½ G[Dᵀ − D]` by `overlap_half_gradient` against the file's `csf`
+//!   to 1e-8 of `total`'s largest, which holds the ½ and the sign against
+//!   PySCF's `_nac_csf`.
+//!
+//! Each comparison with PySCF is up to the one sign s_I s_J the two CI
+//! phases carry, taken from `hellmann_feynman` and held for the pair's `h`
+//! and `csf`. Then, with arbitrary multipliers (zero, and a fixed
+//! pseudo-random z_o, z_c and Θ), each root's Lagrangian less the core-off
+//! call at that root's own RDMs ([`gradient::Tenants::coupling`] at the
+//! pair (I, I) and a zero u) is one array,
+//! the core's own terms and V_nn, for every root and every z, to 1e-10 of
+//! its largest element: the two differ by terms z does not touch. Every
+//! root's energy is held to the file's at 1e-8 first, the canonical
+//! orbitals' energies and the natural occupations at 1e-6, its guards.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::solver::{Solver as CiSolver, Solving};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
+};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, GradientInto};
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::gradient;
+use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::nac;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
+use fb_mcscf::solve::{self, Options};
+use fb_mcscf::zvector::{self, response_tolerance_for};
+
+/// The caller's Z-vector tolerance, scaled by each pair's gap.
+const TOLERANCE: f64 = 1e-10;
+/// The transition terms against `grad_elec_active`, hartree/bohr.
+const TERM_BAR: f64 = 1e-9;
+/// g^(IJ) against `gen_g_hop_active`'s, by (p, q).
+const GRADIENT_BAR: f64 = 1e-8;
+/// h_IJ against the file's, hartree/bohr, and its sum over the atoms.
+const NUMERATOR_BAR: f64 = 1e-8;
+const TRANSLATION_BAR: f64 = 1e-9;
+/// The CSF matrix against the host's, of its largest element; d^CSF
+/// against PySCF's, of the total coupling's largest; the transition 1-RDM
+/// in magnitude.
+const CSF_MATRIX_BAR: f64 = 1e-10;
+const CSF_BAR: f64 = 1e-8;
+const RDM_BAR: f64 = 1e-6;
+/// The core-off call against the root's, of the difference's largest.
+const SELF_BAR: f64 = 1e-10;
+/// The roots against the file's, hartree; the orbitals' energies and
+/// occupations.
+const ENERGY_BAR: f64 = 1e-8;
+const ORBITAL_BAR: f64 = 1e-6;
+/// The CI's relative residual and Davidson iterations.
+const CI_TOLERANCE: f64 = 1e-13;
+const CI_ITERATIONS: usize = 200;
+/// The CASSCF's convergence, the C++ test's.
+const CONV_TOL_GRAD: f64 = 1e-10;
+/// The ring of the manager's passes.
+const RING: usize = 2;
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+fn json(file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(data().join(file)).expect(file)).expect(file)
+}
+
+fn read(file: &str) -> Vec<f64> {
+    fb_io::npy::read_npy(&data().join(file))
+        .expect("the array")
+        .data
+}
+
+fn floats(v: &serde_json::Value) -> Vec<f64> {
+    (v.as_array().expect("numbers").iter())
+        .map(|x| x.as_f64().expect("a number"))
+        .collect()
+}
+
+/// An array of rows, flattened row by row.
+fn rows(v: &serde_json::Value) -> Vec<f64> {
+    (v.as_array().expect("rows").iter())
+        .flat_map(floats)
+        .collect()
+}
+
+fn atoms(v: &serde_json::Value) -> Vec<Atom> {
+    (v.as_array().expect("atoms").iter())
+        .map(|a| {
+            let at = floats(&a["coord"]);
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect()
+}
+
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+/// The largest |a_i − b_i|.
+fn off(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
+/// One ordered pair of the file: bra I, ket J.
+struct Coupling {
+    bra: usize,
+    ket: usize,
+    /// `n_atom × 3`, at `3 A + k`.
+    hellmann_feynman: Vec<f64>,
+    h: Vec<f64>,
+    csf: Vec<f64>,
+    total: Vec<f64>,
+    /// PySCF's `trans_1[p][q] = ⟨I|q†p|J⟩`, row-major.
+    trans_1: Vec<f64>,
+    /// `gen_g_hop_active`'s orbital vector over the file's `pairs`.
+    b: Vec<f64>,
+}
+
+/// One state average of `casscf_nac.json`.
+struct Reference {
+    name: String,
+    molecule: Molecule,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    electrons: (usize, usize),
+    weights: Vec<f64>,
+    energies: Vec<f64>,
+    core_energies: Vec<f64>,
+    virtual_energies: Vec<f64>,
+    occupations: Vec<f64>,
+    /// The start the CASSCF is solved from, in the tree's AO order.
+    start: Vec<f64>,
+    /// The (p, q) of `b`'s elements.
+    pairs: Vec<(usize, usize)>,
+    couplings: Vec<Coupling>,
+}
+
+/// The case `name`, solved from `start`.
+fn reference(name: &str, start: Vec<f64>) -> Reference {
+    let doc = json("casscf_nac.json");
+    let entry = (doc["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    assert_eq!(entry["basis"], "cc-pvdz");
+    assert_eq!(entry["aux_basis"]["name"], "cc-pVDZ-JKFIT");
+    let size = |key: &str| entry[key].as_u64().expect("a size") as usize;
+    let index = |v: &serde_json::Value| v.as_u64().expect("an index") as usize;
+    let orbitals = &entry["orbitals"];
+    let half = size("nelecas") / 2;
+    Reference {
+        name: name.to_owned(),
+        molecule: Molecule::new(atoms(&entry["atoms"]), 0, 1),
+        n_mo: size("nmo"),
+        n_core: size("ncore"),
+        n_act: size("ncas"),
+        electrons: (half, half),
+        weights: floats(&entry["weights"]),
+        energies: floats(&entry["energies"]),
+        core_energies: floats(&orbitals["core_energies"]),
+        virtual_energies: floats(&orbitals["virtual_energies"]),
+        occupations: floats(&orbitals["natural_occupations"]),
+        start,
+        pairs: (entry["pairs"].as_array().expect("pairs").iter())
+            .map(|p| (index(&p[0]), index(&p[1])))
+            .collect(),
+        couplings: (entry["couplings"].as_array().expect("couplings").iter())
+            .map(|c| Coupling {
+                bra: index(&c["bra"]),
+                ket: index(&c["ket"]),
+                hellmann_feynman: rows(&c["hellmann_feynman"]),
+                h: rows(&c["h"]),
+                csf: rows(&c["csf"]),
+                total: rows(&c["total"]),
+                trans_1: rows(&c["rdm"]["trans_1"]),
+                b: floats(&c["b"]["orbital"]),
+            })
+            .collect(),
+    }
+}
+
+/// H₂CO SA-2, from `casscf_start.json`'s orbitals.
+fn formaldehyde() -> Reference {
+    let start = &json("casscf_start.json")["cases"]["h2co_ccpvdz_sa2"];
+    reference(
+        "h2co_ccpvdz_sa2",
+        read(start["c"].as_str().expect("a file")),
+    )
+}
+
+/// The skew H₂CO SA-3 at equal weights, from the same geometry's
+/// converged orbitals at (0.5, 0.3, 0.2), the file's unequal case.
+fn skew() -> Reference {
+    let doc = json("casscf_nac.json");
+    let cases = doc["cases"].as_array().expect("cases");
+    let find = |name: &str| cases.iter().find(|c| c["name"] == name).expect(name);
+    let unequal = find("h2co_skew_ccpvdz_sa3_unequal");
+    assert_eq!(unequal["atoms"], find("h2co_skew_ccpvdz_sa3")["atoms"]);
+    reference(
+        "h2co_skew_ccpvdz_sa3",
+        read(unequal["arrays"]["c"].as_str().expect("a file")),
+    )
+}
+
+/// What every step of the plan reads.
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    /// `T + V`, square.
+    h: Vec<f64>,
+    e_nuc: f64,
+    reference: Reference,
+    alpha: StringSet,
+    beta: StringSet,
+    /// syevd's work, the largest over the CASSCF's orders.
+    lwork: usize,
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    probe: Slot<ProbeOutput>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// The manager's lock and every GPU's.
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let demand = budget.demand();
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            RING,
+            None,
+            (0.0, false, false),
+            (demand.device, demand.pinned),
+            budget,
+        );
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn compute(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// One Lagrangian's results read back: its ω, D, W, the three-center term
+/// and W_PQ.
+struct Evaluated {
+    omega: f64,
+    d: Vec<f64>,
+    w: Vec<f64>,
+    three_center: Vec<f64>,
+    w_pq: Vec<f64>,
+}
+
+/// What the probe read back for one ordered pair, in the file's order.
+struct GotPair {
+    /// The gap E_J − E_I at this tree's roots.
+    gap: f64,
+    /// g^(IJ) over this tree's packed pairs.
+    g: Vec<f64>,
+    /// The CSF matrix, and `trans_rdm1(I, J)` row-major.
+    csf_matrix: Vec<f64>,
+    trans_1: Vec<f64>,
+    /// The Lagrangian at no multipliers, then at the pair's Z-vector.
+    bare: Evaluated,
+    relaxed: Evaluated,
+    residual: f64,
+    tolerance: f64,
+}
+
+/// What the probe read back.
+#[derive(Default)]
+struct Got {
+    energies: Vec<f64>,
+    /// The canonical orbitals' energies and the natural occupations.
+    orbital_energies: Vec<f64>,
+    occupations: Vec<f64>,
+    /// The active orbitals, `n_ao × n_act`.
+    c_act: Vec<f64>,
+    pairs: Vec<GotPair>,
+    /// Per z (zero, then arbitrary) and root: the root's Lagrangian and the
+    /// core-off call at its own RDMs.
+    selves: Vec<(Evaluated, Evaluated)>,
+}
+
+/// The probe's device buffers on gpu0, its scratch's layouts, and what it
+/// read back.
+struct ProbeOutput {
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    h_eff: DeviceBuf<f64>,
+    eri: DeviceBuf<f64>,
+    ppaa: DeviceBuf<f64>,
+    papa: DeviceBuf<f64>,
+    matrices: [DeviceBuf<f64>; 4],
+    pair_matrices: [DeviceBuf<f64>; 4],
+    /// Each pair's g^(IJ).
+    gradients: DeviceBuf<f64>,
+    /// Each pair's z_o and z_c, then the zero z's and the arbitrary one's.
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+    work: DeviceBuf<u8>,
+    fock_scratch: DeviceBuf<f64>,
+    csf_scratch: DeviceBuf<f64>,
+    store: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    start: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    d: DeviceBuf<f64>,
+    w: DeviceBuf<f64>,
+    sets: (DeviceStringSet, DeviceStringSet),
+    sigma: Sigma,
+    response: Sigma,
+    gradient: Option<gradient::Spans>,
+    layouts: Option<Layouts>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+    slab: Vec<f64>,
+    lagrange_store: Vec<f64>,
+    partner: Vec<f64>,
+    got: Got,
+}
+
+/// The layouts of the case's tenants.
+struct Layouts {
+    casscf: solve::Spans,
+    ci: CiSolver,
+    response: Response,
+    zvector: zvector::Spans,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// Upload `host` into `device` from `at` through `staging`.
+fn upload_at(
+    held: &mut Held<'_>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+    at: usize,
+    mut staging: PinnedBuf<f64>,
+) -> Result<PinnedBuf<f64>> {
+    staging[..host.len()].copy_from_slice(host);
+    held.gpu(0)
+        .stream()
+        .upload(&mut part_mut(device, at, host.len()), staging)?
+        .sync()
+}
+
+/// Download the `len` of `device` from `at` through `staging`.
+fn download_at(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    (at, len): (usize, usize),
+    staging: PinnedBuf<f64>,
+) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
+    let staging = held
+        .gpu(0)
+        .stream()
+        .download(staging, &part(device, at, len))?
+        .sync()?;
+    Ok((staging[..len].to_vec(), staging))
+}
+
+/// The eigenvalues of the symmetric `n × n` `a` by descending value and
+/// its eigenvectors as columns, by cyclic Jacobi rotations.
+fn descending_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut a = a.to_vec();
+    let mut v: Vec<f64> = (0..n * n)
+        .map(|at| f64::from(u8::from(at % n == at / n)))
+        .collect();
+    for _ in 0..100 {
+        let off: f64 = (0..n)
+            .flat_map(|p| (0..n).filter(move |&q| q != p).map(move |q| (p, q)))
+            .map(|(p, q)| a[p + n * q].powi(2))
+            .sum();
+        if off < 1e-30 {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p + n * q];
+                if apq == 0.0 {
+                    continue;
+                }
+                let theta = 0.5 * (a[q + n * q] - a[p + n * p]) / apq;
+                let t = theta.signum() / (theta.abs() + theta.hypot(1.0));
+                let (c, s) = (1.0 / t.hypot(1.0), t / t.hypot(1.0));
+                for k in 0..n {
+                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
+                    a[k + n * p] = c * akp - s * akq;
+                    a[k + n * q] = s * akp + c * akq;
+                }
+                for k in 0..n {
+                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
+                    a[p + n * k] = c * apk - s * aqk;
+                    a[q + n * k] = s * apk + c * aqk;
+                }
+                for k in 0..n {
+                    let (vkp, vkq) = (v[k + n * p], v[k + n * q]);
+                    v[k + n * p] = c * vkp - s * vkq;
+                    v[k + n * q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&x, &y| a[y + n * y].total_cmp(&a[x + n * x]));
+    let values = order.iter().map(|&k| a[k + n * k]).collect();
+    let vectors = order
+        .iter()
+        .flat_map(|&k| v[n * k..n * (k + 1)].to_vec())
+        .collect();
+    (values, vectors)
+}
+
+/// A fixed pseudo-random sequence in (−½, ½).
+fn arbitrary(len: usize, seed: u64) -> Vec<f64> {
+    let mut x = seed;
+    (0..len)
+        .map(|_| {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (x >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+        })
+        .collect()
+}
+
+/// The full layout's length of the probe's CI.
+fn ci_dim(s: &Shared) -> usize {
+    s.alpha.count() * s.beta.count()
+}
+
+/// The ordered pairs and the Z-vector slots: one a pair, then the zero z
+/// and the arbitrary one.
+fn slots(r: &Reference) -> usize {
+    r.couplings.len() + 2
+}
+
+impl ProbeOutput {
+    /// At the orbitals in `c`: the active-space integrals, H₀ into the
+    /// sigma, the CI's roots from scratch into `roots`, the weighted RDMs
+    /// and the Fock; the roots' energies, E_core and the staging back.
+    fn point(
+        &mut self,
+        s: &Shared,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        solving: &mut Solving<'_>,
+        staging: PinnedBuf<f64>,
+    ) -> Result<(Vec<f64>, f64, PinnedBuf<f64>)> {
+        let r = &s.reference;
+        let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(&mut self.h_eff, 0, a * a),
+            eri: part_mut(&mut self.eri, 0, a * a * a * a),
+            ppaa: part_mut(&mut self.ppaa, 0, m * m * a * a),
+            papa: part_mut(&mut self.papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (r.n_core, a),
+            s.e_nuc,
+            (&mut self.work, &mut self.slab),
+            &mut into,
+        )?;
+        let (h_eff, staging) = download_at(held, &into.h_eff, (0, a * a), staging)?;
+        let (eri, staging) = download_at(held, &into.eri, (0, a.pow(4)), staging)?;
+        let staging = self
+            .sigma
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, staging)?
+            .sync()?;
+        let block = ci_dim(s) * r.weights.len();
+        let roots = solving.solve(
+            held,
+            &self.sigma,
+            (&self.sets.0, &self.sets.1),
+            (CI_TOLERANCE, CI_ITERATIONS),
+            None,
+            &mut part_mut(&mut self.roots, 0, block),
+        )?;
+        let len = self.rdm_scratch.len();
+        rdm::rdm12(
+            held.gpu(0),
+            (&self.sets.0, &self.sets.1),
+            CiLayout::Full,
+            &r.weights,
+            &part(&self.roots, 0, block),
+            &mut part_mut(&mut self.gamma, 0, a * a),
+            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+            &mut part_mut(&mut self.rdm_scratch, 0, len),
+        )?;
+        let staging = self.fock(s, manager, held, false, e_core, staging)?;
+        Ok((roots.energies, e_core, staging))
+    }
+
+    /// [`fock::build`] at the RDMs in `gamma` and `gamma2`, into the
+    /// averaged matrices or, for a pair, its own.
+    fn fock(
+        &mut self,
+        s: &Shared,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        pair: bool,
+        e_core: f64,
+        staging: PinnedBuf<f64>,
+    ) -> Result<PinnedBuf<f64>> {
+        let r = &s.reference;
+        let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
+        let [inactive, active, generalized, gradient] = match pair {
+            false => &mut self.matrices,
+            true => &mut self.pair_matrices,
+        };
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, gradient.len()),
+        };
+        let integrals = ActiveSpaceInto {
+            h_eff: part_mut(&mut self.h_eff, 0, a * a),
+            eri: part_mut(&mut self.eri, 0, a * a * a * a),
+            ppaa: part_mut(&mut self.ppaa, 0, m * m * a * a),
+            papa: part_mut(&mut self.papa, 0, m * m * a * a),
+        };
+        let (_, staging) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (r.n_core, a),
+            (e_core, &integrals),
+            (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+            (&mut self.fock_scratch, staging),
+            &mut matrices,
+        )?;
+        Ok(staging)
+    }
+}
+
+/// One Lagrangian call's functional: the mix and the pair.
+type Functional<'f> = (&'f [f64], Option<(usize, usize)>);
+
+impl Step<Run> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let r = &s.reference;
+        let o = r.n_core + r.n_act;
+        let calls = [
+            EriManager::active_space_least(&s.dims, (r.n_mo, r.n_act), RING),
+            EriManager::jk_least(&s.dims, (Some(o), 1), (2, RING)),
+            gradient::lagrangian_least(&s.dims, &s.aux, (o, r.n_mo), gpus),
+        ];
+        let (device, pinned) =
+            (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let r = &s.reference;
+        let (m, a, o) = (r.n_mo, r.n_act, r.n_core + r.n_act);
+        gradient::lagrangian_fits(&s.dims, &s.aux, (o, m), budget.gpus(), None)?;
+        let count = Pairs::new(m, r.n_core, a)?.count();
+        let dim = ci_dim(s);
+        let nroots = r.weights.len();
+        let sigma = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
+        let response = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        // The gradient's tenants first, where its manager call takes them.
+        let grad = gradient::Spans::lagrangian(
+            &s.dims,
+            s.basis.natoms() as usize,
+            (m, r.n_core, a),
+            (nroots, dim),
+        );
+        let (d, p) = grad.gpu0();
+        let _: Span<u8> = device.span(d);
+        let _: Span<u8> = pinned.span(p);
+        let lwork = |order| match order <= m {
+            true => Ok(s.lwork),
+            false => Err(Error::config(format!("no syevd at order {order}"))),
+        };
+        let casscf = solve::Spans::new(
+            &mut device,
+            &mut pinned,
+            &s.dims,
+            (&sigma, &s.alpha, &s.beta),
+            (m, r.n_core, a),
+            nroots,
+            lwork,
+        )?;
+        let ci = CiSolver::new(
+            &mut device,
+            &mut pinned,
+            &sigma,
+            (&s.alpha, &s.beta),
+            nroots,
+            lwork,
+        )?;
+        let response_layout = Response::new(
+            &mut device,
+            &mut pinned,
+            &sigma,
+            (&s.alpha, &s.beta),
+            (m, r.n_core, a),
+            (nroots, 1),
+        );
+        let zvector = zvector::Spans::new(&mut device, &mut pinned, count, nroots);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        let slots = slots(r);
+        lock_eri_and_every_gpu(budget);
+        Ok(ProbeOutput {
+            c: budget.device(0, n * m),
+            h: budget.device(0, n * n),
+            gamma: budget.device(0, a * a),
+            gamma2: budget.device(0, a.pow(4)),
+            h_eff: budget.device(0, a * a),
+            eri: budget.device(0, a.pow(4)),
+            ppaa: budget.device(0, m * m * a * a),
+            papa: budget.device(0, m * m * a * a),
+            matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
+            pair_matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
+            gradients: budget.device(0, count * slots),
+            z_o: budget.device(0, count * slots),
+            z_c: budget.device(0, dim * nroots * slots),
+            work: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
+            fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
+            csf_scratch: budget.device(0, nac::scratch_len(n, a, dim)),
+            store: budget.device(0, store_len(n, m, r.n_core, a)),
+            roots: budget.device(0, dim * nroots),
+            start: budget.device(0, dim * nroots),
+            rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            d: budget.device(0, n * n),
+            w: budget.device(0, n * n),
+            sets: (
+                DeviceStringSet::new(budget, 0, &s.alpha),
+                DeviceStringSet::new(budget, 0, &s.beta),
+            ),
+            staging: Some(
+                budget.pinned(
+                    0,
+                    [
+                        n * m,
+                        n * n,
+                        host_len(m, r.n_core, a),
+                        sigma.staging_len(),
+                        dim * nroots,
+                        count,
+                    ]
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0),
+                ),
+            ),
+            sigma,
+            response,
+            gradient: Some(grad),
+            layouts: Some(Layouts {
+                casscf,
+                ci,
+                response: response_layout,
+                zvector,
+            }),
+            strings_staging: Some(budget.pinned(0, strings)),
+            slab: vec![f64::NAN; q * a * m],
+            lagrange_store: vec![f64::NAN; q * o * m],
+            partner: vec![f64::NAN; q * o * m],
+            got: Got::default(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = &s.reference;
+        let (n, m, a, q) = (s.dims.n_ao, r.n_mo, r.n_act, s.dims.n_aux);
+        let nc = r.n_core;
+        let pairs = Pairs::new(m, nc, a)?;
+        let count = pairs.count();
+        let dim = ci_dim(s);
+        let nroots = r.weights.len();
+        let block = dim * nroots;
+        let n_atom = s.basis.natoms() as usize;
+        let manager = &view.read(EriS).manager;
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [(&mut out.sets.0, &s.alpha), (&mut out.sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload_at(held, &s.h, &mut out.h, 0, staging)?;
+        let mut lagrange = (out.gradient.take().expect("the layout is home")).carve(lease)?;
+        let layouts = out.layouts.take().expect("the layouts are home");
+        let mut got = Got::default();
+
+        // This tree's CASSCF, canonical core and virtuals.
+        staging = upload_at(held, &r.start, &mut out.c, 0, staging)?;
+        let mut casscf = layouts.casscf.carve(lease);
+        let options = Options {
+            conv_tol_grad: CONV_TOL_GRAD,
+            ..Options::default()
+        };
+        let solution = casscf.solve(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&out.h, 0, n * n), s.e_nuc, &mut out.work),
+            (&mut out.sigma, &mut out.response),
+            (&out.sets.0, &out.sets.1),
+            (&r.weights, &options),
+            None,
+            (&mut out.c, &mut out.start),
+        )?;
+        got.orbital_energies = vec![0.0; m];
+        casscf.canonicalize(held, &mut out.c, &mut got.orbital_energies)?;
+        // The active space in the averaged natural orbitals, by descending
+        // occupation.
+        let (occupations, u) = descending_eigen(&solution.gamma, a);
+        got.occupations = occupations;
+        let c_act;
+        (c_act, staging) = download_at(held, &out.c, (n * nc, n * a), staging)?;
+        got.c_act = (0..n * a)
+            .map(|at| {
+                let (mu, t) = (at % n, at / n);
+                (0..a).map(|u_| c_act[mu + n * u_] * u[u_ + a * t]).sum()
+            })
+            .collect();
+        staging = upload_at(held, &got.c_act, &mut out.c, n * nc, staging)?;
+        let mut solving = layouts.ci.carve(lease);
+        let e_core;
+        (got.energies, e_core, staging) = out.point(s, manager, held, &mut solving, staging)?;
+
+        // Each ordered pair's g^(IJ), its CSF matrix and trans_rdm1.
+        let len = out.rdm_scratch.len();
+        for (k, coupling) in r.couplings.iter().enumerate() {
+            let (bra, ket) = (coupling.bra, coupling.ket);
+            let gpu = held.gpu(0);
+            rdm::trans_rdm12(
+                gpu,
+                (&out.sets.0, &out.sets.1),
+                CiLayout::Full,
+                &part(&out.roots, bra * dim, dim),
+                &part(&out.roots, ket * dim, dim),
+                &mut part_mut(&mut out.gamma, 0, a * a),
+                &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+                &mut part_mut(&mut out.rdm_scratch, 0, len),
+            )?;
+            staging = out.fock(s, manager, held, true, e_core, staging)?;
+            let gpu = held.gpu(0);
+            nac::transition_gradient(
+                gpu,
+                (m, nc),
+                &part(&out.pair_matrices[0], 0, m * m),
+                &part(&out.pair_matrices[3], 0, count),
+                &mut part_mut(&mut out.gradients, k * count, count),
+            )?;
+            nac::csf_matrix(
+                gpu,
+                (&out.sets.0, &out.sets.1),
+                (
+                    &part(&out.roots, bra * dim, dim),
+                    &part(&out.roots, ket * dim, dim),
+                ),
+                (&part(&out.c, n * nc, n * a), n, a),
+                &mut out.csf_scratch,
+                &mut part_mut(&mut out.d, 0, n * n),
+            )?;
+            rdm::trans_rdm1(
+                gpu,
+                (&out.sets.0, &out.sets.1),
+                CiLayout::Full,
+                &part(&out.roots, bra * dim, dim),
+                &part(&out.roots, ket * dim, dim),
+                &mut part_mut(&mut out.gamma, 0, a * a),
+                &mut part_mut(&mut out.rdm_scratch, 0, len),
+            )?;
+            let (g, csf_matrix, trans_1);
+            (g, staging) = download_at(held, &out.gradients, (k * count, count), staging)?;
+            (csf_matrix, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+            (trans_1, staging) = download_at(held, &out.gamma, (0, a * a), staging)?;
+            let gap = got.energies[ket] - got.energies[bra];
+            got.pairs.push(GotPair {
+                gap,
+                g,
+                csf_matrix,
+                trans_1,
+                bare: Evaluated::empty(),
+                relaxed: Evaluated::empty(),
+                residual: f64::NAN,
+                tolerance: nac::tolerance(TOLERANCE, gap),
+            });
+        }
+
+        // H̃ at the averaged RDMs, the weighted RDMs again first; each
+        // pair's Z-vector at g^(IJ).
+        let mut responding = layouts.response.carve(lease);
+        let mut tenants = layouts.zvector.carve(lease);
+        rdm::rdm12(
+            held.gpu(0),
+            (&out.sets.0, &out.sets.1),
+            CiLayout::Full,
+            &r.weights,
+            &part(&out.roots, 0, block),
+            &mut part_mut(&mut out.gamma, 0, a * a),
+            &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+            &mut part_mut(&mut out.rdm_scratch, 0, len),
+        )?;
+        let mut thetas = Vec::new();
+        {
+            let [inactive, active, generalized, gradient] = &mut out.matrices;
+            let matrices = Matrices {
+                inactive: part_mut(inactive, 0, m * m),
+                active: part_mut(active, 0, m * m),
+                generalized: part_mut(generalized, 0, m * m),
+                gradient: part_mut(gradient, 0, count),
+            };
+            let integrals = ActiveSpaceInto {
+                h_eff: part_mut(&mut out.h_eff, 0, a * a),
+                eri: part_mut(&mut out.eri, 0, a * a * a * a),
+                ppaa: part_mut(&mut out.ppaa, 0, m * m * a * a),
+                papa: part_mut(&mut out.papa, 0, m * m * a * a),
+            };
+            let (hessian, host) = Hessian::new(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                (nc, a),
+                &integrals,
+                (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+                &matrices,
+                (&mut out.store, staging),
+            )?;
+            let diagonal = host[..count].to_vec();
+            staging = host;
+            let tightest = (got.pairs.iter()).fold(TOLERANCE, |t, p| t.min(p.tolerance));
+            let mut relaxed = RelaxedHessian::new(
+                hessian,
+                held,
+                (&out.sigma, &mut out.response),
+                (&out.sets.0, &out.sets.1),
+                (&got.energies, &r.weights, part(&out.roots, 0, block)),
+                (
+                    part(&matrices.inactive, 0, m * m),
+                    part(&integrals.ppaa, 0, m * m * a * a),
+                    part(&integrals.papa, 0, m * m * a * a),
+                ),
+                &mut responding,
+            )?
+            .response_tolerance(response_tolerance_for(tightest));
+            for (k, pair) in got.pairs.iter_mut().enumerate() {
+                let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
+                let solved = tenants.solve(
+                    held,
+                    &mut relaxed,
+                    (&part(&out.gradients, k * count, count), &diagonal),
+                    pair.tolerance,
+                    (
+                        &mut part_mut(&mut out.z_o, k * count, count),
+                        &mut part_mut(&mut out.z_c, k * block, block),
+                    ),
+                    &mut theta,
+                )?;
+                pair.residual = solved.residual;
+                thetas.push(theta);
+            }
+        }
+        // The zero z, and an arbitrary one.
+        let (zero, any) = (r.couplings.len(), r.couplings.len() + 1);
+        let gpu = held.gpu(0);
+        gpu.stream()
+            .zero(&mut part_mut(&mut out.z_o, zero * count, count))?;
+        gpu.stream()
+            .zero(&mut part_mut(&mut out.z_c, zero * block, block))?;
+        staging = upload_at(
+            held,
+            &arbitrary(count, 1),
+            &mut out.z_o,
+            any * count,
+            staging,
+        )?;
+        staging = upload_at(
+            held,
+            &arbitrary(block, 2),
+            &mut out.z_c,
+            any * block,
+            staging,
+        )?;
+        let n_theta = nroots * (nroots - 1) / 2;
+        let zero_theta = vec![0.0; n_theta];
+        let any_theta = arbitrary(n_theta, 3);
+
+        // One Lagrangian at `functional` and the multipliers of `slot`.
+        let mut evaluate = |held: &mut Held<'_>,
+                            staging: PinnedBuf<f64>,
+                            (mix, pair): Functional<'_>,
+                            (slot, theta): (usize, &[f64])|
+         -> Result<(Evaluated, PinnedBuf<f64>)> {
+            let mut three_center = vec![f64::NAN; 3 * n_atom];
+            let mut w_pq = vec![f64::NAN; q * q];
+            match pair {
+                None => lagrange.lagrangian(
+                    manager,
+                    (&s.dims, (&s.basis, &s.aux)),
+                    held,
+                    (part(&out.c, 0, n * m), m),
+                    (nc, a),
+                    (
+                        (&out.sets.0, &out.sets.1),
+                        part(&out.roots, 0, block),
+                        &r.weights,
+                    ),
+                    mix,
+                    (
+                        part(&out.z_o, slot * count, count),
+                        part(&out.z_c, slot * block, block),
+                        theta,
+                    ),
+                    (
+                        part(&out.matrices[0], 0, m * m),
+                        part(&out.ppaa, 0, m * m * a * a),
+                        part(&out.papa, 0, m * m * a * a),
+                    ),
+                    (&mut out.lagrange_store, &mut out.partner),
+                    (&mut out.d, &mut out.w),
+                    GradientInto {
+                        three_center: &mut three_center,
+                        w: &mut w_pq,
+                        exchange: None,
+                    },
+                ),
+                Some(pair) => lagrange.coupling(
+                    manager,
+                    (&s.dims, (&s.basis, &s.aux)),
+                    held,
+                    (part(&out.c, 0, n * m), m),
+                    (nc, a),
+                    (
+                        (&out.sets.0, &out.sets.1),
+                        part(&out.roots, 0, block),
+                        &r.weights,
+                    ),
+                    (pair, mix),
+                    (
+                        part(&out.z_o, slot * count, count),
+                        part(&out.z_c, slot * block, block),
+                        theta,
+                    ),
+                    (
+                        part(&out.matrices[0], 0, m * m),
+                        part(&out.ppaa, 0, m * m * a * a),
+                        part(&out.papa, 0, m * m * a * a),
+                    ),
+                    (&mut out.lagrange_store, &mut out.partner),
+                    (&mut out.d, &mut out.w),
+                    GradientInto {
+                        three_center: &mut three_center,
+                        w: &mut w_pq,
+                        exchange: None,
+                    },
+                ),
+            }?;
+            let (d, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+            let (w, staging) = download_at(held, &out.w, (0, n * n), staging)?;
+            let evaluated = Evaluated {
+                omega: mix.iter().sum::<f64>().round(),
+                d,
+                w,
+                three_center,
+                w_pq,
+            };
+            Ok((evaluated, staging))
+        };
+
+        // Each pair's Lagrangian, bare and at its Z-vector.
+        let none = vec![0.0; nroots];
+        for (k, coupling) in r.couplings.iter().enumerate() {
+            let functional = (&none[..], Some((coupling.bra, coupling.ket)));
+            let (bare, relaxed);
+            (bare, staging) = evaluate(held, staging, functional, (zero, &zero_theta))?;
+            (relaxed, staging) = evaluate(held, staging, functional, (k, &thetas[k]))?;
+            got.pairs[k].bare = bare;
+            got.pairs[k].relaxed = relaxed;
+        }
+        // Each root's Lagrangian and its core-off call, at either z.
+        for (slot, theta) in [(zero, &zero_theta), (any, &any_theta)] {
+            for root in 0..nroots {
+                let one_hot: Vec<f64> = (0..nroots)
+                    .map(|s| f64::from(u8::from(s == root)))
+                    .collect();
+                let (whole, core_off);
+                (whole, staging) = evaluate(held, staging, (&one_hot, None), (slot, theta))?;
+                (core_off, staging) =
+                    evaluate(held, staging, (&none, Some((root, root))), (slot, theta))?;
+                got.selves.push((whole, core_off));
+            }
+        }
+        out.staging = Some(staging);
+        out.got = got;
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+impl Evaluated {
+    fn empty() -> Evaluated {
+        Evaluated {
+            omega: f64::NAN,
+            d: Vec::new(),
+            w: Vec::new(),
+            three_center: Vec::new(),
+            w_pq: Vec::new(),
+        }
+    }
+}
+
+/// The plan over `reference` on gpu0, budgeted and run.
+fn run(reference: Reference) -> Plan<Run> {
+    fb_core_gpu::check_library().unwrap();
+    let place = |stamp: fb_basis::BasisStamp| {
+        stamp
+            .primitive_normalized()
+            .place(&reference.molecule)
+            .unwrap()
+    };
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
+    let charges = fb_integrals_host::v_potential_en::point_charges(&reference.molecule);
+    let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
+    // Both are the packed lower triangle, as the metric's.
+    let mut h = vec![0.0; n * n];
+    for p in 0..n {
+        for r in 0..=p {
+            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
+            h[p + n * r] = v;
+            h[r + n * p] = v;
+        }
+    }
+    let e_nuc = nuclear_repulsion_energy(&reference.molecule);
+    let alpha = StringSet::new(reference.n_act, reference.electrons.0).unwrap();
+    let beta = StringSet::new(reference.n_act, reference.electrons.1).unwrap();
+    let lwork = {
+        let gpu = GpuResources::new(0, 0);
+        let gpu = gpu.lock().unwrap();
+        // The loop's order, and the canonical core's and virtuals'.
+        let virtuals = reference.n_mo - reference.n_core - reference.n_act;
+        let orders = [reference.n_mo, reference.n_core, virtuals].into_iter();
+        let orders = orders.filter(|&k| k > 0);
+        fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
+    };
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            h,
+            e_nuc,
+            reference,
+            alpha,
+            beta,
+            lwork,
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Probe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan
+}
+
+/// One Lagrangian's total gradient, every term contracted on the host as
+/// the gradient steps do, ω V_nn′ included.
+fn total(s: &Shared, got: &Evaluated) -> Vec<f64> {
+    let basis = &s.basis;
+    let molecule = &s.reference.molecule;
+    let charges = fb_integrals_host::v_potential_en::point_charges(molecule);
+    let metric = fb_integrals_host::df_metric_gradient::metric_gradient(&s.aux, &got.w_pq);
+    let overlap = fb_integrals_host::s_overlap_gradient::overlap_gradient(basis, &got.w);
+    let kinetic = fb_integrals_host::t_kinetic_gradient::kinetic_gradient(basis, &got.d);
+    let potential =
+        fb_integrals_host::v_potential_en_gradient::potential_en_gradient(basis, &charges, &got.d);
+    let nuclear = nuclear_repulsion_gradient(molecule);
+    (0..kinetic.len())
+        .map(|i| {
+            kinetic[i] + potential[i] - overlap[i]
+                + got.three_center[i]
+                + metric[i]
+                + got.omega * nuclear[i]
+        })
+        .collect()
+}
+
+/// Every check of the module's list.
+#[allow(clippy::too_many_lines, reason = "the module's list, check by check")]
+fn check(plan: &Plan<Run>) {
+    let s = &plan.bus().shared;
+    let r = &s.reference;
+    let got = &plan.output(Probe).got;
+    let name = &r.name;
+    let (n, m, nc, a) = (s.dims.n_ao, r.n_mo, r.n_core, r.n_act);
+    let pairs = Pairs::new(m, nc, a).unwrap();
+
+    for (root, (e, want)) in got.energies.iter().zip(&r.energies).enumerate() {
+        let missed = (e - want).abs();
+        println!("{name} root {root}: E {e:.12}, off the reference {missed:.2e}");
+        assert!(missed <= ENERGY_BAR, "{name} root {root}'s energy");
+    }
+    let core = &got.orbital_energies[..nc];
+    let virtuals = &got.orbital_energies[nc + a..];
+    for (what, mine, want) in [
+        ("core energies", core, &r.core_energies[..]),
+        ("virtual energies", virtuals, &r.virtual_energies[..]),
+        (
+            "natural occupations",
+            &got.occupations[..],
+            &r.occupations[..],
+        ),
+    ] {
+        let missed = off(mine, want);
+        println!("{name}: {what} off {missed:.2e}");
+        assert!(missed <= ORBITAL_BAR, "{name}: {what}");
+    }
+
+    for (coupling, pair) in r.couplings.iter().zip(&got.pairs) {
+        let (bra, ket) = (coupling.bra, coupling.ket);
+        let label = format!("{name} ({bra}, {ket})");
+        // The transition terms, no multipliers; the pair's sign s_I s_J.
+        let bare = total(s, &pair.bare);
+        let dot: f64 = bare
+            .iter()
+            .zip(&coupling.hellmann_feynman)
+            .map(|(x, y)| x * y)
+            .sum();
+        let sign = if dot < 0.0 { -1.0 } else { 1.0 };
+        let signed = |v: &[f64]| v.iter().map(|x| sign * x).collect::<Vec<f64>>();
+        let missed = off(&bare, &signed(&coupling.hellmann_feynman));
+        println!(
+            "{label}: transition terms off grad_elec_active {missed:.2e} (max {:.2e}, sign {sign})",
+            largest(&coupling.hellmann_feynman)
+        );
+        assert!(missed <= TERM_BAR, "{label}: the transition terms");
+
+        // g^(IJ) by (p, q), in magnitude.
+        let mut worst = 0.0_f64;
+        for (&(p, q), want) in r.pairs.iter().zip(&coupling.b) {
+            let at = pairs.position(p, q).expect("a non-redundant pair");
+            worst = worst.max((pair.g[at].abs() - want.abs()).abs());
+        }
+        assert_eq!(r.pairs.len(), pairs.count(), "every pair in the file");
+        println!(
+            "{label}: g^(IJ) off gen_g_hop_active {worst:.2e} (max {:.2e})",
+            largest(&coupling.b)
+        );
+        assert!(worst <= GRADIENT_BAR, "{label}: g^(IJ)");
+
+        // The numerator with the Z-vector.
+        println!(
+            "{label}: gap {:.6}, Z-vector residual {:.2e} at {:.2e}",
+            pair.gap, pair.residual, pair.tolerance
+        );
+        assert!(pair.residual <= pair.tolerance, "{label}: the residual");
+        let h = total(s, &pair.relaxed);
+        let missed = off(&h, &signed(&coupling.h));
+        println!(
+            "{label}: h_IJ off the file's {missed:.2e} (max {:.2e})",
+            largest(&coupling.h)
+        );
+        assert!(missed <= NUMERATOR_BAR, "{label}: h_IJ");
+        for k in 0..3 {
+            let sum: f64 = (0..h.len() / 3).map(|atom| h[3 * atom + k]).sum();
+            println!("{label}: Σ_A h_IJ[A, {k}] {sum:.2e}");
+            assert!(sum.abs() <= TRANSLATION_BAR, "{label}: h_IJ's translation");
+        }
+
+        // The CSF matrix, its γ and the term it gives.
+        let gamma = &pair.trans_1;
+        let mut host = vec![0.0; n * n];
+        for nu in 0..n {
+            for mu in 0..n {
+                let mut sum = 0.0;
+                for t in 0..a {
+                    for u in 0..a {
+                        // γᵀ − γ at (t, u), γ row-major.
+                        let x = gamma[u * a + t] - gamma[t * a + u];
+                        sum += got.c_act[mu + n * t] * x * got.c_act[nu + n * u];
+                    }
+                }
+                host[mu + n * nu] = sum;
+            }
+        }
+        let missed = off(&pair.csf_matrix, &host);
+        println!(
+            "{label}: CSF matrix off the host's {missed:.2e} (max {:.2e})",
+            largest(&host)
+        );
+        assert!(
+            missed <= CSF_MATRIX_BAR * largest(&host),
+            "{label}: the CSF matrix"
+        );
+        let magnitudes = |v: &[f64]| v.iter().map(|x| x.abs()).collect::<Vec<f64>>();
+        let transposed: Vec<f64> = (0..a * a)
+            .map(|at| coupling.trans_1[(at % a) * a + at / a])
+            .collect();
+        let missed = off(&magnitudes(gamma), &magnitudes(&transposed));
+        println!("{label}: trans_rdm1 off the file's in magnitude {missed:.2e}");
+        assert!(missed <= RDM_BAR, "{label}: trans_rdm1");
+        let csf: Vec<f64> = fb_integrals_host::s_overlap_gradient::overlap_half_gradient(
+            &s.basis,
+            &pair.csf_matrix,
+        )
+        .iter()
+        .map(|g| 0.5 * g)
+        .collect();
+        let missed = off(&csf, &signed(&coupling.csf));
+        println!(
+            "{label}: d^CSF off PySCF's {missed:.2e} (max {:.2e}, total's {:.2e})",
+            largest(&coupling.csf),
+            largest(&coupling.total)
+        );
+        assert!(
+            missed <= CSF_BAR * largest(&coupling.total),
+            "{label}: d^CSF"
+        );
+    }
+
+    // A root's Lagrangian less its core-off call is one array.
+    let differences: Vec<Vec<f64>> = (got.selves.iter())
+        .map(|(whole, core_off)| {
+            let (x, y) = (total(s, whole), total(s, core_off));
+            x.iter().zip(&y).map(|(x, y)| x - y).collect()
+        })
+        .collect();
+    let first = &differences[0];
+    for (at, difference) in differences.iter().enumerate() {
+        let missed = off(difference, first);
+        println!(
+            "{name}: root {} at z {}: the core's own part off the first's {missed:.2e} (max {:.2e})",
+            at % r.weights.len(),
+            at / r.weights.len(),
+            largest(first)
+        );
+        assert!(
+            missed <= SELF_BAR * largest(first),
+            "{name}: the core-off call {at}"
+        );
+    }
+}
+
+/// H₂CO SA-2: both ordered pairs against PySCF's DF couplings.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sa2_coupling_densities_match_pyscf() {
+    check(&run(formaldehyde()));
+}
+
+/// The skew H₂CO SA-3: all six ordered pairs against PySCF's DF couplings.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn skew_formaldehyde_sa3_coupling_densities_match_pyscf() {
+    check(&run(skew()));
+}
