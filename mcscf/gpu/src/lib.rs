@@ -39,6 +39,7 @@ pub mod dynamic_weights;
 pub mod fock;
 pub mod gradient;
 pub mod hessian;
+pub mod nac;
 pub mod orbital_pairs;
 pub mod relaxed_hessian;
 pub mod rotation;
