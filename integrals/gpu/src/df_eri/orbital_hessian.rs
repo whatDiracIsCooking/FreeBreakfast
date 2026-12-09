@@ -115,9 +115,10 @@ impl EriManager {
     /// The `(device, pinned)` bytes of [`Self::orbital_hessian`] and
     /// [`Self::orbital_hessian_product`] at `(n_occ, n_vir)` orbitals and
     /// a ring of `ring`: the larger of each, the build at one aux row and
-    /// the product at one column, each with a ring buffer holding the last
-    /// virtual orbital's row block, `n_occ × n_vir n_occ`, the largest. What
-    /// a plan that calls them hands [`Self::new`] as its `least`.
+    /// the product at one column in either precision, each with a ring
+    /// buffer holding the last virtual orbital's row block, `n_occ × n_vir
+    /// n_occ`, the largest. What a plan that calls them hands
+    /// [`Self::new`] as its `least`.
     ///
     /// ```
     /// use fb_integrals::df_eri::EriManager;
@@ -130,7 +131,9 @@ impl EriManager {
     pub fn orbital_hessian_least((o, v): (usize, usize), ring: usize) -> (usize, usize) {
         let least = largest_block(&cuts((o, v)));
         let b = build_layout((o, v), least, 1);
-        let p = pass_layout((v * o, 0), (1, 1), least, ring, false);
+        // The fp32 product's layout is the fp64 one's with its `f32`
+        // vectors after it.
+        let p = pass_layout((v * o, 0), (1, 1), least, ring, true);
         (b.r.bytes().max(p.r.bytes()), b.p.bytes().max(p.p.bytes()))
     }
 
@@ -231,6 +234,14 @@ impl EriManager {
     /// only rounding. The locks are the caller's, as for
     /// [`Self::build_jk`].
     ///
+    /// With `fp32`, `A U` is the pass's `f32` form, the CPHF's early
+    /// sweeps' (`docs/hessian.md`, "The solver"): the store's rows cast to
+    /// `f32` as they are staged into the ring, so the stream carries half
+    /// the bytes and no `f32` copy of the triangle is held, the columns
+    /// cast once on each GPU, and each row batch's `f32` products folded
+    /// into the fp64 fragment, so an `f32` sum spans one batch; the
+    /// diagonal's term stays fp64.
+    ///
     /// # Errors
     /// `Unsupported` before anything is enqueued when the ERI buffer holds
     /// no row block of one column (the manager was not made with
@@ -266,7 +277,7 @@ impl EriManager {
         (o, v): (usize, usize),
         store: &[f64],
         gap: &Part<'_, f64>,
-        (input, m): (&Part<'_, f64>, usize),
+        (input, m, fp32): (&Part<'_, f64>, usize, bool),
         output: &mut PartMut<'_, f64>,
     ) -> Status {
         let mut state = self
@@ -281,7 +292,7 @@ impl EriManager {
             (o, v),
             store,
             gap,
-            (input, m),
+            (input, m, fp32),
             output,
         )
     }
@@ -351,14 +362,14 @@ pub(super) fn product(
     (o, v): (usize, usize),
     store: &[f64],
     gap: &Part<'_, f64>,
-    (input, m): (&Part<'_, f64>, usize),
+    (input, m, fp32): (&Part<'_, f64>, usize, bool),
     output: &mut PartMut<'_, f64>,
 ) -> Status {
     let n_vo = o * v;
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
     let cuts = cuts((o, v));
     let bytes = |most: usize, k: usize| {
-        let l = pass_layout((n_vo, 0), (1, k), most, depth, false);
+        let l = pass_layout((n_vo, 0), (1, k), most, depth, fp32);
         (l.r.bytes(), l.p.bytes())
     };
     let least = largest_block(&cuts);
@@ -383,7 +394,7 @@ pub(super) fn product(
     let mut c0 = 0;
     while c0 < m {
         let kc = k.min(m - c0);
-        let l = pass_layout((n_vo, 0), (1, kc), most, depth, false);
+        let l = pass_layout((n_vo, 0), (1, kc), most, depth, fp32);
         let st0 = &mut state[GPU0];
         let mut x = st0.buf.tenant(&l.r.span::<f64>(l.xs, l.x_len()));
         let mut y = st0.buf.tenant(&l.r.span::<f64>(l.ys, l.y_len()));
@@ -399,15 +410,15 @@ pub(super) fn product(
         }
         let x_all = part(&x, 0, l.x_len());
         let mut y_all = part_mut(&mut y, 0, l.y_len());
-        pass::<f64>(
-            gpus,
-            state,
-            &[(&[][..], store)],
-            &rows,
-            &l,
-            x_all,
-            &mut y_all,
-        )?;
+        // No row is resident: every GPU streams the host's, cast to `f32`
+        // as they are staged in the fp32 form.
+        if fp32 {
+            let slab = [(&[][..], store)];
+            pass::<f32, f64>(gpus, state, &slab, &rows, &l, x_all, &mut y_all)?;
+        } else {
+            let slab = [(&[][..], store)];
+            pass::<f64, f64>(gpus, state, &slab, &rows, &l, x_all, &mut y_all)?;
+        }
         let gpu0 = &*gpus[GPU0];
         // The diagonal's product into x, which the pass has read, then
         // each column of A U back to U's order onto it.

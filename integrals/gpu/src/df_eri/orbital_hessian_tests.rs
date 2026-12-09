@@ -16,6 +16,16 @@
 //! reduce, and the host's the same: `2 (q + n_vo + 4) ε Σ_c S_rc |x_c|` on
 //! each element of `M x`, the diagonal's one rounding inside it.
 //!
+//! **The fp32 product**, the CPHF's early sweeps': each term `A_rc x_c`
+//! takes three `f32` roundings, `A_rc`'s cast as it is staged, `x_c`'s
+//! cast and the product, and a row batch's `f32` sum over at most `n_vo`
+//! columns, so within `(n_vo + 3) u Σ_c |A_rc| |x_c|`, `u = ε_f32 / 2`
+//! (Higham, Eq. 3.5); `|A_rc| ≤ S_rc`, and the fold into the fp64
+//! fragment, the reduce, the diagonal's fp64 term and the fp64 build are
+//! all under `ε_f32` of that sum. So `(n_vo + 4) ε_f32 Σ_c S_rc |x_c|`.
+//! The product must also leave the fp64 bar somewhere, which shows it ran
+//! in `f32`.
+//!
 //! [`EriManager::orbital_hessian_least`]: super::EriManager::orbital_hessian_least
 
 #![allow(
@@ -127,41 +137,57 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
             .sync()
             .unwrap(),
     );
-    product(
-        (&mut refs, &mut state),
-        DEPTH,
-        (o, v),
-        &store,
-        &part(&d_gap, 0, n_vo),
-        (&part(&d_x, 0, COLUMNS * n_vo), COLUMNS),
-        &mut part_mut(&mut d_y, 0, COLUMNS * n_vo),
-    )
-    .unwrap();
-    let back = budget.pinned::<f64>(GPU0, COLUMNS * n_vo);
-    let y = refs[GPU0]
-        .stream()
-        .download(back, &d_y)
-        .unwrap()
-        .sync()
+    for fp32 in [false, true] {
+        product(
+            (&mut refs, &mut state),
+            DEPTH,
+            (o, v),
+            &store,
+            &part(&d_gap, 0, n_vo),
+            (&part(&d_x, 0, COLUMNS * n_vo), COLUMNS, fp32),
+            &mut part_mut(&mut d_y, 0, COLUMNS * n_vo),
+        )
         .unwrap();
-    // U's order is a + n_vir i; the store's i + n_occ a.
-    let at = |r: usize| (r / o) + v * (r % o);
-    for col in 0..COLUMNS {
-        let xs = &x[col * n_vo..][..n_vo];
-        for r in 0..n_vo {
-            let (mut want, mut mag) = (gap[at(r)] * xs[at(r)], (gap[at(r)] * xs[at(r)]).abs());
-            for c in 0..n_vo {
-                let (a_rc, s_rc) = host_element(&blocks, r.max(c), r.min(c));
-                want += a_rc * xs[at(c)];
-                mag += s_rc * xs[at(c)].abs();
+        let back = budget.pinned::<f64>(GPU0, COLUMNS * n_vo);
+        let y = refs[GPU0]
+            .stream()
+            .download(back, &d_y)
+            .unwrap()
+            .sync()
+            .unwrap();
+        // U's order is a + n_vir i; the store's i + n_occ a.
+        let at = |r: usize| (r / o) + v * (r % o);
+        let mut past_fp64 = false;
+        for col in 0..COLUMNS {
+            let xs = &x[col * n_vo..][..n_vo];
+            for r in 0..n_vo {
+                let d = gap[at(r)] * xs[at(r)];
+                let (mut want, mut mag, mut two) = (d, d.abs(), 0.0);
+                for c in 0..n_vo {
+                    let (a_rc, s_rc) = host_element(&blocks, r.max(c), r.min(c));
+                    want += a_rc * xs[at(c)];
+                    mag += s_rc * xs[at(c)].abs();
+                    two += s_rc * xs[at(c)].abs();
+                }
+                let fp64 = 2.0 * (AUX + n_vo + 4) as f64 * f64::EPSILON * mag;
+                let bar = if fp32 {
+                    (n_vo + 4) as f64 * f64::from(f32::EPSILON) * two + fp64
+                } else {
+                    fp64
+                };
+                let got = y[col * n_vo + at(r)];
+                assert!(
+                    (got - want).abs() <= bar,
+                    "{n_gpus} GPU(s), fp32 {fp32}: (M x)[{r}] of column {col} = {got:e}, \
+                     host {want:e}"
+                );
+                past_fp64 |= (got - want).abs() > fp64;
             }
-            let bar = 2.0 * (AUX + n_vo + 4) as f64 * f64::EPSILON * mag;
-            let got = y[col * n_vo + at(r)];
-            assert!(
-                (got - want).abs() <= bar,
-                "{n_gpus} GPU(s): (M x)[{r}] of column {col} = {got:e}, host {want:e}"
-            );
         }
+        assert!(
+            !fp32 || past_fp64,
+            "{n_gpus} GPU(s): the fp32 product is within the fp64 bar everywhere"
+        );
     }
     println!(
         "{n_gpus} GPU(s) at {room:?}: aux batches of {rows} rows, A within {worst:.2} of its bar"

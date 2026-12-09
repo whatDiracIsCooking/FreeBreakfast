@@ -247,8 +247,8 @@ impl System<'_> {
     /// ([`EriManager::orbital_hessian_product`]), or the product from the
     /// MO store's blocks ([`EriManager::mo_rotation_product`]): the same
     /// M to the rounding, the last two with no J/K pass. `stop`'s fp32
-    /// sweeps are the fitted pass's fp32 pass, or the store's product in
-    /// fp32; the triangle's product has no fp32 form, so it takes none.
+    /// sweeps are each product's fp32 form: the fitted pass's fp32 pass,
+    /// or the triangle's or the store's product in fp32.
     ///
     /// # Errors
     /// [`System::solve`]'s.
@@ -280,7 +280,6 @@ impl System<'_> {
             solver,
         } = self;
         let vo = (*n - *o) * *o;
-        let fp32 = !matches!(product, Product::Triangle(_)) && stop.2;
         let hessian = OrbitalHessian::new((*n, *o), (c_o, c_v), part(&*diagonal, 0, vo), weights);
         let preconditioner = part(&*diagonal, vo, vo);
         solver.solve(
@@ -288,7 +287,7 @@ impl System<'_> {
             step,
             (b, &preconditioner),
             x,
-            (stop.0, stop.1, fp32),
+            stop,
             residuals,
             &mut |held: &mut Held<'_>,
                   columns: &[usize],
@@ -304,7 +303,7 @@ impl System<'_> {
                             (*o, *n - *o),
                             store,
                             &gap,
-                            (input, columns.len()),
+                            (input, columns.len(), fp32),
                             output,
                         );
                     }
