@@ -110,26 +110,55 @@ pub fn host_diagonal(
     out
 }
 
-/// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major: each
-/// `a†_p a_q |K⟩ = s |J⟩` of either spin adds `s c_J c_K` to `γ_pq`.
+/// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major,
+/// [`host_trans_rdm1`] of `c` with itself.
 pub fn host_rdm1(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
+    host_trans_rdm1(alpha, beta, c, c)
+}
+
+/// The spin-summed transition 1-RDM `γ_pq = ⟨bra|E_pq|ket⟩`, `n × n`
+/// row-major: each `a†_p a_q |K⟩ = s |J⟩` of either spin adds
+/// `s bra_J ket_K` to `γ_pq`.
+pub fn host_trans_rdm1(alpha: &StringSet, beta: &StringSet, bra: &[f64], ket: &[f64]) -> Vec<f64> {
     let n = alpha.n_orbitals();
     let nb = beta.count();
     let mut gamma = vec![0.0; n * n];
     for ka in 0..alpha.count() {
         for kb in 0..nb {
-            let ck = c[ka * nb + kb];
+            let ck = ket[ka * nb + kb];
             for r in alpha.replacements(ka) {
                 let j = r.target as usize * nb + kb;
-                gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * ck;
+                gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * bra[j] * ck;
             }
             for r in beta.replacements(kb) {
                 let j = ka * nb + r.target as usize;
-                gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * ck;
+                gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * bra[j] * ck;
             }
         }
     }
     gamma
+}
+
+/// `d_K[pq] = ⟨c|E_pq|K⟩` of determinant `(ka, kb)` into `d`, `n²`, over
+/// K's lists.
+fn one_replacement(
+    alpha: &StringSet,
+    beta: &StringSet,
+    c: &[f64],
+    (ka, kb): (usize, usize),
+    d: &mut [f64],
+) {
+    let n = alpha.n_orbitals();
+    let nb = beta.count();
+    d.fill(0.0);
+    for r in alpha.replacements(ka) {
+        let j = r.target as usize * nb + kb;
+        d[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j];
+    }
+    for r in beta.replacements(kb) {
+        let j = ka * nb + r.target as usize;
+        d[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j];
+    }
 }
 
 /// The state-averaged spin-summed γ and Γ of the `weights.len()` vectors
@@ -159,21 +188,63 @@ pub fn host_rdm12(
         }
         for ka in 0..alpha.count() {
             for kb in 0..nb {
-                d.fill(0.0);
-                for r in alpha.replacements(ka) {
-                    let j = r.target as usize * nb + kb;
-                    d[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j];
-                }
-                for r in beta.replacements(kb) {
-                    let j = ka * nb + r.target as usize;
-                    d[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j];
-                }
+                one_replacement(alpha, beta, c, (ka, kb), &mut d);
                 // d is sparse: only its nonzero rows tu enter Γ.
                 for (tu, &dt) in d.iter().enumerate().filter(|(_, x)| **x != 0.0) {
                     for v in 0..n {
                         for x in 0..n {
                             gamma2[tu * nn + v * n + x] += w * dt * d[x * n + v];
                         }
+                    }
+                }
+            }
+        }
+    }
+    for t in 0..n {
+        for u in 0..n {
+            for x in 0..n {
+                gamma2[((t * n + u) * n + u) * n + x] -= gamma[t * n + x];
+            }
+        }
+    }
+    (gamma, gamma2)
+}
+
+/// The symmetrized transition γ and Γ of `bra` and `ket`, `make_rdm12`'s
+/// convention and order: γ is `½ (host_trans_rdm1(bra, ket) +
+/// host_trans_rdm1(ket, bra))`, and Γ is
+/// `½ Σ_K (b_K[tu] k_K[wv] + k_K[tu] b_K[wv]) − δ_uv γ_tw` with
+/// `b_K[pq] = ⟨bra|E_pq|K⟩` and `k_K` the ket's, built per determinant and
+/// added element by element, where the device takes two gemms over chunks.
+/// New here: the C++ tree held its transition RDMs to PySCF alone.
+pub fn host_trans_rdm12(
+    alpha: &StringSet,
+    beta: &StringSet,
+    bra: &[f64],
+    ket: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let gamma: Vec<f64> = host_trans_rdm1(alpha, beta, bra, ket)
+        .iter()
+        .zip(host_trans_rdm1(alpha, beta, ket, bra))
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect();
+    let mut gamma2 = vec![0.0; nn * nn];
+    let (mut b, mut k) = (vec![0.0; nn], vec![0.0; nn]);
+    for ka in 0..alpha.count() {
+        for kb in 0..beta.count() {
+            one_replacement(alpha, beta, bra, (ka, kb), &mut b);
+            one_replacement(alpha, beta, ket, (ka, kb), &mut k);
+            for tu in 0..nn {
+                let (bt, kt) = (b[tu], k[tu]);
+                if bt == 0.0 && kt == 0.0 {
+                    continue;
+                }
+                for v in 0..n {
+                    for x in 0..n {
+                        gamma2[tu * nn + v * n + x] +=
+                            0.5 * (bt * k[x * n + v] + kt * b[x * n + v]);
                     }
                 }
             }

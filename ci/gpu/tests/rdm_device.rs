@@ -1,7 +1,9 @@
-//! `fb_ci::rdm::rdm12` on GPU 0 (tier 4): the state-averaged γ and Γ
-//! against the host oracle (`oracles/`) on random unit vectors over shapes
-//! of either layout, and against PySCF's `make_rdm12` on
-//! `direct_spin1.json`'s state averages.
+//! `fb_ci::rdm` on GPU 0 (tier 4): `rdm12`'s state-averaged γ and Γ and
+//! the transition RDMs, `trans_rdm1` and `trans_rdm12`, against the host
+//! oracles (`oracles/`) on random unit vectors over shapes of either
+//! layout, and against PySCF's `make_rdm12` on `direct_spin1.json`'s state
+//! averages and its `trans_rdm1` and symmetrized `trans_rdm12` over the
+//! pairs of those vectors (`trans_rdm.json`).
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"): against the
 //! oracle, 1e-12 of the largest element of each, since both sum the same
@@ -19,12 +21,12 @@
 
 mod oracles;
 
-use fb_ci::rdm::{rdm12, scratch_len};
+use fb_ci::rdm::{rdm12, scratch_len, trans_rdm1, trans_rdm12};
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
-use oracles::host_rdm12;
+use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 /// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
@@ -310,4 +312,224 @@ fn rdm12_matches_pyscfs_make_rdm12() {
         }
     }
     assert!(checked >= 5, "every state average: {checked}");
+}
+
+/// The transition RDMs of `bra` and `ket` in `layout` over `alpha` and
+/// `beta`: `trans_rdm1`'s γ^IJ, then `trans_rdm12`'s symmetrized γ and Γ,
+/// read back.
+fn run_trans(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    layout: Layout,
+    (bra, ket): (&[f64], &[f64]),
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let stream = gpu.stream();
+    let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
+    let dev_a = strings(budget, stream, alpha);
+    let dev_b = (!one).then(|| strings(budget, stream, beta));
+    let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
+    let n = alpha.n_orbitals();
+    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
+    let mut gamma1 = budget.device::<f64>(0, n * n);
+    let mut gamma = budget.device::<f64>(0, n * n);
+    let mut gamma2 = budget.device::<f64>(0, n.pow(4));
+    let mut scratch = budget.device::<f64>(0, scratch_len(n, bra.len()));
+    let sets = (&dev_a, dev_b);
+    trans_rdm1(gpu, sets, layout, &bra_d, &ket_d, &mut gamma1, &mut scratch).unwrap();
+    trans_rdm12(
+        gpu,
+        sets,
+        layout,
+        &bra_d,
+        &ket_d,
+        &mut gamma,
+        &mut gamma2,
+        &mut scratch,
+    )
+    .unwrap();
+    (
+        read(budget, stream, &gamma1),
+        read(budget, stream, &gamma),
+        read(budget, stream, &gamma2),
+    )
+}
+
+/// The transition RDMs on random unit vectors in the full layout:
+/// `trans_rdm1` and `trans_rdm12`'s γ and Γ within 1e-12 of the largest
+/// element of the oracles' (the same sums in another order, as for
+/// `rdm12`), over open and closed shells, an empty spin, a full one, a
+/// single orbital, N_α < N_β, CAS(8,8), and 11 orbitals over (5, 4),
+/// whose 152,460 determinants span five pairs of chunks of D. The smaller
+/// shapes' bra with itself too, which is `rdm12`'s at weight 1.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_transition_rdms_match_the_host_oracles() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let shapes = [
+        (4, 2, 2),
+        (6, 3, 2),
+        (5, 0, 2),
+        (5, 5, 3),
+        (1, 1, 0),
+        (6, 2, 3),
+        (8, 4, 4),
+        (11, 5, 4),
+    ];
+    for (n, na, nb) in shapes {
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let dim = alpha.count() * beta.count();
+        let mut state = 3081 + dim as u64;
+        let x = unit_block(dim, 2, &mut state);
+        let (bra, ket) = x.split_at(dim);
+        // The equal pair under 10,000 determinants: the oracle's cost is
+        // the case's.
+        let pairs = [("bra, ket", (bra, ket)), ("bra, bra", (bra, bra))];
+        for (pair, (bra, ket)) in pairs.into_iter().take(if dim < 10_000 { 2 } else { 1 }) {
+            let (gamma1, gamma, gamma2) =
+                run_trans(&budget, &gpu, (&alpha, &beta), Layout::Full, (bra, ket));
+            let want1 = host_trans_rdm1(&alpha, &beta, bra, ket);
+            let (want, want2) = host_trans_rdm12(&alpha, &beta, bra, ket);
+            let what = format!("n {n}, ({na}, {nb}), {pair}");
+            let err = relative(&gamma1, &want1);
+            assert!(err < 1e-12, "{what}: trans_rdm1 off by {err:e}");
+            let err = relative(&gamma, &want);
+            assert!(err < 1e-12, "{what}: gamma off by {err:e}");
+            let err = relative(&gamma2, &want2);
+            assert!(err < 1e-12, "{what}: Gamma off by {err:e}");
+        }
+    }
+}
+
+/// The transition RDMs in the symmetric layout over one set for both
+/// spins: packed swap-symmetric unit vectors against the oracles over the
+/// full ones, within 1e-12 of the largest element. A single orbital, an
+/// empty set, a full one, CAS(4,4) to CAS(10,10).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_symmetric_transition_rdms_match_the_host_oracles() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for (n, e) in [(1, 1), (5, 0), (5, 5), (4, 2), (6, 3), (8, 4), (10, 5)] {
+        let set = StringSet::new(n, e).unwrap();
+        let m = set.count();
+        let mut state = 3081 + m as u64;
+        let mut full = unit_block(m * m, 2, &mut state);
+        for v in full.chunks_mut(m * m) {
+            for a in 0..m {
+                for b in 0..a {
+                    let mean = 0.5 * (v[a * m + b] + v[b * m + a]);
+                    v[a * m + b] = mean;
+                    v[b * m + a] = mean;
+                }
+            }
+            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+            v.iter_mut().for_each(|a| *a /= norm);
+        }
+        let packed = host_pack(m, &full);
+        let (bra, ket) = full.split_at(m * m);
+        let (packed_bra, packed_ket) = packed.split_at(packed.len() / 2);
+        let (gamma1, gamma, gamma2) = run_trans(
+            &budget,
+            &gpu,
+            (&set, &set),
+            Layout::Symmetric,
+            (packed_bra, packed_ket),
+        );
+        let want1 = host_trans_rdm1(&set, &set, bra, ket);
+        let (want, want2) = host_trans_rdm12(&set, &set, bra, ket);
+        let what = format!("n {n}, N {e}");
+        let err = relative(&gamma1, &want1);
+        assert!(err < 1e-12, "{what}: trans_rdm1 off by {err:e}");
+        let err = relative(&gamma, &want);
+        assert!(err < 1e-12, "{what}: gamma off by {err:e}");
+        let err = relative(&gamma2, &want2);
+        assert!(err < 1e-12, "{what}: Gamma off by {err:e}");
+    }
+}
+
+/// Against PySCF: every ordered pair of the CI vectors `direct_spin1.json`
+/// stores (water's two lowest singlets in STO-3G, and each case's ground
+/// state with itself), `trans_rdm1` against the transpose of PySCF's
+/// `trans_rdm1(bra, ket)` and `trans_rdm12`'s γ and Γ against the
+/// symmetrized `trans_rdm12` of `trans_rdm.json`, within 1e-10 on each
+/// element, in the full layout and, the vectors being singlets over
+/// N_α = N_β, packed in the symmetric one. The bar is `rdm12`'s: the
+/// vectors are the stored ones, so the difference is PySCF's summation.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_transition_rdms_match_pyscfs() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let data = |file: &str| -> serde_json::Value {
+        let path = format!("{}/tests/data/{file}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let (stored, trans) = (data("direct_spin1.json"), data("trans_rdm.json"));
+    let mut checked = 0;
+    for (case, want) in stored["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(trans["cases"].as_array().unwrap())
+    {
+        let name = case["name"].as_str().unwrap();
+        assert_eq!(want["name"], case["name"]);
+        let n = case["n_orbitals"].as_u64().unwrap() as usize;
+        let na = case["n_alpha"].as_u64().unwrap() as usize;
+        let set = StringSet::new(n, na).unwrap();
+        assert_eq!(case["n_beta"].as_u64().unwrap() as usize, na, "{name}");
+        let m = set.count();
+        // Each stored root's vector.
+        let mut vectors = std::collections::BTreeMap::new();
+        for average in case["rdm12"].as_array().unwrap() {
+            let x = values(&average["vectors"]);
+            for (root, v) in average["roots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(x.chunks(m * m))
+            {
+                vectors.insert(root.as_u64().unwrap(), v.to_vec());
+            }
+        }
+        for pair in want["pairs"].as_array().unwrap() {
+            let (b, k) = (pair["bra"].as_u64().unwrap(), pair["ket"].as_u64().unwrap());
+            let (bra, ket) = (&vectors[&b], &vectors[&k]);
+            // PySCF's trans_rdm1 is ⟨bra|a†_q a_p|ket⟩ at [p, q]: γ^IJ's
+            // transpose.
+            let pyscf1 = values(&pair["trans_rdm1"]);
+            let want1: Vec<f64> = (0..n * n).map(|i| pyscf1[(i % n) * n + i / n]).collect();
+            let (want, want2) = (values(&pair["rdm1"]), values(&pair["rdm2"]));
+            let full = run_trans(&budget, &gpu, (&set, &set), Layout::Full, (bra, ket));
+            let packed = run_trans(
+                &budget,
+                &gpu,
+                (&set, &set),
+                Layout::Symmetric,
+                (&host_pack(m, bra), &host_pack(m, ket)),
+            );
+            for ((gamma1, gamma, gamma2), layout) in [(&full, "full"), (&packed, "symmetric")] {
+                let what = format!("{name}, roots ({b}, {k}), {layout}");
+                let err = off(gamma1, &want1);
+                assert!(err < 1e-10, "{what}: trans_rdm1 off by {err:e}");
+                let err = off(gamma, &want);
+                assert!(err < 1e-10, "{what}: gamma off by {err:e}");
+                let err = off(gamma2, &want2);
+                assert!(err < 1e-10, "{what}: Gamma off by {err:e}");
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 7, "every pair: {checked}");
 }
