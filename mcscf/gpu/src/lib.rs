@@ -17,7 +17,9 @@
 //! block solve ([`zvector`]), and with dynamic weights
 //! every root's and the correction their response adds to a functional's
 //! mix ([`dynamic_response`]), and a state average's parameter third
-//! derivative along a fixed z as an action ([`third_derivative`]). The
+//! derivative along a fixed z as an action ([`third_derivative`]), and the
+//! eliminated pairs of its roots, their couplings and each root's term
+//! ([`root_rotation`]). The
 //! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
 //! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
@@ -48,6 +50,7 @@ pub mod hessian_explicit;
 pub mod nac;
 pub mod orbital_pairs;
 pub mod relaxed_hessian;
+pub mod root_rotation;
 pub mod rotation;
 pub mod solve;
 pub mod third_derivative;
