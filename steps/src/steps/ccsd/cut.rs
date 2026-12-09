@@ -3,6 +3,7 @@
 //! ([`Cut`], [`Phases`]), and the one layout of each GPU's scratch that
 //! `mem_budget` declares and the body carves ([`Tenants`]).
 
+use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
@@ -23,6 +24,22 @@ pub(crate) struct Cut {
     pub(crate) o: usize,
     pub(crate) v: usize,
 }
+
+/// The residual phase's occupied block the default grant holds, `B̃_vv`
+/// resident, or every active occupied orbital where there are fewer
+/// (`[ccsd] mem_per_gpu`, [`Cut::wide`]). Blocks of one orbital were 58 %
+/// of tetracene's iteration, every orbital in one block 33 % (`docs/ccsd.md`,
+/// "Measured"); eight is a few tasks on any molecule the page serves, and
+/// its bytes grow as `o v²` beside a resident set that grows as `o² v²`.
+pub(crate) const RESIDUAL_BLOCK: usize = 8;
+
+/// The density phase's aux batch the default grant holds, or every aux row
+/// where there are fewer ([`Cut::density_grant`]). A batch's contractions
+/// read the `o² v²` intermediates once whatever its rows, two flops a row
+/// for each eight bytes read: a batch of one row is bound by the memory,
+/// and 128 rows, 32 flops a byte, are past an A100's fp64 ridge, about 13.
+/// A row is about `5 n_mo²` doubles of the phase's scratch.
+pub(crate) const DENSITY_BATCH: usize = 128;
 
 /// The three phases, cut from one grant, the same on every GPU.
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +121,51 @@ impl Cut {
             .max(LadderPhase::least_bytes(q, o, v))
             .max(ResidualPhase::bytes(q, o, v, 1, 1));
         self.resident_bytes().saturating_add(phases as u64)
+    }
+
+    /// The limit an unset `[ccsd] mem_per_gpu` takes past 2 GiB: the least,
+    /// or more where the residual phase's block of [`RESIDUAL_BLOCK`]
+    /// occupied orbitals with `B̃_vv` resident takes more, beside the
+    /// resident tensors. A function of the dimensions alone, never of the
+    /// card (`docs/memory.md`, "Batched only").
+    pub(crate) fn wide(&self) -> u64 {
+        let (q, o, v) = (self.q, self.o, self.v);
+        let residual = ResidualPhase::bytes(q, o, v, o.min(RESIDUAL_BLOCK), v);
+        (self.least()).max(self.resident_bytes().saturating_add(residual as u64))
+    }
+
+    /// The fewest bytes of scratch the density phase batches
+    /// [`DENSITY_BATCH`] aux rows at, every row where there are fewer, at
+    /// or past its least: the step that runs it defaults to them beside its
+    /// resident tensors. The phase's batch is the widest that fits its
+    /// grant, so the bytes are found by bisection over its own cut.
+    pub(crate) fn density_grant(&self) -> u64 {
+        let (q, f, o, v) = (self.q, self.f, self.o, self.v);
+        let batch = q.min(DENSITY_BATCH);
+        let holds = |bytes: usize| {
+            DensityPhase::new(q, f, o, v, bytes).is_ok_and(|phase| phase.batch() >= batch)
+        };
+        let least = DensityPhase::least_bytes(q, f, o, v);
+        if holds(least) {
+            return least as u64;
+        }
+        let (mut lo, mut hi) = (least, least.saturating_mul(2));
+        while !holds(hi) {
+            if hi == usize::MAX {
+                return least as u64;
+            }
+            (lo, hi) = (hi, hi.saturating_mul(2));
+        }
+        // `lo` does not hold and `hi` does.
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if holds(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi as u64
     }
 
     /// The three phases within `limit` bytes of each GPU, beside the
@@ -243,7 +305,7 @@ pub(crate) fn beside_the_grant(shared: &Shared) -> Option<String> {
     }
     let options = shared.options::<CcsdStep>();
     let cut = cut_of(shared).ok()?;
-    let phases = cut.phases(options.grant(cut.least())).ok()?;
+    let phases = cut.phases(options.grant(cut.wide())).ok()?;
     let t = tenants(&cut, &phases, options.diis_space);
     let ring = 8 * (2 * options.diis_space * cut.column());
     Some(format!(

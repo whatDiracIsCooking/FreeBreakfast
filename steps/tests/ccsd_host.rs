@@ -12,6 +12,9 @@
 //! - A `[ccsd] mem_per_gpu` under the least, `InvalidConfig` naming the
 //!   bytes and the resident `t2`'s.
 //! - An unknown key, an `aux_basis` among them, at its line.
+//! - The default `[ccsd] mem_per_gpu` on gly5, whose least is past 2 GiB:
+//!   the residual phase's blocks of 8 occupied orbitals and the density
+//!   phase's batches of 128 aux rows, in `ccsd_lambda` and `ccsd_density`.
 //! - The host buffers past the host cap, `Unsupported` from `ccsd`'s
 //!   `mem_budget` naming their bytes and the cap's, as `--budget-only` is.
 
@@ -20,7 +23,7 @@ mod common;
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{CcsdStep, Config, MainBus, Run, run};
+use fb_steps::{CcsdDensityStep, CcsdLambdaStep, CcsdStep, Config, MainBus, Run, run};
 
 /// `[ccsd]` over `xyz` in `basis` / cc-pVDZ-JKFIT, `molecule` appended to
 /// `[molecule]`, `eri` to `[eri]` and `tables` after them.
@@ -222,6 +225,27 @@ fn a_limit_under_the_least_is_refused() {
         (1, false),
         "{widths:?} {resident:?}"
     );
+}
+
+/// gly5's gradient chain at the default `[ccsd] mem_per_gpu`, 59 active
+/// occupied and 299 virtual orbitals over 1861 aux functions, budgets dry
+/// with no cap: each step's least is past 2 GiB, and the default holds the
+/// residual phase's blocks of 8 occupied orbitals with `B̃_vv` resident and
+/// the density phase's batches of 128 aux rows in `ccsd_lambda` and
+/// `ccsd_density`, where each step's own least runs blocks of 6 and
+/// batches of one row (`docs/ccsd.md`, "Config").
+#[test]
+fn the_default_limit_holds_wide_blocks_on_gly5() {
+    let text = text("gly5.xyz", "cc-pvdz", "", "", "[gradient]\n");
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    let run = run(config, Backing::Dry).expect("gly5's chain budgets dry");
+    let (ccsd, resident) = run.plan.output(CcsdStep).widths();
+    assert_eq!((ccsd[2], resident[1]), (8, true), "{ccsd:?} {resident:?}");
+    let (lambda, _) = run.plan.output(CcsdLambdaStep).widths();
+    assert_eq!(lambda[2], 128, "{lambda:?}");
+    let (density, _) = run.plan.output(CcsdDensityStep).widths();
+    assert_eq!(density[2], 128, "{density:?}");
 }
 
 /// An unknown `[ccsd]` key, an `aux_basis` among them, is refused at its

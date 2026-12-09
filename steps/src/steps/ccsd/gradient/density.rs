@@ -195,7 +195,7 @@ impl Step<MainBus> for CcsdDensityStep {
         let options = shared.options::<CcsdStep>();
         let cut = cut_of(shared)?;
         let least = Phases::least(&cut);
-        let limit = options.grant(least);
+        let limit = options.grant(Phases::wide(&cut));
         if limit < least {
             return Err(Error::config(format!(
                 "[ccsd] mem_per_gpu = {limit} is under the {least} bytes the ccsd_density step's \
