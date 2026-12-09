@@ -63,8 +63,8 @@ fn refused(result: Result<Run>, kind: ErrorKind, holds: &[&str]) -> Error {
 
 /// Water's plan at the table's defaults budgets dry: the chain to the SCF,
 /// `mo_store` and `ccsd`; oxygen's 1s frozen; every phase in one block,
-/// `B̃_vv` resident; each GPU's scratch, the heap's amplitudes and slabs
-/// charged. The report's lines are `steps/tests/data/dry_reports.txt`'s.
+/// `B̃_vv` held on the device; each GPU's scratch, the heap's amplitudes
+/// and slabs charged. The report's lines are `steps/tests/data/dry_reports.txt`'s.
 #[test]
 fn waters_plan_budgets_with_the_core_frozen() {
     let run = dry("").expect("water's CCSD budgets");
@@ -78,8 +78,9 @@ fn waters_plan_budgets_with_the_core_frozen() {
         .map(|r| (r.gpu, r.kind == Kind::Pinned))
         .collect();
     assert_eq!(regions, [(0, false), (0, true)], "gpu0's device and pinned");
-    // t2, 4² 19² doubles, and B̃_vv, 116 × 19², are among the heap's.
-    assert!(ledger.heap_total() >= 8 * (16 * 361 + 116 * 361));
+    // t2, 4² 19² doubles, and B̃_vo, 116 × 19 × 4, are among the heap's;
+    // B̃_vv, held on the device, has no host slab.
+    assert!(ledger.heap_total() >= 8 * (16 * 361 + 116 * 76));
 }
 
 /// A doublet is refused at setup, `Unsupported` at `[molecule]`'s spin
@@ -230,10 +231,12 @@ fn a_limit_under_the_least_is_refused() {
 /// gly5's gradient chain at the default `[ccsd] mem_per_gpu`, 59 active
 /// occupied and 299 virtual orbitals over 1861 aux functions, budgets dry
 /// with no cap: each step's least is past 2 GiB, and the default holds the
-/// residual phase's blocks of 8 occupied orbitals with `B̃_vv` resident and
-/// the density phase's batches of 128 aux rows in `ccsd_lambda` and
-/// `ccsd_density`, where each step's own least runs blocks of 6 and
-/// batches of one row (`docs/ccsd.md`, "Config").
+/// residual phase's blocks of 8 occupied orbitals with `B̃_vv` held on the
+/// device beside it, 13 at the bytes that hold 8 since gpu0's update
+/// shares the phase's scratch and is the larger, and the density phase's
+/// batches of 128 aux rows in `ccsd_lambda` and `ccsd_density`, where each
+/// step's own least runs blocks of 6 and batches of one row
+/// (`docs/ccsd.md`, "Config").
 #[test]
 fn the_default_limit_holds_wide_blocks_on_gly5() {
     let text = text("gly5.xyz", "cc-pvdz", "", "", "[gradient]\n");
@@ -241,7 +244,7 @@ fn the_default_limit_holds_wide_blocks_on_gly5() {
     config.output = None;
     let run = run(config, Backing::Dry).expect("gly5's chain budgets dry");
     let (ccsd, resident) = run.plan.output(CcsdStep).widths();
-    assert_eq!((ccsd[2], resident[1]), (8, true), "{ccsd:?} {resident:?}");
+    assert_eq!((ccsd[2], resident[1]), (13, true), "{ccsd:?} {resident:?}");
     let (lambda, _) = run.plan.output(CcsdLambdaStep).widths();
     assert_eq!(lambda[2], 128, "{lambda:?}");
     let (density, _) = run.plan.output(CcsdDensityStep).widths();
@@ -261,8 +264,9 @@ fn an_unknown_key_is_refused() {
 }
 
 /// Benzene's amplitudes and host slabs, 15 active occupied and 93
-/// virtual orbitals over cc-pVDZ-JKFIT, near 100 MB, past a host cap of
-/// 48 MiB that the MO store, near 30 MB, is under: `ccsd`'s `mem_budget`
+/// virtual orbitals over cc-pVDZ-JKFIT, near 45 MB on one GPU, where
+/// `B̃_vv` is held on the device and has no host slab, past a host cap of
+/// 40 MiB that the MO store, near 33 MB, is under: `ccsd`'s `mem_budget`
 /// refuses them, `Unsupported`, naming the bytes and the cap's, before
 /// the budget's table would.
 #[test]
@@ -270,7 +274,7 @@ fn host_buffers_past_the_host_cap_are_refused() {
     let text = text("benzene.xyz", "cc-pvdz", "", "", "");
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    config.resources.host_cap_mib = Some(48);
+    config.resources.host_cap_mib = Some(40);
     refused(
         run(config, Backing::Dry),
         ErrorKind::Unsupported,
@@ -278,7 +282,7 @@ fn host_buffers_past_the_host_cap_are_refused() {
             "the ccsd step's amplitudes and host buffers take",
             &format!(
                 "bytes of the host heap, past the host cap's {}",
-                48u64 << 20
+                40u64 << 20
             ),
         ],
     );

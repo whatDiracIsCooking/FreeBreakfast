@@ -1,7 +1,8 @@
 //! `fb_cc::ccsd::dress`'s phase on GPU 0 (tier 4), over a seeded MO store
 //! and `t1`: every dressed slab and F̃ against the host's dense dressing,
-//! `t1 = 0` against the store's blocks unpacked, and the narrowest batch
-//! on two logical GPUs of one card against the widest one-GPU run.
+//! `t1 = 0` against the store's blocks unpacked, the narrowest batch on
+//! two logical GPUs of one card against the widest one-GPU run, and
+//! `B̃_vv` written into a device copy against the host slab.
 
 #![allow(
     clippy::disallowed_methods,
@@ -13,7 +14,7 @@ use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed};
 use fb_core_gpu::budget::{Backing, Caps, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::device::{ForkStream, GpuResources, part_mut};
 use fb_core_gpu::flow::fan_out;
 
 /// Frozen, active occupied and virtual orbitals, and aux rows.
@@ -185,6 +186,18 @@ fn slabs(rows: &[Vec<f64>]) -> [Vec<f64>; 4] {
 /// each share on its own thread: the four slabs and F̃. Every buffer
 /// starts as NaN, so an element no task writes reads NaN.
 fn run(grant: usize, n_gpus: usize, p: &Problem, t1: &[f64]) -> ([Vec<f64>; 4], Vec<f64>, usize) {
+    run_into(grant, n_gpus, p, t1, false)
+}
+
+/// [`run`], with `B̃_vv` written into a device copy on each GPU when
+/// `on_device`, and the slab read back from GPU 0's copy.
+fn run_into(
+    grant: usize,
+    n_gpus: usize,
+    p: &Problem,
+    t1: &[f64],
+    on_device: bool,
+) -> ([Vec<f64>; 4], Vec<f64>, usize) {
     let phase = DressPhase::new(N_AUX, ORBITALS, grant).unwrap();
     let devices = vec![0; n_gpus];
     let caps = Caps::read(&devices, &vec![None; n_gpus], None, Backing::Real).unwrap();
@@ -195,6 +208,7 @@ fn run(grant: usize, n_gpus: usize, p: &Problem, t1: &[f64]) -> ([Vec<f64>; 4], 
     let gpus: Vec<_> = (0..n_gpus).map(|k| GpuResources::new(k, 0)).collect();
     let lens = phase.host_lens();
     let mut host: Vec<Vec<f64>> = lens.iter().map(|&l| vec![f64::NAN; l]).collect();
+    let mut vv_of_gpu0 = None;
     {
         let [oo, vo, ov, vv, shares] = &mut host[..] else {
             unreachable!()
@@ -217,14 +231,24 @@ fn run(grant: usize, n_gpus: usize, p: &Problem, t1: &[f64]) -> ([Vec<f64>; 4], 
                     .fill(&mut scratch, 0xFF)
                     .unwrap();
                 let staging = budget.pinned::<f64>(k, phase.staging_len());
-                (k, gpu, scratch, staging)
+                let d_vv = on_device.then(|| {
+                    let mut d = budget.device::<f64>(k, lens[3]);
+                    gpu.lock().unwrap().stream().fill(&mut d, 0xFF).unwrap();
+                    (d, budget.pinned::<f64>(k, lens[3]))
+                });
+                (k, gpu, scratch, staging, d_vv)
             })
             .collect();
         let store = [&p.store[0][..], &p.store[1][..], &p.store[2][..]];
         let out = &out;
-        fan_out(work, |(k, gpu, mut scratch, staging)| {
+        let device_vv = fan_out(work, |(k, gpu, mut scratch, staging, d_vv)| {
             let held = gpu.lock().unwrap();
             let ring = ForkStream::new(0);
+            let (mut d, down) = match d_vv {
+                Some((d, down)) => (Some(d), Some(down)),
+                None => (None, None),
+            };
+            let len = lens[3];
             phase.run_share(
                 (k, n_gpus),
                 &held,
@@ -234,10 +258,22 @@ fn run(grant: usize, n_gpus: usize, p: &Problem, t1: &[f64]) -> ([Vec<f64>; 4], 
                 t1,
                 &mut scratch,
                 out,
+                d.as_mut().map(|d| part_mut(d, 0, len)),
             )?;
-            Ok(())
+            match (d, down) {
+                (Some(d), Some(down)) => {
+                    Ok(Some(held.stream().download(down, &d)?.sync()?.to_vec()))
+                }
+                _ => Ok(None),
+            }
         })
         .unwrap();
+        if let Some(Some(vv)) = device_vv.into_iter().next() {
+            vv_of_gpu0 = Some(vv);
+        }
+    }
+    if let Some(vv) = vv_of_gpu0 {
+        host[3] = vv;
     }
     let n = ORBITALS.0 + ORBITALS.1 + ORBITALS.2;
     let mut fock = vec![f64::NAN; n * n];
@@ -374,4 +410,29 @@ fn the_narrowest_batch_on_two_gpus_is_the_widest_one_gpu_run() {
         err <= bar,
         "F̃ narrowest against widest: {err:e} against {bar:e}"
     );
+}
+
+/// `B̃_vv` written by the phase into a device copy, on one GPU at the
+/// widest batch and at one aux row a batch, is the host slab the same run
+/// writes otherwise, exactly: the same permute of the same rows, into a
+/// strided block of the copy rather than the staging. The three host
+/// slabs and F̃ are the host run's exactly too.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn b_vv_on_the_device_is_the_host_slab() {
+    let p = problem();
+    for grant in [usize::MAX, DressPhase::least_bytes(N_AUX, ORBITALS)] {
+        let (host, host_fock, _) = run(grant, 1, &p, &p.t1);
+        let (device, device_fock, width) = run_into(grant, 1, &p, &p.t1, true);
+        for (name, (a, b)) in ["oo", "vo", "ov", "vv"]
+            .iter()
+            .zip(device.iter().zip(&host))
+        {
+            assert!(
+                a == b,
+                "{name} at batches of {width}: the device run's is not the host's"
+            );
+        }
+        assert!(device_fock == host_fock, "F̃ at batches of {width}");
+    }
 }

@@ -16,6 +16,7 @@
 //! after the GPU's last enqueue (`fb_core_gpu::turn_read!`); the phases'
 //! rings wait on their own copies inside them.
 
+use fb_cc::ccsd::Vv;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{part, split_at_mut};
@@ -200,7 +201,7 @@ impl Context<'_> {
                 ring,
                 staging,
                 landing,
-                exchanged,
+                Vv::Host(exchanged),
                 &l2d,
                 &mut on.phases,
                 &mut tasks,

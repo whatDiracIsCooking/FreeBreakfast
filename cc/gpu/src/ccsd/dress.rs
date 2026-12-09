@@ -1,10 +1,12 @@
 //! The dress phase (`docs/ccsd.md`, "The phases"): the MO store's blocks
 //! carried through the similarity transform by `exp(T1)` a batch of aux
 //! rows at a time, `B̃_Q = (1 − t) B_Q (1 + t)` ("The dressing"), into the
-//! host slabs the ladder and residual phases read, and each batch's share
-//! of `G̃ − 𝒯(G)` for the dressed Fock matrix ("The dressed Fock matrix"):
-//! [`DressPhase`] and its host's ends, [`Dressed`] and
-//! [`DressPhase::fock`]. Written from the safe wrappers alone.
+//! host slabs the ladder and residual phases read, or `B̃_vv` into the
+//! caller's device copy, and each batch's share of `G̃ − 𝒯(G)` for the
+//! dressed Fock matrix ("The dressed Fock matrix"): [`DressPhase`] and its
+//! host's ends, [`Dressed`] and [`DressPhase::fock`]; and `B̃_vv`'s host
+//! slab up to a device copy ([`DressPhase::upload_vv`]). Written from the
+//! safe wrappers alone.
 
 use std::ops::DerefMut;
 use std::sync::{Mutex, PoisonError};
@@ -13,7 +15,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, lt};
 use fb_core_gpu::device::{
-    DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Ring, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, PartMut, Ring,
+    part, part_mut, split_at_mut,
 };
 
 use crate::{Block, contract, permute};
@@ -70,7 +73,8 @@ pub struct DressPhase {
 /// [`run_share`](DressPhase::run_share), each batch's elements by its task
 /// alone: the four slabs of `docs/ccsd.md`, "The phases", aux-fastest over
 /// the active occupied orbitals (`o`) and the virtuals (`v`), and every
-/// batch's share of `G̃ − 𝒯(G)`.
+/// batch's share of `G̃ − 𝒯(G)`. `vv` is not written by a share that
+/// writes `B̃_vv` on its device instead.
 #[derive(Debug)]
 pub struct Dressed<'a> {
     /// `B̃_Q,ki` at `Q + n_aux (k + o i)`.
@@ -234,7 +238,10 @@ impl DressPhase {
     /// doubles and `staging` [`staging_len`](DressPhase::staging_len);
     /// neither's contents on entry are read, and the staging is handed
     /// back. `out`'s slices are [`host_lens`](DressPhase::host_lens) long,
-    /// and only the share's batches' elements of them are written.
+    /// and only the share's batches' elements of them are written. With
+    /// `vv`, the caller's `B̃_vv` on this GPU in `out.vv`'s layout, the
+    /// share's rows of `B̃_vv` are written there instead and stay on the
+    /// device: `out.vv` is not read or written, and may be empty.
     ///
     /// The staging is a ring of one on `ring`, a stream of its own, forked
     /// from the GPU's stream behind what last read the device end and
@@ -258,6 +265,10 @@ impl DressPhase {
         eq!(self.device_len(), scratch.len()) && eq!(self.staging_len(), staging.len()),
         "the scratch and the staging are what the phase declared"
     )]
+    #[debug_requires(
+        vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
+        "a device B_vv is n_aux × n_vir × n_vir"
+    )]
     #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -269,6 +280,7 @@ impl DressPhase {
         t1: &[f64],
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &Mutex<Dressed<'_>>,
+        mut vv: Option<PartMut<'_, f64>>,
     ) -> Result<H> {
         let (k, n_gpus) = share;
         let (q, w) = (self.n_aux, self.width);
@@ -385,8 +397,16 @@ impl DressPhase {
                     v * v,
                 ),
             ];
+            // B̃_vv's rows into the caller's device copy, where given: the
+            // three host slabs alone come down.
+            let slabs = if vv.is_some() { 3 } else { 4 };
+            if let Some(vv) = vv.as_mut() {
+                let (from, block, _) = &lay[3];
+                let to = Block::of(&[v, v, q], &[0, 0, q0], &[v, v, m]);
+                permute(gpu, 1.0, (*from, block), 0.0, (vv, &to))?;
+            }
             let mut at = 0;
-            for (from, block, pairs) in &lay {
+            for (from, block, pairs) in &lay[..slabs] {
                 let to = Block::whole(block.dims());
                 permute(
                     gpu,
@@ -440,7 +460,7 @@ impl DressPhase {
                 let mut from = 0;
                 for (slab, (_, _, pairs)) in [&mut **oo, &mut **vo, &mut **ov, &mut **vv]
                     .into_iter()
-                    .zip(&lay)
+                    .zip(&lay[..slabs])
                 {
                     for pair in 0..*pairs {
                         slab[q0 + q * pair..][..m].copy_from_slice(&host[from + m * pair..][..m]);
@@ -450,6 +470,45 @@ impl DressPhase {
                 shares[p * sq..][..sq].copy_from_slice(&host[from..][..sq]);
             }
             staging = Ring::Home(host);
+        }
+        staging.home()
+    }
+
+    /// `B̃_vv`'s host slab, [`Dressed::vv`] as every GPU's
+    /// [`run_share`](DressPhase::run_share) left it, up into `to`, this
+    /// GPU's device copy in the same layout, through `staging` a run of
+    /// its length at a time: the copy over several GPUs, whose shares
+    /// each wrote their batches' rows of the slab alone.
+    ///
+    /// The staging is a ring of one on `ring`, as
+    /// [`run_share`](DressPhase::run_share)'s is: the first run's upload is
+    /// forked from the GPU's stream behind what last read `to`, the rest
+    /// go up behind it on `ring`, each joined back into the GPU's stream,
+    /// and the host waits on one copy before it rewrites the buffer and
+    /// on the last before it hands the buffer back (`docs/gpu_layer.md`,
+    /// "The runtime").
+    ///
+    /// # Errors
+    /// An enqueue's failure, or a fault a wait on the staging's copy
+    /// surfaces; the staging is then leaked.
+    #[debug_requires(
+        eq!(vv.len(), self.host_lens()[3]) && eq!(to.len(), vv.len()),
+        "B_vv and its device copy are n_aux × n_vir × n_vir"
+    )]
+    #[debug_requires(lt!(0, HostSlice::len(&staging)), "the staging holds a double")]
+    pub fn upload_vv<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: H,
+        vv: &[f64],
+        to: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<H> {
+        let len = HostSlice::len(&staging);
+        let mut staging = Ring::Home(staging);
+        for (p, run) in vv.chunks(len).enumerate() {
+            let dst = &mut part_mut(to, p * len, run.len());
+            staging = Ring::upload(gpu.stream(), ring, staging.fill(run)?, dst, p == 0)?;
         }
         staging.home()
     }

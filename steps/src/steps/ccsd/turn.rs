@@ -23,7 +23,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, Spins};
 
 use super::buffers::{
-    Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_fock, home, sum_on_gpu0, up_at,
+    Gpu0, OnGpu, Work, b_vv, carve, carve_gpu0, energy_and_phi, fill_fock, home, sum_on_gpu0, up_at,
 };
 use super::cut::{Cut, Phases, tenants};
 use super::scopes::everywhere;
@@ -236,6 +236,7 @@ impl Context<'_> {
             stage.end([gpu.stream()])?;
             let stage = scope!("ladder");
             let x = part(&on.amps, 0, l2);
+            let b_vv = b_vv(p.held, &on.vv, vv);
             let staging = home(&mut on.h_ladder)?;
             on.h_ladder = Some(match to {
                 Some(mut omega) => (p.ladder).run_share_into(
@@ -243,7 +244,7 @@ impl Context<'_> {
                     gpu,
                     ring,
                     staging,
-                    vv,
+                    b_vv,
                     &x,
                     &mut on.phases,
                     &mut omega,
@@ -255,7 +256,7 @@ impl Context<'_> {
                         ring,
                         staging,
                         home(&mut on.h_landing)?,
-                        vv,
+                        b_vv,
                         &x,
                         &mut on.phases,
                         &mut tasks,
@@ -272,7 +273,7 @@ impl Context<'_> {
                 gpu,
                 ring,
                 home(&mut on.h_residual)?,
-                vv,
+                b_vv,
                 (&x, &on.u),
                 (&on.g, &block(4), &block(7), &block(5)),
                 (&block(0), &block(1), &block(2), &block(3)),

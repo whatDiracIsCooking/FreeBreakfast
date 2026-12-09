@@ -3,7 +3,8 @@
 //! of `steps/tests/data/ccsd_dense.py`'s `residuals`, over seeded dressed
 //! blocks, `t2`, `u` and Fock blocks: every placement's Ŝ and `Ω_i^a`
 //! (the widest one-GPU run, blocks of one and two orbitals, `B̃_vv`
-//! streamed, two logical GPUs of one card) within the term's rounding and
+//! streamed or read in place from a device copy, two logical GPUs of one
+//! card) within the term's rounding and
 //! each against the widest run; the start's energy against
 //! `fb_mp2::PairPhase`'s on the same slab; the update, `u`, Φ and the
 //! energy against the host's; and a grant a byte under the least refused.
@@ -27,10 +28,11 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
 use fb_core_gpu::flow::fan_out;
 use fb_mp2::PairPhase;
 
@@ -407,15 +409,20 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
                 let mut out = budget.device::<f64>(k, phase.out_len());
                 h.stream().fill(&mut scratch, 0xFF).unwrap();
                 h.stream().fill(&mut out, 0xFF).unwrap();
-                let staging = budget.pinned::<f64>(k, phase.staging_len());
+                let staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
                 let down = budget.pinned::<f64>(k, phase.out_len());
-                (k, h, r, ring, scratch, out, staging, down)
+                // In place, B̃_vv's copy on this GPU.
+                let d_vv = (phase.vir_width() == 0).then(|| upload(&budget, k, h.stream(), &x.vv));
+                (k, h, r, ring, scratch, out, staging, down, d_vv)
             })
             .collect();
-        let vv = &x.vv;
         let shares = fan_out(
             work,
-            |(k, h, r, ring, mut scratch, mut out, staging, down)| {
+            |(k, h, r, ring, mut scratch, mut out, staging, down, d_vv)| {
+                let vv = match &d_vv {
+                    Some(d) => Vv::Device(part(d, 0, d.len())),
+                    None => Vv::Host(&x.vv),
+                };
                 let staging = phase.run_share(
                     (k, n),
                     h,
@@ -448,6 +455,8 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
     assert_within("widest: Ω1", &r1_one, &r1_ref, (&r1_abs, r1_issue), 1.0);
 
     let cut = |w, nv| ResidualPhase::new(q, o, v, ResidualPhase::bytes(q, o, v, w, nv)).unwrap();
+    let in_place =
+        |w| ResidualPhase::in_place(q, o, v, ResidualPhase::bytes(q, o, v, w, 0)).unwrap();
     let placements = [
         (cut(2, v), 1, (2, v)),
         (cut(1, v), 1, (1, v)),
@@ -455,6 +464,8 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
         (cut(1, 2), 1, (1, 2)),
         (widest, 2, (o, v)),
         (cut(1, 1), 2, (1, 1)),
+        (in_place(2), 1, (2, 0)),
+        (in_place(1), 2, (1, 0)),
     ];
     for (phase, n, (w, nv)) in placements {
         assert_eq!(

@@ -192,6 +192,7 @@ pub(super) fn densities(
             t1,
             &mut s,
             &dressed,
+            None,
         )?;
         on.h_dress = Some(back);
         let (h_amps, h_lam) = turn_read!(amps.join(lam)?)?;

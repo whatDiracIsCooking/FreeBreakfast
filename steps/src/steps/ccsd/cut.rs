@@ -41,12 +41,16 @@ pub(crate) const RESIDUAL_BLOCK: usize = 8;
 /// A row is about `5 n_mo²` doubles of the phase's scratch.
 pub(crate) const DENSITY_BATCH: usize = 128;
 
-/// The three phases, cut from one grant, the same on every GPU.
+/// The three phases, cut from one grant, the same on every GPU, and
+/// whether `B̃_vv` is held on every GPU beside them through the turn: the
+/// dress phase writes it there and the ladder and residual phases read it
+/// in place (`docs/ccsd.md`, "The phases").
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Phases {
     pub(crate) dress: DressPhase,
     pub(crate) ladder: LadderPhase,
     pub(crate) residual: ResidualPhase,
+    pub(crate) held: bool,
 }
 
 impl Phases {
@@ -100,6 +104,11 @@ impl Cut {
         (turn, turn + o + v + q * o * v)
     }
 
+    /// `n_aux v²`, the doubles of `B̃_vv`.
+    pub(crate) fn vv_len(&self) -> usize {
+        self.q * self.v * self.v
+    }
+
     /// The bytes of the resident `t2`, which the refusal names.
     pub(crate) fn t2_bytes(&self) -> u64 {
         8 * self.l2() as u64
@@ -124,14 +133,21 @@ impl Cut {
     }
 
     /// The limit an unset `[ccsd] mem_per_gpu` takes past 2 GiB: the least,
-    /// or more where the residual phase's block of [`RESIDUAL_BLOCK`]
-    /// occupied orbitals with `B̃_vv` resident takes more, beside the
-    /// resident tensors. A function of the dimensions alone, never of the
-    /// card (`docs/memory.md`, "Batched only").
+    /// or more where `B̃_vv` held beside the resident tensors with the
+    /// residual phase's block of [`RESIDUAL_BLOCK`] occupied orbitals
+    /// reading it in place, and the dress phase's least, take more. The
+    /// ladder's least in place, a tile of `v²` and `2 o²` of slices, is
+    /// under the residual block's `X`, `w o v²`. A function of the
+    /// dimensions alone, never of the card (`docs/memory.md`, "Batched
+    /// only").
     pub(crate) fn wide(&self) -> u64 {
-        let (q, o, v) = (self.q, self.o, self.v);
-        let residual = ResidualPhase::bytes(q, o, v, o.min(RESIDUAL_BLOCK), v);
-        (self.least()).max(self.resident_bytes().saturating_add(residual as u64))
+        let (q, f, o, v) = (self.q, self.f, self.o, self.v);
+        let residual = ResidualPhase::bytes(q, o, v, o.min(RESIDUAL_BLOCK), 0);
+        let phases = residual.max(DressPhase::least_bytes(q, (f, o, v)));
+        let held = (8 * self.vv_len())
+            .next_multiple_of(64)
+            .saturating_add(phases);
+        (self.least()).max(self.resident_bytes().saturating_add(held as u64))
     }
 
     /// The fewest bytes of scratch the density phase batches
@@ -169,7 +185,10 @@ impl Cut {
     }
 
     /// The three phases within `limit` bytes of each GPU, beside the
-    /// resident tensors.
+    /// resident tensors: `B̃_vv` held beside them and the ladder and
+    /// residual phases cut in place where the rest of the grant holds
+    /// every phase's least, and otherwise each phase cut from the whole
+    /// grant, `B̃_vv` up from its host slab.
     ///
     /// # Errors
     /// A phase's refusal of a grant under its least, which the table's
@@ -178,10 +197,29 @@ impl Cut {
         let grant = limit.saturating_sub(self.resident_bytes());
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (self.q, self.f, self.o, self.v);
+        // B̃_vv at the 64-byte boundary the phases' scratch begins at.
+        let vv = (8 * self.vv_len()).next_multiple_of(64);
+        if let Some(rest) = grant.checked_sub(vv) {
+            let held = (DressPhase::new(q, (f, o, v), rest))
+                .and_then(|dress| Ok((dress, LadderPhase::in_place(q, o, v, rest)?)))
+                .and_then(|(dress, ladder)| {
+                    let residual = ResidualPhase::in_place(q, o, v, rest)?;
+                    Ok(Phases {
+                        dress,
+                        ladder,
+                        residual,
+                        held: true,
+                    })
+                });
+            if let Ok(held) = held {
+                return Ok(held);
+            }
+        }
         Ok(Phases {
             dress: DressPhase::new(q, (f, o, v), grant)?,
             ladder: LadderPhase::new(q, o, v, grant)?,
             residual: ResidualPhase::new(q, o, v, grant)?,
+            held: false,
         })
     }
 }
@@ -205,6 +243,8 @@ pub(crate) struct Tenants {
     pub(crate) up: Span<f64>,
     /// The residual phase's result.
     pub(crate) out: Span<f64>,
+    /// `B̃_vv` held through the turn ([`Phases::held`]); empty otherwise.
+    pub(crate) vv: Span<f64>,
     pub(crate) phases: Span<f64>,
     /// gpu0's: the update's Ω, the extrapolation, the ring's iterates and
     /// residuals, its Gram and coefficients, and the turn's scalars, `E`,
@@ -253,6 +293,7 @@ pub(crate) fn scalars_len(cut: &Cut) -> usize {
 pub(crate) fn tenants(cut: &Cut, p: &Phases, space: usize) -> Tenants {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let [amps, u, g, up, out] = resident(cut, &mut device);
+    let vv = device.span(if p.held { cut.vv_len() } else { 0 });
     let phases = device.span(p.scratch_len());
     let device_common = device.bytes();
     let column = cut.column();
@@ -270,6 +311,7 @@ pub(crate) fn tenants(cut: &Cut, p: &Phases, space: usize) -> Tenants {
         g,
         up,
         out,
+        vv,
         phases,
         omega: device.span(column),
         star: device.span(column),
