@@ -339,7 +339,9 @@ selection's keys:
 
 and `start`, `"scf"` by default or `"input"`, an earlier run's
 orbitals and CI vectors read from `input` as the loop's start
-([`step_files.md`](step_files.md), "The CASSCF's start"). The defaults of `conv_tol`, `conv_tol_grad` and
+([`step_files.md`](step_files.md), "The CASSCF's start"). `[casci]`
+takes `start` too, `"input"` a `[casscf]` run's orbitals in the SCF's
+place, with no CI. The defaults of `conv_tol`, `conv_tol_grad` and
 `max_cycle` are the C++ tree's. Setup refuses, before anything is
 allocated: a `nelecas` and multiplicity that do not fit `ncas` (2S above
 `nelecas`, of the other parity, or N_α above `ncas`), a config error

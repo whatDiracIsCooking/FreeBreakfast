@@ -38,6 +38,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -46,7 +48,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
@@ -292,10 +294,7 @@ struct SolveOutput {
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     vectors: DeviceBuf<f64>,
-    work: DeviceBuf<u8>,
-    sets: (DeviceStringSet, DeviceStringSet),
-    sigma: Sigma,
-    response: Sigma,
+    tables: Option<common::Tables>,
     spans: Option<Spans>,
     // The rebuild at the solution.
     h_eff: DeviceBuf<f64>,
@@ -349,7 +348,11 @@ fn download(
 struct SolveS;
 
 impl SolveS {
-    fn spans(s: &Shared, sigma: &Sigma, (device, pinned): (&mut Layout, &mut Layout)) -> Spans {
+    fn spans(
+        s: &Shared,
+        sigma: &SigmaSpans,
+        (device, pinned): (&mut Layout, &mut Layout),
+    ) -> Spans {
         let r = &s.case;
         Spans::new(
             device,
@@ -395,11 +398,14 @@ impl Step<Run> for SolveS {
         let r = &s.case;
         let (m, a, roots) = (r.n_mo, r.n_act, r.weights.len());
         let count = Pairs::new(m, r.n_core, a)?.count();
-        let sigma = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
-        let response = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
-        let dim = sigma.dim(CiLayout::Full);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let spans = Self::spans(s, &sigma, (&mut device, &mut pinned));
+        // The tables after the step's other tenants, which may need the
+        // start of gpu0's region; sized by a sigma laid out apart.
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let sigma = &sizing;
+        let dim = sigma.dim(CiLayout::Full);
+        let spans = Self::spans(s, sigma, (&mut device, &mut pinned));
+        let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let strings =
@@ -409,11 +415,6 @@ impl Step<Run> for SolveS {
             c: budget.device(0, n * m),
             h: budget.device(0, n * n),
             vectors: budget.device(0, dim * roots),
-            work: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
-            sets: (
-                DeviceStringSet::new(budget, 0, &s.alpha),
-                DeviceStringSet::new(budget, 0, &s.beta),
-            ),
             h_eff: budget.device(0, a * a),
             eri: budget.device(0, a.pow(4)),
             ppaa: budget.device(0, m * m * a * a),
@@ -426,12 +427,11 @@ impl Step<Run> for SolveS {
             staging: Some(budget.pinned(0, [n * m, n * n, count, 2].into_iter().max().unwrap())),
             strings_staging: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
-            sigma,
-            response,
             spans: Some(spans),
             solution: None,
             rebuilt: (f64::NAN, f64::NAN),
             seconds: 0.0,
+            tables: Some(tables),
         })
     }
 
@@ -443,14 +443,15 @@ impl Step<Run> for SolveS {
         lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
+        let mut t = (out.tables.take().expect("laid out once")).carve(lease, (&s.alpha, &s.beta));
         let r = &s.case;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
         let count = Pairs::new(m, r.n_core, a)?.count();
-        let dim = out.sigma.dim(CiLayout::Full);
+        let dim = t.sigma.dim(CiLayout::Full);
         let block = dim * r.weights.len();
         let manager = &view.read(EriS).manager;
         let mut strings = out.strings_staging.take().expect("the staging is home");
-        for (device, set) in [(&mut out.sets.0, &s.alpha), (&mut out.sets.1, &s.beta)] {
+        for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
             strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
         }
         out.strings_staging = Some(strings);
@@ -468,9 +469,9 @@ impl Step<Run> for SolveS {
             manager,
             (&s.dims, &s.basis),
             held,
-            (part(&out.h, 0, n * n), s.e_nuc, &mut out.work),
-            (&mut out.sigma, &mut out.response),
-            (&out.sets.0, &out.sets.1),
+            (part(&out.h, 0, n * n), s.e_nuc),
+            (&mut t.sigma, &mut t.response),
+            (&t.sets.0, &t.sets.1),
             (&r.weights, &options),
             None,
             (&mut out.c, &mut out.vectors),
@@ -491,13 +492,13 @@ impl Step<Run> for SolveS {
             (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
             (r.n_core, a),
             s.e_nuc,
-            (&mut out.work, &mut out.slab),
+            (&mut t.work, &mut out.slab),
             &mut into,
         )?;
         let len = out.rdm_scratch.len();
         rdm::rdm12(
             held.gpu(0),
-            (&out.sets.0, &out.sets.1),
+            (&t.sets.0, &t.sets.1),
             CiLayout::Full,
             &solution.weights,
             &part(&out.vectors, 0, block),

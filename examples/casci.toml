@@ -23,5 +23,6 @@ ncas = 4               # required: the active orbitals
 nelecas = 4            # required: the active electrons; N_alpha - N_beta is the molecule's 2S
 active = []            # default []: the frontier orbitals; else ncas 0-based indices of the SCF's orbitals
 nroots = 3             # default 1: the lowest roots of the molecule's spin
+start = "scf"          # default "scf"; "input": a [casscf] run's casscf_orbitals.npy from input
 load = false           # load: read casci.json and casci_rdm1.npy from the input; write: them, on by default
 write = true

@@ -5,8 +5,7 @@
 //! module of their own beside the steps, which would pass their length's
 //! cap with them.
 
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
 use fb_core_gpu::flow::Step;
@@ -47,10 +46,6 @@ pub struct CasscfDfGradientOutput {
     pub(super) partner: HeapSlab<f64>,
     /// The active space's strings on gpu0, α then β.
     pub(super) sets: (StringSet, StringSet),
-    pub(super) strings: (DeviceStringSet, DeviceStringSet),
-    /// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s
-    /// scratch, which it takes as a buffer.
-    pub(super) work: DeviceBuf<u8>,
     /// Root I's one-hot weights: its RDMs', and a state average's mix,
     /// with dynamic weights v; a coupling's correction u, zero at fixed.
     pub(super) mix: HeapSlab<f64>,
@@ -105,10 +100,7 @@ impl CasscfDfGradientOutput {
 /// multipliers, Σ_s v_s of the roots' at their own g_r, v on the heap and
 /// a report a root, of a coupling u and the last solve's at g^(IJ) +
 /// Σ_s u_s g_s and its report past the roots' (`docs/casscf_gradient.md`,
-/// "Dynamic weights"). The
-/// strings, the two sigmas' tables and
-/// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s
-/// scratch on gpu0, held for the body.
+/// "Dynamic weights").
 pub struct CasscfResponseOutput {
     pub(super) z_o: DeviceBuf<f64>,
     pub(super) z_c: DeviceBuf<f64>,
@@ -122,10 +114,6 @@ pub struct CasscfResponseOutput {
     /// A root's one-hot weights, its RDMs'.
     pub(super) one_hot: HeapSlab<f64>,
     pub(super) sets: (StringSet, StringSet),
-    pub(super) strings: (DeviceStringSet, DeviceStringSet),
-    /// H₀'s sigma, and the response's of H′.
-    pub(super) sigmas: (Sigma, Sigma),
-    pub(super) work: DeviceBuf<u8>,
 }
 
 impl CasscfResponseOutput {

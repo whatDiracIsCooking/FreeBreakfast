@@ -18,8 +18,7 @@
 //! and `casscf_z_ci.npy`, z_c, `dim × nroots`, root r the column r.
 
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
-use fb_ci::strings::DeviceStringSet;
+use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::{part, part_mut};
@@ -78,15 +77,16 @@ impl Step<MainBus> for CasscfResponseStep {
         on.bytes(EriStep, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }
 
-    /// On gpu0 z_o, z_c, the strings, the two sigmas' tables and
-    /// [`EriManager::active_space`]'s scratch; Θ, v and the reports on the
-    /// heap. Its scratch on gpu0 (the `tenants` module's layout, with
-    /// dynamic weights every root's z), the files' staging, the manager's
-    /// lock and every GPU's.
+    /// On gpu0 z_o and z_c; Θ, v and the reports on the heap. Its scratch
+    /// on gpu0 (the `tenants` module's layout: the strings, the two sigmas'
+    /// tables, [`EriManager::active_space`]'s and, with dynamic weights,
+    /// every root's z), the files' staging, the manager's lock and every
+    /// GPU's.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`; `InvalidConfig`
-    /// with no `[eri]`, and `[casscf]`'s refusals ([`Sigma::new`]'s).
+    /// with no `[eri]`, and `[casscf]`'s refusals
+    /// ([`fb_ci::sigma::SigmaSpans::new`]'s).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfResponseOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
@@ -98,11 +98,7 @@ impl Step<MainBus> for CasscfResponseStep {
             shared.options::<CasscfStep>().nroots,
         );
         let count = Pairs::new(n, space.n_core, a)?.count();
-        let sigmas = (
-            Sigma::new(budget, GPU0, &sets.0, &sets.1)?,
-            Sigma::new(budget, GPU0, &sets.0, &sets.1)?,
-        );
-        let t = response_layout(shared, &space, (&sets, &sigmas.0))?;
+        let t = response_layout(shared, &space, &sets)?;
         let dynamic = shared.options::<CasscfStep>().dynamic_weights()?.is_some();
         let solves = columns(r, dynamic, pair(&shared.config).is_some());
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
@@ -118,13 +114,7 @@ impl Step<MainBus> for CasscfResponseStep {
             products: budget.heap(solves),
             mix: budget.heap(if dynamic { r } else { 0 }),
             one_hot: budget.heap(r),
-            strings: (
-                DeviceStringSet::new(budget, GPU0, &sets.0),
-                DeviceStringSet::new(budget, GPU0, &sets.1),
-            ),
-            work: budget.device(GPU0, EriManager::active_space_scratch(&dims.eri, (n, a))),
             sets,
-            sigmas,
         })
     }
 
@@ -167,12 +157,9 @@ impl Step<MainBus> for CasscfResponseStep {
             mix,
             one_hot,
             sets,
-            strings,
-            sigmas: (sigma, response),
-            work,
         } = out;
         let (roots, pair) = (one_hot.len(), pair(&shared.config));
-        let t = response_layout(shared, &space, (sets, sigma))?;
+        let t = response_layout(shared, &space, sets)?;
         // The right-hand sides: the functional's, or every root's g_r and
         // a coupling's g^(IJ) past them; v with dynamic weights alone.
         let (solves, dynamic) = (residuals.len(), !mix.is_empty());
@@ -196,21 +183,12 @@ impl Step<MainBus> for CasscfResponseStep {
         let root = root(&shared.config);
 
         let point = scope!(info, "hessian");
-        {
-            let stream = held.gpu(GPU0).stream();
-            // Each copy is dropped: its host end is a tenant of the lease,
-            // and what reads it is on the same stream.
-            drop(
-                strings
-                    .0
-                    .upload(stream, &sets.0, scratch.pinned(GPU0, t.h_strings.0))?,
-            );
-            drop(
-                strings
-                    .1
-                    .upload(stream, &sets.1, scratch.pinned(GPU0, t.h_strings.1))?,
-            );
-        }
+        let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
+        let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+        let (mut sigma, mut response) = (
+            t.sigmas.0.carve(scratch, GPU0),
+            t.sigmas.1.carve(scratch, GPU0),
+        );
         let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
         let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
         let mut into = ActiveSpaceInto {
@@ -227,7 +205,7 @@ impl Step<MainBus> for CasscfResponseStep {
             (h, c, m),
             (nc, a),
             shared.e_nuc,
-            (work, &mut slab),
+            (&mut t.active_space.carve(scratch), &mut slab),
             &mut into,
         )?;
         // H₀ into the sigma: (tu|vw) column-major is its row-major order,
@@ -271,7 +249,7 @@ impl Step<MainBus> for CasscfResponseStep {
             match pair.filter(|_| at + 1 == solves) {
                 Some((bra, ket)) => rdm::trans_rdm12(
                     held.gpu(GPU0),
-                    (&strings.0, &strings.1),
+                    strings,
                     CiLayout::Full,
                     &part(&vectors, bra * dim, dim),
                     &part(&vectors, ket * dim, dim),
@@ -281,7 +259,7 @@ impl Step<MainBus> for CasscfResponseStep {
                 ),
                 None => rdm::rdm12(
                     held.gpu(GPU0),
-                    (&strings.0, &strings.1),
+                    strings,
                     CiLayout::Full,
                     weights,
                     &vectors,
@@ -332,8 +310,8 @@ impl Step<MainBus> for CasscfResponseStep {
         let mut relaxed = RelaxedHessian::new(
             hessian,
             held,
-            (sigma, response),
-            (&strings.0, &strings.1),
+            (&sigma, &mut response),
+            strings,
             (casscf.energies(), casscf.weights(), vectors),
             (
                 part(&matrices.inactive, 0, m * m),

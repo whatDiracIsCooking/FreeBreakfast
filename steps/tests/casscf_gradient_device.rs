@@ -247,6 +247,8 @@ fn state_average(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_roots_match_pyscfs_sacasscf() {
+    // FULL CHAIN: the reference's formaldehyde has no committed run
+    // directory; the SCF is the CASSCF's start.
     let name = "h2co_ccpvdz_sa2";
     let case = case_at(name, &serde_json::json!([0.5, 0.5]));
     let mut reference = case.clone();
@@ -281,6 +283,8 @@ fn formaldehyde_sa2_roots_match_pyscfs_sacasscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_water_root_matches_the_fixture() {
+    // FULL CHAIN: the fixture's stretched water has no committed run
+    // directory; its CASSCF starts from the fixture's orbitals and CI.
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;

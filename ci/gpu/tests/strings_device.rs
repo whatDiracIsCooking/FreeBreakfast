@@ -9,14 +9,8 @@
 )]
 
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
-use fb_core_gpu::device::{DeviceSlice, Stream};
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<u64>) -> Vec<u64> {
-    let host = budget.pinned::<u64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
+use fb_core_gpu::budget::{Backing, Caps, Kind, Layout, Ledger};
+use fb_core_gpu::device::Stream;
 
 /// Each shape's copy, uploaded through a pinned staging, reads back as
 /// the host set's strings and its lists' words, by address: the vacuum,
@@ -29,19 +23,45 @@ fn the_device_copy_reads_back_as_the_hosts() {
     let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    for (n, e) in [(5, 0), (5, 5), (6, 1), (8, 4), (12, 6), (16, 3)] {
-        let set = StringSet::new(n, e).unwrap();
-        let mut copy = DeviceStringSet::new(&budget, 0, &set);
-        let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(&set));
-        drop(copy.upload(&stream, &set, staging).unwrap().sync().unwrap());
-        assert_eq!(read(&budget, &stream, &copy.strings()), set.strings());
+    let sets: Vec<StringSet> = [(5, 0), (5, 5), (6, 1), (8, 4), (12, 6), (16, 3)]
+        .into_iter()
+        .map(|(n, e)| StringSet::new(n, e).unwrap())
+        .collect();
+    let mut layout = Layout::new();
+    let spans: Vec<_> = (sets.iter())
+        .map(|set| layout.span::<u64>(DeviceStringSet::staging_len(set)))
+        .collect();
+    budget.scratch(0, Kind::Device, layout.bytes());
+    let staging: Vec<_> = (sets.iter())
+        .map(|set| budget.pinned::<u64>(0, DeviceStringSet::staging_len(set)))
+        .collect();
+    let reads: Vec<_> = sets
+        .iter()
+        .map(|set| budget.pinned::<u64>(0, set.count()))
+        .collect();
+    let words: Vec<_> = (sets.iter())
+        .map(|set| budget.pinned::<u64>(0, set.count() * set.per_string()))
+        .collect();
+    ledger.finish(&["test"], &[vec![]]).unwrap();
+    let lease = ledger.lease("test");
+    let each = sets.iter().zip(spans).zip(staging).zip(reads).zip(words);
+    for ((((set, span), staging), read), words_read) in each {
+        let (n, e) = (set.n_orbitals(), set.n_electrons());
+        let mut copy = DeviceStringSet::new(lease.device(0, span), set);
+        drop(copy.upload(&stream, set, staging).unwrap().sync().unwrap());
+        let got = stream
+            .download(read, &copy.strings())
+            .unwrap()
+            .sync()
+            .unwrap();
+        assert_eq!(&got[..], set.strings());
         let words: Vec<u64> = (0..set.count())
             .flat_map(|k| set.replacements(k).iter().map(|r| r.word()))
             .collect();
-        assert_eq!(
-            read(&budget, &stream, &copy.replacements()),
-            words,
-            "n {n}, N {e}"
-        );
+        let got = (stream.download(words_read, &copy.replacements()))
+            .unwrap()
+            .sync()
+            .unwrap();
+        assert_eq!(got.to_vec(), words, "n {n}, N {e}");
     }
 }

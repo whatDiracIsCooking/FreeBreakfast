@@ -123,8 +123,9 @@ impl Default for CasscfTable {
 /// residual.
 const RESPONSE_TOLERANCE: f64 = 1e-10;
 
-/// The start's orbitals' file, `n_ao × n_ao`, which the step writes.
-pub(super) const ORBITALS: &str = "casscf_orbitals.npy";
+/// The start's orbitals' file, `n_ao × n_ao`, which the step writes and
+/// `[casci] start = "input"` reads too.
+pub(crate) const ORBITALS: &str = "casscf_orbitals.npy";
 /// The start's CI's file, `dim × nroots`, which the step writes.
 pub(super) const CI: &str = "casscf_ci.npy";
 

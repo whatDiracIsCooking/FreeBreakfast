@@ -62,6 +62,8 @@ fn case(name: &str) -> serde_json::Value {
 /// defaults) with `[casscf]` over its space, weights and `active`, and
 /// `extra` keys of `[casscf]` after them; writing into `output` when
 /// given.
+// FULL CHAIN: the fixture's geometries and its ROHF starts have no
+// committed run directory, and the SCF is the start the case names.
 fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> Config {
     let mut reference = case.clone();
     reference["aux_basis"] = "cc-pvdz-jkfit".into();

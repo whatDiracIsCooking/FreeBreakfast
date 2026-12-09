@@ -63,9 +63,10 @@
 //!
 //! The tables are set once and the integrals as often as needed: a
 //! [`Sigma`] holds the packed contraction and the diagonal's terms in one
-//! device buffer its caller's `mem_budget` allocates ([`Sigma::new`]), and
-//! [`Sigma::set_integrals`] rewrites them through a staging host end, as a
-//! CASSCF does each macro-iteration. The two [`DeviceStringSet`]s are
+//! tenant of its caller's step scratch, laid out in `mem_budget`
+//! ([`SigmaSpans::new`]) and carved once a body ([`SigmaSpans::carve`]),
+//! and [`Sigma::set_integrals`] rewrites them through a staging host end,
+//! as a CASSCF does each macro-iteration. The two [`DeviceStringSet`]s are
 //! handed to every call, read in place.
 
 #![forbid(unsafe_code)]
@@ -73,7 +74,7 @@
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{Budget, DeviceBuf};
+use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, Pending, Stream, part, part_mut,
     split_at_mut, wwr_blas_operation,
@@ -105,36 +106,25 @@ pub enum Layout {
     Symmetric,
 }
 
-/// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
-/// device copies (the module's conventions).
-pub struct Sigma {
-    /// `P (P + 1)`, column-major: column `pair(t, u)` is `½ (tu|vw)` down
-    /// the rows `pair(v, w)`, and the last column `k_vw`; then `n + 2 n²`:
-    /// `h_ii`, `(ii|jj)` and `(ij|ji)`, each `n × n` row-major.
-    table: DeviceBuf<f64>,
+/// What a [`Sigma`] is over and its table's place in the caller's step
+/// scratch: laid out in `mem_budget` ([`SigmaSpans::new`]), where a
+/// layout asks its sizes, and carved once a body ([`SigmaSpans::carve`]).
+pub struct SigmaSpans {
+    table: Span<f64>,
     n: usize,
     /// Each set's strings and its lists' words, α then β.
     shape: [(usize, usize); 2],
-    e_core: f64,
-    /// Whether [`Sigma::set_integrals`] has enqueued integrals.
-    ready: bool,
 }
 
-impl Sigma {
+impl SigmaSpans {
     /// A sigma over the strings of `alpha` and `beta`, its integrals'
-    /// buffer on GPU `gpu` allocated through `budget` (empty under a dry or
-    /// refused one) and not yet filled.
+    /// table the next tenant of `device`.
     ///
     /// # Errors
     /// `InvalidConfig` for two sets over different orbital counts, or over
     /// none, or for more determinants than an `int32_t` counts, which the
     /// kernels and the gemm index with.
-    pub fn new(
-        budget: &Budget<'_>,
-        gpu: usize,
-        alpha: &StringSet,
-        beta: &StringSet,
-    ) -> Result<Sigma> {
+    pub fn new(device: &mut Scratch, alpha: &StringSet, beta: &StringSet) -> Result<SigmaSpans> {
         let n = alpha.n_orbitals();
         if beta.n_orbitals() != n {
             return Err(Error::config(format!(
@@ -153,42 +143,24 @@ impl Sigma {
             )));
         }
         let shape = [alpha, beta].map(|s| (s.count(), s.count() * s.per_string()));
-        Ok(Sigma {
-            table: budget.device(gpu, Self::table_len(n)),
+        Ok(SigmaSpans {
+            table: device.span(table_len(n)),
             n,
             shape,
-            e_core: 0.0,
-            ready: false,
         })
-    }
-
-    /// The doubles of the integrals' table over n orbitals.
-    fn table_len(n: usize) -> usize {
-        let p = pairs(n);
-        p * (p + 1) + n * (1 + 2 * n)
     }
 
     /// The doubles of the staging [`Sigma::set_integrals`] takes.
     #[must_use]
     pub fn staging_len(&self) -> usize {
-        Self::table_len(self.n)
+        table_len(self.n)
     }
 
     /// The operator's dimension: every determinant, or for
     /// [`Layout::Symmetric`] the triangle's.
     #[must_use]
     pub fn dim(&self, layout: Layout) -> usize {
-        let [(m, _), (m_b, _)] = self.shape;
-        match layout {
-            Layout::Full => m * m_b,
-            Layout::Symmetric => m * (m + 1) / 2,
-        }
-    }
-
-    /// The determinants of one chunk of D.
-    fn chunk(&self, layout: Layout) -> usize {
-        let per_row = size_of::<f64>() * pairs(self.n);
-        (CHUNK_BYTES / per_row).clamp(1, self.dim(layout).max(1))
+        dim(self.shape, layout)
     }
 
     /// The doubles of step scratch [`Sigma::apply`] and [`Sigma::rdm1`]
@@ -196,8 +168,92 @@ impl Sigma {
     /// one chunk of them, at most 64 MiB.
     #[must_use]
     pub fn scratch_len(&self, layout: Layout) -> usize {
-        let p = pairs(self.n);
-        self.dim(layout) * (p + 1) + self.chunk(layout) * p
+        scratch_len(self.n, self.shape, layout)
+    }
+
+    /// The sigma, its table carved from `scratch` on GPU `gpu` and not yet
+    /// filled.
+    ///
+    /// # Panics
+    /// If the table meets a tenant already carved from `scratch`.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>, gpu: usize) -> Sigma<'a> {
+        Sigma {
+            table: scratch.device(gpu, self.table),
+            n: self.n,
+            shape: self.shape,
+            e_core: 0.0,
+            ready: false,
+        }
+    }
+}
+
+/// The doubles of the integrals' table over n orbitals.
+fn table_len(n: usize) -> usize {
+    let p = pairs(n);
+    p * (p + 1) + n * (1 + 2 * n)
+}
+
+/// The dimension of a vector over sets of `shape` in `layout`.
+fn dim(shape: [(usize, usize); 2], layout: Layout) -> usize {
+    let [(m, _), (m_b, _)] = shape;
+    match layout {
+        Layout::Full => m * m_b,
+        Layout::Symmetric => m * (m + 1) / 2,
+    }
+}
+
+/// The determinants of one chunk of D.
+fn chunk(n: usize, shape: [(usize, usize); 2], layout: Layout) -> usize {
+    let per_row = size_of::<f64>() * pairs(n);
+    (CHUNK_BYTES / per_row).clamp(1, dim(shape, layout).max(1))
+}
+
+/// [`SigmaSpans::scratch_len`]'s doubles.
+fn scratch_len(n: usize, shape: [(usize, usize); 2], layout: Layout) -> usize {
+    dim(shape, layout) * (pairs(n) + 1) + chunk(n, shape, layout) * pairs(n)
+}
+
+/// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
+/// device copies (the module's conventions), its table a tenant of the
+/// caller's step scratch ([`SigmaSpans::carve`]).
+pub struct Sigma<'a> {
+    /// `P (P + 1)`, column-major: column `pair(t, u)` is `½ (tu|vw)` down
+    /// the rows `pair(v, w)`, and the last column `k_vw`; then `n + 2 n²`:
+    /// `h_ii`, `(ii|jj)` and `(ij|ji)`, each `n × n` row-major.
+    table: DeviceScratch<'a, f64>,
+    n: usize,
+    /// Each set's strings and its lists' words, α then β.
+    shape: [(usize, usize); 2],
+    e_core: f64,
+    /// Whether [`Sigma::set_integrals`] has enqueued integrals.
+    ready: bool,
+}
+
+impl Sigma<'_> {
+    /// The doubles of the staging [`Sigma::set_integrals`] takes.
+    #[must_use]
+    pub fn staging_len(&self) -> usize {
+        table_len(self.n)
+    }
+
+    /// The operator's dimension: every determinant, or for
+    /// [`Layout::Symmetric`] the triangle's.
+    #[must_use]
+    pub fn dim(&self, layout: Layout) -> usize {
+        dim(self.shape, layout)
+    }
+
+    /// The determinants of one chunk of D.
+    fn chunk(&self, layout: Layout) -> usize {
+        chunk(self.n, self.shape, layout)
+    }
+
+    /// [`SigmaSpans::scratch_len`]: the doubles of step scratch
+    /// [`Sigma::apply`] and [`Sigma::rdm1`] take in `layout`.
+    #[must_use]
+    pub fn scratch_len(&self, layout: Layout) -> usize {
+        scratch_len(self.n, self.shape, layout)
     }
 
     /// Enqueue on `stream` the upload of an H over these strings, written

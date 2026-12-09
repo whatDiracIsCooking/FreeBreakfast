@@ -6,8 +6,8 @@
 
 use fb_basis::BasisSet;
 use fb_ci::rdm;
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_mcscf::fock;
@@ -18,21 +18,23 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector;
 
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 
 use super::dynamic::{self, Solves};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
-use crate::steps::selection::Space;
+use crate::steps::selection::{Space, StringSpans};
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
 /// and the body's carving: [`gradient::Spans`]' first (a state average's
 /// [`gradient::Spans::lagrangian`]), the manager's
 /// tenants at the start of each kind, then the active-space integrals,
 /// γ and Γ, the four Fock matrices, the Fock's and the RDMs' scratch, D
-/// and W, and of a coupling the CSF matrix's scratch
-/// ([`nac::scratch_len`]); pinned, the strings' staging, the
+/// and W, of a coupling the CSF matrix's scratch
+/// ([`nac::scratch_len`]), both strings and the active-space call's
+/// scratch ([`EriManager::active_space_scratch`]); pinned, the strings'
+/// staging, the
 /// half-transform's slab, the energy's two sums and the host ends of γ, Γ,
 /// D and W.
 pub(super) struct Tenants {
@@ -51,7 +53,8 @@ pub(super) struct Tenants {
     pub(super) d: Span<f64>,
     pub(super) w: Span<f64>,
     pub(super) csf: Option<Span<f64>>,
-    pub(super) h_strings: (Span<u64>, Span<u64>),
+    pub(super) strings: StringSpans,
+    pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
     pub(super) h_slab: Span<f64>,
     pub(super) h_energy: Span<f64>,
     pub(super) h_gamma: Span<f64>,
@@ -98,10 +101,8 @@ pub(super) fn layout(
         d: device.span(n * n),
         w: device.span(n * n),
         csf: coupling.then(|| device.span(nac::scratch_len(n, a, dim))),
-        h_strings: (
-            pinned.span(DeviceStringSet::staging_len(&sets.0)),
-            pinned.span(DeviceStringSet::staging_len(&sets.1)),
-        ),
+        strings: StringSpans::new(&mut device, &mut pinned, sets, true),
+        active_space: EriManager::active_space_scratch(&mut device, &dims.eri, (m, a)),
         h_slab: pinned.span(q * a * m),
         h_energy: pinned.span(2),
         h_gamma: pinned.span(a * a),
@@ -119,8 +120,9 @@ pub(super) fn layout(
 /// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
 /// scratch, H's store and the right-hand side g_I (with dynamic weights G,
 /// every root's g_r side by side, then a coupling's g^(IJ)), then one H̃ product's
-/// ([`Response::new`], one column) and the solves' ([`Solves`]); pinned,
-/// the strings' staging, the half-transform's slab, the energy's two sums,
+/// ([`Response::new`], one column) and the solves' ([`Solves`]), both
+/// strings, the two sigmas' tables (H₀'s and the response's H′) and the
+/// active-space call's scratch; pinned, the strings' staging, the half-transform's slab, the energy's two sums,
 /// h_eff's and (tu|vw)'s host ends, the sigma's staging and H's host, then
 /// theirs.
 pub(super) struct ResponseTenants {
@@ -137,7 +139,9 @@ pub(super) struct ResponseTenants {
     pub(super) rdm: Span<f64>,
     pub(super) store: Span<f64>,
     pub(super) rhs: Span<f64>,
-    pub(super) h_strings: (Span<u64>, Span<u64>),
+    pub(super) strings: StringSpans,
+    pub(super) sigmas: (SigmaSpans, SigmaSpans),
+    pub(super) active_space: ActiveSpaceScratch<Span<f64>>,
     pub(super) h_slab: Span<f64>,
     pub(super) h_energy: Span<f64>,
     pub(super) h_h_eff: Span<f64>,
@@ -148,19 +152,19 @@ pub(super) struct ResponseTenants {
     pub(super) solves: Solves,
 }
 
-/// [`ResponseTenants`] over `space`, the strings `sets` and the sigma
-/// `sigma` over them, for `[casscf]`'s roots and dynamic weights where
+/// [`ResponseTenants`] over `space` and the strings `sets`, for `[casscf]`'s roots and dynamic weights where
 /// given, of a coupling where the plan's ([`pair`]).
 ///
 /// [`pair`]: super::coupling::pair
 ///
 /// # Errors
-/// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
-/// `[casscf]`'s refusal of its dynamic weights, which setup refuses first.
+/// [`Pairs::new`]'s, for a space that does not fit the orbitals,
+/// [`SigmaSpans::new`]'s, and `[casscf]`'s refusal of its dynamic
+/// weights, which setup refuses first.
 pub(super) fn response_layout(
     shared: &Shared,
     space: &Space,
-    (sets, sigma): (&(StringSet, StringSet), &Sigma),
+    sets: &(StringSet, StringSet),
 ) -> Result<ResponseTenants> {
     let (dims, casscf) = (&shared.dims, shared.options::<CasscfStep>());
     let (roots, weights) = (casscf.nroots, casscf.dynamic_weights()?);
@@ -182,20 +186,20 @@ pub(super) fn response_layout(
     let rdm = device.span(rdm::scratch_len(a, dim));
     let store = device.span(hessian::store_len(n, m, nc, a));
     let rhs = device.span(count * columns(roots, weights.is_some(), coupling));
-    let h_strings = (
-        pinned.span(DeviceStringSet::staging_len(&sets.0)),
-        pinned.span(DeviceStringSet::staging_len(&sets.1)),
-    );
+    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
+    let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
+    let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
+    let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
     let h_slab = pinned.span(q * a * m);
     let h_energy = pinned.span(2);
     let h_h_eff = pinned.span(a * a);
     let h_eri = pinned.span(a4);
-    let h_sigma = pinned.span(sigma.staging_len());
+    let h_sigma = pinned.span(sigmas.0.staging_len());
     let h_hessian = pinned.span(host_len(m, nc, a));
     let response = Response::new(
         &mut device,
         &mut pinned,
-        sigma,
+        &sigmas.0,
         (&sets.0, &sets.1),
         (m, nc, a),
         (roots, 1),
@@ -223,7 +227,9 @@ pub(super) fn response_layout(
         rdm,
         store,
         rhs,
-        h_strings,
+        strings,
+        sigmas,
+        active_space,
         h_slab,
         h_energy,
         h_h_eff,

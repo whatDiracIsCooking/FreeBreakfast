@@ -18,8 +18,7 @@
 pub mod options;
 mod tenants;
 
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::part;
@@ -76,8 +75,7 @@ use tenants::layout;
 pub struct CasscfStep;
 
 /// The CASSCF's solution: the canonical C and the CI vectors on gpu0, the
-/// rest on the host; the CI's tables and the manager call's scratch on
-/// gpu0, which only a `Budget` makes, held for the body.
+/// rest on the host.
 pub struct CasscfOutput {
     space: Space,
     /// The canonical orbitals, `n_ao × n_ao`: core, active, virtual.
@@ -95,12 +93,6 @@ pub struct CasscfOutput {
     /// The macro iterations, the Hessian's products and the J/K passes.
     counts: (usize, usize, usize),
     sets: (StringSet, StringSet),
-    /// The α strings' device copy, and the β's where `N_α ≠ N_β`.
-    strings: (DeviceStringSet, Option<DeviceStringSet>),
-    /// The sigma of each iteration's H₀, and the response's of H′.
-    sigmas: (Sigma, Sigma),
-    /// [`EriManager::active_space`]'s scratch, which it takes as a buffer.
-    work: DeviceBuf<u8>,
 }
 
 impl CasscfOutput {
@@ -185,14 +177,16 @@ impl Step<MainBus> for CasscfStep {
 
     /// Its scratch on gpu0 (the module's `layout`), the manager's lock and every
     /// GPU's, and the files' staging; in the `Output`, C and the CI
-    /// vectors, the strings, the two sigmas' tables and the manager call's
-    /// scratch on gpu0, and the solution on the heap.
+    /// vectors on gpu0, and the solution on the heap. The strings, the two
+    /// sigmas' tables and the manager call's scratch are tenants of the
+    /// scratch.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
     /// extent, and [`EriManager::active_space_fits`]'s, naming `[eri]
     /// mem_per_gpu`; `InvalidConfig` for the table's refusals and the
-    /// loop's ([`Sigma::new`], [`fb_mcscf::solve::Spans::new`]).
+    /// loop's ([`fb_ci::sigma::SigmaSpans::new`],
+    /// [`fb_mcscf::solve::Spans::new`]).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfOutput> {
         if shared.config.conventional() {
             return Err(Error::unsupported(
@@ -215,16 +209,9 @@ impl Step<MainBus> for CasscfStep {
         EriManager::active_space_fits(&dims.eri, (n, a), eri.ring, eri.mem_per_gpu)?;
         let (na, nb) = space.electrons;
         let sets = (StringSet::new(a, na)?, StringSet::new(a, nb)?);
-        let strings = (
-            DeviceStringSet::new(budget, GPU0, &sets.0),
-            (na != nb).then(|| DeviceStringSet::new(budget, GPU0, &sets.1)),
-        );
-        let sigma = || Sigma::new(budget, GPU0, &sets.0, &sets.1);
-        let sigmas = (sigma()?, sigma()?);
         let out = CasscfOutput {
             c: budget.device(GPU0, n * n),
             vectors: budget.device(GPU0, dim(&space)? * r),
-            work: budget.device(GPU0, EriManager::active_space_scratch(&dims.eri, (n, a))),
             space,
             orbital_energies: budget.heap(n),
             energies: budget.heap(r),
@@ -235,8 +222,6 @@ impl Step<MainBus> for CasscfStep {
             gradient_norm: 0.0,
             counts: (0, 0, 0),
             sets,
-            strings,
-            sigmas,
         };
         let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
         budget.scratch(GPU0, Kind::Device, l.device.bytes());
@@ -271,6 +256,7 @@ impl Step<MainBus> for CasscfStep {
 
         // The start in the space's order, and the strings.
         let mut guess = None;
+        let strings;
         {
             let stream = held.gpu(GPU0).stream();
             match l.start {
@@ -291,23 +277,22 @@ impl Step<MainBus> for CasscfStep {
                     guess = Some(ci);
                 }
             }
-            let (alpha, beta) = &mut out.strings;
-            drop(alpha.upload(stream, &out.sets.0, scratch.pinned(GPU0, l.h_strings.0))?);
-            if let Some(beta) = beta {
-                drop(beta.upload(stream, &out.sets.1, scratch.pinned(GPU0, l.h_strings.1))?);
-            }
+            strings = l.strings.carve(stream, &out.sets, scratch)?;
         }
 
         let mut tenants = l.body.carve(scratch);
         let looped = scope!(info, "loop");
-        let (alpha, beta) = (&out.strings.0, out.strings.1.as_ref());
-        let (sigma, response) = &mut out.sigmas;
+        let (alpha, beta) = (&strings.0, strings.1.as_ref());
+        let (mut sigma, mut response) = (
+            l.sigmas.0.carve(scratch, GPU0),
+            l.sigmas.1.carve(scratch, GPU0),
+        );
         let solution = tenants.solve(
             manager,
             (&shared.dims.eri, &shared.basis),
             held,
-            (part(h.h(), 0, n * n), shared.e_nuc, &mut out.work),
-            (sigma, response),
+            (part(h.h(), 0, n * n), shared.e_nuc),
+            (&mut sigma, &mut response),
             (alpha, beta.unwrap_or(alpha)),
             (&options.weights, &options.options()?),
             guess.as_ref().map(|g| part(g, 0, block)),

@@ -55,7 +55,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
@@ -382,7 +382,7 @@ struct ProbeOutput {
     ppaa: DeviceBuf<f64>,
     papa: DeviceBuf<f64>,
     matrices: [DeviceBuf<f64>; 4],
-    scratch: DeviceBuf<u8>,
+    tables: Option<common::Tables>,
     fock_scratch: DeviceBuf<f64>,
     store: DeviceBuf<f64>,
     input: DeviceBuf<f64>,
@@ -393,9 +393,6 @@ struct ProbeOutput {
     roots: DeviceBuf<f64>,
     start: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
-    sets: (DeviceStringSet, DeviceStringSet),
-    sigma: Sigma,
-    response: Sigma,
     /// Per case, the CI solver's and the response's layouts; the block's.
     layouts: Vec<(Option<CiSolver>, Option<Response>)>,
     block: Option<Block>,
@@ -452,6 +449,7 @@ impl ProbeOutput {
         s: &Shared,
         manager: &EriManager,
         held: &mut Held<'_>,
+        t: &mut common::Carved<'_>,
         (solving, weights): (Option<&mut Solving<'_>>, &[f64]),
         staging: PinnedBuf<f64>,
     ) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
@@ -470,7 +468,7 @@ impl ProbeOutput {
             (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
             (r.n_core, a),
             s.e_nuc,
-            (&mut self.scratch, &mut self.slab),
+            (&mut t.work, &mut self.slab),
             &mut into,
         )?;
         let dim = ci_dim(s);
@@ -483,15 +481,15 @@ impl ProbeOutput {
             (h_eff, staging) = download(held, &into.h_eff, a * a, staging)?;
             let eri;
             (eri, staging) = download(held, &into.eri, a.pow(4), staging)?;
-            staging = self
+            staging = t
                 .sigma
                 .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, staging)?
                 .sync()?;
             energies = solving
                 .solve(
                     held,
-                    &self.sigma,
-                    (&self.sets.0, &self.sets.1),
+                    &t.sigma,
+                    (&t.sets.0, &t.sets.1),
                     (CI_TOLERANCE, CI_ITERATIONS),
                     Some(part(&self.start, 0, dim * weights.len())),
                     &mut part_mut(&mut self.roots, 0, dim * weights.len()),
@@ -501,7 +499,7 @@ impl ProbeOutput {
         let len = self.rdm_scratch.len();
         rdm::rdm12(
             held.gpu(0),
-            (&self.sets.0, &self.sets.1),
+            (&t.sets.0, &t.sets.1),
             CiLayout::Full,
             weights,
             &part(&self.roots, 0, dim * weights.len()),
@@ -577,16 +575,18 @@ impl Step<Run> for Probe {
         let count = Pairs::new(m, r.n_core, a)?.count();
         let dim = ci_dim(s);
         let most = r.cases.iter().map(|c| c.weights.len()).max().unwrap_or(1);
-        let sigma = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
-        let response = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        // The tables after the step's other tenants, which may need the
+        // start of gpu0's region; sized by a sigma laid out apart.
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let sigma = &sizing;
         let mut layouts = Vec::new();
         for case in &r.cases {
             let roots = case.weights.len();
             let solver = CiSolver::new(
                 &mut device,
                 &mut pinned,
-                &sigma,
+                sigma,
                 (&s.alpha, &s.beta),
                 roots,
                 |order| Err(Error::config(format!("no syevd at order {order}"))),
@@ -594,7 +594,7 @@ impl Step<Run> for Probe {
             let relaxed = Response::new(
                 &mut device,
                 &mut pinned,
-                &sigma,
+                sigma,
                 (&s.alpha, &s.beta),
                 (m, r.n_core, a),
                 (roots, COUPLED),
@@ -602,6 +602,7 @@ impl Step<Run> for Probe {
             layouts.push((Some(solver), Some(relaxed)));
         }
         let block = Block::new(&mut device, (n, m, r.n_core, a), COLUMNS.len());
+        let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let strings =
@@ -618,7 +619,6 @@ impl Step<Run> for Probe {
             ppaa: budget.device(0, m * m * a * a),
             papa: budget.device(0, m * m * a * a),
             matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
-            scratch: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
             store: budget.device(0, store_len(n, m, r.n_core, a)),
             input: budget.device(0, count * COLUMNS.len()),
@@ -629,10 +629,6 @@ impl Step<Run> for Probe {
             roots: budget.device(0, dim * most),
             start: budget.device(0, dim * most),
             rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
-            sets: (
-                DeviceStringSet::new(budget, 0, &s.alpha),
-                DeviceStringSet::new(budget, 0, &s.beta),
-            ),
             staging: Some(
                 budget.pinned(
                     0,
@@ -649,13 +645,12 @@ impl Step<Run> for Probe {
                     .unwrap_or(0),
                 ),
             ),
-            sigma,
-            response,
             layouts,
             block: Some(block),
             strings_staging: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
             got: Vec::new(),
+            tables: Some(tables),
         })
     }
 
@@ -668,6 +663,8 @@ impl Step<Run> for Probe {
         lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
+        let mut tables =
+            (out.tables.take().expect("laid out once")).carve(lease, (&s.alpha, &s.beta));
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
         let pairs = Pairs::new(m, r.n_core, a)?;
@@ -675,7 +672,10 @@ impl Step<Run> for Probe {
         let dim = ci_dim(s);
         let manager = &view.read(EriS).manager;
         let mut strings = out.strings_staging.take().expect("the staging is home");
-        for (device, set) in [(&mut out.sets.0, &s.alpha), (&mut out.sets.1, &s.beta)] {
+        for (device, set) in [
+            (&mut tables.sets.0, &s.alpha),
+            (&mut tables.sets.1, &s.beta),
+        ] {
             strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
         }
         out.strings_staging = Some(strings);
@@ -702,6 +702,7 @@ impl Step<Run> for Probe {
                 s,
                 manager,
                 held,
+                &mut tables,
                 (Some(&mut solving), &case.weights),
                 staging,
             )?;
@@ -764,8 +765,8 @@ impl Step<Run> for Probe {
                 let mut relaxed = RelaxedHessian::new(
                     hessian,
                     held,
-                    (&out.sigma, &mut out.response),
-                    (&out.sets.0, &out.sets.1),
+                    (&tables.sigma, &mut tables.response),
+                    (&tables.sets.0, &tables.sets.1),
                     (&energies, &case.weights, part(&out.roots, 0, dim * nroots)),
                     (
                         part(&matrices.inactive, 0, m * m),
@@ -823,7 +824,7 @@ impl Step<Run> for Probe {
                     .collect();
                 let mut oh = OneHot::default();
                 staging = upload(held, &case.c, &mut out.c, staging)?;
-                (_, staging) = out.point(s, manager, held, (None, &one), staging)?;
+                (_, staging) = out.point(s, manager, held, &mut tables, (None, &one), staging)?;
                 (oh.gradient, staging) = download(held, &out.matrices[3], count, staging)?;
                 let f;
                 (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
@@ -863,8 +864,8 @@ impl Step<Run> for Probe {
                     let mut relaxed = RelaxedHessian::new(
                         hessian.block(&mut blocking),
                         held,
-                        (&out.sigma, &mut out.response),
-                        (&out.sets.0, &out.sets.1),
+                        (&tables.sigma, &mut tables.response),
+                        (&tables.sets.0, &tables.sets.1),
                         (&energies, &case.weights, part(&out.roots, 0, dim * nroots)),
                         (
                             part(&matrices.inactive, 0, m * m),
@@ -905,7 +906,8 @@ impl Step<Run> for Probe {
                                 &mut out.c,
                                 staging,
                             )?;
-                            (_, staging) = out.point(s, manager, held, (None, &one), staging)?;
+                            (_, staging) =
+                                out.point(s, manager, held, &mut tables, (None, &one), staging)?;
                             let f;
                             (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
                             pair[side] = corrected(&pairs, m, &f, &kappa, t);

@@ -15,22 +15,23 @@
 //!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` after what the caller's layouts already
-//! hold, and carved once a body ([`Spans::carve`]); C, the strings, the
-//! sigma and the manager call's scratch buffer are the caller's.
+//! hold, and carved once a body ([`Spans::carve`]), the manager call's
+//! scratch among them; C, the strings and the sigma are the caller's
+//! tenants.
 
 use crate::home;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::solver::{Roots, Solver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 
 /// The GPU the CASCI runs on: the privileged one.
 const GPU0: usize = 0;
@@ -67,6 +68,7 @@ pub struct Spans {
     work: Span<f64>,
     info: Span<i32>,
     rdm: Span<f64>,
+    active_space: ActiveSpaceScratch<Span<f64>>,
     slab: Span<f64>,
     h_integrals: Span<f64>,
     staging: Span<f64>,
@@ -82,7 +84,8 @@ impl Spans {
     /// order. On gpu0: the active-space integrals (`n_act² + n_act⁴ + 2
     /// n_mo² n_act²`), the roots' vectors, each root's γ and occupations,
     /// γ's copy for its eigensolve, its work and flags, the 1-RDM's sigma
-    /// scratch and [`Solver::new`]'s. Pinned: the manager call's slab
+    /// scratch, [`Solver::new`]'s and the manager call's
+    /// ([`EriManager::active_space_scratch`]). Pinned: the manager call's slab
     /// (`n_aux n_act n_mo`), the integrals' host end, the sigma's staging
     /// and the results' and flags' host ends.
     ///
@@ -96,7 +99,7 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         dims: &EriDims,
-        (sigma, alpha, beta): (&Sigma, &StringSet, &StringSet),
+        (sigma, alpha, beta): (&SigmaSpans, &StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
@@ -124,6 +127,7 @@ impl Spans {
             info: device.span(r),
             rdm: device.span(sigma.scratch_len(CiLayout::Full)),
             solver: Solver::new(device, pinned, sigma, (alpha, beta), r, lwork)?,
+            active_space: EriManager::active_space_scratch(device, dims, (m, a)),
             slab: pinned.span(dims.n_aux * a * m),
             h_integrals: pinned.span(ints),
             staging: pinned.span(sigma.staging_len()),
@@ -153,6 +157,7 @@ impl Spans {
             work: dev(self.work),
             info: scratch.device(GPU0, self.info),
             rdm: dev(self.rdm),
+            active_space: self.active_space.carve(scratch),
             slab: pin(self.slab),
             h_integrals: Some(pin(self.h_integrals)),
             staging: Some(pin(self.staging)),
@@ -176,6 +181,7 @@ pub struct Tenants<'a> {
     work: DeviceScratch<'a, f64>,
     info: DeviceScratch<'a, i32>,
     rdm: DeviceScratch<'a, f64>,
+    active_space: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
     slab: PinnedScratch<'a, f64>,
     /// The host ends, home between reads; `None` once a read has failed.
     h_integrals: Option<PinnedScratch<'a, f64>>,
@@ -191,8 +197,7 @@ impl Tenants<'_> {
     /// the GPU guards and the manager's in `held`, made at a least holding
     /// [`EriManager::active_space_least`]'s), by the module's three
     /// stages. `h` is the core Hamiltonian on gpu0, `e_nuc` the nuclear
-    /// repulsion, `work` the manager call's scratch
-    /// ([`EriManager::active_space_scratch`]); `sigma` takes the
+    /// repulsion; `sigma` takes the
     /// integrals, over `alpha` and `beta`, the device copies of the sets
     /// the tenants were laid out for. Each root's γ, `n_act × n_act`,
     /// lands in `rdm1` at `k n_act²` and its natural occupations,
@@ -226,7 +231,7 @@ impl Tenants<'_> {
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (h, c, e_nuc, work): (Part<'_, f64>, Part<'_, f64>, f64, &mut DeviceBuf<u8>),
+        (h, c, e_nuc): (Part<'_, f64>, Part<'_, f64>, f64),
         sigma: &mut Sigma,
         (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
         (rdm1, occupations): (&mut [f64], &mut [f64]),
@@ -248,7 +253,7 @@ impl Tenants<'_> {
                 (h, c, m),
                 (s.n_core, a),
                 e_nuc,
-                (work, &mut self.slab),
+                (&mut self.active_space, &mut self.slab),
                 &mut into,
             )?
         };

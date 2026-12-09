@@ -18,8 +18,8 @@
 //! A body plans a downstream step when it spells one of [`MARKERS`]: a
 //! config's text with a table that requests one, `[scf.localization]`,
 //! `[gradient]`, `[hessian]`, `[mp2]` or `[cubic]`, each closed by its
-//! line's end; one of those tables set in code
-//! (`set_table("gradient", …)`) or built (`GradientTable::default()`,
+//! line's end, or `[casci]` or `[casscf]`; one of those tables set in
+//! code (`set_table("gradient", …)`) or built (`GradientTable::default()`,
 //! `…Table {`); or a downstream step added to a `Dag`
 //! (`.add(GradientStep)`). It is a text scan, and sees only those
 //! spellings: a config built by a helper of another file, a table parsed
@@ -38,7 +38,7 @@ use fb_doc_check::{code_only, files_under, fn_items, line_of, without_comments, 
 const FULL_CHAIN: &str = "// FULL CHAIN:";
 
 /// What spells a step downstream of the SCF.
-const MARKERS: [&str; 40] = [
+const MARKERS: [&str; 46] = [
     "[scf.localization]\\n",
     "[gradient]\\n",
     "[hessian]\\n",
@@ -79,10 +79,16 @@ const MARKERS: [&str; 40] = [
     ".add(DfCubicStep)",
     ".add(CubicResponseStep)",
     ".add(CubicStep)",
+    "[casci]\\n",
+    "[casscf]\\n",
+    "set_table(\"casci\"",
+    "set_table(\"casscf\"",
+    ".add(CasciStep)",
+    ".add(CasscfStep)",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 26] = [
+const STEPS: [&str; 28] = [
     "LocalizationStep",
     "OneElectronGradientStep",
     "DfGradientStep",
@@ -109,6 +115,8 @@ const STEPS: [&str; 26] = [
     "DfCubicStep",
     "CubicResponseStep",
     "CubicStep",
+    "CasciStep",
+    "CasscfStep",
 ];
 
 /// Whether `lines` (an item's, or a line's leading block) hold the marker

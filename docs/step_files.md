@@ -398,6 +398,14 @@ load: the loop runs from it, and the step writes its own files.
 - The SCF still runs: the selection reads its electron counts, and its
   occupations pick the core.
 
+`[casci] start = "input"` takes the same `casscf_orbitals.npy` from
+`input` in place of the SCF's orbitals, and no CI, which the CASCI solves
+from its own guesses: a CASCI at a `[casscf]` run's orbitals, more roots
+at the state average's orbitals among them. The selection, the size check
+and the refusals are the CASSCF start's, each naming `[casci] start =
+"input"`; from a CASSCF's own file with its space, its roots are the
+CASSCF's.
+
 ## The round-trip tests
 
 One round-trip test per step, every step, through one helper, with the

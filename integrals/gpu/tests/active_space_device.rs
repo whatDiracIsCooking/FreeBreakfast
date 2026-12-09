@@ -42,13 +42,16 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, pair_columns};
+use fb_integrals::df_eri::{
+    ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
+};
 
 /// The bar against the dense formula over the run's own B, relative to
 /// each quantity's largest element.
@@ -273,7 +276,8 @@ struct ProbeOutput {
     eri: DeviceBuf<f64>,
     ppaa: DeviceBuf<f64>,
     papa: DeviceBuf<f64>,
-    scratch: DeviceBuf<u8>,
+    /// The call's scratch, laid out in the step's, carved by the run.
+    scratch: Option<ActiveSpaceScratch<Span<f64>>>,
     staging: Option<PinnedBuf<f64>>,
     slab: Vec<f64>,
     got: Option<Quantities>,
@@ -307,6 +311,9 @@ impl Step<Run> for Probe {
         let r = &s.reference;
         let (m, a) = (r.n_mo, r.n_act);
         EriManager::active_space_fits(&s.dims, (m, a), RING, None)?;
+        let mut device = Layout::new();
+        let scratch = EriManager::active_space_scratch(&mut device, &s.dims, (m, a));
+        budget.scratch(0, Kind::Device, device.bytes());
         lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             c: budget.device(0, n * m),
@@ -315,7 +322,7 @@ impl Step<Run> for Probe {
             eri: budget.device(0, a * a * a * a),
             ppaa: budget.device(0, m * m * a * a),
             papa: budget.device(0, m * m * a * a),
-            scratch: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
+            scratch: Some(scratch),
             staging: Some(budget.pinned(0, (m * m * a * a).max(n * n))),
             slab: vec![f64::NAN; q * a * m],
             got: None,
@@ -327,11 +334,12 @@ impl Step<Run> for Probe {
         view: &View<'_, Run, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
+        let mut scratch = out.scratch.take().expect("laid out once").carve(lease);
         let mut staging = out.staging.take().expect("the staging is home");
         for (host, device) in [(&r.c, &mut out.c), (&r.h, &mut out.h)] {
             staging[..host.len()].copy_from_slice(host);
@@ -360,7 +368,7 @@ impl Step<Run> for Probe {
                 (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
                 (r.n_core, a),
                 r.e_nuc,
-                (&mut out.scratch, &mut out.slab),
+                (&mut scratch, &mut out.slab),
                 &mut into,
             )?
         };

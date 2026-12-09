@@ -3,7 +3,7 @@
 //! step, which would pass its length's cap with it; and the `Output`'s
 //! device arrays a later step reads, which only a child module can lend.
 
-use fb_ci::strings::DeviceStringSet;
+use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, Layout, Span};
 use fb_mcscf::solve;
@@ -11,6 +11,7 @@ use fb_mcscf::solve;
 use super::options::{CasscfStart, dim};
 use super::{CasscfOutput, CasscfStep};
 use crate::bus::Shared;
+use crate::steps::selection::StringSpans;
 
 /// The start from `input`'s files: the orbitals' and the CI's host ends
 /// and device copies.
@@ -21,14 +22,16 @@ pub(super) struct StartSpans {
     pub(super) h_ci: Span<f64>,
 }
 
-/// The step's scratch on gpu0: the start from `input`, then the loop's
+/// The step's scratch on gpu0: the start from `input`, the strings, the
+/// two sigmas' tables (H₀'s and the response's H′), then the loop's
 /// ([`solve::Spans`]); pinned, the start's and the strings' staging, then
 /// the loop's.
 pub(super) struct Tenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
     pub(super) start: Option<StartSpans>,
-    pub(super) h_strings: (Span<u64>, Span<u64>),
+    pub(super) strings: StringSpans,
+    pub(super) sigmas: (SigmaSpans, SigmaSpans),
     pub(super) body: solve::Spans,
 }
 
@@ -36,7 +39,7 @@ pub(super) struct Tenants {
 /// gpu0.
 ///
 /// # Errors
-/// [`solve::Spans::new`]'s, and [`StringSet::new`]'s.
+/// [`SigmaSpans::new`]'s and [`solve::Spans::new`]'s.
 pub(super) fn layout(
     shared: &Shared,
     out: &CasscfOutput,
@@ -52,15 +55,15 @@ pub(super) fn layout(
         h_c: pinned.span(n * n),
         h_ci: pinned.span(block),
     });
-    let h_strings = (
-        pinned.span(DeviceStringSet::staging_len(&out.sets.0)),
-        pinned.span(DeviceStringSet::staging_len(&out.sets.1)),
-    );
+    let (na, nb) = space.electrons;
+    let strings = StringSpans::new(&mut device, &mut pinned, &out.sets, na != nb);
+    let sigma = |device: &mut Layout| SigmaSpans::new(device, &out.sets.0, &out.sets.1);
+    let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
     let body = solve::Spans::new(
         &mut device,
         &mut pinned,
         &dims.eri,
-        (&out.sigmas.0, &out.sets.0, &out.sets.1),
+        (&sigmas.0, &out.sets.0, &out.sets.1),
         (n, space.n_core, space.n_act),
         options.nroots,
         lwork,
@@ -69,7 +72,8 @@ pub(super) fn layout(
         device,
         pinned,
         start,
-        h_strings,
+        strings,
+        sigmas,
         body,
     })
 }
