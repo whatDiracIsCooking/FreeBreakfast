@@ -340,7 +340,7 @@ In doubles. `w` is an occupied block's width and `v_b` a virtual block's.
 | Step | On the host | On a GPU |
 |---|---|---|
 | `ccsd_lambda` | λ1 `o v`, λ2 `o² v²`; B̃_vv's exchanged copy, `n_aux v²`, a slab of the dress phase's layout | Within `[ccsd] mem_per_gpu`, the same on every GPU: t2, u and λ2 resident, `o² v²` each, beside the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases"); X̄, Ȳ, Ō `o² v²`, W̄ `o⁴`, Z̄ and V̄ `n_aux o v`; the ladder's tile and M's block, `v_b² v²` each; on gpu0 the DIIS ring, `2 × [ccsd] diis_space` vectors of `o v + o² v²` |
-| `ccsd_density` | D̃, D and F^g `n_mo²`; Γ̃3 then Γ3 in place, `n_aux n_mo²`, charged and refused past the host cap | As `ccsd_lambda`'s, with Γ̃3's blocks a block of rows at a time |
+| `ccsd_density` | D, F^g and h `n_mo²`; Γ3 in aux rows, `Γ3_Q,pq` at `q + n_mo (p + n_mo Q)`, `n_aux n_mo²`, each batch's rows formed, undressed and written by one task, so Γ̃3 is never whole; the ladder's part of Γ̃3_vv, `n_aux v²`; the dress phase's slabs at the converged t1, B̃_vv among them; ℓ's three-index part `n_vir n_occ` and x `n_frz n_act`; all charged and refused past the host cap, naming Γ3 | Within `[ccsd] mem_per_gpu`, the same on every GPU: t2, t1, λ2 and λ1 resident beside the dress and the density phases' one scratch, which holds a batch of Γ̃3's rows and the intermediates of `ccsd_lambda`'s; on gpu0 `H C` and h |
 | `ccsd_response` | z `n_vir n_occ`; Dz, D_rel, W `n_mo²`; Γ3_rel in place of Γ3 | The CPHF's system at one column, as `mp2_response`'s; the `build_jk` over Dz |
 | `ccsd_df_gradient` | S⁰ in place of Γ3_rel, then the store; the partner, `n_aux n_mo²`; W_PQ `n_aux²` | `gradient_stores`' batches in the ERI buffer at k = `n_mo` |
 | `ccsd_gradient` | The terms, `3 n_atom` each; D_rel,AO and W_AO `n_ao²` | Nothing |
@@ -359,6 +359,8 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | The sum over atoms, per axis | 1e-8 | translational invariance by the arithmetic alone, the energy's noise over h | #3171, #3180 |
 | The true residual of z | 1e-9 | ten times the tolerance | #3179 |
 | The narrowest batches and two logical GPUs against the plain run | 1e-11 hartree/bohr | the adds' rounding | #3180 |
+| The chain's densities at `[ccsd_lambda] tolerance` 1e-9: D against `make_rdm1` in the AO basis; `F^g − F^gᵀ` on the active-occupied and virtual-virtual blocks; two logical GPUs' D and ℓ's three-index part against the plain run | 1e-8 each | the amplitudes' and Λ's convergence, 1e-9 in the update over a denominator of order 0.1 Eh, and the orbitals' first-order error | #3178 |
+| The chain's energy identity; `tr D` against the electron count | 1e-9 Eh; 1e-10 | the identity is `λ · Ω(t)`, first order in the amplitudes' convergence; the trace is exact at any t and λ | #3178 |
 
 ## What the equations were checked against
 
