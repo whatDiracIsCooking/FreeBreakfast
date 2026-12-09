@@ -61,9 +61,14 @@ pub struct CcsdTable {
     /// Bytes of each GPU the resident tensors (`t1`, `t2`, `u`, `(ia|jb)`,
     /// F̃'s blocks, the three resident slabs and the residual's result)
     /// and the three phases' one scratch are cut within, the same grant on
-    /// every GPU. Absent, the larger of [`DEFAULT_MEM_PER_GPU`] and the
-    /// least, the resident tensors beside the phases' largest least; set
-    /// under that least, refused, naming the bytes and the resident `t2`'s.
+    /// every GPU. Absent, the larger of [`DEFAULT_MEM_PER_GPU`] and what
+    /// each step takes at the default widths beside its resident tensors,
+    /// never under its least, a function of the dimensions alone: `ccsd`
+    /// the residual phase's blocks of 8 occupied orbitals with `B̃_vv`
+    /// resident; `ccsd_lambda` and `ccsd_density` the density phase's
+    /// batches of 128 aux rows; each bounded by the orbitals or the rows
+    /// there are. Set under a step's least, refused, naming the bytes and
+    /// the resident `t2`'s.
     ///
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
     pub mem_per_gpu: Option<u64>,
@@ -112,12 +117,12 @@ impl CcsdTable {
         self.frozen_core.unwrap_or(dims.n_core)
     }
 
-    /// The device limit at `least` bytes, the resident tensors and the
-    /// phases' least: `mem_per_gpu`, or unset the larger of the default
-    /// and `least`.
-    pub(crate) fn grant(&self, least: u64) -> u64 {
+    /// The device limit of a step that takes `wide` bytes at the default
+    /// widths, never under its least: `mem_per_gpu`, or unset the larger
+    /// of the default and `wide`.
+    pub(crate) fn grant(&self, wide: u64) -> u64 {
         self.mem_per_gpu
-            .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(least))
+            .unwrap_or(crate::DEFAULT_MEM_PER_GPU.max(wide))
     }
 
     /// Whether the amplitudes' files are held: written under `write =

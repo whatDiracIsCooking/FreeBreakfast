@@ -228,7 +228,7 @@ impl Step<MainBus> for CcsdStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CcsdOutput> {
         let options = shared.options::<Self>();
         let cut = cut_of(shared)?;
-        let limit = options.grant(cut.least());
+        let limit = options.grant(cut.wide());
         let phases = cut
             .phases(limit)
             .map_err(|e| Error::config(format!("[ccsd] mem_per_gpu = {limit}: {}", e.message)))?;

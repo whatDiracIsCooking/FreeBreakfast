@@ -33,7 +33,7 @@ mod cut;
 mod start;
 mod turn;
 
-use cut::{Phases, Work, layout_of, least, phases};
+use cut::{Phases, Work, layout_of, least, phases, wide};
 
 /// `ccsd_lambda.json`'s name.
 const RECORD: &str = "ccsd_lambda.json";
@@ -172,7 +172,7 @@ impl Step<MainBus> for CcsdLambdaStep {
         let options = shared.options::<CcsdStep>();
         let cut = cut_of(shared)?;
         let least = least(&cut);
-        let limit = options.grant(least);
+        let limit = options.grant(wide(&cut));
         if limit < least {
             return Err(Error::config(format!(
                 "[ccsd] mem_per_gpu = {limit} is under the {least} bytes the ccsd_lambda step's \

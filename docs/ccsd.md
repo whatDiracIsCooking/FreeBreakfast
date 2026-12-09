@@ -244,7 +244,7 @@ the host's sum, and gpu0's amplitudes down before the other GPUs' copies.
 | Key | Default | Meaning |
 |---|---|---|
 | `frozen_core` | `true` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config"), resolved once to a count |
-| `mem_per_gpu` | the larger of 2 GiB and the phases' least beside the resident tensors | Bytes of each GPU the resident tensors and the phases are cut within, the same on every GPU |
+| `mem_per_gpu` | the larger of 2 GiB and what each step takes at the default widths beside its resident tensors, never under its least: `ccsd` the residual phase's blocks of 8 occupied orbitals with `B̃_vv` resident, `ccsd_lambda` and `ccsd_density` the density phase's batches of 128 aux rows, each bounded by the orbitals or rows there are. A function of the dimensions alone, never of the card ([`memory.md`](memory.md), "Batched only") | Bytes of each GPU the resident tensors and the phases are cut within, the same on every GPU |
 | `max_iterations` | 100 | Turns before a run that has not converged is an error naming the last `\|ΔE\|` and `‖Δt‖` |
 | `energy_tolerance` | 1e-10 | Eh, the bound on the last turn's `\|ΔE\|` |
 | `amplitude_tolerance` | 1e-8 | The bound on the last update's 2-norm over `[t1, t2]` |
@@ -462,9 +462,13 @@ What the rows say:
   occupied orbital a block: 3.88 s of a 6.64 s iteration, 58 %. At 8 GB
   its blocks are 26 orbitals and at 12 GB all 42, and the phase takes
   1.42 s, the iteration 4.25 s and the converged run 99 s against 160 s.
-  The default's `max(2 GiB, the least)` suits benzene, whose 2 GiB holds
-  every block whole, and not a molecule whose resident set is most of the
-  grant (#3224).
+  The default was then `max(2 GiB, the least)`, which suits benzene,
+  whose 2 GiB holds every block whole, and not a molecule whose resident
+  set is most of the grant. Since #3224 it holds the residual phase's
+  blocks of 8 orbitals where the least holds fewer: from the dry budget
+  (`--budget-only`), tetracene's default is 6.28 GB, its blocks 8
+  orbitals and the step's scratch 20.88 GiB of the 35.05 GiB cap (20.30
+  at the least); benzene's stays 2 GiB and its plan unchanged.
 - **The dress phase matters**: 0.47 s of tetracene's 4.25 s at 12 GB,
   11 %, and benzene's largest phase, 44 % of its iteration. It dresses
   each aux row by dense `1 ± t`, `2 n_mo³` a row in two small gemms (1402

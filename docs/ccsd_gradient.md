@@ -474,7 +474,7 @@ chain, and `ccsd_lambda`'s bytes bound it**, from the dry budget
 the amplitudes' DIIS ring's size in its own, so it reaches the cap one
 acene before the energy does.
 
-**Tetracene's gradient was not run.** Under the default grant,
+**Tetracene's gradient was not run.** Under the default grant then,
 `ccsd_lambda` takes its own least, 11.96 GB, which leaves the density
 phase's Γ̃3 batches one aux row wide, 1536 batches each Λ iteration;
 `ccsd` converged in 25 iterations and 164 s, and Λ then ran 22 minutes
@@ -483,6 +483,15 @@ default-grant problem in another phase (the comment there). A grant of
 12 GB is the least `[ccsd] mem_per_gpu` the plan takes (8 and 10 GB are
 refused, naming `ccsd_lambda`'s least) and 18 GB plans 33.51 GiB; those
 runs were not taken.
+
+**Since #3224 the default grant holds the density phase's batches of 128
+aux rows** where a step's least holds fewer. From the dry budget at these
+settings, tetracene's `ccsd_lambda` takes 12.47 GB, and it and
+`ccsd_density` batch 128 of the 1536 rows; the chain plans 28.36 GiB of
+the 35.05 GiB cap, `ccsd_lambda`'s 26.64 GiB of scratch the most
+(`ccsd`'s 20.88 GiB, `ccsd_density`'s 8.85 GiB). Benzene's and
+naphthalene's plans are unchanged. The gradient at the new default was
+not run.
 
 ## Where the code goes
 

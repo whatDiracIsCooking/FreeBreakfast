@@ -20,7 +20,7 @@ commutator_tolerance = 1e-10
 
 [ccsd]                 # the run's method: the chain to the SCF, then mo_store and ccsd; a closed shell only
 frozen_core = true     # default true: the chemical core by element; false: all electrons; N: the lowest N occupied
-mem_per_gpu = 2147483648   # bytes of each GPU the resident tensors and the phases are cut within; default the larger of 2 GiB and the least
+mem_per_gpu = 2147483648   # bytes of each GPU the resident tensors and the phases are cut within; default the larger of 2 GiB and the bytes at residual blocks of 8 occupied orbitals and density batches of 128 aux rows, never under the least
 max_iterations = 100   # turns before a run that has not converged is an error
 energy_tolerance = 1e-10   # hartree: the bound on the last turn's |dE|
 amplitude_tolerance = 1e-8 # the bound on the last update's 2-norm over [t1, t2]

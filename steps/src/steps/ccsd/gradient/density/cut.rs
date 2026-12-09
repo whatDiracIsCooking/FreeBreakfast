@@ -44,6 +44,14 @@ impl Phases {
         Phases::resident_bytes(cut).saturating_add(phases as u64)
     }
 
+    /// The limit an unset `[ccsd] mem_per_gpu` gives the step past 2 GiB:
+    /// its least, or more where the density phase's batch of
+    /// [`DENSITY_BATCH`](crate::steps::ccsd::cut::DENSITY_BATCH) aux rows
+    /// takes more, beside the resident tensors.
+    pub(super) fn wide(cut: &Cut) -> u64 {
+        (Phases::least(cut)).max(Phases::resident_bytes(cut).saturating_add(cut.density_grant()))
+    }
+
     /// The two phases within `limit` bytes of each GPU, beside the
     /// resident tensors.
     ///
