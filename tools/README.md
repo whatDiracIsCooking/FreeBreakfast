@@ -134,6 +134,18 @@ emit/dw_casscf_reference.py
                   casscf_gradient_reference.py's Newton steps; the
                   reference fb-mcscf's dynamic weights are tested against.
                   Needs PySCF.
+emit/dw_casscf_derivative_reference.py
+                  Write mcscf/gpu/tests/data/dw_casscf_derivatives.json and
+                  its .npy orbitals: the dynamically weighted DF-CASSCF of
+                  the skew H2CO CAS(4,3), two singlets, at beta 3 and 10,
+                  its fixed point and, along one random unit displacement,
+                  each root's directional gradient and the directional
+                  coupling by five-point differences over
+                  dw_casscf_reference.py's outer loop (the overlaps by
+                  casscf_nac_reference.py's finite_difference), each with
+                  its error estimate; the references fb-mcscf's dynamically
+                  weighted gradient and coupling are tested against.
+                  Needs PySCF.
 emit/casscf_stretched_reference.py
                   Write mcscf/gpu/tests/data/casscf_stretched.json and its
                   .npy files: the stretched water's exact SA-CASSCF
