@@ -615,13 +615,16 @@ above has it.
   ([`diagnostics.md`](diagnostics.md), "What a step says"), as before.
 - **Widths need not be an interval.** A step that wants powers of two, or
   any width but those that cost the same as a narrower one, lists those.
-- **`hessian_response`'s atom batch is its first user**: atoms 1 to
-  `n_atom`, admissible where the batch's extents fit a 32-bit index and
-  its pass of response densities fits the buffer made at its least, its
-  bytes `batch_least`'s. The other steps that fit a width by hand (the
-  cubic's runs, `df_cubic`'s coordinates, `df_hessian`'s cross-term
-  columns, the DF-MP2 response phase, the ERI manager's batch widths)
-  move to it one at a time, each with its plans unchanged.
+- **Its users**: `hessian_response`'s atom batch (atoms 1 to `n_atom`,
+  admissible where the batch's extents fit a 32-bit index and its pass of
+  response densities fits the buffer made at its least, its bytes
+  `batch_least`'s), `df_cubic`'s coordinates, `df_hessian`'s cross-term
+  columns (`hessian_least`'s) and `cubic_response`'s atoms, blocks and
+  slabs (#3039), each moved with its plans unchanged. `df_cubic`'s bytes
+  are still a formula beside its layout, `run_bytes`, until #3047. The
+  DF-MP2 response phase still fits by hand. The ERI manager's batch
+  widths keep their own bisection (`layout::widest`): it fits a share
+  of a buffer already made, not a step's own limit.
 
 ### Demands
 
