@@ -4,9 +4,11 @@
 //!
 //! **Its files** (the parent's "Their files"), on by default where
 //! planned: `gradient.npy`, `n_atom × 3` in C order, and `gradient.json`
-//! ([`record`]), whose `energy` (the root's) and `gradient_norm` (the
-//! CASSCF's ‖g‖) a load reads, and whose `sum_over_atoms`, `max_abs`,
-//! `rms` and `terms` are a report's. A load beside `[gradient] terms` is
+//! ([`record`]), whose `energy` (the root's), `gradient_norm` (the
+//! CASSCF's ‖g‖), `root`, `weights` and, of a state average,
+//! `response_residual` and `response_products` (the Z-vector's true
+//! residual and H̃'s products) a load reads, and whose `sum_over_atoms`,
+//! `max_abs`, `rms` and `terms` are a report's. A load beside `[gradient] terms` is
 //! refused at setup.
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -18,6 +20,7 @@ use serde::Deserialize;
 
 use super::TERMS;
 use super::df::CasscfDfGradientStep;
+use super::response::{CasscfResponseStep, root};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
@@ -29,7 +32,7 @@ use crate::steps::{Entry, StepKind, aux_basis};
 #[derive(Clone, Copy)]
 pub struct CasscfGradientStep;
 
-/// The gradient of the CASSCF's one root on the host
+/// The gradient of the CASSCF's root `[gradient] root` on the host
 /// (`docs/casscf_gradient.md`, "The gradient"), `n_atom × 3` at `3 A + k`,
 /// hartree/bohr,
 ///
@@ -37,14 +40,18 @@ pub struct CasscfGradientStep;
 /// dE/dR = Σ D dT + Σ D dV − Σ W dS + Σ Γ_P,mn d(mn|P)/dR + Σ W_PQ d(P|Q)/dR + dV_nn
 /// ```
 ///
-/// its five terms under `[gradient] terms`, and the root's energy and the
-/// CASSCF's ‖g‖, which `gradient.json` records beside it: the gradient is
-/// first order in ‖g‖.
+/// its five terms under `[gradient] terms`, and the root's energy, the
+/// CASSCF's ‖g‖, the root and the weights, and of a state average the
+/// Z-vector's true residual and products, which `gradient.json` records
+/// beside it: the gradient is first order in ‖g‖ and the residual.
 pub struct CasscfGradientOutput {
     total: HeapSlab<f64>,
     terms: Option<HeapSlab<f64>>,
     energy: f64,
     gradient_norm: f64,
+    root: usize,
+    weights: HeapSlab<f64>,
+    response: Option<(f64, usize)>,
 }
 
 impl CasscfGradientOutput {
@@ -77,6 +84,13 @@ impl CasscfGradientOutput {
     pub fn gradient_norm(&self) -> f64 {
         self.gradient_norm
     }
+
+    /// Of a state average, `casscf_response`'s true residual
+    /// `‖H̃ z_o + g_I‖` and its products of H̃; none for one root.
+    #[must_use]
+    pub fn response(&self) -> Option<(f64, usize)> {
+        self.response
+    }
 }
 
 /// The fields of `gradient.json` a load reads.
@@ -84,12 +98,16 @@ impl CasscfGradientOutput {
 struct GradientRecord {
     energy: f64,
     gradient_norm: f64,
+    root: usize,
+    weights: Vec<f64>,
+    response_residual: Option<f64>,
+    response_products: Option<usize>,
 }
 
 impl Step<MainBus> for CasscfGradientStep {
     const NAME: &'static str = "casscf_gradient";
     type Output = CasscfGradientOutput;
-    type Reads = (CasscfStep, CasscfDfGradientStep);
+    type Reads = (CasscfStep, Option<CasscfResponseStep>, CasscfDfGradientStep);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CasscfGradientOutput> {
@@ -115,6 +133,9 @@ impl Step<MainBus> for CasscfGradientStep {
             terms: terms(config).then(|| budget.heap(TERMS.len() * len)),
             energy: f64::NAN,
             gradient_norm: f64::NAN,
+            root: root(config),
+            weights: budget.heap(config.options::<CasscfStep>().nroots),
+            response: None,
         })
     }
 
@@ -173,9 +194,11 @@ impl Step<MainBus> for CasscfGradientStep {
                 }
             }
         }
-        // The plan refuses more than one root: the root is the first.
-        out.energy = casscf.energies().first().copied().unwrap_or(f64::NAN);
+        out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
         out.gradient_norm = casscf.gradient_norm();
+        out.weights.copy_from_slice(casscf.weights());
+        out.response =
+            (view.read_optional(CasscfResponseStep)).map(|r| (r.residual(), r.products()));
         Ok(())
     }
 
@@ -212,11 +235,31 @@ impl Entry for CasscfGradientStep {
                 RECORD,
                 |out, _| {
                     let residuals = [("energy", out.energy), ("gradient_norm", out.gradient_norm)];
-                    record(out.total(), &residuals, out.terms())
+                    let mut record = record(out.total(), &residuals, out.terms());
+                    record["root"] = out.root.into();
+                    record["weights"] = out.weights.to_vec().into();
+                    if let Some((residual, products)) = out.response {
+                        record["response_residual"] = residual.into();
+                        record["response_products"] = products.into();
+                    }
+                    record
                 },
                 |out, _, record| {
                     let r: GradientRecord = read_back::<Self, _>(RECORD, record)?;
+                    if r.root != out.root || r.weights.len() != out.weights.len() {
+                        return Err(Error::config(format!(
+                            "[{}] load = true: '{RECORD}' is root {} of {} roots, not \
+                             [gradient] root = {} of [casscf]'s {}",
+                            Self::NAME,
+                            r.root,
+                            r.weights.len(),
+                            out.root,
+                            out.weights.len()
+                        )));
+                    }
                     (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
+                    out.weights.copy_from_slice(&r.weights);
+                    out.response = r.response_residual.zip(r.response_products);
                     Ok(())
                 },
             ),
@@ -229,9 +272,13 @@ impl Entry for CasscfGradientStep {
         let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
         Vec::from([format!(
-            "casscf_gradient: max |dE/dR| = {largest:.6e}, rms {rms:.6e} hartree/bohr, \
-             at |g| = {:.1e}",
-            out.gradient_norm
+            "casscf_gradient: root {}: max |dE/dR| = {largest:.6e}, rms {rms:.6e} hartree/bohr, \
+             at |g| = {:.1e}{}",
+            out.root,
+            out.gradient_norm,
+            out.response.map_or(String::new(), |(r, _)| format!(
+                ", Z-vector residual {r:.1e}"
+            ))
         )])
     }
 }

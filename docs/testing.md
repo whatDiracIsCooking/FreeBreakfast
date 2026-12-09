@@ -1138,6 +1138,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   gradient against PySCF's `df.grad.casscf`;
   `h2o_gradient_matches_pyscfs_df_casscf` there is its fast
   representative.
+- `fb-steps`' `the_stretched_water_root_matches_the_fixture`
+  (`tests/casscf_gradient_device.rs`), `[casscf]` with `[gradient] root =
+  1` over three roots at (0.5, 0.3, 0.2) in 6-31G, started from
+  `casscf_stretched.json`'s orbitals and CI, against its exact gradient;
+  `formaldehyde_sa2_roots_match_pyscfs_sacasscf` there is its fast
+  representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

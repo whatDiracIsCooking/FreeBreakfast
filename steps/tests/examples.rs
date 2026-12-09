@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 23] = [
+const EXAMPLES: [&str; 24] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -81,6 +81,7 @@ const EXAMPLES: [&str; 23] = [
     "casscf_sa.toml",
     "casscf_dw.toml",
     "casscf_gradient.toml",
+    "casscf_sa_gradient.toml",
 ];
 
 /// `examples/<file>`.
@@ -688,6 +689,40 @@ fn casscf_gradient_example() {
     assert!(
         !dir.join("casscf_densities.npy").exists(),
         "the pass's files are off"
+    );
+}
+
+/// The state-averaged CASSCF gradient's example writes `gradient.npy`,
+/// water's three atoms by three axes, and `gradient.json`, its sum over the
+/// atoms under 1e-8 an axis (the CASSCF's ‖g‖ under its 1e-8), root 1 at
+/// the weights (0.7, 0.3), and the Z-vector's true residual under its
+/// `response_tolerance` beside its products; the values are
+/// `casscf_gradient_device.rs`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_sa_gradient_example() {
+    let dir = ran("example_casscf_sa_gradient", "casscf_sa_gradient.toml");
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");
+    println!("gradient.json: {text}");
+    for k in 0..3 {
+        let sum = json["sum_over_atoms"][k].as_f64().unwrap();
+        assert!(sum.abs() < 1e-8, "the sum over atoms: {text}");
+    }
+    assert_eq!(json["root"], 1, "{text}");
+    let weights = json["weights"].as_array().expect("the weights");
+    let weights: Vec<f64> = weights.iter().map(|w| w.as_f64().unwrap()).collect();
+    assert_eq!(weights, [0.7, 0.3], "{text}");
+    assert!(
+        json["response_residual"].as_f64().unwrap() <= 1e-10,
+        "{text}"
+    );
+    assert!(json["response_products"].as_u64().unwrap() > 0, "{text}");
+    assert!(
+        !dir.join("casscf_z_orbital.npy").exists(),
+        "the response's files are off"
     );
 }
 

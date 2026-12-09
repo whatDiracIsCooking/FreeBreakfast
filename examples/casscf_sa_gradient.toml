@@ -1,0 +1,39 @@
+# The analytic nuclear gradient of one root of water's state-averaged
+# DF-CASSCF in cc-pVDZ: CAS(4,4) over the two lone pairs and the two O-H
+# antibonding orbitals, the two lowest singlets at unequal weights, over
+# the DF-RHF's own fit in cc-pVDZ-JKFIT. The root is not stationary in the
+# averaged orbitals, so casscf_response solves its Z-vector first. Writes
+# the SCF's files and casscf.toml's, then gradient.npy (n_atom x 3,
+# hartree/bohr, the xyz file's atom order) and gradient.json (with the
+# root, the weights, its energy, the CASSCF's |g| and the Z-vector's true
+# residual and products), beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the gradient reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method: any fixed weights; dynamic_weights_beta is refused under [gradient]
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+nroots = 2
+weights = [0.7, 0.3]
+conv_tol_grad = 1e-8   # the gradient is first order in |g|: tighten it past the default 1e-6
+response_tolerance = 1e-10  # the Z-vector's bound on its true residual, the default
+
+[gradient]             # requests the CASSCF's gradient: the chain to the CASSCF, then its three steps
+root = 1               # 0-based, default 0: the second root's gradient at the averaged orbitals
+terms = true           # default false: gradient.json holds each of the five terms too
+
+[casscf_response]      # load: read z_o, z_c and the record from the input's files; write: them, off by default
+load = false
+write = false
+
+[casscf_gradient]      # load: read gradient.npy and gradient.json from the input; write: them, on by default
+load = false
+write = true

@@ -1,22 +1,30 @@
-//! The `casscf_df_gradient` step's scratch, one layout for `mem_budget`'s
-//! declaration and the body's carving ([`Tenants`]), and the space it is
-//! laid out over, in a module of its own beside the step, which would
-//! pass its length's cap with it.
+//! The scratch of `casscf_df_gradient` ([`Tenants`]) and of
+//! `casscf_response` ([`ResponseTenants`]), each one layout for
+//! `mem_budget`'s declaration and the body's carving, and the space they
+//! are laid out over, in a module of its own beside the steps, which
+//! would pass their length's cap with it.
 
+use fb_basis::BasisSet;
 use fb_ci::rdm;
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_mcscf::fock;
 use fb_mcscf::gradient;
+use fb_mcscf::hessian::{self, host_len};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::Response;
+use fb_mcscf::zvector;
 
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
-/// and the body's carving: [`gradient::Spans`]' first, the manager's
+/// and the body's carving: [`gradient::Spans`]' first (a state average's
+/// [`gradient::Spans::lagrangian`]), the manager's
 /// tenants at the start of each kind, then the active-space integrals,
 /// γ and Γ, the four Fock matrices, the Fock's and the RDMs' scratch, D
 /// and W; pinned, the strings' staging, the half-transform's slab, the
@@ -45,16 +53,25 @@ pub(super) struct Tenants {
     pub(super) h_w: Span<f64>,
 }
 
-/// [`Tenants`] over `space` and the strings `sets`.
+/// [`Tenants`] over `space` and the strings `sets`, for `roots` roots:
+/// one root's functional alone, or a state average's Lagrangian.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals.
-pub(super) fn layout(dims: &Dims, space: &Space, sets: &(StringSet, StringSet)) -> Result<Tenants> {
+pub(super) fn layout(
+    dims: &Dims,
+    space: &Space,
+    sets: &(StringSet, StringSet),
+    roots: usize,
+) -> Result<Tenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let m = n;
     let dim = sets.0.count() * sets.1.count();
     let count = Pairs::new(m, nc, a)?.count();
-    let body = gradient::Spans::new(&dims.eri, dims.n_atom, (m, a));
+    let body = match roots {
+        1 => gradient::Spans::new(&dims.eri, dims.n_atom, (m, a)),
+        _ => gradient::Spans::lagrangian(&dims.eri, dims.n_atom, (m, nc, a), (roots, dim)),
+    };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (d0, p0) = body.gpu0();
     let _: Span<u8> = device.span(d0);
@@ -86,6 +103,152 @@ pub(super) fn layout(dims: &Dims, space: &Space, sets: &(StringSet, StringSet)) 
         pinned,
         body,
     })
+}
+
+/// The `casscf_response` step's scratch on gpu0, one layout for
+/// `mem_budget`'s declaration and the body's carving: the active-space
+/// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
+/// scratch, H's store and the right-hand side g_I, then one H̃ product's
+/// ([`Response::new`], one column) and the Z-vector's
+/// ([`zvector::Spans::new`]); pinned, the strings' staging, the
+/// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s host
+/// ends, the sigma's staging and H's host, then theirs.
+pub(super) struct ResponseTenants {
+    pub(super) device: Layout,
+    pub(super) pinned: Layout,
+    pub(super) h_eff: Span<f64>,
+    pub(super) eri: Span<f64>,
+    pub(super) ppaa: Span<f64>,
+    pub(super) papa: Span<f64>,
+    pub(super) gamma: Span<f64>,
+    pub(super) gamma2: Span<f64>,
+    pub(super) matrices: [Span<f64>; 4],
+    pub(super) fock: Span<f64>,
+    pub(super) rdm: Span<f64>,
+    pub(super) store: Span<f64>,
+    pub(super) rhs: Span<f64>,
+    pub(super) h_strings: (Span<u64>, Span<u64>),
+    pub(super) h_slab: Span<f64>,
+    pub(super) h_energy: Span<f64>,
+    pub(super) h_h_eff: Span<f64>,
+    pub(super) h_eri: Span<f64>,
+    pub(super) h_sigma: Span<f64>,
+    pub(super) h_hessian: Span<f64>,
+    pub(super) response: Response,
+    pub(super) zvector: zvector::Spans,
+}
+
+/// [`ResponseTenants`] over `space`, the strings `sets`, the sigma
+/// `sigma` over them and `roots` roots.
+///
+/// # Errors
+/// [`Pairs::new`]'s, for a space that does not fit the orbitals.
+pub(super) fn response_layout(
+    dims: &Dims,
+    space: &Space,
+    (sets, sigma): (&(StringSet, StringSet), &Sigma),
+    roots: usize,
+) -> Result<ResponseTenants> {
+    let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
+    let m = n;
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (m2a2, a4) = (m * m * a * a, a.pow(4));
+    let h_eff = device.span(a * a);
+    let eri = device.span(a4);
+    let ppaa = device.span(m2a2);
+    let papa = device.span(m2a2);
+    let gamma = device.span(a * a);
+    let gamma2 = device.span(a4);
+    let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
+    let fock = device.span(fock::scratch_len(n, m, a));
+    let rdm = device.span(rdm::scratch_len(a, dim));
+    let store = device.span(hessian::store_len(n, m, nc, a));
+    let rhs = device.span(count);
+    let h_strings = (
+        pinned.span(DeviceStringSet::staging_len(&sets.0)),
+        pinned.span(DeviceStringSet::staging_len(&sets.1)),
+    );
+    let h_slab = pinned.span(q * a * m);
+    let h_energy = pinned.span(2);
+    let h_h_eff = pinned.span(a * a);
+    let h_eri = pinned.span(a4);
+    let h_sigma = pinned.span(sigma.staging_len());
+    let h_hessian = pinned.span(host_len(m, nc, a));
+    let response = Response::new(
+        &mut device,
+        &mut pinned,
+        sigma,
+        (&sets.0, &sets.1),
+        (m, nc, a),
+        (roots, 1),
+    );
+    let zvector = zvector::Spans::new(&mut device, &mut pinned, count, roots);
+    Ok(ResponseTenants {
+        device,
+        pinned,
+        h_eff,
+        eri,
+        ppaa,
+        papa,
+        gamma,
+        gamma2,
+        matrices,
+        fock,
+        rdm,
+        store,
+        rhs,
+        h_strings,
+        h_slab,
+        h_energy,
+        h_h_eff,
+        h_eri,
+        h_sigma,
+        h_hessian,
+        response,
+        zvector,
+    })
+}
+
+/// The length of `casscf_df_gradient`'s store and of its partner, each
+/// on the heap: `n_aux × n_occ × n_occ` for one root, `n_aux × n_occ ×
+/// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`.
+///
+/// # Errors
+/// `Unsupported`: [`gradient::fits`]'s (of a state average
+/// [`gradient::lagrangian_fits`]'s) over `gpus` GPUs, naming `[eri]
+/// mem_per_gpu`; and the store and its partner past the host cap.
+pub(super) fn pass_store_len(
+    shared: &Shared,
+    aux: &BasisSet,
+    occupied: usize,
+    gpus: usize,
+) -> Result<usize> {
+    let (dims, o) = (&shared.dims, occupied);
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
+    let limit = shared.options::<EriStep>().mem_per_gpu;
+    let k = match shared.options::<CasscfStep>().nroots {
+        1 => {
+            gradient::fits(&dims.eri, aux, o, gpus, limit)?;
+            o
+        }
+        _ => {
+            gradient::lagrangian_fits(&dims.eri, aux, (o, n), gpus, limit)?;
+            n
+        }
+    };
+    let len = q.checked_mul(o).and_then(|len| len.checked_mul(k));
+    let bytes = len.and_then(|len| len.checked_mul(2 * size_of::<f64>()));
+    len.filter(|_| bytes.is_some_and(|b| b as u64 <= shared.host_cap))
+        .ok_or_else(|| {
+            Error::unsupported(format!(
+                "[casscf]: the gradient's store and its partner, {q} aux functions × {o} \
+                 occupied orbitals × {k} orbitals each, pass the host cap's {} bytes; there is \
+                 no disk-backed store",
+                shared.host_cap
+            ))
+        })
 }
 
 /// The space `[casscf]` names, and its strings.

@@ -62,6 +62,12 @@ pub struct GradientTable {
     /// exchange parts, and `gradient.json` holding each of the six terms
     /// beside their sum. Default false: one fused pass, the sum alone.
     pub terms: bool,
+    /// The CASSCF's root whose gradient `[gradient]` asks for under
+    /// `[casscf]`, 0-based, below `[casscf] nroots`; of a state average, the
+    /// root's at the averaged orbitals (`docs/casscf_gradient.md`,
+    /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
+    /// line, under any other method.
+    pub root: Option<usize>,
     /// Whether the `gradient` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -82,9 +88,11 @@ impl Table for GradientTable {
     /// Where the config asks for the gradient: under `[mp2]` or
     /// `[casscf]`, whose gradients' files are `[mp2_gradient]`'s and
     /// `[casscf_gradient]`'s, a load or write refused, `[gradient]` giving
-    /// them `terms` alone. Under `[casscf]`, a `nroots` past one or a
-    /// `dynamic_weights_beta` refused, `Unsupported` naming the key: the
-    /// state-averaged chain is not built. Otherwise an open shell refused, `Unsupported` at
+    /// them `terms` alone. Under `[casscf]`, a `root` past the last root
+    /// refused, `InvalidConfig` naming the key, and a
+    /// `dynamic_weights_beta`, `Unsupported` naming the key: the dynamically
+    /// weighted gradient is not built. Otherwise a `root` refused,
+    /// `InvalidConfig` naming the key, and an open shell, `Unsupported` at
     /// `[molecule]`'s spin line; the CASSCF's RDMs are spin-summed, so its
     /// ROHF start is taken.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -106,19 +114,29 @@ impl Table for GradientTable {
         if config.written::<CasscfStep>() {
             let casscf = config.options::<CasscfStep>();
             let at = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-            let refused = |key: String| {
-                Err(Error::unsupported(format!(
-                    "{at}: [casscf] {key}: [gradient] under [casscf] is one root's at fixed \
-                     weights, and the state-averaged chain is not built; remove the key"
-                )))
-            };
             if let Some(beta) = casscf.dynamic_weights_beta {
-                return refused(format!("dynamic_weights_beta = {beta}"));
+                return Err(Error::unsupported(format!(
+                    "{at}: [casscf] dynamic_weights_beta = {beta}: [gradient] under [casscf] is \
+                     a root's at fixed weights, and the dynamically weighted gradient is not \
+                     built; remove the key"
+                )));
             }
-            if casscf.nroots > 1 {
-                return refused(format!("nroots = {}", casscf.nroots));
+            let root = self.root.unwrap_or(0);
+            if root >= casscf.nroots {
+                let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
+                return Err(Error::config(format!(
+                    "{at}: [gradient] root = {root}: past the last of [casscf]'s {} roots, \
+                     0-based",
+                    casscf.nroots
+                )));
             }
             return Ok(());
+        }
+        if let Some(root) = self.root {
+            return Err(Error::config(format!(
+                "{at}: [gradient] root = {root}: a root is the CASSCF's, and the run's method \
+                 is not [casscf]; remove the key"
+            )));
         }
         if dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(

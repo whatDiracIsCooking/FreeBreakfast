@@ -4,10 +4,13 @@
 //!
 //! - Water's CAS(4,4) with `[gradient]` plans `casscf_df_gradient` and
 //!   `casscf_gradient` after `casscf`, and not the DF-RHF gradient's
-//!   steps, and budgets dry.
-//! - A `[casscf]` of two roots, or with `dynamic_weights_beta`, is
-//!   refused, `Unsupported` naming the key: the state-averaged chain is
-//!   not built.
+//!   steps, and budgets dry; of two roots `casscf_response` before them,
+//!   which one root does not plan.
+//! - `dynamic_weights_beta` is refused, `Unsupported` naming the key: the
+//!   dynamically weighted gradient is not built.
+//! - `[gradient] root` past the last root, a non-positive `[casscf]
+//!   response_tolerance`, and `[gradient] root` under the SCF's gradient,
+//!   each `InvalidConfig` naming the key.
 //! - `[gradient] load` or `write` beside `[casscf]`, whose gradient's files
 //!   are `[casscf_gradient]`'s, `InvalidConfig`.
 //! - An `[eri] mem_per_gpu` a byte under the plan's least, `Unsupported`
@@ -67,19 +70,73 @@ fn the_casscf_gradient_plans_its_two_steps() {
     }
 }
 
-/// Two roots are refused naming the key: the state-averaged chain is the
-/// next issue's.
+/// The step names of `run`'s plan.
+fn planned(run: &Run) -> Vec<&'static str> {
+    (run.plan.edges().into_iter())
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// A state average's root plans `casscf_response` before the gradient's
+/// two steps, at unequal weights and root 1; one root does not plan it.
 #[test]
-fn a_state_average_is_refused_naming_nroots() {
-    let error = refused("nroots = 2", dry("", "nroots = 2\n", "[gradient]\n"));
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+fn a_state_average_plans_its_response() {
+    let casscf = "nroots = 2\nweights = [0.7, 0.3]\n";
+    let run = dry("", casscf, "[gradient]\nroot = 1\n").unwrap();
+    println!("{}", run.table);
+    let steps = planned(&run);
+    for step in ["casscf_response", "casscf_df_gradient", "casscf_gradient"] {
+        assert!(steps.contains(&step), "{step}: {steps:?}");
+    }
+    let one = dry("", "", "[gradient]\n").unwrap();
+    assert!(!planned(&one).contains(&"casscf_response"));
+}
+
+/// `[gradient] root` past the last root, `InvalidConfig` naming the key.
+#[test]
+fn a_root_past_the_last_is_refused_naming_the_key() {
+    let error = refused(
+        "root = 2",
+        dry("", "nroots = 2\n", "[gradient]\nroot = 2\n"),
+    );
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.contains("[gradient] root = 2"), "{error}");
+}
+
+/// A non-positive `[casscf] response_tolerance`, `InvalidConfig` naming the
+/// key.
+#[test]
+fn a_non_positive_response_tolerance_is_refused_naming_the_key() {
+    for tolerance in ["0.0", "-1e-10"] {
+        let casscf = format!("nroots = 2\nresponse_tolerance = {tolerance}\n");
+        let error = refused(tolerance, dry("", &casscf, "[gradient]\n"));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(
+            error.message.contains("[casscf] response_tolerance"),
+            "{error}"
+        );
+    }
+}
+
+/// `[gradient] root` beside the SCF's gradient, with no `[casscf]`, is
+/// refused at its table's line, naming the key.
+#[test]
+fn a_root_under_the_scfs_gradient_is_refused_at_its_line() {
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[gradient]\nroot = 0\n";
+    let result = Config::parse(text, &common::geometry("")).and_then(|mut config| {
+        config.output = None;
+        run(config, Backing::Dry)
+    });
+    let error = refused("root beside [scf]", result);
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
-        error.message.contains("[casscf] nroots") && error.message.contains("not built"),
+        error.message.contains("config:8") && error.message.contains("[gradient] root = 0"),
         "{error}"
     );
 }
 
-/// Dynamic weights are refused naming the key, as two roots are.
+/// Dynamic weights are refused naming the key.
 #[test]
 fn dynamic_weights_are_refused_naming_the_key() {
     let casscf = "nroots = 2\ndynamic_weights_beta = 3.0\n";
