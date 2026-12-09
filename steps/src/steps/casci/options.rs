@@ -1,0 +1,216 @@
+//! `[casci]`, the `casci` step's options ([`CasciTable`]), and its record,
+//! `casci.json`, in a module of their own beside the step.
+
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::{Error, Result, Status};
+use serde::{Deserialize, Serialize};
+
+use super::{CasciOutput, CasciStep};
+use crate::bus::{Config, Dims, Shared};
+use crate::registry::{Entry, Table};
+use crate::steps::selection::Space;
+
+/// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active
+/// space named by index ([`CasciStep`](crate::CasciStep)), the run's
+/// method. `ncas` and `nelecas` are required; every other key has its
+/// default. A key out of range is `InvalidConfig` at setup, naming it.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{CasciStep, Config};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let text = format!("{base}[casci]\nncas = 4\nnelecas = 4\nnroots = 3\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// let table = config.options::<CasciStep>();
+/// assert_eq!((table.ncas, table.nelecas, table.nroots), (Some(4), Some(4), 3));
+/// assert!(table.active.is_empty());
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CasciTable {
+    /// The active orbitals' count, at least 1. Required.
+    pub ncas: Option<usize>,
+    /// The active electrons, of which `N_α − N_β` is the molecule's 2S
+    /// (`[molecule] multiplicity` less 1): a count that does not fit
+    /// `ncas` at that spin is refused. Required.
+    pub nelecas: Option<usize>,
+    /// The active orbitals' 0-based indices in the SCF's order, `ncas` of
+    /// them; empty, the default, the frontier orbitals, the `ncas` above
+    /// the `(N − nelecas) / 2` lowest. The core is the lowest orbitals not
+    /// named, as PySCF's `sort_mo` takes them.
+    pub active: Vec<usize>,
+    /// The lowest roots of the molecule's spin, at least 1 and at most the
+    /// determinants of the space. Default 1.
+    pub nroots: usize,
+    /// Whether the `casci` step reads its files from the run's input
+    /// instead of doing its work. Default false.
+    pub load: bool,
+    /// Whether the `casci` step writes `casci.json` and `casci_rdm1.npy` at
+    /// its end; absent, the step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Default for CasciTable {
+    fn default() -> Self {
+        CasciTable {
+            ncas: None,
+            nelecas: None,
+            active: Vec::new(),
+            nroots: 1,
+            load: false,
+            write: None,
+        }
+    }
+}
+
+impl CasciTable {
+    /// The active space the table names over `dims`' SCF
+    /// ([`Space::new`]), a refusal at the table's line.
+    pub(crate) fn space(&self, config: &Config, dims: &Dims) -> Result<Space> {
+        let at = config.tables.at(CasciStep::TABLE).unwrap_or_default();
+        let keys = (self.ncas, self.nelecas, &self.active[..]);
+        Space::new(
+            CasciStep::TABLE,
+            keys,
+            (dims.n_alpha, dims.n_beta, dims.n_ao),
+        )
+        .map_err(|e| Error::config(format!("{at}: {}", e.message)))
+    }
+}
+
+impl Table for CasciTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the document wrote `[casci]`: refuse a space that does not
+    /// fit the SCF ([`Space::new`]) and `nroots` of 0 or past the
+    /// determinants of the space (of a singlet's, those symmetric under
+    /// the swap of the two strings), `InvalidConfig` naming the key.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.written::<CasciStep>() {
+            return Ok(());
+        }
+        let space = self.space(config, dims)?;
+        let (na, nb) = space.electrons;
+        let m = StringSet::new(space.n_act, na)?.count();
+        let dim = match na == nb {
+            true => m * (m + 1) / 2,
+            false => m * StringSet::new(space.n_act, nb)?.count(),
+        };
+        if self.nroots == 0 || self.nroots > dim {
+            let at = config.tables.at(CasciStep::TABLE).unwrap_or_default();
+            return Err(Error::config(format!(
+                "{at}: [casci] nroots = {}, not between 1 and the space's {dim} determinants",
+                self.nroots
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `casci.json`'s name.
+pub(super) const RECORD: &str = "casci.json";
+/// The roots' 1-RDMs' file, `nroots × ncas × ncas`.
+pub(super) const RDM1: &str = "casci_rdm1.npy";
+
+/// `casci.json`: the space, E_core and each root's energy, ⟨S²⟩ and
+/// natural occupations, and the Davidson's iterations; a load reads all
+/// but the space, which it checks against `[casci]`.
+#[derive(Serialize, Deserialize)]
+struct Record {
+    ncas: usize,
+    nelecas: usize,
+    n_core: usize,
+    core_energy: f64,
+    energies: Vec<f64>,
+    spin_squares: Vec<f64>,
+    natural_occupations: Vec<Vec<f64>>,
+    iterations: usize,
+}
+
+/// `casci.json` built from `out`.
+pub(super) fn record(out: &CasciOutput, _: &Shared) -> serde_json::Value {
+    let (na, nb) = out.space.electrons;
+    let record = Record {
+        ncas: out.space.n_act,
+        nelecas: na + nb,
+        n_core: out.space.n_core,
+        core_energy: out.core_energy,
+        energies: out.energies.to_vec(),
+        spin_squares: out.spin_squares.to_vec(),
+        natural_occupations: out
+            .roots()
+            .map(|k| out.natural_occupations(k).to_vec())
+            .collect(),
+        iterations: out.iterations,
+    };
+    serde_json::to_value(record).expect("the record is plain numbers")
+}
+
+/// `casci.json` read back into `out`: refused, `InvalidConfig` naming
+/// `[casci]` and the file, where its space or its roots are not the
+/// config's.
+pub(super) fn set_record(out: &mut CasciOutput, _: &Shared, value: serde_json::Value) -> Status {
+    let r: Record = crate::files::read_back::<CasciStep, _>(RECORD, value)?;
+    let (na, nb) = out.space.electrons;
+    let (a, roots) = (out.space.n_act, out.energies.len());
+    let shaped =
+        r.natural_occupations.len() == roots && r.natural_occupations.iter().all(|o| o.len() == a);
+    if (r.ncas, r.nelecas, r.n_core) != (a, na + nb, out.space.n_core)
+        || r.energies.len() != roots
+        || r.spin_squares.len() != roots
+        || !shaped
+    {
+        return Err(Error::config(format!(
+            "[casci] load = true: '{RECORD}' is the record of CAS({}, {}) over a core of {} with \
+             {} roots, not the config's CAS({}, {a}) over {} with {roots}",
+            r.nelecas,
+            r.ncas,
+            r.n_core,
+            r.energies.len(),
+            na + nb,
+            out.space.n_core
+        )));
+    }
+    out.energies.copy_from_slice(&r.energies);
+    out.spin_squares.copy_from_slice(&r.spin_squares);
+    for (k, row) in r.natural_occupations.iter().enumerate() {
+        out.occupations[k * a..(k + 1) * a].copy_from_slice(row);
+    }
+    (out.core_energy, out.iterations) = (r.core_energy, r.iterations);
+    Ok(())
+}
+
+/// The step's lines: the space, then one a root.
+pub(super) fn report(out: &CasciOutput) -> Vec<String> {
+    let (na, nb) = out.space.electrons;
+    let head = format!(
+        "casci: CAS({}, {}) over a core of {}, {na} alpha and {nb} beta active electrons; \
+         E_core {:.10} Eh; {} Davidson iterations",
+        na + nb,
+        out.space.n_act,
+        out.space.n_core,
+        out.core_energy,
+        out.iterations
+    );
+    std::iter::once(head)
+        .chain(out.roots().map(|k| {
+            let occupations: Vec<String> = (out.natural_occupations(k).iter())
+                .map(|x| format!("{x:.6}"))
+                .collect();
+            format!(
+                "casci: root {k}: E = {:.10} Eh, <S^2> = {:.6}, natural occupations [{}]",
+                out.energies[k],
+                out.spin_squares[k],
+                occupations.join(", ")
+            )
+        }))
+        .collect()
+}

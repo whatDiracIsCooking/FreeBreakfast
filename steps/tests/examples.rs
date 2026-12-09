@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 18] = [
+const EXAMPLES: [&str; 19] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -76,6 +76,7 @@ const EXAMPLES: [&str; 18] = [
     "resources.toml",
     "two_gpus.toml",
     "multipoles.toml",
+    "casci.toml",
 ];
 
 /// `examples/<file>`.
@@ -553,6 +554,39 @@ fn mp2_example() {
         );
     }
     assert!(!dir.join("b_occupied_virtual.npy").exists(), "B_ia is off");
+}
+
+/// The CASCI example: its SCF energy at the DF-RHF's bar, `casci.json`'s
+/// roots `casci_device.rs`' reference's at its bar, and `casci_rdm1.npy`
+/// the three roots' 1-RDMs, each of trace `nelecas` within 1e-12, the sum
+/// of four diagonal elements.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casci_example() {
+    let dir = ran("example_casci", "casci.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("casci.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("casci.json parses");
+    println!("casci.json: {text}");
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data("casci.json")).unwrap()).unwrap();
+    let case = (reference["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2o_ccpvdz")
+        .expect("the example's water is in the reference");
+    let roots = case["roots"].as_array().unwrap();
+    let energies = json["energies"].as_array().unwrap();
+    assert_eq!(energies.len(), roots.len(), "{text}");
+    for (got, want) in energies.iter().zip(roots) {
+        let miss = (got.as_f64().unwrap() - want["energy"].as_f64().unwrap()).abs();
+        assert!(miss <= 1e-8, "|dE| = {miss:e}: {text}");
+    }
+    let rdm1 = fb_io::npy::read_npy(&dir.join("casci_rdm1.npy")).unwrap();
+    assert_eq!(rdm1.shape, [3, 4, 4], "three roots of CAS(4,4)");
+    // Read in Fortran order: (k, t, t) at k + 3 t + 12 t.
+    for k in 0..3 {
+        let trace: f64 = (0..4).map(|t| rdm1.data[k + 15 * t]).sum();
+        assert!((trace - 4.0).abs() <= 1e-12, "root {k}: tr γ = {trace}");
+    }
 }
 
 /// The DF-MP2 gradient's example writes both its files: `gradient.npy`,

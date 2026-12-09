@@ -1,0 +1,27 @@
+# The DF-CASCI of water in cc-pVDZ, CAS(4,4) over the frontier orbitals of
+# the DF-RHF's own fit in cc-pVDZ-JKFIT, its three lowest singlets. Writes
+# scf.json, orbitals.npy and orbital_energies.npy, as rhf.toml does, then
+# casci.json (the space, E_core, each root's energy, <S^2> and natural
+# occupations) and casci_rdm1.npy (each root's 1-RDM, nroots x ncas x ncas),
+# beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the CASCI reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the CASCI energy is first order in the orbitals' error: tighten the SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casci]                # the run's method: the chain to the SCF, then casci; RHF or ROHF orbitals
+ncas = 4               # required: the active orbitals
+nelecas = 4            # required: the active electrons; N_alpha - N_beta is the molecule's 2S
+active = []            # default []: the frontier orbitals; else ncas 0-based indices of the SCF's orbitals
+nroots = 3             # default 1: the lowest roots of the molecule's spin
+load = false           # load: read casci.json and casci_rdm1.npy from the input; write: them, on by default
+write = true

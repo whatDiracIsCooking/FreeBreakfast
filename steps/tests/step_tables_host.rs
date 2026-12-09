@@ -599,6 +599,7 @@ fn a_run_is_its_tables() {
     let mp2_gradient = "mp2_pairs mp2 mp2_density mp2_lagrangian mp2_response \
                         mp2_df_gradient mp2_gradient";
     let recorded = [
+        ("casci", format!("{scf} casci")),
         ("conventional_rhf", scf.to_owned()),
         ("conventional_rohf", scf.to_owned()),
         (

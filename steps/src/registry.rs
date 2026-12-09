@@ -42,7 +42,7 @@ use serde::de::DeserializeOwned;
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
 use crate::steps::{
-    core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess, hessian,
+    casci, core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess, hessian,
     hessian_response, hessian_shell, metric, mo_store, mp2, multipoles, one_electron_cubic,
     one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
 };
@@ -370,6 +370,7 @@ steps! {
     mp2::hessian::amplitudes::Mp2HessianAmplitudesStep,
     mp2::hessian::response::Mp2HessianResponseStep,
     mp2::hessian::sum::Mp2HessianStep,
+    casci::CasciStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by
@@ -510,7 +511,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 35, "the steps");
+        assert_eq!(steps, 36, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -573,7 +574,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 35, "the step tables the registry parses");
+        assert_eq!(parsed, 36, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -593,7 +594,7 @@ mod tests {
     fn each_step_has_its_kind() {
         for r in STEPS {
             let kind = match r.name {
-                "scf" | "mp2" => StepKind::Energy,
+                "scf" | "mp2" | "casci" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
                 | "mp2_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,

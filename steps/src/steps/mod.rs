@@ -17,6 +17,7 @@ macro_rules! solver_flag {
     }};
 }
 
+pub mod casci;
 pub mod core_hamiltonian;
 pub mod cubes;
 pub mod cubic;
@@ -38,6 +39,7 @@ pub mod one_electron_hessian;
 pub mod orthogonalizer;
 pub mod overlap;
 pub mod scf;
+pub(crate) mod selection;
 
 use std::path::Path;
 

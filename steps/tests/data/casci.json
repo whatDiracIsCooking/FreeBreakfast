@@ -1,0 +1,94 @@
+{
+  "description": "Write steps/tests/data/casci.json: PySCF's density-fitted CASCI over its\nown density-fitted SCF, the reference the `[casci]` step's tests read\n(docs/casscf.md, \"The bars\").",
+  "command": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casci_reference.py",
+  "pyscf": "2.14.0",
+  "scf_conv_tol": 1e-12,
+  "scf_conv_tol_grad": 1e-09,
+  "cases": [
+    {
+      "name": "h2o_ccpvdz",
+      "xyz": "water.xyz",
+      "charge": 0,
+      "multiplicity": 1,
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "ncas": 4,
+      "nelecas": 4,
+      "active": null,
+      "nroots": 3,
+      "scf_energy": -76.0267511405427,
+      "roots": [
+        {
+          "energy": -76.02729808079143,
+          "spin_square": -6.661338147750939e-16,
+          "natural_occupations": [
+            1.9997798662437454,
+            1.9993720530187207,
+            0.0006883815587951017,
+            0.00015969917874270045
+          ]
+        },
+        {
+          "energy": -75.67621743618967,
+          "spin_square": 0.0,
+          "natural_occupations": [
+            1.999705118976518,
+            0.9999999999999997,
+            0.9997695006422457,
+            0.0005253803812367008
+          ]
+        },
+        {
+          "energy": -75.60085655716915,
+          "spin_square": 3.3306690738754696e-16,
+          "natural_occupations": [
+            1.9994532648014447,
+            1.0000000000000122,
+            0.999999999999987,
+            0.0005467351985549117
+          ]
+        }
+      ]
+    },
+    {
+      "name": "h2o_cation_ccpvdz",
+      "xyz": "water_cation.xyz",
+      "charge": 1,
+      "multiplicity": 2,
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "ncas": 4,
+      "nelecas": 3,
+      "active": [
+        3,
+        4,
+        5,
+        7
+      ],
+      "nroots": 2,
+      "scf_energy": -75.62734375218074,
+      "roots": [
+        {
+          "energy": -75.6285981321873,
+          "spin_square": 0.7499999999999996,
+          "natural_occupations": [
+            1.9988729217646077,
+            0.9999999999999994,
+            0.000842864902400388,
+            0.00028421333299019413
+          ]
+        },
+        {
+          "energy": -75.53583321531133,
+          "spin_square": 0.7500000000000021,
+          "natural_occupations": [
+            1.9998278840640484,
+            1.0000000344246778,
+            0.00015124507370471702,
+            2.0836437575699282e-05
+          ]
+        }
+      ]
+    }
+  ]
+}

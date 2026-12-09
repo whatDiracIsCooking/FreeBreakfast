@@ -67,6 +67,8 @@
 //! `hessian_shell`, `hessian_response` with the `mo_store` its options ask
 //! for, and the four, and not
 //! the DF-RHF Hessian's other steps (`docs/mp2_hessian.md`, "Steps").
+//! With `[casci]`, the run's method, `casci` reads `eri`, `core_hamiltonian`
+//! and `scf`, and implements no property (`docs/casscf.md`).
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -100,6 +102,7 @@
 //! | [`Mp2HessianAmplitudesStep`] | every GPU, over the [`EriManager`], the response phase on every GPU | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's amplitudes' part, `3 n_atom × 3 n_atom`, and the first-order stacks P^(x)_ij, P^(x)_ab, Y^(x) and the rotated stack, on the host | pass two's scratch and the response phase's on every GPU; on gpu0 the transform's records, M¹, L, `c_Γ`, Z, U^x, `C U^x`, a batch's first-order `B_ia`, `3 s n_aux n_act n_vir`, which the fit's B, Γ and B̃^x take after it, and the fit's product, `n_aux²`, and pinned their host ends |
 //! | [`Mp2HessianResponseStep`] | every GPU, over the [`EriManager`], the products on gpu0 and the host | the [`EriManager`]'s, every GPU's | the DF-MP2 Hessian's response part and its eight terms, `3 n_atom × 3 n_atom` each, and seven `n_mo² × 3 n_atom` stacks, on the host | the derivative calls' records and the fit's; on gpu0 M¹, `½ C P`, `S C`, the MO-basis D̄, W, P and `G(P)`, U^x and its four products, and a run's `3 s` slabs and their MO images, and pinned their host ends; the fit's on every other GPU |
 //! | [`Mp2HessianStep`] | gpu0 | gpu0 | the DF-MP2 Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the CPHF's and the Z-vector's records, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
+//! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -161,6 +164,8 @@ pub use fb_integrals::conventional::ConventionalManager;
 pub use fb_integrals::df_eri::{
     ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
+pub use steps::casci::options::CasciTable;
+pub use steps::casci::{CasciOutput, CasciStep};
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubes::CubicTable;
 pub use steps::cubic::{CubicOutput, CubicStep};
@@ -327,7 +332,6 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         }
         return Ok((out, Vec::new()));
     };
-    let mp2 = method.name == Mp2Step::NAME;
     let mut out = Vec::from([method]);
     out.extend(
         (registry::STEPS.iter())
@@ -335,7 +339,8 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     );
     let mut held = Vec::new();
     // The flat property tables by the run's method: the SCF's target, then
-    // MP2's, `None` for a property MP2 does not implement.
+    // MP2's, `None` for a property MP2 does not implement; the CASCI
+    // implements none.
     let properties = [
         (
             MultipolesStep::TABLE,
@@ -358,7 +363,11 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         let Some(at) = config.tables.at(table) else {
             continue;
         };
-        let target = if mp2 { of_mp2 } else { Some(scf) };
+        let target = match method.name {
+            Mp2Step::NAME => of_mp2,
+            CasciStep::NAME => None,
+            _ => Some(scf),
+        };
         let target = target.ok_or_else(|| {
             Error::config(format!(
                 "{at}: [{table}] asks for the {table} of the run's method, {}, which has none: \

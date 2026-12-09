@@ -11,7 +11,7 @@ reads are at `cpp-final:tools/emit/` (#2371), and so are the CASCI, CASSCF
 and NEVPT2 references that `nevpt2_hessian/` imported
 (`active_integrals`, `fci`, `casci`, `casscf`, `casscf_nac`,
 `nevpt2`, `nevpt2_gradient` and `qd_nevpt2`'s `_reference.py`, #2956;
-`casscf_gradient`'s came back with the crates' gradient, #3078). The C++ generators that sat here (`sad`,
+`casscf_gradient`'s came back with the crates' gradient, #3078, and `casci`'s, rewritten over density fitting, with the `[casci]` step, #3064). The C++ generators that sat here (`sad`,
 `mmd_records`, `qd_nevpt2_gradient`, `qd_nevpt2_hessian`,
 `nevpt2_hessian/`, and `extract_integral_golden.py`, which copied
 FelizJueves's libcint fixtures into `cpp-final:test/gtest/data/`) are at
@@ -94,6 +94,13 @@ emit/fci_reference.py
                   cistring.make_strings and gen_linkstr_index over seven
                   small shapes of one spin, the reference fb-ci's strings
                   are tested against. Needs PySCF.
+emit/casci_reference.py
+                  Write steps/tests/data/casci.json: PySCF's density-fitted
+                  CASCI over its own DF-RHF or DF-ROHF in this tree's basis
+                  and aux files, examples/' water and water cation, each
+                  case's lowest roots of spin S by a dense diagonalization,
+                  their <S^2> and natural occupations, the reference the
+                  [casci] step is tested against. Needs PySCF.
 emit/casscf_fock_reference.py
                   Write mcscf/gpu/tests/data/casscf_fock.json and its .npy
                   files: the orbitals and weighted RDMs of casscf_df.json's

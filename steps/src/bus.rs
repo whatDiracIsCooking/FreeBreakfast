@@ -31,6 +31,7 @@ use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, cont
 use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
+use crate::steps::casci::{CasciOutput, CasciStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
@@ -964,6 +965,7 @@ pub struct MainBus {
     pub(crate) df_hessian: Slot<DfHessianOutput>,
     pub(crate) hessian_response: Slot<HessianResponseOutput>,
     pub(crate) stability: Slot<StabilityOutput>,
+    pub(crate) casci: Slot<CasciOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1081,6 +1083,9 @@ impl MainBus {
             if config.written::<Mp2Step>() {
                 fb_mp2::check_library().map_err(Error::gpu)?;
             }
+            if config.written::<CasciStep>() {
+                fb_ci::check_library().map_err(Error::gpu)?;
+            }
             let seen = fb_core_gpu::device::device_count()?;
             if let Some(d) = res.devices.iter().find(|&&d| d < 0 || d >= seen) {
                 return Err(Error::config(format!(
@@ -1147,6 +1152,7 @@ impl MainBus {
             df_hessian: Slot::new(),
             hessian_response: Slot::new(),
             stability: Slot::new(),
+            casci: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),
