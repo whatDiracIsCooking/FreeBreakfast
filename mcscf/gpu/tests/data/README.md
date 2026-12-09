@@ -13,12 +13,15 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_gradient.json` | The fixed-weight gradient and Z-vector tests (`tests/gradient_device.rs`, `tests/zvector_device.rs`, `tests/lagrangian_device.rs`): PySCF's `df.grad.casscf` terms on H₂O and the skew H₂O, and `df.grad.sacasscf`'s on both roots of H₂CO SA-2 with each root's `Lvec`; `fb-steps`' `tests/casscf_gradient_device.rs`: the H₂O case and CH₂'s triplet through `[casscf]` with `[gradient]` | `tools/emit/casscf_gradient_reference.py`, carried from `cpp-final:tools/emit/casscf_gradient_reference.py`, which checks its energies against `casscf_df.json`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_gradient_reference.py` |
 | `dw_casscf.json` | `tests/dw_solve_device.rs`: the dynamically weighted H₂CO CAS(4,3) at β = 3 and 10 Eh⁻¹ from `casscf_start.json`'s `h2co_ccpvdz_sa2` start, each root's energy (1e-8) and the weights (1e-6) | `tools/emit/dw_casscf_reference.py`, PySCF's fixed-weight DF state average in an outer loop setting the weights from its roots until none moves by 1e-10, each solve polished by `casscf_gradient_reference.py`'s Newton steps over its fitted `_scf`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_reference.py` |
 | `casscf_stretched.json`, `casscf_stretched_<case>_{c,ci}.npy`, `casscf_stretched_<case>_root<I>_z_{orb,ci,theta}.npy` | The Z-vector and SA gradient tests (`tests/zvector_device.rs`, `tests/lagrangian_device.rs`): the stretched water's exact gradients and z where PySCF has no method (unequal weights, Θ at three roots) | `tools/emit/casscf_stretched_reference.py`, cut down from `cpp-final:tools/emit/casscf_hessian_reference.py` to the gradient: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py` |
+| `casscf_nac.json`, `casscf_nac_<case>_c.npy` | The fixed-weight coupling tests: PySCF's DF couplings and their pieces (numerator, CSF term, `grad_elec_active`, `gen_g_hop_active`'s orbital vector, z) for every ordered pair of H₂CO SA-2 and the skew H₂CO SA-3 at equal weights, and the skew SA-3 at (0.5, 0.3, 0.2)'s directional couplings by the overlaps' difference, with its orbitals, CI and energies | `tools/emit/casscf_nac_reference.py`, carried from `cpp-final:tools/emit/casscf_nac_reference.py` over `casscf_gradient_reference.py`'s CASSCF: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_nac_reference.py` |
 
-Both generators read the tree's own `data/basis` and `data/aux_basis`
-JSON. `tests/pytest/test_casscf_gradient_reference.py` holds each file to
-its generator's schema and case list, and (slow, the `tools` group) reruns
-both against the committed files: energies 1e-9 hartree, gradients 1e-8
-hartree/bohr, z 1e-7 in magnitude.
+The PySCF generators read the tree's own `data/basis` and `data/aux_basis`
+JSON. `tests/pytest/test_casscf_gradient_reference.py` holds the gradient's
+two files to their generators' schema and case list, and (slow, the `tools`
+group) reruns both against the committed files: energies 1e-9 hartree,
+gradients 1e-8 hartree/bohr, z 1e-7 in magnitude.
+`tests/pytest/test_casscf_nac_reference.py` does the same for
+`casscf_nac.json`: energies 1e-9 hartree, couplings 1e-8 bohr⁻¹.
 
 ## `casscf_gradient.json`
 
@@ -90,3 +93,100 @@ unequal weights `root<I>_z_theta` (nroots × nroots, antisymmetric, dc_r
 gains Σ_s Θ_sr c_s). z solves A z = −∂E_I/∂λ over this energy's
 parameters; its CI rows are the derivatives of the energy as written, not
 the Z-vector's unweighted convention.
+
+## `casscf_nac.json`
+
+DF SA-CASSCF nonadiabatic (derivative) couplings, carried from
+`cpp-final:test/gtest/data/casscf_nac/` with the unequal-weight case new.
+All cc-pVDZ over `cc-pVDZ-JKFIT`, CAS(4,3) frontier (at the planar
+geometry 1b1 π, 2b2 n and 2b1 π*), singlets, 6 core; each CASSCF over a
+DF-RHF `_scf` sharing its `with_df`, from mc1step and from mc2step (to
+1e-9 of each other), polished to |g| < 1e-10, put in canonical orbitals
+and its CI re-solved densely, as `casscf_gradient.json`'s.
+
+| `name` | Molecule | Roots, weights | Couplings | `from` (`casscf_df.json`) |
+|---|---|---|---|---|
+| `h2co_ccpvdz_sa2` | H₂CO, C₂ᵥ (`casscf_gradient.json`'s) | 2, [0.5, 0.5] | PySCF's, analytic | `h2co_ccpvdz_sa2` |
+| `h2co_skew_ccpvdz_sa3` | H₂CO pyramidalized and twisted, C₁ | 3, [1/3, 1/3, 1/3] | PySCF's, analytic | — |
+| `h2co_skew_ccpvdz_sa3_unequal` | the same | 3, [0.5, 0.3, 0.2] | directional, the overlaps' difference | — |
+
+At the C₂ᵥ geometry many components vanish by symmetry; the skewed cases
+have none that do, and pairs other than (0, 1). PySCF refuses unequal
+weights in SA gradients and couplings, so the unequal case carries only
+what the overlaps give.
+
+**The DF route.** PySCF 2.14's `NonAdiabaticCouplings` derives from the
+non-DF `grad.sacasscf.Gradients`. The generator's
+`DFNonAdiabaticCouplings` derives from it and from
+`df.grad.sacasscf.Gradients`: the NAC class's methods (transition RDMs in
+place of a root's, core and nuclear terms removed, the CSF term), the DF
+class's Lagrange terms, and a kernel that makes the Hellmann–Feynman
+gradient the DF-CASSCF one. The total coupling matches a five-point
+difference of the fitted states' overlaps (`checks.finite_difference`).
+The C++ tool's fitting-set ladder (to cc-pVQZ-JKFIT, which the tree does
+not carry) stays at the tag.
+
+**Signs.** d_IJ changes sign with either state's phase. Each CI vector is
+signed so that its first coefficient, in row-major (alpha string, beta
+string) order, of magnitude within 1e-8 of its largest is positive; the
+generator refuses a vector with a coefficient between 1e-8 and 1e-4 short
+of its largest. Orbital signs are PySCF's. A test in its own orbitals
+re-signs its CI vectors by the same rule, or compares d_IJ s_I s_J (s the
+sign that aligns each of its CI vectors with `ci`). `h`, `total`, `etf`,
+`csf`, `hellmann_feynman`, `lagrange`, the transition RDMs, `b`, `z` and
+`directional` all flip with s_I s_J.
+
+**Which state is the bra.** PySCF's docstring says `kernel(state=(ket,
+bra))` is ⟨bra|∂ket⟩. The overlap difference shows the opposite:
+`kernel(state=(I, J))` is ⟨I|∂J/∂R⟩ = h_IJ / (E_J − E_I) + d^CSF_IJ. Every
+pair is written as `bra` I, `ket` J with that meaning.
+
+Per case: `name`, `from`, `basis`, `aux_basis` (`name`, `file`, `sha256`,
+`naux`), `charge`, `atoms` (`symbol`, `z`, `coord` in bohr, row order),
+`electrons`, `nao`, `nmo`, `ncore`, `ncas`, `nelecas`, `weights`,
+`energies`, `energy` (weighted), `orbitals` (`core_energies`,
+`virtual_energies`, `natural_occupations`, as `casscf_gradient.json`'s),
+`ci` (each root, n_alpha × n_beta strings in PySCF's `cistring` order,
+signed as above), `couplings` (one record per ordered pair (I, J), I ≠ J,
+sorted) and `checks`. At equal weights also `pairs` (the non-redundant
+(p, q), p > q, PySCF's packed row-major order). At unequal weights also
+`direction` (the unit displacement d, n_atom × 3), `step` (bohr) and
+`arrays`: `c` (nao × nmo, '<f8' Fortran-order, **in the tree's AO order
+and normalization**: PySCF's rows permuted from its by-l shell order to
+the document's and divided by each function's contraction norm, as
+`casscf_start.json`'s).
+
+Per equal-weight pair, every vector n_atom × 3, row A, column k the
+derivative along R_Ak, bohr⁻¹ (hartree/bohr for `h` and its halves):
+
+| Key | Meaning |
+|---|---|
+| `bra`, `ket`, `energy_gap` | I, J and E_J − E_I (hartree) |
+| `total` | d_IJ = ⟨I\|∂J/∂R⟩, the CSF term included (`use_etfs=False`) |
+| `etf` | d_IJ without the CSF term, h_IJ / (E_J − E_I); translation-invariant |
+| `csf` | d^CSF_IJ = `total` − `etf`: PySCF's `nac_csf` (not multiplied by the gap) |
+| `h` | h_IJ, the `mult_ediff=True`, `use_etfs=True` numerator; symmetric in I, J |
+| `hellmann_feynman` | h_IJ's Hellmann–Feynman half: PySCF's `grad_elec_active` at `sym_1`, `sym_2` |
+| `lagrange` | h_IJ's multiplier half (`get_LdotJnuc`); `hellmann_feynman` + `lagrange` = `h` |
+| `rdm` | `trans_1[p][q]` = ⟨I\|q†p\|J⟩, `trans_2` = ⟨I\|p†r†sq\|J⟩ flat row-major over (p, q, r, s) (`direct_spin1.trans_rdm12(c_I, c_J)`); `sym_1` = ½(γ + γᵀ), `sym_2` = ½(Γ_pqrs + Γ_qpsr) |
+| `b` | `orbital`: `gen_g_hop_active`'s orbital gradient at `sym_1`, `sym_2` over `pairs` (PySCF's `2 pack(F − Fᵀ)`, equal to this tree's g); `ci_norm`, its CI part's norm |
+| `z` | A z = −b at `conv_rtol` 1e-12: `orbital` over `pairs`, `ci` one matrix per root, `residual` ‖A z + b‖ |
+
+Per unequal-weight pair: `bra`, `ket`, `energy_gap`, `directional` (d ·
+d_IJ, the five-point difference of ⟨I(R₀)\|J(R₀ + h d)⟩, the displaced
+states re-converged from Löwdin-carried orbitals and polished, each phased
+to its own root), `three_point` (the three-point difference over the same
+points) and `error_estimate` (|`directional` − `three_point`|; the
+generator refuses one over 1e-6 bohr⁻¹).
+
+`checks`, each asserted by the generator: at equal weights `rerun` (a
+fresh coupling object, 1e-9), `antisymmetry` (1e-8), `pieces` (1e-10),
+`etf_translation` (1e-8), `finite_difference` (`total` · d against the
+overlaps' five-point difference, 1e-6); at unequal weights
+`error_estimate` (the worst pair's, 1e-6) and `antisymmetry` (|s_IJ +
+s_JI| of the differences, 1e-6). As written: `finite_difference` 2.4e-9
+(SA-2) and 5.3e-8 (SA-3); the unequal case's `error_estimate` 2.4e-7 at
+`step` 1e-3 bohr (5.6e-6 at the equal cases' 5e-3, over the bar), its
+`antisymmetry` 2.6e-12. A rerun reproduces the C++ tree's couplings to
+8.8e-11 bohr⁻¹; its `b` and `z` agree in magnitude to 2.8e-9 (an
+orbital's sign is free between runs).
