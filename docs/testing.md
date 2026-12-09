@@ -1144,6 +1144,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `casscf_stretched.json`'s orbitals and CI, against its exact gradient;
   `formaldehyde_sa2_roots_match_pyscfs_sacasscf` there is its fast
   representative.
+- `fb-steps`' `skew_formaldehyde_upper_pair_matches_pyscfs`
+  (`tests/casscf_nac_device.rs`), `[casscf]` with `[nac] states = [1, 2]`
+  over the skew H₂CO SA-3 from the RHF against PySCF's coupling;
+  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` there
+  is its fast representative.
+- `fb-steps`' `unequal_weights_match_the_overlap_difference`
+  (`tests/casscf_nac_device.rs`), `[nac]` at three pairs of the skew H₂CO
+  SA-3 at (0.5, 0.3, 0.2), each a run from `casscf_nac.json`'s orbitals
+  and CI, against its overlap difference;
+  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` there
+  is its fast representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

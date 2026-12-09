@@ -20,7 +20,8 @@ use serde::Deserialize;
 
 use super::TERMS;
 use super::df::CasscfDfGradientStep;
-use super::response::{CasscfResponseStep, root};
+use super::files::root;
+use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;

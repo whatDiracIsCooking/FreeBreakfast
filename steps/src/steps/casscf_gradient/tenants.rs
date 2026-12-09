@@ -13,9 +13,12 @@ use fb_core_gpu::budget::{Layout, Span};
 use fb_mcscf::fock;
 use fb_mcscf::gradient;
 use fb_mcscf::hessian::{self, host_len};
+use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::zvector;
+
+use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
@@ -27,8 +30,10 @@ use crate::steps::selection::Space;
 /// [`gradient::Spans::lagrangian`]), the manager's
 /// tenants at the start of each kind, then the active-space integrals,
 /// γ and Γ, the four Fock matrices, the Fock's and the RDMs' scratch, D
-/// and W; pinned, the strings' staging, the half-transform's slab, the
-/// energy's two sums and the host ends of γ, Γ, D and W.
+/// and W, and of a coupling the CSF matrix's scratch
+/// ([`nac::scratch_len`]); pinned, the strings' staging, the
+/// half-transform's slab, the energy's two sums and the host ends of γ, Γ,
+/// D and W.
 pub(super) struct Tenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -44,6 +49,7 @@ pub(super) struct Tenants {
     pub(super) rdm: Span<f64>,
     pub(super) d: Span<f64>,
     pub(super) w: Span<f64>,
+    pub(super) csf: Option<Span<f64>>,
     pub(super) h_strings: (Span<u64>, Span<u64>),
     pub(super) h_slab: Span<f64>,
     pub(super) h_energy: Span<f64>,
@@ -54,7 +60,8 @@ pub(super) struct Tenants {
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, for `roots` roots:
-/// one root's functional alone, or a state average's Lagrangian.
+/// one root's functional alone, or a state average's Lagrangian, a
+/// `coupling`'s with the CSF matrix's scratch.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals.
@@ -62,7 +69,7 @@ pub(super) fn layout(
     dims: &Dims,
     space: &Space,
     sets: &(StringSet, StringSet),
-    roots: usize,
+    (roots, coupling): (usize, bool),
 ) -> Result<Tenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let m = n;
@@ -89,6 +96,7 @@ pub(super) fn layout(
         rdm: device.span(rdm::scratch_len(a, dim)),
         d: device.span(n * n),
         w: device.span(n * n),
+        csf: coupling.then(|| device.span(nac::scratch_len(n, a, dim))),
         h_strings: (
             pinned.span(DeviceStringSet::staging_len(&sets.0)),
             pinned.span(DeviceStringSet::staging_len(&sets.1)),
@@ -249,6 +257,32 @@ pub(super) fn pass_store_len(
                 shared.host_cap
             ))
         })
+}
+
+/// `casscf_df_gradient`'s calls' least of the ERI buffer over `gpus`
+/// GPUs, device and pinned bytes: the active-space integrals'
+/// ([`EriManager::active_space_least`]), the Fock's pass of two densities
+/// over the occupied orbitals ([`EriManager::jk_least`]) and the
+/// gradient's transform, fitted Coulomb vector, fit and pass two at its
+/// `n_occ × n_occ` store ([`gradient::least`]); of a state average, the
+/// Lagrangian's at `n_occ × n_mo` ([`gradient::lagrangian_least`]). None
+/// before setup's refusals of the space or a missing aux set.
+pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
+    let (Ok((space, _)), Some(aux)) = (space_of(shared), &shared.aux) else {
+        return None;
+    };
+    let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
+    let o = space.n_core + space.n_act;
+    let pass = match shared.options::<CasscfStep>().nroots {
+        1 => gradient::least(d, aux, o, gpus),
+        _ => gradient::lagrangian_least(d, aux, (o, d.n_ao), gpus),
+    };
+    let calls = [
+        EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring),
+        EriManager::jk_least(d, (Some(o), 1), (2, eri.ring)),
+        pass,
+    ];
+    Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))
 }
 
 /// The space `[casscf]` names, and its strings.

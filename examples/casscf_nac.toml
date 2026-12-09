@@ -1,0 +1,39 @@
+# The nonadiabatic coupling <0|d1/dR> between the two lowest singlets of
+# water's state-averaged DF-CASSCF in cc-pVDZ: CAS(4,4) over the two lone
+# pairs and the two O-H antibonding orbitals, at equal weights, over the
+# DF-RHF's own fit in cc-pVDZ-JKFIT. casscf_response solves the coupling's
+# Z-vector at the transition orbital gradient, casscf_df_gradient builds
+# its numerator's densities and the CSF term's matrix, and casscf_nac sums
+# them. Writes the SCF's files and casscf.toml's, then nac.npy (n_atom x 3,
+# bohr^-1, the xyz file's atom order) and nac.json (the pair, its energies
+# and gap, the options, the numerator h_IJ and the CSF term apart, and the
+# Z-vector's true residual and products), beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the coupling reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method: two roots or more, at any fixed weights; dynamic_weights_beta is refused under [nac]
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+nroots = 2
+conv_tol_grad = 1e-8   # the coupling is first order in |g|: tighten it past the default 1e-6
+response_tolerance = 1e-10  # the Z-vector's bound before the gap scaling, the default
+
+[nac]                  # requests the coupling: the chain to the CASSCF, then its three steps
+states = [0, 1]        # required: [I, J], bra and ket, 0-based: d_IJ = <I|dJ/dR> = -d_JI
+mult_ediff = false     # default false: true gives the total times E_J - E_I, no gap refused
+use_etfs = false       # default false: true drops the CSF term (electron-translation factors)
+load = false           # read nac.npy and nac.json from the input instead
+write = true           # on by default
+
+[casscf_df_gradient]   # load: read the densities and the CSF matrix from the input's files; write: them, off by default
+load = false
+write = false

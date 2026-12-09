@@ -69,13 +69,18 @@
 //! the DF-RHF Hessian's other steps (`docs/mp2_hessian.md`, "Steps").
 //! With `[casci]`, the run's method, `casci` reads `eri`, `core_hamiltonian`
 //! and `scf`, and implements no property (`docs/casscf.md`); `casscf`
-//! with `[casscf]` reads the same and implements the gradient alone:
+//! with `[casscf]` reads the same and implements the gradient and the
+//! coupling:
 //! `[casscf]` with `[gradient]` plans `casscf_df_gradient`, which reads
 //! `eri`, `core_hamiltonian` and `casscf`, and `casscf_gradient`, which
 //! reads `casscf` and `casscf_df_gradient`, and not the DF-RHF gradient's
 //! steps (`docs/casscf_gradient.md`, "Steps"); beside a `[casscf]` of more
 //! than one root, `casscf_response` before them, which reads what
-//! `casscf_df_gradient` does and is an optional read of both.
+//! `casscf_df_gradient` does and is an optional read of both. `[casscf]`
+//! with `[nac]` plans `casscf_response`, `casscf_df_gradient` and
+//! `casscf_nac`, which reads `casscf`, `casscf_response` and
+//! `casscf_df_gradient`: the two shared steps build the coupling's
+//! numerator by the plan.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -114,6 +119,7 @@
 //! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I, then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]'; pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
 //! | [`CasscfDfGradientStep`] | every GPU, over the [`EriManager`], its densities on gpu0 | the [`EriManager`]'s, every GPU's | the pass's three-center term, W_PQ, D and W on the host, and the store and its partner, `n_aux × n_occ²` each (`n_aux × n_occ × n_mo` of a state average), on the heap; on gpu0 the strings and [`EriManager::active_space`]'s scratch | [`fb_mcscf::gradient::Spans`]' on every GPU; on gpu0 past them the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, D and W; pinned, the strings' staging, the half-transform's slab and the host ends of γ, Γ, D and W |
 //! | [`CasscfGradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its five terms; the root's energy and the CASSCF's ‖g‖ | none |
+//! | [`CasscfNacStep`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; the pair's energies and the Z-vector's residual and products | none |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -180,6 +186,7 @@ pub use steps::casci::{CasciOutput, CasciStep};
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
 pub use steps::casscf_gradient::df::{CasscfDfGradientOutput, CasscfDfGradientStep};
+pub use steps::casscf_gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable};
 pub use steps::casscf_gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf_gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
@@ -313,7 +320,8 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// bound step's dotted table (`[scf.localization]`, `[scf.stability]`)
 /// and each flat property table's target, the run's method's:
 /// `[gradient]` to `gradient` under the SCF, `mp2_gradient` under
-/// MP2 and `casscf_gradient` under the CASSCF, `[hessian]` to `hessian` or `mp2_hessian`, `[multipoles]` to
+/// MP2 and `casscf_gradient` under the CASSCF, `[nac]` to `casscf_nac` under
+/// the CASSCF alone, `[hessian]` to `hessian` or `mp2_hessian`, `[multipoles]` to
 /// [`MultipolesStep`] or [`Mp2MultipolesStep`], which reads the MP2
 /// relaxed density, and `[cubic]` to `cubic` under the SCF, by one
 /// `match` until the third milestone's property traits. Every other
@@ -356,27 +364,34 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     let mut held = Vec::new();
     // The flat property tables by the run's method: the SCF's target, then
     // MP2's and the CASSCF's, `None` for a property the method does not
-    // implement; the CASCI implements none, the CASSCF the gradient alone.
+    // implement; the CASCI implements none, the CASSCF the gradient and the
+    // coupling, `[nac]`, which no other method has.
     let properties = [
         (
             MultipolesStep::TABLE,
-            of::<MultipolesStep>(),
+            Some(of::<MultipolesStep>()),
             Some(of::<Mp2MultipolesStep>()),
             None,
         ),
         (
             GradientStep::TABLE,
-            of::<GradientStep>(),
+            Some(of::<GradientStep>()),
             Some(of::<Mp2GradientStep>()),
             Some(of::<CasscfGradientStep>()),
         ),
         (
             HessianStep::TABLE,
-            of::<HessianStep>(),
+            Some(of::<HessianStep>()),
             Some(of::<Mp2HessianStep>()),
             None,
         ),
-        (CubicStep::TABLE, of::<CubicStep>(), None, None),
+        (CubicStep::TABLE, Some(of::<CubicStep>()), None, None),
+        (
+            CasscfNacStep::TABLE,
+            None,
+            None,
+            Some(of::<CasscfNacStep>()),
+        ),
     ];
     for (table, scf, of_mp2, of_casscf) in properties {
         let Some(at) = config.tables.at(table) else {
@@ -386,7 +401,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             Mp2Step::NAME => of_mp2,
             CasscfStep::NAME => of_casscf,
             CasciStep::NAME => None,
-            _ => Some(scf),
+            _ => scf,
         };
         let target = target.ok_or_else(|| {
             Error::config(format!(
