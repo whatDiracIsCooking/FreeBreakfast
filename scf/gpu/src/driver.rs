@@ -487,7 +487,7 @@ impl<'a> Loop<'a> {
                         let gpu = held.gpu(GPU0);
                         lp.fock(gpu, n, after_roothaan)?;
                         g.canonical(gpu, (n, n_beta), (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
-                        h_scalars = t.read(gpu, g, (h_scalars, &lp.scalars))?;
+                        (m, h_scalars) = m.read_flags(gpu, g, (h_scalars, &lp.scalars))?;
                         let energy = h_scalars[0] + e_nuc;
                         let norm = h_scalars[1].sqrt();
                         let e_ref = reference.map(|(e, _)| e);
@@ -531,7 +531,7 @@ impl<'a> Loop<'a> {
                                     "scf: iteration {} rejected: its energy rose {change:.3e} \
                                      against a predicted {:.3e}; the trust radius {radius:.3e}",
                                     iteration - 1,
-                                    s.predicted
+                                    4.0 * s.predicted
                                 );
                                 step = Some(s);
                                 g.rotate_along(
@@ -545,7 +545,8 @@ impl<'a> Loop<'a> {
                                 )?;
                                 continue;
                             }
-                            let ratio = change / s.predicted;
+                            // The energy's model is E_ref + 4 q(κ).
+                            let ratio = change / (4.0 * s.predicted);
                             radius = updated(radius, &s, ratio);
                             out.largest_rise = out.largest_rise.max(change);
                             log::debug!(
@@ -558,13 +559,16 @@ impl<'a> Loop<'a> {
                         held.gpu(GPU0)
                             .stream()
                             .copy_device(&mut lp.f_star, g.frame().0)?;
-                        // M at the reference: its gaps on gpu0 from the
-                        // frame's ε, and its product, one J/K pass a
+                        // M at the reference: its gaps and their floored
+                        // inverse, the preconditioner's tail, on gpu0 from
+                        // the frame's ε, and its product, one J/K pass a
                         // column.
-                        let (c_pc, epsilon, _, constants) = g.frame();
+                        let (c_pc, epsilon, gradient, constants) = g.frame();
                         p.device_gaps(held.gpu(GPU0), (epsilon, constants))?;
                         let (v, no) = (n - n_beta, n * n_beta);
-                        let gaps = part(&p.diagonal, 0, v * n_beta);
+                        let vo = v * n_beta;
+                        let (gaps, inverse) = (part(&p.diagonal, 0, vo), part(&p.diagonal, vo, vo));
+                        let f = part(gradient, 0, vo);
                         let c = (part(c_pc, 0, no), part(c_pc, no, n * v));
                         let hessian = OrbitalHessian::new((n, n_beta), c, gaps, &p.h_weights);
                         let (left, half, sums) = (&mut p.left, &mut p.half, &mut p.sums[..]);
@@ -581,7 +585,8 @@ impl<'a> Loop<'a> {
                                 output,
                             )
                         };
-                        let newton = t.solve(held, &mut product, &gaps, g, norm)?;
+                        let newton =
+                            t.solve(held, "scf: TRAH", &mut product, (&f, &inverse), norm)?;
                         out.macro_iterations += 1;
                         let s = t.within(held.gpu(GPU0), &newton, radius)?;
                         log::info!(
@@ -593,7 +598,7 @@ impl<'a> Loop<'a> {
                             newton.micro,
                             newton.residual,
                             s.length,
-                            s.predicted
+                            4.0 * s.predicted
                         );
                         (reference, step) = (Some((energy, newton)), Some(s));
                         g.rotate_along(

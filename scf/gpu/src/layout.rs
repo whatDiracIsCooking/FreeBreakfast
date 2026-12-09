@@ -54,7 +54,7 @@ pub struct ScfLayout {
     pub(crate) follow: Option<(FollowSpans, HessianSpans)>,
     /// With `[scf] algorithm = "trah"` or `"diis+trah"`, the augmented
     /// Hessian's Davidson, and the orbital Hessian's product and its
-    /// diagonal, formed on gpu0.
+    /// diagonal and preconditioner, formed on gpu0.
     pub(crate) trah: Option<(TrahSpans, HessianSpans)>,
 }
 
@@ -100,8 +100,9 @@ pub(crate) struct EnergySpans {
 /// work buffer, asked of `lwork` too) and the Hessian product's at its
 /// pass width, with its diagonal and the diagonal's host ends; with
 /// `"trah"` or `"diis+trah"`, GDM's (TRAH rotates by them) and TRAH's, the
-/// augmented Hessian's Davidson at one root and the product's at a pass of
-/// one density, with its diagonal, the gaps.
+/// augmented Hessian's Davidson at one root over the `n_vir n_occ`
+/// rotations and the product's at a pass of one density, with its
+/// diagonal, the gaps and their floored inverse.
 ///
 /// # Errors
 /// `Unsupported` for an `n²` past the BLAS's `i32`, for an open shell's
@@ -205,7 +206,10 @@ pub fn layout(
         },
         trah: match options.algorithm.trah() {
             true => {
-                let spans = TrahSpans::new(&mut dev, &mut pin, (n, n_beta), &mut lwork)?;
+                // Its variables, the rotations: GDM's spans, laid out
+                // first, refused none.
+                let pairs = (n - n_beta) * n_beta;
+                let spans = TrahSpans::new(&mut dev, &mut pin, pairs, &mut lwork)?;
                 let product = HessianSpans::new(&mut dev, &mut pin, (n, n_beta), 1, false);
                 Some((spans, product))
             }

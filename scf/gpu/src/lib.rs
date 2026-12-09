@@ -192,12 +192,13 @@
 //! the lowest eigenpair of the augmented Hessian `[[0, fᵀ], [f, M]]`,
 //! `f = F_ai` and M the [`OrbitalHessian`] there, by the [`Davidson`]
 //! (each product one J/K pass; its tolerance a tenth of the turn's
-//! `‖e‖`, at most 16 products), and takes the step it gives, scaled into
-//! the trust radius, by GDM's exact rotation: one J/K pass a trial. A
-//! trial whose energy rises above the reference's by more than the pass's
-//! rounding is rejected and the same step shortened; an accepted one sets
-//! the radius by the ratio of the actual to the model's energy change and
-//! is the next reference. The convergence tests are the loop's, and the
+//! `‖e‖`, at most 16 products), preconditioned by the gaps' floored
+//! inverse `(ε_a − ε_i)⁻¹`, formed here on gpu0, and takes the step it
+//! gives, scaled into the trust radius, by GDM's exact rotation: one J/K
+//! pass a trial. A trial whose energy rises above the reference's by more
+//! than the pass's rounding is rejected and the same step shortened; an
+//! accepted one sets the radius by the ratio of the actual to the model's
+//! energy change, `4 q` of TRAH's model q, and is the next reference. The convergence tests are the loop's, and the
 //! converged orbitals are published as GDM's. Its macro-iterations are
 //! kept in [`Outcome::macro_iterations`], and every run's J/K passes in
 //! [`Outcome::jk_passes`]. fp64, RHF only; its tenants, GDM's and the
