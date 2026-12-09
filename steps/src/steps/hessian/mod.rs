@@ -24,6 +24,7 @@ mod request;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::widest;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use serde::Deserialize;
 
@@ -202,8 +203,9 @@ pub(crate) fn eri_limit(shared: &Shared) -> u64 {
 }
 
 /// The occupied columns of the cross terms' batch the ERI buffer holds:
-/// the most, from one to `n_occ`, whose [`EriManager::hessian_least`] is
-/// within the Hessian's limit ([`eri_limit`]); 0 when not even one is,
+/// the widest, from one to `n_occ` ([`widest`]), whose
+/// [`EriManager::hessian_least`] is within the Hessian's limit
+/// ([`eri_limit`]) on the device; 0 when not even one is,
 /// which `df_hessian` refuses. `df_hessian` demands this many's least of
 /// the `eri` step, which makes the manager at it, so the two agree.
 ///
@@ -214,12 +216,15 @@ pub(crate) fn cross_columns(shared: &Shared) -> usize {
     };
     let dims = &shared.dims;
     let limit = eri_limit(shared);
-    (1..=dims.n_beta)
-        .take_while(|&s| {
-            EriManager::hessian_least(&dims.eri, aux, dims.n_beta, s).0 as u64 <= limit
-        })
-        .last()
-        .unwrap_or(0)
+    let columns: Vec<usize> = (1..=dims.n_beta).collect();
+    // The buffer's pinned staging is not fitted: the batch is the device's.
+    widest(&columns, (limit, limit), |s| {
+        (
+            EriManager::hessian_least(&dims.eri, aux, dims.n_beta, s).0,
+            0,
+        )
+    })
+    .unwrap_or(0)
 }
 
 /// The origin the dipole is taken about, bohr: the xyz frame's, which

@@ -87,7 +87,7 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
-    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span,
+    Budget, DeviceScratch, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span, widest,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -268,10 +268,10 @@ fn run_bytes(dims: &Dims, w: usize) -> u64 {
     (doubles * size_of::<f64>()) as u64
 }
 
-/// The run's width: the most coordinates, one to `3 n_atom`, whose
-/// [`DfCubicStep::mem_per_gpu`] is within the Hessian's limit
-/// ([`eri_limit`]) and whose BLAS extents are 32-bit; 0 when one
-/// coordinate's is not, which `mem_budget` refuses.
+/// The run's width: the widest coordinates ([`widest`]), one to `3
+/// n_atom` with 32-bit BLAS extents, whose [`DfCubicStep::mem_per_gpu`]
+/// is within the Hessian's limit ([`eri_limit`]) on the device, its pinned
+/// not fitted; 0 when one coordinate's is not, which `mem_budget` refuses.
 fn width(shared: &Shared, n_gpus: usize) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 0;
@@ -280,16 +280,16 @@ fn width(shared: &Shared, n_gpus: usize) -> usize {
     let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
     let limit = eri_limit(shared);
     let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-    (1..=3 * dims.n_atom)
-        .take_while(|&w| {
-            DfCubicStep::mem_per_gpu(dims, aux, n_gpus, w) <= limit
-                && fits_i32((n * o).checked_mul(w))
+    let admissible: Vec<usize> = (1..=3 * dims.n_atom)
+        .filter(|&w| {
+            fits_i32((n * o).checked_mul(w))
                 && fits_i32((q * q).checked_mul(w))
                 && fits_i32((q * o).checked_mul(o))
                 && fits_i32(w.checked_mul(w))
         })
-        .last()
-        .unwrap_or(0)
+        .collect();
+    let bytes = |w| (DfCubicStep::mem_per_gpu(dims, aux, n_gpus, w) as usize, 0);
+    widest(&admissible, (limit, limit), bytes).unwrap_or(0)
 }
 
 impl DfCubicStep {

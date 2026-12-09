@@ -95,7 +95,7 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, PinnedScratch, Span, widest};
 use fb_core_gpu::device::{part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
@@ -174,31 +174,31 @@ impl CubicResponseOutput {
     }
 }
 
-/// The run's widths, `(s, b, a)`: the most atoms a run, `s`, from one to
-/// `n_atom`, at a block of one left factor and `B^[z]` an atom at a time;
-/// at it the most left factors a block, `b`, at most `3 n_atom`; then the
-/// most atoms of `B^[z]` a slab, `a`, at most `s`: each the widest whose
-/// [`run_bytes`] are within [`run_limit`], every BLAS extent a 32-bit
-/// index, in the module doc's order. `(0, 0, 0)` when a run of one atom
-/// at a block of one does not fit, which `mem_budget` refuses.
+/// The run's widths, `(s, b, a)`, each the [`widest`]: the most atoms a
+/// run, `s`, from one to `n_atom`, at a block of one left factor and
+/// `B^[z]` an atom at a time; at it the most left factors a block, `b`, at
+/// most `3 n_atom`; then the most atoms of `B^[z]` a slab, `a`, at most
+/// `s`; each with every BLAS extent a 32-bit index and its [`run_bytes`],
+/// the device's alone, within [`run_limit`]. `(0, 0, 0)` when a run of one
+/// atom at a block of one does not fit, which `mem_budget` refuses.
 fn widths(shared: &Shared) -> (usize, usize, usize) {
     let Some(aux) = shared.aux.as_ref() else {
         return (0, 0, 0);
     };
     let dims = &shared.dims;
     let limit = run_limit(shared, aux);
-    let fits = |s: usize, b: usize, a: usize| {
-        extents_fit(dims, s, b) && run_bytes(shared, aux, (s, b, a)) <= limit
-    };
-    let widest = |most: usize, fit: &dyn Fn(usize) -> bool| {
-        (1..=most).take_while(|&w| fit(w)).last().unwrap_or(0)
-    };
-    let s = widest(dims.n_atom, &|s| fits(s, 1, 1));
-    if s == 0 {
+    let bytes = |w| (run_bytes(shared, aux, w) as usize, 0);
+    let atoms: Vec<usize> = (1..=dims.n_atom)
+        .filter(|&s| extents_fit(dims, s, 1))
+        .collect();
+    let Some(s) = widest(&atoms, (limit, limit), |s| bytes((s, 1, 1))) else {
         return (0, 0, 0);
-    }
-    let b = widest(3 * dims.n_atom, &|b| fits(s, b, 1));
-    let a = widest(s, &|a| fits(s, b, a));
+    };
+    let blocks: Vec<usize> = (1..=3 * dims.n_atom)
+        .filter(|&b| extents_fit(dims, s, b))
+        .collect();
+    let b = widest(&blocks, (limit, limit), |b| bytes((s, b, 1))).unwrap_or(0);
+    let a = widest(&Vec::from_iter(1..=s), (limit, limit), |a| bytes((s, b, a))).unwrap_or(0);
     (s, b, a)
 }
 
