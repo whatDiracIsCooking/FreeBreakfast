@@ -19,7 +19,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
-use fb_recipes::davidson::{Davidson, Eigensolver};
+use fb_recipes::davidson::{Davidson, Eigensolver, Start};
 
 use crate::GPU0;
 
@@ -181,7 +181,7 @@ impl Follower<'_> {
             held,
             "[scf] follow_instability",
             prec,
-            start,
+            Start::Units(start.0, start.1),
             (
                 self.follow.tolerance,
                 self.follow.max_iterations,

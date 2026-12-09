@@ -1,0 +1,497 @@
+//! `fb_ci::solver` on GPU 0 (tier 4), in a step of its own, since the
+//! Davidson runs on a step's guards: the roots of `direct_spin1.json`'s
+//! cases against PySCF's `fci.direct_spin1`, singlets and triplets, a warm
+//! start from a solve's own roots, and S² on a vector against the host
+//! oracle (`oracles/`).
+//!
+//! The bars, by analysis (`docs/casscf.md`, "The bars"):
+//!
+//! - the energies at 1e-10 hartree. The residual is 1e-12 relative to
+//!   `max |H̃_ii|`, about 1e-10 hartree, and the energy is second order in
+//!   it, `‖r‖² / gap`, ~1e-20 over the cases' gaps of 1e-2 and more; the
+//!   reference is converged to 1e-13 and checked against the dense
+//!   spectrum. What is left is the energies' own roundoff, ~1e-13 at
+//!   |E| ~ 100. The singlets are solved in the M_s = 0 sector, where every
+//!   case has a triplet below its second singlet, so they come out in
+//!   order only if the penalty works; the triplets in M_s = 1, where the
+//!   lowest states are triplets and quintets lie above.
+//! - a solve started from its own converged roots returns after one
+//!   iteration, the start's products alone.
+//! - S² against the oracle at 1e-12 of the largest element: the same
+//!   terms, of order one, a few tens a row, summed in another order.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
+)]
+
+mod oracles;
+
+use std::sync::Arc;
+
+use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::solver::{Roots, Solver};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
+};
+use fb_core_gpu::device::{DeviceSlice, part};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
+use oracles::host_spin_square;
+use std::f64::consts::FRAC_1_SQRT_2;
+
+/// The solves' relative tolerance, the C++ tree's.
+const TOLERANCE: f64 = 1e-12;
+
+/// One solve, or one S² product, over a sector.
+struct Job {
+    name: String,
+    alpha: StringSet,
+    beta: StringSet,
+    /// E_core, h_eff and (tu|vw); empty for an S² job.
+    integrals: (f64, Vec<f64>, Vec<f64>),
+    roots: usize,
+    /// For an S² job, the block in the solver's layout.
+    x: Option<Vec<f64>>,
+}
+
+impl Job {
+    fn symmetric(&self) -> bool {
+        self.alpha.n_electrons() == self.beta.n_electrons()
+    }
+}
+
+/// What a job gave: the cold solve's roots and the warm one's, or S² x.
+#[derive(Clone, Default)]
+struct Outcome {
+    cold: Option<Roots>,
+    warm: Option<Roots>,
+    spin: Vec<f64>,
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    jobs: Vec<Job>,
+    probe: Slot<Solved>,
+}
+
+impl Bus for Run {
+    type Shared = Vec<Job>;
+    fn shared(&self) -> &Vec<Job> {
+        &self.jobs
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// A job's buffers.
+struct Buffers {
+    sets: (DeviceStringSet, Option<DeviceStringSet>),
+    sigma: Sigma,
+    solver: Option<Solver>,
+    /// The roots of the cold solve, then the warm one's.
+    cold: DeviceBuf<f64>,
+    warm: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+}
+
+struct Solved {
+    held: Vec<Buffers>,
+    results: Vec<Outcome>,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// The upload of `set` into `copy`, synced.
+fn upload_set(
+    held: &mut Held<'_>,
+    copy: &mut DeviceStringSet,
+    set: &StringSet,
+    staging: PinnedBuf<u64>,
+) -> Result<PinnedBuf<u64>> {
+    copy.upload(held.gpu(0).stream(), set, staging)?.sync()
+}
+
+impl Step<Run> for Probe {
+    const NAME: &'static str = "ci solver probe";
+    type Output = Solved;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Solved> {
+        &bus.probe
+    }
+
+    fn placement(_: &Vec<Job>) -> Placement {
+        Placement::Gpu0
+    }
+
+    fn mem_budget(jobs: &Vec<Job>, budget: &Budget<'_>) -> Result<Solved> {
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let mut held = Vec::new();
+        for job in jobs {
+            let sigma = Sigma::new(budget, 0, &job.alpha, &job.beta)?;
+            let solver = Solver::new(
+                &mut device,
+                &mut pinned,
+                &sigma,
+                (&job.alpha, &job.beta),
+                job.roots,
+                |order| Err(Error::config(format!("no syevd at order {order}"))),
+            )?;
+            let dim = sigma.dim(CiLayout::Full);
+            let width = dim * job.roots;
+            let staging = sigma
+                .staging_len()
+                .max(width)
+                .max(job.x.as_ref().map_or(0, Vec::len));
+            let one = job.symmetric();
+            let strings = DeviceStringSet::staging_len(&job.alpha)
+                .max(DeviceStringSet::staging_len(&job.beta));
+            held.push(Buffers {
+                sets: (
+                    DeviceStringSet::new(budget, 0, &job.alpha),
+                    (!one).then(|| DeviceStringSet::new(budget, 0, &job.beta)),
+                ),
+                sigma,
+                solver: Some(solver),
+                cold: budget.device(0, width.max(job.x.as_ref().map_or(0, Vec::len))),
+                warm: budget.device(0, width.max(job.x.as_ref().map_or(0, Vec::len))),
+                staging: Some(budget.pinned(0, staging)),
+                strings_staging: Some(budget.pinned(0, strings)),
+            });
+        }
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        budget.locks([LockId::Gpu(0)]);
+        Ok(Solved {
+            held,
+            results: Vec::new(),
+        })
+    }
+
+    fn compute(
+        out: &mut Solved,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        for (job, h) in view.shared().iter().zip(&mut out.held) {
+            let mut strings = h.strings_staging.take().expect("home");
+            strings = upload_set(held, &mut h.sets.0, &job.alpha, strings)?;
+            if let Some(beta) = h.sets.1.as_mut() {
+                strings = upload_set(held, beta, &job.beta, strings)?;
+            }
+            h.strings_staging = Some(strings);
+            let (alpha, beta) = (&h.sets.0, h.sets.1.as_ref().unwrap_or(&h.sets.0));
+            let mut solving = h.solver.take().expect("home").carve(scratch);
+            let mut staging = h.staging.take().expect("home");
+            let mut result = Outcome::default();
+            if let Some(x) = &job.x {
+                staging[..x.len()].copy_from_slice(x);
+                let stream = held.gpu(0).stream();
+                staging = stream.upload(&mut h.cold, staging)?.sync()?;
+                let (xd, mut yd) = (part(&h.cold, 0, x.len()), part_of(&mut h.warm, x.len()));
+                solving.spin_square(&*held.gpu(0), (alpha, beta), &xd, &mut yd)?;
+                staging = held.gpu(0).stream().download(staging, &yd)?.sync()?;
+                result.spin = staging[..x.len()].to_vec();
+            } else {
+                let (e_core, hh, eri) = &job.integrals;
+                staging = h
+                    .sigma
+                    .set_integrals(held.gpu(0).stream(), *e_core, hh, eri, staging)?
+                    .sync()?;
+                result.cold = Some(solving.solve(
+                    held,
+                    &h.sigma,
+                    (alpha, beta),
+                    (TOLERANCE, 100),
+                    None,
+                    &mut h.cold,
+                )?);
+                let start = part(&h.cold, 0, h.cold.len());
+                result.warm = Some(solving.solve(
+                    held,
+                    &h.sigma,
+                    (alpha, beta),
+                    (TOLERANCE, 100),
+                    Some(start),
+                    &mut h.warm,
+                )?);
+            }
+            h.staging = Some(staging);
+            out.results.push(result);
+        }
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The head of `buf`, `len` long, writable.
+fn part_of(buf: &mut DeviceBuf<f64>, len: usize) -> fb_core_gpu::device::PartMut<'_, f64> {
+    fb_core_gpu::device::part_mut(buf, 0, len)
+}
+
+/// Every job run in one step on GPU 0, its results in order.
+fn run(jobs: Vec<Job>) -> Vec<Outcome> {
+    fb_core_gpu::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
+    fb_ci::check_library().unwrap();
+    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+        locks: Locks::new(&[0]),
+        jobs,
+        probe: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(Probe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan.output(Probe).results.clone()
+}
+
+/// The cases of `direct_spin1.json`.
+fn cases() -> Vec<serde_json::Value> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/direct_spin1.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    doc["cases"].as_array().unwrap().clone()
+}
+
+/// The `values` of an array of `direct_spin1.json`.
+fn values(v: &serde_json::Value) -> Vec<f64> {
+    v["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap())
+        .collect()
+}
+
+/// A case's sector moved by `shift` electrons from β to α, and its lowest
+/// `roots` reference energies of spin `two_s / 2`.
+fn job(case: &serde_json::Value, shift: usize, roots: usize) -> (Job, Vec<f64>) {
+    let n = case["n_orbitals"].as_u64().unwrap() as usize;
+    let na = case["n_alpha"].as_u64().unwrap() as usize + shift;
+    let nb = case["n_beta"].as_u64().unwrap() as usize - shift;
+    let s2 = if shift == 0 { 0.0 } else { 2.0 };
+    let want: Vec<f64> = case["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| (r["s2"].as_f64().unwrap() - s2).abs() < 1e-6)
+        .map(|r| r["energy"].as_f64().unwrap())
+        .take(roots)
+        .collect();
+    assert_eq!(
+        want.len(),
+        roots,
+        "{}: too few reference roots",
+        case["name"]
+    );
+    let job = Job {
+        name: format!("{} ({na}, {nb})", case["name"].as_str().unwrap()),
+        alpha: StringSet::new(n, na).unwrap(),
+        beta: StringSet::new(n, nb).unwrap(),
+        integrals: (
+            case["e_core"].as_f64().unwrap(),
+            values(&case["h1"]),
+            values(&case["eri"]),
+        ),
+        roots,
+        x: None,
+    };
+    (job, want)
+}
+
+/// The lowest singlets, three of each case, and its lowest triplets, two,
+/// at 1e-10 hartree of PySCF's, each ⟨S²⟩ at S(S+1); and a solve from its
+/// own roots returns after one iteration at the same energies.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_roots_match_pyscfs_singlets_and_triplets() {
+    let (mut jobs, mut wants) = (Vec::new(), Vec::new());
+    for case in cases() {
+        for (shift, roots) in [(0, 3), (1, 2)] {
+            let (job, want) = job(&case, shift, roots);
+            jobs.push(job);
+            wants.push((want, if shift == 0 { 0.0 } else { 2.0 }));
+        }
+    }
+    let names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
+    let results = run(jobs);
+    for ((name, (want, s2)), result) in names.iter().zip(&wants).zip(&results) {
+        let cold = result.cold.as_ref().unwrap();
+        let warm = result.warm.as_ref().unwrap();
+        println!(
+            "{name}: {} iterations cold, {} warm",
+            cold.iterations, warm.iterations
+        );
+        for (r, w) in want.iter().enumerate() {
+            for (what, roots) in [("cold", cold), ("warm", warm)] {
+                let error = (roots.energies[r] - w).abs();
+                assert!(
+                    error < 1e-10,
+                    "{name}, {what} root {r}: {} against {w}, off {error:e}",
+                    roots.energies[r]
+                );
+                let off = (roots.spin_squares[r] - s2).abs();
+                assert!(off < 1e-6, "{name}, {what} root {r}: <S^2> off by {off:e}");
+            }
+        }
+        assert_eq!(
+            warm.iterations, 1,
+            "{name}: a start from converged roots iterated"
+        );
+    }
+}
+
+/// Uniform in [-1, 1): splitmix64.
+fn uniform(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+}
+
+/// The packed vectors of `x`, `m (m + 1) / 2` each, unpacked: element
+/// `(a, b)` the triangle's `(max, min)`, over √2 off the diagonal.
+fn host_unpack(m: usize, x: &[f64]) -> Vec<f64> {
+    let tri = m * (m + 1) / 2;
+    x.chunks(tri)
+        .flat_map(|v| {
+            (0..m * m).map(move |e| {
+                let (a, b) = (e / m, e % m);
+                let (hi, lo) = (a.max(b), a.min(b));
+                let value = v[hi * (hi + 1) / 2 + lo];
+                if a == b { value } else { FRAC_1_SQRT_2 * value }
+            })
+        })
+        .collect()
+}
+
+/// The full vectors of `x`, `m²` each, packed.
+fn host_pack(m: usize, x: &[f64]) -> Vec<f64> {
+    x.chunks(m * m)
+        .flat_map(|v| {
+            (0..m).flat_map(move |a| {
+                (0..=a).map(move |b| {
+                    if a == b {
+                        v[a * m + a]
+                    } else {
+                        FRAC_1_SQRT_2 * (v[a * m + b] + v[b * m + a])
+                    }
+                })
+            })
+        })
+        .collect()
+}
+
+/// S² of a random block within 1e-12 of the largest element of the
+/// oracle's, over closed and open sectors, an empty β spin, a full α one,
+/// and both layouts: the symmetric one's packed vectors against the
+/// oracle's product of their unpacking, packed again (S² commutes with the
+/// swap of the two strings).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn s2_on_a_vector_matches_the_host_oracle() {
+    let shapes = [
+        (4, 2, 2),
+        (6, 3, 3),
+        (6, 3, 2),
+        (6, 4, 1),
+        (5, 3, 0),
+        (5, 5, 2),
+        (8, 4, 4),
+        (7, 5, 3),
+    ];
+    let k = 2;
+    let mut jobs = Vec::new();
+    let mut fulls = Vec::new();
+    for (n, na, nb) in shapes {
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let symmetric = na == nb;
+        let m = alpha.count();
+        let length = if symmetric {
+            m * (m + 1) / 2
+        } else {
+            m * beta.count()
+        };
+        let mut state = 3062 + 10 * n as u64 + na as u64;
+        let x: Vec<f64> = (0..length * k).map(|_| uniform(&mut state)).collect();
+        fulls.push(if symmetric {
+            host_unpack(m, &x)
+        } else {
+            x.clone()
+        });
+        jobs.push(Job {
+            name: format!("n {n}, ({na}, {nb})"),
+            alpha,
+            beta,
+            integrals: (0.0, Vec::new(), Vec::new()),
+            roots: 1,
+            x: Some(x),
+        });
+    }
+    let shapes: Vec<(String, StringSet, StringSet)> = jobs
+        .iter()
+        .map(|j| (j.name.clone(), j.alpha.clone(), j.beta.clone()))
+        .collect();
+    let results = run(jobs);
+    for (((name, alpha, beta), full), result) in shapes.iter().zip(&fulls).zip(&results) {
+        let dim = alpha.count() * beta.count();
+        let want: Vec<f64> = full
+            .chunks(dim)
+            .flat_map(|c| host_spin_square(alpha, beta, c))
+            .collect();
+        let want = if alpha.n_electrons() == beta.n_electrons() {
+            host_pack(alpha.count(), &want)
+        } else {
+            want
+        };
+        let top = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let off = result
+            .spin
+            .iter()
+            .zip(&want)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(off <= 1e-12 * top, "{name}: S^2 off by {off:e} of {top:e}");
+    }
+}

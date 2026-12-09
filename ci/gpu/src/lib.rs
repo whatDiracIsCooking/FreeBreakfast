@@ -3,7 +3,9 @@
 //! [`strings`] is the occupation strings of one spin, their addresses and
 //! their single-replacement lists, on the host and as the one device copy
 //! the GPU consumers read; [`sigma`] is σ = Hc, diag(H) and the 1-RDM over
-//! two such copies, from E_core, h_eff and (tu|vw) set per call.
+//! two such copies, from E_core, h_eff and (tu|vw) set per call; [`solver`]
+//! is the lowest roots of one spin over the sigma, through `fb-recipes`'
+//! Davidson, and S² on a vector.
 //!
 //! **It knows nothing of a basis, the integrals' crates or a step**: it
 //! never depends on `fb-integrals`, `fb-basis` or `fb-io`, and a method
@@ -17,7 +19,7 @@
 //! "Layering"), generated from `ci/kernels/fb_ci.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
 //! and diffs it. The header includes one header a kernel family
-//! (`sigma/sigma.h`), and the safe launches are one file a family under
+//! (`sigma/sigma.h`, `solver/solver.h`), and the safe launches are one file a family under
 //! `launch`. `bindings` and `launch` are the two modules that hold
 //! `unsafe` (`docs/programming_model.md`, "Capabilities are enforced by
 //! lints"); every other forbids it.
@@ -28,6 +30,7 @@
 mod bindings;
 mod launch;
 pub mod sigma;
+pub mod solver;
 pub mod strings;
 
 pub use bindings::*;

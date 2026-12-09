@@ -36,7 +36,7 @@ pub(crate) fn rows(symmetric: bool, alpha: &DeviceStringSet, beta: &DeviceString
 }
 
 /// A set's links a string: its lists' words over its strings.
-fn per(set: &DeviceStringSet) -> i32 {
+pub(crate) fn per(set: &DeviceStringSet) -> i32 {
     // A list's length is at most 64 · 65, and a set holds a string.
     (set.replacements().len() / set.strings().len().max(1)) as i32
 }

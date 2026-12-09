@@ -38,7 +38,7 @@ use fb_core_gpu::device::{DeviceSlice, sync_meter, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_recipes::davidson::Davidson;
+use fb_recipes::davidson::{Davidson, Start};
 use fb_scf::Accelerator;
 use fb_steps::{Config, ScfStep, StabilityCheck, StabilityStep};
 
@@ -611,7 +611,7 @@ impl Step<Waits> for WaitsProbe {
                     held,
                     Self::NAME,
                     &out.diagonal,
-                    (&[0, 1, 2], None),
+                    Start::Units(&[0, 1, 2], None),
                     (TOLERANCE, 100, f64::NEG_INFINITY),
                     (&mut values, &mut residuals),
                     &mut out.vectors,

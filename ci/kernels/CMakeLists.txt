@@ -1,8 +1,9 @@
 # libfb_ci_kernels.so: the determinant CI's launch wrappers, forked from
 # cpp-final:src/ci (the sigma's gathers, the diagonal, the 1-RDM's unpacking
-# and the symmetric layout's pack and unpack), one shared object, each unit
-# its own module, which fb-ci (../gpu) links (docs/gpu_layer.md, "Build").
+# and the symmetric layout's pack and unpack; the solver's S^2 and penalized
+# diagonal), one shared object, each unit its own module, which fb-ci (../gpu)
+# links (docs/gpu_layer.md, "Build").
 # Built from these forked sources and device_headers alone: nothing of the C++
 # tree is compiled or included. What every kernel library shares is
 # ../../CMakeLists.txt's fb_add_kernel_library.
-fb_add_kernel_library(ci sigma/sigma.cu)
+fb_add_kernel_library(ci sigma/sigma.cu solver/solver.cu)

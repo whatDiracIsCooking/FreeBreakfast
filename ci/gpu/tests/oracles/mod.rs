@@ -131,3 +131,29 @@ pub fn host_rdm1(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
     }
     gamma
 }
+
+/// S² c, `S² = S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`: the constant
+/// part, then per determinant K, `−⟨J|E^β_qp E^α_pq|K⟩ c_K` scattered over
+/// each α link of K and its β partner, found by a search of K's β list.
+/// Both operators are even in their spin, so each carries only its own
+/// list's sign. The port of `cpp-final:test/ci_oracles`' `host_spin_square`.
+pub fn host_spin_square(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
+    let nb = beta.count();
+    let two_sz = alpha.n_electrons() as f64 - beta.n_electrons() as f64;
+    let constant = 0.25 * two_sz * (two_sz + 2.0) + beta.n_electrons() as f64;
+    let mut s2c: Vec<f64> = c.iter().map(|x| constant * x).collect();
+    for kb in 0..nb {
+        let beta_list = beta.replacements(kb);
+        for ka in 0..alpha.count() {
+            let ck = c[ka * nb + kb];
+            for ra in alpha.replacements(ka) {
+                let Some(rb) = beta_list.iter().find(|r| r.p == ra.q && r.q == ra.p) else {
+                    continue;
+                };
+                s2c[ra.target as usize * nb + rb.target as usize] -=
+                    f64::from(ra.sign) * f64::from(rb.sign) * ck;
+            }
+        }
+    }
+    s2c
+}

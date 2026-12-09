@@ -261,6 +261,7 @@ dependencies = [
  "fb-core",
  "fb-core-gpu",
  "fb-kernel-abi",
+ "fb-recipes",
  "serde_json",
  "wwr-sys",
 ]

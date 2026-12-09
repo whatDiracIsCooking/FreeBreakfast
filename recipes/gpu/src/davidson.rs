@@ -3,8 +3,10 @@
 //! diagonal on the device. The stability check's eigensolver, over the
 //! orbital Hessian's product.
 //!
-//! From k unit vectors, the subspace V (orthonormal, `n × m`) and its
-//! products `AV`, an iteration:
+//! From a start block of k vectors ([`Start`]: unit vectors with an
+//! optional dense one, or the caller's own, orthonormalized in the solve),
+//! the subspace V (orthonormal, `n × m`) and its products `AV`, an
+//! iteration:
 //!
 //! 1. appends the new block, if the last iteration made one: uploads its
 //!    transform Z and appends `T Z` to V and `(A T) Z` to AV; then forms
@@ -80,8 +82,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
-    wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+    wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -106,6 +108,52 @@ const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 /// orthonormal to `ε / 1e-3`, about 2e-13, so the Rayleigh–Ritz step's
 /// `VᵀV = 1` holds to round-off.
 const KEEP: f64 = 1e-3;
+
+/// The block a solve starts from ([`Eigensolver::solve`]).
+pub enum Start<'s> {
+    /// The unit vectors at the indices given, distinct, and with
+    /// `Some(scale)` one more, `scale` times the preconditioner's diagonal
+    /// with the unit vectors' entries zeroed (the caller's `scale` makes it
+    /// unit norm): nonzero on every index, it overlaps every symmetry block
+    /// of the operator, which unit vectors alone need not.
+    Units(&'s [usize], Option<f64>),
+    /// The caller's vectors on gpu0, `n` each side by side: a warm start
+    /// from a nearby operator's eigenvectors, or this one's. They are
+    /// orthonormalized in the solve from their Gram matrix, read once, as
+    /// a new block's corrections are: a direction whose share is at or
+    /// under 1e-3, one nearly in the span of the others, is dropped, and
+    /// the block is the directions kept, at least the pairs asked for.
+    /// Applying the operator to the vectors is the solve's first product,
+    /// so a start of its own converged eigenvectors returns after one
+    /// iteration with no other.
+    Vectors(Part<'s, f64>),
+}
+
+impl Start<'_> {
+    /// The block's width before a vector start drops any: at most the
+    /// solve's k.
+    fn width(&self, n: usize) -> usize {
+        match self {
+            Start::Units(units, dense) => units.len() + usize::from(dense.is_some()),
+            Start::Vectors(block) => block.len() / n.max(1),
+        }
+    }
+
+    /// Whether the start lies within an operator of order n: distinct unit
+    /// indices under n, or whole vectors of n.
+    fn fits(&self, n: usize) -> bool {
+        match self {
+            Start::Units(units, _) => {
+                units.iter().all(|&i| i < n)
+                    && units
+                        .iter()
+                        .enumerate()
+                        .all(|(j, i)| !units[..j].contains(i))
+            }
+            Start::Vectors(block) => n > 0 && !block.is_empty() && block.len() % n == 0,
+        }
+    }
+}
 
 /// The solve's tenants of the caller's scratch, for k pairs of an
 /// operator of order n in a subspace of at most `subspace` vectors: the
@@ -289,11 +337,7 @@ impl Eigensolver<'_> {
     /// eigenvalues ascending into `values`, each pair's residual norm
     /// `‖A x − λ x‖` into `residuals`, the eigenvectors (orthonormal) into
     /// `vectors`, `n` each side by side; and the iterations run. It starts
-    /// from a block of the unit vectors at the indices `start`, distinct,
-    /// and with `dense = Some(scale)` one more, `scale` times `diagonal`
-    /// with the unit vectors' entries zeroed (the caller's `scale` makes it
-    /// unit norm): nonzero on every index, it overlaps every symmetry block
-    /// of the operator, which unit vectors alone need not. The block, at
+    /// from the block [`Start`] names. The block, at
     /// most the layout's k and at least the pairs reported, is carried
     /// whole (its Ritz vectors in `vectors`, each expanded while above the
     /// tolerance), and only the reported pairs must converge. It stops
@@ -314,7 +358,8 @@ impl Eigensolver<'_> {
     /// `MaxIterationsExceeded`, naming `step`, when a pair is still above
     /// the tolerance after `max_iterations` iterations; `Numerical`, naming
     /// `step`, when every correction of an unconverged pair lies in the
-    /// subspace already (it has stagnated), or when the large path's
+    /// subspace already (it has stagnated), when a start of vectors spans
+    /// fewer directions than the pairs asked for, or when the large path's
     /// `syevd` of the projected problem reports a nonzero flag; or the
     /// operator's, an enqueue's or a read's failure.
     ///
@@ -322,19 +367,15 @@ impl Eigensolver<'_> {
     /// If an earlier solve's read failed, which took a host end with it.
     #[debug_requires(
         le!(1, values.len())
-            && le!(values.len(), start.len() + usize::from(dense.is_some()))
-            && le!(start.len() + usize::from(dense.is_some()), self.k)
+            && le!(values.len(), start.width(self.n))
+            && le!(start.width(self.n), self.k)
             && eq!(values.len(), residuals.len())
-            && le!(self.n * (start.len() + usize::from(dense.is_some())), vectors.len())
+            && le!(self.n * start.width(self.n), vectors.len())
             && le!(self.n, diagonal.len()),
         "a pair and at most the block, a block of at most k, a residual a pair, vectors and \
          diagonal hold them"
     )]
-    #[debug_requires(
-        start.iter().all(|&i| i < self.n)
-            && start.iter().enumerate().all(|(j, i)| !start[..j].contains(i)),
-        "the start's indices are distinct and within the operator"
-    )]
+    #[debug_requires(start.fits(self.n), "the start lies within the operator")]
     #[allow(
         clippy::too_many_arguments,
         reason = "the problem, its start, its stop, its results and its operator"
@@ -345,7 +386,7 @@ impl Eigensolver<'_> {
         held: &mut Held<'_>,
         step: &str,
         diagonal: &impl DeviceSlice<f64>,
-        (start, dense): (&[usize], Option<f64>),
+        start: Start<'_>,
         (tolerance, max_iterations, below): (f64, usize, f64),
         (values, residuals): (&mut [f64], &mut [f64]),
         vectors: &mut impl DeviceSliceMut<f64>,
@@ -375,7 +416,6 @@ impl Eigensolver<'_> {
             m: kept_m,
         } = self;
         let (n, s, want, lk) = (*n, *subspace, values.len(), *layout_k);
-        let k = start.len() + usize::from(dense.is_some());
         // The scalars' layout: the residuals' and corrections' squared
         // norms, `lk` each, S, `lk × lk`, and G's eigenvalues, ascending,
         // whose first k the read takes with them.
@@ -393,49 +433,123 @@ impl Eigensolver<'_> {
         });
         // In range: `new` refused an n × subspace past i32, and k, m and the
         // new block are at most the subspace.
-        let (ni, ki, nk) = (n as i32, k as i32, n * k);
+        let ni = n as i32;
         #[allow(
             clippy::disallowed_macros,
-            reason = "the corrections' Gram matrix and its transform, k² doubles each"
+            reason = "the corrections' Gram matrix and its transform, at most k² doubles each"
         )]
-        let (mut gram, mut basis) = (vec![0.0; k * k], vec![0.0; k * k]);
+        let (mut gram, mut basis) = (vec![0.0; lk * lk], vec![0.0; lk * lk]);
+
+        // The 1.0 goes up at the run's first solve from a tenant nothing
+        // rewrites, so its `Pending` is dropped (the bytes stay carved to
+        // the step-end sync) and the device 1.0 serves every later solve.
+        let gpu = &*held.gpu(GPU0);
+        if let Some(mut h_one) = home_one.take() {
+            h_one[0] = 1.0;
+            drop(gpu.stream().upload(one, h_one)?);
+        }
+        // The start's block, k wide: V and AV filled, m of it; or, for a
+        // start of vectors, none yet and its kept columns waiting as a new
+        // block, Z in h_z over the first c columns of T, whose products
+        // are AX's first c.
+        let (k, mut m, mut c, mut b) = match start {
+            Start::Units(units, dense) => {
+                // V = the unit vectors, through the device 1.0; their
+                // products.
+                let k = units.len() + usize::from(dense.is_some());
+                let nk = n * k;
+                gpu.stream().zero(&mut part_mut(v, 0, nk))?;
+                for (j, &i) in units.iter().enumerate() {
+                    gpu.stream()
+                        .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
+                }
+                if let Some(scale) = dense {
+                    // The all-pairs start: the preconditioner's diagonal off
+                    // the unit vectors' indices, scaled to unit norm by the
+                    // caller.
+                    let d = part(diagonal, 0, n);
+                    let column = &mut part_mut(v, n * (k - 1), n);
+                    gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, column, ni)?;
+                    for &i in units {
+                        gpu.stream().zero(&mut part_mut(v, n * (k - 1) + i, 1))?;
+                    }
+                }
+                op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
+                (k, k, 0, 0)
+            }
+            Start::Vectors(block) => {
+                // The vectors into T and their Gram matrix read, in the
+                // read's S; on the host, orthonormalized as a new block's
+                // corrections are, a nearly dependent one dropped; the
+                // kept ones' products, so the loop's first step appends
+                // them to the empty V.
+                let k0 = block.len() / n;
+                let (ki0, nk0) = (k0 as i32, n * k0);
+                gpu.stream()
+                    .copy_device(&mut part_mut(t, 0, nk0), &part(&block, 0, nk0))?;
+                let tk = part(&*t, 0, nk0);
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ki0,
+                    ki0,
+                    ni,
+                    1.0,
+                    &tk,
+                    ni,
+                    &tk,
+                    ni,
+                    0.0,
+                    &mut part_mut(scalars, at_s, k0 * k0),
+                    ki0,
+                )?;
+                let read = gpu
+                    .stream()
+                    .download(h, &part(&*scalars, 0, at_s + k0 * k0))?;
+                h = turn_read!(read)?;
+                gram[..k0 * k0].copy_from_slice(&h[at_s..at_s + k0 * k0]);
+                let diagonal: Vec<f64> = (0..k0).map(|j| gram[j + k0 * j]).collect();
+                #[allow(
+                    clippy::disallowed_macros,
+                    reason = "the start's open residuals, k doubles"
+                )]
+                let open = vec![f64::INFINITY; k0];
+                let (candidates, kept) = new_block(
+                    (&gram[..k0 * k0], &diagonal, &open),
+                    (tolerance, k0),
+                    &mut basis,
+                    &mut h_z[..k0 * k0],
+                );
+                if kept < want {
+                    *home = Some(h);
+                    *home_z = Some(h_z);
+                    *home_info = h_info;
+                    return Err(Error::numerical(format!(
+                        "{step}: the Davidson's {k0} starting vectors span {kept} directions, \
+                         fewer than the {want} pairs asked for"
+                    )));
+                }
+                for (p, &j) in candidates.iter().enumerate() {
+                    if p != j {
+                        // p < j: the column moves down into one already
+                        // moved or dropped.
+                        let (mut head, tail) = split_at_mut(t, n * j);
+                        gpu.stream()
+                            .copy_device(&mut part_mut(&mut head, n * p, n), &part(&tail, 0, n))?;
+                    }
+                }
+                let c = candidates.len();
+                op(held, &part(&*t, 0, n * c), &mut part_mut(ax, 0, n * c))?;
+                (kept, 0, c, kept)
+            }
+        };
+        let (ki, nk) = (k as i32, n * k);
         #[allow(
             clippy::disallowed_macros,
             reason = "per pair, its λ, ‖r‖² and ‖t‖²: 3 k doubles"
         )]
         let (mut lambda, mut r2, mut t2, mut norms) =
             (vec![0.0; k], vec![0.0; k], vec![0.0; k], vec![0.0; k]);
-
-        // V = the start's unit vectors, through the device 1.0; their
-        // products. The 1.0 goes up at the run's first solve from a tenant
-        // nothing rewrites, so its `Pending` is dropped (the bytes stay
-        // carved to the step-end sync) and the device 1.0 serves every
-        // later solve.
-        let gpu = &*held.gpu(GPU0);
-        if let Some(mut h_one) = home_one.take() {
-            h_one[0] = 1.0;
-            drop(gpu.stream().upload(one, h_one)?);
-        }
-        gpu.stream().zero(&mut part_mut(v, 0, nk))?;
-        for (j, &i) in start.iter().enumerate() {
-            gpu.stream()
-                .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
-        }
-        if let Some(scale) = dense {
-            // The all-pairs start: the preconditioner's diagonal off the
-            // unit vectors' indices, scaled to unit norm by the caller.
-            let d = part(diagonal, 0, n);
-            let column = &mut part_mut(v, n * (k - 1), n);
-            gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, column, ni)?;
-            for &i in start {
-                gpu.stream().zero(&mut part_mut(v, n * (k - 1) + i, 1))?;
-            }
-        }
-        op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
-        let mut m = k;
-        // The new block waiting in h_z: Z, `c × b`, over the first c
-        // columns of T, whose products are AX's first c; none at first.
-        let (mut c, mut b) = (0, 0);
 
         let mut iterations = 0;
         loop {

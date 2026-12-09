@@ -63,7 +63,7 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
-use fb_recipes::davidson::{Davidson, Eigensolver, ascending, jacobi};
+use fb_recipes::davidson::{Davidson, Eigensolver, Start, ascending, jacobi};
 
 use crate::gdm::GdmTenants;
 use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T};
@@ -405,7 +405,7 @@ impl Trah<'_> {
             held,
             "scf: TRAH's micro-iterations",
             &self.prec,
-            (&[0], None),
+            Start::Units(&[0], None),
             (tolerance, MAX_MICRO, f64::NEG_INFINITY),
             (&mut self.h_values[..1], &mut residual),
             &mut self.vectors,
