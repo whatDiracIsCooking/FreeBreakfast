@@ -1,0 +1,1162 @@
+//! The CASSCF energy's first derivatives at fixed parameters, a run of
+//! atoms at a time: the derivative generalized Fock F^\[x\] and the
+//! CP-CASSCF right-hand sides of `docs/casscf_hessian.md` ("The
+//! equations"), the port of `cpp-final:src/mcscf/derivative` without its
+//! rotated densities, over the SCF's `EriManager` and no kernel of its own.
+//!
+//! **The weights choose the energy.** At the orbitals C, the roots c_r and
+//! weights w (a state average's, or one-hot on a root), E = Σ_r w_r
+//! ⟨c_r|H|c_r⟩, and with x = 3 A + k a nuclear coordinate of the run:
+//!
+//! | Output | Element | Contents |
+//! |---|---|---|
+//! | [`Stacks::fock`] | `(p, q)` at `p + n_mo q`, an `n_mo²` block a coordinate | F^\[x\]: the generalized Fock at the fixed-orbital derivative integrals (h^x, (pq\|rs)^x), **no** τ; zero in the virtual columns |
+//! | [`Stacks::rhs_orbital`] | the packed pairs ([`Pairs`]) a coordinate | `2 (F̃^x_pq − F̃^x_qp)`, F̃^x the generalized Fock at I^x |
+//! | [`Stacks::rhs_ci`] | `(I, r)` at `I + dim r`, `dim × n_roots` a coordinate | `2 w_r Q H̃^x c_r`, `Q = 1 − Σ_s c_s c_sᵀ` over every root |
+//! | [`Stacks::rhs_theta`] | one value a rotating pair r < s ([`rotating_pairs`]) a coordinate | `2 (w_r − w_s) H̃^x_rs`, the Θ_rs row |
+//! | [`Stacks::hamiltonian`] | `(r, s)` at `r + n_roots s`, `n_roots²` a coordinate | `H̃^x_rs = ⟨c_r\|H̃^x\|c_s⟩`, symmetrized, the core's energy in, V_nn^x not: its diagonal is each root's E_r^(x) |
+//!
+//! I^x is the integrals' derivative in the MO basis at the symmetric
+//! connection τ^x = −½ S^x: the fixed-orbital derivative (h^x,
+//! (pq|rs)^x) plus the one-index transform of (h, (pq|rs)) by τ^x on every
+//! index; H̃^x is the active-space Hamiltonian at I^x. The covectors pair
+//! with a vector as `docs/casscf_hessian.md` writes them: the CI rows carry
+//! the weight and the 2, as the energy's derivative.
+//!
+//! **The pieces**, C's columns core i, active t, u, v, w, any p, a; the
+//! RDMs' D = diag(2, γ), F^I and F^A the inactive and active Fock and F the
+//! generalized one at the weights' RDMs:
+//!
+//! | Piece | How |
+//! |---|---|
+//! | h^x, τ^x | the caller's AO stacks (`hessian_shell`'s first derivatives), `Cᵀ X C` on gpu0 |
+//! | `F^I^x = Cᵀ (h^x + J^x[D_c] − ½ K^x[D_c]) C` | [`EriManager::jk_derivative`] at `(C_core, None)` |
+//! | `F^A^x = Cᵀ (J^x[D_a] − ½ K^x[D_a]) C` | [`EriManager::jk_derivative`] at `(C_act, ½ C_act γ)` |
+//! | `A^x_pt = Σ_uvw (pu\|vw)^x Γ_tuvw`, `(tu\|vw)^x` | [`EriManager::transform_derivative`] over (C, C_act), in its half gauge `(pq\|rs)^x = B^xᵀ B + Bᵀ B^x`, against B over (C, C_act) ([`EriManager::transform`]) and `Y = B_aa Γ` by gemms on gpu0 |
+//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | one [`EriManager::build_jk`] pass a coordinate of the two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
+//! | `A[τ] = τ Q + Σ_avw (pa\|vw) R1 + 2 Σ_uaw (pu\|aw) R2` | the host, from ppaa and papa: `Q = F_act − F^I_act γ`, `R1_avw,t = Σ_u τ_au Γ_tuvw`, `R2_uaw,t = Σ_v τ_av Γ_tuvw`; `n_mo² n_act³` a coordinate |
+//! | F^\[x\], F̃^x | the host: core columns `2 (F^I + F^A)`, active `F^I γ + A` |
+//! | H̃^x | the host: `E_core = Σ_i (h̃_ii + F̃^I_ii)`, `h̃ = h^x + τ h + h τ`, h_eff the active block of F̃^I, `(tu\|vw)~ = (tu\|vw)^x + Σ_a τ_a· (a·\|··)` on each index from ppaa, 8-fold symmetrized; one sigma of the roots a coordinate on gpu0 |
+//!
+//! **A run at a time.** [`Tenants::run`] takes the run's atoms, at most the
+//! [`Spans`]' `atoms`, and writes that run's coordinates into the caller's
+//! [`Stacks`]: every device block is the run's, written again by the next.
+//! Two runs give the stacks one run of both gives, but for the J/K
+//! derivative's and the walk's summation order. [`least`] and [`fits`] are
+//! the ERI buffer's question for the plan, a run of one atom at the least.
+//!
+//! | C++ (`cpp-final:src/mcscf/derivative`) | Rust |
+//! |---|---|
+//! | `df_derivatives` | [`Tenants::run`], a run of atoms |
+//! | `df_derivatives_footprint` | [`Spans::new`]'s layout, [`least`] |
+//! | `Derivatives::{fock, rhs_orbital, rhs_ci, rhs_theta, hamiltonian}` | [`Stacks`]' fields, `rhs_orbital` packed, `rhs_theta` the rotating pairs |
+//! | the `[P on X]` walk, the block J and K | [`EriManager::jk_derivative`] and [`EriManager::transform_derivative`] |
+//! | `fock_rotated` | not ported here: L_xy's z_o part (#3106) |
+
+use std::ops::Range;
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Error, Status};
+use fb_core::{eq, fits_i32, le, lt};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, ResidentScratch};
+
+use crate::fock::Matrices;
+use crate::orbital_pairs::Pairs;
+use crate::zvector::rotating_pairs;
+use crate::{OP_N, OP_T};
+
+/// The GPU everything past the manager's passes runs on.
+const GPU0: usize = 0;
+/// The ring the τ pass is sized at: the deeper of the two a manager takes.
+const RING: usize = 2;
+
+/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::run`]'s
+/// manager calls take at their least, at `(n_mo, n_core, n_act)`
+/// orbitals: the larger of the derivative J/K's at a run of one atom (one
+/// column of the core's factor; two, L and R, of the active density's),
+/// the fitted derivative transform's and the transform's over
+/// `(n_mo, n_act)`, and the τ pass's two shared densities at `n_occ`.
+/// What the `eri` step makes the buffer at for a plan that calls it.
+#[must_use]
+pub fn least(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_mo, n_core, n_act): (usize, usize, usize),
+) -> (usize, usize) {
+    let core = if n_core > 0 {
+        EriManager::jk_derivative_least(dims, aux, 1, 1)
+    } else {
+        (0, 0)
+    };
+    [
+        core,
+        EriManager::jk_derivative_least(dims, aux, 2, 1),
+        EriManager::transform_derivative_least(dims, aux, (n_mo, n_act)),
+        EriManager::transform_least(dims, (n_mo, n_act)),
+        EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, RING)),
+    ]
+    .into_iter()
+    .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
+}
+
+/// Refuse a plan [`Tenants::run`] cannot run at a run of one atom: a basis
+/// past the derivative kernels, or a set `[eri] mem_per_gpu` under any of
+/// [`least`]'s calls, the step's `mem_budget` question before any device
+/// work.
+///
+/// ```
+/// use fb_integrals::df_eri::EriDims;
+/// use fb_mcscf::derivative::{fits, least};
+///
+/// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+/// let place = |stamp: fb_basis::BasisStamp| {
+///     stamp.primitive_normalized().place(&molecule).unwrap()
+/// };
+/// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+/// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+/// let dims = EriDims::count(&basis, Some(&aux));
+/// // Oxygen's one core, four active of its fourteen orbitals.
+/// let most = least(&dims, &aux, (14, 1, 4)).0 as u64;
+/// assert!(fits(&dims, &aux, (14, 1, 4), Some(most)).is_ok());
+/// assert!(fits(&dims, &aux, (14, 1, 4), Some(most - 1)).is_err());
+/// assert!(fits(&dims, &aux, (14, 1, 4), None).is_ok());
+/// ```
+///
+/// # Errors
+/// `Unsupported`: [`EriManager::derivatives_reach`]'s, and naming
+/// `[eri] mem_per_gpu` and the bytes the least call takes.
+pub fn fits(
+    dims: &EriDims,
+    aux: &BasisSet,
+    orbitals: (usize, usize, usize),
+    mem_per_gpu: Option<u64>,
+) -> Status {
+    EriManager::derivatives_reach(dims)?;
+    EriManager::transform_derivative_fits(dims, aux, (orbitals.0, orbitals.2), mem_per_gpu)?;
+    let need = least(dims, aux, orbitals).0;
+    match mem_per_gpu {
+        Some(limit) if limit < need as u64 => Err(Error::unsupported(format!(
+            "[eri] mem_per_gpu = {limit}: the CASSCF derivative's passes over a run of one atom \
+             take {need} bytes of the ERI buffer; raise it"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The dimensions a layout is for: `(n_ao, n_mo, n_core, n_act, n_aux)`,
+/// `(dim, n_roots)` and the run's atoms at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    n: usize,
+    m: usize,
+    nc: usize,
+    a: usize,
+    q: usize,
+    dim: usize,
+    roots: usize,
+    atoms: usize,
+}
+
+/// The device stacks of a run's MO blocks, `n_mo²` a coordinate each:
+/// h^x, τ^x, F^I^x, F^A^x, `Cᵀ G[dD_c] C` and `Cᵀ G[dD_a] C`.
+const STACKS: usize = 6;
+/// The run's read-back pieces: the six stacks, A^x and the fitted
+/// `B^x_aaᵀ B_aa`.
+const DOWN: usize = STACKS + 2;
+/// The point's read-back pieces: F^I, F^A, F, `Cᵀ h C`, ppaa, papa, γ, Γ
+/// and the roots.
+const ZERO: usize = 9;
+
+/// [`Tenants::run`]'s tenants of the caller's step scratch on gpu0: the
+/// manager's records past what the caller laid out before, then the run's
+/// AO and MO stacks, the derivative slab, B and its Γ products, the τ
+/// pass's factors and sums, and the sigma's products and scratch on the
+/// device; the uploads', the transform's and each read's host end and the
+/// host's work pinned.
+pub struct Spans {
+    shape: Shape,
+    /// The `(device, pinned)` bytes before the records.
+    past: (usize, usize),
+    ao: Span<f64>,
+    stacks: [Span<f64>; STACKS],
+    ax: Span<f64>,
+    eri: Span<f64>,
+    slab: Span<f64>,
+    b: Span<f64>,
+    y: Span<f64>,
+    yx: Span<f64>,
+    right: Span<f64>,
+    half: Span<f64>,
+    square: Span<f64>,
+    h_mo: Span<f64>,
+    factors: [Span<f64>; 2],
+    sums: [Span<f64>; 2],
+    products: Span<f64>,
+    sigma_scratch: Span<f64>,
+    h_up: Span<f64>,
+    h_b: Span<f64>,
+    h_down: [Span<f64>; DOWN],
+    h_zero: [Span<f64>; ZERO],
+    h_io: Span<f64>,
+    h_products: Span<f64>,
+    h_work: Span<f64>,
+}
+
+/// The host work of one coordinate, in doubles: F̃^I, F̃^A, F̃ and h̃
+/// (`n_mo²` each), Ã and Q (`n_mo n_act` each), R1 and R2 (`n_mo n_act³`
+/// each), Γ symmetrized, (tu|vw)~ and its unsymmetrized sum (`n_act⁴`
+/// each), h_eff (`n_act²`).
+fn work_len(m: usize, a: usize) -> usize {
+    4 * m * m + 2 * m * a + 2 * m * a.pow(3) + 3 * a.pow(4) + a * a
+}
+
+impl Spans {
+    /// The layout for runs of at most `atoms` atoms at `(n_mo, n_core,
+    /// n_act)` orbitals of the manager of `dims`, for `n_roots` roots of
+    /// `sigma`'s strings in the full layout, the next tenants of `device`
+    /// and `pinned` on gpu0. The manager's records go first, where
+    /// [`Tenants::run`]'s calls take them.
+    #[debug_requires(le!(1, atoms), "a run holds an atom at the least")]
+    #[must_use]
+    pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        sigma: &SigmaSpans,
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        (n_roots, atoms): (usize, usize),
+    ) -> Spans {
+        let (n, q) = (dims.n_ao, dims.n_aux);
+        let (m, a) = (n_mo, n_act);
+        let o = n_core + n_act;
+        let w = 3 * atoms;
+        let dim = sigma.dim(CiLayout::Full);
+        let past = (device.bytes(), pinned.bytes());
+        let records = EriManager::transform_derivative_scratch(dims, past);
+        let _: Span<u8> = device.span(records.0 - past.0);
+        let _: Span<u8> = pinned.span(records.1 - past.1);
+        let down = [
+            w * m * m,
+            w * m * m,
+            w * m * m,
+            w * m * m,
+            w * m * m,
+            w * m * m,
+            w * m * a,
+            w * a.pow(4),
+        ];
+        let zero = [
+            m * m,
+            m * m,
+            m * m,
+            m * m,
+            m * m * a * a,
+            m * m * a * a,
+            a * a,
+            a.pow(4),
+            dim * n_roots,
+        ];
+        Spans {
+            shape: Shape {
+                n,
+                m,
+                nc: n_core,
+                a,
+                q,
+                dim,
+                roots: n_roots,
+                atoms,
+            },
+            past,
+            ao: device.span(w * n * n),
+            stacks: std::array::from_fn(|_| device.span(w * m * m)),
+            ax: device.span(w * m * a),
+            eri: device.span(w * a.pow(4)),
+            slab: device.span(w * q * m * a),
+            b: device.span(q * m * a),
+            y: device.span(q * a * a),
+            yx: device.span(q * a * a),
+            right: device.span(n * a),
+            half: device.span(n * m),
+            square: device.span(n * n),
+            h_mo: device.span(m * m),
+            factors: std::array::from_fn(|_| device.span(n * o)),
+            sums: std::array::from_fn(|_| device.span(n * n)),
+            products: device.span(dim * n_roots),
+            sigma_scratch: device.span(sigma.scratch_len(CiLayout::Full)),
+            h_up: pinned.span(w * n * n),
+            h_b: pinned.span(q * m * a),
+            h_down: down.map(|len| pinned.span(len)),
+            h_zero: zero.map(|len| pinned.span(len)),
+            h_io: pinned.span(sigma.staging_len()),
+            h_products: pinned.span(dim * n_roots),
+            h_work: pinned.span(work_len(m, a)),
+        }
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body:
+    /// [`Tenants::run`] runs in them run after run.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one body.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Tenants<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        let pin = |span| Some(scratch.pinned(GPU0, span));
+        Tenants {
+            shape: self.shape,
+            records: ResidentScratch::new(scratch, self.past),
+            ao: dev(self.ao),
+            stacks: self.stacks.map(dev),
+            ax: dev(self.ax),
+            eri: dev(self.eri),
+            slab: dev(self.slab),
+            b: dev(self.b),
+            y: dev(self.y),
+            yx: dev(self.yx),
+            right: dev(self.right),
+            half: dev(self.half),
+            square: dev(self.square),
+            h_mo: dev(self.h_mo),
+            factors: self.factors.map(dev),
+            sums: self.sums.map(dev),
+            products: dev(self.products),
+            sigma_scratch: dev(self.sigma_scratch),
+            h_up: pin(self.h_up),
+            h_b: pin(self.h_b),
+            h_down: self.h_down.map(pin),
+            h_zero: self.h_zero.map(pin),
+            h_io: pin(self.h_io),
+            h_products: pin(self.h_products),
+            h_work: scratch.pinned(GPU0, self.h_work),
+        }
+    }
+}
+
+/// [`Spans`]' tenants carved for one body ([`Spans::carve`]).
+pub struct Tenants<'a> {
+    shape: Shape,
+    records: ResidentScratch<'a>,
+    ao: DeviceScratch<'a, f64>,
+    stacks: [DeviceScratch<'a, f64>; STACKS],
+    ax: DeviceScratch<'a, f64>,
+    eri: DeviceScratch<'a, f64>,
+    slab: DeviceScratch<'a, f64>,
+    b: DeviceScratch<'a, f64>,
+    y: DeviceScratch<'a, f64>,
+    yx: DeviceScratch<'a, f64>,
+    right: DeviceScratch<'a, f64>,
+    half: DeviceScratch<'a, f64>,
+    square: DeviceScratch<'a, f64>,
+    h_mo: DeviceScratch<'a, f64>,
+    factors: [DeviceScratch<'a, f64>; 2],
+    sums: [DeviceScratch<'a, f64>; 2],
+    products: DeviceScratch<'a, f64>,
+    sigma_scratch: DeviceScratch<'a, f64>,
+    h_up: Option<PinnedScratch<'a, f64>>,
+    h_b: Option<PinnedScratch<'a, f64>>,
+    h_down: [Option<PinnedScratch<'a, f64>>; DOWN],
+    h_zero: [Option<PinnedScratch<'a, f64>>; ZERO],
+    h_io: Option<PinnedScratch<'a, f64>>,
+    h_products: Option<PinnedScratch<'a, f64>>,
+    h_work: PinnedScratch<'a, f64>,
+}
+
+/// The point the derivatives are taken at, on gpu0: C (`n_ao × n_mo`,
+/// core, active, virtual columns), the core Hamiltonian h (`n_ao²`), the
+/// Fock matrices and the active-space integrals' ppaa and papa
+/// ([`EriManager::active_space`]'s) at C, and the roots, their weights and
+/// the RDMs γ and Γ at those weights (`fb_ci::rdm::rdm12`'s), with which
+/// the Fock matrices were built ([`crate::fock::build`]).
+pub struct Point<'p> {
+    /// C, `n_ao × n_mo`.
+    pub c: Part<'p, f64>,
+    /// h, `n_ao × n_ao`.
+    pub h: Part<'p, f64>,
+    /// F^I, F^A and F at the weights' RDMs; the gradient is not read.
+    pub fock: &'p Matrices<'p>,
+    /// ppaa and papa, `n_mo² n_act²` each.
+    pub integrals: (Part<'p, f64>, Part<'p, f64>),
+    /// γ (`n_act²`) and Γ (`n_act⁴`) at the weights.
+    pub rdms: (Part<'p, f64>, Part<'p, f64>),
+    /// The roots, unit vectors side by side, `dim × n_roots` in the full
+    /// layout.
+    pub roots: Part<'p, f64>,
+    /// Each root's weight: a state average's, or one-hot.
+    pub weights: &'p [f64],
+}
+
+/// The host stacks a run writes, its `3 s` coordinates in order, `x − 3
+/// first` the block at that index (the module's table).
+pub struct Stacks<'s> {
+    /// F^\[x\], `n_mo²` a coordinate.
+    pub fock: &'s mut [f64],
+    /// The orbital right-hand side, the packed pairs a coordinate.
+    pub rhs_orbital: &'s mut [f64],
+    /// The CI right-hand side, `dim × n_roots` a coordinate.
+    pub rhs_ci: &'s mut [f64],
+    /// The Θ right-hand side, one value a rotating pair a coordinate.
+    pub rhs_theta: &'s mut [f64],
+    /// H̃^x, `n_roots²` a coordinate.
+    pub hamiltonian: &'s mut [f64],
+}
+
+/// `out = α Cᵀ X C + β out` for the `n × n` X at `C`, `n × m`, through
+/// `half` (`n × m`), on `gpu`'s stream.
+fn to_mo(
+    gpu: &GpuResources,
+    (n, m): (usize, usize),
+    (c, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    half: &mut impl DeviceSliceMut<f64>,
+    (alpha, beta): (f64, f64),
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (ni, mi) = (n as i32, m as i32);
+    gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, x, ni, c, ni, 0.0, half, ni)?;
+    gpu.gemm(
+        OP_T, OP_N, mi, mi, ni, alpha, c, ni, half, ni, beta, out, mi,
+    )
+}
+
+/// The carry of a derivative J/K: each coordinate's `Cᵀ (J − ½ K) C` into
+/// its block of `into`, added to it at `beta` 1.
+fn fock_carry<'r>(
+    (c, n, m, first): (Part<'r, f64>, usize, usize, usize),
+    into: &'r mut impl DeviceSliceMut<f64>,
+    (square, half): (
+        &'r mut impl DeviceSliceMut<f64>,
+        &'r mut impl DeviceSliceMut<f64>,
+    ),
+    beta: f64,
+) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status + 'r {
+    let (ni, n2, m2) = (n as i32, n * n, m * m);
+    move |gpu, run, j, k| {
+        for local in 0..3 * run.len() {
+            let x = 3 * (run.start - first) + local;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                ni,
+                ni,
+                1.0,
+                &part(&j, local * n2, n2),
+                ni,
+                -0.5,
+                &part(&k, local * n2, n2),
+                ni,
+                &mut *square,
+                ni,
+            )?;
+            to_mo(
+                gpu,
+                (n, m),
+                (&c, &*square),
+                &mut *half,
+                (1.0, beta),
+                &mut part_mut(&mut *into, x * m2, m2),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// `len` elements of `from` read back into the host end `end`, on `gpu`'s
+/// stream.
+fn read(
+    gpu: &GpuResources,
+    end: &mut Option<PinnedScratch<'_, f64>>,
+    from: &impl DeviceSlice<f64>,
+    len: usize,
+) -> Status {
+    let host = crate::home(end, "read's");
+    *end = Some(turn_read!(
+        gpu.stream().download(host, &part(from, 0, len))?
+    )?);
+    Ok(())
+}
+
+/// A host end read into, whole.
+fn host<'h>(end: &'h Option<PinnedScratch<'_, f64>>) -> &'h [f64] {
+    end.as_deref()
+        .unwrap_or_else(|| panic!("the read's host end is home: no earlier read failed"))
+}
+
+/// Γ 8-fold symmetrized, `n⁴` at `t + n (u + n (v + n w))`.
+fn symmetrized(g: &[f64], n: usize, into: &mut [f64]) {
+    let at = |t: usize, u: usize, v: usize, w: usize| t + n * (u + n * (v + n * w));
+    for w in 0..n {
+        for v in 0..n {
+            for u in 0..n {
+                for t in 0..n {
+                    into[at(t, u, v, w)] = 0.125
+                        * (g[at(t, u, v, w)]
+                            + g[at(u, t, v, w)]
+                            + g[at(t, u, w, v)]
+                            + g[at(u, t, w, v)]
+                            + g[at(v, w, t, u)]
+                            + g[at(w, v, t, u)]
+                            + g[at(v, w, u, t)]
+                            + g[at(w, v, u, t)]);
+                }
+            }
+        }
+    }
+}
+
+/// The zeroth-order host arrays (the module's pieces), column-major.
+struct Zero<'h> {
+    m: usize,
+    nc: usize,
+    a: usize,
+    gamma: &'h [f64],
+    gamma2: &'h [f64],
+    ppaa: &'h [f64],
+    papa: &'h [f64],
+}
+
+impl Zero<'_> {
+    /// `(pq|uv)`, p and q over every orbital, u and v active.
+    fn pq_uv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
+        self.ppaa[p + self.m * (q + self.m * (u + self.a * v))]
+    }
+
+    /// `(pu|qv)`, p and q over every orbital, u and v active.
+    fn pu_qv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
+        self.papa[p + self.m * (q + self.m * (u + self.a * v))]
+    }
+
+    /// `Γ_tuvw`, 8-fold symmetrized.
+    fn g2(&self, t: usize, u: usize, v: usize, w: usize) -> f64 {
+        self.gamma2[t + self.a * (u + self.a * (v + self.a * w))]
+    }
+
+    /// The generalized Fock's columns from F^I, F^A and A into `out`: core
+    /// `2 (F^I + F^A)`, active `F^I γ + A`, virtual 0.
+    fn assemble(&self, (fi, fa, act): (&[f64], &[f64], &[f64]), out: &mut [f64]) {
+        let (m, nc, a) = (self.m, self.nc, self.a);
+        out.fill(0.0);
+        for i in 0..nc {
+            for p in 0..m {
+                out[p + m * i] = 2.0 * (fi[p + m * i] + fa[p + m * i]);
+            }
+        }
+        for t in 0..a {
+            for p in 0..m {
+                let sum: f64 = (0..a)
+                    .map(|u| fi[p + m * (nc + u)] * self.gamma[u + a * t])
+                    .sum();
+                out[p + m * (nc + t)] = sum + act[p + m * t];
+            }
+        }
+    }
+
+    /// `Ã = A^x + τ Q + Σ_avw (pa|vw) R1_avw,t + 2 Σ_uaw (pu|aw) R2_uaw,t`
+    /// into `act` (`n_mo × n_act`), R1 and R2 in `r`.
+    fn active(
+        &self,
+        (tau, ax, qm): (&[f64], &[f64], &[f64]),
+        (r1, r2): (&mut [f64], &mut [f64]),
+        act: &mut [f64],
+    ) {
+        let (m, nc, a) = (self.m, self.nc, self.a);
+        // R1 at b + m (v + a (w + a t)), R2 at b + m (u + a (w + a t)).
+        for t in 0..a {
+            for w in 0..a {
+                for v in 0..a {
+                    for b in 0..m {
+                        let at = b + m * (v + a * (w + a * t));
+                        r1[at] = (0..a)
+                            .map(|u| tau[b + m * (nc + u)] * self.g2(t, u, v, w))
+                            .sum();
+                        // v as u here: R2_vbwt = Σ_x τ_bx Γ_tvxw.
+                        r2[at] = (0..a)
+                            .map(|x| tau[b + m * (nc + x)] * self.g2(t, v, x, w))
+                            .sum();
+                    }
+                }
+            }
+        }
+        for t in 0..a {
+            for p in 0..m {
+                let mut sum = ax[p + m * t];
+                for r in 0..m {
+                    sum += tau[p + m * r] * qm[r + m * t];
+                }
+                for w in 0..a {
+                    for v in 0..a {
+                        for b in 0..m {
+                            let at = b + m * (v + a * (w + a * t));
+                            sum += self.pq_uv(p, b, v, w) * r1[at]
+                                + 2.0 * self.pu_qv(p, b, v, w) * r2[at];
+                        }
+                    }
+                }
+                act[p + m * t] = sum;
+            }
+        }
+    }
+
+    /// `(tu|vw)~ = (tu|vw)^x + Σ_b [τ_bt (bu|vw) + τ_bu (tb|vw) + τ_bv
+    /// (tu|bw) + τ_bw (tu|vb)]`, 8-fold symmetrized into `out`, from the
+    /// fitted half `raw`, `B^x_aaᵀ B_aa` at `(u + a t) + a² (w + a v)`;
+    /// `sum` its unsymmetrized form.
+    fn eri(&self, tau: &[f64], raw: &[f64], sum: &mut [f64], out: &mut [f64]) {
+        let (m, nc, a) = (self.m, self.nc, self.a);
+        let a2 = a * a;
+        let at = |t: usize, u: usize, v: usize, w: usize| t + a * (u + a * (v + a * w));
+        for w in 0..a {
+            for v in 0..a {
+                for u in 0..a {
+                    for t in 0..a {
+                        let (tu, vw) = (u + a * t, w + a * v);
+                        let mut x = raw[tu + a2 * vw] + raw[vw + a2 * tu];
+                        for b in 0..m {
+                            x += tau[b + m * (nc + t)] * self.pq_uv(b, nc + u, v, w)
+                                + tau[b + m * (nc + u)] * self.pq_uv(nc + t, b, v, w)
+                                + tau[b + m * (nc + v)] * self.pq_uv(b, nc + w, t, u)
+                                + tau[b + m * (nc + w)] * self.pq_uv(nc + v, b, t, u);
+                        }
+                        sum[at(t, u, v, w)] = x;
+                    }
+                }
+            }
+        }
+        symmetrized(sum, a, out);
+    }
+}
+
+/// `out = x + τ y + y τ` for the `m × m` matrices, τ symmetric.
+fn one_index(m: usize, tau: &[f64], y: &[f64], x: &[f64], out: &mut [f64]) {
+    for q in 0..m {
+        for p in 0..m {
+            let sum: f64 = (0..m)
+                .map(|r| tau[p + m * r] * y[r + m * q] + y[p + m * r] * tau[r + m * q])
+                .sum();
+            out[p + m * q] = x[p + m * q] + sum;
+        }
+    }
+}
+
+impl Tenants<'_> {
+    /// F^\[x\] and the right-hand sides (the module's table) for the nuclear
+    /// coordinates of the atoms `atoms`, a run of at most the [`Spans`]'
+    /// `atoms`, at `point`, into `out`. `ao` is the run's first
+    /// derivatives of S and of h (`T + V`), `3 s` AO blocks each, coordinate
+    /// `3 (A − atoms.start) + k` at that block (`hessian_shell`'s store,
+    /// gathered). `m1` is `M¹` on gpu0, as [`EriManager::jk_derivative`]
+    /// takes it. `sigma` is a sigma over `sets`, its integrals rewritten
+    /// here a coordinate at a time.
+    ///
+    /// The manager is the SCF's, made at a least holding [`least`]'s; its
+    /// passes are over every GPU with the GPU guards and the manager's in
+    /// `held`, everything else on gpu0's stream and the host.
+    ///
+    /// # Errors
+    /// The manager calls' (`Unsupported` for a basis past the derivative
+    /// kernels, before anything is launched), an enqueue's and a read's
+    /// failure.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If a host end is not home: an earlier read
+    /// failed.
+    #[debug_requires(
+        le!(1, self.shape.a) && le!(self.shape.nc + self.shape.a, self.shape.m)
+            && le!(self.shape.m, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns"
+    )]
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao) && eq!(self.shape.q, dims.n_aux),
+        "the spans were laid out for this manager"
+    )]
+    #[debug_requires(
+        lt!(atoms.start, atoms.end) && le!(atoms.len(), self.shape.atoms)
+            && le!(atoms.end, bases.0.natoms() as usize),
+        "the run is at least one of the molecule's atoms and at most the spans'"
+    )]
+    #[debug_requires(
+        eq!(ao.0.len(), 3 * atoms.len() * dims.n_ao * dims.n_ao) && eq!(ao.1.len(), ao.0.len()),
+        "S^x and h^x are 3 s AO blocks each"
+    )]
+    #[debug_requires(
+        eq!(point.c.len(), dims.n_ao * self.shape.m) && eq!(point.h.len(), dims.n_ao * dims.n_ao),
+        "C is n_ao × n_mo and h n_ao²"
+    )]
+    #[debug_requires(
+        eq!(point.weights.len(), self.shape.roots)
+            && eq!(point.roots.len(), self.shape.dim * self.shape.roots),
+        "the roots and weights are the spans' count"
+    )]
+    #[debug_requires(
+        eq!(out.fock.len(), 3 * atoms.len() * self.shape.m * self.shape.m)
+            && eq!(out.rhs_ci.len(), 3 * atoms.len() * self.shape.dim * self.shape.roots)
+            && eq!(out.hamiltonian.len(), 3 * atoms.len() * self.shape.roots * self.shape.roots),
+        "the stacks are the run's coordinates"
+    )]
+    #[debug_requires(
+        eq!(
+            out.rhs_orbital.len(),
+            3 * atoms.len()
+                * (self.shape.nc * (self.shape.m - self.shape.nc)
+                    + self.shape.a * (self.shape.m - self.shape.nc - self.shape.a))
+        ) && eq!(
+            out.rhs_theta.len(),
+            3 * atoms.len() * rotating_pairs(point.weights).filter(|&p| p).count()
+        ),
+        "the orbital and Θ stacks are the run's coordinates of the pairs and rotating pairs"
+    )]
+    #[debug_requires(
+        fits_i32!((self.shape.q * self.shape.a).checked_mul(self.shape.m))
+            && fits_i32!((3 * self.shape.atoms * self.shape.m).checked_mul(self.shape.m)),
+        "n_aux n_act n_mo and 3 s n_mo² are 32-bit extents"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's passes, the run, its integrals and the point"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the run, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn run(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+        atoms: Range<usize>,
+        ao: (&[f64], &[f64]),
+        m1: Part<'_, f64>,
+        point: &Point<'_>,
+        out: &mut Stacks<'_>,
+    ) -> Status {
+        let sh = self.shape;
+        let (n, m, nc, a, q) = (sh.n, sh.m, sh.nc, sh.a, sh.q);
+        let (dim, nr) = (sh.dim, sh.roots);
+        let (o, m2, a2, a4, n2) = (nc + a, m * m, a * a, a.pow(4), n * n);
+        let w = 3 * atoms.len();
+        let pairs = Pairs::new(m, nc, a)?;
+        let count = pairs.count();
+        let rotating = || {
+            (0..nr)
+                .flat_map(move |r| (r + 1..nr).map(move |s| (r, s)))
+                .zip(rotating_pairs(point.weights))
+                .filter_map(|(pair, rotates)| rotates.then_some(pair))
+        };
+        let n_theta = rotating().count();
+        let (ni, mi, ai, qi) = (n as i32, m as i32, a as i32, q as i32);
+        let (a2i, qai, wmi) = (a2 as i32, (q * a) as i32, (w * m2) as i32);
+        let c = point.c;
+        let c_act = part(&c, n * nc, n * a);
+        let (gamma, gamma2) = point.rdms;
+        let first = atoms.start;
+        let Tenants {
+            records,
+            ao: ao_dev,
+            stacks,
+            ax,
+            eri,
+            slab,
+            b,
+            y,
+            yx,
+            right,
+            half,
+            square,
+            h_mo,
+            factors,
+            sums,
+            products,
+            sigma_scratch,
+            h_up,
+            h_b,
+            h_down,
+            h_zero,
+            h_io,
+            h_products,
+            h_work,
+            ..
+        } = self;
+        let [hx, tau, fi, fa, gc, ga] = stacks;
+
+        // 1. τ^x = −½ Cᵀ S^x C and h^x in the MO basis, Cᵀ h C, F^I^x's
+        // start at h^x and ½ C_act γ, the active density's R.
+        {
+            let gpu = held.gpu(GPU0);
+            for (from, into, scale) in [(ao.0, &mut *tau, -0.5), (ao.1, &mut *hx, 1.0)] {
+                let mut up = crate::home(h_up, "uploads'");
+                up[..w * n2].copy_from_slice(from);
+                let mut to = part_mut(ao_dev, 0, w * n2);
+                *h_up = Some(turn_read!(gpu.stream().upload(&mut to, up)?)?);
+                for x in 0..w {
+                    to_mo(
+                        gpu,
+                        (n, m),
+                        (&c, &part(ao_dev, x * n2, n2)),
+                        half,
+                        (scale, 0.0),
+                        &mut part_mut(into, x * m2, m2),
+                    )?;
+                }
+            }
+            to_mo(gpu, (n, m), (&c, &point.h), half, (1.0, 0.0), h_mo)?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                wmi,
+                1,
+                1.0,
+                &part(hx, 0, w * m2),
+                wmi,
+                0.0,
+                &part(hx, 0, w * m2),
+                wmi,
+                &mut part_mut(fi, 0, w * m2),
+                wmi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, ni, ai, ai, 0.5, &c_act, ni, &gamma, ai, 0.0, right, ni,
+            )?;
+        }
+
+        // 2. The derivative J/K of the core's and the active density's.
+        if nc > 0 {
+            manager.jk_derivative(
+                dims,
+                bases,
+                held,
+                records,
+                atoms.clone(),
+                (part(&c, 0, n * nc), None, nc),
+                m1,
+                atoms.len(),
+                fock_carry((c, n, m, first), fi, (square, half), 1.0),
+            )?;
+        }
+        manager.jk_derivative(
+            dims,
+            bases,
+            held,
+            records,
+            atoms.clone(),
+            (c_act, Some(part(right, 0, n * a)), a),
+            m1,
+            atoms.len(),
+            fock_carry((c, n, m, first), fa, (square, half), 0.0),
+        )?;
+
+        // 3. B over (C, C_act), Y = B_aa Γ, and the fitted derivative:
+        // A^x = B^xᵀ Y + Bᵀ Y^x and (tu|vw)^x's half B^x_aaᵀ B_aa.
+        {
+            let mut host = crate::home(h_b, "transform's");
+            manager.transform(dims, bases.0, held, (c, m), (c_act, a), &mut host)?;
+            let gpu = held.gpu(GPU0);
+            let mut to = part_mut(b, 0, q * m * a);
+            *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+            let b_aa = part(b, q * a * nc, q * a2);
+            gpu.gemm(
+                OP_N, OP_N, qi, a2i, a2i, 1.0, &b_aa, qi, &gamma2, a2i, 0.0, y, qi,
+            )?;
+        }
+        let block = q * m * a;
+        manager.transform_derivative(
+            dims,
+            bases,
+            held,
+            records,
+            atoms.clone(),
+            (c, m),
+            (c_act, a),
+            m1,
+            (&mut part_mut(slab, 0, w * block), atoms.len()),
+            |gpu, run, blocks| {
+                for local in 0..3 * run.len() {
+                    let x = 3 * (run.start - first) + local;
+                    let bx = part(&blocks, local * block, block);
+                    let bx_aa = part(&bx, q * a * nc, q * a2);
+                    let b_aa = part(&*b, q * a * nc, q * a2);
+                    let mut ax_x = part_mut(&mut *ax, x * m * a, m * a);
+                    gpu.gemm(
+                        OP_T, OP_N, mi, ai, qai, 1.0, &bx, qai, &*y, qai, 0.0, &mut ax_x, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_N, OP_N, qi, a2i, a2i, 1.0, &bx_aa, qi, &gamma2, a2i, 0.0, &mut *yx, qi,
+                    )?;
+                    gpu.gemm(
+                        OP_T, OP_N, mi, ai, qai, 1.0, &*b, qai, &*yx, qai, 1.0, &mut ax_x, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_T,
+                        OP_N,
+                        a2i,
+                        a2i,
+                        qi,
+                        1.0,
+                        &bx_aa,
+                        qi,
+                        &b_aa,
+                        qi,
+                        0.0,
+                        &mut part_mut(&mut *eri, x * a4, a4),
+                        a2i,
+                    )?;
+                }
+                Ok(())
+            },
+        )?;
+
+        // 4. G[dD_c] and G[dD_a] of τ^x, one pass of two densities a
+        // coordinate against C_occ.
+        let c_occ = part(&c, 0, n * o);
+        for x in 0..w {
+            {
+                let gpu = held.gpu(GPU0);
+                let tau_x = part(&*tau, x * m2, m2);
+                let [l_core, l_act] = &mut *factors;
+                gpu.stream().zero(l_core)?;
+                gpu.stream().zero(l_act)?;
+                if nc > 0 {
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        nc as i32,
+                        mi,
+                        2.0,
+                        &c,
+                        ni,
+                        &tau_x,
+                        mi,
+                        0.0,
+                        &mut part_mut(l_core, 0, n * nc),
+                        ni,
+                    )?;
+                }
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    ai,
+                    mi,
+                    1.0,
+                    &c,
+                    ni,
+                    &part(&tau_x, m * nc, m * a),
+                    mi,
+                    0.0,
+                    &mut part_mut(half, 0, n * a),
+                    ni,
+                )?;
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    ai,
+                    ai,
+                    1.0,
+                    &part(half, 0, n * a),
+                    ni,
+                    &gamma,
+                    ai,
+                    0.0,
+                    &mut part_mut(l_act, n * nc, n * a),
+                    ni,
+                )?;
+            }
+            let [l_core, l_act] = &*factors;
+            let [s_core, s_act] = &mut *sums;
+            manager.build_jk(
+                dims,
+                bases.0,
+                held,
+                (
+                    &[
+                        Density::Shared(part(l_core, 0, n * o), c_occ, o),
+                        Density::Shared(part(l_act, 0, n * o), c_occ, o),
+                    ],
+                    false,
+                ),
+                &mut [
+                    JkSum {
+                        j: &[1.0, 0.0],
+                        k: &[-0.5, 0.0],
+                        into: part_mut(s_core, 0, n2),
+                    },
+                    JkSum {
+                        j: &[0.0, 1.0],
+                        k: &[0.0, -0.5],
+                        into: part_mut(s_act, 0, n2),
+                    },
+                ],
+            )?;
+            let gpu = held.gpu(GPU0);
+            for (sum, into) in [(&*s_core, &mut *gc), (&*s_act, &mut *ga)] {
+                to_mo(
+                    gpu,
+                    (n, m),
+                    (&c, sum),
+                    half,
+                    (1.0, 0.0),
+                    &mut part_mut(into, x * m2, m2),
+                )?;
+            }
+        }
+
+        // 5. Read back the run's blocks and the point.
+        let gpu = held.gpu(GPU0);
+        let lens = [
+            w * m2,
+            w * m2,
+            w * m2,
+            w * m2,
+            w * m2,
+            w * m2,
+            w * m * a,
+            w * a4,
+        ];
+        let froms: [&DeviceScratch<'_, f64>; DOWN] = [hx, tau, fi, fa, gc, ga, ax, eri];
+        for ((end, from), len) in h_down.iter_mut().zip(froms).zip(lens) {
+            read(gpu, end, from, len)?;
+        }
+        let f = point.fock;
+        let zero_from = [
+            part(&f.inactive, 0, m2),
+            part(&f.active, 0, m2),
+            part(&f.generalized, 0, m2),
+            part(h_mo, 0, m2),
+            point.integrals.0,
+            point.integrals.1,
+            gamma,
+            gamma2,
+            point.roots,
+        ];
+        for (end, from) in h_zero.iter_mut().zip(zero_from) {
+            let len = from.len();
+            read(gpu, end, &from, len)?;
+        }
+
+        // 6. The host's assembly and one sigma a coordinate.
+        let [fi0, fa0, f0, h0, ppaa, papa, g1, g2_raw, roots] = h_zero.each_ref().map(host);
+        let [d_hx, d_tau, d_fi, d_fa, d_gc, d_ga, d_ax, d_eri] = h_down.each_ref().map(host);
+        let (fi_t, rest) = h_work.split_at_mut(m2);
+        let (fa_t, rest) = rest.split_at_mut(m2);
+        let (f_t, rest) = rest.split_at_mut(m2);
+        let (h_t, rest) = rest.split_at_mut(m2);
+        let (act, rest) = rest.split_at_mut(m * a);
+        let (qm, rest) = rest.split_at_mut(m * a);
+        let (r1, rest) = rest.split_at_mut(m * a.pow(3));
+        let (r2, rest) = rest.split_at_mut(m * a.pow(3));
+        let (g2, rest) = rest.split_at_mut(a4);
+        let (eri_sum, rest) = rest.split_at_mut(a4);
+        let (eri_t, rest) = rest.split_at_mut(a4);
+        let h_eff = &mut rest[..a2];
+        symmetrized(&g2_raw[..a4], a, g2);
+        let z = Zero {
+            m,
+            nc,
+            a,
+            gamma: &g1[..a2],
+            gamma2: g2,
+            ppaa: &ppaa[..m2 * a2],
+            papa: &papa[..m2 * a2],
+        };
+        // Q = F_act − F^I_act γ: the zeroth-order A.
+        for t in 0..a {
+            for p in 0..m {
+                let sum: f64 = (0..a).map(|u| fi0[p + m * (nc + u)] * g1[u + a * t]).sum();
+                qm[p + m * t] = f0[p + m * (nc + t)] - sum;
+            }
+        }
+        for x in 0..w {
+            let tau_x = &d_tau[x * m2..(x + 1) * m2];
+            let ax_x = &d_ax[x * m * a..(x + 1) * m * a];
+            // F^[x], no τ.
+            z.assemble(
+                (
+                    &d_fi[x * m2..(x + 1) * m2],
+                    &d_fa[x * m2..(x + 1) * m2],
+                    ax_x,
+                ),
+                &mut out.fock[x * m2..(x + 1) * m2],
+            );
+            // F̃^I, F̃^A, h̃, Ã, then F̃ and the orbital rows.
+            one_index(m, tau_x, &fi0[..m2], &d_fi[x * m2..(x + 1) * m2], fi_t);
+            one_index(m, tau_x, &fa0[..m2], &d_fa[x * m2..(x + 1) * m2], fa_t);
+            one_index(m, tau_x, &h0[..m2], &d_hx[x * m2..(x + 1) * m2], h_t);
+            for (t, g) in fi_t.iter_mut().zip(&d_gc[x * m2..(x + 1) * m2]) {
+                *t += g;
+            }
+            for (t, g) in fa_t.iter_mut().zip(&d_ga[x * m2..(x + 1) * m2]) {
+                *t += g;
+            }
+            z.active((tau_x, ax_x, qm), (r1, r2), act);
+            z.assemble((fi_t, fa_t, act), f_t);
+            let orbital = &mut out.rhs_orbital[x * count..(x + 1) * count];
+            for q in 0..m {
+                for p in q + 1..m {
+                    if let Some(at) = pairs.position(p, q) {
+                        orbital[at] = 2.0 * (f_t[p + m * q] - f_t[q + m * p]);
+                    }
+                }
+            }
+            // H̃^x: E_core, h_eff and (tu|vw)~, row-major for the sigma.
+            let e_core: f64 = (0..nc).map(|i| h_t[i + m * i] + fi_t[i + m * i]).sum();
+            for t in 0..a {
+                for u in 0..a {
+                    h_eff[t * a + u] =
+                        0.5 * (fi_t[nc + t + m * (nc + u)] + fi_t[nc + u + m * (nc + t)]);
+                }
+            }
+            z.eri(tau_x, &d_eri[x * a4..(x + 1) * a4], eri_sum, eri_t);
+            let io = crate::home(h_io, "sigma's");
+            let pending = sigma.set_integrals(gpu.stream(), e_core, h_eff, eri_t, io)?;
+            *h_io = Some(turn_read!(pending)?);
+            sigma.apply(
+                gpu,
+                sets.0,
+                sets.1,
+                CiLayout::Full,
+                &point.roots,
+                &mut part_mut(products, 0, dim * nr),
+                sigma_scratch,
+            )?;
+            read(gpu, h_products, products, dim * nr)?;
+            let hc = host(h_products);
+            // c_s · H̃ c_r at (s, r), the projection's, then symmetrized
+            // in place once the CI rows are formed.
+            let ham = &mut out.hamiltonian[x * nr * nr..(x + 1) * nr * nr];
+            for r in 0..nr {
+                for s in 0..nr {
+                    ham[s + nr * r] = (0..dim).map(|i| roots[i + dim * s] * hc[i + dim * r]).sum();
+                }
+            }
+            let ci = &mut out.rhs_ci[x * dim * nr..(x + 1) * dim * nr];
+            for r in 0..nr {
+                let scale = 2.0 * point.weights[r];
+                for i in 0..dim {
+                    let projected: f64 =
+                        (0..nr).map(|s| roots[i + dim * s] * ham[s + nr * r]).sum();
+                    ci[i + dim * r] = scale * (hc[i + dim * r] - projected);
+                }
+            }
+            for r in 0..nr {
+                for s in r + 1..nr {
+                    let mean = 0.5 * (ham[r + nr * s] + ham[s + nr * r]);
+                    ham[r + nr * s] = mean;
+                    ham[s + nr * r] = mean;
+                }
+            }
+            let theta = &mut out.rhs_theta[x * n_theta..(x + 1) * n_theta];
+            for (value, (r, s)) in theta.iter_mut().zip(rotating()) {
+                *value = 2.0 * (point.weights[r] - point.weights[s]) * ham[r + nr * s];
+            }
+        }
+        Ok(())
+    }
+}
