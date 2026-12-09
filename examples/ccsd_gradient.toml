@@ -1,10 +1,10 @@
 # The analytic nuclear gradient of water's closed-shell DF-CCSD energy in
 # cc-pVDZ, over the DF-RHF's own fit in cc-pVDZ-JKFIT through the MO store,
-# the 1s core of oxygen frozen. Its chain is built as far as ccsd_response,
-# the Z-vector and the relaxed densities, where the plan ends until
-# the rest is (docs/ccsd_gradient.md, "Steps"). Writes the SCF's files and
-# ccsd.json, then ccsd_lambda.json and the multipliers, ccsd_lambda_l1.npy
-# and ccsd_lambda_l2.npy, beside budget.txt and timing.json.
+# the 1s core of oxygen frozen: the whole chain, Λ, the densities, the
+# Z-vector and the derivative integrals (docs/ccsd_gradient.md, "Steps").
+# Writes the SCF's files and ccsd.json, ccsd_lambda.json and the
+# multipliers, ccsd_lambda_l1.npy and ccsd_lambda_l2.npy, and the gradient,
+# gradient.json and gradient.npy, beside budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -25,6 +25,7 @@ energy_tolerance = 1e-11
 amplitude_tolerance = 1e-9
 
 [gradient]             # requests CCSD's gradient: the chain to the SCF, the CCSD energy, then its gradient's steps; a closed shell only
+terms = false          # default false: the gradient alone; true: gradient.json also holds its six terms (load and write are [ccsd_gradient]'s)
 
 [ccsd_lambda]          # Λ, the multipliers; within [ccsd] mem_per_gpu, its DIIS ring [ccsd] diis_space
 tolerance = 1e-9       # default 1e-9: the bound on the largest element of the last Jacobi update over [λ1, λ2]
@@ -40,3 +41,11 @@ write = false          # absent or false: nothing, the default; true: ccsd_densi
 tolerance = 1e-10      # default 1e-10: an absolute bound on the recurrence's residual norm
 load = false           # load: read ccsd_response.json and its five arrays from the input instead of solving
 write = false          # absent or false: nothing, the default; true: ccsd_response.json, z, D_rel twice, W and Γ3_rel
+
+[ccsd_df_gradient]     # the derivative integrals over Γ3_rel, one pass of the ERI manager's store under its lock
+load = false           # load: read ccsd_df_gradient.json, the three-center term and W_PQ from the input instead of the pass
+write = false          # absent or false: nothing, the default; true: ccsd_df_gradient.json, the three-center term and W_PQ
+
+[ccsd_gradient]        # the one-electron terms, Σ W_PQ d(P|Q), dV_nn and the sum, on the host
+load = false           # load: read gradient.json and gradient.npy from the input instead of the sum
+write = true           # default true: gradient.json and gradient.npy

@@ -626,7 +626,10 @@ fn a_run_is_its_tables() {
         ("ccsd", format!("{scf} mo_store ccsd")),
         (
             "ccsd_gradient",
-            format!("{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response"),
+            format!(
+                "{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response ccsd_df_gradient \
+                 ccsd_gradient"
+            ),
         ),
         ("conventional_rhf", scf.to_owned()),
         ("conventional_rohf", scf.to_owned()),

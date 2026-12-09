@@ -3,7 +3,8 @@
 //! to `ccsd_response` and its dry budget, and the refusal of a tolerance
 //! that is not positive.
 //!
-//! - The plan ends at `ccsd_response`, the chain's last built step: gpu0's
+//! - The plan holds `ccsd_response` (the whole chain's plan is
+//!   `ccsd_gradient_host.rs`'s): gpu0's
 //!   device and pinned scratch, and on the heap Γ3_rel, `n_aux n_mo²`.
 //!   The example's budget and report lines are
 //!   `steps/tests/data/dry_budgets.txt`'s and `dry_reports.txt`'s

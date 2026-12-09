@@ -37,7 +37,10 @@ use crate::steps::casscf_gradient::df::CasscfDfGradientOutput;
 use crate::steps::casscf_gradient::nac::CasscfNacOutput;
 use crate::steps::casscf_gradient::response::CasscfResponseOutput;
 use crate::steps::casscf_gradient::sum::CasscfGradientOutput;
-use crate::steps::ccsd::gradient::{CcsdDensityOutput, CcsdLambdaOutput, CcsdResponseOutput};
+use crate::steps::ccsd::gradient::{
+    CcsdDensityOutput, CcsdDfGradientOutput, CcsdGradientOutput, CcsdLambdaOutput,
+    CcsdResponseOutput,
+};
 use crate::steps::ccsd::{CcsdOutput, CcsdStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
@@ -978,6 +981,8 @@ pub struct MainBus {
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
+    pub(crate) ccsd_df_gradient: Slot<CcsdDfGradientOutput>,
+    pub(crate) ccsd_gradient: Slot<CcsdGradientOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
     pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
     pub(crate) casscf_gradient: Slot<CasscfGradientOutput>,
@@ -1177,6 +1182,8 @@ impl MainBus {
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),
+            ccsd_df_gradient: Slot::new(),
+            ccsd_gradient: Slot::new(),
             casscf_response: Slot::new(),
             casscf_df_gradient: Slot::new(),
             casscf_gradient: Slot::new(),

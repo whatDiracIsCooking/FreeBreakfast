@@ -43,7 +43,7 @@ pub use sum::{Mp2GradientOutput, Mp2GradientStep};
 /// The bytes of one column of a store and of its partner, `2 n_aux`
 /// doubles: the least the ERI buffer and its staging hold for
 /// [`EriManager::fit`](crate::EriManager::fit).
-fn fit_least(dims: &Dims) -> usize {
+pub(crate) fn fit_least(dims: &Dims) -> usize {
     2 * dims.eri.n_aux * size_of::<f64>()
 }
 
@@ -94,7 +94,7 @@ fn dim<S: Step<MainBus>>(n: usize) -> Result<i32> {
 ///
 /// # Errors
 /// `InvalidConfig`, naming the step's table.
-fn refuse_beside_terms<S: Entry>(config: &Config, writes: bool) -> Status {
+pub(crate) fn refuse_beside_terms<S: Entry>(config: &Config, writes: bool) -> Status {
     let load = config.options::<S>().load();
     if terms(config) && (load || (writes && config.writes(S::NAME))) {
         return Err(Error::config(format!(

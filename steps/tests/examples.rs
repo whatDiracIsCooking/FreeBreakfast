@@ -602,11 +602,16 @@ fn ccsd_example() {
     );
 }
 
-/// The CCSD gradient's example, its chain built as far as `ccsd_lambda`:
-/// its SCF energy at the DF-RHF's bar, `ccsd.json` written by default and
-/// `ccsd_lambda.json` and the multipliers `write = true` asks for, at the
-/// four active occupied and 19 virtual orbitals, the record's last update
-/// under its tolerance. λ is held to PySCF's by `ccsd_lambda_device.rs`.
+/// The CCSD gradient's example, the whole chain: its SCF energy at the
+/// DF-RHF's bar, `ccsd.json` written by default and `ccsd_lambda.json` and
+/// the multipliers `write = true` asks for, at the four active occupied
+/// and 19 virtual orbitals, the record's last update under its tolerance;
+/// and both of the gradient's files, `gradient.npy`, water's three atoms
+/// by three axes, and `gradient.json`, its sum over the atoms under 1e-8
+/// an axis (`docs/ccsd_gradient.md`, "The bars"), Λ's last update and the
+/// Z-vector's residual beside the SCF's. λ is held to PySCF's by
+/// `ccsd_lambda_device.rs`, the gradient to the reference by
+/// `ccsd_gradient_device.rs`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_gradient_example() {
@@ -623,6 +628,21 @@ fn ccsd_gradient_example() {
     assert_eq!(
         (&l1.shape[..], &l2.shape[..]),
         (&[4, 19][..], &[4, 4, 19, 19][..])
+    );
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gradient.json parses");
+    println!("gradient.json: {text}");
+    for k in 0..3 {
+        let sum = json["sum_over_atoms"][k].as_f64().unwrap();
+        assert!(sum.abs() < 1e-8, "the sum over atoms: {text}");
+    }
+    let lambda = json["lambda_update"].as_f64().unwrap();
+    let response = json["response_residual"].as_f64().unwrap();
+    assert!(
+        lambda < 1e-9 && response < 1e-9 && json["residual"].is_number(),
+        "{text}"
     );
 }
 
