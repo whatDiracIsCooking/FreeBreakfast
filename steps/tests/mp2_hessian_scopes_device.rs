@@ -73,7 +73,11 @@ const STEPS: [(&str, &[Phase]); 4] = [
                 Count::Times(1),
                 &["fit"],
             ),
-            ("derivative J/K at P", Count::Times(1), &[]),
+            (
+                "derivative J/K at P",
+                Count::Times(1),
+                &["fit", "walk", "sums"],
+            ),
             ("products", Count::Times(1), &[]),
             ("terms", Count::Times(1), &[]),
         ],

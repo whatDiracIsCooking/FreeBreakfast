@@ -450,6 +450,14 @@ value that holds every atom in one (`HessianResponseOutput::batch`).
   over the aux atoms and the solves stay on gpu0, where the caller's
   scratch holds the records: dealing the atom batches would put the
   records on every GPU and still send every batch's G and stacks across.
+  The walk's share does not warrant it (#2184): gly5's Hessian in
+  cc-pVDZ / cc-pVDZ-JKFIT on two RTX A6000s, seeded, `sync_stages` on,
+  one run, spent 13.2 s of `hessian_response`'s 95.8 s in the walk on
+  gpu0 (14 %), its `walk` stage, against 0.4 s in the fit and 0.1 s in
+  the sums over B's rows on both GPUs, and 80.1 s in the CPHF (84 %),
+  which already spans them. Dealt evenly, the walk would save at most
+  half its time, 7 % of the step, less every run's G and stacks
+  crossing to gpu0, while the CPHF bounds the step.
 - A response pass is a J/K pass: every GPU contracts its share of B's
   rows, and the sums are reduced onto gpu0, where the solver's vectors
   live. A product from the MO store is the same over the store's aux
@@ -2440,6 +2448,3 @@ absent by default, its measured point 3.2e-6.
   - **The derivative J/K's launches** at one atom a batch, 257 s at
     gly10 before #2705, whose row window brought gly5's one-atom walk
     from 2.1 to 1.2 times the widest's ("The atom batch's width").
-- **The derivative J/K's walk on every GPU** (#2184). Its sums over B's
-  rows span the GPUs; its walk over the aux atoms stays on gpu0, and is
-  dealt only if it bounds a run on several devices.
