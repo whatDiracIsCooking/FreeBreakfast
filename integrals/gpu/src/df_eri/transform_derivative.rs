@@ -405,7 +405,7 @@ impl EriManager {
         (right, n_right): (Part<'_, f64>, usize),
         m1: Part<'_, f64>,
         (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
-        mut carry: impl FnMut(&mut GpuResources, Range<usize>, Part<'_, f64>) -> Status,
+        mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
@@ -605,7 +605,7 @@ impl EriManager {
             gpus[GPU0], left_side, lower, OP_T, non_unit, qi, lri, 1.0, l_fac, qi, &mut cf, qi,
         )?;
 
-        let gpu: &mut GpuResources = &mut *gpus[GPU0];
+        let gpu: &GpuResources = &*gpus[GPU0];
         let st = &mut state[GPU0];
         let (ring, pinned) = (&st.ring[0], &mut st.pinned);
         let aux_atoms = atom_blocks(aux);

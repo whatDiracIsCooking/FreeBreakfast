@@ -231,7 +231,7 @@ pub(super) fn livvo_output(
     "localize_virtuals: a t_val for every virtual"
 )]
 pub(super) fn localize_virtuals<S, I, D>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     shared: &Shared,
     scratch: &Lease<'_>,
     spans: LivvoSpans,

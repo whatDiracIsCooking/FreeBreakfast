@@ -990,7 +990,12 @@ GPUs onto one of them.
   `Pending`, which borrows the GPU's stream, stays open across the calls
   that read the copy (a `no_run` doctest on the type). A call that
   changes a handle's lasting state, `emulate_fp64` and the workspace's
-  bind, takes `&mut`. `SetStream` is called once, when the handles are made, and
+  bind, takes `&mut`. The layer above draws the same line: a function takes
+  `&GpuResources` unless it makes or reaches such a call, and one that
+  takes `&mut GpuResources` names that call in its doc comment. A
+  fan-out's work is the exception the type makes: a shared borrow is not
+  `Send`, so each GPU's share of a `fan_out` holds its guard as `&mut`.
+  `SetStream` is called once, when the handles are made, and
   the workspace, `HANDLE_WORKSPACE_BYTES` (128 MiB) of the budget's, is
   bound once and kept until the handles are destroyed, since the library
   keeps its pointer; no handle manages memory of its own. The order is

@@ -75,7 +75,7 @@ pub(crate) trait Element: Blas + Gathered + Plain {
     /// J or K, for the fp32 pass alone.
     #[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
     fn contract(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         sq: (&Part<'_, Self>, usize),
         dms: &[Density<'_>],
@@ -111,7 +111,7 @@ impl Element for f64 {
     }
 
     fn contract(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         sq: (&Part<'_, f64>, usize),
         dms: &[Density<'_>],
@@ -142,7 +142,7 @@ impl Element for f32 {
     }
 
     fn contract(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         sq: (&Part<'_, f32>, usize),
         dms: &[Density<'_>],
@@ -189,7 +189,7 @@ pub(crate) fn gpu_pass<T: Element>(
     share: Range<usize>,
     resident: usize,
     width: usize,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     l: &JkLayout,
     here: Option<&[Density<'_>]>,
@@ -557,7 +557,7 @@ fn stage_rows<'a, 's, T: Plain>(
 /// and `gamma` its scratch, the batch's `B_Q D` (or `B_Q C`, or `B_Q L`)
 /// blocks, its `B_Q R` blocks and its `γ_Q`.
 fn contract(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     (sq, rows): (&Part<'_, f64>, usize),
     dms: &[Density<'_>],
@@ -577,29 +577,28 @@ fn contract(
     let folded = folds(dms);
     // Every B_Q times a factor of `k` columns, `m`, into `out`: the blocks
     // side by side, one n × (k rows) matrix.
-    let half =
-        |gpu: &mut GpuResources, m: &Part<'_, f64>, k: usize, out: &mut DeviceTenant<f64>| {
-            let (ki, nk) = (k as i32, i64::from((n * k) as i32));
-            gpu.gemm_strided_batched(
-                op_n,
-                op_n,
-                ni,
-                ki,
-                ni,
-                1.0,
-                sq,
-                ni,
-                i64::from(n2i),
-                m,
-                ni,
-                0,
-                0.0,
-                out,
-                ni,
-                nk,
-                r,
-            )
-        };
+    let half = |gpu: &GpuResources, m: &Part<'_, f64>, k: usize, out: &mut DeviceTenant<f64>| {
+        let (ki, nk) = (k as i32, i64::from((n * k) as i32));
+        gpu.gemm_strided_batched(
+            op_n,
+            op_n,
+            ni,
+            ki,
+            ni,
+            1.0,
+            sq,
+            ni,
+            i64::from(n2i),
+            m,
+            ni,
+            0,
+            0.0,
+            out,
+            ni,
+            nk,
+            r,
+        )
+    };
     // With a shared right factor R: X_Q = B_Q R once for every density.
     if let Some((r_m, k)) = dms.iter().find_map(|m| m.right().zip(m.cols())) {
         let stage = scope!(trace, "shared half-transform");
@@ -696,7 +695,7 @@ fn contract(
 /// batch at most. `dms` gives each density's kind and columns.
 #[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
 fn contract32(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     (sq, rows): (&Part<'_, f32>, usize),
     dms: &[Density<'_>],
@@ -718,29 +717,28 @@ fn contract32(
     let Cast32 { d: mats, right, jk } = cast;
     // Every B_Q times a factor of `k` columns, `m`, into `out`, as
     // `contract`'s.
-    let half =
-        |gpu: &mut GpuResources, m: &Part<'_, f32>, k: usize, out: &mut DeviceTenant<f32>| {
-            let (ki, nk) = (k as i32, i64::from((n * k) as i32));
-            gpu.gemm_strided_batched(
-                op_n,
-                op_n,
-                ni,
-                ki,
-                ni,
-                1.0,
-                sq,
-                ni,
-                i64::from(n2i),
-                m,
-                ni,
-                0,
-                0.0,
-                out,
-                ni,
-                nk,
-                r,
-            )
-        };
+    let half = |gpu: &GpuResources, m: &Part<'_, f32>, k: usize, out: &mut DeviceTenant<f32>| {
+        let (ki, nk) = (k as i32, i64::from((n * k) as i32));
+        gpu.gemm_strided_batched(
+            op_n,
+            op_n,
+            ni,
+            ki,
+            ni,
+            1.0,
+            sq,
+            ni,
+            i64::from(n2i),
+            m,
+            ni,
+            0,
+            0.0,
+            out,
+            ni,
+            nk,
+            r,
+        )
+    };
     // With a shared right factor R: X_Q = B_Q R once for every density.
     if let (Some(r_m), Some(k)) = (
         right.as_ref(),

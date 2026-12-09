@@ -667,12 +667,12 @@ impl ConventionalManager {
             .zip(state.iter_mut())
             .zip(self.rows.iter().zip(parts))
             .collect();
-        let dropped = fan_out(work, |((gpu, st), (rows, mut slabs))| {
+        let dropped = fan_out(work, |(((gpu, gs), st), (rows, mut slabs))| {
             gpu_build(
                 dims,
                 basis,
                 (threshold, factors),
-                gpu,
+                (&*gpu, gs),
                 st,
                 scratch,
                 (most, depth),

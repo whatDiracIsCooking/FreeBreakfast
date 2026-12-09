@@ -199,12 +199,12 @@ pub(super) fn atom_blocks(basis: &BasisSet) -> Vec<(Range<usize>, Range<usize>)>
 pub(super) fn walk_b(
     (d, basis, b, rows): (&EriDims, &BasisSet, &[f64], usize),
     (share, on_card): (Range<usize>, usize),
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     ring: &ForkStream,
     (buf, pinned, resident): (&mut DeviceBuf<u8>, &mut PinnedBuf<u8>, &DeviceBuf<f64>),
     (r, [weights, tables, staging, squares]): (&Regions, [usize; 4]),
     (p, [h_tables, h_packed]): (&Regions, [usize; 2]),
-    mut f: impl FnMut(&mut GpuResources, usize, usize, Part<'_, f64>) -> Status,
+    mut f: impl FnMut(&GpuResources, usize, usize, Part<'_, f64>) -> Status,
 ) -> Status {
     let (n, n_col) = (d.n_ao, d.n_col);
     let n2 = n * n;
@@ -795,7 +795,7 @@ fn fit_block(
     reason = "the two optional terms' inputs and outputs"
 )]
 fn contract_block(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     (d, orbital, run, nb_max): (&EriDims, &[Range<usize>], &Range<usize>, usize),
     (own, funcs, (r0, n_row)): (Option<usize>, &Range<usize>, (usize, usize)),
     (x, cf, c, o): (&DeviceTenant<f64>, &DeviceTenant<f64>, Part<'_, f64>, usize),
@@ -1417,7 +1417,7 @@ impl EriManager {
         factors: (Part<'_, f64>, Option<Part<'_, f64>>, usize),
         m1: Part<'_, f64>,
         most: usize,
-        mut carry: impl FnMut(&mut GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
+        mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
@@ -1597,7 +1597,7 @@ impl EriManager {
                 // with one factor.
                 let lc = if two { q * no } else { 0 };
                 let first_block = j0 == 0;
-                let gpu: &mut GpuResources = &mut *gpus[GPU0];
+                let gpu: &GpuResources = &*gpus[GPU0];
                 let st = &mut state[GPU0];
                 let (ring, pinned) = (&st.ring[0], &mut st.pinned);
                 // −M^x d into g, and K's metric term −c_iᵀ M^x c_i's half,
@@ -1798,7 +1798,7 @@ impl EriManager {
                 }
             }
             stage.end(gpus.iter().map(|g| g.stream()))?;
-            let gpu: &mut GpuResources = &mut *gpus[GPU0];
+            let gpu: &GpuResources = &*gpus[GPU0];
             // K = 2 (S + Sᵀ); J = S + Sᵀ + Σ_Q B_Q G_Q, its symmetric part
             // halved into S first, in K's half once K is formed.
             for xl in 0..3 * s {
@@ -1954,7 +1954,7 @@ impl EriManager {
         atoms: Range<usize>,
         factors: (Part<'_, f64>, Part<'_, f64>, usize),
         most: usize,
-        mut carry: impl FnMut(&mut GpuResources, Range<usize>, Range<usize>, Part<'_, f64>) -> Status,
+        mut carry: impl FnMut(&GpuResources, Range<usize>, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
@@ -2067,7 +2067,7 @@ impl EriManager {
         let blocks = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
         let (nb_max, cells_max, h_max) = sizes;
-        let gpu: &mut GpuResources = &mut *gpus[GPU0];
+        let gpu: &GpuResources = &*gpus[GPU0];
         let st = &mut state[GPU0];
         let (ring, pinned) = (&st.ring[0], &mut st.pinned);
         let mut first = atoms.start;
@@ -2322,7 +2322,7 @@ impl EriManager {
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
-        let mut gpus = held.all_gpus();
+        let gpus = held.all_gpus();
 
         // The records, as the derivative J/K forms them.
         let (lease, past, carved) =
@@ -2381,7 +2381,7 @@ impl EriManager {
         let mut z = tenant(l.z, k * n * sb);
         let mut h = tenant(l.h, 3 * cb * sb * n);
         let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
-        let gpu: &mut GpuResources = &mut *gpus[GPU0];
+        let gpu: &GpuResources = &*gpus[GPU0];
         let gs = &mut state[GPU0];
         let (ring, pinned) = (&gs.ring[0], &mut gs.pinned);
         // In range: `walk_fits` held every extent to an i32.

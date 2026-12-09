@@ -33,7 +33,7 @@ impl Tenants<'_> {
     /// Roothaan step overwrites.
     pub(crate) fn guess_eigen(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         guess: &DeviceBuf<f64>,
     ) -> Status {
@@ -53,7 +53,7 @@ impl Tenants<'_> {
     /// into C's first `rank` columns.
     pub(crate) fn guess_factor(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         n: usize,
         rank: usize,
         floor: f64,
@@ -95,7 +95,7 @@ impl Tenants<'_> {
     /// residual overwrites after it. Then the residual
     /// `e = Xᵀ (F D S − S D F) X` and `‖e‖²`: the turn's first stage, a
     /// GDM turn's too.
-    pub(crate) fn fock(&mut self, gpu: &mut GpuResources, n: usize, pass: Pass) -> Status {
+    pub(crate) fn fock(&mut self, gpu: &GpuResources, n: usize, pass: Pass) -> Status {
         let Tenants {
             s,
             h,
@@ -185,7 +185,7 @@ impl Tenants<'_> {
     /// Each is a stage of the caller's step, `fock`, `diis`, `eigensolve`
     /// and `density`, ended over gpu0's stream
     /// ([`Scope::end`](fb_core_gpu::flow::Scope::end)).
-    pub(crate) fn turn(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
+    pub(crate) fn turn(&mut self, gpu: &GpuResources, t: &Turn) -> Status {
         let n = t.n;
         let stage = scope!("fock");
         self.fock(gpu, n, t.pass)?;
@@ -263,7 +263,7 @@ impl Tenants<'_> {
     /// as built, not of the extrapolation, their density, an open
     /// shell's published open block and PySCF's Fock matrix, and each
     /// orbital's sign by [`fb_recipes::orient_columns`].
-    pub(crate) fn publish(&mut self, gpu: &mut GpuResources, t: &Turn) -> Status {
+    pub(crate) fn publish(&mut self, gpu: &GpuResources, t: &Turn) -> Status {
         let n = t.n;
         if let (Some(o), Some(fock)) = (self.open.as_ref(), self.fock.as_mut()) {
             // PySCF's Roothaan matrix at this build's densities, from F

@@ -23,7 +23,7 @@ pub(crate) struct Roothaan<'a, F, X, T, O, E, W, I, C> {
 /// The Roothaan step at the operator `r.f`: `F' = X F X`, its eigensolve
 /// and the orbitals `C = X C'`, on the GPU's stream.
 pub(crate) fn roothaan<F, X, T, O, E, W, I, C>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     r: Roothaan<'_, F, X, T, O, E, W, I, C>,
 ) -> Status
@@ -69,7 +69,7 @@ where
 /// # Errors
 /// An enqueue's failure.
 pub fn closed_density(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     n: usize,
     n_occ: usize,
     c: &impl DeviceSlice<f64>,

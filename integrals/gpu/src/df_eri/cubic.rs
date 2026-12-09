@@ -469,7 +469,7 @@ impl EriManager {
 fn explicit(
     p: &Plan<'_>,
     run: Range<usize>,
-    (gpu, st): (&mut GpuResources, &mut GpuState),
+    (gpu, st): (&GpuResources, &mut GpuState),
     on: &mut OnGpu<'_>,
     mine: &[Part<'_, f64>],
     scale: f64,

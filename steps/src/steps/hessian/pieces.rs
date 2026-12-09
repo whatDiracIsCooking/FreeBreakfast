@@ -46,7 +46,7 @@ pub(crate) struct Localizing {
 /// (`MaxIterationsExceeded` past its sweeps).
 #[allow(clippy::too_many_lines, reason = "the localization, step for step")]
 pub(crate) fn localize<'l>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     shared: &Shared,
     scratch: &'l Lease<'_>,
     spans: Localizing,

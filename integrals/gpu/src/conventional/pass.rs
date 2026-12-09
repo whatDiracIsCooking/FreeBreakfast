@@ -154,7 +154,7 @@ pub(crate) trait Element: Blas + Plain {
     /// # Errors
     /// The cast's failure.
     fn vectors<'a>(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         x: Part<'a, f64>,
         buf: &mut DeviceBuf<u8>,
         l: &PassLayout,
@@ -170,7 +170,7 @@ pub(crate) trait Element: Blas + Plain {
     /// # Errors
     /// The library's refusal or a launch's failure.
     fn onto(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         batch: (&Part<'_, Self>, &Range<usize>),
         l: &PassLayout,
         x: &Part<'_, Self>,
@@ -201,7 +201,7 @@ impl Element for f64 {
     const ONE: f64 = 1.0;
 
     fn vectors<'a>(
-        _: &mut GpuResources,
+        _: &GpuResources,
         x: Part<'a, f64>,
         _: &mut DeviceBuf<u8>,
         _: &PassLayout,
@@ -210,7 +210,7 @@ impl Element for f64 {
     }
 
     fn onto(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         (t, b): (&Part<'_, f64>, &Range<usize>),
         l: &PassLayout,
         x: &Part<'_, f64>,
@@ -226,7 +226,7 @@ impl Element for f32 {
     const ONE: f32 = 1.0;
 
     fn vectors<'a>(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         x: Part<'a, f64>,
         buf: &mut DeviceBuf<u8>,
         l: &PassLayout,
@@ -240,7 +240,7 @@ impl Element for f32 {
     }
 
     fn onto(
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         (t, b): (&Part<'_, f32>, &Range<usize>),
         l: &PassLayout,
         x: &Part<'_, f32>,
@@ -362,7 +362,7 @@ pub(crate) fn pass<T: Element>(
 /// A copy's failure or the library's refusal.
 #[debug_requires(le!(rows.resident, rows.batches.len()), "the resident batches are batches")]
 fn gpu_pass<T: Element>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     slabs: &[(Option<&DeviceBuf<T>>, &[T])],
     rows: &GpuRows,
@@ -448,7 +448,7 @@ fn gpu_pass<T: Element>(
 #[debug_requires(eq!(t.len(), rectangle(b)), "t is the batch's rectangle")]
 #[debug_requires(le!(b.end, l.n_pp), "the batch is inside the slab")]
 fn apply<T: Element>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     t: &Part<'_, T>,
     b: &Range<usize>,
     l: &PassLayout,

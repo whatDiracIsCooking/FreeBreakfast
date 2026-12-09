@@ -741,7 +741,7 @@ impl EriManager {
 fn explicit(
     p: &Plan<'_>,
     run: Range<usize>,
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
     mine: &[Part<'_, f64>],
@@ -1144,7 +1144,7 @@ struct CrossPlan<'p> {
 fn cross_columns(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
-    (gpu, st, l_fac): (&mut GpuResources, &mut GpuState, &DeviceBuf<f64>),
+    (gpu, st, l_fac): (&GpuResources, &mut GpuState, &DeviceBuf<f64>),
     on: &mut OnGpu<'_>,
     sides: &[CrossSide<'_>; 2],
     m1: Part<'_, f64>,
@@ -1693,7 +1693,7 @@ fn cross_columns(
 #[allow(clippy::too_many_lines, reason = "the gathered rows, step for step")]
 #[allow(clippy::type_complexity, reason = "the runs and their count, as above")]
 fn gather(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     ring: &ForkStream,
     (pinned, lp, h_pairs, h_x): (&mut PinnedBuf<u8>, &Regions, usize, usize),
     (store, tau): (&[f64], f64),
@@ -2590,7 +2590,7 @@ impl EriManager {
     fn first_order_store(
         &self,
         d: &EriDims,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         (z, pa): (usize, &Range<usize>),
         (c, x, o): (&[f64], &[f64], usize),
         (bz, m1): (Part<'_, f64>, Part<'_, f64>),

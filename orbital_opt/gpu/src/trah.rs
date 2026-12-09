@@ -317,7 +317,7 @@ impl Trah<'_> {
     /// If an earlier read failed, which took the flags' host end with it.
     pub fn read<'q>(
         &mut self,
-        gpu: &mut GpuResources,
+        gpu: &GpuResources,
         g: &GdmTenants<'_>,
         (h_scalars, scalars): (PinnedScratch<'q, f64>, &impl DeviceSlice<f64>),
     ) -> Result<PinnedScratch<'q, f64>> {

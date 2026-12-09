@@ -240,7 +240,7 @@ impl Eigen<'_> {
 #[allow(clippy::too_many_arguments, reason = "the construction's operands")]
 #[allow(clippy::too_many_lines, reason = "one construction, gemm by gemm")]
 pub(crate) fn intrinsic_atomic_orbitals<'l>(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     shared: &Shared,
     scratch: &'l Lease<'_>,
     spans: IaoSpans,

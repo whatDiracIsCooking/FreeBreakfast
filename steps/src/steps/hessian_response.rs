@@ -2075,7 +2075,7 @@ fn unstable_reference(mut error: Error) -> Error {
 /// `out[.., c] = Cᵀ X_c C_o` for the first `len` matrices `X_c` of `x`, at
 /// a stride of `stride`, `half` taking each `X_c C_o`: `n_ao × n_occ len`.
 fn to_mo(
-    gpu: &mut GpuResources,
+    gpu: &GpuResources,
     (n, o, len): (usize, usize, usize),
     c: &Part<'_, f64>,
     (x, stride): (&impl DeviceSlice<f64>, usize),
