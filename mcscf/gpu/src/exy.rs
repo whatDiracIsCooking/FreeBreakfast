@@ -1,0 +1,799 @@
+//! The CASSCF Hessian's fixed-parameter second derivative's connection
+//! terms: the port of `cpp-final:src/hessian/df_casscf_exy.cpp` without its
+//! rotation, over the SCF's `EriManager` and no kernel of its own. At
+//! fixed orbital rotations and CI, the orbitals follow the symmetric
+//! connection to second order (`docs/casscf_hessian.md`, "E_xy"),
+//!
+//! ```text
+//! τ^x  = −½ S^x,      τ^xy = −½ S^xy + ⅜ (S^x S^y + S^y S^x)        in the MO basis
+//! E_xy ⊃ 2 Σ F τ^xy + 2 Σ (F^[x] τ^y + F^[y] τ^x) + E^(2)[τ^x, τ^y]
+//! ```
+//!
+//! at the functional `E_ω(γ, Γ) = ω E_cc + E_act(γ, Γ)` of
+//! [`crate::gradient`]: D over the occupied orbitals `diag(2 ω 1_core, γ)`
+//! and Γ the core's `ω (D ⊗ D − ½ exchange)`, its exchange with γ and the
+//! active 2-RDM, 8-fold symmetrized. [`Tenants::build`] leaves, in the
+//! caller's [`Connection`]:
+//!
+//! | Piece | Form | Through |
+//! |---|---|---|
+//! | [`Connection::second`] | the ⅜ part of `2 Σ F τ^xy`, `6 ⟨sym(F) τ^x, τ^y⟩` | a Gram matrix over the τ stack on gpu0 |
+//! | [`Connection::weight`] | `W = C sym(F) Cᵀ`, which the host's `−Σ W S^xy` contracts (`overlap_hessian`): the rest of `2 Σ F τ^xy` | two gemms |
+//! | [`Connection::fock`] | `2 Σ (F^[x] τ^y + F^[y] τ^x)` | the Gram matrix `⟨F^[x], τ^y⟩`, twice it plus its transpose |
+//! | [`Connection::twice`] | `E^(2)[τ^x, τ^y] = ⟨V^x, τ^y_occ⟩ + 4 ⟨R^x, R^y Γ⟩` | `V^x = 2 h τ^x_occ D + 2 Σ_Q Y_Qᵀ G_Q`, `Y_Q = B_Q τ^x_occ`, R^x its occupied rows, `G = B_oo Γ`, over B in the MO basis ([`EriManager::transform`] of C by C) |
+//! | [`Connection::density`] | `D^AO = C_occ D C_occᵀ`, which the host's `Σ D^AO h^xy` contracts | two gemms |
+//!
+//! F is the functional's generalized Fock over every MO, `F_pq = Σ_r h_pr
+//! D_rq + Σ_rst (pr|st) Γ_qrst`, formed here from h and B; F^\[x\] the
+//! caller's, [`crate::derivative`]'s at the same RDMs. Each Hessian piece
+//! is `3 n_atom × 3 n_atom`, element `(x, y)` at `x · 3 n_atom + y`,
+//! `x = 3 A + k`, hartree/bohr². With [`crate::hessian_explicit`]'s pieces,
+//! the host's one-electron, metric and V_nn terms, they sum to E_xy.
+//!
+//! **Why not the orbital Hessian's product** (the retired tree's hessian
+//! README, at `cpp-final`, says the same): that product leans on κ's antisymmetry,
+//! and τ^x is symmetric and fills every block, the virtual–virtual one
+//! included; and every pair (x, y) is wanted at once, a Gram matrix
+//! rather than 3 n_atom products.
+//!
+//! **What it holds**, on gpu0: B over every MO pair, `n_aux n_mo²`, and
+//! over the occupied ones; G; τ^x and F^\[x\] of every coordinate,
+//! `3 n_atom n_mo²` each; R^x of every coordinate, `3 n_atom n_aux n_occ²`,
+//! and `R^y Γ` a run of `3 most` coordinates at a time; Γ over the
+//! occupied orbitals, `n_occ⁴`, never past it.
+//!
+//! | C++ (`cpp-final:src/hessian/df_casscf_exy.cpp`) | Rust |
+//! |---|---|
+//! | `df_casscf_exy` without a rotation | [`Tenants::build`], at any (γ, Γ, ω), as often as a body calls it |
+//! | `CasscfExy::{connection_second, connection_fock, connection_twice}` | [`Connection`]'s `second` (its S^xy part the host's, at [`Connection::weight`]), `fock`, `twice` |
+//! | its one-electron, V_nn and two-electron parts | the host's, at [`Connection::density`]; [`crate::hessian_explicit`] |
+//! | `df_casscf_exy_footprint` | [`Spans`], [`least`] |
+//! | the rotation K's product rule | not ported here: L_xy's z_o part (#3106) |
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_core::error_handling::Status;
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{EriDims, EriManager};
+
+use crate::gradient::whole;
+use crate::{OP_N, OP_T, home};
+
+/// The GPU everything past the manager's transform runs on.
+const GPU0: usize = 0;
+
+/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::build`]'s one
+/// manager call takes at its least: [`EriManager::transform`] of C by C,
+/// `n_mo × n_mo`. What the `eri` step makes the buffer at for a plan that
+/// calls it.
+#[must_use]
+pub fn least(dims: &EriDims, n_mo: usize) -> (usize, usize) {
+    EriManager::transform_least(dims, (n_mo, n_mo))
+}
+
+/// Refuse a plan [`Tenants::build`] cannot run: a set `[eri] mem_per_gpu`
+/// under [`least`]'s call, the step's `mem_budget` question before any
+/// device work.
+///
+/// ```
+/// use fb_integrals::df_eri::EriDims;
+/// use fb_mcscf::exy::{fits, least};
+///
+/// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+/// let place = |stamp: fb_basis::BasisStamp| {
+///     stamp.primitive_normalized().place(&molecule).unwrap()
+/// };
+/// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+/// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+/// let dims = EriDims::count(&basis, Some(&aux));
+/// let most = least(&dims, 14).0 as u64;
+/// assert!(fits(&dims, 14, Some(most)).is_ok());
+/// assert!(fits(&dims, 14, Some(most - 1)).is_err());
+/// assert!(fits(&dims, 14, None).is_ok());
+/// ```
+///
+/// # Errors
+/// `Unsupported`: [`EriManager::transform_fits`]'s.
+pub fn fits(dims: &EriDims, n_mo: usize, mem_per_gpu: Option<u64>) -> Status {
+    EriManager::transform_fits(dims, (n_mo, n_mo), mem_per_gpu)
+}
+
+/// The dimensions a layout is for: `(n_ao, n_mo, n_core, n_act, n_aux)`,
+/// the atoms and a run's atoms at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    n: usize,
+    m: usize,
+    nc: usize,
+    a: usize,
+    q: usize,
+    atoms: usize,
+    most: usize,
+}
+
+/// [`Tenants::build`]'s tenants of the caller's step scratch, on gpu0
+/// alone (its one manager call takes none), the next tenants of the
+/// caller's layouts: on the device D and Γ over
+/// the occupied orbitals, B over every MO pair and over the occupied ones,
+/// G, h and F in the MO basis, `−sym(F)`, an `n_ao × n_mo` product, one
+/// coordinate's AO S^x, the τ stack, `−sym(F) τ` (then F^\[x\]), Y, the R
+/// stack, a run's `R Γ`, the V stack, `h τ_occ`, the four Gram matrices
+/// and D^AO and W; pinned, the host's raw Γ and one end for every copy.
+pub struct Spans {
+    shape: Shape,
+    d_occ: Span<f64>,
+    gamma_occ: Span<f64>,
+    b_all: Span<f64>,
+    b_oo: Span<f64>,
+    g_fit: Span<f64>,
+    h_mo: Span<f64>,
+    fock: Span<f64>,
+    neg_sym: Span<f64>,
+    half: Span<f64>,
+    s_ao: Span<f64>,
+    tau: Span<f64>,
+    f_tau: Span<f64>,
+    y: Span<f64>,
+    r: Span<f64>,
+    r_gamma: Span<f64>,
+    v: Span<f64>,
+    h_tau: Span<f64>,
+    products: Span<f64>,
+    d_ao: Span<f64>,
+    w_ao: Span<f64>,
+    h_raw: Span<f64>,
+    h_io: Span<f64>,
+}
+
+impl Spans {
+    /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
+    /// the manager of `dims`, `R Γ` taken in runs of at most `most` atoms'
+    /// coordinates: the next tenants of `device` and `pinned`, the step's
+    /// gpu0 layouts.
+    #[debug_requires(
+        le!(1, most) && le!(most, n_atom),
+        "a run is at least one atom and at most every atom"
+    )]
+    #[must_use]
+    pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        n_atom: usize,
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        most: usize,
+    ) -> Spans {
+        let (n, q) = (dims.n_ao, dims.n_aux);
+        let (m, nc, a) = (n_mo, n_core, n_act);
+        let o = nc + a;
+        let n3 = 3 * n_atom;
+        Spans {
+            shape: Shape {
+                n,
+                m,
+                nc,
+                a,
+                q,
+                atoms: n_atom,
+                most,
+            },
+            d_occ: device.span(o * o),
+            gamma_occ: device.span(o.pow(4)),
+            b_all: device.span(q * m * m),
+            b_oo: device.span(q * o * o),
+            g_fit: device.span(q * o * o),
+            h_mo: device.span(m * m),
+            fock: device.span(m * m),
+            neg_sym: device.span(m * m),
+            half: device.span(n * m),
+            s_ao: device.span(n * n),
+            tau: device.span(n3 * m * m),
+            f_tau: device.span(n3 * m * m),
+            y: device.span(q * o * m),
+            r: device.span(n3 * q * o * o),
+            r_gamma: device.span(3 * most * q * o * o),
+            v: device.span(n3 * m * o),
+            h_tau: device.span(m * o),
+            products: device.span(4 * n3 * n3),
+            d_ao: device.span(n * n),
+            w_ao: device.span(n * n),
+            h_raw: pinned.span(o.pow(4)),
+            h_io: pinned.span(
+                [n * n, o.pow(4), q * m * m, m * m, 4 * n3 * n3]
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0),
+            ),
+        }
+    }
+
+    /// The tenants carved from `scratch`, once for the body:
+    /// [`Tenants::build`] runs in them as often as it is called, a root
+    /// after a root.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one body.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Tenants<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        Tenants {
+            shape: self.shape,
+            d_occ: dev(self.d_occ),
+            gamma_occ: dev(self.gamma_occ),
+            b_all: dev(self.b_all),
+            b_oo: dev(self.b_oo),
+            g_fit: dev(self.g_fit),
+            h_mo: dev(self.h_mo),
+            fock: dev(self.fock),
+            neg_sym: dev(self.neg_sym),
+            half: dev(self.half),
+            s_ao: dev(self.s_ao),
+            tau: dev(self.tau),
+            f_tau: dev(self.f_tau),
+            y: dev(self.y),
+            r: dev(self.r),
+            r_gamma: dev(self.r_gamma),
+            v: dev(self.v),
+            h_tau: dev(self.h_tau),
+            products: dev(self.products),
+            d_ao: dev(self.d_ao),
+            w_ao: dev(self.w_ao),
+            h_raw: scratch.pinned(GPU0, self.h_raw),
+            h_io: Some(scratch.pinned(GPU0, self.h_io)),
+        }
+    }
+}
+
+/// [`Spans::new`]'s tenants carved for one body ([`Spans::carve`]).
+pub struct Tenants<'a> {
+    shape: Shape,
+    d_occ: DeviceScratch<'a, f64>,
+    gamma_occ: DeviceScratch<'a, f64>,
+    b_all: DeviceScratch<'a, f64>,
+    b_oo: DeviceScratch<'a, f64>,
+    g_fit: DeviceScratch<'a, f64>,
+    h_mo: DeviceScratch<'a, f64>,
+    fock: DeviceScratch<'a, f64>,
+    neg_sym: DeviceScratch<'a, f64>,
+    half: DeviceScratch<'a, f64>,
+    s_ao: DeviceScratch<'a, f64>,
+    tau: DeviceScratch<'a, f64>,
+    f_tau: DeviceScratch<'a, f64>,
+    y: DeviceScratch<'a, f64>,
+    r: DeviceScratch<'a, f64>,
+    r_gamma: DeviceScratch<'a, f64>,
+    v: DeviceScratch<'a, f64>,
+    h_tau: DeviceScratch<'a, f64>,
+    products: DeviceScratch<'a, f64>,
+    d_ao: DeviceScratch<'a, f64>,
+    w_ao: DeviceScratch<'a, f64>,
+    h_raw: PinnedScratch<'a, f64>,
+    /// The end every copy takes and gives back.
+    h_io: Option<PinnedScratch<'a, f64>>,
+}
+
+/// Where [`Tenants::build`] leaves its pieces, on the host: the caller's
+/// slices, which it only writes. Each Hessian piece is `3 n_atom × 3
+/// n_atom` at `x · 3 n_atom + y`, hartree/bohr² (the module's table).
+pub struct Connection<'a> {
+    /// The ⅜ part of `2 Σ F τ^xy`, `6 ⟨sym(F) τ^x, τ^y⟩`.
+    pub second: &'a mut [f64],
+    /// `2 Σ (F^[x] τ^y + F^[y] τ^x)`.
+    pub fock: &'a mut [f64],
+    /// `E^(2)[τ^x, τ^y]`.
+    pub twice: &'a mut [f64],
+    /// `D^AO = C_occ D C_occᵀ`, `n_ao × n_ao`: the host's `Σ D^AO h^xy`.
+    pub density: &'a mut [f64],
+    /// `W = C sym(F) Cᵀ`, `n_ao × n_ao`: the host's `−Σ W S^xy` is the rest
+    /// of `2 Σ F τ^xy`.
+    pub weight: &'a mut [f64],
+}
+
+/// D and Γ over the `n_core + n_act` occupied orbitals of the functional
+/// `E_ω(γ, Γ)` into `d` (`o²`) and `gamma_occ` (`o⁴` at `p + o (q + o (r +
+/// o s))`), 8-fold symmetrized, through `raw` (`o⁴`).
+fn occupied_rdms(
+    (n_core, n_act): (usize, usize),
+    (gamma, gamma2, omega): (&[f64], &[f64], f64),
+    (d, gamma_occ, raw): (&mut [f64], &mut [f64], &mut [f64]),
+) {
+    let (nc, a) = (n_core, n_act);
+    let o = nc + a;
+    let at = |p: usize, q: usize, r: usize, s: usize| p + o * (q + o * (r + o * s));
+    let g1 = |t: usize, u: usize| 0.5 * (gamma[t + a * u] + gamma[u + a * t]);
+    d[..o * o].fill(0.0);
+    for i in 0..nc {
+        d[i * (o + 1)] = 2.0 * omega;
+    }
+    for t in 0..a {
+        for u in 0..a {
+            d[(nc + t) + o * (nc + u)] = g1(t, u);
+        }
+    }
+    let raw = &mut raw[..o.pow(4)];
+    raw.fill(0.0);
+    for i in 0..nc {
+        for j in 0..nc {
+            raw[at(i, i, j, j)] += 4.0 * omega;
+            raw[at(i, j, j, i)] -= 2.0 * omega;
+        }
+        for t in 0..a {
+            for u in 0..a {
+                let (tt, uu) = (nc + t, nc + u);
+                let g = g1(t, u);
+                raw[at(i, i, tt, uu)] += 2.0 * g;
+                raw[at(tt, uu, i, i)] += 2.0 * g;
+                raw[at(i, tt, uu, i)] -= g;
+                raw[at(tt, i, i, uu)] -= g;
+            }
+        }
+    }
+    for w in 0..a {
+        for v in 0..a {
+            for u in 0..a {
+                for t in 0..a {
+                    raw[at(nc + t, nc + u, nc + v, nc + w)] +=
+                        gamma2[t + a * (u + a * (v + a * w))];
+                }
+            }
+        }
+    }
+    for s in 0..o {
+        for r in 0..o {
+            for q in 0..o {
+                for p in 0..o {
+                    gamma_occ[at(p, q, r, s)] = 0.125
+                        * (raw[at(p, q, r, s)]
+                            + raw[at(q, p, r, s)]
+                            + raw[at(p, q, s, r)]
+                            + raw[at(q, p, s, r)]
+                            + raw[at(r, s, p, q)]
+                            + raw[at(s, r, p, q)]
+                            + raw[at(r, s, q, p)]
+                            + raw[at(s, r, q, p)]);
+                }
+            }
+        }
+    }
+}
+
+impl Tenants<'_> {
+    /// The connection terms into `into` (the module's table) for the
+    /// functional `E_ω(γ, Γ)` at the orbitals `c`, `n_ao × n_mo` on gpu0:
+    /// columns `[0, n_core)` the core, then `n_act` active, then the
+    /// virtuals. γ, Γ and ω are [`crate::gradient::build`]'s, on the host
+    /// in `make_rdm12`'s spin-summed convention: one root's, a mix's, or a
+    /// transition density's at ω = 0. `h` is the core Hamiltonian, `n_ao²`
+    /// on gpu0. `s_x` is the overlap's first derivatives by every
+    /// coordinate, `3 n_atom n_ao²` on the host
+    /// (`fb_integrals_host::one_electron_derivative::overlap_derivative_into`
+    /// over every atom), and `fock_x` F^\[x\] of every coordinate at the
+    /// same RDMs, `3 n_atom n_mo²` on the host ([`crate::derivative`]'s
+    /// [`Stacks::fock`](crate::derivative::Stacks::fock)).
+    ///
+    /// The tenants run as often as the body calls them, a root after a
+    /// root. The manager is the SCF's, made at a least holding [`least`]'s,
+    /// its transform over every GPU with the GPU guards and the manager's
+    /// in `held`; `basis` is the orbital set it was built for.
+    ///
+    /// # Errors
+    /// An enqueue's, a launch's or a read's failure, and the transform's.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If an earlier call failed partway, which took
+    /// the host end of the tenants with it.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao)
+            && eq!(self.shape.q, dims.n_aux)
+            && eq!(self.shape.m, n_mo)
+            && eq!(self.shape.nc, n_core)
+            && eq!(self.shape.a, n_act)
+            && eq!(self.shape.atoms, basis.natoms() as usize),
+        "the tenants were laid out for these dimensions"
+    )]
+    #[debug_requires(
+        fits_i32!((dims.n_aux * n_mo).checked_mul(n_mo))
+            && fits_i32!((3 * self.shape.atoms * n_mo).checked_mul(n_mo))
+            && fits_i32!((dims.n_aux * (n_core + n_act)).checked_mul(n_core + n_act))
+            && fits_i32!(((n_core + n_act) * (n_core + n_act)).checked_mul(n_core + n_act))
+            && fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_aux n_mo², 3 n_atom n_mo², n_aux n_occ², n_occ³ and n_ao² are 32-bit extents"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo) && eq!(h.len(), dims.n_ao * dims.n_ao),
+        "C is n_ao × n_mo and h n_ao × n_ao"
+    )]
+    #[debug_requires(
+        eq!(gamma.len(), n_act * n_act) && eq!(gamma2.len(), n_act * n_act * n_act * n_act),
+        "γ is n_act² and Γ n_act⁴"
+    )]
+    #[debug_requires(
+        eq!(s_x.len(), 3 * self.shape.atoms * dims.n_ao * dims.n_ao)
+            && eq!(fock_x.len(), 3 * self.shape.atoms * n_mo * n_mo),
+        "S^x is 3 n_atom n_ao² and F^[x] 3 n_atom n_mo²"
+    )]
+    #[debug_requires(
+        [into.second.len(), into.fock.len(), into.twice.len()]
+            .iter()
+            .all(|&len| len == 9 * self.shape.atoms * self.shape.atoms)
+            && eq!(into.density.len(), dims.n_ao * dims.n_ao)
+            && eq!(into.weight.len(), dims.n_ao * dims.n_ao),
+        "each piece is 3 n_atom × 3 n_atom, D^AO and W n_ao²"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's transform, the orbitals, the functional, the first derivatives and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[track_caller]
+    pub fn build(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (gamma, gamma2, omega): (&[f64], &[f64], f64),
+        h: Part<'_, f64>,
+        (s_x, fock_x): (&[f64], &[f64]),
+        into: Connection<'_>,
+    ) -> Status {
+        let Shape {
+            n, q, atoms, most, ..
+        } = self.shape;
+        let m = n_mo;
+        let o = n_core + n_act;
+        let n3 = 3 * atoms;
+        let (mm, oo, qoo) = (m * m, o * o, q * o * o);
+        let Tenants {
+            d_occ,
+            gamma_occ,
+            b_all,
+            b_oo,
+            g_fit,
+            h_mo,
+            fock,
+            neg_sym,
+            half,
+            s_ao,
+            tau,
+            f_tau,
+            y,
+            r,
+            r_gamma,
+            v,
+            h_tau,
+            products,
+            d_ao,
+            w_ao,
+            h_raw,
+            h_io,
+            ..
+        } = self;
+        let (mut d_occ, mut gamma_occ) = (whole(d_occ), whole(gamma_occ));
+        let (mut b_all, mut b_oo, mut g_fit) = (whole(b_all), whole(b_oo), whole(g_fit));
+        let (mut h_mo, mut fock, mut neg_sym) = (whole(h_mo), whole(fock), whole(neg_sym));
+        let (mut half, mut s_ao, mut tau, mut f_tau) =
+            (whole(half), whole(s_ao), whole(tau), whole(f_tau));
+        let (mut y, mut r, mut r_gamma, mut v) = (whole(y), whole(r), whole(r_gamma), whole(v));
+        let (mut h_tau, mut products) = (whole(h_tau), whole(products));
+        let (mut d_ao, mut w_ao) = (whole(d_ao), whole(w_ao));
+        // The extents the BLAS takes, each within the contracts' i32.
+        let (ni, mi, oi, qi) = (n as i32, m as i32, o as i32, q as i32);
+        let (n3i, mmi, ooi, qooi) = (n3 as i32, mm as i32, oo as i32, qoo as i32);
+        let c_occ = part(&c, 0, n * o);
+        let mut io = home(h_io, "copies'");
+
+        // 1. B over every MO pair, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`,
+        //    up to gpu0, then its occupied pairs, `(Q, i, j)` at
+        //    `Q + n_aux (i + n_occ j)`.
+        manager.transform(dims, basis, held, (c, m), (c, m), &mut io[..q * mm])?;
+        let gpu = held.gpu(GPU0);
+        io = turn_read!(gpu.stream().upload(&mut b_all, io)?)?;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            qi * oi,
+            oi,
+            1.0,
+            &b_all,
+            qi * mi,
+            0.0,
+            &b_all,
+            qi * mi,
+            &mut b_oo,
+            qi * oi,
+        )?;
+
+        // 2. D and Γ over the occupied orbitals, then G = B_oo Γ.
+        {
+            let (d_host, rest) = io.split_at_mut(oo);
+            occupied_rdms(
+                (n_core, n_act),
+                (gamma, gamma2, omega),
+                (d_host, &mut rest[..o.pow(4)], h_raw),
+            );
+        }
+        io = turn_read!(gpu.stream().upload(&mut d_occ, io)?)?;
+        io.copy_within(oo..oo + o.pow(4), 0);
+        io = turn_read!(gpu.stream().upload(&mut gamma_occ, io)?)?;
+        gpu.gemm(
+            OP_N, OP_N, qi, ooi, ooi, 1.0, &b_oo, qi, &gamma_occ, ooi, 0.0, &mut g_fit, qi,
+        )?;
+
+        // 3. h in the MO basis, then F: `h[:, occ] D` and
+        //    `Σ_Q,r B_Q,rp G_Q,rq` into its occupied columns.
+        gpu.gemm(
+            OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut half, ni,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &half, ni, 0.0, &mut h_mo, mi,
+        )?;
+        gpu.stream().zero(&mut fock)?;
+        gpu.gemm(
+            OP_N, OP_N, mi, oi, oi, 1.0, &h_mo, mi, &d_occ, oi, 0.0, &mut fock, mi,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            oi,
+            qi * oi,
+            1.0,
+            &b_all,
+            qi * mi,
+            &g_fit,
+            qi * oi,
+            1.0,
+            &mut fock,
+            mi,
+        )?;
+        gpu.geam(
+            OP_N,
+            OP_T,
+            mi,
+            mi,
+            -0.5,
+            &fock,
+            mi,
+            -0.5,
+            &fock,
+            mi,
+            &mut neg_sym,
+            mi,
+        )?;
+
+        // 4. W = C sym(F) Cᵀ and D^AO = C_occ D C_occᵀ, down to the host.
+        gpu.gemm(
+            OP_N, OP_N, ni, mi, mi, -1.0, &c, ni, &neg_sym, mi, 0.0, &mut half, ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 0.0, &mut w_ao, ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ni, oi, oi, 1.0, &c_occ, ni, &d_occ, oi, 0.0, &mut half, ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, oi, 1.0, &half, ni, &c_occ, ni, 0.0, &mut d_ao, ni,
+        )?;
+        io = turn_read!(gpu.stream().download(io, &w_ao)?)?;
+        into.weight.copy_from_slice(&io[..n * n]);
+        io = turn_read!(gpu.stream().download(io, &d_ao)?)?;
+        into.density.copy_from_slice(&io[..n * n]);
+
+        // 5. τ^x = −½ Cᵀ S^x C, a coordinate at a time.
+        for (x, sx) in s_x.chunks(n * n).enumerate() {
+            io[..n * n].copy_from_slice(sx);
+            io = turn_read!(gpu.stream().upload(&mut s_ao, io)?)?;
+            gpu.gemm(
+                OP_N, OP_N, ni, mi, ni, 1.0, &s_ao, ni, &c, ni, 0.0, &mut half, ni,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                mi,
+                mi,
+                ni,
+                -0.5,
+                &c,
+                ni,
+                &half,
+                ni,
+                0.0,
+                &mut part_mut(&mut tau, x * mm, mm),
+                mi,
+            )?;
+        }
+
+        // 6. The ⅜ part: −sym(F) τ over every x as one gemm, then
+        //    `−6 ⟨−sym(F) τ^x, τ^y⟩`.
+        let nn = n3 * n3;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            mi * n3i,
+            mi,
+            1.0,
+            &neg_sym,
+            mi,
+            &tau,
+            mi,
+            0.0,
+            &mut f_tau,
+            mi,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            n3i,
+            n3i,
+            mmi,
+            -6.0,
+            &f_tau,
+            mmi,
+            &tau,
+            mmi,
+            0.0,
+            &mut part_mut(&mut products, 0, nn),
+            n3i,
+        )?;
+
+        // 7. `⟨F^[x], τ^y⟩`, F^[x] up into the product's room.
+        for (x, fx) in fock_x.chunks(mm).enumerate() {
+            io[..mm].copy_from_slice(fx);
+            io = turn_read!(
+                gpu.stream()
+                    .upload(&mut part_mut(&mut f_tau, x * mm, mm), io)?
+            )?;
+        }
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            n3i,
+            n3i,
+            mmi,
+            1.0,
+            &f_tau,
+            mmi,
+            &tau,
+            mmi,
+            0.0,
+            &mut part_mut(&mut products, nn, nn),
+            n3i,
+        )?;
+
+        // 8. E^(2): per x, Y = B τ^x_occ an orbital p of B at a time,
+        //    `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, R^x its occupied
+        //    rows, `V^x = 2 Yᵀ G + 2 h τ^x_occ D`.
+        for x in 0..n3 {
+            let tau_x = part(&tau, x * mm, mm);
+            let mut v_x = part_mut(&mut v, x * m * o, m * o);
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                qi,
+                oi,
+                mi,
+                1.0,
+                &b_all,
+                qi,
+                i64::from(qi * mi),
+                &tau_x,
+                mi,
+                0,
+                0.0,
+                &mut y,
+                qi,
+                i64::from(qi * oi),
+                mi,
+            )?;
+            gpu.stream()
+                .copy_device(&mut part_mut(&mut r, x * qoo, qoo), &part(&y, 0, qoo))?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                mi,
+                oi,
+                qi * oi,
+                2.0,
+                &y,
+                qi * oi,
+                &g_fit,
+                qi * oi,
+                0.0,
+                &mut v_x,
+                mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, oi, mi, 1.0, &h_mo, mi, &tau_x, mi, 0.0, &mut h_tau, mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, oi, oi, 2.0, &h_tau, mi, &d_occ, oi, 1.0, &mut v_x, mi,
+            )?;
+        }
+        // `⟨V^x, τ^y_occ⟩`, τ^y_occ the first `n_mo n_occ` of slab y.
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            n3i,
+            n3i,
+            mi * oi,
+            1.0,
+            &v,
+            mi * oi,
+            &tau,
+            mmi,
+            0.0,
+            &mut part_mut(&mut products, 2 * nn, nn),
+            n3i,
+        )?;
+        // `4 ⟨R^x, R^y Γ⟩`, `R^y Γ` a run of coordinates y at a time.
+        for y0 in (0..n3).step_by(3 * most) {
+            let width = (3 * most).min(n3 - y0);
+            let wi = width as i32;
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                qi,
+                ooi,
+                ooi,
+                1.0,
+                &part(&r, y0 * qoo, width * qoo),
+                qi,
+                i64::from(qooi),
+                &gamma_occ,
+                ooi,
+                0,
+                0.0,
+                &mut part_mut(&mut r_gamma, 0, width * qoo),
+                qi,
+                i64::from(qooi),
+                wi,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                n3i,
+                wi,
+                qooi,
+                4.0,
+                &r,
+                qooi,
+                &part(&r_gamma, 0, width * qoo),
+                qooi,
+                0.0,
+                &mut part_mut(&mut products, 3 * nn + y0 * n3, nn - y0 * n3),
+                n3i,
+            )?;
+        }
+
+        // 9. The four Gram matrices down, `(x, y)` at `x + 3 n_atom y`, into
+        //    the pieces at `x · 3 n_atom + y`.
+        io = turn_read!(gpu.stream().download(io, &products)?)?;
+        {
+            let (sq, rest) = io[..4 * nn].split_at(nn);
+            let (fk, rest) = rest.split_at(nn);
+            let (tw, tr) = rest.split_at(nn);
+            for x in 0..n3 {
+                for yy in 0..n3 {
+                    let (xy, yx, at) = (x + n3 * yy, yy + n3 * x, x * n3 + yy);
+                    into.second[at] = sq[xy];
+                    into.fock[at] = 2.0 * (fk[xy] + fk[yx]);
+                    into.twice[at] = tw[xy] + tr[xy];
+                }
+            }
+        }
+        *h_io = Some(io);
+        Ok(())
+    }
+}

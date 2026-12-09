@@ -37,6 +37,7 @@ pub mod casci;
 pub mod derivative;
 pub mod dynamic_response;
 pub mod dynamic_weights;
+pub mod exy;
 pub mod fock;
 pub mod gradient;
 pub mod hessian;

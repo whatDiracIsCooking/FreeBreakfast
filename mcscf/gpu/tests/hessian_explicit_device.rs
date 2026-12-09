@@ -2,8 +2,9 @@
 //! stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4) over 3 core orbitals
 //! (`tools/emit/casscf_stretched_reference.py --part hessian`), at each
 //! case's committed orbitals and roots (loaded, not solved), state-specific
-//! and each root of the four state averages: one step a call, since
-//! `build` runs once a body.
+//! and each root of the four state averages, one step a call.
+//!
+//! The repeated call, root after root in one body, is `exy_device.rs`'s.
 //!
 //! - **The pieces against the fixture**: `df2_three_center`, `df2_metric`
 //!   (the host's `metric_hessian` at the returned W_PQ), `df2_cross_j`,
@@ -573,11 +574,11 @@ impl<const K: usize> Step<Run> for Probe<K> {
             else {
                 unreachable!("four pieces")
             };
-            hessian_explicit::build(
+            let mut tenants = (out.spans.take().expect("laid out once")).carve(lease);
+            tenants.build(
                 &eri.manager,
                 (&s.dims, (&s.basis, &s.aux)),
                 held,
-                (lease, out.spans.take().expect("laid out once")),
                 (part(&c, 0, n * m), m),
                 (nc, a),
                 (&gamma, &gamma2, 1.0),
