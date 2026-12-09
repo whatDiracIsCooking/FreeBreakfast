@@ -22,6 +22,20 @@
 //! CH₂'s triplet CAS(6,6) from the ROHF, frontier, is a slow one, which
 //! returns at once under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`,
 //! "Slow cases").
+//!
+//! **A state average's root** (`casscf_response` before the two steps):
+//! - **H₂CO SA-2 CAS(4,3) [0.5, 0.5]** from the RHF, frontier, root 0 and
+//!   root 1, every term and the total against `df.grad.sacasscf` to 1e-8
+//!   hartree/bohr, the state-specific bar: the Z-vector's 1e-10 is under
+//!   it.
+//! - **The stretched water** (`casscf_stretched.json`, 6-31G CAS(4,4) at
+//!   (0.5, 0.3, 0.2)), started from the fixture's orbitals and CI through
+//!   `[casscf] start = "input"`, root 1, the total against the fixture's
+//!   exact gradient to 1e-8: the run re-converges the CASSCF to its own
+//!   `conv_tol_grad`, so the fixture's 1e-9 of the densities loosens to
+//!   the loop's first-order bar. Θ is in it at unequal weights. Slow.
+//! - Each run's Z-vector true residual under `[casscf]
+//!   response_tolerance`, the default 1e-10.
 
 #![allow(
     clippy::disallowed_macros,
@@ -34,7 +48,7 @@ use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_steps::{CasscfGradientStep, run};
+use fb_steps::{CasscfGradientStep, Config, run};
 
 /// Every term and the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
@@ -53,17 +67,33 @@ const TERMS: [&str; 5] = [
     "nuclear_repulsion",
 ];
 
-/// `fb-mcscf`'s `casscf_gradient.json` case `name`.
-fn case(name: &str) -> serde_json::Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/casscf_gradient.json");
-    let text = std::fs::read_to_string(path).unwrap();
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+/// The Z-vector's default bound on its true residual, `[casscf]
+/// response_tolerance`.
+const RESPONSE_TOLERANCE: f64 = 1e-10;
+/// The stretched water's total against the fixture's, hartree/bohr.
+const STRETCHED_BAR: f64 = 1e-8;
+
+/// `fb-mcscf`'s test data file `file`, parsed.
+fn fixture(file: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data")
+        .join(file);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// `fb-mcscf`'s `casscf_gradient.json` case `name`, at `weights`.
+fn case_at(name: &str, weights: &serde_json::Value) -> serde_json::Value {
+    let json = fixture("casscf_gradient.json");
     let case = json["cases"].as_array().unwrap().iter();
     let case = case.clone().find(|c| c["name"] == name).expect("the case");
     assert_eq!(case["aux_basis"]["name"], "cc-pVDZ-JKFIT", "{name}");
-    assert_eq!(case["weights"], serde_json::json!([1.0]), "{name}");
+    assert_eq!(&case["weights"], weights, "{name}");
     case.clone()
+}
+
+/// `fb-mcscf`'s `casscf_gradient.json` case `name`, of one root.
+fn case(name: &str) -> serde_json::Value {
+    case_at(name, &serde_json::json!([1.0]))
 }
 
 /// An `n_atom × 3` array of rows, flattened at `3 A + k`.
@@ -159,4 +189,156 @@ fn the_triplet_from_the_rohf_matches_pyscfs_df_casscf() {
         return;
     }
     matches_pyscf("ch2_ccpvdz_rohf");
+}
+
+/// The largest |a_i − b_i|.
+fn off(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
+/// `config`'s run at `[gradient] root = root`, its root's energy against
+/// `energy`, its Z-vector's residual against [`RESPONSE_TOLERANCE`] and
+/// each of `want` (a term's name or `total`, and its rows) at `bar`.
+// FULL CHAIN: the fixtures' geometries have no committed run directory,
+// and the CASSCF's start is the run's own SCF or the fixture's orbitals.
+fn state_average(
+    name: &str,
+    mut config: Config,
+    root: usize,
+    energy: f64,
+    want: &[(&str, Vec<f64>)],
+    bar: f64,
+) {
+    config
+        .set_table("gradient", &format!("terms = true\nroot = {root}\n"))
+        .unwrap();
+    config.output = None;
+    let ran = run(config, Backing::Real).expect("the chain runs");
+    let out = ran.plan.output(CasscfGradientStep);
+    let miss = (out.energy() - energy).abs();
+    let (residual, products) = out.response().expect("a state average's Z-vector");
+    println!(
+        "{name} root {root}: E = {:.12}, |dE| = {miss:.1e}, |g| = {:.1e}, Z-vector residual \
+         {residual:.1e} in {products} products",
+        out.energy(),
+        out.gradient_norm()
+    );
+    assert!(miss <= ENERGY_BAR, "{name} root {root}: |dE| = {miss:e}");
+    assert!(
+        residual <= RESPONSE_TOLERANCE,
+        "{name} root {root}: the residual"
+    );
+    let terms: Vec<(&str, &[f64])> = out.terms().chain([("total", out.total())]).collect();
+    for (term, rows) in want {
+        let got = terms.iter().find(|(n, _)| n == term).expect("the term").1;
+        let worst = off(got, rows);
+        let size = rows.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        println!("{name} root {root}: {term:17} off {worst:.2e} (max |g| {size:.2e})");
+        assert!(
+            worst <= bar,
+            "{name} root {root}: {term} is off by {worst:e}"
+        );
+    }
+}
+
+/// H₂CO SA-2 CAS(4,3) [0.5, 0.5] cc-pVDZ from the RHF, frontier: root 0's
+/// and root 1's every term and total against PySCF's `df.grad.sacasscf`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sa2_roots_match_pyscfs_sacasscf() {
+    let name = "h2co_ccpvdz_sa2";
+    let case = case_at(name, &serde_json::json!([0.5, 0.5]));
+    let mut reference = case.clone();
+    reference["aux_basis"] = "cc-pvdz-jkfit".into();
+    for root in 0..2 {
+        let mut config = common::reference_config(&reference, "casscf_sa_gradient_");
+        let casscf = format!(
+            "ncas = {}\nnelecas = {}\nnroots = 2\nconv_tol = 1e-12\nconv_tol_grad = \
+             {CONV_TOL_GRAD:e}\n",
+            case["ncas"], case["nelecas"],
+        );
+        config.set_table("casscf", &casscf).unwrap();
+        config
+            .set_table(
+                "scf",
+                "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+            )
+            .unwrap();
+        let r = &case["roots"][root];
+        let want: Vec<(&str, Vec<f64>)> = (TERMS.iter())
+            .map(|t| (*t, rows(&r["parts"][t])))
+            .chain([("total", rows(&r["total"]))])
+            .collect();
+        let energy = case["energies"][root].as_f64().unwrap();
+        state_average(name, config, root, energy, &want, TERM_BAR);
+    }
+}
+
+/// The stretched water at (0.5, 0.3, 0.2), from the fixture's orbitals,
+/// in the tree's AO order, and CI through `[casscf] start = "input"`: root
+/// 1's total against the fixture's exact gradient. Slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_stretched_water_root_matches_the_fixture() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let name = "h2o_631g_sa3_unequal";
+    let json = fixture("casscf_stretched.json");
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case")
+        .clone();
+    assert_eq!(case["weights"], serde_json::json!([0.5, 0.3, 0.2]));
+    let reference = serde_json::json!({
+        "name": name,
+        "atoms": case["atoms"],
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "6-31g",
+        "aux_basis": "cc-pvdz-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "casscf_sa_gradient_");
+    // The start: C's rows in the tree's AO order, which keeps the BSE
+    // document's shells, PySCF's sorted by l on each atom (6-31G O: 1s 2s
+    // 2p 3s 3p here, 1s 2s 3s 2p 3p there); the CI as it is.
+    let read = |key: &str| {
+        let file = case["arrays"][key].as_str().unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mcscf/gpu/tests/data")
+            .join(file);
+        fb_io::npy::read_npy(&path).unwrap()
+    };
+    let (c, ci) = (read("c"), read("ci"));
+    let n = c.shape[0];
+    let tree = [0, 1, 3, 4, 5, 2, 6, 7, 8, 9, 10, 11, 12];
+    assert_eq!(n, tree.len(), "6-31G water's AOs");
+    let mut start = vec![0.0; n * n];
+    for (to, &from) in tree.iter().enumerate() {
+        for k in 0..n {
+            start[to + n * k] = c.data[from + n * k];
+        }
+    }
+    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join("casscf_sa_gradient_stretched");
+    std::fs::create_dir_all(&input).unwrap();
+    fb_io::npy::write_npy(&input.join("casscf_orbitals.npy"), &[n, n], &start).unwrap();
+    fb_io::npy::write_npy(&input.join("casscf_ci.npy"), &ci.shape, &ci.data).unwrap();
+    config.input = Some(input);
+    let casscf = format!(
+        "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\nstart = \"input\"\n\
+         conv_tol = 1e-12\nconv_tol_grad = {CONV_TOL_GRAD:e}\n"
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    let root = 1;
+    let want = [("total", rows(&case["roots"][root]["gradient"]))];
+    let energy = case["energies"][root].as_f64().unwrap();
+    state_average(name, config, root, energy, &want, STRETCHED_BAR);
 }

@@ -17,6 +17,8 @@
 //! [`EriManager`]: crate::EriManager
 
 pub mod df;
+mod files;
+pub mod response;
 pub mod sum;
 mod tenants;
 

@@ -73,7 +73,9 @@
 //! `[casscf]` with `[gradient]` plans `casscf_df_gradient`, which reads
 //! `eri`, `core_hamiltonian` and `casscf`, and `casscf_gradient`, which
 //! reads `casscf` and `casscf_df_gradient`, and not the DF-RHF gradient's
-//! steps (`docs/casscf_gradient.md`, "Steps").
+//! steps (`docs/casscf_gradient.md`, "Steps"); beside a `[casscf]` of more
+//! than one root, `casscf_response` before them, which reads what
+//! `casscf_df_gradient` does and is an optional read of both.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -109,7 +111,8 @@
 //! | [`Mp2HessianStep`] | gpu0 | gpu0 | the DF-MP2 Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the CPHF's and the Z-vector's records, the gradient's largest component and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
 //! | [`CasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the weighted energy, each root's energy and ⟨S²⟩, the weights, ‖g‖, each root's 1-RDM and the canonical orbital energies on the host; on gpu0 the canonical C, the CI vectors, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch | on gpu0: a start's orbitals and CI, then [`fb_mcscf::solve::Spans`]' (the CI solver's, the CI response's and TRAH's, the integrals, the Fock matrices, H's store, exp(κ), the canonicalization's); pinned, their host ends and the strings' staging |
-//! | [`CasscfDfGradientStep`] | every GPU, over the [`EriManager`], its densities on gpu0 | the [`EriManager`]'s, every GPU's | the pass's three-center term, W_PQ, D and W on the host, and the store and its partner, `n_aux × n_occ²` each, on the heap; on gpu0 the strings and [`EriManager::active_space`]'s scratch | [`fb_mcscf::gradient::Spans`]' on every GPU; on gpu0 past them the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, D and W; pinned, the strings' staging, the half-transform's slab and the host ends of γ, Γ, D and W |
+//! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I, then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]'; pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
+//! | [`CasscfDfGradientStep`] | every GPU, over the [`EriManager`], its densities on gpu0 | the [`EriManager`]'s, every GPU's | the pass's three-center term, W_PQ, D and W on the host, and the store and its partner, `n_aux × n_occ²` each (`n_aux × n_occ × n_mo` of a state average), on the heap; on gpu0 the strings and [`EriManager::active_space`]'s scratch | [`fb_mcscf::gradient::Spans`]' on every GPU; on gpu0 past them the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, D and W; pinned, the strings' staging, the half-transform's slab and the host ends of γ, Γ, D and W |
 //! | [`CasscfGradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its five terms; the root's energy and the CASSCF's ‖g‖ | none |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
@@ -177,6 +180,7 @@ pub use steps::casci::{CasciOutput, CasciStep};
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
 pub use steps::casscf_gradient::df::{CasscfDfGradientOutput, CasscfDfGradientStep};
+pub use steps::casscf_gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf_gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubes::CubicTable;

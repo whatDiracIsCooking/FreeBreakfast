@@ -68,6 +68,10 @@ pub struct CasscfTable {
     /// Where the orbitals and the CI start ([`CasscfStart`]). Default
     /// `"scf"`.
     pub start: CasscfStart,
+    /// The Z-vector's absolute bound on its true residual, above 0, where a
+    /// state average's gradient takes one (`casscf_response`,
+    /// `docs/casscf_gradient.md`, "Config"). Default 1e-10.
+    pub response_tolerance: f64,
     /// Whether the `casscf` step reads its files from the run's input
     /// instead of doing its work. Default false; refused beside `start =
     /// "input"`.
@@ -108,11 +112,16 @@ impl Default for CasscfTable {
             conv_tol_grad: loop_options.conv_tol_grad,
             max_cycle: loop_options.max_cycle,
             start: CasscfStart::Scf,
+            response_tolerance: RESPONSE_TOLERANCE,
             load: false,
             write: None,
         }
     }
 }
+
+/// `response_tolerance`'s default, the Z-vector's bound on its true
+/// residual.
+const RESPONSE_TOLERANCE: f64 = 1e-10;
 
 /// The start's orbitals' file, `n_ao × n_ao`, which the step writes.
 pub(super) const ORBITALS: &str = "casscf_orbitals.npy";
@@ -178,7 +187,8 @@ impl Table for CasscfTable {
     /// determinants of the space, `weights` not an average or beside
     /// `dynamic_weights_beta` ([`resolved`]), `dynamic_weights_beta` not
     /// above 0 ([`DynamicWeights::new`]), `conv_tol` or `conv_tol_grad` not above 0,
-    /// `max_cycle` of 0, and `start = "input"` beside `load`, with no
+    /// `max_cycle` of 0, `response_tolerance` not above 0, and `start =
+    /// "input"` beside `load`, with no
     /// `input` or with a file of it missing or of another shape;
     /// `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -209,6 +219,12 @@ impl Table for CasscfTable {
         resolved(&self.weights, self.nroots, dynamic)
             .map_err(|e| refused("weights", format!(": {e}")))?;
         let positive = |x: f64| x.is_finite() && x > 0.0;
+        if !positive(self.response_tolerance) {
+            return Err(refused(
+                "response_tolerance",
+                format!(" = {:e}: it must be above 0", self.response_tolerance),
+            ));
+        }
         if !positive(self.conv_tol) || !positive(self.conv_tol_grad) || self.max_cycle == 0 {
             return Err(refused(
                 "conv_tol, conv_tol_grad and max_cycle",

@@ -1,7 +1,10 @@
 //! `casscf_df_gradient` (`docs/casscf_gradient.md`, "Steps"): at the
 //! CASSCF's solution, the active-space integrals, the root's RDMs and its
 //! generalized Fock on gpu0, then [`fb_mcscf::gradient::build`]'s D, W,
-//! store, pairs and one [`EriManager::gradient_stores`] pass.
+//! store, pairs and one [`EriManager::gradient_stores`] pass; of a state
+//! average's root, [`fb_mcscf::gradient::Tenants::lagrangian`]'s at
+//! `casscf_response`'s multipliers and the root's one-hot mix in their
+//! place, the store `n_occ × n_mo`.
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `casscf_three_center_gradient.npy`, `n_atom × 3`;
@@ -14,7 +17,7 @@
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -25,16 +28,20 @@ use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray};
+use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
-use super::tenants::{layout, space_of};
+use super::files::{df_files, roots};
+use super::response::{CasscfResponseStep, root};
+use super::tenants::{layout, pass_store_len, space_of};
 
 /// The `casscf_df_gradient` step: all-GPU under the manager's lock and
-/// every GPU's, reading the manager, H and the CASSCF's solution.
+/// every GPU's, reading the manager, H and the CASSCF's solution, and of a
+/// state average `casscf_response`'s multipliers, an optional read it asks
+/// for beside a `[casscf]` of more than one root.
 #[derive(Clone, Copy)]
 pub struct CasscfDfGradientStep;
 
@@ -48,58 +55,36 @@ pub struct CasscfDfGradientStep;
 /// ```
 ///
 /// the store and the Coulomb pairs [`fb_mcscf::gradient`]'s, its store
-/// and partner, `n_aux × n_occ × n_occ` each, charged on the heap.
+/// and partner, `n_aux × n_occ × n_occ` each, charged on the heap. Of a
+/// state average's root I, the Lagrangian's: E_1 at (γ_I + γ_T, Γ_I +
+/// Γ_T) plus the orbital response at the state average, the store and its
+/// partner T^w `n_aux × n_occ × n_mo` each (`docs/casscf_gradient.md`,
+/// "The state-averaged Lagrangian").
 pub struct CasscfDfGradientOutput {
-    three_center: HeapSlab<f64>,
-    w_pq: HeapSlab<f64>,
+    pub(super) three_center: HeapSlab<f64>,
+    pub(super) w_pq: HeapSlab<f64>,
     /// D at `[0, n_ao²)`, W at `[n_ao², 2 n_ao²)`.
-    densities: HeapSlab<f64>,
-    store: HeapSlab<f64>,
-    partner: HeapSlab<f64>,
+    pub(super) densities: HeapSlab<f64>,
+    pub(super) store: HeapSlab<f64>,
+    pub(super) partner: HeapSlab<f64>,
     /// The active space's strings on gpu0, α then β.
-    sets: (StringSet, StringSet),
-    strings: (DeviceStringSet, DeviceStringSet),
+    pub(super) sets: (StringSet, StringSet),
+    pub(super) strings: (DeviceStringSet, DeviceStringSet),
     /// [`EriManager::active_space`]'s scratch, which it takes as a buffer.
-    work: DeviceBuf<u8>,
+    pub(super) work: DeviceBuf<u8>,
+    /// Root I's one-hot weights: its RDMs', and a state average's mix.
+    pub(super) mix: HeapSlab<f64>,
 }
-
-impl CasscfDfGradientOutput {
-    /// `Σ Γ_P,mn d(mn|P)/dR`, the pass's three-center term.
-    #[must_use]
-    pub fn three_center(&self) -> &[f64] {
-        &self.three_center
-    }
-
-    /// W_PQ, `n_aux × n_aux`, which the metric's derivative contracts.
-    #[must_use]
-    pub fn w(&self) -> &[f64] {
-        &self.w_pq
-    }
-
-    /// D, `n_ao × n_ao`, the one-electron density `D_c + D_a`.
-    #[must_use]
-    pub fn d(&self) -> &[f64] {
-        &self.densities[..self.densities.len() / 2]
-    }
-
-    /// W, `n_ao × n_ao`, the energy-weighted density `C sym(F) Cᵀ`.
-    #[must_use]
-    pub fn energy_weighted(&self) -> &[f64] {
-        &self.densities[self.densities.len() / 2..]
-    }
-}
-
-/// The three-center term's file, `n_atom × 3`.
-const THREE_CENTER: &str = "casscf_three_center_gradient.npy";
-/// W_PQ's file, `n_aux × n_aux`.
-const METRIC_WEIGHT: &str = "casscf_metric_weight.npy";
-/// D and W's file, `2 × n_ao × n_ao`.
-const DENSITIES: &str = "casscf_densities.npy";
 
 impl Step<MainBus> for CasscfDfGradientStep {
     const NAME: &'static str = "casscf_df_gradient";
     type Output = CasscfDfGradientOutput;
-    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep);
+    type Reads = (
+        EriStep,
+        CoreHamiltonianStep,
+        CasscfStep,
+        Option<CasscfResponseStep>,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CasscfDfGradientOutput> {
@@ -114,17 +99,23 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// ([`EriManager::active_space_least`]), the Fock's pass of two
     /// densities over the occupied orbitals ([`EriManager::jk_least`]) and
     /// the gradient's transform, fitted Coulomb vector, fit and pass two at
-    /// its `n_occ × n_occ` store ([`gradient::least`]).
+    /// its `n_occ × n_occ` store ([`gradient::least`]); of a state
+    /// average, the Lagrangian's at `n_occ × n_mo`
+    /// ([`gradient::lagrangian_least`]).
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let (Ok((space, _)), Some(aux)) = (space_of(shared), &shared.aux) else {
             return;
         };
         let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
         let o = space.n_core + space.n_act;
+        let pass = match roots(shared) {
+            1 => gradient::least(d, aux, o, gpus),
+            _ => gradient::lagrangian_least(d, aux, (o, d.n_ao), gpus),
+        };
         let (device, pinned) = [
             EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring),
             EriManager::jk_least(d, (Some(o), 1), (2, eri.ring)),
-            gradient::least(d, aux, o, gpus),
+            pass,
         ]
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
@@ -140,7 +131,8 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first.
     /// `InvalidConfig` with no `[eri]`, and `[casscf]`'s refusals.
-    /// `Unsupported`: [`gradient::fits`]'s, a basis past the derivative
+    /// `Unsupported`: [`gradient::fits`]'s (of a state average
+    /// [`gradient::lagrangian_fits`]'s), a basis past the derivative
     /// kernels and a set `[eri] mem_per_gpu` under its calls' least,
     /// naming the key; the store and its partner past the host cap.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfDfGradientOutput> {
@@ -149,19 +141,11 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let (space, sets) = space_of(shared)?;
         let dims = &shared.dims;
         let (n, q, o) = (dims.n_ao, dims.eri.n_aux, space.n_core + space.n_act);
-        let eri = shared.options::<EriStep>();
-        gradient::fits(&dims.eri, aux, o, budget.gpus(), eri.mem_per_gpu)?;
-        let len = q.checked_mul(o).and_then(|len| len.checked_mul(o));
-        let bytes = len.and_then(|len| len.checked_mul(2 * size_of::<f64>()));
-        let Some(len) = len.filter(|_| bytes.is_some_and(|b| b as u64 <= shared.host_cap)) else {
-            return Err(Error::unsupported(format!(
-                "[casscf]: the gradient's store and its partner, {q} aux functions × {o} \
-                 occupied orbitals squared each, pass the host cap's {} bytes; there is no \
-                 disk-backed store",
-                shared.host_cap
-            )));
-        };
-        let t = layout(dims, &space, &sets)?;
+        let (r, len) = (
+            roots(shared),
+            pass_store_len(shared, aux, o, budget.gpus())?,
+        );
+        let t = layout(dims, &space, &sets, r)?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         let (device, pinned) = t.body.others();
@@ -185,6 +169,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
                 GPU0,
                 EriManager::active_space_scratch(&dims.eri, (n, space.n_act)),
             ),
+            mix: budget.heap(r),
             sets,
             strings,
         })
@@ -194,7 +179,10 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// active-space integrals ([`EriManager::active_space`]), γ and Γ
     /// ([`rdm::rdm12`]), the generalized Fock ([`fock::build`]), then γ
     /// and Γ read to the host and [`gradient::build`] at ω = 1, D and W
-    /// read back; its scopes `integrals` and `pass`.
+    /// read back; of a state average's root,
+    /// [`gradient::Tenants::lagrangian`] at its one-hot mix and
+    /// `casscf_response`'s multipliers in [`gradient::build`]'s place. Its
+    /// scopes `integrals` and `pass`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
@@ -214,10 +202,14 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let (space, _) = space_of(shared)?;
-        let t = layout(dims, &space, &out.sets)?;
+        let r = out.mix.len();
+        let t = layout(dims, &space, &out.sets, r)?;
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let m = n;
         let dim = out.sets.0.count() * out.sets.1.count();
+        let root = root(&shared.config);
+        out.mix.fill(0.0);
+        out.mix[root] = 1.0;
         let count = Pairs::new(m, nc, a)?.count();
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
         let eri = view.read(EriStep);
@@ -262,16 +254,18 @@ impl Step<MainBus> for CasscfDfGradientStep {
             (&out.strings.0, &out.strings.1),
             CiLayout::Full,
             &[1.0],
-            &part(casscf.vectors(), 0, dim),
+            &part(casscf.vectors(), root * dim, dim),
             &mut gamma,
             &mut gamma2,
             &mut scratch.device(GPU0, t.rdm),
         )?;
         let [inactive, active, generalized, g_packed] = t.matrices;
-        let mut generalized = scratch.device(GPU0, generalized);
+        let (mut inactive, mut generalized) = (
+            scratch.device(GPU0, inactive),
+            scratch.device(GPU0, generalized),
+        );
         {
-            let (mut inactive, mut active) =
-                (scratch.device(GPU0, inactive), scratch.device(GPU0, active));
+            let mut active = scratch.device(GPU0, active);
             let mut g_packed = scratch.device(GPU0, g_packed);
             let mut matrices = Matrices {
                 inactive: part_mut(&mut inactive, 0, m * m),
@@ -294,33 +288,65 @@ impl Step<MainBus> for CasscfDfGradientStep {
                 &mut matrices,
             )?;
         }
-        // γ and Γ on the host, which the store is built from.
-        let on = held.gpu(GPU0).stream();
-        let reads = on
-            .download(scratch.pinned(GPU0, t.h_gamma), &gamma)?
-            .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &gamma2)?)?;
-        let (h_gamma, h_gamma2) = turn_read!(reads)?;
+        let response = view.read_optional(CasscfResponseStep);
+        // One root's γ and Γ on the host, which its store is built from.
+        let gammas = match response {
+            Some(_) => None,
+            None => {
+                let on = held.gpu(GPU0).stream();
+                let reads = on
+                    .download(scratch.pinned(GPU0, t.h_gamma), &gamma)?
+                    .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &gamma2)?)?;
+                Some(turn_read!(reads)?)
+            }
+        };
         drop(integrals);
-
         let pass = scope!(info, "pass");
+        let into_pass = GradientInto {
+            three_center: &mut out.three_center,
+            w: &mut out.w_pq,
+            exchange: None,
+        };
         let (mut d, mut w) = (scratch.device(GPU0, t.d), scratch.device(GPU0, t.w));
-        gradient::build(
-            manager,
-            (&dims.eri, (&shared.basis, aux)),
-            held,
-            (scratch, t.body),
-            (c, m),
-            (nc, a),
-            (&h_gamma, &h_gamma2, 1.0),
-            part(&generalized, 0, m * m),
-            (&mut out.store, &mut out.partner),
-            (&mut d, &mut w),
-            GradientInto {
-                three_center: &mut out.three_center,
-                w: &mut out.w_pq,
-                exchange: None,
-            },
-        )?;
+        if let Some(response) = &response {
+            let (z_o, z_c) = response.z();
+            t.body.carve(scratch)?.lagrangian(
+                manager,
+                (&dims.eri, (&shared.basis, aux)),
+                held,
+                (c, m),
+                (nc, a),
+                (
+                    (&out.strings.0, &out.strings.1),
+                    part(casscf.vectors(), 0, r * dim),
+                    casscf.weights(),
+                ),
+                &out.mix,
+                (part(z_o, 0, count), part(z_c, 0, r * dim), response.theta()),
+                (
+                    part(&inactive, 0, m * m),
+                    part(&into.ppaa, 0, m * m * a * a),
+                    part(&into.papa, 0, m * m * a * a),
+                ),
+                (&mut out.store, &mut out.partner),
+                (&mut d, &mut w),
+                into_pass,
+            )?;
+        } else if let Some((h_gamma, h_gamma2)) = gammas {
+            gradient::build(
+                manager,
+                (&dims.eri, (&shared.basis, aux)),
+                held,
+                (scratch, t.body),
+                (c, m),
+                (nc, a),
+                (&h_gamma, &h_gamma2, 1.0),
+                part(&generalized, 0, m * m),
+                (&mut out.store, &mut out.partner),
+                (&mut d, &mut w),
+                into_pass,
+            )?;
+        }
         let on = held.gpu(GPU0).stream();
         let reads = on
             .download(scratch.pinned(GPU0, t.h_d), &d)?
@@ -359,22 +385,13 @@ impl Step<MainBus> for CasscfDfGradientStep {
 impl Entry for CasscfDfGradientStep {
     type Options = crate::StepTable;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<CasscfDfGradientOutput>> {
-        let (n, q) = (dims.n_ao, dims.eri.n_aux);
-        let three_center: HostArray<CasscfDfGradientOutput> =
-            (|out| &out.three_center, |out| &mut out.three_center);
-        let w: HostArray<CasscfDfGradientOutput> = (|out| &out.w_pq, |out| &mut out.w_pq);
-        let densities: HostArray<CasscfDfGradientOutput> =
-            (|out| &out.densities, |out| &mut out.densities);
-        Vec::from([
-            File::host(
-                THREE_CENTER,
-                Vec::from([dims.n_atom, 3]),
-                true,
-                three_center,
-            ),
-            File::host(METRIC_WEIGHT, Vec::from([q, q]), false, w),
-            File::host(DENSITIES, Vec::from([n, n, 2]), false, densities),
-        ])
+    /// `casscf_response`'s multipliers beside a `[casscf]` of more than
+    /// one root.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        Vec::from_iter((roots(shared) > 1).then_some(CasscfResponseStep::NAME))
+    }
+
+    fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfGradientOutput>> {
+        df_files(config, dims)
     }
 }
