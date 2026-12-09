@@ -650,7 +650,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         } = &mut *self.t;
         let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
         let ints = Integrals {
-            shape: s,
+            orbitals: (s.n_mo, s.n_core, s.n_act),
             fi,
             ppaa,
             papa,
@@ -948,7 +948,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         } = &mut *self.t;
         let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
         let ints = Integrals {
-            shape: s,
+            orbitals: (s.n_mo, s.n_core, s.n_act),
             fi,
             ppaa,
             papa,
@@ -1246,25 +1246,26 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
     }
 }
 
-/// F^I, ppaa and papa on the host, column-major as on the device, and the
-/// two maps of the module's steps 1 and 4.
-struct Integrals<'h> {
-    shape: Shape,
-    fi: &'h [f64],
-    ppaa: &'h [f64],
-    papa: &'h [f64],
+/// F^I, ppaa and papa on the host, column-major as on the device, at
+/// `(n_mo, n_core, n_act)` orbitals, and the two maps of the module's steps
+/// 1 and 4; [`crate::root_rotation`] takes the adjoint too.
+pub(crate) struct Integrals<'h> {
+    pub(crate) orbitals: (usize, usize, usize),
+    pub(crate) fi: &'h [f64],
+    pub(crate) ppaa: &'h [f64],
+    pub(crate) papa: &'h [f64],
 }
 
 impl Integrals<'_> {
     /// `(pq|uv)`, p and q over every orbital, u and v active.
     fn pq_uv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
-        let (m, a) = (self.shape.n_mo, self.shape.n_act);
+        let (m, _, a) = self.orbitals;
         self.ppaa[p + m * (q + m * (u + a * v))]
     }
 
     /// `(pu|qv)`, p and q over every orbital, u and v active.
     fn pu_qv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
-        let (m, a) = (self.shape.n_mo, self.shape.n_act);
+        let (m, _, a) = self.orbitals;
         self.papa[p + m * (q + m * (u + a * v))]
     }
 
@@ -1272,7 +1273,7 @@ impl Integrals<'_> {
     /// `n_act²`, and (tu|vw)′ into `eri1`, row-major `n_act⁴`, X in
     /// `xs` (the module's step 1).
     fn derivative(&self, kappa: &[f64], h1: &mut [f64], eri1: &mut [f64], xs: &mut [f64]) {
-        let (m, nc, n) = (self.shape.n_mo, self.shape.n_core, self.shape.n_act);
+        let (m, nc, n) = self.orbitals;
         let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
         for t in 0..n {
             for u in 0..n {
@@ -1315,8 +1316,8 @@ impl Integrals<'_> {
     /// elements taken apart, into `into` (`n_mo²`, column-major), the
     /// symmetrized Γ in `sym` (the module's step 4): the adjoint of
     /// [`Integrals::derivative`].
-    fn adjoint(&self, gamma: &[f64], gamma2: &[f64], sym: &mut [f64], into: &mut [f64]) {
-        let (m, nc, n) = (self.shape.n_mo, self.shape.n_core, self.shape.n_act);
+    pub(crate) fn adjoint(&self, gamma: &[f64], gamma2: &[f64], sym: &mut [f64], into: &mut [f64]) {
+        let (m, nc, n) = self.orbitals;
         let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
         for t in 0..n {
             for u in 0..n {
