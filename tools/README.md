@@ -93,7 +93,10 @@ emit/fci_reference.py
                   Write ci/gpu/tests/data/cistring.json: PySCF's
                   cistring.make_strings and gen_linkstr_index over seven
                   small shapes of one spin, the reference fb-ci's strings
-                  are tested against. Needs PySCF.
+                  are tested against; and trans_rdm.json: PySCF's
+                  trans_rdm1 and symmetrized trans_rdm12 over the pairs of
+                  direct_spin1.json's stored CI vectors, fb-ci's
+                  transition RDMs' reference. Needs PySCF.
 emit/casci_reference.py
                   Write steps/tests/data/casci.json: PySCF's density-fitted
                   CASCI over its own DF-RHF or DF-ROHF in this tree's basis

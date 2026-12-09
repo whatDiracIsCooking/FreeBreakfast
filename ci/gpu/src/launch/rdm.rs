@@ -32,7 +32,7 @@ use crate::{fb_ci_rdm_assemble, fb_ci_rdm_gather_d};
 #[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
 #[requires(le!(row_count * n * n, d.len()), "d holds the rows' D")]
 #[track_caller]
-pub(crate) fn gather_d(
+pub(crate) fn gather_pairs(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),

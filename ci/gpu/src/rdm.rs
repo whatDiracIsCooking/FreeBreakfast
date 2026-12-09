@@ -1,7 +1,7 @@
-//! The state-averaged, spin-summed 1- and 2-RDM of a block of CI vectors at
-//! given weights, on the device, in PySCF's `make_rdm12` convention
-//! (`docs/casscf.md`, "Orbitals, pairs and conventions"). The port of
-//! `cpp-final:src/ci/rdm`'s `rdm12`; its transition RDMs are not carried.
+//! The spin-summed 1- and 2-RDMs of CI vectors on the device, in PySCF's
+//! `make_rdm12` convention (`docs/casscf.md`, "Orbitals, pairs and
+//! conventions"): the state average of a block of vectors at given weights,
+//! and the transition RDMs between two. The port of `cpp-final:src/ci/rdm`.
 //!
 //! ```text
 //! γ_tu   = Σ_r w_r ⟨c_r| E_tu |c_r⟩
@@ -25,6 +25,20 @@
 //! owns its row and nothing is atomic, so a run's result does not depend on
 //! scheduling. The cost is `O(Σ_r dim n⁴)`, in the syrks.
 //!
+//! **The transition RDMs from the same D.** With D^I and D^J gathered over
+//! the bra I and the ket J, `⟨I|E_tu E_vw|J⟩ = Σ_K D^I_K[tu] D^J_K[wv]` and
+//! `⟨I|E_tu|J⟩ = (D^Iᵀ c_J)_tu`. [`trans_rdm1`] is that gemv alone,
+//! γ^IJ_pq = ⟨I|E_pq|J⟩, not symmetric, γ^JI = γ^IJᵀ: the transpose of
+//! PySCF's `trans_rdm1(I, J)`, whose `[p, q]` is ⟨I|a†_q a_p|J⟩, and what a
+//! coupling's CSF term reads the antisymmetric part of
+//! (`docs/casscf_gradient.md`, "The coupling"). [`trans_rdm12`] is the
+//! symmetrized pair, ½ (PySCF's `trans_rdm12(I, J)` + `trans_rdm12(J, I)`):
+//! `M = ½ (D^Iᵀ D^J + D^Jᵀ D^I)` by two gemms, symmetric as the syrk's, and
+//! `γ = ½ (D^Iᵀ c_J + D^Jᵀ c_I)` by two gemvs, then the same assembly,
+//! which holds for each order and so for their average. So γ is symmetric
+//! and Γ_tuvw = Γ_vwtu = Γ_utwv, what a real Hamiltonian's ⟨I|H|J⟩ reads,
+//! and with I = J both are [`rdm12`]'s at weight 1 on that vector.
+//!
 //! **Its own gather, not the sigma's.** [`crate::sigma`]'s D is packed over
 //! the pairs `v ≥ w` as `D_vw + D_wv`, all σ and γ need, but Γ's q and v are
 //! not symmetric in a Fock's `Σ (pv|wx) Γ_qvwx`, so this one writes every
@@ -36,12 +50,15 @@
 //! K's mirror, and a sum over every K is a sum over the triangle with
 //! weight 2 off its diagonal: the gather walks the triangle's rows alone,
 //! each off-diagonal one scaled by √2, so the syrk gives M exactly, and the
-//! packed c's own √2 completes γ's product.
+//! packed c's own √2 completes γ's product. The same holds pairwise for two
+//! such vectors, so the transition RDMs take it too, both vectors packed.
 //!
-//! **Scratch** is M, `n⁴`, and one chunk of D, at most 64 MiB of rows of
-//! `n²` ([`scratch_len`]): the caller's step scratch, which does not grow
-//! with the roots. It reads only the replacement lists, so it takes the two
-//! [`DeviceStringSet`]s and no integrals.
+//! **Scratch** is M, `n⁴`, and at most 64 MiB of D: one chunk for
+//! [`rdm12`] and [`trans_rdm1`], or one of half the rows for each vector of
+//! [`trans_rdm12`] ([`scratch_len`], one length for the three): the
+//! caller's step scratch, which does not grow with the roots. It reads only
+//! the replacement lists, so it takes the two [`DeviceStringSet`]s and no
+//! integrals.
 
 #![forbid(unsafe_code)]
 
@@ -58,17 +75,21 @@ use crate::launch::sigma::rows;
 use crate::sigma::{CHUNK_BYTES, Layout};
 use crate::strings::DeviceStringSet;
 
-/// The rows of D one chunk holds over n orbitals and vectors of `rows`.
-fn chunk(n: usize, rows: usize) -> usize {
-    (CHUNK_BYTES / (size_of::<f64>() * n * n)).clamp(1, rows.max(1))
+/// The rows of D one chunk holds over n orbitals and vectors of `rows`,
+/// when `vectors` chunks, one a vector, share the 64 MiB.
+fn chunk(n: usize, rows: usize, vectors: usize) -> usize {
+    (CHUNK_BYTES / (vectors * size_of::<f64>() * n * n)).clamp(1, rows.max(1))
 }
 
-/// The doubles of step scratch [`rdm12`] takes over `n` orbitals and
-/// vectors of `rows`, `Sigma::dim` in the call's layout: M, `n⁴`, and one
-/// chunk of D, at most 64 MiB.
+/// The doubles of step scratch [`rdm12`], [`trans_rdm1`] and
+/// [`trans_rdm12`] take over `n` orbitals and vectors of `rows`,
+/// `Sigma::dim` in the call's layout: M, `n⁴`, and at most 64 MiB of D,
+/// one chunk or the transition pair's two (more only when a vector's whole
+/// D is under it).
 #[must_use]
 pub fn scratch_len(n: usize, rows: usize) -> usize {
-    n.pow(4) + chunk(n.max(1), rows) * n * n
+    let n1 = n.max(1);
+    n.pow(4) + chunk(n1, rows, 1).max(2 * chunk(n1, rows, 2)) * n * n
 }
 
 /// γ into `gamma` and Γ into `gamma2` of the `weights.len()` vectors of
@@ -80,6 +101,8 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
 /// A single state is `weights = [1.0]`; for γ and Γ to be RDMs the vectors
 /// are unit ones. [`Layout::Symmetric`] takes packed vectors symmetric
 /// under the swap of the two strings, as every state of even S is.
+/// Vectors that are no roots, `c ± z` at the roots' weights, are taken as
+/// they are, the derivative of the RDMs along z being half the difference.
 ///
 /// # Errors
 /// The failure of an enqueue, a launch, the syrk or the gemv.
@@ -128,7 +151,7 @@ pub fn rdm12(
     let n = alpha.n_orbitals();
     let nn = n * n;
     let rows = rows(symmetric, alpha, beta);
-    let chunk = chunk(n, rows);
+    let chunk = chunk(n, rows, 1);
     let (mut m, mut d) = split_at_mut(scratch, nn * nn);
     gpu.stream().zero(&mut m)?;
     gpu.stream().zero(gamma)?;
@@ -141,7 +164,7 @@ pub fn rdm12(
             let count = chunk.min(rows - begin);
             let mut dc = part_mut(&mut d, 0, count * nn);
             gpu.stream().zero(&mut dc)?;
-            launch::gather_d(
+            launch::gather_pairs(
                 gpu,
                 n,
                 (alpha, beta),
@@ -175,6 +198,165 @@ pub fn rdm12(
                 1.0,
                 gamma,
             )?;
+        }
+    }
+    launch::assemble(gpu, n, &m, &*gamma, gamma2)
+}
+
+/// The transition 1-RDM γ^IJ_pq = ⟨bra|E_pq|ket⟩ into `gamma`, `n × n`
+/// row-major, of the two vectors `bra` and `ket` in `layout`, on `gpu`'s
+/// stream with its BLAS (the module's conventions): per chunk,
+/// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) of the bra's D and
+/// `γ += Dᵀ ket` by a gemv. Not symmetric: γ^JI = γ^IJᵀ,
+/// and γ^IJ is the transpose of PySCF's `trans_rdm1(bra, ket)`.
+/// [`Layout::Symmetric`] takes two packed vectors, each symmetric under the
+/// swap of the two strings.
+///
+/// # Errors
+/// The failure of an enqueue, a launch or the gemv.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(
+    layout == Layout::Full || alpha.strings().len() == beta.strings().len(),
+    "the symmetric layout is over one set for both spins"
+)]
+#[debug_requires(
+    eq!(bra.len(), rows(layout == Layout::Symmetric, alpha, beta))
+        && eq!(ket.len(), rows(layout == Layout::Symmetric, alpha, beta)),
+    "bra and ket are one vector each"
+)]
+#[debug_requires(eq!(gamma.len(), alpha.n_orbitals().pow(2)), "gamma is n²")]
+#[debug_requires(
+    le!(scratch_len(alpha.n_orbitals(), rows(layout == Layout::Symmetric, alpha, beta)), scratch.len()),
+    "the scratch holds M and D"
+)]
+pub fn trans_rdm1(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    layout: Layout,
+    bra: &impl DeviceSlice<f64>,
+    ket: &impl DeviceSlice<f64>,
+    gamma: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let symmetric = layout == Layout::Symmetric;
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let rows = rows(symmetric, alpha, beta);
+    let chunk = chunk(n, rows, 1);
+    gpu.stream().zero(gamma)?;
+    for begin in (0..rows).step_by(chunk) {
+        let count = chunk.min(rows - begin);
+        let mut d = part_mut(scratch, 0, count * nn);
+        gpu.stream().zero(&mut d)?;
+        launch::gather_pairs(
+            gpu,
+            n,
+            (alpha, beta),
+            symmetric,
+            (begin, count),
+            bra,
+            &mut d,
+        )?;
+        // As in rdm12: a chunk and n² fit the BLAS's i32.
+        gpu.gemv(
+            OP_T,
+            count as i32,
+            nn as i32,
+            1.0,
+            &d,
+            count as i32,
+            &part(ket, begin, count),
+            1.0,
+            gamma,
+        )?;
+    }
+    Ok(())
+}
+
+/// The symmetrized transition RDMs of `bra` and `ket` in `layout`,
+/// `γ = ½ (⟨bra|E_tu|ket⟩ + ⟨ket|E_tu|bra⟩)` into `gamma` and Γ alike into
+/// `gamma2`, in [`rdm12`]'s convention and order, on `gpu`'s stream with
+/// its BLAS (the module's conventions): per chunk,
+/// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) of both vectors' D,
+/// `M += ½ (D_braᵀ D_ket + D_ketᵀ D_bra)` by two gemms and
+/// `γ += ½ (D_braᵀ ket + D_ketᵀ bra)` by two gemvs, then
+/// [`fb_ci_rdm_assemble`](crate::fb_ci_rdm_assemble). The same with `bra`
+/// and `ket` swapped, ½ (PySCF's `trans_rdm12(bra, ket)` +
+/// `trans_rdm12(ket, bra)`); with `bra` equal to `ket`, [`rdm12`]'s at
+/// weight 1. [`Layout::Symmetric`] takes two packed vectors, each symmetric
+/// under the swap of the two strings.
+///
+/// # Errors
+/// The failure of an enqueue, a launch, a gemm or a gemv.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(
+    layout == Layout::Full || alpha.strings().len() == beta.strings().len(),
+    "the symmetric layout is over one set for both spins"
+)]
+#[debug_requires(
+    eq!(bra.len(), rows(layout == Layout::Symmetric, alpha, beta))
+        && eq!(ket.len(), rows(layout == Layout::Symmetric, alpha, beta)),
+    "bra and ket are one vector each"
+)]
+#[debug_requires(
+    eq!(gamma.len(), alpha.n_orbitals().pow(2)) && eq!(gamma2.len(), alpha.n_orbitals().pow(4)),
+    "gamma is n² and gamma2 n⁴"
+)]
+#[debug_requires(
+    le!(scratch_len(alpha.n_orbitals(), rows(layout == Layout::Symmetric, alpha, beta)), scratch.len()),
+    "the scratch holds M and D"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sets, the two vectors, the two outputs and the scratch"
+)]
+pub fn trans_rdm12(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    layout: Layout,
+    bra: &impl DeviceSlice<f64>,
+    ket: &impl DeviceSlice<f64>,
+    gamma: &mut impl DeviceSliceMut<f64>,
+    gamma2: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let symmetric = layout == Layout::Symmetric;
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let rows = rows(symmetric, alpha, beta);
+    let chunk = chunk(n, rows, 2);
+    let (mut m, mut d) = split_at_mut(scratch, nn * nn);
+    let (mut d_bra, mut d_ket) = split_at_mut(&mut d, chunk * nn);
+    gpu.stream().zero(&mut m)?;
+    gpu.stream().zero(gamma)?;
+    for begin in (0..rows).step_by(chunk) {
+        let count = chunk.min(rows - begin);
+        let mut db = part_mut(&mut d_bra, 0, count * nn);
+        let mut dk = part_mut(&mut d_ket, 0, count * nn);
+        let (rows_at, sets) = ((begin, count), (alpha, beta));
+        gpu.stream().zero(&mut db)?;
+        launch::gather_pairs(gpu, n, sets, symmetric, rows_at, bra, &mut db)?;
+        gpu.stream().zero(&mut dk)?;
+        launch::gather_pairs(gpu, n, sets, symmetric, rows_at, ket, &mut dk)?;
+        let (ket_at, bra_at) = (part(ket, begin, count), part(bra, begin, count));
+        // As in rdm12: a chunk and n² fit the BLAS's i32.
+        let (nn, count) = (nn as i32, count as i32);
+        for (x, y) in [(&db, &dk), (&dk, &db)] {
+            gpu.gemm(
+                OP_T, OP_N, nn, nn, count, 0.5, x, count, y, count, 1.0, &mut m, nn,
+            )?;
+        }
+        for (x, v) in [(&db, &ket_at), (&dk, &bra_at)] {
+            gpu.gemv(OP_T, count, nn, 0.5, x, count, v, 1.0, gamma)?;
         }
     }
     launch::assemble(gpu, n, &m, &*gamma, gamma2)
