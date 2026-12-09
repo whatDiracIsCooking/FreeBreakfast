@@ -19,7 +19,7 @@ name = "cc-pvdz"
 [eri]                  # required: the coupling reads the SCF's fitted ERI, with no aux set of its own
 aux_basis = "cc-pvdz-jkfit"
 
-[casscf]               # the run's method: two roots or more, at any fixed weights; dynamic_weights_beta is refused under [nac]
+[casscf]               # the run's method: two roots or more, at any fixed weights or dynamic ones (casscf_dw_nac.toml)
 ncas = 4
 nelecas = 4
 active = [2, 3, 5, 6]

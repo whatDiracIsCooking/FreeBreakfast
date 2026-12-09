@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 26] = [
+const EXAMPLES: [&str; 27] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -84,6 +84,7 @@ const EXAMPLES: [&str; 26] = [
     "casscf_sa_gradient.toml",
     "casscf_dw_gradient.toml",
     "casscf_nac.toml",
+    "casscf_dw_nac.toml",
 ];
 
 /// `examples/<file>`.
@@ -763,6 +764,48 @@ fn casscf_dw_gradient_example() {
     let residuals = numbers("response_residuals");
     assert_eq!(residuals.len(), 2, "{text}");
     assert!(residuals.iter().all(|r| *r <= 1e-10), "{text}");
+}
+
+/// The dynamically weighted coupling's example writes `nac.npy`, water's
+/// three atoms by three axes, and `nac.json`: the pair (0, 1), β, the
+/// converged weights summing to 1 and decreasing with the energy, u of a
+/// weight a root summing to 0 at 1e-12, the numerator's sum over the atoms
+/// under 1e-8 an axis, and the largest true residual under the
+/// gap-scaled 1e-10; the values are `casscf_dw_gradient_device.rs`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_dw_nac_example() {
+    let dir = ran("example_casscf_dw_nac", "casscf_dw_nac.toml");
+    let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
+    assert_eq!(d.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("nac.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nac.json parses");
+    println!("nac.json: {text}");
+    let states = (json["states"][0].as_u64(), json["states"][1].as_u64());
+    assert_eq!(states, (Some(0), Some(1)), "{text}");
+    assert_eq!(json["dynamic_weights_beta"].as_f64(), Some(3.0), "{text}");
+    let numbers = |key: &str| -> Vec<f64> {
+        (json[key].as_array().expect(key).iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let (weights, u) = (numbers("weights"), numbers("mix"));
+    assert!((weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{text}");
+    assert!(weights[0] > weights[1], "{text}");
+    assert_eq!(u.len(), 2, "{text}");
+    assert!(u.iter().sum::<f64>().abs() <= 1e-12, "{text}");
+    for k in 0..3 {
+        let sum: f64 = (0..3)
+            .map(|a| json["numerator"][a][k].as_f64().unwrap())
+            .sum();
+        assert!(sum.abs() < 1e-8, "the numerator's sum over atoms: {text}");
+    }
+    let gap = json["gap"].as_f64().unwrap();
+    let tolerance = 1e-10 * gap.abs().clamp(1e-2, 1.0);
+    assert!(
+        json["response_residual"].as_f64().unwrap() <= tolerance,
+        "{text}"
+    );
 }
 
 /// The coupling's example writes `nac.npy`, water's three atoms by three

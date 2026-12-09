@@ -15,17 +15,16 @@ use crate::registry::{Entry, Table};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
 
-/// `[nac]`: the coupling between two roots of a `[casscf]` state average
-/// at fixed weights, PySCF's `nac.sacasscf` options of the same names
+/// `[nac]`: the coupling between two roots of a `[casscf]` state average,
+/// at fixed weights or dynamic ones (`docs/casscf_gradient.md`, "Dynamic
+/// weights"), PySCF's `nac.sacasscf` options of the same names
 /// (`docs/casscf_gradient.md`, "Config"). Beside `[casscf]` it plans the
 /// coupling's chain, `casscf_response`, `casscf_df_gradient` and
 /// `casscf_nac`; under any other method it is refused as a property the
 /// method has none of. Setup refuses, `InvalidConfig` naming the key, a
 /// missing `states`, a bra equal to its ket or a root past the last, a
 /// `[casscf] nroots` under two, and `[gradient]` beside it, which would
-/// plan the shared steps' other functional; a `[casscf]
-/// dynamic_weights_beta`, `Unsupported` naming the key, until the
-/// dynamically weighted coupling is built.
+/// plan the shared steps' other functional.
 ///
 /// ```
 /// use std::path::Path;
@@ -67,8 +66,8 @@ impl Table for NacTable {
         self.write
     }
 
-    /// Beside `[casscf]`: `[gradient]` refused, then `dynamic_weights_beta`
-    /// (`Unsupported`), `[casscf] nroots` under two, and `states` missing,
+    /// Beside `[casscf]`: `[gradient]` refused, then `[casscf] nroots`
+    /// under two, and `states` missing,
     /// equal or past the last root, each naming the key. Under any other
     /// method the plan refuses the table.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
@@ -83,13 +82,6 @@ impl Table for NacTable {
             )));
         }
         let casscf = config.options::<CasscfStep>();
-        if let Some(beta) = casscf.dynamic_weights_beta {
-            let at = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-            return Err(Error::unsupported(format!(
-                "{at}: [casscf] dynamic_weights_beta = {beta}: [nac] is the coupling at fixed \
-                 weights, and the dynamically weighted coupling is not built; remove the key"
-            )));
-        }
         if casscf.nroots < 2 {
             return Err(Error::config(format!(
                 "{at}: [nac] under [casscf] nroots = {}: a coupling is between two roots of a \

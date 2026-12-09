@@ -4,10 +4,10 @@
 //! store, pairs and one [`EriManager::gradient_stores`] pass; of a state
 //! average's root, [`fb_mcscf::gradient::Tenants::lagrangian`]'s at
 //! `casscf_response`'s multipliers and the root's one-hot mix in their
-//! place (with dynamic weights the mix v = e_I + u at the converged
-//! weights, "Dynamic weights"), the store `n_occ × n_mo`; of a coupling (the plan's `[nac]
-//! states`), [`fb_mcscf::gradient::Tenants::coupling`]'s at the pair and a
-//! zero correction, then the CSF term's matrix ([`fb_mcscf::nac::csf_matrix`]).
+//! place (v = e_I + u with dynamic weights, "Dynamic weights"), the store
+//! `n_occ × n_mo`; of a coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
+//! at the pair and u (zero at fixed weights), then the CSF term's matrix
+//! ([`fb_mcscf::nac::csf_matrix`]).
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `casscf_three_center_gradient.npy`, `n_atom × 3`;
@@ -250,7 +250,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
             )?;
         }
         let response = view.read_optional(CasscfResponseStep);
-        // Root I's one-hot mix, a coupling's zero u, or the dynamic weights' v.
+        // Root I's one-hot mix, a coupling's u (zero at fixed weights), or v.
         out.mix.fill(0.0);
         match response.as_ref().map(|r| r.mix()).filter(|v| !v.is_empty()) {
             Some(v) => out.mix.copy_from_slice(v),

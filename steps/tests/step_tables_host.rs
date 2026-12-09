@@ -607,6 +607,10 @@ fn a_run_is_its_tables() {
             format!("{scf} casscf casscf_response casscf_df_gradient casscf_gradient"),
         ),
         (
+            "casscf_dw_nac",
+            format!("{scf} casscf casscf_response casscf_df_gradient casscf_nac"),
+        ),
+        (
             "casscf_gradient",
             format!("{scf} casscf casscf_df_gradient casscf_gradient"),
         ),
