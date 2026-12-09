@@ -131,6 +131,8 @@ response phase's general pass joined, `fb_mp2_combine_tiles`;
 `FB_CI_ABI_VERSION` is 3, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`;
+`FB_CC_ABI_VERSION` is 1, the coupled-cluster permute-add and the
+amplitudes' two divisions;
 `FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -1225,12 +1227,16 @@ such tiles, each turned in place by one block of threads with no shared
 memory, `(ia|jb)` into `2 t − tᵀ` and that into the unrelaxed density's
 factors: `fb_mp2_amplitudes`, `fb_mp2_density_factors`; and the response
 phase's general pass, any two weights, divided by Δ or by one:
-`fb_mp2_combine_tiles`) and
+`fb_mp2_combine_tiles`),
 `libfb_ci_kernels.so` (the determinant CI's sigma, one thread a
 determinant: its gather of D over the replacement lists, its gather of σ
 from G, diag(H), the 1-RDM's unpacking and the symmetric layout's pack and
 unpack; the solver's S², penalized diagonal and preconditioner; the 2-RDM's
-gather of D over every ordered pair and its assembly of Γ: `fb_ci_*`)
+gather of D over every ordered pair and its assembly of Γ: `fb_ci_*`) and
+`libfb_cc_kernels.so` (the coupled-cluster permute-add over a block of
+rank at most four, one thread an element, and the amplitudes' division
+by their orbital-energy denominators: `fb_cc_permute`,
+`fb_cc_divide_t1`, `fb_cc_divide_t2`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each

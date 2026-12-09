@@ -37,6 +37,7 @@ floor = 98.0
 
 [crates]
 fb-basis = { floor = 97.3 }
+fb-cc = { floor = 95.0 }
 fb-ci = { floor = 96.1 }
 fb-core = { floor = 99.2 }
 fb-core-gpu = { floor = 96.3 }

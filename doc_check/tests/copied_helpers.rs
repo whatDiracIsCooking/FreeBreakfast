@@ -63,6 +63,7 @@ const COPIES: &[(&str, &[&str])] = &[
     (
         "check_library",
         &[
+            "cc/gpu/src/lib.rs",
             "ci/gpu/src/lib.rs",
             "core/gpu/src/lib.rs",
             "integrals/sys/src/lib.rs",

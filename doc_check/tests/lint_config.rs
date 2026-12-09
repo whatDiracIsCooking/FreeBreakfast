@@ -14,7 +14,8 @@
 //!   step's body runs, `orbital_opt/gpu/clippy.toml` for
 //!   `fb-orbital-opt`, whose GDM that loop drives, and
 //!   `mp2/gpu/clippy.toml` for `fb-mp2`, whose pair phase a step's body
-//!   runs, and `ci/gpu/clippy.toml` for `fb-ci`, whose sigma it runs
+//!   runs, `ci/gpu/clippy.toml` for `fb-ci`, whose sigma it runs, and
+//!   `cc/gpu/clippy.toml` for `fb-cc`, whose contraction it runs
 //!   ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no
@@ -49,6 +50,7 @@ const STEP_CRATES: &[(&str, &str)] = &[
     ("orbital_opt/gpu", "fb-orbital-opt"),
     ("mp2/gpu", "fb-mp2"),
     ("ci/gpu", "fb-ci"),
+    ("cc/gpu", "fb-cc"),
     ("mcscf/gpu", "fb-mcscf"),
 ];
 
