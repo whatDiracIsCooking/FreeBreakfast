@@ -1,10 +1,11 @@
 //! The `casscf` step's scratch, one layout for `mem_budget`'s declaration
 //! and the body's carving ([`Tenants`]), in a module of its own beside the
-//! step, which would pass its length's cap with it.
+//! step, which would pass its length's cap with it; and the `Output`'s
+//! device arrays a later step reads, which only a child module can lend.
 
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Layout, Span};
+use fb_core_gpu::budget::{DeviceBuf, Layout, Span};
 use fb_mcscf::solve;
 
 use super::options::{CasscfStart, dim};
@@ -71,4 +72,19 @@ pub(super) fn layout(
         h_strings,
         body,
     })
+}
+
+/// The solution's device arrays a later step reads on gpu0, the gradient's
+/// (`docs/casscf_gradient.md`, "Steps"): beside the step, since a child
+/// module reads its `Output`'s fields.
+impl CasscfOutput {
+    /// The canonical orbitals, `n_ao × n_ao`: core, active, virtual.
+    pub(crate) fn c(&self) -> &DeviceBuf<f64> {
+        &self.c
+    }
+
+    /// Root r's CI vector at `[r dim, (r + 1) dim)`, the full layout.
+    pub(crate) fn vectors(&self) -> &DeviceBuf<f64> {
+        &self.vectors
+    }
 }

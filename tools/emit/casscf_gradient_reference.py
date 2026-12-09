@@ -105,8 +105,17 @@ FORMALDEHYDE = [
     ("H", (0.0, -1.770, -1.095)),
 ]
 
+# Methylene off its symmetry, casscf_df.json's ch2_ccpvdz_rohf. Bohr.
+METHYLENE = [
+    ("C", (0.13, -0.21, 0.17)),
+    ("H", (-1.4343, 1.0313, 0.5717)),
+    ("H", (0.9901, -0.8926, -1.5457)),
+]
+
 # casscf_df.json's cases of the same molecule, start, active space and set
 # ("from" names it), plus water off its symmetry, so no component vanishes.
+# A case with "spin" (2S) starts from the ROHF, its active space the
+# frontier above the core over it, as the steps' `[casscf]` picks it.
 CASES = [
     {
         "name": "h2o_ccpvdz",
@@ -130,6 +139,15 @@ CASES = [
         "basis": "cc-pvdz",
         "cas": (4, 3),
         "weights": [0.5, 0.5],
+    },
+    {
+        "name": "ch2_ccpvdz_rohf",
+        "from": "ch2_ccpvdz_rohf",
+        "atoms": METHYLENE,
+        "basis": "cc-pvdz",
+        "cas": (6, 6),
+        "spin": 2,
+        "active": [1, 2, 3, 4, 5, 6],
     },
 ]
 
@@ -181,6 +199,7 @@ def molecule(case: dict) -> gto.Mole:
         atom=[[symbol, coord] for symbol, coord in case["atoms"]],
         unit="Bohr",
         basis=pyscf_basis(BASES[case["basis"]], symbols),
+        spin=case.get("spin", 0),
         cart=False,
         verbose=0,
     )
@@ -298,12 +317,18 @@ def check_aux(name: str, mc, mol: gto.Mole, auxbasis: dict) -> None:
 
 
 def fitted_scf(mol: gto.Mole, auxbasis: dict, mo: numpy.ndarray):
-    """An unrun DF-RHF over `auxbasis`, carrying `mo`: the CASSCF's _scf, so
-    PySCF's gradient builds its J and K over the same fit as the energy."""
-    mf = scf.RHF(mol).density_fit(auxbasis=auxbasis)
+    """An unrun DF-RHF over `auxbasis`, carrying `mo` and its occupations
+    (an open shell's singly occupied too): the CASSCF's _scf, so PySCF's
+    gradient builds its J and K over the same fit as the energy. The RHF
+    class even for an open shell, whose ROHF would take PySCF's gradient
+    through its ROHF classes, which `only` does not mask: the CASSCF's
+    gradient reads no more of its _scf than the fit, h and S."""
+    mf = scf.hf.RHF(mol).density_fit(auxbasis=auxbasis)
     mf.mo_coeff = mo
     mf.mo_occ = numpy.zeros(mo.shape[1])
-    mf.mo_occ[: mol.nelectron // 2] = 2
+    doubly = (mol.nelectron - mol.spin) // 2
+    mf.mo_occ[:doubly] = 2
+    mf.mo_occ[doubly : doubly + mol.spin] = 1
     return mf
 
 
@@ -637,7 +662,7 @@ def case_reference(case: dict) -> dict:
     nelecas, ncas = case["cas"]
     mol = molecule(case)
     auxbasis, aux_provenance = aux_basis(case, mol)
-    mf = scf.RHF(mol)
+    mf = (scf.RHF if mol.spin == 0 else scf.ROHF)(mol)
     mf.conv_tol = 1e-14
     mf.conv_tol_grad = 1e-11
     mf.max_cycle = 200
@@ -682,6 +707,7 @@ def case_reference(case: dict) -> dict:
         "basis": case["basis"],
         "aux_basis": aux_provenance,
         "charge": 0,
+        "multiplicity": int(mol.spin) + 1,
         "atoms": [
             {"symbol": symbol, "z": gto.charge(symbol), "coord": list(coord)}
             for symbol, coord in case["atoms"]

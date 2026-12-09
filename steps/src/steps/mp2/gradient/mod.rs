@@ -26,6 +26,7 @@ use fb_integrals::df_eri::EriManager;
 use super::orbitals_of;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::registry::{Entry, Table};
+use crate::steps::gradient::terms;
 
 mod density;
 mod df;
@@ -86,12 +87,6 @@ fn slab_len(shared: &Shared, (o, v): (usize, usize), copies: usize, what: &str) 
 fn dim<S: Step<MainBus>>(n: usize) -> Result<i32> {
     i32::try_from(n)
         .map_err(|_| Error::unsupported(format!("{}: {n} is past a gemm's dimension", S::NAME)))
-}
-
-/// Whether the plan splits the gradient's terms: `[gradient] terms`, false
-/// with no `[gradient]` (a caller's own `Dag`).
-fn terms(config: &Config) -> bool {
-    config.written::<crate::GradientStep>() && config.options::<crate::GradientStep>().terms
 }
 
 /// Setup's refusal of step `S`'s write (`writes`) or load beside

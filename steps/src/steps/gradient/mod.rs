@@ -93,6 +93,14 @@ pub(crate) const RECORD: &str = "gradient.json";
 /// The gradient's file, `n_atom × 3`.
 pub(crate) const FILE: &str = "gradient.npy";
 
+/// Whether the plan splits the gradient's terms: `[gradient] terms`, false
+/// with no `[gradient]` (a caller's own `Dag`). The one reading of the key
+/// by the gradients whose sum step has a table of its own, MP2's and the
+/// CASSCF's.
+pub(crate) fn terms(config: &crate::bus::Config) -> bool {
+    config.written::<sum::GradientStep>() && config.options::<sum::GradientStep>().terms
+}
+
 /// The largest `|g_i|` and the root mean square of `g`.
 fn largest_and_rms(g: &[f64]) -> (f64, f64) {
     let largest = g.iter().fold(0.0_f64, |m, v| m.max(v.abs()));

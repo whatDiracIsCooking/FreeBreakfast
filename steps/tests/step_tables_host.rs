@@ -602,6 +602,10 @@ fn a_run_is_its_tables() {
         ("casci", format!("{scf} casci")),
         ("casscf", format!("{scf} casscf")),
         ("casscf_dw", format!("{scf} casscf")),
+        (
+            "casscf_gradient",
+            format!("{scf} casscf casscf_df_gradient casscf_gradient"),
+        ),
         ("casscf_sa", format!("{scf} casscf")),
         ("conventional_rhf", scf.to_owned()),
         ("conventional_rohf", scf.to_owned()),

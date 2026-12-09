@@ -48,8 +48,9 @@ T_Q,xp = (C_occᵀ B_Q C)_xp     T^w = T, n_aux × n_occ × n_mo; T its occupied
 fit(A) = L⁻ᵀ A                 d_X = fit(B vec X), X's fitted Coulomb vector
 ```
 
-T is `EriManager::transform` at C_occ against C, the layout of
-[`mp2_gradient.md`](mp2_gradient.md), "The store": `(Q, x, p)` at
+T is `EriManager::transform` of C by C_occ, `transform(C, C_occ)` (the
+call's first factor C, its second C_occ), which lays it out as
+[`mp2_gradient.md`](mp2_gradient.md), "The store", does: `(Q, x, p)` at
 `Q + n_aux (x + n_occ p)`. Every gradient is `n_atom × 3`, hartree/bohr.
 
 ### The functional
@@ -353,10 +354,11 @@ functional they build comes from the plan, not from a key of their own.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `calculation = "casscf_gradient"` | | The gradient of one root |
+| `[casscf]` with `[gradient]` | | The gradient of one root (built, #3087): the flat property table requests the CASSCF's gradient ([`step.tmp.md`](step.tmp.md), "Targets and intermediates"); a `[casscf] nroots` past one or a `dynamic_weights_beta` is `Unsupported` naming the key until the state-averaged chain is built (#3088) |
 | `calculation = "casscf_nac"` | | The coupling between two roots |
 | `[gradient] root` | 0 | The root; past the last is `InvalidConfig`, and given under another calculation it is refused at its line |
-| `[gradient] terms`, `load`, `write` | | As the RHF gradient reads them ([`gradient.md`](gradient.md), "Config") |
+| `[gradient] terms` | false | As the RHF gradient reads it ([`gradient.md`](gradient.md), "Config"): `gradient.json` holds the five terms, `kinetic`, `potential`, `overlap`, `two_electron` and `nuclear_repulsion`, beside their sum |
+| `[casscf_df_gradient]`, `[casscf_gradient]` `load`, `write` | off; on | Each step's files ([`step_files.md`](step_files.md), "Files"); `[gradient] load` and `write` beside `[casscf]` are refused, as beside `[mp2]`, since the files are `[casscf_gradient]`'s |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's absolute bound on its true residual, before a coupling's gap scaling; not positive is `InvalidConfig` |
 | `[nac] states` | (required) | `[I, J]`, bra and ket; equal, missing or past the last root is `InvalidConfig` naming the key |
 | `[nac] mult_ediff` | false | "The coupling" |
@@ -364,7 +366,8 @@ functional they build comes from the plan, not from a key of their own.
 
 A coupling under fewer than two roots is refused. The multiplicity
 refusal of `"gradient"` does not apply: the RDMs are spin-summed and an
-ROHF start is taken. `gradient.json` gains `root`, the weights, ‖g‖, the
+ROHF start is taken. `gradient.json` holds the root's `energy` and the
+CASSCF's `gradient_norm` (‖g‖) beside the gradient (#3087), and gains `root`, the weights, ‖g‖, the
 response's residual and products, and with dynamic weights β and v;
 `nac.npy` and `nac.json` are the coupling's. Each file and its load are
 [`step_files.md`](step_files.md)'s, added by the step's issue.
@@ -376,14 +379,15 @@ In doubles. `dim` is the CI's determinant count.
 | Step | On the host | On gpu0 |
 |---|---|---|
 | `casscf_response` | Θ, `nroots²`; with dynamic weights M and the LU, `nroots²` | z_o, n_pairs, and z_c, `nroots · dim`, a root's each with dynamic weights; one H̃ product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds") and the CG's four vectors of n_pairs |
-| `casscf_df_gradient` | T^w and the store, `n_aux n_occ n_mo` each (`n_occ²` without the response), charged and refused past the host cap; W_PQ, `n_aux²`; five fitted vectors | the transform's and pass two's batches in the ERI buffer; the pairs' densities, D, W, F, F_L and C̃, `n_ao²` each |
+| `casscf_df_gradient` | T^w and the store, `n_aux n_occ n_mo` each (`n_occ²` without the response), charged and refused past the host cap; W_PQ, `n_aux²`; D and W read back, `n_ao²` each; the fitted vectors, pinned; with the response F^A, F̄, F_L and R, `n_mo²` each, formed from F^I, ppaa and papa | the transform's and pass two's batches in the ERI buffer; the active-space integrals at the solution, ppaa and papa `n_mo² n_act²` each, γ and Γ, and F^I, F^A and F, `n_mo²` each; the pairs' densities, D and W, `n_ao²` each; with the response its densities and their J/K sums, `n_ao²` each, and the left factors `2 C̃_core` and `C̃_act γ̄`, `n_ao n_occ` each: C̃ itself is never formed |
 | `casscf_gradient`, `casscf_nac` | the terms, `3 n_atom` each; D and W, `n_ao²` | nothing |
 
 The `eri` step makes the ERI buffer at the largest least of the plan's
 calls: the transform at `n_occ` by `n_mo`, the fitted Coulomb vector, the
 fit's column of the store and its partner, and pass two at k = `n_mo`
-(`n_occ` for one root), so a too-small `[eri] mem_per_gpu` is refused
-naming the key before the SCF runs.
+(`n_occ` for one root), beside the active-space integrals' and the Fock's
+J/K pass at the solution, so a too-small `[eri] mem_per_gpu` is refused
+naming the key before the SCF runs (`casscf_df_gradient`'s demand, #3087).
 
 ## The bars
 

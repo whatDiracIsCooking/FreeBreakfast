@@ -12,8 +12,8 @@
 //! - `start = "input"` with no `input`, beside `load`, and with its files
 //!   missing, each `InvalidConfig` naming the key.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
-//! - A property table under `[casscf]`, which implements none,
-//!   `InvalidConfig` naming the property and the method.
+//! - A property table under `[casscf]` it does not implement, its
+//!   Hessian, `InvalidConfig` naming the property and the method.
 
 mod common;
 
@@ -170,17 +170,17 @@ fn the_conventional_eri_is_refused_naming_the_key() {
     );
 }
 
-/// A property table under `[casscf]`, which implements none, is refused
-/// naming the property and the method.
+/// A property table under `[casscf]` that it does not implement, its
+/// Hessian, is refused naming the property and the method.
 #[test]
 fn a_property_of_the_casscf_is_refused() {
     let error = refused(
-        "[gradient]",
-        dry("", FITTED, "[casscf]\nncas = 4\nnelecas = 4\n[gradient]\n"),
+        "[hessian]",
+        dry("", FITTED, "[casscf]\nncas = 4\nnelecas = 4\n[hessian]\n"),
     );
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
-        error.message.contains("[gradient]") && error.message.contains("casscf"),
+        error.message.contains("[hessian]") && error.message.contains("casscf"),
         "{error}"
     );
 }
