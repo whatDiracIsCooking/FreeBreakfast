@@ -1,0 +1,44 @@
+{
+  "atoms": [
+    {
+      "symbol": "O",
+      "coord": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "symbol": "H",
+      "coord": [
+        1.43,
+        0.21,
+        -1.07
+      ]
+    },
+    {
+      "symbol": "H",
+      "coord": [
+        -1.38,
+        0.35,
+        -1.12
+      ]
+    }
+  ],
+  "basis": "cc-pvdz",
+  "aux_basis": "cc-pvdz-jkfit",
+  "nao": 24,
+  "naux": 116,
+  "nmo": 24,
+  "ncore": 1,
+  "ncas": 6,
+  "e_core": -52.10092204800516,
+  "e_nuc": 9.220395019202632,
+  "c": "active_space_h2o_c.npy",
+  "h": "active_space_h2o_h.npy",
+  "h_eff": "active_space_h2o_h_eff.npy",
+  "eri": "active_space_h2o_eri.npy",
+  "ppaa": "active_space_h2o_ppaa.npy",
+  "papa": "active_space_h2o_papa.npy",
+  "provenance": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/active_integrals_reference.py"
+}
