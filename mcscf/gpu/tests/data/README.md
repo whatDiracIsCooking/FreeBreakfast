@@ -12,6 +12,7 @@ names a file's generator and its command, run from the checkout root.
 | `relaxed_hessian_device_fd.json` | `tests/relaxed_hessian_device.rs`: the central difference of the corrected gradient, the CI re-solved at each point, along two unit directions at `casscf_stretched.json`'s `h2o_631g_sa3` and `h2o_631g_sa2_unequal` minima, and g there, its guard | `tests/relaxed_hessian_device.rs`'s `writes_the_difference_references` (`tests/common/fd.rs`'s command): `FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test relaxed_hessian_device -- --include-ignored --exact writes_the_difference_references --test-threads=1` |
 | `casscf_gradient.json` | The fixed-weight gradient and Z-vector tests (`tests/gradient_device.rs`, `tests/zvector_device.rs`, `tests/lagrangian_device.rs`): PySCF's `df.grad.casscf` terms on H₂O and the skew H₂O, and `df.grad.sacasscf`'s on both roots of H₂CO SA-2 with each root's `Lvec`; `fb-steps`' `tests/casscf_gradient_device.rs`: the H₂O case and CH₂'s triplet through `[casscf]` with `[gradient]` | `tools/emit/casscf_gradient_reference.py`, carried from `cpp-final:tools/emit/casscf_gradient_reference.py`, which checks its energies against `casscf_df.json`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_gradient_reference.py` |
 | `dw_casscf.json` | `tests/dw_solve_device.rs`: the dynamically weighted H₂CO CAS(4,3) at β = 3 and 10 Eh⁻¹ from `casscf_start.json`'s `h2co_ccpvdz_sa2` start, each root's energy (1e-8) and the weights (1e-6) | `tools/emit/dw_casscf_reference.py`, PySCF's fixed-weight DF state average in an outer loop setting the weights from its roots until none moves by 1e-10, each solve polished by `casscf_gradient_reference.py`'s Newton steps over its fitted `_scf`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_reference.py` |
+| `dw_casscf_derivatives.json`, `dw_casscf_derivatives_beta<β>_c.npy` | The dynamically weighted gradient and coupling tests: the skew H₂CO CAS(4,3), two singlets, at β = 3 and 10 Eh⁻¹, its fixed point (orbitals, signed CI, energies, weights) and, along one committed unit displacement, each root's d · ∇E_I and the pair's d · d_IJ by five-point differences, each with its error estimate | `tools/emit/dw_casscf_derivative_reference.py`, differences over `dw_casscf_reference.py`'s outer loop, the overlaps by `casscf_nac_reference.py`'s `finite_difference`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_derivative_reference.py` |
 | `casscf_stretched.json`, `casscf_stretched_<case>_{c,ci}.npy`, `casscf_stretched_<case>_root<I>_z_{orb,ci,theta}.npy` | The Z-vector and SA gradient tests (`tests/zvector_device.rs`, `tests/lagrangian_device.rs`): the stretched water's exact gradients and z where PySCF has no method (unequal weights, Θ at three roots) | `tools/emit/casscf_stretched_reference.py`, cut down from `cpp-final:tools/emit/casscf_hessian_reference.py` to the gradient: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py` |
 | `casscf_nac.json`, `casscf_nac_<case>_c.npy` | The fixed-weight coupling tests (`tests/nac_device.rs`: every ordered pair's transition terms, g^(IJ), h_IJ, `trans_1` and `csf` of H₂CO SA-2 and the skew SA-3, the latter solved from the unequal case's `c`): PySCF's DF couplings and their pieces (numerator, CSF term, `grad_elec_active`, `gen_g_hop_active`'s orbital vector, z) for every ordered pair of H₂CO SA-2 and the skew H₂CO SA-3 at equal weights, and the skew SA-3 at (0.5, 0.3, 0.2)'s directional couplings by the overlaps' difference, with its orbitals, CI and energies | `tools/emit/casscf_nac_reference.py`, carried from `cpp-final:tools/emit/casscf_nac_reference.py` over `casscf_gradient_reference.py`'s CASSCF: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_nac_reference.py` |
 
@@ -22,6 +23,9 @@ group) reruns both against the committed files: energies 1e-9 hartree,
 gradients 1e-8 hartree/bohr, z 1e-7 in magnitude.
 `tests/pytest/test_casscf_nac_reference.py` does the same for
 `casscf_nac.json`: energies 1e-9 hartree, couplings 1e-8 bohr⁻¹.
+`tests/pytest/test_dw_casscf_derivative_reference.py` does the same for
+`dw_casscf_derivatives.json`: energies and weights 1e-9, the directional
+derivatives 1e-6.
 
 ## `casscf_gradient.json`
 
@@ -190,3 +194,36 @@ s_JI| of the differences, 1e-6). As written: `finite_difference` 2.4e-9
 `antisymmetry` 2.6e-12. A rerun reproduces the C++ tree's couplings to
 8.8e-11 bohr⁻¹; its `b` and `z` agree in magnitude to 2.8e-9 (an
 orbital's sign is free between runs).
+
+## `dw_casscf_derivatives.json`
+
+The dynamically weighted DF-CASSCF (docs/casscf_gradient.md, "Dynamic
+weights") of `casscf_nac.json`'s skew H₂CO (C₁, nothing vanishes by
+symmetry), CAS(4,3), two singlets, cc-pVDZ over `cc-pVDZ-JKFIT`, at β = 3
+and 10 Eh⁻¹. PySCF has no dynamically weighted method, so every number is
+a difference over `dw_casscf_reference.py`'s outer loop (the fixed-weight
+state average restarted with the sech² weights of its roots until none
+moves by 1e-10, each solve polished to |g| < 1e-10).
+
+Top level: `name`, `from`, `basis`, `aux_basis`, `atoms`, `electrons`,
+`nao`, `nmo`, `ncore`, `ncas`, `nelecas` as `casscf_nac.json`'s,
+`direction` (the unit displacement d, n_atom × 3: `casscf_nac.json`'s
+unequal case's), `step` (bohr) and `cases`, one per β:
+
+| Key | Meaning |
+|---|---|
+| `beta`, `weights`, `energies`, `energy` | The fixed point at R₀: the weights of its last solve (the sech² weights of `energies` to 1e-10), each root's energy and the weighted one |
+| `gradient_norm`, `outer_iterations` | \|g\| at R₀ and the loop's iterations |
+| `orbitals`, `ci`, `arrays` | As `casscf_nac.json`'s unequal case: canonical orbitals, the CI signed by its rule, `c` in the tree's AO order and normalization |
+| `gradient` | Per `root`: `directional` (d · ∇E_I, the five-point difference of E_I over the displaced fixed points), `three_point`, `error_estimate` |
+| `couplings` | Per ordered pair: `bra`, `ket`, `energy_gap`, `directional` (d · d_IJ, the five-point difference of ⟨I(R₀)\|J(R₀ + h d)⟩, each displaced root phased to its own at R₀), `three_point`, `error_estimate` |
+| `displaced` | Per k = −2, −1, 1, 2: the fixed point at R₀ + k h d (`energies`, `weights`, `gradient_norm`, `outer_iterations`) |
+| `checks` | `two_start` (mc1step's and mc2step's loops' energies and weights, 1e-9), `gradient_error`, `coupling_error` (the worst estimate, 1e-6), `antisymmetry` (\|s_01 + s_10\|, 1e-6), `displaced_gradient_norm` (1e-10) |
+
+Each `error_estimate` is |`directional` − `three_point`| + 1e-10 / `step`,
+the truncation's bound plus the points' error over the step; the generator
+refuses one over 1e-6. As written, at `step` 1e-3 bohr: the worst
+gradient estimate 2.5e-7 hartree/bohr and coupling estimate 3.4e-7
+bohr⁻¹ (at 5e-3, root 0's gradient at β = 3 was 2.1e-6, over the bar,
+though its five-point value moved by 2e-10), `two_start` 1e-13 and
+`antisymmetry` 1e-12. The run takes about 13 minutes at eight threads.
