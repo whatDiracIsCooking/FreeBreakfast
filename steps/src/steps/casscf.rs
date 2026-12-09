@@ -47,7 +47,9 @@ use tenants::layout;
 ///    order (`[casscf] ncas`, `nelecas` and `active`, PySCF's `sort_mo`,
 ///    0-based), as `[casci]` puts the SCF's;
 /// 2. **the loop**, [`fb_mcscf::solve`]'s, at `[casscf] nroots`,
-///    `weights`, `conv_tol`, `conv_tol_grad` and `max_cycle`: the lowest
+///    `weights` or `dynamic_weights_beta` (the weights set from the roots'
+///    energies, [`fb_mcscf::dynamic_weights`]), `conv_tol`,
+///    `conv_tol_grad` and `max_cycle`: the lowest
 ///    roots of spin S, `N_α − N_β = 2S` the molecule's, their weighted
 ///    energy made stationary in the orbitals and the CI; its stages are
 ///    the scopes of its `loop` (`integrals`, `ci`, `fock`, `step`,
@@ -120,7 +122,9 @@ impl CasscfOutput {
         &self.spin_squares
     }
 
-    /// The weights solved at, equal ones `1 / nroots` exactly.
+    /// The weights solved at, equal ones `1 / nroots` exactly; with
+    /// `dynamic_weights_beta` the final ones, the weight function of
+    /// [`Self::energies`] within the loop's 1e-8.
     #[must_use]
     pub fn weights(&self) -> &[f64] {
         &self.weights
@@ -305,7 +309,7 @@ impl Step<MainBus> for CasscfStep {
             (part(h.h(), 0, n * n), shared.e_nuc, &mut out.work),
             (sigma, response),
             (alpha, beta.unwrap_or(alpha)),
-            (&options.weights, &options.options()),
+            (&options.weights, &options.options()?),
             guess.as_ref().map(|g| part(g, 0, block)),
             (&mut out.c, &mut out.vectors),
         )?;

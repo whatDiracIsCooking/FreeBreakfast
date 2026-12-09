@@ -12,9 +12,13 @@
 //!    `min(1e-8, 1e-4 ‖g‖²)` of the last iteration's ‖g‖, held at or above
 //!    [`ci_tolerance_for`]'s floor.
 //! 3. **The RDMs, the energy and the gradient** at the weights,
-//!    `fb_ci::rdm::rdm12` and [`fock::build`].
+//!    `fb_ci::rdm::rdm12` and [`fock::build`]. With dynamic weights
+//!    ([`DynamicWeights`], `docs/casscf.md`, "Dynamic weights") the
+//!    first iteration's are set from its CI's energies before them.
 //! 4. **Convergence**: |ΔE| < `conv_tol` over the last accepted iteration
-//!    and ‖g‖ < `conv_tol_grad`, so at least two iterations. Converged on a
+//!    and ‖g‖ < `conv_tol_grad`, so at least two iterations, and with
+//!    dynamic weights the largest change of a weight the roots' energies
+//!    give over the held ones under 1e-8. Converged on a
 //!    CI looser than the floor, the CI is solved again at the same orbitals
 //!    to the floor, warm from its own roots, and the RDMs, the energy and
 //!    the gradient rebuilt over it ("The final CI"); still converged, the
@@ -32,6 +36,16 @@
 //!    `q`, which carries no factor: g and H̃ are the energy's own
 //!    derivatives in the packed pairs. A `q` under the rise's 1e-11 is the
 //!    energy's noise, and its ratio leaves the radius.
+//!
+//! **Dynamic weights are held through a macro iteration**: a trial is
+//! judged at the weights its step was taken at, and an accepted one sets
+//! them from its roots' energies, its RDMs, energy and gradient evaluated
+//! again at them (its CI kept) before the step from it. The step is over
+//! H̃ at the held weights, the weights' own dependence on the energies
+//! left out of it, so the last iterations are a fixed-point iteration in
+//! the weights. At convergence the solution is the fixed-weight state
+//! average at the held weights, which the third condition holds to the
+//! function of its energies.
 //!
 //! The C++ loop's negative-curvature cut, its level shift and its
 //! persistent subspace are not ported (`docs/casscf.md`, "The step").
@@ -75,6 +89,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpans, updated};
 use fb_recipes::LinearOperator;
 
+use crate::dynamic_weights::DynamicWeights;
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
 use crate::orbital_pairs::Pairs;
@@ -110,6 +125,11 @@ const CI_ITERATIONS: usize = 100;
 /// The preconditioner's denominator, |diag(H)|, held off zero at this.
 const DIAGONAL_FLOOR: f64 = 1e-8;
 
+/// With dynamic weights, the largest change of a weight over the last
+/// accepted iteration at convergence: the held weights against the
+/// function of the roots' energies.
+const WEIGHTS_TOL: f64 = 1e-8;
+
 /// What a solve stops at (`docs/casscf.md`, "Config"): the C++ tree's
 /// defaults.
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +142,9 @@ pub struct Options {
     /// Macro iterations, rejected ones included, before
     /// `MaxIterationsExceeded`.
     pub max_cycle: usize,
+    /// The weights set from the roots' energies at β, in place of fixed
+    /// ones; `None`, the default, fixed weights.
+    pub dynamic_weights: Option<DynamicWeights>,
 }
 
 impl Default for Options {
@@ -130,6 +153,7 @@ impl Default for Options {
             conv_tol: 1e-10,
             conv_tol_grad: 1e-6,
             max_cycle: 50,
+            dynamic_weights: None,
         }
     }
 }
@@ -143,6 +167,9 @@ pub struct Iteration {
     pub energy_change: f64,
     /// ‖g‖ at this iteration's orbitals.
     pub gradient_norm: f64,
+    /// With dynamic weights, the largest change of a weight the roots'
+    /// energies give over the held ones `energy` is at; 0 with fixed ones.
+    pub weights_change: f64,
     /// The trust radius the step from here was taken in, or, rejected,
     /// the one it was searched again in.
     pub trust_radius: f64,
@@ -182,7 +209,8 @@ pub struct Solution {
     /// Each root's γ, root r at `[r n_act², (r + 1) n_act²)`.
     pub root_gammas: Vec<f64>,
     /// The weights the average was solved at, equal ones `1 / nroots`
-    /// exactly.
+    /// exactly; with dynamic weights the held ones of the last iteration,
+    /// within 1e-8 of the function of `roots`' energies.
     pub weights: Vec<f64>,
     /// One record per macro iteration run.
     pub iterations: Vec<Iteration>,
@@ -212,18 +240,36 @@ pub fn ci_tolerance_for(conv_tol_grad: f64, energy: f64, tolerance: f64) -> f64 
 
 /// The weights of `n_roots` roots: `weights` when they are `n_roots`
 /// non-negative numbers summing to 1 within 1e-12, equal ones `1 /
-/// n_roots` when it is empty; what [`Tenants::solve`] solves at, and what
-/// a step's setup refuses by before anything is allocated.
+/// n_roots` when it is empty; what [`Tenants::solve`] starts at, and what
+/// a step's setup refuses by before anything is allocated. With `dynamic`
+/// weights `weights` must be empty, and the equal ones stand until the
+/// first CI's energies set them.
 ///
 /// ```
+/// use fb_mcscf::dynamic_weights::DynamicWeights;
 /// use fb_mcscf::solve::resolved;
-/// assert_eq!(resolved(&[], 2).unwrap(), [0.5, 0.5]);
-/// assert!(resolved(&[0.7, 0.2], 2).is_err());
+/// assert_eq!(resolved(&[], 2, None).unwrap(), [0.5, 0.5]);
+/// assert!(resolved(&[0.7, 0.2], 2, None).is_err());
+/// let dynamic = DynamicWeights::new(3.0).ok();
+/// assert!(resolved(&[0.7, 0.3], 2, dynamic).is_err());
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` for any other `weights`, naming them.
-pub fn resolved(weights: &[f64], n_roots: usize) -> Result<Vec<f64>> {
+/// `InvalidConfig` for any other `weights`, naming them, and for any
+/// `weights` beside `dynamic` ones, naming both keys.
+pub fn resolved(
+    weights: &[f64],
+    n_roots: usize,
+    dynamic: Option<DynamicWeights>,
+) -> Result<Vec<f64>> {
+    if let (false, Some(d)) = (weights.is_empty(), dynamic) {
+        return Err(Error::config(format!(
+            "mcscf: the weights {weights:?} beside dynamic_weights_beta = {}: the dynamic \
+             weights are set from the roots' energies; give one of weights and \
+             dynamic_weights_beta",
+            d.beta()
+        )));
+    }
     if weights.is_empty() {
         #[allow(clippy::cast_precision_loss, reason = "a root count")]
         let equal = 1.0 / n_roots as f64;
@@ -523,7 +569,21 @@ struct Over<'o> {
     h: Part<'o, f64>,
     e_nuc: f64,
     sets: (&'o DeviceStringSet, &'o DeviceStringSet),
-    weights: &'o [f64],
+    /// The held weights, which dynamic ones reset.
+    weights: Vec<f64>,
+    dynamic: Option<DynamicWeights>,
+}
+
+impl Over<'_> {
+    /// The largest change of a weight `energies` give over the held ones:
+    /// 0 with fixed weights.
+    fn weights_change(&self, energies: &[f64]) -> f64 {
+        self.dynamic.map_or(0.0, |d| {
+            (d.weights(energies).iter().zip(&self.weights))
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max)
+        })
+    }
 }
 
 /// A point's evaluation: the weighted energy, ‖g‖, the roots and the
@@ -536,7 +596,8 @@ struct Point {
 
 /// Where a point's CI starts.
 enum Start<'g> {
-    /// The caller's guess, or the solver's own.
+    /// The caller's guess, or the solver's own: the first point, whose
+    /// CI's energies set dynamic weights.
     Guess(Option<Part<'g, f64>>),
     /// The last roots.
     Last,
@@ -564,7 +625,8 @@ impl Tenants<'_> {
     ///
     /// # Errors
     /// `InvalidConfig` for weights that are not `n_roots` non-negative
-    /// numbers summing to 1 within 1e-12; `MaxIterationsExceeded` once
+    /// numbers summing to 1 within 1e-12, or any beside
+    /// `options.dynamic_weights` ([`resolved`]); `MaxIterationsExceeded` once
     /// `options.max_cycle` macro iterations have run; and the first error
     /// of the integrals, the CI, the Fock, the Hessians, TRAH or the
     /// rotation, or of an enqueue or a read.
@@ -605,15 +667,16 @@ impl Tenants<'_> {
         (c, vectors): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     ) -> Result<Solution> {
         let s = self.shape;
-        let weights = resolved(weights, s.roots)?;
-        let over = Over {
+        let dynamic = options.dynamic_weights;
+        let mut over = Over {
             manager,
             dims,
             basis,
             h,
             e_nuc,
             sets: (alpha, beta),
-            weights: &weights,
+            weights: resolved(weights, s.roots, dynamic)?,
+            dynamic,
         };
         let pairs = Pairs::new(s.n_mo, s.n_core, s.n_act)?;
         let (n, m) = (s.n_ao, s.n_mo);
@@ -643,8 +706,15 @@ impl Tenants<'_> {
                 1 => Start::Guess(guess.take()),
                 _ => Start::Last,
             };
-            let mut point =
-                self.point(&over, held, sigma, (&*c, e_core), tolerance, start, vectors)?;
+            let mut point = self.point(
+                &mut over,
+                held,
+                sigma,
+                (&*c, e_core),
+                tolerance,
+                start,
+                vectors,
+            )?;
             let mut ci_iterations = point.roots.iterations;
             let ci_floor = floor(if cycle == 1 {
                 point.energy
@@ -652,20 +722,31 @@ impl Tenants<'_> {
                 last_energy
             });
             let mut change = accepted.map_or(0.0, |e| point.energy - e);
-            let converged = |p: &Point, change: f64| {
+            let converged = |p: &Point, change: f64, moved: f64| {
                 accepted.is_some()
                     && change.abs() < options.conv_tol
                     && p.norm < options.conv_tol_grad
+                    && moved < WEIGHTS_TOL
             };
-            let mut done = converged(&point, change);
+            let mut moved = over.weights_change(&point.roots.energies);
+            let mut done = converged(&point, change, moved);
             // The final CI: converged on a looser CI than the floor, the CI
             // again at these orbitals to the floor, warm from these roots.
             if done && tolerance > ci_floor {
                 let start = Start::Last;
-                point = self.point(&over, held, sigma, (&*c, e_core), ci_floor, start, vectors)?;
+                point = self.point(
+                    &mut over,
+                    held,
+                    sigma,
+                    (&*c, e_core),
+                    ci_floor,
+                    start,
+                    vectors,
+                )?;
                 ci_iterations += point.roots.iterations;
                 change = accepted.map_or(0.0, |e| point.energy - e);
-                done = converged(&point, change);
+                moved = over.weights_change(&point.roots.energies);
+                done = converged(&point, change, moved);
                 log::debug!(
                     "mcscf: macro {cycle}: the final CI from {tolerance:.1e} to {ci_floor:.1e}: \
                      E {:.12} |g| {:.3e}",
@@ -678,6 +759,7 @@ impl Tenants<'_> {
                 energy: point.energy,
                 energy_change: change,
                 gradient_norm: point.norm,
+                weights_change: moved,
                 trust_radius: radius,
                 ci_iterations,
                 micro_iterations: 0,
@@ -716,7 +798,6 @@ impl Tenants<'_> {
                 radius = updated(radius, &s_last, ratio);
                 record.trust_radius = radius;
             }
-            accepted = Some(point.energy);
             if done {
                 record.jk_passes = manager.passes() - passes;
                 iterations.push(record);
@@ -730,11 +811,24 @@ impl Tenants<'_> {
                     sigma,
                     (alpha, beta),
                     point,
-                    weights,
+                    over.weights,
                     iterations,
                     vectors,
                 );
             }
+            // Dynamic weights set from the accepted roots, and the point
+            // at them: the step from here, and the next trial, are at them.
+            if let Some(d) = over.dynamic {
+                over.weights = d.weights(&point.roots.energies);
+                point = self.evaluate(&over, held, (&*c, e_core), point.roots, vectors)?;
+                log::debug!(
+                    "mcscf: macro {cycle}: the weights {:?}, moved {moved:.3e}: E {:.12} |g| {:.3e}",
+                    over.weights,
+                    point.energy,
+                    point.norm
+                );
+            }
+            accepted = Some(point.energy);
             held.gpu(GPU0)
                 .stream()
                 .copy_device(&mut self.c_accepted, &part(&*c, 0, n * m))?;
@@ -749,8 +843,9 @@ impl Tenants<'_> {
             record.jk_passes = manager.passes() - passes;
             iterations.push(record);
             log::info!(
-                "mcscf: macro {cycle:3}  E = {:.12}  dE = {change:+.3e}  |g| = {:.3e}  ci {}  \
-                 micro {}  Hx {products}  step {:.3e} in {radius:.3e}, predicting {:+.3e}",
+                "mcscf: macro {cycle:3}  E = {:.12}  dE = {change:+.3e}  |g| = {:.3e}  dw = \
+                 {moved:.1e}  ci {}  micro {}  Hx {products}  step {:.3e} in {radius:.3e}, \
+                 predicting {:+.3e}",
                 point.energy,
                 point.norm,
                 ci_iterations,
@@ -812,14 +907,14 @@ impl Tenants<'_> {
         Ok(e_core)
     }
 
-    /// The CI at `c` to `tolerance` from `start` into `vectors`, then the
-    /// weighted RDMs, the Fock matrices, the energy and g, and ‖g‖ read.
-    /// [`Start::Last`] copies the roots in `vectors` into the start's
-    /// tenant first.
+    /// The CI at `c` to `tolerance` from `start` into `vectors`, then
+    /// [`Self::evaluate`]. [`Start::Last`] copies the roots in `vectors`
+    /// into the start's tenant first; [`Start::Guess`] sets dynamic
+    /// weights from the CI's energies.
     #[allow(clippy::too_many_arguments, reason = "the point and its CI")]
     fn point(
         &mut self,
-        over: &Over<'_>,
+        over: &mut Over<'_>,
         held: &mut Held<'_>,
         sigma: &Sigma,
         (c, e_core): (&impl DeviceSlice<f64>, f64),
@@ -827,12 +922,46 @@ impl Tenants<'_> {
         start: Start<'_>,
         vectors: &mut impl DeviceSliceMut<f64>,
     ) -> Result<Point> {
+        let block = self.shape.dim * self.shape.roots;
+        let first = matches!(start, Start::Guess(_));
+        let start = match start {
+            Start::Guess(guess) => guess,
+            Start::Last => {
+                let last = &mut self.start;
+                (held.gpu(GPU0).stream()).copy_device(last, &part(&*vectors, 0, block))?;
+                Some(part(&*last, 0, block))
+            }
+        };
+        let ci = scope!("ci");
+        let roots = self.solving.solve(
+            held,
+            sigma,
+            over.sets,
+            (tolerance, CI_ITERATIONS),
+            start,
+            &mut part_mut(vectors, 0, block),
+        )?;
+        drop(ci);
+        if let (true, Some(d)) = (first, over.dynamic) {
+            over.weights = d.weights(&roots.energies);
+        }
+        self.evaluate(over, held, (c, e_core), roots, vectors)
+    }
+
+    /// The weighted RDMs of `roots`, in `vectors`, at the held weights,
+    /// the Fock matrices, the energy and g at `c`, and ‖g‖ read.
+    fn evaluate(
+        &mut self,
+        over: &Over<'_>,
+        held: &mut Held<'_>,
+        (c, e_core): (&impl DeviceSlice<f64>, f64),
+        roots: Roots,
+        vectors: &impl DeviceSlice<f64>,
+    ) -> Result<Point> {
         let s = self.shape;
         let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
         let block = s.dim * s.roots;
         let Tenants {
-            solving,
-            start: last,
             integrals,
             ppaa,
             papa,
@@ -844,31 +973,14 @@ impl Tenants<'_> {
             h_gradient,
             ..
         } = self;
-        let start = match start {
-            Start::Guess(guess) => guess,
-            Start::Last => {
-                (held.gpu(GPU0).stream()).copy_device(last, &part(&*vectors, 0, block))?;
-                Some(part(&*last, 0, block))
-            }
-        };
-        let ci = scope!("ci");
-        let roots = solving.solve(
-            held,
-            sigma,
-            over.sets,
-            (tolerance, CI_ITERATIONS),
-            start,
-            &mut part_mut(vectors, 0, block),
-        )?;
-        drop(ci);
         let _scope = scope!("fock");
         let (mut gamma, mut gamma2) = split_at_mut(gammas, a * a);
         rdm::rdm12(
             held.gpu(GPU0),
             over.sets,
             CiLayout::Full,
-            over.weights,
-            &part(&*vectors, 0, block),
+            &over.weights,
+            &part(vectors, 0, block),
             &mut gamma,
             &mut gamma2,
             rdm,
@@ -955,7 +1067,11 @@ impl Tenants<'_> {
             held,
             (sigma, response),
             over.sets,
-            (&point.roots.energies, over.weights, part(vectors, 0, block)),
+            (
+                &point.roots.energies,
+                &over.weights,
+                part(vectors, 0, block),
+            ),
             (
                 part(&fock.inactive, 0, m * m),
                 part(&into.ppaa, 0, m * m * a2),
@@ -1247,10 +1363,10 @@ mod tests {
     /// equal ones, `1 / n_roots` exactly.
     #[test]
     fn the_weights_are_refused_unless_an_average() {
-        assert_eq!(resolved(&[], 3).unwrap(), [1.0 / 3.0; 3]);
-        assert_eq!(resolved(&[0.7, 0.3], 2).unwrap(), [0.7, 0.3]);
-        assert_eq!(resolved(&[1.0, 0.0], 2).unwrap(), [1.0, 0.0]);
-        assert!(resolved(&[0.5, 0.5 + 0.5e-12], 2).is_ok());
+        assert_eq!(resolved(&[], 3, None).unwrap(), [1.0 / 3.0; 3]);
+        assert_eq!(resolved(&[0.7, 0.3], 2, None).unwrap(), [0.7, 0.3]);
+        assert_eq!(resolved(&[1.0, 0.0], 2, None).unwrap(), [1.0, 0.0]);
+        assert!(resolved(&[0.5, 0.5 + 0.5e-12], 2, None).is_ok());
         for (weights, roots) in [
             (&[0.5, 0.5][..], 3),
             (&[1.0][..], 2),
@@ -1258,10 +1374,24 @@ mod tests {
             (&[0.5, 0.5 + 2e-12][..], 2),
             (&[f64::NAN, 1.0][..], 2),
         ] {
-            let e = resolved(weights, roots).expect_err("refused");
+            let e = resolved(weights, roots, None).expect_err("refused");
             assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
             assert!(e.message.contains("weights"), "{e}");
         }
+    }
+
+    /// Dynamic weights start equal, and any `weights` beside them is
+    /// refused, naming both keys.
+    #[test]
+    fn weights_beside_dynamic_ones_are_refused() {
+        let dynamic = DynamicWeights::new(10.0).ok();
+        assert_eq!(resolved(&[], 2, dynamic).unwrap(), [0.5, 0.5]);
+        let e = resolved(&[0.5, 0.5], 2, dynamic).expect_err("refused");
+        assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
+        assert!(
+            e.message.contains("weights") && e.message.contains("dynamic_weights_beta"),
+            "{e}"
+        );
     }
 
     /// The CI's floor: the CI's own at the default `conv_tol_grad`,

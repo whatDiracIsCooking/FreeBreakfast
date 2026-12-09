@@ -7,7 +7,8 @@
 //! - A `nelecas` and multiplicity that do not fit `ncas`, `InvalidConfig`
 //!   naming `[casscf] nelecas`, at setup, before anything is allocated.
 //! - `weights` that are no average, `InvalidConfig` naming `[casscf]
-//!   weights`, and the loop's bars out of range.
+//!   weights`, `dynamic_weights_beta` not above 0, and the loop's bars out
+//!   of range; `dynamic_weights_beta` beside `weights`, naming both.
 //! - `start = "input"` with no `input`, beside `load`, and with its files
 //!   missing, each `InvalidConfig` naming the key.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
@@ -93,12 +94,35 @@ fn the_weights_and_the_bars_are_refused_naming_the_key() {
         ("conv_tol_grad = -1e-6\n", "[casscf] conv_tol"),
         ("max_cycle = 0\n", "max_cycle"),
         ("nroots = 0\n", "[casscf] nroots"),
+        (
+            "dynamic_weights_beta = 0.0\n",
+            "[casscf] dynamic_weights_beta",
+        ),
+        (
+            "dynamic_weights_beta = -3.0\n",
+            "[casscf] dynamic_weights_beta",
+        ),
     ];
     for (keys, want) in cases {
         let error = refused(keys, dry("", FITTED, &format!("{space}{keys}")));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(error.message.contains(want), "{error}");
     }
+}
+
+/// `dynamic_weights_beta` beside `weights` is refused at setup, a config
+/// error naming both keys; alone it plans and budgets dry.
+#[test]
+fn dynamic_weights_beside_weights_are_refused_naming_both_keys() {
+    let space = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\ndynamic_weights_beta = 3.0\n";
+    let both = format!("{space}weights = [0.7, 0.3]\n");
+    let error = refused("both", dry("", FITTED, &both));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.contains("weights") && error.message.contains("dynamic_weights_beta"),
+        "{error}"
+    );
+    dry("", FITTED, space).unwrap();
 }
 
 /// `start = "input"` is refused with no `input`, beside `load`, and with

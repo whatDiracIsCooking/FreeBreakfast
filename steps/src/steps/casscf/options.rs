@@ -3,6 +3,7 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, resolved};
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,11 @@ pub struct CasscfTable {
     /// The roots' weights, `nroots` non-negative numbers summing to 1
     /// within 1e-12; empty, the default, equal ones.
     pub weights: Vec<f64>,
+    /// β of the dynamic weights, Eh⁻¹, above 0: each root's weight
+    /// sech²(β (E_r − E_0)) normalized, set from the roots' energies
+    /// ([`DynamicWeights`]; `docs/casscf.md`, "Dynamic weights"). Absent,
+    /// the default, the weights are fixed; refused beside `weights`.
+    pub dynamic_weights_beta: Option<f64>,
     /// |ΔE| of the weighted energy at convergence, hartree, above 0.
     /// Default 1e-10.
     pub conv_tol: f64,
@@ -97,6 +103,7 @@ impl Default for CasscfTable {
             active: Vec::new(),
             nroots: 1,
             weights: Vec::new(),
+            dynamic_weights_beta: None,
             conv_tol: loop_options.conv_tol,
             conv_tol_grad: loop_options.conv_tol_grad,
             max_cycle: loop_options.max_cycle,
@@ -127,12 +134,24 @@ impl CasscfTable {
     }
 
     /// The loop's options.
-    pub(crate) fn options(&self) -> Options {
-        Options {
+    ///
+    /// # Errors
+    /// [`DynamicWeights::new`]'s, for a `dynamic_weights_beta` setup
+    /// refuses first.
+    pub(crate) fn options(&self) -> Result<Options> {
+        Ok(Options {
             conv_tol: self.conv_tol,
             conv_tol_grad: self.conv_tol_grad,
             max_cycle: self.max_cycle,
-        }
+            dynamic_weights: self.dynamic_weights()?,
+        })
+    }
+
+    /// `dynamic_weights_beta`'s weights, if given.
+    fn dynamic_weights(&self) -> Result<Option<DynamicWeights>> {
+        self.dynamic_weights_beta
+            .map(DynamicWeights::new)
+            .transpose()
     }
 }
 
@@ -156,8 +175,9 @@ impl Table for CasscfTable {
 
     /// Where the document wrote `[casscf]`: refuse a space that does not
     /// fit the SCF ([`Space::new`]), `nroots` of 0 or past the
-    /// determinants of the space, `weights` not an average
-    /// ([`resolved`]), `conv_tol` or `conv_tol_grad` not above 0,
+    /// determinants of the space, `weights` not an average or beside
+    /// `dynamic_weights_beta` ([`resolved`]), `dynamic_weights_beta` not
+    /// above 0 ([`DynamicWeights::new`]), `conv_tol` or `conv_tol_grad` not above 0,
     /// `max_cycle` of 0, and `start = "input"` beside `load`, with no
     /// `input` or with a file of it missing or of another shape;
     /// `InvalidConfig` naming the key.
@@ -183,7 +203,11 @@ impl Table for CasscfTable {
                 ),
             ));
         }
-        resolved(&self.weights, self.nroots).map_err(|e| refused("weights", format!(": {e}")))?;
+        let dynamic = self
+            .dynamic_weights()
+            .map_err(|e| refused("dynamic_weights_beta", format!(": {e}")))?;
+        resolved(&self.weights, self.nroots, dynamic)
+            .map_err(|e| refused("weights", format!(": {e}")))?;
         let positive = |x: f64| x.is_finite() && x > 0.0;
         if !positive(self.conv_tol) || !positive(self.conv_tol_grad) || self.max_cycle == 0 {
             return Err(refused(

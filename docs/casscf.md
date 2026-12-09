@@ -363,13 +363,38 @@ energies (Deskevich, Nesbitt and Werner, J. Chem. Phys. 120, 7281 (2004)):
 w_r = sech²(β (E_r − E_0)) / Σ_s sech²(β (E_s − E_0))
 ```
 
-E_0 the lowest root's, the function in one place in `fb-mcscf`. The
-weights are held through a macro iteration, so a trial is judged at the
-weights its step was taken at, and set from the new roots after each
-accepted one; the step is over H̃ at the held weights, the weights' own
-derivative left out of it. Convergence adds a third condition: the
-weights' largest change over the last accepted iteration under 1e-8.
-Refused beside `weights`, and at β ≤ 0 (#3076).
+E_0 the lowest root's, the function in one place in `fb-mcscf`
+(`fb_mcscf::dynamic_weights`). The first iteration's weights are set from
+its CI's energies. The weights are held through a macro iteration, so a
+trial is judged at the weights its step was taken at, and set from the
+new roots after each accepted one, the RDMs, the energy and g evaluated
+again at them (the CI kept) before the step; the step is over H̃ at the
+held weights, the weights' own derivative left out of it, so the last
+iterations are a fixed-point iteration in the weights. Convergence adds a
+third condition: the weights' largest change over the last accepted
+iteration under 1e-8. The solution is the fixed-weight state average at
+the held weights, which `casscf.json` writes. Refused beside `weights`,
+and at β ≤ 0 (#3076).
+
+The reference is PySCF's density-fitted fixed-weight state average in an
+outer loop that resets the weights from its roots and restarts from its
+last orbitals until no weight moves by 1e-10
+(`tools/emit/dw_casscf_reference.py`), other code reaching the same fixed
+point: each root's energy at 1e-8 hartree, the weights at 1e-6 (a weight
+moves by at most β times a root energy's error, 1e-7 at β = 10, with a
+decade over it), and the final weights the function of the final
+energies at 1e-8.
+
+The fixed-point iteration converges at the rate the weights' response to
+the energies sets, so a large β takes more macro iterations
+(`mcscf/gpu/tests/dw_solve_device.rs`, H₂CO CAS(4,3), two singlets,
+cc-pVDZ, `conv_tol_grad` 1e-9, the RTX 3080, CUDA):
+
+| Weights | Macro | Hx | J/K passes |
+|---|---|---|---|
+| Fixed, [0.5, 0.5] | 9 | 25 | 100 |
+| β = 3 Eh⁻¹, w → (0.550, 0.450) | 9 | 25 | 108 |
+| β = 10 Eh⁻¹, w → (0.892, 0.108) | 17 | 60 | 223 |
 
 ## What a run writes
 
