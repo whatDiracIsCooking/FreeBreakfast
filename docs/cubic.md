@@ -838,6 +838,49 @@ terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
 30,261 syncs), from 1,832 s; E1's derivative J/K 999 s; the step 1,659 s
 ("Open", on `cubic_response`'s run).
 
+#3044 split E1's derivative J/K, the release binary at aa646967 plus its
+`debug` line, flushed as the call carries each run's block of left
+factors, on one RTX A6000 under its lock on 2026-12-09, at the keys of
+#3025 with the key unset, the Hessian's chain loaded from #3025's seeded
+files, the run under `nsys` (CUDA and cuBLAS traced) and stopped once
+`cubic_response` ended. Its groups were #3025's again: E0's fit terms
+653.2 s, E1's derivative J/K **996.6 s** (2,488 syncs, 171.7 s blocked).
+Every run of one atom carries all 114 left factors in one block, so the
+walk forms X once a run, 38 walks in all. The kernels in E1's window:
+
+| gly5, E1's derivative J/K, `[eri] mem_per_gpu` unset | Kernel time | Launches |
+|---|---|---|
+| The walk: `ssxeri3` | 3.95 s | 2,344 |
+| The sums: the gemms over 2 ms, the run atom's own aux block's K terms (`Xᵀ Zb`, `E Zv`, `n_ao × n_ao` over `n_blk n_ao`) and the largest `[l on A]` | 739.1 s | 53,453 |
+| The sums: the gemms of 0.2 to 2 ms, the `[m on A]` and `[l on A]` terms of the blocks outside the run, Zb and Zv | 192.1 s | 678,865 |
+| The sums: the smaller gemms, `V_y`'s among them | 9.3 s | 77,700 |
+| The transposes into E, the scalings and split-K's reductions | 11.8 s | 575,004 |
+| Every kernel, of the window's 996.6 s | 956.2 s | 1,387,366 |
+
+A heavy atom's run takes 35 to 42 s and a hydrogen's 11.2 to 11.6 s:
+the run atom's own aux block, 70 functions against 23, leads. So the
+walk is 0.4% of it and the sums all of it: about 2.2e12 flops a left
+factor over the molecule, `12 n_ao³ n_aux` of them the own block's K,
+`6 n_ao³ n_aux` the `[l on A]` term and `12 n_ao² n_occ n_aux` the
+`[m on A]`'s, 2.5e14 over the 114, at 270 GF/s of gemm time, about 45%
+of the card's fp64 rate as #3025 counts it. Neither wider runs nor the
+walk's block shape moves that: a run's K terms are each left factor's
+own at any width (below, 4 GiB, runs of 3 atoms: 949.8 s). The call forms each
+coordinate's whole `n_ao × n_ao` K and reads only `K_y R`, `n_ao ×
+n_occ`; R folded into the right factors first (`Zb R = C (c_P R)`, `Zv
+R`, `Za R` and c's packed rows times R) takes the leading terms to
+`n_ao² n_occ`, about 6e11 flops a left factor, 3.5× fewer, which is
+#3068.
+
+At `[eri] mem_per_gpu = 4 GiB`, the same binary, card and chain, without
+`nsys`, one run: the step's run 7 atoms at blocks of 57 left factors, 46
+passes over B, and the derivative J/K's own run 3 atoms at a block of
+every left factor. E0's fit terms **425.7 s** (326.7 s blocked in 47,676
+syncs), from #2853's 687 s at the same key and 653.2 s unset; E1's
+derivative J/K 949.8 s (1,706 syncs, 92.3 s blocked), 13 runs of 34 to
+108 s; E0's MO products 5.1 s and E1's one-electron terms 0.90 s;
+`cubic_response` about 1,382 s, against about 1,656 s unset in the run above.
+
 ## Open
 
 - **The cost.** Benzene's `df_cubic` is 15.6 s, led by E2's six explicit
@@ -886,8 +929,14 @@ terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
   change on 50651b2a, the Hessian's chain loaded from a seeded run's
   files, `cubic_response` 1,659 s in all, E1's derivative J/K 999 s of
   it). At 4 GiB the plan is 7 atoms a run at blocks of 57, 46 passes
-  (`gly5s_run_is_sized_within_the_key`), unmeasured. E1's derivative J/K
-  now leads `cubic_response` at either limit.
+  (`gly5s_run_is_sized_within_the_key`): E0's fit terms **425.7 s**
+  (#3044). E1's derivative J/K now leads `cubic_response` at either
+  limit, 996.6 s unset and 949.8 s at 4 GiB, and its time is the sums,
+  not the walk: under `nsys` its gemms are 940 s and `ssxeri3` 3.95 s
+  ("What a run measured", #3044). The call forms each coordinate's whole
+  `n_ao × n_ao` K a left factor and reads only `K_y R`; folding R into
+  the right factors first cuts the leading terms by `n_ao / n_occ`, about
+  3.5× fewer flops at gly5, and is #3068.
 - **The gate's budget.** The push gate's tier 4 on gfx1200 is past its
   five minutes since the cubic suites joined it, 324 s and 342 s at
   #2828 and #2829 (#2830).

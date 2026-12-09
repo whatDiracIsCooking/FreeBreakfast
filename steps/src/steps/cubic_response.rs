@@ -84,7 +84,9 @@
 //! only the order of the sums. The run logs one line of its widths before
 //! its first group, the run, the block, the slab and the bytes they were
 //! sized within, at `info`, or at `warn` for a run of one atom short of
-//! every one, as `hessian_response` logs its batch.
+//! every one, as `hessian_response` logs its batch. At `debug` a line,
+//! flushed, as the derivative J/K carries each run's block of left
+//! factors: the stamps time its walk and sums.
 //!
 //! **Its files** ([`cube_files`]), each a group `(3 n_atom)³` in C order
 //! as held, written by the generic write under `[cubic_response] write`
@@ -944,6 +946,11 @@ impl Step<MainBus> for CubicResponseStep {
                         }
                     }
                     stage = Some(h);
+                    log::debug!(
+                        "step 'cubic_response': E1's derivative J/K: run {atoms:?}, left factors \
+                         {lefts:?} carried"
+                    );
+                    fb_core::log::flush();
                     Ok(())
                 },
             )?;
