@@ -28,6 +28,12 @@
 //!   streamed, and the least `[mp2] mem_per_gpu`, blocks of one orbital;
 //!   and the plain limits on two logical GPUs of one card. No bitwise
 //!   check.
+//! - **Every visible device against one GPU, 1e-11 hartree/bohr (tier
+//!   5)**, the same bar: `√N ε` of the atomic adds, in another order on
+//!   each card, at water's `N` of `n_aux n_ao²` ≈ 7·10⁴ terms an element,
+//!   √N ε ≈ 6·10⁻¹⁴ of the terms' magnitudes; the passes' pieces summed
+//!   across the devices add `n_gpus × ε` of theirs, far under it. The SCF
+//!   is loaded, so both runs start from one D bitwise. No bitwise check.
 //! - **The two steps' round trips** through their files
 //!   (`docs/step_files.md`, "The round-trip tests"), the chain run on
 //!   water in STO-3G over cc-pVDZ-JKFIT, the least basis the steps take:
@@ -294,6 +300,29 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
         assert!(g.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(off <= PLACEMENT_BAR, "{what}: {off:e}");
     }
+}
+
+/// Needs two GPUs. Water with its core frozen on every visible device,
+/// the plain limits, against the one-GPU run within [`PLACEMENT_BAR`]:
+/// the Coulomb vector, the store's one-step scratch and the chain's
+/// passes across real devices.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_every_device_gives_one_gpus_gradient() {
+    let _card = common::hold_the_card();
+    let n = fb_core_gpu::device::device_count().unwrap();
+    assert!(n >= 2, "{n} devices");
+    let one = ran(loaded("h2o_skew_ccpvdz", 1));
+    let want = one.output(Mp2GradientStep).total().to_vec();
+    let mut every = loaded("h2o_skew_ccpvdz", 1);
+    every.resources.devices = (0..n).collect();
+    let plan = ran(every);
+    let out = plan.output(Mp2GradientStep);
+    let g = out.total();
+    let off = common::max_abs_difference(g, &want);
+    println!("water on {n} devices: {off:.1e} off one GPU's gradient");
+    assert!(g.iter().all(|x| x.is_finite()), "finite");
+    assert!(off <= PLACEMENT_BAR, "{n} devices: {off:e}");
 }
 
 /// The bits of `a`.
