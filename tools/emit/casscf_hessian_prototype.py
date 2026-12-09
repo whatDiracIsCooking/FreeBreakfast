@@ -18,12 +18,13 @@ each pair whose weights differ past 1e-8 of the larger (#3083's
 `rotating_pairs` rule); a pair whose weights agree is no parameter and gets
 the page's eliminated term. Every fixed-parameter quantity (E_xy and its
 pieces, I^x, the CP right-hand sides) is a closed formula over PySCF's
-analytic first and second derivative integrals; derivatives in lambda come
-from the exact gradient (the exponentials' Frechet derivatives) differenced
-to sixth order (the parameter Hessians, H z) and the third-derivative
-action T(z, ., .) a mixed sixth-order difference of it: at fourth order
-rounding and truncation meet near 1.4e-10 of max |H|, past the
-asymmetry bar.
+analytic first and second derivative integrals; the parameter Hessians
+(H z) are the exact gradient (the exponentials' Frechet derivatives)
+differenced to sixth order, and the third-derivative action T(z, ., .) is
+the closed form of cpp-final:src/mcscf/third_derivative (`ThirdDerivative`),
+held against a mixed sixth-order difference of the exact gradient to that
+difference's own error estimate. The difference alone left one root's
+asymmetry at 1.12e-10 of max |H|, past the bar (#3143).
 
 The store forms: the explicit two-electron pass at the Lagrangian's
 densities is the gradient's store and Coulomb pairs
@@ -54,6 +55,7 @@ same terms); STO-3G keeps the whole run near ten minutes.
 
 from __future__ import annotations
 
+import itertools
 import math
 import sys
 import time
@@ -111,6 +113,7 @@ POLISH_GRADIENT = 1e-12
 RELAX_GRADIENT = 1e-11
 # The parameters' derivatives: sixth-order central differences of the exact
 # gradient, so rounding (1/h) and truncation (h^6) both stay near 1e-12.
+# THIRD_STEP is the closed-form third derivative's cross-check's.
 LAMBDA_STEP = 1e-2
 THIRD_STEP = 2e-2
 MAX_STEP = 0.2
@@ -126,11 +129,9 @@ EXACT = 1e-11
 
 # Richardson's central difference over h and 2h.
 FOURTH = ((-2, 1 / 12), (-1, -8 / 12), (1, 8 / 12), (2, -1 / 12))
-# The third-derivative action's sixth-order central difference: at the
-# fourth order truncation (h^4) and rounding (1/h^2) meet near 1.4e-10 of
-# max |H|, past the asymmetry bar at every step. At sixth order on
-# (0.5, 0.3, 0.2) root 0 its asymmetry is 1.3e-11, 2.9e-12 and 3.8e-11
-# at THIRD_STEP 1e-2, 2e-2 and 4e-2.
+# The sixth-order central difference (the parameter Hessians, and the
+# third derivative's cross-check, where its rounding (1/h^2) and
+# truncation (h^6) meet near 1e-11 at THIRD_STEP).
 SIXTH = (
     (-3, -1 / 60),
     (-2, 3 / 20),
@@ -915,9 +916,200 @@ def z_densities(point, w, z):
     return d + dci, symmetrize_rdm2(g) + gci, (g1, g2, k)
 
 
-def third_action(point, w, z, cols, step=THIRD_STEP):
+def transform(gm, mats):
+    return np.einsum("pqrs,pa,qb,rc,sd->abcd", gm, *mats, optimize=True)
+
+
+def placements(fixed, k, io):
+    """Every placement of the distinct directions `fixed` into k slots, I_o
+    in the others."""
+    out = []
+    for slots in itertools.permutations(range(k), len(fixed)):
+        mats = [io] * k
+        for s, f in zip(slots, fixed, strict=True):
+            mats[s] = f
+        out.append(mats)
+    return out
+
+
+class ThirdDerivative:
+    """The closed-form third derivative of E(lambda) = sum_r w_r E_r along
+    z, cpp-final:src/mcscf/third_derivative's: by Faa di Bruno over
+    phi(lambda) = (e^K, V e^A E), E(U, Y) a polynomial in a general U
+    (quartic, the occupied columns) and in the roots Y (quadratic),
+
+        T(a, v, z) = E'''[phi_a, phi_v, phi_z] + E''[phi_av, phi_z]
+                   + E''[phi_az, phi_v] + E''[phi_a, phi_vz] + E'[phi_avz],
+
+    phi_a = (K_a, V A_a E), phi_av the symmetrized products over 2 and
+    phi_avz over 6. Each E-derivative is a covector (G_U, G_Y) in (U, Y)
+    space at the others (the README's G1, G2, G3), pulled back through the
+    map linear in a. The CI part keeps E's own convention: its covector is
+    2 w_r H y_r and the pairing the plain dot product."""
+
+    def __init__(self, point, w, z):
+        m = self.model = point.model
+        self.point = point
+        self.w = np.diag(w).copy()
+        nocc = m.nocc
+        o = slice(0, nocc)
+        self.o = o
+        self.io = np.eye(m.nmo)[:, o]
+        self.e = np.eye(m.nv)[:, : m.nroots]
+        self.v = point.v
+        self.c = point.cs
+        self.hm, self.gm = point.hm, point.gm
+        self.h0, self.g0 = self.hm[o, o], self.gm[o, o, o, o]
+        self.j0 = self.gm[:, o, o, o]
+        self.d, self.gam = self.rdms(self.c, self.c)
+        self.hc = m.sigma(self.h0, self.g0, self.c)
+        self.phz = self.direction(z)
+        self.g1 = self.cov1()
+        self.g2z = self.cov2(self.phz)
+
+    def direction(self, lam):
+        """phi_lam: (K, A, B = K, Delta = V A E)."""
+        m = self.model
+        k, a = m.kmat(lam), m.amat(lam)
+        return k, a, k, self.v @ a @ self.e
+
+    def rdms(self, x, y):
+        """The occupied (D, Gamma) of sum_r w_r's symmetric transition
+        densities between x_r and y_r, core weight sum_r w_r x_r.y_r."""
+        m = self.model
+        shape = (m.na, m.nb)
+        g1 = np.zeros((m.ncas, m.ncas))
+        g2 = np.zeros((m.ncas,) * 4)
+        n0 = 0.0
+        for r in range(m.nroots):
+            for bra, ket in ((x[:, r], y[:, r]), (y[:, r], x[:, r])):
+                t1, t2 = fci.direct_spin1.trans_rdm12(
+                    bra.reshape(shape), ket.reshape(shape), m.ncas, m.nelecas
+                )
+                g1 += 0.5 * self.w[r] * t1
+                g2 += 0.5 * self.w[r] * t2
+            n0 += self.w[r] * (x[:, r] @ y[:, r])
+        d, g = m.full_rdms(0.5 * (g1 + g1.T), g2, n0)
+        o = self.o
+        return d[o, o], g[o, o, o, o]
+
+    def fold(self, mats, gam):
+        """2 sum gm(., X1, X2, X3) Gamma: the U covector's two-electron part
+        with the directions in the three other slots."""
+        j = np.einsum("pqrs,qb,rc,sd->pbcd", self.gm, *mats, optimize=True)
+        return 2 * np.einsum("pbcd,abcd->pa", j, gam, optimize=True)
+
+    def ints1(self, b):
+        h, g = one_index(self.hm, self.gm, b)
+        o = self.o
+        return h[o, o], g[o, o, o, o]
+
+    def ints2(self, b, bp):
+        o = self.o
+        h = (b.T @ self.hm @ bp + bp.T @ self.hm @ b)[o, o]
+        bo, bpo = b[:, o], bp[:, o]
+        g = sum(transform(self.gm, mats) for mats in placements((bo, bpo), 4, self.io))
+        return h, g
+
+    def covector(self, gu_occ, gy):
+        gu = np.zeros((self.model.nmo, self.model.nmo))
+        gu[:, self.o] = gu_occ
+        return gu, gy * self.w
+
+    def cov1(self):
+        gu = 2 * self.hm[:, self.o] @ self.d + 2 * np.einsum(
+            "pbcd,abcd->pa", self.j0, self.gam, optimize=True
+        )
+        return self.covector(gu, 2 * self.hc)
+
+    def cov2(self, ph):
+        """G2[phi] = E''[., phi]."""
+        _, _, b, dl = ph
+        bo = b[:, self.o]
+        d1, g1 = (2 * x for x in self.rdms(self.c, dl))
+        gu = 2 * (self.hm @ bo @ self.d + self.hm[:, self.o] @ d1)
+        gu += sum(self.fold(mats, self.gam) for mats in placements((bo,), 3, self.io))
+        gu += self.fold([self.io] * 3, g1)
+        sig = self.model.sigma
+        gy = 2 * (sig(*self.ints1(b), self.c) + sig(self.h0, self.g0, dl))
+        return self.covector(gu, gy)
+
+    def cov3(self, ph, php):
+        """G3[phi, phi'] = E'''[., phi, phi']."""
+        _, _, b, dl = ph
+        _, _, bp, dlp = php
+        o, io = self.o, self.io
+        bo, bpo = b[:, o], bp[:, o]
+        da, ga = (2 * x for x in self.rdms(self.c, dl))
+        db, gb = (2 * x for x in self.rdms(self.c, dlp))
+        dab, gab = (2 * x for x in self.rdms(dl, dlp))
+        gu = 2 * (
+            self.hm @ bo @ db + self.hm @ bpo @ da + self.hm[:, o] @ dab
+        ) + self.fold([io] * 3, gab)
+        gu += sum(self.fold(mats, self.gam) for mats in placements((bo, bpo), 3, io))
+        gu += sum(self.fold(mats, gb) for mats in placements((bo,), 3, io))
+        gu += sum(self.fold(mats, ga) for mats in placements((bpo,), 3, io))
+        sig = self.model.sigma
+        gy = 2 * (
+            sig(*self.ints2(b, bp), self.c)
+            + sig(*self.ints1(b), dlp)
+            + sig(*self.ints1(bp), dl)
+        )
+        return self.covector(gu, gy)
+
+    def pull(self, cov, left, right):
+        """The coefficients of K_a and A_a in cov . (L K_a R, V L' A_a R' E)."""
+        gu, gy = cov
+        (lk, la), (rk, ra) = left, right
+        return lk.T @ gu @ rk.T, la.T @ (self.v.T @ gy) @ (ra @ self.e).T
+
+    def apply(self, lam):
+        """T(., lam, z) as a covector over the parameters."""
+        m = self.model
+        kv, av, _, _ = phv = self.direction(lam)
+        kz, az, _, _ = self.phz
+        kvz, avz = 0.5 * (kv @ kz + kz @ kv), 0.5 * (av @ az + az @ av)
+        phvz = (kvz, avz, kvz, self.v @ avz @ self.e)
+        g3, g2 = self.cov3(phv, self.phz), self.cov2(phvz)
+        n = (g3[0] + g2[0], g3[1] + g2[1])
+        one = (np.eye(m.nmo), np.eye(m.nv))
+        vv, zz = (kv, av), (kz, az)
+        vz, zv = (kv @ kz, av @ az), (kz @ kv, az @ av)
+        g2v = self.cov2(phv)
+        terms = [(1.0, n, one, one)]
+        for cf, cov, x in ((0.5, self.g2z, vv), (0.5, g2v, zz)):
+            terms += [(cf, cov, one, x), (cf, cov, x, one)]
+        for left, right in (
+            (one, vz),
+            (one, zv),
+            (vv, zz),
+            (zz, vv),
+            (vz, one),
+            (zv, one),
+        ):
+            terms.append((1 / 6, self.g1, left, right))
+        mk = np.zeros((m.nmo, m.nmo))
+        ma = np.zeros((m.nv, m.nv))
+        for cf, cov, left, right in terms:
+            k, a = self.pull(cov, left, right)
+            mk += cf * k
+            ma += cf * a
+        out = np.empty(m.npar)
+        out[: m.nk] = [mk[p, q] - mk[q, p] for p, q in m.pairs]
+        out[m.nk : m.ntheta] = [ma[q, r] - ma[r, q] for r, q in m.cirot]
+        out[m.ntheta :] = [ma[s, r] - ma[r, s] for r, s in m.thetas]
+        return out
+
+
+def third_action(point, w, z, cols):
+    """cols^T T(z, ., .) cols, closed form."""
+    op = ThirdDerivative(point, w, z)
+    return cols.T @ np.array([op.apply(cols[:, y]) for y in range(cols.shape[1])]).T
+
+
+def third_difference(point, w, z, cols, step=THIRD_STEP):
     """cols^T T(z, ., .) cols: the mixed sixth-order difference of the
-    exact gradient along (col_y, z)."""
+    exact gradient along (col_y, z), the closed form's cross-check."""
     n = cols.shape[1]
     out = np.zeros((n, n))
     hz = step / np.linalg.norm(z)
@@ -929,6 +1121,27 @@ def third_action(point, w, z, cols, step=THIRD_STEP):
                 acc += c1 * c2 * point.gradient(w, s1 * hv * cols[:, y] + s2 * hz * z)
         out[:, y] = cols.T @ acc / (hv * hz)
     return out
+
+
+def third_check(point, w, z, cols, third):
+    """The closed form against the sixth-order difference at THIRD_STEP,
+    to that difference's own error estimate: its distance from the same
+    difference at twice the step, whose truncation (h^6) is 64 times its
+    own and whose rounding (1/h^2) a quarter."""
+    t0 = time.time()
+    fd = third_difference(point, w, z, cols)
+    fd2 = third_difference(point, w, z, cols, 2 * THIRD_STEP)
+    off = np.abs(third - fd).max()
+    est = np.abs(fd - fd2).max()
+    good = off <= est
+    print(
+        f"    T(., ., z): closed form vs its sixth-order difference: {off:.2e} "
+        f"(the difference's error estimate {est:.2e}; max |T| "
+        f"{np.abs(third).max():.2e}, closed-form asymmetry "
+        f"{np.abs(third - third.T).max():.1e}; {time.time() - t0:.0f} s) "
+        + ("ok" if good else "FAIL")
+    )
+    return good
 
 
 # --- the store form of the explicit pass -------------------------------------------
@@ -1112,6 +1325,7 @@ def case_run(case):
             lxl = lxl + np.array([ref.hvp(wd, z, ints=ref.ix[x]) for x in range(n)])
             third = third_action(ref, wd, z, lam)
             lll = lll + third
+            ok &= third_check(ref, wd, z, lam, third)
             # The explicit pass in the store form: the gradient's store and
             # pairs at the Lagrangian's functional, widened by z_o.
             g1v, g2v, n0v = model.active_rdms(ref.cs, np.diag(v))
