@@ -53,17 +53,17 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.56 MiB   602.25 KiB     9.52 KiB
-scratch (packed)         410.25 KiB   289.25 KiB            -
-  plain sum              985.75 KiB   386.25 KiB            -
-  lower bound            410.25 KiB   289.25 KiB            -
+scratch (packed)         411.25 KiB   289.25 KiB            -
+  plain sum              992.75 KiB   386.25 KiB            -
+  lower bound            411.25 KiB   289.25 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
 total                    131.25 MiB   891.50 KiB     9.52 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 410.25 KiB, plain sum 985.75 KiB, lower bound 410.25 KiB (core_hamiltonian + eri + overlap)
-  casscf                 404.25 KiB at offset 0 B
+scratch device 0: packed 411.25 KiB, plain sum 992.75 KiB, lower bound 411.25 KiB (casscf)
+  casscf                 411.25 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
@@ -95,17 +95,17 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.56 MiB   602.25 KiB     9.67 KiB
-scratch (packed)         412.50 KiB   291.25 KiB            -
-  plain sum              994.00 KiB   388.25 KiB            -
-  lower bound            412.50 KiB   291.25 KiB            -
+scratch (packed)         419.50 KiB   291.25 KiB            -
+  plain sum             1001.00 KiB   388.25 KiB            -
+  lower bound            419.50 KiB   291.25 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.25 MiB   893.50 KiB     9.67 KiB
+total                    131.26 MiB   893.50 KiB     9.67 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 412.50 KiB, plain sum 994.00 KiB, lower bound 412.50 KiB (casscf)
-  casscf                 412.50 KiB at offset 0 B
+scratch device 0: packed 419.50 KiB, plain sum 1001.00 KiB, lower bound 419.50 KiB (casscf)
+  casscf                 419.50 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
