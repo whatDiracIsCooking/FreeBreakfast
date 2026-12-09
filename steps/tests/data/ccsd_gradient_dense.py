@@ -20,17 +20,21 @@ Beside the page's equations, `residual_tape` writes the amplitudes'
 residual over the dressed blocks on a tape of einsum statements, and its
 reverse mode gives the same Λ residuals, D and Γ3 at any amplitudes and
 multipliers: what shows that the page's Λ terms are the residual terms'
-transposes and Γ̂3's blocks their adjoints. The residual itself is held
-to PySCF's `rccsd.update_amps` at perturbed amplitudes.
+transposes and Γ̂3's blocks their adjoints. The tape's residual is
+`docs/ccsd.md`'s, term by term in its arrangement (`Ω = Ω^lad + Ŝ + P Ŝ`),
+and is held to `ccsd_dense.residuals` and PySCF's `rccsd.update_amps` at
+perturbed amplitudes.
 
-**The energy side is local until #3165 lands**: the amplitudes come from
-PySCF's `RCCSD` handed this script's fitted integrals, and the energy is
-`residual_tape`'s; `ccsd_dense.py` replaces both.
+The energy side is `ccsd_dense.py`'s (#3165): the amplitudes are its
+`solve` over this script's B, and the Richardson difference is of its
+energy, `E_scf + E_corr`, over its own `fitted` B at each geometry.
 
 The cases: experimental/ccsd's skewed water in cc-pVDZ / cc-pVDZ-JKFIT,
 every electron and the oxygen 1s frozen. The SCF is converged to
-`conv_tol` 1e-12 Eh and `conv_tol_grad` 1e-11, the amplitudes to 1e-12 Eh
-and 1e-11, Λ to an update of 1e-11.
+`conv_tol` 1e-12 Eh and `conv_tol_grad` 1e-11, one tighter than
+`ccsd_dense`'s, since a difference over h = 1e-3 bohr carries each
+energy's error times 1e3; the amplitudes stop at `ccsd_dense`'s
+1e-11 Eh and 1e-10, Λ at an update of 1e-11.
 
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
@@ -52,6 +56,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[2] / "tools" / "emit"))
 
+import ccsd_dense  # noqa: E402
 import mp2_gradient_reference as gradient_reference  # noqa: E402
 import numpy as np  # noqa: E402
 import pyscf  # noqa: E402
@@ -74,8 +79,6 @@ CASE = gradient_reference.CASES[0]  # cc-pVDZ / cc-pVDZ-JKFIT, neutral
 CASES = [("h2o_ccpvdz", 0), ("h2o_ccpvdz_fc", 1)]
 CONV_TOL = 1e-12
 CONV_TOL_GRAD = 1e-11
-CC_CONV_TOL = 1e-12
-CC_CONV_TOL_NORMT = 1e-11
 LAMBDA_TOL = 1e-11
 MAX_CYCLE = 200
 STEPS = (1e-3, 2e-3)  # bohr
@@ -275,35 +278,30 @@ def residual_tape(sy: System, h, b, t1, t2, l1=None, l2=None):
         (1.0, tp.einsum("ijcd,kcld->klij", T2, ovov)),
     )
     hh_ladder = tp.einsum("klab,klij->ijab", T2, wkl)
-    inner1 = tp.add(
-        (1.0, tp.einsum("Qki,Qac->kiac", boo, bvv)),
-        (-0.5, tp.einsum("liad,kdlc->kiac", T2, ovov)),
-    )
+    ki_ac = tp.einsum("Qki,Qac->kiac", boo, bvv)
+    xi = tp.add((1.0, ki_ac), (-0.5, tp.einsum("liad,kdlc->kiac", T2, ovov)))
     cterm = tp.add(
-        (-0.5, tp.einsum("kjbc,kiac->ijab", T2, inner1)),
-        (-1.0, tp.einsum("kibc,kjac->ijab", T2, inner1)),
+        (-0.5, tp.einsum("kjbc,kiac->ijab", T2, xi)),
+        (-1.0, tp.einsum("kjac,kibc->ijab", T2, xi)),
     )
     lov = tp.add((2.0, ovov), (-1.0, tp.einsum("ldkc->lckd", ovov)))
-    inner2 = tp.add(
+    yi = tp.add(
         (2.0, tp.einsum("Qai,Qkc->aikc", bvo, bov)),
-        (-1.0, tp.einsum("Qac,Qki->aikc", bvv, boo)),
+        (-1.0, tp.einsum("kiac->aikc", ki_ac)),
         (0.5, tp.einsum("ilad,ldkc->aikc", u, lov)),
     )
-    dterm = tp.einsum("jkbc,aikc->ijab", u, inner2, c=0.5)
+    dterm = tp.einsum("jkbc,aikc->ijab", u, yi, c=0.5)
     gvv = tp.add((1.0, fvv), (-1.0, tp.einsum("klbd,ldkc->bc", u, ovov)))
     goo = tp.add((1.0, foo), (1.0, tp.einsum("ljcd,kdlc->kj", u, ovov)))
     eterm = tp.add(
         (1.0, tp.einsum("ijac,bc->ijab", T2, gvv)),
         (-1.0, tp.einsum("ikab,kj->ijab", T2, goo)),
     )
-    xx = tp.add((1.0, cterm), (1.0, dterm), (1.0, eterm))
-    r2 = tp.add(
-        (1.0, first),
-        (1.0, ladder),
-        (1.0, hh_ladder),
-        (1.0, xx),
-        (1.0, tp.einsum("ijab->jiba", xx)),
+    # Ŝ = ½ ((ai|bj)~ + B2) + C2 + D2 + E2, Ω2 = ladder + Ŝ + P(Ŝ).
+    s_hat = tp.add(
+        (0.5, first), (0.5, hh_ladder), (1.0, cterm), (1.0, dterm), (1.0, eterm)
     )
+    r2 = tp.add((1.0, ladder), (1.0, s_hat), (1.0, tp.einsum("ijab->jiba", s_hat)))
     terms = [(1.0, eref), (1.0, ecorr)]
     if l1 is not None:
         terms.append((1.0, tp.einsum("ia,ia->", Var(l1), r1)))
@@ -350,7 +348,7 @@ def equations(sy, t1, t2, l1, l2):
     # Adjoint weights.
     phi_vv = E("ijab,ijac->bc", lb, t2)
     phi_oo = -E("ijab,ikab->kj", lb, t2)
-    i1 = -0.5 * E("ijab,kjbc->kiac", lb, t2) - E("jiab,kjbc->kiac", lb, t2)
+    i1 = -0.5 * E("ijab,kjbc->kiac", lb, t2) - E("ijba,kjbc->kiac", lb, t2)
     i2 = 0.5 * E("ijab,jkbc->aikc", lb, u)
     wh = E("ijab,klab->klij", l2, t2)
     # Λ2: T (direct) and U (through u).
@@ -359,7 +357,7 @@ def equations(sy, t1, t2, l1, l2):
         + E("ijab,klij->klab", l2, wkl)
         + E("klij,kcld->ijcd", wh, ovov)
         - 0.5 * E("ijab,kiac->kjbc", lb, inner1)
-        - E("ijab,kjac->kibc", lb, inner1)
+        - E("ijab,kibc->kjac", lb, inner1)
         - 0.5 * E("kiac,kdlc->liad", i1, ovov)
         + E("ijab,bc->ijac", lb, gvv)
         - E("ijab,kj->ikab", lb, goo)
@@ -644,24 +642,23 @@ def pyscf_eris(sy: System):
 
 
 def amplitudes(sy):
+    """`ccsd_dense.solve` over this script's B, and PySCF's RCCSD on the
+    same fitted integrals holding those amplitudes, for its Λ and D."""
+    t1, t2, _, e_corr, _ = ccsd_dense.solve(sy.b, sy.e, sy.nocc, sy.nf)
     cc = rccsd.RCCSD(sy.mf, frozen=sy.nf or None)
-    cc.conv_tol = CC_CONV_TOL
-    cc.conv_tol_normt = CC_CONV_TOL_NORMT
     cc.max_cycle = MAX_CYCLE
     cc.verbose = 0
-    eris = pyscf_eris(sy)
-    cc.kernel(eris=eris)
-    assert cc.converged
-    return cc, eris
+    cc.t1, cc.t2, cc.e_corr = t1, t2, e_corr
+    return cc, pyscf_eris(sy)
 
 
 def energy(atoms, frozen, dm0=None) -> float:
-    """The DF-RHF + DF-CCSD energy at `atoms`, by `residual_tape`'s
-    energy at the converged amplitudes."""
-    sy = System(converge(atoms, dm0), frozen, derivatives=False)
-    cc, _ = amplitudes(sy)
-    _, v = residual_tape(sy, sy.h, sy.b, cc.t1, cc.t2)
-    return float(v["eref"].v + v["ecorr"].v + sy.enuc)
+    """The DF-RHF + DF-CCSD energy at `atoms`, `ccsd_dense`'s over its own
+    fitted integrals."""
+    mf = converge(atoms, dm0)
+    b, eps, n_occ = ccsd_dense.fitted(mf)
+    _, _, _, e_corr, _ = ccsd_dense.solve(b, eps, n_occ, frozen)
+    return float(mf.e_tot + e_corr)
 
 
 def displaced(atom, axis, step):
@@ -685,20 +682,26 @@ def richardson(frozen, dm0):
 
 
 def residual_check(sy, cc, eris):
-    """The tape's residual against PySCF's at perturbed amplitudes."""
+    """The tape's residual at amplitudes perturbed off the solution against
+    `ccsd_dense.residuals` and PySCF's `rccsd.update_amps`: the largest
+    gaps."""
     rng = np.random.default_rng(1)
     t1 = cc.t1 + 0.01 * rng.standard_normal(cc.t1.shape)
     t2 = cc.t2 + 0.01 * rng.standard_normal(cc.t2.shape)
     t2 = 0.5 * (t2 + t2.transpose(1, 0, 3, 2))
-    t1n, t2n = rccsd.update_amps(cc, t1, t2, eris)
-    na = sy.nocc - sy.nf
-    e = sy.e[sy.nf :]
-    eia = e[:na, None] - e[None, na:]
-    eijab = eia[:, None, :, None] + eia[None, :, None, :]
     _, v = residual_tape(sy, sy.h, sy.b, t1, t2)
-    r1 = abs(v["r1"].v - (t1n - t1) * eia).max()
-    r2 = abs(v["r2"].v - (t2n - t2) * eijab).max()
-    return float(max(r1, r2))
+    bt = ccsd_dense.dress(ccsd_dense.blocks(sy.b, sy.nocc), t1, sy.nf)
+    f = ccsd_dense.dressed_fock(sy.b, ccsd_dense.full(bt), sy.e, t1, sy.nocc, sy.nf)
+    r1, r2, _ = ccsd_dense.residuals(
+        ccsd_dense.active(bt, sy.nf), f, t1, t2, sy.nocc, sy.nf
+    )
+    dense = max(abs(v["r1"].v - r1).max(), abs(v["r2"].v - r2).max())
+    t1n, t2n = rccsd.update_amps(cc, t1, t2, eris)
+    d1, d2 = ccsd_dense.denominators(sy.e, sy.nocc, sy.nf)
+    py = max(
+        abs(v["r1"].v - (t1n - t1) * d1).max(), abs(v["r2"].v - (t2n - t2) * d2).max()
+    )
+    return float(dense), float(py)
 
 
 def adjoint_check(sy, t1, t2):
@@ -733,6 +736,7 @@ def case(name: str, frozen: int) -> dict:
     t0 = time.time()
     sy = System(converge(ATOMS), frozen)
     cc, eris = amplitudes(sy)
+    gaps = residual_check(sy, cc, eris)
     _, v = residual_tape(sy, sy.h, sy.b, cc.t1, cc.t2)
     e_tot = float(v["eref"].v + v["ecorr"].v + sy.enuc)
     l1, l2, lam_its = solve_lambda(sy, cc.t1, cc.t2)
@@ -762,7 +766,8 @@ def case(name: str, frozen: int) -> dict:
         "n_aux": int(sy.b.shape[0]),
         "energy": e_tot,
         "e_corr": float(v["ecorr"].v + v["eref"].v + sy.enuc - sy.mf.e_tot),
-        "residual_against_pyscf": residual_check(sy, cc, eris),
+        "residual_against_ccsd_dense": gaps[0],
+        "residual_against_pyscf": gaps[1],
         "adjoint_against_tape": adjoint_check(sy, cc.t1, cc.t2),
         "lambda_iterations": lam_its,
         "lambda_norms": {
@@ -795,7 +800,7 @@ def case(name: str, frozen: int) -> dict:
         f"{name}: E {e_tot:.12f}, Λ {lam_its} its, vs PySCF {lam_gap:.1e}, "
         f"D {d_gap:.1e}, identity {identity:.1e}, "
         f"oo/vv {rs['invariance_oo']:.1e}/{rs['invariance_vv']:.1e}, "
-        f"residual {rec['residual_against_pyscf']:.1e}, "
+        f"residual {gaps[0]:.1e} / {gaps[1]:.1e}, "
         f"adjoint {rec['adjoint_against_tape']:.1e}, gauge {gauge:.1e}, "
         f"sum {rec['sum_over_atoms']:.1e}, vs Richardson "
         f"{rec['against_richardson']:.1e} (plain apart "
@@ -807,7 +812,7 @@ def case(name: str, frozen: int) -> dict:
     assert abs(identity) < IDENTITY_BAR
     assert max(rs["invariance_oo"], rs["invariance_vv"]) < INVARIANCE_BAR
     assert rec["sum_over_atoms"] < SUM_RULE_BAR
-    assert rec["residual_against_pyscf"] < ROUNDING_BAR
+    assert max(gaps) < ROUNDING_BAR
     assert rec["adjoint_against_tape"] < ROUNDING_BAR
     return rec
 
