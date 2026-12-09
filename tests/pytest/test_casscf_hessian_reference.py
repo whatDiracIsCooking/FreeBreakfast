@@ -67,6 +67,8 @@ RELAXED_FD_BAR = 1e-6
 ASYMMETRY = 1e-8
 SUM_RULE = 1e-7
 ERROR_BAR = 1e-7
+# The coordinate I^x z's difference is along (the generator's).
+LXL_Z_COORDINATE = 4
 # A regeneration's bars: each n x n array to 1e-8 of its largest element
 # (the solves polished to 1e-12, the CP solve direct; 7.6e-9 measured
 # against the C++ tree's copies, relaxed_fd); H . d to the error bar.
@@ -112,6 +114,7 @@ def expected(case: dict) -> tuple[dict, list[dict]]:
             want |= vector_shapes("z_", nmo, ndet, nroots, theta)
             want |= vector_shapes("root_rhs_", nmo, ndet, nroots, theta, (n,))
             want |= vector_shapes("lxl_z_", nmo, ndet, nroots, theta, (n,))
+            want |= vector_shapes("lxl_z_fd_", nmo, ndet, nroots, theta)
         if any(r in pair for pair in case["eliminated_pairs"]):
             want |= {"coupling": (nroots, n), "rot": (n, n)}
         roots.append(want)
@@ -160,6 +163,13 @@ def test_each_hessian_case_has_its_arrays_and_checks(case):
         assert root["hessian_asymmetry"] < ASYMMETRY
         assert root["hessian_sum_rule"] < SUM_RULE
         assert root["gradient_vs_fd"] < 1e-8
+        if "lxl_z_fd_orb" in want:
+            # I^x z's difference along one coordinate (#3105), within its
+            # own estimate of the analytic lxl_z.
+            fd = root["lxl_z_fd"]
+            assert (fd["coordinate"], fd["step"]) == (LXL_Z_COORDINATE, 1e-3)
+            assert 0.0 < fd["error_estimate"] < ERROR_BAR
+            assert fd["lxl_z_vs_fd"] < fd["error_estimate"]
         if "rot" in want:
             # The eliminated term is load-bearing: without it, or with one
             # copy of it, the Hessian misses the relaxed energies.

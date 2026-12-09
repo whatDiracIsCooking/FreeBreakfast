@@ -12,6 +12,11 @@ beside them: three parts, each its own manifest.
   carried with `cpp-final:tools/emit/casscf_hessian_reference.py`, whose
   whole method this file is again (#3078 had cut it to the gradient), plus
   the partly equal weights (0.4, 0.4, 0.2) by the page's per-pair rule.
+- `lxl_z_fd`: each state average's root, I^x z along the one coordinate
+  LXL_Z_COORDINATE as a central difference of the SA Hessian along z at
+  fixed parameters, with its error estimate, from the committed point
+  beside casscf_hessian.json, added to that manifest without touching its
+  other entries (the `hessian` part runs it too).
 - `directional`: casscf_hessian_directional.json, H2CO CAS(4,3), from other
   code: a Richardson central difference of PySCF's analytic DF gradients.
 
@@ -101,7 +106,8 @@ which. Every MO-basis quantity and every derivative is the same in both.
 Arrays are '<f8' Fortran-order .npy files beside the manifest.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
-        tools/emit/casscf_stretched_reference.py [--part gradient|hessian|directional]
+        tools/emit/casscf_stretched_reference.py \\
+        [--part gradient|hessian|lxl_z_fd|directional]
 
 Re-run it to regenerate (every part when no --part is given); the files are
 never hand-edited. A rerun agrees to threaded rounding, not byte for byte.
@@ -188,6 +194,8 @@ SADDLE_STEP = 0.3
 # order), and the derivative integrals (central).
 X_STEP = 1e-3
 INTEGRAL_STEP = 1e-4
+# I^x z's committed difference: the one coordinate (H1's y) it is along.
+LXL_Z_COORDINATE = 4
 
 # Tolerances, each a little above what the run measures (the manifest's
 # `checks` has the measured values).
@@ -1156,6 +1164,111 @@ def fixed_parameter_fd(model, ref: Point, ws: list, lam_r, z_list) -> dict:
     return {"second": second, "grads": grads, "hvps": hvps}
 
 
+def vector_in(model: Model, point: Point, vec: dict) -> numpy.ndarray:
+    """vector_out's inverse: the parameters of a vector in its output layout,
+    the CI part over point.v's complement."""
+    lam = numpy.zeros(model.npar)
+    lam[: model.nk] = [vec["orb"][p, q] for p, q in model.pairs]
+    ci = point.v.T @ vec["ci"]
+    lam[model.nk : model.ntheta] = [ci[q, r] for r, q in model.cirot]
+    lam[model.ntheta :] = [vec["theta"][s, r] for r, s in model.thetas]
+    return lam
+
+
+def fixture_basis(model: Model, roots: numpy.ndarray) -> numpy.ndarray:
+    """A singlet CI basis whose first columns are the committed roots
+    themselves (Model.basis without its symmetrization and QR, which may
+    turn a root's sign): their complement in the singlet space."""
+    shape = (model.na, model.nb)
+    s2 = numpy.array(
+        [
+            fci.spin_op.contract_ss(d.reshape(shape), model.ncas, model.nelecas).ravel()
+            for d in numpy.eye(model.ndet)
+        ]
+    )
+    w, u = numpy.linalg.eigh(0.5 * (s2 + s2.T))
+    singlets = u[:, numpy.abs(w) < 1e-8]
+    rest = singlets - roots @ (roots.T @ singlets)
+    u = numpy.linalg.svd(rest, full_matrices=False)[0]
+    return numpy.hstack([roots, u[:, : model.nv - model.nroots]])
+
+
+def lxl_z_difference(out: pathlib.Path, norms: numpy.ndarray) -> None:
+    """Each state average's root: I^x z along the one coordinate
+    LXL_Z_COORDINATE, the central difference (fourth order, h = X_STEP) of
+    the SA Hessian along z, `hvp(w_SA, z)`, at fixed parameters at the
+    displaced geometries (the orbitals carried by the Lowdin connection),
+    from the committed point (`c`, `ci`, each root's z) in `out`; and its
+    error estimate, |five-point - three-point| over the same points and the
+    covector (the directional part's convention), which the difference
+    must meet against the analytic `lxl_z`. Written beside the manifest as
+    each root's `lxl_z_fd_{orb,ci,theta}` and its `lxl_z_fd` record, the
+    manifest's other entries as they were."""
+    manifest = out / f"{HESSIAN_STEM}.json"
+    doc = json.loads(manifest.read_text())
+    x0 = numpy.array([coord for _, coord in WATER_STRETCHED])
+    x, h = LXL_Z_COORDINATE, X_STEP
+    for record in doc["cases"]:
+        case = next(c for c in HESSIAN_CASES if c["name"] == record["name"])
+        if len(case["weights"]) == 1 or case.get("only"):
+            continue
+        t0 = time.time()
+        name = case["name"]
+        geom = Geometry(case, x0, 1)
+        model = Model(case, geom.nao, geom.mol.nelectron)
+        w_sa = numpy.diag(model.weights)
+        c = numpy.load(out / record["arrays"]["c"]) * norms[:, None]
+        v = fixture_basis(model, numpy.load(out / record["arrays"]["ci"]))
+        ref = Point(model, geom, c, v)
+        ref.derivatives()
+        shifted = {}
+        for s, _ in FOURTH:
+            g = Geometry(case, displaced(x0, (x, s * h)))
+            shifted[s] = Point(model, g, c @ inv_sqrt(c.T @ g.s @ c), v)
+        for root in record["roots"]:
+            r = root["root"]
+            parts = ("orb", "ci", "theta") if model.thetas else ("orb", "ci")
+            z = vector_in(
+                model,
+                ref,
+                {k: numpy.load(out / root["arrays"][f"z_{k}"]) for k in parts},
+            )
+            hv = {s: pt.hvp(w_sa, z) for s, pt in shifted.items()}
+            fine = sum(cf * hv[s] for s, cf in FOURTH) / h
+            three = (hv[1] - hv[-1]) / (2 * h)
+            fd, low = covector_out(model, ref, fine), covector_out(model, ref, three)
+            estimate = max(worst(fd[k], low[k]) for k in fd)
+            committed = {
+                k: numpy.load(out / root["arrays"][f"lxl_z_{k}"])[..., x] for k in fd
+            }
+            analytic = covector_out(model, ref, ref.hvp(w_sa, z, ints=ref.ix[x]))
+            point = max(worst(analytic[k], committed[k]) for k in fd)
+            miss = max(worst(fd[k], committed[k]) for k in fd)
+            print(
+                f"{name} root {r}: I^x z along x = {x}, the difference vs lxl_z "
+                f"{miss:.1e} (estimate {estimate:.1e}); the point's analytic vs "
+                f"lxl_z {point:.1e}"
+            )
+            # The point rebuilt from the committed arrays is the fixture's
+            # (1e-13 measured): its analytic I^x z is lxl_z.
+            assert point < 100 * TOL_EXACT, (name, r, "the committed point", point)
+            assert miss < estimate, (name, r, "lxl_z vs its difference", miss)
+            for k, val in fd.items():
+                key = f"lxl_z_fd_{k}"
+                root["arrays"][key] = save(
+                    out, f"{HESSIAN_STEM}_{name}_root{r}_{key}", val
+                )
+            root["lxl_z_fd"] = {
+                "coordinate": x,
+                "step": h,
+                "error_estimate": estimate,
+                "lxl_z_vs_fd": miss,
+            }
+        print(f"  {name}: I^x z's difference in {time.time() - t0:.0f} s")
+    manifest.write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {manifest}", flush=True)
+
+
 def third_action(point: Point, w, z, cols: numpy.ndarray, step) -> numpy.ndarray:
     """cols^T (z . d2 g_SA / dlambda dlambda) cols: the mixed fourth-order
     difference, in (eta, e), of cols^T g(eta col_y + e z)."""
@@ -1981,7 +2094,7 @@ def write_directional(out: pathlib.Path, cases: list, step: float) -> None:
     print(f"wrote {manifest}", flush=True)
 
 
-PARTS = ("gradient", "hessian", "directional")
+PARTS = ("gradient", "hessian", "lxl_z_fd", "directional")
 
 
 def main() -> None:
@@ -2012,6 +2125,8 @@ def main() -> None:
         write_gradient(args.out, chosen(CASES), norms)
     if "hessian" in parts:
         write_hessian(args.out, chosen(HESSIAN_CASES), norms)
+    if "hessian" in parts or "lxl_z_fd" in parts:
+        lxl_z_difference(args.out, norms)
     if "directional" in parts:
         write_directional(args.out, chosen(DIRECTIONAL_CASES), args.step)
     print(f"done in {time.time() - t0:.0f} s", flush=True)
