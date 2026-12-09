@@ -24,6 +24,7 @@
 
 use std::collections::HashMap;
 
+use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
@@ -483,7 +484,7 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
                 &rings[0],
                 staging,
                 landing,
-                &exchanged,
+                Vv::Host(&exchanged),
                 &resident[0].l2,
                 &mut scratch,
                 &mut dealt[0],

@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::Dressed;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::device::{part, part_mut, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::{scope, turn_read};
 
@@ -17,7 +17,10 @@ use crate::steps::GPU0;
 
 impl Context<'_> {
     /// The dress phase at `t1` on every GPU, its batches dealt, into the
-    /// host slabs, then F̃ on the host.
+    /// host slabs, then F̃ on the host. Where `B̃_vv` is held
+    /// ([`Phases::held`](super::cut::Phases)), one GPU writes it in place
+    /// and over several each GPU's batches come down into its host slab,
+    /// which then goes up whole to every GPU.
     pub(super) fn dress(
         &self,
         held: &mut Held<'_>,
@@ -48,10 +51,13 @@ impl Context<'_> {
             .zip(streams.gpus())
             .zip(gpus.iter_mut())
             .collect();
+        let in_place = p.held && self.n == 1;
         fan_out(items, |((gpu, its), on)| {
             let k = gpu.gpu();
             let staging = home(&mut on.h_dress)?;
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
+            let len = on.vv.len();
+            let vv = in_place.then(|| part_mut(&mut on.vv, 0, len));
             let share = (k, self.n);
             let back = (p.dress).run_share(
                 share,
@@ -62,11 +68,25 @@ impl Context<'_> {
                 t1,
                 &mut s,
                 &dressed,
+                vv,
             )?;
             on.h_dress = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        if p.held && !in_place {
+            let vv: &[f64] = vv;
+            let items: Vec<_> = (held.all_gpus().into_iter())
+                .zip(streams.gpus())
+                .zip(gpus.iter_mut())
+                .collect();
+            fan_out(items, |((gpu, its), on)| {
+                let staging = home(&mut on.h_dress)?;
+                let back = (p.dress).upload_vv(gpu, ring_of(its)?, staging, vv, &mut on.vv)?;
+                on.h_dress = Some(back);
+                Ok(())
+            })?;
+        }
         p.dress.fock(self.eps, t1, shares, fock);
         everywhere(stage, held, streams)
     }

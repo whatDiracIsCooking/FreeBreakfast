@@ -13,10 +13,11 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
 use fb_core_gpu::flow::fan_out;
 
 /// 20 auxiliary functions, 5 active occupied orbitals and 9 virtuals: the
@@ -130,10 +131,11 @@ struct Cards<'l> {
 
 impl Cards<'_> {
     /// `Ω^lad` of `phase` dealt over the first `n` GPUs, gathered on the
-    /// host. Every device and pinned buffer and the host's slices start as
-    /// NaN, so an element no task wrote, or a task's scratch read before
-    /// it is written, shows.
-    fn ladder(&mut self, phase: &LadderPhase, n: usize, b_vv: &[f64]) -> Vec<f64> {
+    /// host, `b_vv` up to each GPU first and read there for a phase cut
+    /// in place. Every device and pinned buffer and the host's slices
+    /// start as NaN, so an element no task wrote, or a task's scratch read
+    /// before it is written, shows.
+    fn ladder(&mut self, phase: &LadderPhase, n: usize, b_vv: &[f64], in_place: bool) -> Vec<f64> {
         let (_, o, v) = DIMS;
         let budget = &self.budget;
         let mut slices = vec![f64::NAN; phase.slices_len()];
@@ -147,19 +149,24 @@ impl Cards<'_> {
                 let mut landing = budget.pinned::<f64>(k, phase.landing_len().max(1));
                 staging.fill(f64::NAN);
                 landing.fill(f64::NAN);
-                (k, held, ring, t2, scratch, staging, landing, tasks)
+                let d_vv = in_place.then(|| device_on(budget, k, held.stream(), b_vv));
+                (k, held, ring, t2, scratch, staging, landing, tasks, d_vv)
             })
             .collect();
         fan_out(
             work,
-            |(k, held, ring, t2, mut scratch, staging, landing, mut tasks)| {
+            |(k, held, ring, t2, mut scratch, staging, landing, mut tasks, d_vv)| {
+                let vv = match &d_vv {
+                    Some(d) => Vv::Device(part(d, 0, d.len())),
+                    None => Vv::Host(b_vv),
+                };
                 let (staging, landing) = phase.run_share(
                     (k, n),
                     held,
                     ring,
                     staging,
                     landing,
-                    b_vv,
+                    vv,
                     &*t2,
                     &mut scratch,
                     &mut tasks,
@@ -243,14 +250,15 @@ fn the_ladder_matches_the_hosts_dense_sum() {
         (phase.width(), phase.resident(), phase.tasks()),
         (5, true, 3)
     );
-    let got = cards.ladder(&phase, 1, &b_vv);
+    let got = cards.ladder(&phase, 1, &b_vv, false);
     let worst = within("widest, one GPU", &got, &want, bar);
     eprintln!("widest one-GPU run against the host: {worst:e}, the bar {bar:e}");
 }
 
 /// Every placement against the widest one-GPU run, within the same bar:
-/// blocks of one and two virtuals, `B̃_vv` resident and streamed, each on
-/// one GPU and dealt over two logical GPUs of one card. A placement only
+/// blocks of one and two virtuals, `B̃_vv` resident, streamed and read in
+/// place from the caller's device copy, each on one GPU and dealt over two
+/// logical GPUs of one card. A placement only
 /// reassociates the tile's gemm and the contraction's sums, so each is
 /// within the contraction's rounding of the other.
 #[test]
@@ -262,15 +270,32 @@ fn every_placement_matches_the_widest_one_gpu_run() {
     let (ledger, gpus) = two_gpus();
     let mut cards = cards(&ledger, &gpus, &t2);
     let widest = LadderPhase::new(q, o, v, usize::MAX).unwrap();
-    let want = cards.ladder(&widest, 1, &b_vv);
-    for (width, resident) in [(1, true), (1, false), (2, true), (2, false)] {
-        let bytes = grant(width, resident);
-        let phase = LadderPhase::new(q, o, v, bytes).unwrap();
+    let want = cards.ladder(&widest, 1, &b_vv, false);
+    for (width, resident, in_place) in [
+        (1, true, false),
+        (1, false, false),
+        (2, true, false),
+        (2, false, false),
+        (1, true, true),
+        (2, true, true),
+    ] {
+        let phase = if in_place {
+            // The resident grant less B̃_vv.
+            let bytes = grant(width, true) - size_of::<f64>() * q * v * v;
+            let phase = LadderPhase::in_place(q, o, v, bytes).unwrap();
+            assert_eq!(phase.device_len() * size_of::<f64>(), bytes);
+            phase
+        } else {
+            let bytes = grant(width, resident);
+            let phase = LadderPhase::new(q, o, v, bytes).unwrap();
+            assert_eq!(phase.device_len() * size_of::<f64>(), bytes);
+            phase
+        };
         assert_eq!((phase.width(), phase.resident()), (width, resident));
-        assert_eq!(phase.device_len() * size_of::<f64>(), bytes);
         for n in [1, 2] {
-            let what = format!("width {width}, resident {resident}, {n} GPU(s)");
-            let got = cards.ladder(&phase, n, &b_vv);
+            let what =
+                format!("width {width}, resident {resident}, in place {in_place}, {n} GPU(s)");
+            let got = cards.ladder(&phase, n, &b_vv, in_place);
             let worst = within(&what, &got, &want, bar);
             eprintln!("{what} against the widest one-GPU run: {worst:e}, the bar {bar:e}");
         }
@@ -315,7 +340,7 @@ fn a_deal_that_leaves_the_second_gpu_no_task_is_the_one_gpu_run() {
                     ring,
                     staging,
                     landing,
-                    &b_vv,
+                    Vv::Host(&b_vv),
                     d_t2,
                     &mut scratch,
                     &mut tasks,

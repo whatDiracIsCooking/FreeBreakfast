@@ -19,6 +19,7 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 
+use crate::ccsd::Vv;
 use crate::{Block, contract, contract_bytes, divide_t1, divide_t2, permute};
 
 /// The residual phase of a closed-shell DF-CCSD turn on one GPU, cut from
@@ -42,14 +43,16 @@ use crate::{Block, contract, contract_bytes, divide_t1, divide_t2, permute};
 /// The ladder is not here (`docs/ccsd.md`, "The phases"), and the
 /// symmetrization is the host's ([`omega`](ResidualPhase::omega)).
 ///
-/// `B̃_vv` comes from its host slab through a pinned staging buffer into
-/// the phase's own scratch. **Resident** when the grant holds it whole
-/// beside a block of one orbital: uploaded once a share, at the widest
-/// block that fits. **Streamed** otherwise: a block of
-/// [`vir_width`](ResidualPhase::vir_width) virtual rows at a time, once a
-/// task, at the widest occupied block that fits beside one virtual row,
-/// then the widest virtual block beside it. Every other operand is the
-/// caller's, resident on the device.
+/// `B̃_vv` comes from its host slab ([`Vv::Host`]) through a pinned
+/// staging buffer into the phase's own scratch. **Resident** when the
+/// grant holds it whole beside a block of one orbital: uploaded once a
+/// share, at the widest block that fits. **Streamed** otherwise: a block
+/// of [`vir_width`](ResidualPhase::vir_width) virtual rows at a time, once
+/// a task, at the widest occupied block that fits beside one virtual row,
+/// then the widest virtual block beside it. **In place**
+/// ([`in_place`](ResidualPhase::in_place)), the caller holds `B̃_vv` on
+/// the device ([`Vv::Device`]) and the scratch none of it: nothing goes
+/// up. Every other operand is the caller's, resident on the device.
 ///
 /// **Over several GPUs** the tasks are dealt in the walk's order, I
 /// ascending: task `p` is GPU `p mod n`'s ([`run_share`]). One phase
@@ -104,12 +107,13 @@ impl ResidualPhase {
     /// The device bytes a phase of blocks of `width` occupied orbitals
     /// and `vir_width` virtual rows of `B̃_vv` takes, its
     /// [`device_len`](ResidualPhase::device_len) in bytes, `vir_width`
-    /// `n_vir` being the resident regime; `usize::MAX` past a `usize` or
-    /// past the gemm's 32-bit extents. At widths of one it is the least
-    /// the phase runs at.
+    /// `n_vir` being the resident regime and 0 the
+    /// [in-place](ResidualPhase::in_place) one, which holds no row;
+    /// `usize::MAX` past a `usize` or past the gemm's 32-bit extents. At
+    /// widths of one it is the least the phase runs at.
     #[debug_requires(
-        lt!(0, width) && le!(width, n_act) && lt!(0, vir_width) && le!(vir_width, n_vir),
-        "the widths are of one orbital to every orbital"
+        lt!(0, width) && le!(width, n_act) && le!(vir_width, n_vir),
+        "the widths are of one orbital to every orbital, the virtual one of none to every one"
     )]
     #[must_use]
     pub fn bytes(
@@ -169,24 +173,77 @@ impl ResidualPhase {
         )))
     }
 
+    /// The phase that reads the caller's `B̃_vv` on the device in place
+    /// ([`Vv::Device`]), within `device_bytes` of device scratch beside it
+    /// and the resident tensors: the widest occupied block that fits, its
+    /// least [`bytes`](ResidualPhase::bytes) at widths of one and 0.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::residual::ResidualPhase;
+    ///
+    /// let (q, o, v) = (120, 4, 20);
+    /// let least = ResidualPhase::bytes(q, o, v, 1, 0);
+    /// let phase = ResidualPhase::in_place(q, o, v, least).unwrap();
+    /// assert!(phase.resident() && phase.width() == 1 && phase.vir_width() == 0);
+    /// assert!(ResidualPhase::in_place(q, o, v, least - 1).is_err());
+    /// // B̃_vv is under the resident regime's bytes and none of the in-place one's.
+    /// assert!(least + 8 * q * v * v >= ResidualPhase::bytes(q, o, v, 1, v));
+    /// ```
+    ///
+    /// # Errors
+    /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind)
+    /// for a grant under that least, naming both.
+    #[debug_requires(
+        lt!(0, n_aux) && lt!(0, n_act) && lt!(0, n_vir),
+        "an aux function, an active occupied orbital and a virtual"
+    )]
+    pub fn in_place(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
+        let fits = |w| Self::bytes(n_aux, n_act, n_vir, w, 0) <= device_bytes;
+        let width = (1..=n_act).rev().find(|&w| fits(w)).ok_or_else(|| {
+            Error::config(format!(
+                "the CCSD residual phase takes at least {} bytes of each GPU beside the resident \
+                 tensors and B_vv, over the {device_bytes} granted",
+                Self::bytes(n_aux, n_act, n_vir, 1, 0)
+            ))
+        })?;
+        Ok(ResidualPhase {
+            n_aux,
+            n_act,
+            n_vir,
+            width,
+            vir_width: 0,
+        })
+    }
+
     /// The active occupied orbitals a task's block holds.
     #[must_use]
     pub fn width(&self) -> usize {
         self.width
     }
 
-    /// The virtual rows of `B̃_vv` held at once: all of them when
-    /// resident.
+    /// The virtual rows of `B̃_vv` the scratch holds at once: all of them
+    /// when resident, none in place.
     #[must_use]
     pub fn vir_width(&self) -> usize {
         self.vir_width
     }
 
-    /// Whether `B̃_vv` is held whole in the scratch, uploaded once a
-    /// share; otherwise a virtual block at a time, once a task.
+    /// Whether `B̃_vv` is held whole on the device, in the scratch,
+    /// uploaded once a share, or [in place](ResidualPhase::in_place);
+    /// otherwise a virtual block at a time, once a task.
     #[must_use]
     pub fn resident(&self) -> bool {
-        self.vir_width == self.n_vir
+        self.vir_width == self.n_vir || self.vir_width == 0
+    }
+
+    /// The virtual rows a contraction over `B̃_vv` reads at once: every
+    /// one in place.
+    fn vir_block(&self) -> usize {
+        if self.vir_width == 0 {
+            self.n_vir
+        } else {
+            self.vir_width
+        }
     }
 
     /// The doubles of the task's scratch, in the order
@@ -202,7 +259,7 @@ impl ResidualPhase {
             self.vir_width,
         );
         let product = |xs: &[usize]| xs.iter().fold(1usize, |n, &x| n.saturating_mul(x));
-        let specs = self.task_specs((0, w), (0, nv));
+        let specs = self.task_specs((0, w), (0, self.vir_block()));
         [
             product(&[w, v, q]),
             product(&[w, o, o, v]),
@@ -377,8 +434,10 @@ impl ResidualPhase {
     ///   (`o × o`, `[k, j]`) and `F′_vv = F̃_vv − Φ_vv` (`v × v`, `[b, c]`),
     ///   row-major.
     ///
-    /// `vv` is the host slab of `B̃_vv`, `B̃_Q,ac` at `Q + n_aux (c + v a)`,
-    /// which the share uploads into `scratch` through `staging` on `ring`,
+    /// `vv` is `B̃_vv` ([`Vv`]), `B̃_Q,ac` at `Q + n_aux (c + v a)`: on the
+    /// device for a phase cut [`in_place`](ResidualPhase::in_place), read
+    /// where it is; otherwise its host slab, which the share uploads into
+    /// `scratch` through `staging` on `ring`,
     /// forked from the GPU's stream behind what last read the rows and
     /// joined back into it before the next contraction; the host waits on
     /// one copy before it rewrites the staging, and on the last before it
@@ -393,8 +452,9 @@ impl ResidualPhase {
     /// since a copy of it may still run.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(vv.len(), self.n_vir * self.n_vir * self.n_aux),
-        "B̃_vv is n_vir × n_vir × n_aux"
+        eq!(vv.len(), self.n_vir * self.n_vir * self.n_aux)
+            && eq!(vv.on_device(), self.vir_width == 0),
+        "B̃_vv is n_vir × n_vir × n_aux, on the device for a phase cut in place"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
@@ -416,7 +476,7 @@ impl ResidualPhase {
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: H,
-        vv: &[f64],
+        vv: Vv<'_>,
         amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         integrals: (
             &impl DeviceSlice<f64>,
@@ -447,12 +507,16 @@ impl ResidualPhase {
         let (mut vv_d, mut cs) = split_at_mut(&mut rest, lvv);
         let (mut s, mut r1) = split_at_mut(out, self.amplitudes());
         let run = v * q;
+        let (host, nv) = match vv {
+            Vv::Host(host) => (host, self.vir_width),
+            Vv::Device(_) => (&[][..], v),
+        };
         let mut staging = Ring::Home(staging);
         let mut first = true;
         for (_, (i0, ni)) in self.tasks().filter(|&(p, _)| p % n_gpus == k) {
-            if self.resident() && first {
+            if self.vir_width == v && first {
                 let dst = &mut part_mut(&mut vv_d, 0, run * v);
-                staging = Ring::upload(gpu.stream(), ring, staging.fill(vv)?, dst, true)?;
+                staging = Ring::upload(gpu.stream(), ring, staging.fill(host)?, dst, true)?;
             }
             first = false;
             let [
@@ -475,7 +539,7 @@ impl ResidualPhase {
                 d2,
                 e2a,
                 e2b,
-            ] = self.task_specs((i0, ni), (0, self.vir_width));
+            ] = self.task_specs((i0, ni), (0, nv));
 
             // The singles: D1, C1, B1, then A1 beside (ki|ac)~ by virtual
             // block.
@@ -521,25 +585,31 @@ impl ResidualPhase {
                 (&mut z, &zi.3),
                 &mut cs,
             )?;
-            for a0 in (0..v).step_by(self.vir_width) {
-                let na = self.vir_width.min(v - a0);
+            for a0 in (0..v).step_by(nv) {
+                let na = nv.min(v - a0);
                 if !self.resident() {
                     let dst = &mut part_mut(&mut vv_d, 0, run * na);
                     staging = Ring::upload(
                         gpu.stream(),
                         ring,
-                        staging.fill(&vv[run * a0..][..run * na])?,
+                        staging.fill(&host[run * a0..][..run * na])?,
                         dst,
                         true,
                     )?;
                 }
+                // The rows block A's contractions read: the caller's in
+                // place, else the scratch's.
+                let rows = match vv {
+                    Vv::Device(held) => held,
+                    Vv::Host(_) => part(&vv_d, 0, lvv),
+                };
                 let specs = self.task_specs((i0, ni), (a0, na));
                 let [a1, kiac] = [&specs[4], &specs[5]];
                 contract(
                     gpu,
                     1.0,
                     a1.0,
-                    (&vv_d, &a1.1),
+                    (&rows, &a1.1),
                     (&z, &a1.2),
                     1.0,
                     (&mut r1, &a1.3),
@@ -549,7 +619,7 @@ impl ResidualPhase {
                     gpu,
                     1.0,
                     kiac.0,
-                    (&vv_d, &kiac.1),
+                    (&rows, &kiac.1),
                     (oo, &kiac.2),
                     0.0,
                     (&mut x, &kiac.3),

@@ -953,6 +953,8 @@ GPUs onto one of them.
   device),
   `fb_cc::ccsd::dress::DressPhase::run_share`, whose one buffer goes up
   and then down, waited on before the host reads what came down,
+  `fb_cc::ccsd::dress::DressPhase::upload_vv`, the same buffer taking
+  `B̃_vv`'s host slab up a run at a time to a GPU that holds it,
   `fb_cc::ccsd::residual::ResidualPhase::run_share`,
   `fb_cc::ccsd::lambda::LambdaPhase::run_share`, and the CCSD density
   phase's `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,

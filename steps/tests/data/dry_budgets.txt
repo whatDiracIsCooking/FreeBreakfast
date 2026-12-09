@@ -412,7 +412,7 @@ locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_df_gradient: Gpu(0)
 memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
-ccsd                              -            -   579.25 KiB
+ccsd                              -            -   252.09 KiB
 core_hamiltonian           4.50 KiB            -            -
 eri                        2.22 MiB   602.25 KiB          0 B
 guess                      4.50 KiB            -            -
@@ -421,26 +421,26 @@ mo_store                          -            -   305.86 KiB
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.35 MiB   602.25 KiB   894.30 KiB
-scratch (packed)           2.86 MiB     1.15 MiB            -
-  plain sum                3.43 MiB     1.24 MiB            -
-  lower bound              2.86 MiB     1.15 MiB            -
+outputs (sum)              2.35 MiB   602.25 KiB   567.14 KiB
+scratch (packed)           3.18 MiB   777.25 KiB            -
+  plain sum                3.75 MiB   874.25 KiB            -
+  lower bound              3.18 MiB   777.25 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    133.50 MiB     1.73 MiB   894.30 KiB
+total                    133.82 MiB     1.35 MiB   567.14 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 2.86 MiB, plain sum 3.43 MiB, lower bound 2.86 MiB (ccsd)
-  ccsd                     2.86 MiB at offset 0 B
+scratch device 0: packed 3.18 MiB, plain sum 3.75 MiB, lower bound 3.18 MiB (ccsd)
+  ccsd                     3.18 MiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 1.15 MiB, plain sum 1.24 MiB, lower bound 1.15 MiB (ccsd)
-  ccsd                     1.15 MiB at offset 0 B
+scratch pinned 0: packed 777.25 KiB, plain sum 874.25 KiB, lower bound 777.25 KiB (ccsd)
+  ccsd                   777.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
@@ -455,7 +455,7 @@ locks declared: ccsd: Gpu(0), eri: Gpu(0), eri: Manager(Eri), mo_store: Gpu(0), 
 memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
-ccsd                              -            -   579.25 KiB
+ccsd                              -            -   252.09 KiB
 ccsd_density                      -            -     1.32 MiB
 ccsd_df_gradient                  -            -     1.12 MiB
 ccsd_gradient                     -            -         72 B
@@ -469,18 +469,18 @@ mo_store                          -            -   305.86 KiB
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.35 MiB   602.25 KiB     5.14 MiB
+outputs (sum)              2.35 MiB   602.25 KiB     4.82 MiB
 scratch (packed)           5.08 MiB     2.30 MiB            -
-  plain sum               12.88 MiB     5.83 MiB            -
+  plain sum               13.20 MiB     5.44 MiB            -
   lower bound              5.08 MiB     2.30 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    135.72 MiB     2.89 MiB     5.14 MiB
+total                    135.72 MiB     2.89 MiB     4.82 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 5.08 MiB, plain sum 12.88 MiB, lower bound 5.08 MiB (ccsd_lambda)
-  ccsd                     2.86 MiB at offset 0 B
+scratch device 0: packed 5.08 MiB, plain sum 13.20 MiB, lower bound 5.08 MiB (ccsd_lambda)
+  ccsd                     3.18 MiB at offset 0 B
   ccsd_density             3.99 MiB at offset 0 B
   ccsd_df_gradient       348.00 KiB at offset 0 B
   ccsd_lambda              5.08 MiB at offset 0 B
@@ -491,8 +491,8 @@ scratch device 0: packed 5.08 MiB, plain sum 12.88 MiB, lower bound 5.08 MiB (cc
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 2.30 MiB, plain sum 5.83 MiB, lower bound 2.30 MiB (ccsd_lambda)
-  ccsd                     1.15 MiB at offset 0 B
+scratch pinned 0: packed 2.30 MiB, plain sum 5.44 MiB, lower bound 2.30 MiB (ccsd_lambda)
+  ccsd                   777.25 KiB at offset 0 B
   ccsd_density             2.14 MiB at offset 0 B
   ccsd_df_gradient       128.00 KiB at offset 0 B
   ccsd_lambda              2.30 MiB at offset 0 B

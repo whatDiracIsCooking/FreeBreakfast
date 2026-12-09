@@ -121,6 +121,7 @@ impl Context<'_> {
                 t1,
                 &mut s,
                 &dressed,
+                None,
             )?;
             on.h_dress = Some(back);
             Ok(())

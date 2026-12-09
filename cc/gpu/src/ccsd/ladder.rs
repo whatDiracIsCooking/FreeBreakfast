@@ -18,6 +18,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
+use crate::ccsd::Vv;
 use crate::{Block, contract, permute};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
@@ -39,7 +40,7 @@ const SPEC: &str = "ijcd,acbd->ijab";
 /// Ω^lad_ij^ab = Σ_cd x_ij^cd (ac|bd)~        (ac|bd)~ = Σ_Q B̃_Q,ac B̃_Q,bd
 /// ```
 ///
-/// over the dressed virtual-virtual block `B̃_vv` on the host. A task is
+/// over the dressed virtual-virtual block `B̃_vv`. A task is
 /// a virtual block pair `(A, B)`, `A ≥ B`, of `width` virtuals a block
 /// and the last one ragged, in the walk's order, A ascending and B
 /// ascending within it. It forms its tile `(Ac|Bd)~`, `|A| |B| n_vir²`
@@ -64,9 +65,14 @@ const SPEC: &str = "ijcd,acbd->ijab";
 /// one: `B̃_vv` goes up once, each block ahead of the first task that
 /// reads it, and each block is a slice of it. **Streamed** otherwise: the
 /// scratch holds two blocks, A's uploaded once a row of block pairs and
-/// B's once an off-diagonal block pair. Either way `B̃_vv` goes up
-/// through one pinned staging buffer a block at a time, and each task's
-/// slices come down through one pinned landing buffer.
+/// B's once an off-diagonal block pair. Either way `B̃_vv` goes up from
+/// its host slab ([`Vv::Host`]) through one pinned staging buffer a block
+/// at a time. **In place** ([`in_place`](LadderPhase::in_place)), the
+/// caller holds `B̃_vv` on the device ([`Vv::Device`]) and the scratch
+/// none of it: nothing goes up, and each block is a slice of the
+/// caller's. Each task's slices come down through one pinned landing
+/// buffer, or stay on the device
+/// ([`run_share_into`](LadderPhase::run_share_into)).
 ///
 /// **Over several GPUs** the block pairs are independent tasks, dealt in
 /// the walk's order, block pair `p` GPU `p mod n`'s
@@ -108,6 +114,7 @@ pub struct LadderPhase {
     n_vir: usize,
     width: usize,
     resident: bool,
+    in_place: bool,
 }
 
 /// Where a share's slices go: down through the landing into each task's
@@ -168,6 +175,7 @@ impl LadderPhase {
             // At most n_occ.
             width: width as usize,
             resident,
+            in_place: false,
         };
         let least = LadderPhase::least_bytes(n_aux, n_occ, n_vir);
         if device_bytes < least {
@@ -182,10 +190,7 @@ impl LadderPhase {
         // width at most o, and every term at most three factors under 2^31.
         let (q, o, v) = (n_aux as u128, n_occ as u128, n_vir as u128);
         let words = (device_bytes / size_of::<f64>()) as u128;
-        let rest = |w: u128| {
-            let tile = w * w * v * v;
-            tile + if w > 1 { tile } else { 0 } + 2 * o * o * w * w
-        };
+        let rest = |w: u128| Self::rest(o, v, w).0;
         let streamed = |w: u128| q * v * w * if v > w { 2 } else { 1 };
         let widest = |b_vv: &dyn Fn(u128) -> u128| {
             (1..=o.min(v).min(i32::MAX as u128 / v))
@@ -199,14 +204,89 @@ impl LadderPhase {
         Ok(cut)
     }
 
+    /// The phase that reads the caller's `B̃_vv` on the device in place
+    /// ([`Vv::Device`]), within `device_bytes` of device scratch beside
+    /// it: the widest block that fits its tile, the tile laid out and the
+    /// slices, at most `n_occ` virtuals wide. Its least is a width of
+    /// one's, `n_vir² + 2 n_occ²` doubles. With no auxiliary function,
+    /// occupied orbital or virtual the phase has no task and takes
+    /// nothing.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::ladder::LadderPhase;
+    ///
+    /// let (q, o, v) = (80, 4, 10);
+    /// let least = 8 * (v * v + 2 * o * o);
+    /// let phase = LadderPhase::in_place(q, o, v, least).unwrap();
+    /// assert!(phase.resident() && phase.width() == 1 && 8 * phase.device_len() == least);
+    /// assert!(LadderPhase::in_place(q, o, v, least - 1).is_err());
+    /// // Wide: the resident phase's blocks, none of B̃_vv in the scratch.
+    /// let wide = LadderPhase::in_place(q, o, v, usize::MAX).unwrap();
+    /// let resident = LadderPhase::new(q, o, v, usize::MAX).unwrap();
+    /// assert_eq!(wide.width(), resident.width());
+    /// assert_eq!(wide.device_len() + q * v * v, resident.device_len());
+    /// ```
+    ///
+    /// # Errors
+    /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind)
+    /// for a grant under that least, naming both.
+    #[debug_requires(
+        fits_i32!(n_aux) && fits_i32!(n_occ) && fits_i32!(n_vir),
+        "the dimensions fit the gemm's 32-bit ones"
+    )]
+    pub fn in_place(
+        n_aux: usize,
+        n_occ: usize,
+        n_vir: usize,
+        device_bytes: usize,
+    ) -> Result<LadderPhase> {
+        let phase = |width: u128| LadderPhase {
+            n_aux,
+            n_occ,
+            n_vir,
+            // At most n_occ.
+            width: width as usize,
+            resident: true,
+            in_place: true,
+        };
+        let (q, o, v) = (n_aux as u128, n_occ as u128, n_vir as u128);
+        if q * o * v == 0 {
+            return Ok(phase(0));
+        }
+        let words = (device_bytes / size_of::<f64>()) as u128;
+        let (least, _) = Self::rest(o, v, 1);
+        let widest = (1..=o.min(v).min(i32::MAX as u128 / v))
+            .rev()
+            .find(|&w| Self::rest(o, v, w).0 <= words);
+        widest.map(phase).ok_or_else(|| {
+            Error::config(format!(
+                "the CCSD ladder phase's grant is {device_bytes} bytes, under the {} it runs at \
+                 beside B_vv",
+                least.saturating_mul(size_of::<f64>() as u128)
+            ))
+        })
+    }
+
+    /// The doubles beside `B̃_vv` at a width of `w`: the tile, its copy
+    /// laid out where `w > 1`, and the slice and its mirror; and the
+    /// tile's alone.
+    fn rest(o: u128, v: u128, w: u128) -> (u128, u128) {
+        let tile = w * w * v * v;
+        (
+            tile + if w > 1 { tile } else { 0 } + 2 * o * o * w * w,
+            tile,
+        )
+    }
+
     /// The virtuals a block holds; 0 for a phase with no task.
     #[must_use]
     pub fn width(&self) -> usize {
         self.width
     }
 
-    /// Whether `B̃_vv` is held whole on the device, each block a slice of
-    /// it; otherwise blocks A and B are uploaded in turn.
+    /// Whether `B̃_vv` is held whole on the device, in the scratch or
+    /// [in place](LadderPhase::in_place), each block a slice of it;
+    /// otherwise blocks A and B are uploaded in turn.
     #[must_use]
     pub fn resident(&self) -> bool {
         self.resident
@@ -219,11 +299,14 @@ impl LadderPhase {
         self.block_pairs().count()
     }
 
-    /// The doubles of `B̃_vv`'s part of the scratch: `B̃_vv` whole, or two
-    /// blocks of it (one, when a block is every virtual).
+    /// The doubles of `B̃_vv`'s part of the scratch: none in place,
+    /// `B̃_vv` whole, or two blocks of it (one, when a block is every
+    /// virtual).
     fn b_len(&self) -> usize {
         let (run, w) = (self.n_aux * self.n_vir, self.width);
-        if self.resident {
+        if self.in_place {
+            0
+        } else if self.resident {
             run * self.n_vir
         } else {
             run * w * if self.n_vir > w { 2 } else { 1 }
@@ -252,10 +335,14 @@ impl LadderPhase {
     }
 
     /// The pinned staging [`run_share`](LadderPhase::run_share) takes, in
-    /// doubles: one block of `B̃_vv`, on its way up.
+    /// doubles: one block of `B̃_vv`, on its way up; none in place.
     #[must_use]
     pub fn staging_len(&self) -> usize {
-        self.n_aux * self.n_vir * self.width
+        if self.in_place {
+            0
+        } else {
+            self.n_aux * self.n_vir * self.width
+        }
     }
 
     /// The pinned landing [`run_share`](LadderPhase::run_share) takes, in
@@ -355,13 +442,14 @@ impl LadderPhase {
     /// A share with no task does nothing. One GPU's run is the share
     /// `(0, 1)`.
     ///
-    /// Every argument but `b_vv` is this GPU's own. The shares are
+    /// Every argument but a host `b_vv` is this GPU's own. The shares are
     /// independent, so one may be enqueued beside another, each from its
     /// GPU's thread.
     ///
-    /// `b_vv` is `B̃_vv` on the host, `n_aux × n_vir × n_vir` with
+    /// `b_vv` is `B̃_vv` ([`Vv`]), `n_aux × n_vir × n_vir` with
     /// `B̃_Q,ac` at `Q + n_aux (c + n_vir a)`, so a block of virtual rows
-    /// a is one contiguous run. `x` is the amplitude-shaped tensor on the
+    /// a is one contiguous run: on the device for a phase cut
+    /// [`in_place`](LadderPhase::in_place), on the host otherwise. `x` is the amplitude-shaped tensor on the
     /// device, `n_occ × n_occ × n_vir × n_vir` row-major, `x_ij^cd` at
     /// `d + n_vir (c + n_vir (j + n_occ i))`, with the pair symmetry
     /// `x_ij^cd = x_ji^dc`, on which the mirrors rest and which is not
@@ -372,7 +460,7 @@ impl LadderPhase {
     /// back, staging first.
     ///
     /// Both pinned buffers are rings of one on `ring`, a stream of its
-    /// own. A block of `b_vv` is copied into the staging and uploaded on
+    /// own. A block of a host `b_vv` is copied into the staging and uploaded on
     /// `ring`, forked from the GPU's stream behind the gemm that last read
     /// the block's device end and joined back into it before the next. A
     /// resident block's device end is written once and read only after,
@@ -391,8 +479,9 @@ impl LadderPhase {
     /// run.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir),
-        "B_vv is n_aux × n_vir × n_vir"
+        eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir)
+            && eq!(b_vv.on_device(), self.in_place),
+        "B_vv is n_aux × n_vir × n_vir, on the device for a phase cut in place"
     )]
     #[debug_requires(
         eq!(x.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir),
@@ -416,7 +505,7 @@ impl LadderPhase {
         ring: &ForkStream,
         staging: S,
         landing: L,
-        b_vv: &[f64],
+        b_vv: Vv<'_>,
         x: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
@@ -445,8 +534,9 @@ impl LadderPhase {
     /// surfaces; the staging is then leaked.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir),
-        "B_vv is n_aux × n_vir × n_vir"
+        eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir)
+            && eq!(b_vv.on_device(), self.in_place),
+        "B_vv is n_aux × n_vir × n_vir, on the device for a phase cut in place"
     )]
     #[debug_requires(
         eq!(x.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir)
@@ -464,7 +554,7 @@ impl LadderPhase {
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: S,
-        b_vv: &[f64],
+        b_vv: Vv<'_>,
         x: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         omega: &mut impl DeviceSliceMut<f64>,
@@ -546,7 +636,7 @@ impl LadderPhase {
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: S,
-        b_vv: &[f64],
+        b_vv: Vv<'_>,
         x: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         to: Lands<'_, '_, '_, L>,
@@ -565,8 +655,12 @@ impl LadderPhase {
         if w == 0 || none {
             return Ok((staging, landing.map(Ring::home).transpose()?));
         }
-        // One virtual row of B_vv.
+        // One virtual row of B_vv, from the host or read in place.
         let run = q * v;
+        let host = match b_vv {
+            Vv::Host(host) => host,
+            Vv::Device(_) => &[],
+        };
         // In range: `new`'s contract holds the dimensions to i32, and it
         // cut the width so a block's rows fit one.
         let qi = q as i32;
@@ -585,27 +679,32 @@ impl LadderPhase {
             // the ring is joined back into (`docs/diagnostics.md`,
             // "Scopes").
             let stage = scope!(trace, "rows");
-            while self.resident && up < a0 + na {
+            while self.resident && !self.in_place && up < a0 + na {
                 let len = run * w.min(v - up);
                 let dst = &mut part_mut(&mut b, run * up, len);
-                let src = &b_vv[run * up..][..len];
+                let src = &host[run * up..][..len];
                 staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
                 up += w;
             }
             if !self.resident && held_a != Some(a0) {
                 let dst = &mut part_mut(&mut b, 0, run * na);
-                let src = &b_vv[run * a0..][..run * na];
+                let src = &host[run * a0..][..run * na];
                 staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
                 held_a = Some(a0);
             }
             if !self.resident && b0 != a0 {
                 let dst = &mut part_mut(&mut b, run * w, run * nb);
-                let src = &b_vv[run * b0..][..run * nb];
+                let src = &host[run * b0..][..run * nb];
                 staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
             }
             stage.end([gpu.stream()])?;
-            // Where blocks A and B lie in the scratch: slices of B_vv, or
-            // the two streamed blocks, a diagonal pair's both A's.
+            // Where blocks A and B lie: slices of B_vv, the caller's or
+            // the scratch's, or the two streamed blocks, a diagonal pair's
+            // both A's.
+            let blocks = match b_vv {
+                Vv::Device(held) => held,
+                Vv::Host(_) => part(&b, 0, self.b_len()),
+            };
             let (at_a, at_b) = match (self.resident, b0 == a0) {
                 (true, _) => (run * a0, run * b0),
                 (false, true) => (0, 0),
@@ -623,9 +722,9 @@ impl LadderPhase {
                 (na * v) as i32,
                 qi,
                 1.0,
-                &part(&b, at_b, run * nb),
+                &part(&blocks, at_b, run * nb),
                 qi,
-                &part(&b, at_a, run * na),
+                &part(&blocks, at_a, run * na),
                 qi,
                 0.0,
                 &mut part_mut(&mut tile, 0, len),

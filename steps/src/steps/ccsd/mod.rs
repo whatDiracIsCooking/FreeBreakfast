@@ -72,8 +72,8 @@ pub struct CcsdOutput {
     /// `write = true` or `load`).
     amplitudes: bool,
     /// The turn's host buffers, charged here: the dress phase's slabs and
-    /// shares, F̃, the ladder's slices and Ω^lad, the residual phase's
-    /// gathered rows (`docs/ccsd.md`, "What it holds").
+    /// shares, F̃ and the ladder's slices (`docs/ccsd.md`, "What it
+    /// holds").
     work: buffers::Work,
 }
 
@@ -141,8 +141,9 @@ impl CcsdOutput {
     }
 
     /// The dress phase's aux batch, the ladder's virtual block and the
-    /// residual phase's occupied block, and whether each of the two holds
-    /// `B̃_vv` whole: the cut `[ccsd] mem_per_gpu` chose.
+    /// residual phase's occupied block, and whether each of the two reads
+    /// `B̃_vv` whole on the device, its own copy or the one held through
+    /// the turn: the cut `[ccsd] mem_per_gpu` chose.
     #[must_use]
     pub fn widths(&self) -> ([usize; 3], [bool; 2]) {
         let p = &self.phases;
@@ -243,7 +244,7 @@ impl Step<MainBus> for CcsdStep {
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
         budget.locks((0..budget.gpus()).map(LockId::Gpu));
-        let lens = buffers::Work::lens(&cut, &phases);
+        let lens = buffers::Work::lens(&cut, &phases, budget.gpus());
         let words = lens
             .iter()
             .fold(cut.column(), |sum, len| sum.saturating_add(*len));
@@ -338,7 +339,11 @@ impl Entry for CcsdStep {
 
     fn lines(out: &CcsdOutput, _: &Shared) -> Vec<String> {
         let (c, p) = (&out.cut, &out.phases);
-        let regime = |resident: bool| if resident { "resident" } else { "streamed" };
+        let regime = |resident: bool| match (p.held, resident) {
+            (true, _) => "held",
+            (false, true) => "resident",
+            (false, false) => "streamed",
+        };
         let (change, norm) = out.convergence();
         Vec::from([
             format!(

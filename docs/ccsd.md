@@ -171,9 +171,16 @@ with a status naming the bytes.
 `[ccsd] mem_per_gpu`: `t1`, `t2` and `u`, `(ia|jb)`, the active orbital
 energies, F̃'s active blocks and `F′`, and three slabs of the active
 dressed blocks read whole by every task: `B̃_oo` (`n_aux o²`), `B_ov`
-and `B̃_vo` (`n_aux o v` each). `B̃_vv`, `n_aux v²`, is resident where
-it fits beside them and the phases' least, and is otherwise streamed a
-virtual block at a time: a regime, as the pair phase's `B_ia` is.
+and `B̃_vo` (`n_aux o v` each). `B̃_vv`, `n_aux v²`, is **held**
+through the turn where it fits beside them and every phase's least
+(#3222): the dress phase writes it on the device and the ladder and
+residual phases read it there, cut `in_place`, so it never crosses the
+link on one GPU, and over several GPUs each GPU's batches come down to
+its host slab, which goes up whole to every GPU once a turn
+(`DressPhase::upload_vv`). Otherwise its host slab is the phases': each
+holds it whole in its own scratch where its own grant allows, uploaded
+once a share, or streams it a virtual block at a time: a regime, as the
+pair phase's `B_ia` is.
 
 The host slabs are aux-fastest, as `B_ia` is ([`mp2.md`](mp2.md), "The
 two phases"): `B̃_Q,ac` at `Q + n_aux (c + v a)`, so a virtual row a's
@@ -248,7 +255,7 @@ the other GPUs' copies.
 | Key | Default | Meaning |
 |---|---|---|
 | `frozen_core` | `true` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config"), resolved once to a count |
-| `mem_per_gpu` | the larger of 2 GiB and what each step takes at the default widths beside its resident tensors, never under its least: `ccsd` the residual phase's blocks of 8 occupied orbitals with `B̃_vv` resident, `ccsd_lambda` and `ccsd_density` the density phase's batches of 128 aux rows, each bounded by the orbitals or rows there are. A function of the dimensions alone, never of the card ([`memory.md`](memory.md), "Batched only") | Bytes of each GPU the resident tensors and the phases are cut within, the same on every GPU |
+| `mem_per_gpu` | the larger of 2 GiB and what each step takes at the default widths beside its resident tensors, never under its least: `ccsd` the residual phase's blocks of 8 occupied orbitals with `B̃_vv` held beside them, `ccsd_lambda` and `ccsd_density` the density phase's batches of 128 aux rows, each bounded by the orbitals or rows there are. A function of the dimensions alone, never of the card ([`memory.md`](memory.md), "Batched only") | Bytes of each GPU the resident tensors and the phases are cut within, the same on every GPU |
 | `max_iterations` | 100 | Turns before a run that has not converged is an error naming the last `\|ΔE\|` and `‖Δt‖` |
 | `energy_tolerance` | 1e-10 | Eh, the bound on the last turn's `\|ΔE\|` |
 | `amplitude_tolerance` | 1e-8 | The bound on the last update's 2-norm over `[t1, t2]` |
@@ -277,12 +284,14 @@ Setup refuses, each before anything is allocated:
 - **On the host heap**, charged by `ccsd` and refused past the host cap
   in its `mem_budget`, `Unsupported` naming the bytes and the cap's, so
   `--budget-only` says so before the SCF: the `Output`'s `t1` and `t2`;
-  the four dressed slabs, `n_aux (o² + 2 o v + v²)`; the ladder's slices,
+  the dressed slabs, `n_aux (o² + 2 o v + v²)`, `B̃_vv`'s `n_aux v²`
+  left out where one GPU holds it on the device; the ladder's slices,
   `o² v²`, the other GPUs' on their way to gpu0; F̃ and `G̃ − 𝒯(G)`'s
   batch shares. Ω is summed on gpu0 and never held on the host. The MO store is `mo_store`'s.
 - **On every GPU**, the same bytes on each, within `[ccsd] mem_per_gpu`:
-  the resident set of "The phases" and the larger of the three phases'
-  scratch, each declared from `fb-cc`'s own functions.
+  the resident set of "The phases", `B̃_vv` where it is held, and the
+  larger of the three phases' scratch, each declared from `fb-cc`'s own
+  functions.
 - **On gpu0 beside its grant**: the update's Ω, which takes the ladder's
   slices as the turn writes them, the extrapolation, which stages the
   other GPUs' slices and rows on their way into Ω and the rows, and
@@ -331,7 +340,13 @@ analysis").
   with the largest least, the residual phase, runs at one orbital a block
   with `B̃_vv` streamed a virtual row at a time, and the dress and ladder
   phases at the narrowest batch and block that one grant leaves them
-  (water's: aux batches of 9, ladder blocks of 3 with `B̃_vv` streamed). A placement reassociates sums
+  (water's: aux batches of 9, ladder blocks of 3 with `B̃_vv` streamed);
+  the widest run holds `B̃_vv` (#3222), so both regimes run. One grant
+  cuts every phase, so it cannot reach every phase's narrowest at once:
+  each phase's narrowest is its own device case's, against the host's
+  dense evaluation and its widest run (the dress phase at one aux row,
+  the ladder at blocks of one virtual and the residual phase at one
+  orbital and one virtual row, each also in place). A placement reassociates sums
   inside an iteration converged to 1e-11 Eh, and the bar is ten times
   that. It is not a bitwise check.
 - **Between GPU counts, 1e-10 Eh** on water (#3173), two logical GPUs of
@@ -559,6 +574,23 @@ The ladder's 14 ms are its tasks' slices no longer coming down. Without
 `sync_stages` nothing on gpu0 waits for the turn's device work until the
 update's `download`, so the plain run's split between `turn` (169.7 ms)
 and `update` (89.2 ms) moves while their sum is the iteration's.
+
+**`B̃_vv` held on the device (#3222).** The same config and card at
+#3222 over #3226 merged (1d311e0d), the "before" its release binary
+there: at the default 2 GiB, dress batches of 884, ladder and residual
+blocks of 24, `B̃_vv` now held, so the dress phase no longer brings it
+down and the ladder and residual phases no longer take it up (the
+step's heap 382.78 → 239.02 MiB, its device scratch 2.76 → 2.90 GiB, its
+pinned 629.92 → 462.52 MiB). 21 iterations, E_corr
+−1.347205155948 Eh, the same to the digit.
+
+| Row | #3226 | #3222 |
+|---|---|---|
+| `dress` (×20) | 100.7 ms | 71.0 ms |
+| `ladder` | 82.5 ms | 69.1 ms |
+| `residual` | 77.3 ms | 65.7 ms |
+| **`turn`**, `sync_stages` | 261.2 ms | 207.5 ms |
+| The step's `run`; without `sync_stages` | 6.107 s; 5.643 s | 4.961 s; 4.926 s |
 
 ## Where the code goes
 

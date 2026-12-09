@@ -3,9 +3,10 @@
 //! ([`OnGpu`], and gpu0's [`Gpu0`]), and the layout of what goes up each
 //! turn ([`up_at`], [`fill_fock`]).
 
+use fb_cc::ccsd::Vv;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Lease, PinnedScratch};
-use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, split_at_mut};
 use fb_core_gpu::turn_read;
 use fb_recipes::diis::DiisRing;
 
@@ -14,7 +15,8 @@ use crate::steps::GPU0;
 
 /// The turn's host buffers, on the heap, charged by `mem_budget`: the
 /// dress phase's four slabs and its batches' shares, F̃, and the ladder's
-/// slices of every GPU but gpu0, on their way to gpu0's sum.
+/// slices of every GPU but gpu0, on their way to gpu0's sum. `B̃_vv`'s
+/// slab is empty where one GPU holds it ([`Phases::held`]).
 pub(super) struct Work {
     pub(super) oo: HeapSlab<f64>,
     pub(super) vo: HeapSlab<f64>,
@@ -26,9 +28,11 @@ pub(super) struct Work {
 }
 
 impl Work {
-    /// Its buffers' lengths at `cut` and `p`, in its fields' order.
-    pub(super) fn lens(cut: &Cut, p: &Phases) -> [usize; 7] {
+    /// Its buffers' lengths at `cut` and `p` over `n` GPUs, in its
+    /// fields' order.
+    pub(super) fn lens(cut: &Cut, p: &Phases, n: usize) -> [usize; 7] {
         let [oo, vo, ov, vv, shares] = p.dress.host_lens();
+        let vv = if p.held && n == 1 { 0 } else { vv };
         let n = cut.f + cut.o + cut.v;
         [oo, vo, ov, vv, shares, n * n, p.ladder.slices_len()]
     }
@@ -55,6 +59,8 @@ pub(super) struct OnGpu<'l> {
     pub(super) g: DeviceScratch<'l, f64>,
     pub(super) up: DeviceScratch<'l, f64>,
     pub(super) out: DeviceScratch<'l, f64>,
+    /// `B̃_vv`, held through the turn; empty where it is not.
+    pub(super) vv: DeviceScratch<'l, f64>,
     pub(super) phases: DeviceScratch<'l, f64>,
     pub(super) h_up: Option<PinnedScratch<'l, f64>>,
     pub(super) h_amps: Option<PinnedScratch<'l, f64>>,
@@ -73,6 +79,16 @@ pub(super) struct Gpu0<'l> {
     pub(super) scalars: DeviceScratch<'l, f64>,
     pub(super) h_scalars: Option<PinnedScratch<'l, f64>>,
     pub(super) h_singular: Option<PinnedScratch<'l, i32>>,
+}
+
+/// `B̃_vv` as the ladder and residual phases read it: `vv`, held on this
+/// GPU through the turn ([`Phases::held`]), or else `host`, its slab.
+pub(super) fn b_vv<'a>(held: bool, vv: &'a DeviceScratch<'_, f64>, host: &'a [f64]) -> Vv<'a> {
+    if held {
+        Vv::Device(part(vv, 0, vv.len()))
+    } else {
+        Vv::Host(host)
+    }
 }
 
 /// A pinned buffer that is home: every one is between the calls that
@@ -137,6 +153,7 @@ pub(super) fn carve<'l>(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'
         g: scratch.device(k, t.g),
         up: scratch.device(k, t.up),
         out: scratch.device(k, t.out),
+        vv: scratch.device(k, t.vv),
         phases: scratch.device(k, t.phases),
         h_up: Some(scratch.pinned(k, t.h_up)),
         h_amps: Some(scratch.pinned(k, t.h_amps)),

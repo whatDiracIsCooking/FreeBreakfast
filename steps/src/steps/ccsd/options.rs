@@ -65,7 +65,7 @@ pub struct CcsdTable {
     /// each step takes at the default widths beside its resident tensors,
     /// never under its least, a function of the dimensions alone: `ccsd`
     /// the residual phase's blocks of 8 occupied orbitals with `B̃_vv`
-    /// resident; `ccsd_lambda` and `ccsd_density` the density phase's
+    /// held beside them; `ccsd_lambda` and `ccsd_density` the density phase's
     /// batches of 128 aux rows; each bounded by the orbitals or the rows
     /// there are. Set under a step's least, refused, naming the bytes and
     /// the resident `t2`'s.
