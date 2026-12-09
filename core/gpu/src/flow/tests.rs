@@ -1239,6 +1239,33 @@ fn a_step_run_inside_a_fan_outs_wait_is_charged_to_itself() {
     );
 }
 
+/// SPIKE (the parked join): how often `e` runs inside `b`'s fan-out wait on
+/// two workers, the fewest a parked join can run on (one is parked, the
+/// other runs the children). Printed either way; with rustflow's
+/// `RUSTFLOW_PARK_JOINS=1` the waiter runs nothing, so never.
+#[test]
+fn spike_a_parked_fan_out_runs_no_other_step() {
+    let executor = Executor::new(2);
+    let trials = 200;
+    let mut nested = 0;
+    for _ in 0..trials {
+        let bus = bus(Spec {
+            fans_out: vec![1],
+            scoped: vec![4],
+            ..Spec::default()
+        });
+        let ran = plan(Arc::clone(&bus));
+        ran.budget(&executor).unwrap();
+        ran.execute(&executor).unwrap();
+        nested += usize::from(e_ran_inside_bs_wait(&bus));
+    }
+    let parked = std::env::var_os("RUSTFLOW_PARK_JOINS").is_some_and(|v| v == "1");
+    println!("parked {parked}: e ran inside b's wait in {nested} of {trials} trials");
+    if parked {
+        assert_eq!(nested, 0, "a parked join ran another step");
+    }
+}
+
 /// A staged pass under a step is a scoped graph on its executor: `first`
 /// before every GPU's task, each on a worker, `last` after them; its
 /// scopes rows of the step, `first`, `middle` and `last` under the scope
