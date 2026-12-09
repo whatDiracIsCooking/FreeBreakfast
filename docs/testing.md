@@ -1913,11 +1913,13 @@ test that reads them compares against them as point 3 says, and a guard
 test hashes the script's inputs against the reference's
 (`steps/tests/cubic_reference_guard.rs`). Where it is of a function, a
 manager call or a step a test runs in-process, the generator is the Rust
-case above. Two differences are still taken each run, by
+case above. Three differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
-three atoms in microseconds, and the GDM model gradient in `fb-orbital-opt`,
-a 12-orbital model energy at four rotations in milliseconds (#2643).
+three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,
+a 12-orbital model energy at four rotations in milliseconds (#2643), and
+the dynamic weights' Jacobian in `fb-mcscf`, the sech² weights' closed
+form at a few energies in microseconds (#3086).
 `doc_check/tests/fd_references.rs` fails a committed reference without
 its command, provenance, generator case or guard, and a stencil outside a
 generator case, its step named anything; each exemption, and each
