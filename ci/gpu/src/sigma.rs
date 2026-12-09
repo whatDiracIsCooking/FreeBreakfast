@@ -89,7 +89,7 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// The bytes of D one chunk of determinants may take: big enough that the
 /// gemm over a chunk is a wide one, small enough that G dominates the
 /// scratch. The C++ tree's.
-const CHUNK_BYTES: usize = 64 << 20;
+pub(crate) const CHUNK_BYTES: usize = 64 << 20;
 
 /// How a device CI vector is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

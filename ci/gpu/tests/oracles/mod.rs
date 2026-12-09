@@ -132,6 +132,63 @@ pub fn host_rdm1(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
     gamma
 }
 
+/// The state-averaged spin-summed γ and Γ of the `weights.len()` vectors
+/// of `vectors`, side by side, at `weights`, PySCF's `make_rdm12`: γ
+/// `n × n` and Γ_tuvw `n⁴`, both row-major. γ is `Σ_r w_r host_rdm1`; Γ
+/// is `Σ_K w_r d_K[tu] d_K[wv] − δ_uv γ_tw` with `d_K[pq] = ⟨c|E_pq|K⟩`
+/// built per determinant over its lists and its outer product added
+/// element by element, where the device takes a syrk over chunks. The
+/// port of `cpp-final:test/ci_oracles`' `host_rdm12`.
+pub fn host_rdm12(
+    alpha: &StringSet,
+    beta: &StringSet,
+    vectors: &[f64],
+    weights: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let nb = beta.count();
+    let dim = alpha.count() * nb;
+    assert_eq!(vectors.len(), weights.len() * dim);
+    let mut gamma = vec![0.0; nn];
+    let mut gamma2 = vec![0.0; nn * nn];
+    let mut d = vec![0.0; nn];
+    for (c, &w) in vectors.chunks(dim).zip(weights) {
+        for (g, x) in gamma.iter_mut().zip(host_rdm1(alpha, beta, c)) {
+            *g += w * x;
+        }
+        for ka in 0..alpha.count() {
+            for kb in 0..nb {
+                d.fill(0.0);
+                for r in alpha.replacements(ka) {
+                    let j = r.target as usize * nb + kb;
+                    d[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j];
+                }
+                for r in beta.replacements(kb) {
+                    let j = ka * nb + r.target as usize;
+                    d[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j];
+                }
+                // d is sparse: only its nonzero rows tu enter Γ.
+                for (tu, &dt) in d.iter().enumerate().filter(|(_, x)| **x != 0.0) {
+                    for v in 0..n {
+                        for x in 0..n {
+                            gamma2[tu * nn + v * n + x] += w * dt * d[x * n + v];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for t in 0..n {
+        for u in 0..n {
+            for x in 0..n {
+                gamma2[((t * n + u) * n + u) * n + x] -= gamma[t * n + x];
+            }
+        }
+    }
+    (gamma, gamma2)
+}
+
 /// S² c, `S² = S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`: the constant
 /// part, then per determinant K, `−⟨J|E^β_qp E^α_pq|K⟩ c_K` scattered over
 /// each α link of K and its β partner, found by a search of K's β list.
