@@ -98,11 +98,11 @@ pub struct ResidualPhase {
 
 /// A contraction of a task or of gpu0's calls: its spec, its two operands'
 /// blocks and its target's, as [`contract`] takes them.
-type Spec = (&'static str, Block, Block, Block);
+pub(super) type Spec = (&'static str, Block, Block, Block);
 
 /// The staging buffer's host end: home, or held by the copy that last
-/// read it.
-enum Staging<'s, H> {
+/// read it. The Λ phase's too.
+pub(super) enum Staging<'s, H> {
     Home(H),
     Copy(Pending<'s, H>),
 }
@@ -975,7 +975,7 @@ impl ResidualPhase {
 
 /// The larger of the contractions' scratch, in doubles: `usize::MAX` for
 /// one [`contract_bytes`] refuses, so no grant holds it.
-fn scratch(specs: &[Spec]) -> usize {
+pub(super) fn scratch(specs: &[Spec]) -> usize {
     specs
         .iter()
         .map(|(spec, a, b, out)| contract_bytes(spec, a, b, out).map_or(usize::MAX, |n| n / 8))
@@ -988,7 +988,7 @@ fn scratch(specs: &[Spec]) -> usize {
 /// uploaded on `ring`, forked from the GPU's stream behind whatever last
 /// read `dst` and joined back into it, so the next contraction waits for
 /// it.
-fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     ring: &'s ForkStream,
     staging: Staging<'s, H>,
@@ -1008,7 +1008,7 @@ fn upload<'s, H: HostSlice<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// The staging's host end, once the copy that read it has run.
-fn wait<H>(copy: Pending<'_, H>) -> Result<H> {
+pub(super) fn wait<H>(copy: Pending<'_, H>) -> Result<H> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a ring waits on one ring buffer's copy before it rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
