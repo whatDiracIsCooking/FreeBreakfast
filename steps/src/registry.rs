@@ -42,8 +42,8 @@ use serde::de::DeserializeOwned;
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
 use crate::steps::{
-    casci, casscf, casscf_gradient, ccsd, core_hamiltonian, cubic, cubic_response, df_cubic, eri,
-    gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
+    casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, df_cubic, eri, gradient, guess,
+    hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
     one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
 };
 
@@ -379,10 +379,10 @@ steps! {
     ccsd::gradient::CcsdGradientStep,
     casci::CasciStep,
     casscf::CasscfStep,
-    casscf_gradient::response::CasscfResponseStep,
-    casscf_gradient::df::CasscfDfGradientStep,
-    casscf_gradient::sum::CasscfGradientStep,
-    casscf_gradient::nac::CasscfNacStep,
+    casscf::gradient::response::CasscfResponseStep,
+    casscf::gradient::df::CasscfDfGradientStep,
+    casscf::gradient::sum::CasscfGradientStep,
+    casscf::gradient::nac::CasscfNacStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by

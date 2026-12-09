@@ -32,11 +32,11 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
+use crate::steps::casscf::gradient::df::CasscfDfGradientOutput;
+use crate::steps::casscf::gradient::nac::CasscfNacOutput;
+use crate::steps::casscf::gradient::response::CasscfResponseOutput;
+use crate::steps::casscf::gradient::sum::CasscfGradientOutput;
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
-use crate::steps::casscf_gradient::df::CasscfDfGradientOutput;
-use crate::steps::casscf_gradient::nac::CasscfNacOutput;
-use crate::steps::casscf_gradient::response::CasscfResponseOutput;
-use crate::steps::casscf_gradient::sum::CasscfGradientOutput;
 use crate::steps::ccsd::gradient::{
     CcsdDensityOutput, CcsdDfGradientOutput, CcsdGradientOutput, CcsdLambdaOutput,
     CcsdResponseOutput,
