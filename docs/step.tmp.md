@@ -153,10 +153,11 @@ Two facts of a method are all a step needs:
   maps to its target step in one function**, a `match` on the run's
   method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
   under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
-  #3067; its gradient #3087). Under the CASCI (`[casci]`, #3064), which
-  implements no property, and under the CASSCF for every flat property
-  table but `[gradient]`, the table is refused by the missing-property
-  message.
+  #3067; its gradient #3087), and `[nac]` to `casscf_nac` under the
+  CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
+  implements no property, under the CASSCF for every flat property
+  table but `[gradient]` and `[nac]`, and under every other method for
+  `[nac]`, the table is refused by the missing-property message.
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,
   their own options, the same meaning under any run's method.
@@ -223,7 +224,8 @@ load = true
   (built, #2920), and a top-level `[stability]` or `[localization]` is
   refused by name, the message giving the new spelling.
 - **A step's table name is `TABLE`, equal to `NAME` unless the step sets
-  a dotted one.** `NAME` stays the step's node and its row of the budget
+  a dotted one**, or is `casscf_nac`, whose `TABLE` is `nac` (a listed
+  exception of rule 1, below). `NAME` stays the step's node and its row of the budget
   table and of `timing.json`; the step named `stability` sets `TABLE` to
   `scf.stability`, and `hessian_response`, an intermediate, to
   `scf.response`. The registry of steps ("The registry") lifts each
@@ -291,6 +293,11 @@ the last row is.
   the `match` above, so one table names a step of another name; that
   table gives the step `terms` alone, its `load` and `write` refused
   beside the method, the files being the step's own table's.
+- **`[nac]` is the table of `casscf_nac`**, a property the CASSCF alone
+  implements (#3091): the step's `TABLE` is `nac`, not its name, so the
+  table holds its options, `states`, `mult_ediff` and `use_etfs`, and its
+  `load` and `write`; `requests`' `match` maps it under `[casscf]` and
+  refuses it under every other method.
 - **`MultipolesStep` and `Mp2MultipolesStep` stay two types under one
   name**, `multipoles`.
 - **`[hessian] cross_pair_threshold`** stays in the sum's table though
@@ -407,7 +414,7 @@ milestone's item is settled the same way.
 | `write` | `flow::Step` | Its files written from its `Output` | built (#2907), with no default (#2921) |
 | The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | built (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
 | The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | built: `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default (#2924) |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | built: `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920), and `hessian_response`, `"scf.response"` (#2923) |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | built: `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920), and `hessian_response`, `"scf.response"` (#2923), and `casscf_nac`, `"nac"` (#3091) |
 | `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | built |
 
 ### The unchanged items
@@ -639,7 +646,8 @@ gradient's five and the Hessian's four (#2918); and the DF-RHF
 gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 `hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
 so (#3064, #3067), as are the CASSCF gradient's `casscf_df_gradient` and
-`casscf_gradient` (#3087) and `casscf_response` (#3088). The bus says which
+`casscf_gradient` (#3087), `casscf_response` (#3088) and `casscf_nac`
+(#3091). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.

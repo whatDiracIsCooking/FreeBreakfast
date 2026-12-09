@@ -33,6 +33,7 @@ What a config can ask for today, each with a runnable example under
 | State-specific, state-averaged and dynamically weighted DF-CASSCF from the RHF or ROHF orbitals, or from an earlier run's, an active space by index | `casscf.toml`, `casscf_sa.toml`, `casscf_dw.toml` |
 | Analytic nuclear gradient of a state-specific DF-CASSCF over the SCF's own fit, from the RHF or ROHF orbitals | `casscf_gradient.toml` |
 | Analytic nuclear gradient of one root of a state-averaged DF-CASSCF at any fixed weights, its Z-vector first | `casscf_sa_gradient.toml` |
+| Nonadiabatic coupling ⟨I\|∂J/∂R⟩ between two roots of a state-averaged DF-CASSCF at fixed weights, with PySCF's `mult_ediff` and `use_etfs` | `casscf_nac.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Multipole moments of the SCF density through the octupole | `multipoles.toml` |
 | Pipek-Mezey localization of the occupied orbitals | `localization.toml` |

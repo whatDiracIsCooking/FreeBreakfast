@@ -375,6 +375,7 @@ steps! {
     casscf_gradient::response::CasscfResponseStep,
     casscf_gradient::df::CasscfDfGradientStep,
     casscf_gradient::sum::CasscfGradientStep,
+    casscf_gradient::nac::CasscfNacStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by
@@ -515,7 +516,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 40, "the steps");
+        assert_eq!(steps, 41, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -578,7 +579,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 40, "the step tables the registry parses");
+        assert_eq!(parsed, 41, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -600,7 +601,7 @@ mod tests {
             let kind = match r.name {
                 "scf" | "mp2" | "casci" | "casscf" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
-                | "mp2_hessian" | "casscf_gradient" => StepKind::Property,
+                | "mp2_hessian" | "casscf_gradient" | "casscf_nac" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };
@@ -609,6 +610,8 @@ mod tests {
                 (StepKind::Bound, _) => format!("scf.{}", r.name),
                 // Bound to the SCF's solution, an intermediate all the same.
                 (_, "hessian_response") => "scf.response".to_owned(),
+                // A property of the CASSCF's alone, whose table names it.
+                (_, "casscf_nac") => "nac".to_owned(),
                 _ => r.name.to_owned(),
             };
             assert_eq!(r.table, table, "{}", r.name);

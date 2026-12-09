@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 24] = [
+const EXAMPLES: [&str; 25] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -82,6 +82,7 @@ const EXAMPLES: [&str; 24] = [
     "casscf_dw.toml",
     "casscf_gradient.toml",
     "casscf_sa_gradient.toml",
+    "casscf_nac.toml",
 ];
 
 /// `examples/<file>`.
@@ -723,6 +724,59 @@ fn casscf_sa_gradient_example() {
     assert!(
         !dir.join("casscf_z_orbital.npy").exists(),
         "the response's files are off"
+    );
+}
+
+/// The coupling's example writes `nac.npy`, water's three atoms by three
+/// axes, and `nac.json`: the pair (0, 1), E_1 − E_0 its gap, the default
+/// options, the total h_IJ / gap + d^CSF of the record's numerator and CSF
+/// term to 1e-12 of its largest, the numerator's sum over the atoms under
+/// 1e-8 an axis (h_IJ is translation-invariant, at the CASSCF's ‖g‖ under
+/// 1e-8), and the Z-vector's true residual under the gap-scaled 1e-10;
+/// the values are `casscf_nac_device.rs`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_nac_example() {
+    let dir = ran("example_casscf_nac", "casscf_nac.toml");
+    let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
+    assert_eq!(d.shape, [3, 3], "water's atoms by axes");
+    let text = std::fs::read_to_string(dir.join("nac.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nac.json parses");
+    println!("nac.json: {text}");
+    assert_eq!(
+        (json["states"][0].as_u64(), json["states"][1].as_u64()),
+        (Some(0), Some(1)),
+        "{text}"
+    );
+    assert_eq!(json["mult_ediff"], false, "{text}");
+    assert_eq!(json["use_etfs"], false, "{text}");
+    let energies = json["energies"].as_array().expect("the energies");
+    let (e0, e1) = (energies[0].as_f64().unwrap(), energies[1].as_f64().unwrap());
+    let gap = json["gap"].as_f64().unwrap();
+    assert!(e1 > e0 && (gap - (e1 - e0)).abs() <= 1e-15, "{text}");
+    let largest = d.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    for a in 0..3 {
+        for k in 0..3 {
+            let h = json["numerator"][a][k].as_f64().unwrap();
+            let csf = json["csf"][a][k].as_f64().unwrap();
+            // `.npy` reads in Fortran order: atom a's axis k at a + 3 k.
+            let miss = (h / gap + csf - d.data[a + 3 * k]).abs();
+            assert!(miss <= 1e-12 * largest, "atom {a}, axis {k}: {miss:e}");
+        }
+    }
+    for k in 0..3 {
+        let sum: f64 = (0..3)
+            .map(|a| json["numerator"][a][k].as_f64().unwrap())
+            .sum();
+        assert!(sum.abs() < 1e-8, "the numerator's sum over atoms: {text}");
+    }
+    let tolerance = 1e-10 * gap.abs().clamp(1e-2, 1.0);
+    let residual = json["response_residual"].as_f64().unwrap();
+    assert!(residual <= tolerance, "{text}");
+    assert!(json["response_products"].as_u64().unwrap() > 0, "{text}");
+    assert!(
+        !dir.join("casscf_csf_matrix.npy").exists(),
+        "the pass's files are off"
     );
 }
 

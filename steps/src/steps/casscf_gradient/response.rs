@@ -2,7 +2,9 @@
 //! state-averaged Lagrangian"): a state average's root is not stationary in
 //! the averaged orbitals, so its gradient takes the Z-vector of the
 //! CI-relaxed Hessian at the CASSCF's solution, root `[gradient] root`'s
-//! g_I its right-hand side, [`fb_mcscf::zvector`]'s one solve.
+//! g_I its right-hand side, [`fb_mcscf::zvector`]'s one solve; of a
+//! coupling (`[nac] states = [I, J]`, "The coupling") g^(IJ), to the
+//! tolerance times the gap.
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `casscf_response.json`, `residual` (the true residual), `products` (H̃'s
@@ -21,6 +23,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
+use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
@@ -30,10 +33,10 @@ use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::sum::GradientStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
-use super::files::{response_files, response_lines};
+use super::coupling::{gap, pair};
+use super::files::{response_files, response_lines, root};
 use super::tenants::{response_layout, space_of};
 
 /// The `casscf_response` step: on gpu0 under the manager's lock and every
@@ -68,37 +71,6 @@ pub struct CasscfResponseOutput {
     /// H₀'s sigma, and the response's of H′.
     pub(super) sigmas: (Sigma, Sigma),
     pub(super) work: DeviceBuf<u8>,
-}
-
-impl CasscfResponseOutput {
-    /// The true residual `‖H̃ z_o + g_I‖`.
-    #[must_use]
-    pub fn residual(&self) -> f64 {
-        self.residual
-    }
-
-    /// The products of H̃ the solve took, the true residual's among them.
-    #[must_use]
-    pub fn products(&self) -> usize {
-        self.products
-    }
-
-    /// Θ_sr for the root pairs r < s in (r, s) order, zero for a pair at
-    /// equal weights.
-    #[must_use]
-    pub fn theta(&self) -> &[f64] {
-        &self.theta
-    }
-
-    /// z_o over the packed pairs and z_c, root r's from `r dim`, on gpu0.
-    pub(super) fn z(&self) -> (&DeviceBuf<f64>, &DeviceBuf<f64>) {
-        (&self.z_o, &self.z_c)
-    }
-}
-
-/// `[gradient] root`, 0 by default.
-pub(super) fn root(config: &Config) -> usize {
-    config.options::<GradientStep>().root.unwrap_or(0)
 }
 
 impl Step<MainBus> for CasscfResponseStep {
@@ -175,14 +147,18 @@ impl Step<MainBus> for CasscfResponseStep {
 
     /// At the CASSCF's canonical C and roots: the active-space integrals
     /// and H₀ into the sigma, root I's g_I ([`fock::build`] at its own
-    /// RDMs), H at the weighted RDMs ([`Hessian::new`]), H̃ over it with
-    /// its response at [`response_tolerance_for`] the solve's, and the
-    /// Z-vector ([`fb_mcscf::zvector::Tenants::solve`]) to `[casscf]
-    /// response_tolerance`; its scopes `hessian` and `solve`.
+    /// RDMs) or a coupling's g^(IJ) ([`nac::transition_gradient`] at the
+    /// pair's symmetrized transition RDMs), H at the weighted RDMs
+    /// ([`Hessian::new`]), H̃ over it with its response at
+    /// [`response_tolerance_for`] the solve's, and the Z-vector
+    /// ([`fb_mcscf::zvector::Tenants::solve`]) to `[casscf]
+    /// response_tolerance`, a coupling's by [`nac::tolerance`]; its scopes
+    /// `hessian` and `solve`.
     ///
     /// # Errors
-    /// An enqueue's, a copy's or a read's failure, the manager calls', and
-    /// the solve's (`Divergence`, `MaxIterationsExceeded`).
+    /// `Unsupported` for a gap under 1e-10 without `[nac] mult_ediff`; an
+    /// enqueue's, a copy's or a read's failure, the manager calls', and the
+    /// solve's (`Divergence`, `MaxIterationsExceeded`).
     #[allow(clippy::too_many_lines, reason = "the point's pieces, then the solve")]
     #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn compute(
@@ -221,7 +197,14 @@ impl Step<MainBus> for CasscfResponseStep {
         let manager = eri.fitted()?;
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
         let vectors = part(casscf.vectors(), 0, block);
-        let tolerance = shared.options::<CasscfStep>().response_tolerance;
+        let (pair, tolerance) = (pair(&shared.config), shared.options::<CasscfStep>());
+        let tolerance = match pair {
+            Some(pair) => nac::tolerance(
+                tolerance.response_tolerance,
+                gap(&shared.config, casscf.energies(), pair)?,
+            ),
+            None => tolerance.response_tolerance,
+        };
         one_hot.fill(0.0);
         one_hot[root(&shared.config)] = 1.0;
 
@@ -291,18 +274,30 @@ impl Step<MainBus> for CasscfResponseStep {
             (scratch.device(GPU0, t.fock), scratch.device(GPU0, t.rdm));
         let mut h_energy = scratch.pinned(GPU0, t.h_energy);
         let mut rhs = scratch.device(GPU0, t.rhs);
-        // g_I at root I's own RDMs, then F at the weighted ones, H's.
+        // g_I at root I's RDMs or g^(IJ) at the pair's, then F at the weighted ones, H's.
         for (at, weights) in [&one_hot[..], casscf.weights()].into_iter().enumerate() {
-            rdm::rdm12(
-                held.gpu(GPU0),
-                (&strings.0, &strings.1),
-                CiLayout::Full,
-                weights,
-                &vectors,
-                &mut gamma,
-                &mut gamma2,
-                &mut rdm_scratch,
-            )?;
+            match pair.filter(|_| at == 0) {
+                Some((bra, ket)) => rdm::trans_rdm12(
+                    held.gpu(GPU0),
+                    (&strings.0, &strings.1),
+                    CiLayout::Full,
+                    &part(&vectors, bra * dim, dim),
+                    &part(&vectors, ket * dim, dim),
+                    &mut gamma,
+                    &mut gamma2,
+                    &mut rdm_scratch,
+                ),
+                None => rdm::rdm12(
+                    held.gpu(GPU0),
+                    (&strings.0, &strings.1),
+                    CiLayout::Full,
+                    weights,
+                    &vectors,
+                    &mut gamma,
+                    &mut gamma2,
+                    &mut rdm_scratch,
+                ),
+            }?;
             (_, h_energy) = fock::build(
                 manager,
                 (&dims.eri, &shared.basis),
@@ -314,8 +309,16 @@ impl Step<MainBus> for CasscfResponseStep {
                 (&mut fock_scratch, h_energy),
                 &mut matrices,
             )?;
-            if at == 0 {
-                (held.gpu(GPU0).stream()).copy_device(&mut rhs, &matrices.gradient)?;
+            match (at, pair) {
+                (0, None) => (held.gpu(GPU0).stream()).copy_device(&mut rhs, &matrices.gradient)?,
+                (0, Some(_)) => nac::transition_gradient(
+                    held.gpu(GPU0),
+                    (m, nc),
+                    &part(&matrices.inactive, 0, m * m),
+                    &part(&matrices.gradient, 0, count),
+                    &mut part_mut(&mut rhs, 0, count),
+                )?,
+                _ => (),
             }
         }
         let mut store = scratch.device(GPU0, t.store);

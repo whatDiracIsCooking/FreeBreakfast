@@ -34,6 +34,7 @@ use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
 use crate::steps::casscf_gradient::df::CasscfDfGradientOutput;
+use crate::steps::casscf_gradient::nac::CasscfNacOutput;
 use crate::steps::casscf_gradient::response::CasscfResponseOutput;
 use crate::steps::casscf_gradient::sum::CasscfGradientOutput;
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
@@ -974,6 +975,7 @@ pub struct MainBus {
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
     pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
     pub(crate) casscf_gradient: Slot<CasscfGradientOutput>,
+    pub(crate) casscf_nac: Slot<CasscfNacOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1165,6 +1167,7 @@ impl MainBus {
             casscf_response: Slot::new(),
             casscf_df_gradient: Slot::new(),
             casscf_gradient: Slot::new(),
+            casscf_nac: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),
