@@ -24,14 +24,23 @@ contraction norm d (`steps/tests/data/molecule.py`). Each is a '<f8'
 Fortran-order .npy, nao x nmo, `casscf_start_<case>_c.npy`, and
 `casscf_start.json` names them with the space each was picked for.
 
+Beside them, cases of no fixture (`FAMILY`): HF in cc-pVDZ with CAS(4,3),
+3sigma, one orbital of the 1pi pair and sigma* active, the other 1pi core
+(`cpp-final:test/gtest/df_sacasscf_hessian_gpu.cpp`'s
+`ContinuousFamilyIsRefused`, #1188), whose two-root average fb-mcscf's
+`zvectors_device` test solves and refuses as singular. Its check is its
+own: the exact RHF converged, and the DF-CASCI over the start below it.
+`--only <case>` writes that case alone into the existing manifest.
+
 Usage (from the checkout root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
-        tools/emit/casscf_reference.py
+        tools/emit/casscf_reference.py [--only <case>]
 """
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 from pathlib import Path
@@ -57,6 +66,26 @@ CASES = [
     "n2_ccpvdz_triplet",
     "h2o_ccpvdz_avas",
 ]
+# Cases of no fixture: the geometry (bohr), spaces and weights in the
+# fixture's keys.
+FAMILY = {
+    "hf_ccpvdz_sa2": {
+        "name": "hf_ccpvdz_sa2",
+        "basis": "cc-pvdz",
+        "aux_basis": {"naux": None},
+        "atoms": [
+            {"symbol": "H", "coord": [0.0, 0.0, 0.0]},
+            {"symbol": "F", "coord": [0.0, 0.0, 0.917 / 0.529177210903]},
+        ],
+        "ncas": 3,
+        "nelecas": 4,
+        "ncore": 3,
+        "active": [2, 3, 5],
+        "avas": None,
+        "weights": [0.5, 0.5],
+        "casci": None,
+    }
+}
 COMMAND = (
     "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
     "tools/emit/casscf_reference.py"
@@ -142,15 +171,24 @@ def casci_energies(mf, mo, ncas, nelec, nroots, auxmol, two_s):
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--only", help="write this case alone into the manifest")
+    only = parser.parse_args().only
     ref = molecule_reference()
     fixture = {c["name"]: c for c in json.loads(FIXTURE.read_text())["cases"]}
+    fixture.update(FAMILY)
     manifest = {
         "fixture": FIXTURE.name,
         "aux_basis": AUX_BASIS,
         "provenance": COMMAND,
         "cases": {},
     }
-    for name in CASES:
+    names = CASES + list(FAMILY)
+    if only is not None:
+        assert only in names, only
+        manifest = json.loads(MANIFEST.read_text())
+        names = [only]
+    for name in names:
         case = fixture[name]
         atoms = [(a["symbol"], tuple(a["coord"])) for a in case["atoms"]]
         symbols = sorted({s for s, _ in atoms})
@@ -166,7 +204,7 @@ def main() -> None:
             )
             bases.append(basis)
         mol, auxmol = mols
-        assert auxmol.nao == case["aux_basis"]["naux"], name
+        assert case["aux_basis"]["naux"] in (None, auxmol.nao), name
 
         mf = scf.RHF(mol)
         mf.conv_tol = 1e-14
@@ -184,8 +222,11 @@ def main() -> None:
 
         nroots = len(case["weights"])
         got = casci_energies(mf, mo, ncas, nelec, nroots, auxmol, two_s)
+        if case["casci"] is None:
+            print(f"{name}: RHF {mf.e_tot:.12f}, DF-CASCI {got}")
+            assert max(got[:1]) < mf.e_tot, name
         for root, (e, want) in enumerate(
-            zip(got, case["casci"]["energies"], strict=True)
+            zip(got, (case["casci"] or {"energies": got})["energies"], strict=True)
         ):
             off = abs(e - want)
             print(

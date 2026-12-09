@@ -79,6 +79,17 @@
         4,
         4
       ]
+    },
+    "hf_ccpvdz_sa2": {
+      "c": "casscf_start_hf_ccpvdz_sa2_c.npy",
+      "nao": 19,
+      "nmo": 19,
+      "ncore": 3,
+      "ncas": 3,
+      "nelec": [
+        2,
+        2
+      ]
     }
   }
 }
