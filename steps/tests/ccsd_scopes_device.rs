@@ -26,7 +26,7 @@ const TOP: [&str; 3] = ["start", "turn", "update"];
 const ON_A_GPU: [&str; 4] = ["upload", "ladder", "residual", "download"];
 
 /// An update's stages, on the step's thread, in order.
-const UPDATE: [&str; 5] = ["upload", "jacobi", "diis", "energy", "download"];
+const UPDATE: [&str; 4] = ["jacobi", "diis", "energy", "download"];
 
 /// The `ccsd` step says where its `run` went: its start once, holding the
 /// dress phase at `t1 = 0`; a turn and an update each iteration; a turn's

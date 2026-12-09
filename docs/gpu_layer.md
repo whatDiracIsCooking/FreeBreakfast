@@ -948,7 +948,9 @@ GPUs onto one of them.
   download; and the phases built the same way, a staging ring of one and,
   but for the residual's and the Λ's, a landing on the same fork stream:
   `fb_mp2::ResponsePhase::run_share`,
-  `fb_cc::ccsd::ladder::LadderPhase::run_share`,
+  `fb_cc::ccsd::ladder::LadderPhase::run` (the body of its `run_share`
+  and of `run_share_into`, which lands nothing and writes `Ω^lad` on the
+  device),
   `fb_cc::ccsd::dress::DressPhase::run_share`, whose one buffer goes up
   and then down, waited on before the host reads what came down,
   `fb_cc::ccsd::residual::ResidualPhase::run_share`,

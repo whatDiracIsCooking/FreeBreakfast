@@ -15,7 +15,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
+    split_at_mut,
 };
 
 use crate::{Block, contract, contract_bytes, divide_t1, divide_t2, permute};
@@ -746,6 +747,72 @@ impl ResidualPhase {
         }
         let base = self.amplitudes();
         omega[base..].copy_from_slice(&residual[base..]);
+    }
+
+    /// The rows of every GPU's tasks but gpu0's, of a deal over `n`, from
+    /// `from` into `out` on gpu0, each a device copy: `from` holds them
+    /// where [`gather`](ResidualPhase::gather) puts them, and `out` is
+    /// what gpu0's [`run_share`](ResidualPhase::run_share) left, whose own
+    /// rows stay. Every row of `out` is then one task's. Enqueue-only;
+    /// one GPU's deal copies nothing.
+    ///
+    /// # Errors
+    /// A copy's failure.
+    #[debug_requires(lt!(0, n), "a GPU at least")]
+    #[debug_requires(
+        eq!(from.len(), self.out_len()) && eq!(out.len(), self.out_len()),
+        "from and out are the phase's result"
+    )]
+    pub fn gather_rest(
+        &self,
+        gpu: &GpuResources,
+        n: usize,
+        from: &impl DeviceSlice<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (o, v) = (self.n_act, self.n_vir);
+        let (row2, row1) = (o * v * v, v);
+        let base = self.amplitudes();
+        for (p, (i0, ni)) in self.tasks() {
+            if p % n == 0 {
+                continue;
+            }
+            for (at, len) in [(row2 * i0, row2 * ni), (base + row1 * i0, row1 * ni)] {
+                let src = part(from, at, len);
+                gpu.stream()
+                    .copy_device(&mut part_mut(out, at, len), &src)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`omega`](ResidualPhase::omega) on `gpu`'s stream: `omega` holds
+    /// `Ω^lad` in its head on entry, `o × o × v × v`, and leaves with the
+    /// doubles' `Ω_ij^ab = Ω^lad_ij^ab + Ŝ_ij^ab + Ŝ_ji^ba`, added in that
+    /// order an element as the host's are, then the singles' `Ω_i^a` as
+    /// `residual`, every task's rows of this phase's result, holds them:
+    /// the layout [`update`](ResidualPhase::update) reads. Enqueue-only.
+    ///
+    /// # Errors
+    /// A permute's or a copy's failure.
+    #[debug_requires(
+        eq!(residual.len(), self.out_len()) && eq!(omega.len(), self.out_len()),
+        "the residual and omega are the phase's result"
+    )]
+    pub fn sum(
+        &self,
+        gpu: &GpuResources,
+        residual: &impl DeviceSlice<f64>,
+        omega: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (o, v, l2) = (self.n_act, self.n_vir, self.amplitudes());
+        let (s, singles) = (part(residual, 0, l2), part(residual, l2, o * v));
+        let (mut doubles, mut rest) = split_at_mut(omega, l2);
+        let whole = Block::whole(&[o, o, v, v]);
+        permute(gpu, 1.0, (&s, &whole), 1.0, (&mut doubles, &whole))?;
+        let transposed = whole.permuted(&[1, 0, 3, 2]);
+        permute(gpu, 1.0, (&s, &transposed), 1.0, (&mut doubles, &whole))?;
+        gpu.stream().copy_device(&mut rest, &singles)
     }
 
     /// The start on `gpu`'s stream: the undressed `(ia|jb)` from `b_ov`
