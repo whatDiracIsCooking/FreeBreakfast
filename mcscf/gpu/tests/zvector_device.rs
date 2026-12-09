@@ -694,7 +694,9 @@ impl Step<Run> for Probe {
         let mut layouts = Vec::new();
         for case in &r.cases {
             let roots = case.weights.len();
-            let lwork = |order| match order == m {
+            // The loop's order or a canonical space's, under it: `lwork`
+            // is the largest over them.
+            let lwork = |order| match order <= m {
                 true => Ok(s.lwork),
                 false => Err(Error::config(format!("no syevd at order {order}"))),
             };
@@ -1073,7 +1075,11 @@ fn run(mut reference: Reference) -> Plan<Run> {
     let lwork = {
         let gpu = GpuResources::new(0, 0);
         let gpu = gpu.lock().unwrap();
-        gpu.syevd_lwork(reference.n_mo).unwrap()
+        // The loop's order, and the canonical core's and virtuals'.
+        let virtuals = reference.n_mo - reference.n_core - reference.n_act;
+        let orders = [reference.n_mo, reference.n_core, virtuals].into_iter();
+        let orders = orders.filter(|&k| k > 0);
+        fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
     let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();

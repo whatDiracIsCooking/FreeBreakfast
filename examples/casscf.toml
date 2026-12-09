@@ -1,0 +1,31 @@
+# The state-specific DF-CASSCF of water in cc-pVDZ, CAS(4,4) over the two
+# lone pairs and the two O-H antibonding orbitals of the DF-RHF's own fit in
+# cc-pVDZ-JKFIT. Writes scf.json, orbitals.npy and orbital_energies.npy, as
+# rhf.toml does, then casscf.json (the space, the weighted energy, each
+# root's energy and <S^2>, the weights, |g| and the loop's counts),
+# casscf_orbitals.npy (the canonical orbitals, n_ao x n_ao),
+# casscf_orbital_energies.npy, casscf_ci.npy (the CI vectors, dim x nroots)
+# and casscf_rdm1.npy (each root's 1-RDM, nroots x ncas x ncas), beside
+# budget.txt and timing.json, whose casscf scopes time the loop's stages.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the CASSCF reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method: the chain to the SCF, then casscf; RHF or ROHF orbitals
+ncas = 4               # required: the active orbitals
+nelecas = 4            # required: the active electrons; N_alpha - N_beta is the molecule's 2S
+active = [2, 3, 5, 6]  # default []: the frontier orbitals; else ncas 0-based indices of the start's orbitals
+nroots = 1             # default 1: the lowest roots of the molecule's spin, averaged
+weights = []           # default []: equal weights; else nroots non-negative numbers summing to 1
+conv_tol = 1e-10       # default 1e-10: |dE| of the weighted energy at convergence, hartree
+conv_tol_grad = 1e-6   # default 1e-6: |g| at convergence; a root's energy is first order in it
+max_cycle = 50         # default 50: macro iterations, rejected ones included
+start = "scf"          # default "scf"; "input": an earlier run's casscf_orbitals.npy and casscf_ci.npy from input
+load = false           # load: read the files from the input; write: them, on by default
+write = true

@@ -1,0 +1,217 @@
+//! `[casscf]` on a card (tier 4): cases of `fb-mcscf`'s `casscf_df.json`
+//! (carried from `cpp-final:test/gtest/data/casscf/`) through
+//! [`fb_steps::run`], the chain from the run's own DF-RHF or DF-ROHF over
+//! the fixture's geometry, basis and cc-pVDZ-JKFIT, against PySCF's
+//! DF-CASSCF over the same aux set and the tree's basis JSON; the start
+//! from a run's own files; and the step's files' round trip
+//! (`docs/step_files.md`, "The round-trip tests").
+//!
+//! **The bars, by analysis, one run** (`docs/casscf.md`, "The bars").
+//! - **The weighted energy at 1e-8 hartree**, over PySCF's own 1e-9
+//!   agreement of `mc1step` and `mc2step`: it is quadratic in the
+//!   orbitals' error, ‖g‖ under the default `conv_tol_grad` 1e-6 leaving
+//!   about ‖g‖² over H̃'s least eigenvalue, ~1e-11; the fitted integrals
+//!   agree with PySCF's to about 1e-10. The start is the run's own SCF,
+//!   not the fixture's exact or PySCF's ROHF one: the converged DF-CASSCF
+//!   does not depend on the start, only on which stationary point it
+//!   reaches. Each ⟨S²⟩ is S(S+1) within the CI's 1e-6, and ‖g‖ is under
+//!   `conv_tol_grad`.
+//! - **A start from the run's own files reaches its weighted energy at
+//!   1e-10 hartree**: it starts at the converged point, and the energy is
+//!   second order in what the `.npy` round trip (exact) and the re-solved
+//!   CI (its floor's residual, 1e-12 relative) leave.
+//!
+//! `h2o_631g` from the RHF is the fast case, its run well under a second
+//! on an RTX 3080; the ROHF starts, NH₂'s doublet CAS(5,5) and CH₂'s
+//! triplet CAS(6,6) in cc-pVDZ, are slow ones, which return at once under
+//! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
+
+#![allow(
+    clippy::disallowed_macros,
+    reason = "a test's reference and host checks, outside any step's body"
+)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::device::fast_tests;
+use fb_steps::{CasscfStep, Config, Run, run};
+
+/// The weighted energy's bar, hartree.
+const BAR: f64 = 1e-8;
+/// A start from the run's own files against the run, hartree.
+const RESTART_BAR: f64 = 1e-10;
+/// ⟨S²⟩'s slack, the CI's.
+const SPIN_BAR: f64 = 1e-6;
+
+/// `fb-mcscf`'s `casscf_df.json` case `name`.
+fn case(name: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/casscf_df.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let case = json["cases"].as_array().unwrap().iter();
+    let case = case.clone().find(|c| c["name"] == name).expect("the case");
+    assert_eq!(case["aux_basis"]["name"], "cc-pVDZ-JKFIT", "{name}");
+    case.clone()
+}
+
+/// The config of `case` ([`common::reference_config`]: its geometry,
+/// charge, multiplicity and basis, cc-pVDZ-JKFIT, `[scf]` at its
+/// defaults) with `[casscf]` over its space, weights and `active`, and
+/// `extra` keys of `[casscf]` after them; writing into `output` when
+/// given.
+fn config_of(case: &serde_json::Value, extra: &str, output: Option<PathBuf>) -> Config {
+    let mut reference = case.clone();
+    reference["aux_basis"] = "cc-pvdz-jkfit".into();
+    if reference["multiplicity"].is_null() {
+        reference["multiplicity"] = 1.into();
+    }
+    let mut config = common::reference_config(&reference, "casscf_");
+    let active: Vec<String> = match case["active"].as_array() {
+        Some(list) => list.iter().map(ToString::to_string).collect(),
+        None => Vec::new(),
+    };
+    let weights: Vec<String> = (case["weights"].as_array().unwrap().iter())
+        .map(ToString::to_string)
+        .collect();
+    let table = format!(
+        "ncas = {}\nnelecas = {}\nactive = [{}]\nnroots = {}\nweights = [{}]\n{extra}",
+        case["ncas"],
+        case["nelecas"],
+        active.join(", "),
+        weights.len(),
+        weights.join(", ")
+    );
+    config.set_table("casscf", &table).unwrap();
+    config.output = output;
+    config
+}
+
+/// `case`'s run, its weighted energy, each ⟨S²⟩ and ‖g‖ at the bars.
+// FULL CHAIN: the fixture's geometries and its ROHF starts have no
+// committed run directory, and the SCF is the start the case names.
+fn reaches_pyscf(name: &str) -> Run {
+    let case = case(name);
+    let ran = run(config_of(&case, "", None), Backing::Real).expect("the chain runs");
+    let out = ran.plan.output(CasscfStep);
+    let want = case["casscf"]["energy"].as_f64().unwrap();
+    let miss = (out.energy() - want).abs();
+    let multiplicity = case["multiplicity"].as_f64().unwrap_or(1.0);
+    let s = (multiplicity - 1.0) / 2.0;
+    println!(
+        "{name}: E = {:.12} in {} macro iterations, |g| = {:.1e}; |dE| = {miss:.1e}; roots {:?}, \
+         <S^2> {:?}",
+        out.energy(),
+        out.macro_iterations(),
+        out.gradient_norm(),
+        out.energies(),
+        out.spin_squares()
+    );
+    assert!(miss <= BAR, "{name}: |dE| = {miss:e} over {BAR:e}");
+    assert!(out.gradient_norm() < 1e-6, "{name}: |g| over conv_tol_grad");
+    for s2 in out.spin_squares() {
+        assert!((s2 - s * (s + 1.0)).abs() <= SPIN_BAR, "{name}: <S^2> {s2}");
+    }
+    drop(out);
+    ran
+}
+
+/// Water in 6-31G, CAS(4,4) over [2, 3, 5, 6], from the RHF: the
+/// weighted energy at [`BAR`], and the run's stages its `loop`'s scopes.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2o_631g_reaches_pyscfs_df_casscf() {
+    let ran = reaches_pyscf("h2o_631g");
+    for stage in [
+        "loop",
+        "canonicalization",
+        "integrals",
+        "ci",
+        "fock",
+        "step",
+    ] {
+        assert!(
+            common::scope(&ran, "casscf", stage).is_some(),
+            "the {stage} scope"
+        );
+    }
+}
+
+/// The ROHF starts: NH₂'s doublet CAS(5,5) and CH₂'s triplet CAS(6,6) in
+/// cc-pVDZ, frontier, from the run's DF-ROHF at the molecule's
+/// multiplicity. Slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_rohf_starts_reach_pyscfs_df_casscf() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for name in ["nh2_ccpvdz_rohf", "ch2_ccpvdz_rohf"] {
+        reaches_pyscf(name);
+    }
+}
+
+/// A run started from its own `casscf_orbitals.npy` and `casscf_ci.npy`
+/// (`[casscf] start = "input"`, `active` left out, so the frontier over
+/// the file, its own space) reaches the first run's weighted energy at
+/// [`RESTART_BAR`], in the loop's fewest macro iterations, two.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_start_from_its_own_files_reaches_its_energy() {
+    // FULL CHAIN: the first run writes the files the second starts from.
+    let case = case("h2o_631g");
+    let first_dir = common::fresh_output("casscf_start_first");
+    let first = run(config_of(&case, "", Some(first_dir.clone())), Backing::Real).unwrap();
+    first.write().unwrap();
+    let mut config = config_of(
+        &case,
+        "start = \"input\"\n",
+        Some(common::fresh_output("casscf_start_second")),
+    );
+    config.input = Some(first_dir);
+    // The file's columns are the first run's core, active space and
+    // virtuals: the frontier over them is its own space.
+    config.options_mut::<CasscfStep>().active.clear();
+    let second = run(config, Backing::Real).expect("the start from the files");
+    let (first, second) = (
+        first.plan.output(CasscfStep),
+        second.plan.output(CasscfStep),
+    );
+    let miss = (second.energy() - first.energy()).abs();
+    println!(
+        "from its own files: |dE| = {miss:.1e} in {} macro iterations (from the RHF: {})",
+        second.macro_iterations(),
+        first.macro_iterations()
+    );
+    assert!(miss <= RESTART_BAR, "|dE| = {miss:e} over {RESTART_BAR:e}");
+    assert_eq!(second.macro_iterations(), 2, "it starts converged");
+}
+
+/// The step's files' round trip: the load reads them back into the same
+/// `Output`, bitwise.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_casscf_files_round_trip() {
+    // FULL CHAIN: a round trip, which runs the chain to write its files.
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"6-31g\"\n\
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n\
+                [casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
+    let files = [
+        "casscf.json",
+        "casscf_orbitals.npy",
+        "casscf_orbital_energies.npy",
+        "casscf_ci.npy",
+        "casscf_rdm1.npy",
+    ];
+    let (ran, loaded) = common::round_trip::<CasscfStep>(text, Backing::Real, "casscf", &files);
+    let (ran, loaded) = (ran.plan.output(CasscfStep), loaded.plan.output(CasscfStep));
+    assert_eq!(ran.energy().to_bits(), loaded.energy().to_bits());
+    assert_eq!(ran.energies(), loaded.energies());
+    assert_eq!(ran.spin_squares(), loaded.spin_squares());
+    assert_eq!(ran.weights(), loaded.weights());
+    assert_eq!(ran.orbital_energies(), loaded.orbital_energies());
+    assert_eq!(ran.macro_iterations(), loaded.macro_iterations());
+}

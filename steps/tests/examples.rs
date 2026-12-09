@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 19] = [
+const EXAMPLES: [&str; 21] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -77,6 +77,8 @@ const EXAMPLES: [&str; 19] = [
     "two_gpus.toml",
     "multipoles.toml",
     "casci.toml",
+    "casscf.toml",
+    "casscf_sa.toml",
 ];
 
 /// `examples/<file>`.
@@ -586,6 +588,60 @@ fn casci_example() {
     for k in 0..3 {
         let trace: f64 = (0..4).map(|t| rdm1.data[k + 15 * t]).sum();
         assert!((trace - 4.0).abs() <= 1e-12, "root {k}: tr γ = {trace}");
+    }
+}
+
+/// The CASSCF examples, state-specific and state-averaged: each SCF
+/// energy at the DF-RHF's bar, `casscf.json`'s weighted energy the
+/// weights' sum of its roots' (1e-12, rounding), the lowest root under
+/// the SCF's energy, ‖g‖ under the default `conv_tol_grad`; `casscf_orbitals.npy` square,
+/// `casscf_orbital_energies.npy` ascending over the core and over the
+/// virtuals (the canonical orbitals'), `casscf_ci.npy` a unit vector a
+/// root within 1e-10 (the CI's residual), and `casscf_rdm1.npy` of trace
+/// `nelecas` a root within 1e-10.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_examples() {
+    for (file, roots) in [("casscf.toml", 1), ("casscf_sa.toml", 2)] {
+        let dir = ran(&format!("example_{file}"), file);
+        energy_at_bar(&dir, WATER_ENERGY);
+        let text = std::fs::read_to_string(dir.join("casscf.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).expect("casscf.json parses");
+        println!("{file}: casscf.json: {text}");
+        let numbers = |key: &str| -> Vec<f64> {
+            (json[key].as_array().unwrap().iter())
+                .map(|x| x.as_f64().unwrap())
+                .collect()
+        };
+        let (energies, weights) = (numbers("energies"), numbers("weights"));
+        assert_eq!(energies.len(), roots, "{text}");
+        let energy = json["energy"].as_f64().unwrap();
+        let sum: f64 = energies.iter().zip(&weights).map(|(e, w)| e * w).sum();
+        assert!((energy - sum).abs() <= 1e-12, "{text}");
+        assert!(
+            energies[0] < WATER_ENERGY,
+            "the ground state under the RHF: {text}"
+        );
+        assert!(json["gradient_norm"].as_f64().unwrap() < 1e-6, "{text}");
+        let c = fb_io::npy::read_npy(&dir.join("casscf_orbitals.npy")).unwrap();
+        assert_eq!(c.shape, [24, 24]);
+        let e = fb_io::npy::read_npy(&dir.join("casscf_orbital_energies.npy")).unwrap();
+        // CAS(4,4) over a core of 3: the core [0, 3), the virtuals [7, 24).
+        for block in [&e.data[..3], &e.data[7..]] {
+            assert!(block.windows(2).all(|w| w[0] <= w[1]), "{:?}", e.data);
+        }
+        let ci = fb_io::npy::read_npy(&dir.join("casscf_ci.npy")).unwrap();
+        assert_eq!(ci.shape, [36, roots], "C(4,2)² determinants a root");
+        for root in ci.data.chunks(36) {
+            let norm: f64 = root.iter().map(|x| x * x).sum();
+            assert!((norm - 1.0).abs() <= 1e-10, "|c|² = {norm}");
+        }
+        let rdm1 = fb_io::npy::read_npy(&dir.join("casscf_rdm1.npy")).unwrap();
+        assert_eq!(rdm1.shape, [roots, 4, 4]);
+        for k in 0..roots {
+            let trace: f64 = (0..4).map(|t| rdm1.data[k + roots * 5 * t]).sum();
+            assert!((trace - 4.0).abs() <= 1e-10, "root {k}: tr γ = {trace}");
+        }
     }
 }
 

@@ -1,0 +1,309 @@
+//! `[casscf]`, the `casscf` step's options ([`CasscfTable`]), and its
+//! record, `casscf.json`, in a module of their own beside the step.
+
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_mcscf::solve::{Options, resolved};
+use serde::{Deserialize, Serialize};
+
+use super::{CasscfOutput, CasscfStep};
+use crate::bus::{Config, Dims, Shared};
+use crate::registry::{Entry, Table};
+use crate::steps::check_file;
+use crate::steps::selection::Space;
+
+/// `[casscf]`: the state-averaged DF-CASSCF from the SCF's orbitals, RHF
+/// or ROHF, an active space named by index
+/// ([`CasscfStep`](crate::CasscfStep)), the run's method. `ncas` and
+/// `nelecas` are required; every other key has its default, the loop's
+/// the C++ tree's ([`Options`]). A key out of range is `InvalidConfig` at
+/// setup, naming it.
+///
+/// ```
+/// use std::path::Path;
+/// use fb_steps::{CasscfStart, CasscfStep, Config};
+///
+/// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
+///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
+/// let text = format!("{base}[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\nweights = [0.7, 0.3]\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// let table = config.options::<CasscfStep>();
+/// assert_eq!((table.ncas, table.nelecas, table.nroots), (Some(4), Some(4), 2));
+/// assert_eq!((table.conv_tol, table.conv_tol_grad, table.max_cycle), (1e-10, 1e-6, 50));
+/// assert_eq!(table.start, CasscfStart::Scf);
+/// ```
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CasscfTable {
+    /// The active orbitals' count, at least 1. Required.
+    pub ncas: Option<usize>,
+    /// The active electrons, of which `N_α − N_β` is the molecule's 2S
+    /// (`[molecule] multiplicity` less 1): a count that does not fit
+    /// `ncas` at that spin is refused. Required.
+    pub nelecas: Option<usize>,
+    /// The active orbitals' 0-based indices in the start's order, `ncas`
+    /// of them; empty, the default, the frontier orbitals, the `ncas`
+    /// above the `(N − nelecas) / 2` lowest, as `[casci] active`.
+    pub active: Vec<usize>,
+    /// The lowest roots of the molecule's spin averaged, at least 1 and at
+    /// most the determinants of the space. Default 1.
+    pub nroots: usize,
+    /// The roots' weights, `nroots` non-negative numbers summing to 1
+    /// within 1e-12; empty, the default, equal ones.
+    pub weights: Vec<f64>,
+    /// |ΔE| of the weighted energy at convergence, hartree, above 0.
+    /// Default 1e-10.
+    pub conv_tol: f64,
+    /// ‖g‖ at convergence, above 0. Default 1e-6; each root's energy is
+    /// first order in it.
+    pub conv_tol_grad: f64,
+    /// Macro iterations, rejected ones included, at least 1. Default 50.
+    pub max_cycle: usize,
+    /// Where the orbitals and the CI start ([`CasscfStart`]). Default
+    /// `"scf"`.
+    pub start: CasscfStart,
+    /// Whether the `casscf` step reads its files from the run's input
+    /// instead of doing its work. Default false; refused beside `start =
+    /// "input"`.
+    pub load: bool,
+    /// Whether the `casscf` step writes its files at its end; absent, the
+    /// step's default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+/// `[casscf] start`: where the loop's orbitals and CI start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CasscfStart {
+    /// The SCF's orbitals, and the CI solver's own guesses.
+    #[default]
+    Scf,
+    /// An earlier run's `casscf_orbitals.npy`, `n_ao × n_ao`, and
+    /// `casscf_ci.npy`, `dim × nroots`, read from `input`: its columns
+    /// taken by `active` and the core as the SCF's would be (left out,
+    /// `active` is the frontier, which over the file is its own core and
+    /// active columns), and its CI the first solve's guess. A start, not a
+    /// load: the loop runs from it. Setup refuses it with no `input`, and
+    /// with either file missing or of another shape.
+    Input,
+}
+
+impl Default for CasscfTable {
+    fn default() -> Self {
+        let loop_options = Options::default();
+        CasscfTable {
+            ncas: None,
+            nelecas: None,
+            active: Vec::new(),
+            nroots: 1,
+            weights: Vec::new(),
+            conv_tol: loop_options.conv_tol,
+            conv_tol_grad: loop_options.conv_tol_grad,
+            max_cycle: loop_options.max_cycle,
+            start: CasscfStart::Scf,
+            load: false,
+            write: None,
+        }
+    }
+}
+
+/// The start's orbitals' file, `n_ao × n_ao`, which the step writes.
+pub(super) const ORBITALS: &str = "casscf_orbitals.npy";
+/// The start's CI's file, `dim × nroots`, which the step writes.
+pub(super) const CI: &str = "casscf_ci.npy";
+
+impl CasscfTable {
+    /// The active space the table names over `dims`' SCF
+    /// ([`Space::new`]), a refusal at the table's line.
+    pub(crate) fn space(&self, config: &Config, dims: &Dims) -> Result<Space> {
+        let at = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
+        let keys = (self.ncas, self.nelecas, &self.active[..]);
+        Space::new(
+            CasscfStep::TABLE,
+            keys,
+            (dims.n_alpha, dims.n_beta, dims.n_ao),
+        )
+        .map_err(|e| Error::config(format!("{at}: {}", e.message)))
+    }
+
+    /// The loop's options.
+    pub(crate) fn options(&self) -> Options {
+        Options {
+            conv_tol: self.conv_tol,
+            conv_tol_grad: self.conv_tol_grad,
+            max_cycle: self.max_cycle,
+        }
+    }
+}
+
+/// A CI vector's length over `space`, in the full layout.
+///
+/// # Errors
+/// [`StringSet::new`]'s.
+pub(super) fn dim(space: &Space) -> Result<usize> {
+    let (na, nb) = space.electrons;
+    Ok(StringSet::new(space.n_act, na)?.count() * StringSet::new(space.n_act, nb)?.count())
+}
+
+impl Table for CasscfTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// Where the document wrote `[casscf]`: refuse a space that does not
+    /// fit the SCF ([`Space::new`]), `nroots` of 0 or past the
+    /// determinants of the space, `weights` not an average
+    /// ([`resolved`]), `conv_tol` or `conv_tol_grad` not above 0,
+    /// `max_cycle` of 0, and `start = "input"` beside `load`, with no
+    /// `input` or with a file of it missing or of another shape;
+    /// `InvalidConfig` naming the key.
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.written::<CasscfStep>() {
+            return Ok(());
+        }
+        let space = self.space(config, dims)?;
+        let at = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
+        let refused = |key: &str, why: String| Error::config(format!("{at}: [casscf] {key}{why}"));
+        let (na, nb) = space.electrons;
+        let m = StringSet::new(space.n_act, na)?.count();
+        let distinct = match na == nb {
+            true => m * (m + 1) / 2,
+            false => m * StringSet::new(space.n_act, nb)?.count(),
+        };
+        if self.nroots == 0 || self.nroots > distinct {
+            return Err(refused(
+                "nroots",
+                format!(
+                    " = {}, not between 1 and the space's {distinct} determinants",
+                    self.nroots
+                ),
+            ));
+        }
+        resolved(&self.weights, self.nroots).map_err(|e| refused("weights", format!(": {e}")))?;
+        let positive = |x: f64| x.is_finite() && x > 0.0;
+        if !positive(self.conv_tol) || !positive(self.conv_tol_grad) || self.max_cycle == 0 {
+            return Err(refused(
+                "conv_tol, conv_tol_grad and max_cycle",
+                format!(
+                    " are {:e}, {:e} and {}: each must be above 0",
+                    self.conv_tol, self.conv_tol_grad, self.max_cycle
+                ),
+            ));
+        }
+        if self.start == CasscfStart::Input {
+            let refused = |why: String| refused("start = \"input\"", format!(": {why}"));
+            if self.load {
+                return Err(refused("refused beside load = true".to_owned()));
+            }
+            let Some(input) = &config.input else {
+                return Err(refused(format!(
+                    "no input is set, the directory {ORBITALS} and {CI} are read from"
+                )));
+            };
+            check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)?;
+            check_file(input, CI, &[dim(&space)?, self.nroots], refused)?;
+        }
+        Ok(())
+    }
+}
+
+/// `casscf.json`'s name.
+pub(super) const RECORD: &str = "casscf.json";
+/// The canonical orbital energies' file, `n_ao`.
+pub(super) const ORBITAL_ENERGIES: &str = "casscf_orbital_energies.npy";
+/// The roots' 1-RDMs' file, `nroots × ncas × ncas`.
+pub(super) const RDM1: &str = "casscf_rdm1.npy";
+
+/// `casscf.json`: the space, the weighted energy, each root's energy and
+/// ⟨S²⟩, the weights, ‖g‖, and the loop's counts; a load reads all but
+/// the space, which it checks against `[casscf]`.
+#[derive(Serialize, Deserialize)]
+struct Record {
+    ncas: usize,
+    nelecas: usize,
+    n_core: usize,
+    energy: f64,
+    energies: Vec<f64>,
+    spin_squares: Vec<f64>,
+    weights: Vec<f64>,
+    gradient_norm: f64,
+    macro_iterations: usize,
+    hessian_products: usize,
+    jk_passes: usize,
+}
+
+/// `casscf.json` built from `out`.
+pub(super) fn record(out: &CasscfOutput, _: &Shared) -> serde_json::Value {
+    let (na, nb) = out.space.electrons;
+    let record = Record {
+        ncas: out.space.n_act,
+        nelecas: na + nb,
+        n_core: out.space.n_core,
+        energy: out.energy,
+        energies: out.energies.to_vec(),
+        spin_squares: out.spin_squares.to_vec(),
+        weights: out.weights.to_vec(),
+        gradient_norm: out.gradient_norm,
+        macro_iterations: out.counts.0,
+        hessian_products: out.counts.1,
+        jk_passes: out.counts.2,
+    };
+    serde_json::to_value(record).expect("the record is plain numbers")
+}
+
+/// `casscf.json` read back into `out`: refused, `InvalidConfig` naming
+/// `[casscf]` and the file, where its space or its roots are not the
+/// config's.
+pub(super) fn set_record(out: &mut CasscfOutput, _: &Shared, value: serde_json::Value) -> Status {
+    let r: Record = crate::files::read_back::<CasscfStep, _>(RECORD, value)?;
+    let (na, nb) = out.space.electrons;
+    let (a, roots) = (out.space.n_act, out.energies.len());
+    if (r.ncas, r.nelecas, r.n_core) != (a, na + nb, out.space.n_core)
+        || [r.energies.len(), r.spin_squares.len(), r.weights.len()] != [roots; 3]
+    {
+        return Err(Error::config(format!(
+            "[casscf] load = true: '{RECORD}' is the record of CAS({}, {}) over a core of {} with \
+             {} roots, not the config's CAS({}, {a}) over {} with {roots}",
+            r.nelecas,
+            r.ncas,
+            r.n_core,
+            r.energies.len(),
+            na + nb,
+            out.space.n_core
+        )));
+    }
+    out.energies.copy_from_slice(&r.energies);
+    out.spin_squares.copy_from_slice(&r.spin_squares);
+    out.weights.copy_from_slice(&r.weights);
+    (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
+    out.counts = (r.macro_iterations, r.hessian_products, r.jk_passes);
+    Ok(())
+}
+
+/// The step's lines: the space and the solution, then one a root.
+pub(super) fn report(out: &CasscfOutput) -> Vec<String> {
+    let (na, nb) = out.space.electrons;
+    let (macro_iterations, products, passes) = out.counts;
+    let head = format!(
+        "casscf: CAS({}, {}) over a core of {}, {na} alpha and {nb} beta active electrons; \
+         E = {:.10} Eh, |g| = {:.3e}; {macro_iterations} macro iterations, {products} Hessian \
+         products, {passes} J/K passes",
+        na + nb,
+        out.space.n_act,
+        out.space.n_core,
+        out.energy,
+        out.gradient_norm
+    );
+    std::iter::once(head)
+        .chain((0..out.energies.len()).map(|k| {
+            format!(
+                "casscf: root {k}: weight {:.6}, E = {:.10} Eh, <S^2> = {:.6}",
+                out.weights[k], out.energies[k], out.spin_squares[k]
+            )
+        }))
+        .collect()
+}

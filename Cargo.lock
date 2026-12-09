@@ -477,6 +477,7 @@ dependencies = [
  "fb-integrals-sys",
  "fb-io",
  "fb-localization-sys",
+ "fb-mcscf",
  "fb-mp2",
  "fb-orbital-opt",
  "fb-recipes",

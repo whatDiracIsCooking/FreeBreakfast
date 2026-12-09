@@ -9,10 +9,13 @@
 //! and the orbital Hessian with the CI relaxed, H's product plus the CI's
 //! response through `fb-ci`'s sigma and RDMs ([`relaxed_hessian`]); and
 //! the two-step, state-averaged CASSCF loop over them ([`solve`]), its
-//! step `fb-orbital-opt`'s TRAH over the CI-relaxed Hessian; and one
-//! root's Lagrange multipliers over that Hessian, the Z-vector
-//! ([`zvector`]). The orbitals are rotated as `C exp(κ)`, κ unpacked from
-//! the step TRAH takes over the pairs.
+//! step `fb-orbital-opt`'s TRAH over the CI-relaxed Hessian, and the
+//! canonical core and virtual orbitals at its solution
+//! ([`solve::Tenants::canonicalize`]); and one root's Lagrange multipliers
+//! over that Hessian, the Z-vector ([`zvector`]). The orbitals are rotated
+//! as `C exp(κ)`, κ unpacked from the step TRAH takes over the pairs.
+//! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
+//! `fb-steps`' `[casci]`, so the steps hold their wiring alone.
 //!
 //! **It knows nothing of a step of the run's graph**: it takes device
 //! slices, the dimensions of the three spaces and, for the Fock, the
@@ -27,6 +30,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod casci;
 pub mod fock;
 pub mod gradient;
 pub mod hessian;
@@ -44,3 +48,10 @@ const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// `dgmm`'s diagonal on the right: `A diag(x)`.
 const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
+
+/// Take a host end home, or panic naming it: a tenants' host end is
+/// `None` once a read has failed, which took it with it.
+pub(crate) fn home<T>(end: &mut Option<T>, what: &str) -> T {
+    end.take()
+        .unwrap_or_else(|| panic!("the {what}'s host end is home: no earlier read failed"))
+}
