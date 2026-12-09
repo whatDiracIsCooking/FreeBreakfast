@@ -1,10 +1,10 @@
 # The analytic nuclear gradient of water's closed-shell DF-CCSD energy in
 # cc-pVDZ, over the DF-RHF's own fit in cc-pVDZ-JKFIT through the MO store,
-# the 1s core of oxygen frozen. Its chain is built as far as ccsd_lambda,
-# the multipliers, where the plan ends until the rest is (docs/ccsd_gradient.md,
-# "Steps"). Writes the SCF's files and ccsd.json, then ccsd_lambda.json and
-# the multipliers, ccsd_lambda_l1.npy and ccsd_lambda_l2.npy, beside
-# budget.txt and timing.json.
+# the 1s core of oxygen frozen. Its chain is built as far as ccsd_density,
+# the unrelaxed densities after the multipliers, where the plan ends until
+# the rest is (docs/ccsd_gradient.md, "Steps"). Writes the SCF's files and
+# ccsd.json, then ccsd_lambda.json and the multipliers, ccsd_lambda_l1.npy
+# and ccsd_lambda_l2.npy, beside budget.txt and timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -31,3 +31,7 @@ tolerance = 1e-9       # default 1e-9: the bound on the largest element of the l
 max_iterations = 100   # default 100: turns before a run that has not converged is an error
 load = false           # load: read ccsd_lambda.json and the multipliers from the input instead of iterating
 write = true           # absent or false: nothing, the default; true: ccsd_lambda.json and the multipliers
+
+[ccsd_density]         # the unrelaxed densities, F^g and the Z-vector's right-hand side; within [ccsd] mem_per_gpu
+load = false           # load: read ccsd_density.json and its five arrays from the input instead of running the phases
+write = false          # absent or false: nothing, the default; true: ccsd_density.json, D, Γ3, F^g, the right-hand side and x
