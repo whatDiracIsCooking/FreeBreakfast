@@ -1,0 +1,29 @@
+# The closed-shell DF-CCSD energy of water in cc-pVDZ, over the DF-RHF's own
+# fit in cc-pVDZ-JKFIT through the MO store, the 1s core of oxygen frozen.
+# Writes scf.json, orbitals.npy and orbital_energies.npy, as rhf.toml does,
+# then ccsd.json (the CCSD and MP2 correlation energies, the total, the
+# iteration's end and the T1 diagnostic) and the amplitudes, ccsd_t1.npy and
+# ccsd_t2.npy, beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CCSD reads the SCF's fitted ERI: there is no [ccsd] aux_basis
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # tighten the SCF for a tight E_corr
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[ccsd]                 # the run's method: the chain to the SCF, then mo_store and ccsd; a closed shell only
+frozen_core = true     # default true: the chemical core by element; false: all electrons; N: the lowest N occupied
+mem_per_gpu = 2147483648   # bytes of each GPU the resident tensors and the phases are cut within; default the larger of 2 GiB and the least
+max_iterations = 100   # turns before a run that has not converged is an error
+energy_tolerance = 1e-10   # hartree: the bound on the last turn's |dE|
+amplitude_tolerance = 1e-8 # the bound on the last update's 2-norm over [t1, t2]
+diis_space = 8         # the DIIS ring's pairs over [t1, t2]
+load = false           # load: read ccsd.json and the amplitudes from the input instead of iterating
+write = true           # absent: ccsd.json alone; true: ccsd_t1.npy and ccsd_t2.npy too; false: nothing

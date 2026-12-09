@@ -91,6 +91,9 @@ pub(crate) fn past_the_host_cap(shared: &Shared) -> String {
 /// which has no fitted tensor, so the response's own refusal is the
 /// plan's first.
 pub(crate) fn wanted(config: &Config) -> bool {
+    if config.written::<crate::CcsdStep>() {
+        return !config.conventional();
+    }
     let explicit = config
         .options::<crate::HessianResponseStep>()
         .explicit_orbital_hessian;

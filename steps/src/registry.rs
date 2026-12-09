@@ -42,7 +42,7 @@ use serde::de::DeserializeOwned;
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
 use crate::steps::{
-    casci, casscf, casscf_gradient, core_hamiltonian, cubic, cubic_response, df_cubic, eri,
+    casci, casscf, casscf_gradient, ccsd, core_hamiltonian, cubic, cubic_response, df_cubic, eri,
     gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
     one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer, overlap, scf,
 };
@@ -52,7 +52,7 @@ use crate::steps::{
 /// will read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepKind {
-    /// A method's energy: `scf`, `mp2`.
+    /// A method's energy: `scf`, `mp2`, `casci`, `casscf`, `ccsd`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`,
     /// `mp2_gradient`, `mp2_hessian` and MP2's `multipoles`.
@@ -370,6 +370,7 @@ steps! {
     mp2::hessian::amplitudes::Mp2HessianAmplitudesStep,
     mp2::hessian::response::Mp2HessianResponseStep,
     mp2::hessian::sum::Mp2HessianStep,
+    ccsd::CcsdStep,
     casci::CasciStep,
     casscf::CasscfStep,
     casscf_gradient::response::CasscfResponseStep,
@@ -516,7 +517,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 41, "the steps");
+        assert_eq!(steps, 42, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -579,7 +580,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 41, "the step tables the registry parses");
+        assert_eq!(parsed, 42, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -599,7 +600,7 @@ mod tests {
     fn each_step_has_its_kind() {
         for r in STEPS {
             let kind = match r.name {
-                "scf" | "mp2" | "casci" | "casscf" => StepKind::Energy,
+                "scf" | "mp2" | "casci" | "casscf" | "ccsd" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
                 | "mp2_hessian" | "casscf_gradient" | "casscf_nac" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,

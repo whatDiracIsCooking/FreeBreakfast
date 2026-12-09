@@ -37,6 +37,7 @@ use crate::steps::casscf_gradient::df::CasscfDfGradientOutput;
 use crate::steps::casscf_gradient::nac::CasscfNacOutput;
 use crate::steps::casscf_gradient::response::CasscfResponseOutput;
 use crate::steps::casscf_gradient::sum::CasscfGradientOutput;
+use crate::steps::ccsd::{CcsdOutput, CcsdStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianOutput;
 use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
@@ -972,6 +973,7 @@ pub struct MainBus {
     pub(crate) stability: Slot<StabilityOutput>,
     pub(crate) casci: Slot<CasciOutput>,
     pub(crate) casscf: Slot<CasscfOutput>,
+    pub(crate) ccsd: Slot<CcsdOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
     pub(crate) casscf_df_gradient: Slot<CasscfDfGradientOutput>,
     pub(crate) casscf_gradient: Slot<CasscfGradientOutput>,
@@ -1093,6 +1095,9 @@ impl MainBus {
             if config.written::<Mp2Step>() {
                 fb_mp2::check_library().map_err(Error::gpu)?;
             }
+            if config.written::<CcsdStep>() {
+                fb_cc::check_library().map_err(Error::gpu)?;
+            }
             if config.written::<CasciStep>() || config.written::<CasscfStep>() {
                 fb_ci::check_library().map_err(Error::gpu)?;
             }
@@ -1164,6 +1169,7 @@ impl MainBus {
             stability: Slot::new(),
             casci: Slot::new(),
             casscf: Slot::new(),
+            ccsd: Slot::new(),
             casscf_response: Slot::new(),
             casscf_df_gradient: Slot::new(),
             casscf_gradient: Slot::new(),

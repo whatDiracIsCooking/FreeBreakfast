@@ -131,8 +131,15 @@ fn an_open_shells_traces_sum_both_spins() {
     for (t, [f, e, da, db, fa, fb]) in inputs.iter().enumerate() {
         let turn = cursor.advance();
         let spins = Spins::Open([da, db], [fa, fb]);
-        ring.extrapolate(&held, N, turn, (f, e), (spins, &energies[t]), &mut f_star)
-            .unwrap();
+        ring.extrapolate(
+            &held,
+            N * N,
+            turn,
+            (f, e),
+            (spins, &energies[t]),
+            &mut f_star,
+        )
+        .unwrap();
     }
     let stream = held.stream();
     let energy = ring.energy.as_ref().unwrap();
@@ -155,7 +162,14 @@ fn an_open_shells_traces_sum_both_spins() {
     let [f, e, da, db, fa, fb] = &inputs[1];
     let turn = cursor.advance();
     let spins = Spins::Open([da, db], [fa, fb]);
-    let failed = ring.extrapolate(&held, N, turn, (f, e), (spins, &energies[1]), &mut f_star);
+    let failed = ring.extrapolate(
+        &held,
+        N * N,
+        turn,
+        (f, e),
+        (spins, &energies[1]),
+        &mut f_star,
+    );
     let error = failed.expect_err("the injected trace succeeded");
     assert_eq!(error.message, "gemm: WWR_BLAS_STATUS_EXECUTION_FAILED");
 
@@ -163,7 +177,14 @@ fn an_open_shells_traces_sum_both_spins() {
     let [f, e, da, db, fa, fb] = &inputs[0];
     let turn = cursor.advance();
     let spins = Spins::Open([da, db], [fa, fb]);
-    let refused = ring.extrapolate(&held, N, turn, (f, e), (spins, &energies[0]), &mut f_star);
+    let refused = ring.extrapolate(
+        &held,
+        N * N,
+        turn,
+        (f, e),
+        (spins, &energies[0]),
+        &mut f_star,
+    );
     let error = refused.expect_err("an open shell at a closed shell's half");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
 }

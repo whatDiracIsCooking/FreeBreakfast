@@ -87,7 +87,7 @@ const ALLOCATIONS: &[(&str, usize, &str)] = &[
     (
         "steps/src/lib.rs",
         1,
-        "`run`'s one reading of the final node's refusal: under \"mp2_hessian\" a device cap's, to plan again with an unset `[mp2] mem_per_gpu`'s grant lowered; the host cap's refusal of a plan with the MO store is returned with `[scf.response] mo_store_product`, the store's bytes and the cap on its context (docs/diagnostics.md, \"Allocation is a planning-time error\")",
+        "`run`'s one reading of the final node's refusal: under \"mp2_hessian\" a device cap's, to plan again with an unset `[mp2] mem_per_gpu`'s grant lowered; the host cap's refusal of a plan with the MO store is returned with `[scf.response] mo_store_product`, the store's bytes and the cap on its context; under \"ccsd\" a device cap's with `[ccsd] diis_space` and its ring's bytes on its context (docs/diagnostics.md, \"Allocation is a planning-time error\")",
     ),
 ];
 

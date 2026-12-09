@@ -623,6 +623,7 @@ fn a_run_is_its_tables() {
             "casscf_sa_gradient",
             format!("{scf} casscf casscf_response casscf_df_gradient casscf_gradient"),
         ),
+        ("ccsd", format!("{scf} mo_store ccsd")),
         ("conventional_rhf", scf.to_owned()),
         ("conventional_rohf", scf.to_owned()),
         (

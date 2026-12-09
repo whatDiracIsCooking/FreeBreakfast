@@ -94,11 +94,14 @@ impl Diis {
     }
 }
 
-/// The ring on one GPU: `cap` Fock matrices and their scaled residuals,
+/// The ring on one GPU: `cap` iterates (an SCF's Fock matrices, a CCSD
+/// run's amplitudes) and their scaled residuals,
 /// the Gram of the residuals, the solve's coefficients and its singular
 /// flag, each a tenant of the step's scratch.
 pub struct DiisRing<'a> {
-    /// The `cap` Fock matrices, `n²` each, column by column.
+    /// The `cap` iterates, a column of
+    /// [`extrapolate`](DiisRing::extrapolate)'s `len` each, column by
+    /// column.
     pub iterates: DeviceScratch<'a, f64>,
     /// Their scaled residuals, the same shape.
     pub residuals: DeviceScratch<'a, f64>,
@@ -166,9 +169,13 @@ impl<D> Spins<'_, D> {
 }
 
 impl DiisRing<'_> {
-    /// The DIIS step at `n` AOs, on the GPU's stream: `f` and the scaled
-    /// `error` into the ring's column, the Gram of the held residuals, the
-    /// bordered solve, and `F* = Σ c_i F_i` into `f_star`. With the energy
+    /// The DIIS step over columns of `len` doubles, on the GPU's stream:
+    /// `f` and the scaled `error` into the ring's column, the Gram of the
+    /// held residuals, the bordered solve, and `F* = Σ c_i F_i` into
+    /// `f_star`. A column is an SCF's Fock matrix, `len = n²` at `n` AOs,
+    /// or any vector the caller extrapolates, a CCSD run's amplitudes
+    /// `[t2, t1]` among them; with the energy half, each spin's F and D
+    /// are `len` doubles too. With the energy
     /// half, `spins`, the densities `f` was built from (and an open shell's
     /// spin Fock matrices), and `energy[0]`, its electronic energy, into
     /// the column too, `tr(F_i D_j)`'s new row and column, and the EDIIS
@@ -179,20 +186,21 @@ impl DiisRing<'_> {
     /// A copy's, a BLAS call's or a solve's failure; with the energy half,
     /// [`Spins::Open`] at a half with no `spin_focks`.
     #[debug_requires(
-        fits_i32!(n.checked_mul(n).and_then(|n2| n2.checked_mul(spins.count()))),
-        "each spin's n², stacked, is an i32"
+        fits_i32!(len.checked_mul(spins.count())),
+        "each spin's column, stacked, is an i32"
     )]
     pub fn extrapolate<D: DeviceSlice<f64>>(
         &mut self,
         gpu: &GpuResources,
-        n: usize,
+        len: usize,
         t: DiisTurn,
         (f, error): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
         (spins, energy): (Spins<'_, D>, &impl DeviceSlice<f64>),
         f_star: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        // In range: the contract; a step's mem_budget refuses an n² past i32.
-        let n2 = n * n;
+        // In range: the contract; a step's mem_budget refuses a column past
+        // i32.
+        let n2 = len;
         let n2i = n2 as i32;
         let DiisTurn {
             slot,
@@ -217,7 +225,7 @@ impl DiisRing<'_> {
             n2i,
         )?;
         if let Some(e) = self.energy.as_mut() {
-            e.file(gpu, n, t, &self.iterates, spins, energy)?;
+            e.file(gpu, len, t, &self.iterates, spins, energy)?;
         }
         if held_pairs >= 2 {
             // In range: held_pairs and cap are under the solve's 65.
@@ -287,14 +295,14 @@ impl EnergyRing<'_> {
     fn file<D: DeviceSlice<f64>>(
         &mut self,
         gpu: &GpuResources,
-        n: usize,
+        len: usize,
         t: DiisTurn,
         iterates: &impl DeviceSlice<f64>,
         spins: Spins<'_, D>,
         energy: &impl DeviceSlice<f64>,
     ) -> Status {
-        let n2 = n * n;
-        // One column's width: a spin's n², or both spins' stacked.
+        let n2 = len;
+        // One column's width: a spin's, or both spins' stacked.
         let w = n2 * spins.count();
         let slot = t.slot;
         gpu.stream().copy_device(

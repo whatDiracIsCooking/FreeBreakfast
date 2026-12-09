@@ -217,7 +217,7 @@ impl Tenants<'_> {
             // The energy half's: the spin densities and Fock matrices.
             Some(o) => diis.extrapolate(
                 gpu,
-                n,
+                n * n,
                 t.diis,
                 (&*f, &*error),
                 (Spins::Open([&o.da, &o.db], [&o.fa, &o.fb]), &energy),
@@ -225,7 +225,7 @@ impl Tenants<'_> {
             ),
             None => diis.extrapolate(
                 gpu,
-                n,
+                n * n,
                 t.diis,
                 (&*f, &*error),
                 (Spins::Closed(&*d), &energy),

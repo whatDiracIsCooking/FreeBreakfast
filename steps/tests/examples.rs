@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 27] = [
+const EXAMPLES: [&str; 28] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -73,6 +73,7 @@ const EXAMPLES: [&str; 27] = [
     "mp2.toml",
     "mp2_gradient.toml",
     "mp2_hessian.toml",
+    "ccsd.toml",
     "resources.toml",
     "two_gpus.toml",
     "multipoles.toml",
@@ -562,6 +563,42 @@ fn mp2_example() {
         );
     }
     assert!(!dir.join("b_occupied_virtual.npy").exists(), "B_ia is off");
+}
+
+/// The CCSD example: its SCF energy at the DF-RHF's bar, then
+/// `ccsd.json`, its total the SCF's energy plus its correlation energy, the
+/// same double sum, oxygen's 1s frozen, and the amplitudes `write = true`
+/// asks for, `ccsd_t1.npy` and `ccsd_t2.npy` at the four active occupied
+/// and 19 virtual orbitals. Its energies are held to PySCF's by
+/// `ccsd_device.rs`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ccsd_example() {
+    let dir = ran("example_ccsd", "ccsd.toml");
+    let scf = energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("ccsd.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("ccsd.json parses");
+    println!("ccsd.json: {text}");
+    let number = |key: &str| {
+        json[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    let e_corr = number("correlation_energy");
+    assert_eq!(number("scf_energy") + e_corr, number("energy"), "{text}");
+    assert_eq!(json["scf_energy"], scf["energy"], "the SCF's energy");
+    assert!(
+        e_corr < number("mp2_correlation_energy") && e_corr < -0.2,
+        "{text}"
+    );
+    assert_eq!(json["frozen_orbitals"], 1, "oxygen's 1s");
+    assert_eq!(json["active_occupied_orbitals"], 4, "{text}");
+    let t1 = fb_io::npy::read_npy(&dir.join("ccsd_t1.npy")).unwrap();
+    let t2 = fb_io::npy::read_npy(&dir.join("ccsd_t2.npy")).unwrap();
+    assert_eq!(
+        (&t1.shape[..], &t2.shape[..]),
+        (&[4, 19][..], &[4, 4, 19, 19][..])
+    );
 }
 
 /// The CASCI example: its SCF energy at the DF-RHF's bar, `casci.json`'s
