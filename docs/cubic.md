@@ -803,6 +803,35 @@ would be 12 GF/s. From benzene's walk the one-block count grows 446×, the
 blocked one 9,900×; the time grew about 3,060×, benzene's small gemms
 running further from the card's peak.
 
+#3045 put the aux atom outermost: each atom's X is formed once a walk,
+and inside it the walk takes the widest square block of left factors and
+stores the buffer holds at one aux function a chunk, then the widest
+chunk of the atom's aux functions beside it, h summed over the chunks.
+A chunk costs no flop, every gemm being linear in the aux functions, so
+at gly5's buffer every c and every y are one block at chunks of 19 of
+the largest atom's 70 functions, and the walk is the one-block count,
+2.3e13, and one `ssxeri3` sweep. It was timed by a harness that builds B
+at gly5 and calls the old walk and the new one on the same seeded
+factors (k = 80) and 114 seeded stores in one process, the ERI buffer at
+1.59 GB, on the same card under its lock, the release build at 2e354a5a
+plus the change: the old walk took 2 left factors and 62 stores a block
+there, 114 blocks (the harness's buffer holds a little more than the
+step's, which held one left factor), and **1,278.8 s**; the new one
+**125.0 s**, about 190 GF/s, and the two agree to 4.4e-15 of the largest
+element. Against the step's 228-block walk, 2,017.6 s, that is 16×. With
+the rest of #3041's times, `df_cubic` alone is projected at:
+
+| gly5, `df_cubic` alone, one run of 114 coordinates, projected since #3045 | Time |
+|---|---|
+| E3's fit part | 65.5 s |
+| E2 | 850.0 s |
+| E1: the two `three_center_walk` calls | about 250 s |
+| E1: the row-dots, the Coulomb stores and the host metric parts | 32.4 s |
+| E1's fit terms | about 282 s |
+| `df_cubic` | about 1,200 s |
+
+E2's explicit pass leads it again.
+
 #3025 timed `cubic_response` again with the key unset, on the same card
 and keys, its Hessian chain loaded from a seeded run's files: E0's fit
 terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
@@ -825,10 +854,11 @@ terms, one pass over B a run of one atom, **654 s** (639.8 s blocked in
   852 s, and E3's, 66 s. Timed to the end (#3041), E1's fit terms are
   about 4,070 s, two `three_center_walk` calls of 2,018 s each, and
   `df_cubic` about 4,980 s, the longest group of the cubic at gly5. The
-  walk is 228 blocks there, one left factor a block, and forms X and the
-  store side again each block ("What a run measured"); restructuring it
-  (the aux atom outermost, or square blocks, or a buffer that holds every
-  left factor) is #3045.
+  walk was 228 blocks there, one left factor a block, forming X and the
+  store side again each block; #3045 put the aux atom outermost, every c
+  and y one block at chunks of an atom's aux functions, and a walk at
+  gly5's shapes takes 125.0 s, so `df_cubic` is projected at about
+  1,200 s, E2's explicit pass, 850 s, leading it ("What a run measured").
 - **gly5's plan.** The packer overlaps the scratch of steps that hold
   the manager's lock (#2837), `df_cubic`'s and `cubic_response`'s among
   them, and the whole cubic plan for gly5 now fits the RTX 3080's device

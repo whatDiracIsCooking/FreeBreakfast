@@ -1092,16 +1092,16 @@ fn contract_block(
 }
 
 /// The ERI buffer and its staging during [`EriManager::three_center_walk`]
-/// at blocks of `lefts` left factors and `stores` stores, factors of `k`
-/// columns, the largest aux atom `nb` functions: the gather weights' region
-/// (the J/K pass's first, written by the build and left as it is); one aux
-/// atom's X and the cells of its largest launch; the block's left factors
-/// transposed, `k lefts × n_ao`; ones, `n_ao`, then the `k × k` identity;
-/// U, `X_k R` an orbital row at a time; V, `X_k L` each left factor; the
-/// block's stores transposed on their aux rows and Y, `S Rᵀ`; Z, `S U`; the
-/// rows h, `lefts × stores` an orbital row; and the block's accumulators,
-/// `lefts × stores` a coordinate. Pinned: a block's cells and the
-/// constants' host end.
+/// at blocks of `lefts` left factors and `stores` stores and chunks of
+/// `chunk` aux functions, factors of `k` columns, the largest aux atom `nb`
+/// functions: the gather weights' region (the J/K pass's first, written by
+/// the build and left as it is); one aux atom's X and the cells of its
+/// largest launch; the block's left factors transposed, `k lefts × n_ao`;
+/// ones, `n_ao`, then the `k × k` identity; U, `X_k R` an orbital row at a
+/// time on the chunk; V, `X_k L` each left factor on the chunk; the
+/// block's stores transposed on the chunk's aux rows and Y, `S Rᵀ`; Z,
+/// `S U`; and the rows h, `lefts × stores` an orbital row, a coordinate's
+/// axis each. Pinned: a block's cells and the constants' host end.
 struct WalkLayout {
     r: Regions,
     p: Regions,
@@ -1115,18 +1115,17 @@ struct WalkLayout {
     y: usize,
     z: usize,
     h: usize,
-    acc: usize,
     h_cells: usize,
     h_consts: usize,
 }
 
-/// The layout at blocks of `lefts` left factors and `stores` stores,
-/// factors of `k` columns, the largest aux atom `nb` functions, the largest
-/// launch `cells` cells and a block's cells `h_cells` bytes.
+/// The layout at blocks of `lefts` left factors and `stores` stores and
+/// chunks of `chunk` aux functions, factors of `k` columns, the largest aux
+/// atom `nb` functions, the largest launch `cells` cells and a block's
+/// cells `h_cells` bytes.
 fn walk_layout(
     d: &EriDims,
-    n_atom: usize,
-    (k, lefts, stores): (usize, usize, usize),
+    (k, lefts, stores, chunk): (usize, usize, usize, usize),
     (nb, cells, h_cells): (usize, usize, usize),
 ) -> WalkLayout {
     let (n, kk) = (d.n_ao, k * k);
@@ -1138,13 +1137,12 @@ fn walk_layout(
         cells: r.add::<i32>(CELL_FIELDS * cells),
         lr: r.add::<f64>(k * lefts * n),
         consts: r.add::<f64>(n + kk),
-        u: r.add::<f64>(k * nb * n),
-        v: r.add::<f64>(k * nb * lefts * n),
-        st: r.add::<f64>(kk * nb * stores),
-        y: r.add::<f64>(k * nb * stores * n),
+        u: r.add::<f64>(k * chunk * n),
+        v: r.add::<f64>(k * chunk * lefts * n),
+        st: r.add::<f64>(kk * chunk * stores),
+        y: r.add::<f64>(k * chunk * stores * n),
         z: r.add::<f64>(k * n * stores),
-        h: r.add::<f64>(lefts * stores * n),
-        acc: r.add::<f64>(lefts * stores * 3 * n_atom),
+        h: r.add::<f64>(3 * lefts * stores * n),
         h_cells: p.add::<u8>(h_cells),
         h_consts: p.add::<f64>(n + kk),
         r,
@@ -1160,25 +1158,23 @@ fn walk_store(d: &EriDims, len: usize) -> usize {
 }
 
 /// Whether [`EriManager::three_center_walk`] at blocks of `lefts` left
-/// factors and `stores` stores, factors of `k` columns, fits an ERI buffer
-/// of `buf` bytes and a pinned staging of `pinned`, and every BLAS and
-/// kernel extent is an i32.
+/// factors and `stores` stores and chunks of `chunk` aux functions, factors
+/// of `k` columns, fits an ERI buffer of `buf` bytes and a pinned staging
+/// of `pinned`, and every BLAS and kernel extent is an i32.
 fn walk_fits(
     d: &EriDims,
-    n_atom: usize,
     (k, sizes): (usize, (usize, usize, usize)),
     (buf, pinned): (usize, usize),
-    (lefts, stores): (usize, usize),
+    (lefts, stores, chunk): (usize, usize, usize),
 ) -> bool {
     let (n, nb) = (d.n_ao, sizes.0);
-    let l = walk_layout(d, n_atom, (k, lefts, stores), sizes);
+    let l = walk_layout(d, (k, lefts, stores, chunk), sizes);
     let extents = [
         3 * n * n * nb,
-        k * nb * lefts * n,
-        k * nb * stores * n,
+        k * chunk * lefts * n,
+        k * chunk * stores * n,
         k * n * stores,
-        lefts * stores * n,
-        lefts * stores * 3 * n_atom,
+        3 * lefts * stores * n,
     ];
     extents.iter().all(|&e| e <= i32::MAX as usize) && l.r.bytes() <= buf && l.p.bytes() <= pinned
 }
@@ -2184,10 +2180,11 @@ impl EriManager {
     }
 
     /// The `(device, pinned)` bytes of [`Self::three_center_walk`] at
-    /// factors of `k` columns, one left factor and one store a block, every
-    /// shell pair of `dims` kept: what a plan that calls it hands
-    /// [`Self::new`] as its `least`, so the ERI buffer and its staging hold
-    /// a walk. Wider blocks take what the buffer holds past it.
+    /// factors of `k` columns, one left factor and one store a block and the
+    /// largest aux atom's functions a chunk, every shell pair of `dims`
+    /// kept: what a plan that calls it hands [`Self::new`] as its `least`,
+    /// so the ERI buffer and its staging hold a walk. Wider blocks take
+    /// what the buffer holds past it.
     ///
     /// ```
     /// use fb_integrals::df_eri::{EriDims, EriManager};
@@ -2207,7 +2204,7 @@ impl EriManager {
     #[must_use]
     pub fn three_center_walk_least(dims: &EriDims, aux: &BasisSet, k: usize) -> (usize, usize) {
         let sizes = block_sizes(aux, &Sizing::Plan(dims));
-        let l = walk_layout(dims, aux.natoms() as usize, (k, 1, 1), sizes);
+        let l = walk_layout(dims, (k, 1, 1, sizes.0), sizes);
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -2242,11 +2239,15 @@ impl EriManager {
     ///
     /// by gemms on gpu0 for every pair (c, s) of a block at once, then
     /// `−Σ_(m on A) h_k[m]` added into each atom A's coordinate k and
-    /// `Σ_m h_k[m]` into B's. X is formed once a block of left factors and
-    /// stores, the widest blocks the ERI buffer holds; the gemms' flops
-    /// are about `2 k n_ao n_aux (3 n_ao (n_c + 1) + 3 n_c n_s + 4 k n_s)`
-    /// a walk. The sums are the gradient pass's up to the order of the
-    /// adds.
+    /// `Σ_m h_k[m]` into B's. The aux atom is outermost, so X is formed
+    /// once a walk; inside it, the widest square blocks of left factors and
+    /// stores the ERI buffer holds at one aux function a chunk, then the
+    /// widest chunk of the atom's aux functions beside them, h summed over
+    /// the chunks. A chunk costs no flop, every gemm being linear in the
+    /// aux functions; at `N_c × N_s` blocks the gemms' flops are about
+    /// `2 k n_ao n_aux (3 n_ao N_s (N_c + n_c) + 3 n_c n_s + 4 k n_s N_c)` a
+    /// walk, the U, V and the store side formed again a block (#3045). The
+    /// sums are the gradient pass's up to the order of the adds.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported` when no
@@ -2317,7 +2318,6 @@ impl EriManager {
         let (nk, kk) = (n * k, k * k);
         let blk = kk * q;
         let (nc, ns) = (lefts.len() / nk, stores.len() / blk);
-        let n_atom = basis.natoms() as usize;
         let mut state = self
             .state
             .try_lock()
@@ -2350,35 +2350,36 @@ impl EriManager {
         let kept = kept_pairs(d, basis, bra);
         let bra_recs = bra_work(&kept);
 
-        // The widest block of stores at one left factor, then the widest
-        // block of left factors beside it.
+        // The widest square block of left factors and stores at a chunk of
+        // one aux function, then the widest chunk beside it.
         let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        let fits =
-            |lefts: usize, stores: usize| walk_fits(d, n_atom, (k, sizes), room, (lefts, stores));
-        if !fits(1, 1) {
+        let fits = |lefts: usize, stores: usize, chunk: usize| {
+            walk_fits(d, (k, sizes), room, (lefts, stores, chunk))
+        };
+        if !fits(1, 1, 1) {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no three-center walk of one left factor and one store fits \
                  the ERI buffer; raise it, and make the manager with \
                  EriManager::three_center_walk_least",
             ));
         }
-        let sb = widest(1, ns, &|s| fits(1, s));
-        let cb = widest(1, nc, &|c| fits(c, sb));
-        let l = walk_layout(d, n_atom, (k, cb, sb), sizes);
+        let side = widest(1, nc.max(ns), &|b| fits(b.min(nc), b.min(ns), 1));
+        let (cb, sb) = (side.min(nc), side.min(ns));
+        let pb = widest(1, sizes.0, &|p| fits(cb, sb, p));
+        let l = walk_layout(d, (k, cb, sb, pb), sizes);
 
         let buf0 = &mut state[GPU0].buf;
         let mut tenant = |at: usize, len: usize| buf0.tenant(&l.r.span::<f64>(at, len));
         let mut x = tenant(l.x, 3 * n * n * sizes.0);
         let mut lr = tenant(l.lr, k * cb * n);
         let mut consts = tenant(l.consts, n + kk);
-        let mut u = tenant(l.u, k * sizes.0 * n);
-        let mut v = tenant(l.v, k * sizes.0 * cb * n);
-        let mut st = tenant(l.st, kk * sizes.0 * sb);
-        let mut y = tenant(l.y, k * sizes.0 * sb * n);
+        let mut u = tenant(l.u, k * pb * n);
+        let mut v = tenant(l.v, k * pb * cb * n);
+        let mut st = tenant(l.st, kk * pb * sb);
+        let mut y = tenant(l.y, k * pb * sb * n);
         let mut z = tenant(l.z, k * n * sb);
-        let mut h = tenant(l.h, cb * sb * n);
-        let mut acc = tenant(l.acc, cb * sb * 3 * n_atom);
+        let mut h = tenant(l.h, 3 * cb * sb * n);
         let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
         let gpu: &mut GpuResources = &mut *gpus[GPU0];
         let gs = &mut state[GPU0];
@@ -2401,247 +2402,247 @@ impl EriManager {
         }
         let ones = part(&consts, 0, n);
         let eye = part(&consts, n, kk);
+        // Each block's sums land in the caller's term, a coordinate at a
+        // time, over every aux atom.
+        gpu.stream().zero(into)?;
 
         let blocks = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-        for c0 in (0..nc).step_by(cb) {
-            let kc = cb.min(nc - c0);
-            let kci = kc as i32;
-            // Lr, the block's left factors transposed: L_c,mi at
-            // i + k (c + kc m).
-            let lb = part(&lefts, nk * c0, nk * kc);
-            gpu.geam(
-                OP_T,
-                OP_N,
-                ki * kci,
-                ni,
-                1.0,
-                &lb,
-                ni,
-                0.0,
-                &lb,
-                ki * kci,
-                &mut lr,
-                ki * kci,
+        for (b, (shells, funcs)) in blocks.iter().enumerate() {
+            if funcs.is_empty() {
+                continue;
+            }
+            let (p0, nb) = (funcs.start, funcs.len());
+            let nbi = nb as i32;
+            // X, once an aux atom.
+            derivative_block(
+                gpu,
+                ring,
+                (d, aux, &kept, &bra_recs),
+                (bra, aux_dev, aux_rec, aux_sph),
+                (shells, funcs, 0..n, false),
+                (pinned, &l.p, l.h_cells),
+                &mut cells_dev,
+                &mut x,
             )?;
-            for s0 in (0..ns).step_by(sb) {
-                let ks = sb.min(ns - s0);
-                let (ksi, cs) = (ks as i32, kc * ks);
-                let csi = cs as i32;
-                gpu.stream()
-                    .zero(&mut part_mut(&mut acc, 0, cs * 3 * n_atom))?;
-                for (b, (shells, funcs)) in blocks.iter().enumerate() {
-                    if funcs.is_empty() {
-                        continue;
-                    }
-                    let (p0, nb) = (funcs.start, funcs.len());
-                    let nbi = nb as i32;
-                    let (knb, knbi) = (k * nb, (k * nb) as i32);
-                    derivative_block(
-                        gpu,
-                        ring,
-                        (d, aux, &kept, &bra_recs),
-                        (bra, aux_dev, aux_rec, aux_sph),
-                        (shells, funcs, 0..n, false),
-                        (pinned, &l.p, l.h_cells),
-                        &mut cells_dev,
-                        &mut x,
-                    )?;
-                    // Each store's rows of the block transposed, S_P,ij at
-                    // j + k (i + k P), then Y_s = S Rᵀ, Σ_j S_P,ij R_mj at
-                    // (i + k P) + k nb (s + ks m).
-                    for sl in 0..ks {
-                        let from = part(&stores, blk * (s0 + sl) + kk * p0, kk * nb);
-                        gpu.gemm_strided_batched(
-                            OP_T,
-                            OP_N,
-                            ki,
-                            ki,
-                            ki,
-                            1.0,
-                            &from,
-                            ki,
-                            kk as i64,
-                            &eye,
-                            ki,
-                            0,
-                            0.0,
-                            &mut part_mut(&mut st, kk * nb * sl, kk * nb),
-                            ki,
-                            kk as i64,
-                            nbi,
-                        )?;
-                        gpu.gemm(
-                            OP_T,
-                            OP_T,
-                            knbi,
-                            ni,
-                            ki,
-                            1.0,
-                            &part(&st, kk * nb * sl, kk * nb),
-                            ki,
-                            &right,
-                            ni,
-                            0.0,
-                            &mut part_mut(&mut y, knb * sl, knb * (ks * n - sl)),
-                            knbi * ksi,
-                        )?;
-                    }
-                    for axis in 0..3 {
-                        let xk = part(&x, axis * n * n * nb, n * n * nb);
-                        // U = X_k R: Σ_n X_k,mnP R_nj at (j + k P) + k nb m.
-                        gpu.gemm_strided_batched(
-                            OP_T,
-                            OP_T,
-                            ki,
-                            nbi,
-                            ni,
-                            1.0,
-                            &right,
-                            ni,
-                            0,
-                            &xk,
-                            nbi,
-                            (nb * n) as i64,
-                            0.0,
-                            &mut u,
-                            ki,
-                            knb as i64,
-                            ni,
-                        )?;
-                        // Z_s = S_s U: Σ_jP S_P,ij U_m,jP at i + k (m + n s).
-                        gpu.gemm_strided_batched(
-                            OP_N,
-                            OP_N,
-                            ki,
-                            ni,
-                            knbi,
-                            1.0,
-                            &part(&stores, blk * s0 + kk * p0, blk * (ks - 1) + kk * nb),
-                            ki,
-                            blk as i64,
-                            &u,
-                            knbi,
-                            0,
-                            0.0,
-                            &mut z,
-                            ki,
-                            (k * n) as i64,
-                            ksi,
-                        )?;
-                        // h_m = Lrᵀ Z_m: the first half, (c, s) at
-                        // c + kc (s + ks m).
-                        gpu.gemm_strided_batched(
-                            OP_T,
-                            OP_N,
-                            kci,
-                            ksi,
-                            ki,
-                            1.0,
-                            &lr,
-                            ki,
-                            (k * kc) as i64,
-                            &z,
-                            ki * ni,
-                            k as i64,
-                            0.0,
-                            &mut h,
-                            kci,
-                            cs as i64,
-                            ni,
-                        )?;
-                        // V = X_k L_c, Σ_n X_k,mnP L_c,ni at (i + k P) +
-                        // k nb (c + kc m), then h_m += V_mᵀ Y_m.
-                        for cl in 0..kc {
+            for c0 in (0..nc).step_by(cb) {
+                let kc = cb.min(nc - c0);
+                let kci = kc as i32;
+                // Lr, the block's left factors transposed: L_c,mi at
+                // i + k (c + kc m).
+                let lb = part(&lefts, nk * c0, nk * kc);
+                gpu.geam(
+                    OP_T,
+                    OP_N,
+                    ki * kci,
+                    ni,
+                    1.0,
+                    &lb,
+                    ni,
+                    0.0,
+                    &lb,
+                    ki * kci,
+                    &mut lr,
+                    ki * kci,
+                )?;
+                for s0 in (0..ns).step_by(sb) {
+                    let ks = sb.min(ns - s0);
+                    let (ksi, cs) = (ks as i32, kc * ks);
+                    // The atom's aux functions a chunk at a time, h summed
+                    // over the chunks: every gemm below is linear in them.
+                    for q0 in (0..nb).step_by(pb) {
+                        let pq = pb.min(nb - q0);
+                        let (kpq, kpqi) = (k * pq, (k * pq) as i32);
+                        let pqi = pq as i32;
+                        let at = p0 + q0;
+                        let beta = if q0 == 0 { 0.0 } else { 1.0 };
+                        // Each store's chunk transposed, S_P,ij at j + k (i +
+                        // k P), then Y_s = S Rᵀ, Σ_j S_P,ij R_mj at (i + k P)
+                        // + k pq (s + ks m).
+                        for sl in 0..ks {
+                            let from = part(&stores, blk * (s0 + sl) + kk * at, kk * pq);
+                            gpu.gemm_strided_batched(
+                                OP_T,
+                                OP_N,
+                                ki,
+                                ki,
+                                ki,
+                                1.0,
+                                &from,
+                                ki,
+                                kk as i64,
+                                &eye,
+                                ki,
+                                0,
+                                0.0,
+                                &mut part_mut(&mut st, kk * pq * sl, kk * pq),
+                                ki,
+                                kk as i64,
+                                pqi,
+                            )?;
+                            gpu.gemm(
+                                OP_T,
+                                OP_T,
+                                kpqi,
+                                ni,
+                                ki,
+                                1.0,
+                                &part(&st, kk * pq * sl, kk * pq),
+                                ki,
+                                &right,
+                                ni,
+                                0.0,
+                                &mut part_mut(&mut y, kpq * sl, kpq * (ks * n - sl)),
+                                kpqi * ksi,
+                            )?;
+                        }
+                        for axis in 0..3 {
+                            // X_k on the chunk's aux rows: P + nb (n + n_ao m).
+                            let xk = part(&x, axis * n * n * nb + q0, n * n * nb - q0);
+                            let mut ha = part_mut(&mut h, axis * cs * n, cs * n);
+                            // U = X_k R: Σ_n X_k,mnP R_nj at (j + k P) + k pq m.
                             gpu.gemm_strided_batched(
                                 OP_T,
                                 OP_T,
                                 ki,
-                                nbi,
+                                pqi,
                                 ni,
                                 1.0,
-                                &part(&lefts, nk * (c0 + cl), nk),
+                                &right,
                                 ni,
                                 0,
                                 &xk,
                                 nbi,
                                 (nb * n) as i64,
                                 0.0,
-                                &mut part_mut(&mut v, knb * cl, knb * (kc * n - cl)),
+                                &mut u,
                                 ki,
-                                (knb * kc) as i64,
+                                kpq as i64,
+                                ni,
+                            )?;
+                            // Z_s = S_s U: Σ_jP S_P,ij U_m,jP at i + k (m + n s).
+                            gpu.gemm_strided_batched(
+                                OP_N,
+                                OP_N,
+                                ki,
+                                ni,
+                                kpqi,
+                                1.0,
+                                &part(&stores, blk * s0 + kk * at, blk * (ks - 1) + kk * pq),
+                                ki,
+                                blk as i64,
+                                &u,
+                                kpqi,
+                                0,
+                                0.0,
+                                &mut z,
+                                ki,
+                                (k * n) as i64,
+                                ksi,
+                            )?;
+                            // h_m (+)= Lrᵀ Z_m: the first half, (c, s) at
+                            // c + kc (s + ks m).
+                            gpu.gemm_strided_batched(
+                                OP_T,
+                                OP_N,
+                                kci,
+                                ksi,
+                                ki,
+                                1.0,
+                                &lr,
+                                ki,
+                                (k * kc) as i64,
+                                &z,
+                                ki * ni,
+                                k as i64,
+                                beta,
+                                &mut ha,
+                                kci,
+                                cs as i64,
+                                ni,
+                            )?;
+                            // V = X_k L_c, Σ_n X_k,mnP L_c,ni at (i + k P) +
+                            // k pq (c + kc m), then h_m += V_mᵀ Y_m.
+                            for cl in 0..kc {
+                                gpu.gemm_strided_batched(
+                                    OP_T,
+                                    OP_T,
+                                    ki,
+                                    pqi,
+                                    ni,
+                                    1.0,
+                                    &part(&lefts, nk * (c0 + cl), nk),
+                                    ni,
+                                    0,
+                                    &xk,
+                                    nbi,
+                                    (nb * n) as i64,
+                                    0.0,
+                                    &mut part_mut(&mut v, kpq * cl, kpq * (kc * n - cl)),
+                                    ki,
+                                    (kpq * kc) as i64,
+                                    ni,
+                                )?;
+                            }
+                            gpu.gemm_strided_batched(
+                                OP_T,
+                                OP_N,
+                                kci,
+                                ksi,
+                                kpqi,
+                                1.0,
+                                &v,
+                                kpqi,
+                                (kpq * kc) as i64,
+                                &y,
+                                kpqi,
+                                (kpq * ks) as i64,
+                                1.0,
+                                &mut ha,
+                                kci,
+                                cs as i64,
                                 ni,
                             )?;
                         }
-                        gpu.gemm_strided_batched(
-                            OP_T,
-                            OP_N,
-                            kci,
-                            ksi,
-                            knbi,
-                            1.0,
-                            &v,
-                            knbi,
-                            (knb * kc) as i64,
-                            &y,
-                            knbi,
-                            (knb * ks) as i64,
-                            1.0,
-                            &mut h,
-                            kci,
-                            cs as i64,
-                            ni,
-                        )?;
-                        // [P on B]: Σ_m h into B's coordinate; [m on A]:
-                        // −Σ_(m on A) h into each A's.
-                        gpu.gemv(
-                            OP_N,
-                            csi,
-                            ni,
-                            1.0,
-                            &h,
-                            csi,
-                            &ones,
-                            1.0,
-                            &mut part_mut(&mut acc, cs * (3 * b + axis), cs),
-                        )?;
-                        for (a, rows) in orbital.iter().enumerate() {
-                            if rows.is_empty() {
-                                continue;
-                            }
-                            gpu.gemv(
+                    }
+                    // [P on B]: Σ_m h into B's coordinate; [m on A]:
+                    // −Σ_(m on A) h into each A's; each store's column of
+                    // the block, (c, s) at c + n_c (s + n_s x).
+                    let rows = std::iter::once((b, 1.0, 0..n)).chain(
+                        orbital
+                            .iter()
+                            .cloned()
+                            .enumerate()
+                            .map(|(a, r)| (a, -1.0, r)),
+                    );
+                    for (atom, sign, rows) in rows {
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        let ri = rows.len() as i32;
+                        for axis in 0..3 {
+                            let at = c0 + nc * (s0 + ns * (3 * atom + axis));
+                            gpu.gemm_strided_batched(
                                 OP_N,
-                                csi,
-                                rows.len() as i32,
-                                -1.0,
-                                &part(&h, cs * rows.start, cs * rows.len()),
-                                csi,
+                                OP_N,
+                                kci,
+                                1,
+                                ri,
+                                sign,
+                                &part(&h, cs * (axis * n + rows.start), cs * rows.len()),
+                                cs as i32,
+                                kc as i64,
                                 &part(&ones, 0, rows.len()),
+                                ri,
+                                0,
                                 1.0,
-                                &mut part_mut(&mut acc, cs * (3 * a + axis), cs),
+                                &mut part_mut(into, at, nc * (ks - 1) + kc),
+                                nc as i32,
+                                nc as i64,
+                                ksi,
                             )?;
                         }
                     }
-                }
-                // The block's accumulators into the caller's, a coordinate
-                // at a time.
-                for xi in 0..3 * n_atom {
-                    let from = part(&acc, cs * xi, cs);
-                    let at = c0 + nc * (s0 + ns * xi);
-                    gpu.geam(
-                        OP_N,
-                        OP_N,
-                        kci,
-                        ksi,
-                        1.0,
-                        &from,
-                        kci,
-                        0.0,
-                        &from,
-                        kci,
-                        &mut part_mut(into, at, nc * (ks - 1) + kc),
-                        nc as i32,
-                    )?;
                 }
             }
         }
