@@ -373,6 +373,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-mcscf"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-core",
+ "fb-core-gpu",
+]
+
+[[package]]
 name = "fb-mp2"
 version = "0.1.0"
 dependencies = [

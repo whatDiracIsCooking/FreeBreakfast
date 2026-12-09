@@ -48,6 +48,7 @@ fb-integrals-sys = { floor = 98.7 }
 fb-io = { floor = 98.6 }
 fb-kernel-abi = { floor = 99.3 }
 fb-localization-sys = { floor = 98.4 }
+fb-mcscf = { floor = 97.4 }
 fb-mp2 = { floor = 99.0 }
 fb-orbital-opt = { floor = 98.0 }
 fb-recipes = { floor = 98.9 }

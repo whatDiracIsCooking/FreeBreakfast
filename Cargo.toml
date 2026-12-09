@@ -22,6 +22,7 @@ members = [
     "scf/gpu",
     "mp2/gpu",
     "ci/gpu",
+    "mcscf/gpu",
     "steps",
 ]
 # Outside the workspace although under its root: the submodules, whose
@@ -55,6 +56,7 @@ fb-orbital-opt = { path = "orbital_opt/gpu" }
 fb-scf = { path = "scf/gpu" }
 fb-mp2 = { path = "mp2/gpu" }
 fb-ci = { path = "ci/gpu" }
+fb-mcscf = { path = "mcscf/gpu" }
 fb-steps = { path = "steps" }
 
 # Built from vendor/contracts, the [patch.crates-io] below.
