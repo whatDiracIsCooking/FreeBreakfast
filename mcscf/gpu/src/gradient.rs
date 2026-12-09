@@ -16,7 +16,7 @@
 //! | `D = ω D_c + D_a`, `D_c = 2 C_core C_coreᵀ`, `D_a = C_act γ C_actᵀ` | gpu0, the caller's | gemms and one `geam` |
 //! | `W = C sym(F) Cᵀ` | gpu0, the caller's | one `geam`, two gemms; F the functional's generalized Fock |
 //! | T, `T_Q,xy = (C_occᵀ B_Q C_occ)_xy` | the host, the caller's partner | [`EriManager::transform`] |
-//! | the store S⁰, `n_aux × n_occ × n_occ`, scale −1 | the host, the caller's | the page's table, from T, γ, Γ and ω |
+//! | the store S⁰, `n_aux × n_occ × n_occ`, scale −1 | the host, the caller's | the page's table, from T, γ, Γ and ω; T and S⁰ alone are [`store`], which a caller with a pass of its own calls as often as it likes |
 //! | d_{D_c}, d_{D_a} and `ω d_{D_c} + d_{D_a}` | the host, its pinned scratch | two [`EriManager::coulomb_vector`]s |
 //! | `Σ Γ d(mn\|P)/dR` and W_PQ | the caller's [`GradientInto`] | one [`EriManager::gradient_stores`] |
 //!
@@ -667,12 +667,16 @@ pub fn build(
         gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 0.0, w, ni)?;
     }
 
-    // T over the occupied pairs, the store's partner; on the host when the
-    // call returns.
     let c_occ = part(&c, 0, n * o);
-    manager.transform(dims, bases.0, held, (c_occ, o), (c_occ, o), partner)?;
-    store.fill(0.0);
-    add_store(partner, store, (q, n_core, a), (gamma, gamma2, omega));
+    self::store(
+        manager,
+        (dims, bases.0),
+        held,
+        c_occ,
+        (n_core, n_act),
+        (gamma, gamma2, omega),
+        (store, partner),
+    )?;
 
     // d_{D_c}, d_{D_a}, then ω d_{D_c} + d_{D_a}.
     let (d_c, rest) = vectors.split_at_mut(q);
@@ -696,6 +700,71 @@ pub fn build(
         partner,
         into,
     )
+}
+
+/// The store and its partner alone, as [`build`] forms them before its
+/// pass: T over the occupied pairs ([`EriManager::transform`] of C_occ by
+/// C_occ) into `partner` and the unfitted store S⁰ (the module's "The
+/// store") into `store`, both the host's `n_aux × n_occ × n_occ`, for the
+/// functional `E_ω(γ, Γ)` at the occupied orbitals `c_occ`, `n_ao × n_occ`
+/// on gpu0, γ and Γ as [`build`] takes them. No scratch of the step's: a
+/// body calls it as often as it likes, as `crate::hessian_explicit` does a
+/// root at a time.
+///
+/// # Errors
+/// [`EriManager::transform`]'s.
+#[debug_requires(
+    le!(1, n_act) && eq!(c_occ.len(), dims.n_ao * (n_core + n_act)),
+    "n_act at least 1, and C_occ n_ao × (n_core + n_act)"
+)]
+#[debug_requires(
+    eq!(gamma.len(), n_act * n_act) && eq!(gamma2.len(), n_act * n_act * n_act * n_act),
+    "γ is n_act² and Γ n_act⁴"
+)]
+#[debug_requires(
+    eq!(store.len(), dims.n_aux * (n_core + n_act) * (n_core + n_act))
+        && eq!(partner.len(), store.len()),
+    "the store and its partner are n_aux × n_occ × n_occ"
+)]
+#[track_caller]
+pub fn store(
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    c_occ: Part<'_, f64>,
+    (n_core, n_act): (usize, usize),
+    (gamma, gamma2, omega): (&[f64], &[f64], f64),
+    (store, partner): (&mut [f64], &mut [f64]),
+) -> Status {
+    let o = n_core + n_act;
+    manager.transform(dims, basis, held, (c_occ, o), (c_occ, o), partner)?;
+    store.fill(0.0);
+    add_store(
+        partner,
+        store,
+        (dims.n_aux, n_core, n_act),
+        (gamma, gamma2, omega),
+    );
+    Ok(())
+}
+
+/// `Wᴶ = −½ Σ_i sym(d_i ⊗ e_i)` added onto `w`, `n_aux × n_aux`
+/// column-major: each pair's fitted vector `d_i` beside its density's
+/// `e_i`, as [`EriManager::gradient_stores`] adds it after its fit.
+pub(crate) fn add_coulomb_weight(w: &mut [f64], q: usize, pairs: &[(&[f64], &[f64])]) {
+    for (col, out) in w.chunks_mut(q).enumerate() {
+        for (row, v) in out.iter_mut().enumerate() {
+            *v -= (pairs.iter())
+                .map(|(d, e)| 0.25 * (d[row] * e[col] + e[row] * d[col]))
+                .sum::<f64>();
+        }
+    }
+}
+
+/// A tenant whole, as a [`PartMut`].
+pub(crate) fn whole<'b>(tenant: &'b mut DeviceScratch<'_, f64>) -> PartMut<'b, f64> {
+    let len = tenant.len();
+    part_mut(tenant, 0, len)
 }
 
 /// ω of a mix `v` over `n_roots` roots: 1 for coefficients summing to 1
@@ -1390,13 +1459,7 @@ impl Tenants<'_> {
             ..
         } = into;
         manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
-        for (col, out) in w_pq.chunks_mut(q).enumerate() {
-            for (row, v) in out.iter_mut().enumerate() {
-                *v -= (pairs.iter())
-                    .map(|((d, _), e)| 0.25 * (d[row] * e[col] + e[row] * d[col]))
-                    .sum::<f64>();
-            }
-        }
+        add_coulomb_weight(w_pq, q, &pairs.map(|((d, _), e)| (d, e)));
         let coulomb = pairs.map(|(pair, _)| pair);
         manager.three_center(
             dims,
@@ -1409,12 +1472,6 @@ impl Tenants<'_> {
             None,
         )
     }
-}
-
-/// A tenant whole, as a [`PartMut`].
-fn whole<'b>(tenant: &'b mut DeviceScratch<'_, f64>) -> PartMut<'b, f64> {
-    let len = tenant.len();
-    part_mut(tenant, 0, len)
 }
 
 /// The RDMs of `vectors` at `at` into the step's device γ and Γ, read back
