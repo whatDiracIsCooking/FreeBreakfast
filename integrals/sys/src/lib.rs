@@ -32,6 +32,7 @@
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
 //! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square, and [`fb_packed_gather_f32`], the same over floats; the safe call is [`packed_gather`], either element ([`Gathered`]), over [`gather_tables`]' [`GatherTables`] |
 //! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], the workspace's own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
+//! | nothing: the C++ tree has no conventional mode | [`fb_pack_lower`], the workspace's own pack of a square into a packed lower triangle, each pair's two elements summed, the conventional ERI's packed density; the safe call is [`pack_lower`] |
 //! | nothing: the C++ tree has no conventional mode | [`fb_conventional_eri_class`], the workspace's own launcher over FelizJueves's `seri<la, lb, lc, ld>` (#768, #770), one class of the full (mn\|ls), spherical on all four indices, into a row batch of the packed lower triangle, and [`fb_conventional_eri_pass`] over its `sxeri<la, lb, lc, ld>` (#772), one class of a scatter pass of `G` or `X` into one, [`FB_CONVENTIONAL_MAX_MOMENTUM`] (g), [`FB_CONVENTIONAL_PAIR_FIELDS`], [`FB_CONVENTIONAL_TASK_FIELDS`] and [`FB_CONVENTIONAL_ROLE_FIELDS`]; the safe calls are [`conventional_eri_class`] and [`conventional_eri_pass`] |
 //! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
 //!
@@ -86,8 +87,9 @@
 //!   and roles [`pass_tasks`] stages for its [`Term`], one per target
 //!   block.
 //! - [`unpack_lower`], a packed lower triangle written out as the full
-//!   symmetric matrix through [`fb_unpack_lower`], which follows no index
-//!   from device memory.
+//!   symmetric matrix through [`fb_unpack_lower`], and [`pack_lower`], a
+//!   square packed into one, each pair summed, through [`fb_pack_lower`];
+//!   neither follows an index from device memory.
 //!
 //! Every launcher here has a safe call; `tests/mmd.rs` also holds the mmd
 //! launchers' refusals raw. The old layer's launchers that had none (the
@@ -123,7 +125,7 @@ pub use three_center_derivative::three_center_derivative_class;
 pub use three_center_gradient::three_center_gradient_class;
 pub use three_center_hessian::three_center_hessian_class;
 pub use three_center_spherical::three_center_spherical_class;
-pub use unpack_lower::unpack_lower;
+pub use unpack_lower::{pack_lower, unpack_lower};
 
 use fb_kernel_abi::Backend;
 

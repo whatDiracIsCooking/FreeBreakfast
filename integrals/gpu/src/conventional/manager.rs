@@ -11,10 +11,12 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, Mana
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::scope;
-use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES};
+use fb_integrals_sys::{
+    FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, pack_lower, unpack_lower,
+};
 
 use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
-use super::pack::{combine, pack, unpack};
+use super::pack::combine;
 use super::pass::{Element, Homes, PassLayout, pass, pass_layout};
 use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
@@ -777,12 +779,13 @@ impl ConventionalManager {
     /// `X Dp(D)`. A slab no sum weighs is not passed.
     ///
     /// On gpu0's stream each sum's combination of the densities through
-    /// each slab is formed, a factor's D by gemm, and packed; then one
+    /// each slab is formed, a factor's D by gemm, and packed, one launch
+    /// (`fb_integrals_sys::pack_lower`); then one
     /// triangle pass over every GPU takes every sum's vectors through every
     /// slab weighed, `y = G x_G + X x_X` into one fragment a sum, each GPU
     /// over its rows, resident or streamed, the fragments summed onto gpu0
     /// (`pass.rs`); and each packed product is unpacked into its `into`,
-    /// exactly symmetric. With `fp32` the pass reads the slabs' fp32
+    /// exactly symmetric, one launch (`fb_integrals_sys::unpack_lower`). With `fp32` the pass reads the slabs' fp32
     /// copies ("The fp32 pass", on [`ConventionalManager`]); the packing,
     /// the reduce and the unpacking are the same. Its tenants are the ERI
     /// buffer's, which
@@ -900,7 +903,7 @@ impl ConventionalManager {
                     gpu0.stream().zero(&mut col)?;
                 } else {
                     combine(gpu0, n, (d, w), &mut m, &mut t)?;
-                    pack(gpu0, n, &m, &mut t, &mut col)?;
+                    pack_lower(gpu0.stream(), n, &m, &mut col)?;
                 }
             }
         }
@@ -934,7 +937,7 @@ impl ConventionalManager {
         }
         let gpu0 = &mut *gpus[GPU0];
         for (i, sum) in sums.iter_mut().enumerate() {
-            unpack(gpu0, n, &part(&y, i * n_pp, n_pp), &mut sum.into)?;
+            unpack_lower(gpu0.stream(), n, &part(&y, i * n_pp, n_pp), &mut sum.into)?;
         }
         stage.end(gpus.iter().map(|g| g.stream()))
     }

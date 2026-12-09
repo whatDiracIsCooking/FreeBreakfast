@@ -128,7 +128,7 @@ columns' sign convention joined;
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_INTEGRALS_ABI_VERSION` is 34, bumped as the kinetic and
+`FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
 order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
@@ -174,7 +174,8 @@ densities a launch, up to `FB_THREE_CENTER_GRADIENT_MAX_DENSITIES`
 (#2780), then as the third derivative's `fb_three_center_cubic_class`
 joined (#2798), then as its tables reached g and l = 8 (#2803), then
 as `fb_three_center_hessian_class` took `n_dens` densities a launch, up
-to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` (#2840);
+to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` (#2840), then as the
+conventional ERI's one-launch pack, `fb_pack_lower`, joined (#2358);
 `FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
@@ -1078,8 +1079,9 @@ GPUs onto one of them.
   the tables come in on the host by value, are checked inside the matrix
   and are uploaded on the stream every gather through them launches on.
   `fb_integrals_sys::unpack_lower` (a packed lower triangle into the full
-  symmetric matrix) follows no index from device memory, so its two
-  lengths are its contracts. It is a host step's, which takes no lock
+  symmetric matrix) and `pack_lower` (a square into one, each pair
+  summed) follow no index from device memory, so their two lengths are
+  their contracts. It is a host step's, which takes no lock
   ([`programming_model.md`](programming_model.md), "The MainBus and its
   steps"), so it takes the step's own stream, and lives with the host
   integrals' layout it reads rather than among the recipes, which take the
@@ -1203,7 +1205,7 @@ kernels over a row batch: `fb_mmd_records`,
 `fb_three_center_derivative_class`, `fb_three_center_hessian_class`,
 `fb_three_center_cubic_class`, `fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
 floats, an fp32 J/K pass's),
-`fb_unpack_lower`, `fb_conventional_eri_class` and
+`fb_unpack_lower`, `fb_pack_lower`, `fb_conventional_eri_class` and
 `fb_conventional_eri_pass`, the scatter passes of `G` and `X`),
 `libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
 rotations, functional and identity: `fb_pm_*`) and

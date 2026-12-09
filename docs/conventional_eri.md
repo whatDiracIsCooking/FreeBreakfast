@@ -173,8 +173,13 @@ y[start..end] += Q x[start..end]         symv over Q's lower half (symm)
 - **Through `GpuResources`.** gemv, gemm and their symmetric forms are
   library calls on the GPU's handles; one `GpuResources` lacks is added
   there, beside `gemv`, never reached through `wwr-sys`.
-- **Packing is O(n_ao²).** `Dp` is formed from `D` and `y` unpacked into
-  the caller's matrix on gpu0, outside the pass.
+- **Packing is O(n_ao²), one launch each way.** `Dp` is formed from `D`
+  (`fb_integrals_sys::pack_lower`) and `y` unpacked into the caller's
+  matrix (`unpack_lower`) on gpu0, outside the pass. As `n_ao` row copies
+  each, the pack and the unpack were 10% of a benzene cc-pVDZ SCF turn
+  (0.97 of 9.7 ms) and 5.3% of a cc-pVTZ one (1.6 of 30.1 ms) on an RTX
+  A6000, the stages synced: launches, not work. The one launch each
+  takes the turn to 8.8 and 28.4 ms (#2358).
 - **Tolerance, not bitwise.** The pass is held to PySCF's exact `get_jk`
   at the path bar, 1e-10 of the largest element; the reduce's order, the
   batch cuts and resident against streamed rows move only rounding, and
@@ -346,7 +351,9 @@ whole slabs its "The conventional slabs' layout".
 
 The bars: each slab and product against PySCF's `int2e_sph` and exact
 `get_jk` over the tree's own basis JSON at 1e-10 of the largest element,
-streamed and resident, on one GPU and two; RHF and ROHF against PySCF's
+streamed and resident, on one GPU, two logical GPUs of one card and
+two devices (tier 5, the collectives' reduce), and two devices' products
+against one GPU's within a bound from the pass's adds; RHF and ROHF against PySCF's
 exact SCF within 1e-9 Eh; the fp32 products within their derived bound
 ([`testing.md`](testing.md), "Acceptance criteria: one run, a bar
 from analysis").

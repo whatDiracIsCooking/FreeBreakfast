@@ -27,6 +27,11 @@
 //! the density-fitted manager (`docs/conventional_eri.md`, "What a plan
 //! holds"), each held to PySCF's exact `get_jk` at the same path bar
 //! ([`products_are_pyscfs`]).
+//!
+//! On two devices (tier 5), a clique whose reduce is the collectives
+//! library's, the slabs and products are PySCF's at the same bar, and each
+//! product is one GPU's within a bound of the pass's adds
+//! ([`tier5_two_devices_build_and_pass_as_one_gpu`]).
 
 #![allow(
     clippy::disallowed_methods,
@@ -192,6 +197,11 @@ struct Products {
     back: [Option<PinnedBuf<f64>>; 2],
     found: Vec<Call>,
     found32: Vec<Call>,
+    /// Whether the run's GPUs are a clique of the collectives library, so
+    /// the pass's reduce is its collective ([`GpuResources::in_clique`]).
+    ///
+    /// [`GpuResources::in_clique`]: fb_core_gpu::device::GpuResources::in_clique
+    clique: bool,
 }
 
 /// The step after `eri`: every product a plan of its slabs serves through
@@ -227,6 +237,7 @@ impl Step<Run> for Jk {
             back: [Some(budget.pinned(GPU0, n2)), Some(budget.pinned(GPU0, n2))],
             found: Vec::new(),
             found32: Vec::new(),
+            clique: false,
         })
     }
 
@@ -263,6 +274,7 @@ impl Step<Run> for Jk {
         for (to, v) in up.iter_mut().zip(host) {
             *to = v;
         }
+        out.clique = held.gpu(GPU0).in_clique();
         let stream = held.gpu(GPU0).stream();
         out.up = Some(stream.upload(&mut out.inputs, up)?.sync()?);
 
@@ -473,6 +485,8 @@ struct Found {
     copies: Vec<Option<Vec<f32>>>,
     /// The `jk` step's calls in fp64 and, with the copies, in fp32.
     calls: (Vec<Call>, Vec<Call>),
+    /// Whether the pass reduced through the collectives library's clique.
+    clique: bool,
     batches: Vec<usize>,
     resident: Vec<usize>,
     table: String,
@@ -589,6 +603,7 @@ fn run_on(p: Plan<'_>) -> Found {
             .collect(),
         copies: wholes.into_iter().map(|(_, (_, copy))| copy).collect(),
         calls: (jk.found.clone(), jk.found32.clone()),
+        clique: jk.clique,
         batches: manager.batches(),
         resident: manager.resident_rows(),
         table,
@@ -786,6 +801,51 @@ fn gamma(m: usize, u: f64) -> f64 {
     m as f64 * u / (1.0 - m as f64 * u)
 }
 
+/// `Σ_s Σ_c |S_s[r, c]| |x_s[c]|` for each packed row `r` of one sum of a
+/// call on `n` AOs: `slabs` the slabs held, packed rows, `G` first, and
+/// `x_s` each one's packed vector as [`ConventionalManager::build_jk`]
+/// combines the call's densities `ds` under the sum's weights `(j, k)`,
+/// `G`'s `Dp` of `Σ j_i D_i` and `X`'s of `Σ (½ j_i + k_i) D_i`.
+fn magnitudes(
+    n: usize,
+    slabs: &[&Vec<f64>],
+    ds: &[Vec<f64>],
+    (j, k): (&[f64], &[f64]),
+) -> Vec<f64> {
+    let n_pp = pidx(n, 0);
+    let packed = |w: &dyn Fn(usize) -> f64| -> Vec<f64> {
+        let mut d = vec![0.0; n * n];
+        for (i, di) in ds.iter().enumerate() {
+            for (to, v) in d.iter_mut().zip(di) {
+                *to += w(i) * v;
+            }
+        }
+        (0..n_pp)
+            .map(|r| {
+                let m = (0..n).rev().find(|&m| pidx(m, 0) <= r).unwrap();
+                let c = r - pidx(m, 0);
+                if m == c {
+                    d[m + m * n]
+                } else {
+                    d[m + c * n] + d[c + m * n]
+                }
+            })
+            .collect()
+    };
+    let xs = [packed(&|i| j[i]), packed(&|i| 0.5 * j[i] + k[i])];
+    (0..n_pp)
+        .map(|r| {
+            (slabs.iter().zip(&xs))
+                .map(|(s, x)| {
+                    (0..n_pp)
+                        .map(|c| (s[pidx(r.max(c), r.min(c))] * x[c]).abs())
+                        .sum::<f64>()
+                })
+                .sum()
+        })
+        .collect()
+}
+
 /// With `[eri] fp32_copy`, on one GPU and two logical GPUs of one card,
 /// `G` alone and `G` with `X`, streamed in several batches a GPU, every
 /// row resident by a limit, and every row resident by the remainder: each
@@ -846,20 +906,6 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
     let want = [reference(Slab::G), reference(Slab::X)];
     let calls = host_calls(n);
     let p = |m: usize, k: usize| pidx(m.max(k), m.min(k));
-    // `Dp` of a symmetric `n × n` matrix.
-    let packed = |d: &[f64]| -> Vec<f64> {
-        (0..n_pp)
-            .map(|r| {
-                let m = (0..n).rev().find(|&m| pidx(m, 0) <= r).unwrap();
-                let k = r - pidx(m, 0);
-                if m == k {
-                    d[m + m * n]
-                } else {
-                    d[m + k * n] + d[k + m * n]
-                }
-            })
-            .collect()
-    };
     for devices in [&[0][..], &[0, 0][..]] {
         let n_gpus = devices.len();
         for with_x in [false, true] {
@@ -944,29 +990,7 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
                     };
                     let mut worst: f64 = 0.0;
                     for (m, ((y64, y32), (j, k))) in y64.iter().zip(y32).zip(weights).enumerate() {
-                        // Each slab's packed vector, as `build_jk` combines.
-                        let combined = |w: &dyn Fn(usize) -> f64| -> Vec<f64> {
-                            let mut d = vec![0.0; n * n];
-                            for (i, di) in ds.iter().enumerate() {
-                                for (to, v) in d.iter_mut().zip(di) {
-                                    *to += w(i) * v;
-                                }
-                            }
-                            packed(&d)
-                        };
-                        let xs = [combined(&|i| j[i]), combined(&|i| 0.5 * j[i] + k[i])];
-                        // Σ_s Σ_c |S_s[r, c]| |x_s[c]| over the slabs held.
-                        let terms: Vec<f64> = (0..n_pp)
-                            .map(|r| {
-                                (wholes.iter().zip(&xs))
-                                    .map(|(s, x)| {
-                                        (0..n_pp)
-                                            .map(|c| (s[pidx(r.max(c), r.min(c))] * x[c]).abs())
-                                            .sum::<f64>()
-                                    })
-                                    .sum()
-                            })
-                            .collect();
+                        let terms = magnitudes(n, &wholes, ds, (j, k));
                         let mut differs = false;
                         for a in 0..n {
                             for b in 0..n {
@@ -991,6 +1015,139 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
                     }
                     println!("{what}, {name}: at most {worst:.3} of the bound");
                 }
+            }
+        }
+    }
+}
+
+/// Two devices, a clique, against one GPU (tier 5): `G` alone and `G`
+/// with `X`, streamed in several batches a GPU and every row resident.
+/// The run's GPUs are a clique, so the pass's reduce is the collectives
+/// library's, which two logical GPUs of one card never reach (their sum is
+/// the host's).
+///
+/// The build crosses nothing between GPUs (`docs/conventional_eri.md`,
+/// "Every GPU"), so it has no reduce to bound: each slab is PySCF's at the
+/// path bar, as on one GPU, and so is every product ([`run_on`]).
+///
+/// **The products' bound against one GPU, by analysis, one run.** Each
+/// element `r` of a product is, on either placement, a sum of `S_s[r, c]
+/// x_s[c]` over the slabs it weighs: each batch's dot product of at most
+/// `n_pp` terms (gemv, symv, gemm or symm, in any order, with fused
+/// multiply-adds or without), at most `2 n_pp` partials, one from each
+/// batch of each slab, added into a GPU's fragment, and the reduce's one
+/// add a GPU, in the library's order. The vectors are formed on gpu0 by
+/// the same calls on both placements, at most `OCC + 2` roundings deep (a
+/// factor's gemm over its `OCC` columns, the combination's sum and the
+/// pack's). So a placement's element is within `γ'_m Σ_s Σ_c |S_s[r, c]|
+/// |x_s[c]|` of the exact sum over its own slabs, `m = 3 n_pp + n_gpus +
+/// OCC + 2`, `γ'` at `ε = 2⁻⁵³` (Higham, *Accuracy and Stability of
+/// Numerical Algorithms*, 2nd ed., Eq. 3.5), and two placements, whose
+/// slabs differ by `ΔS_s`, differ by at most
+///
+/// ```text
+/// |y2[r] − y1[r]| <= (γ'_{m1} + γ'_{m2}) Σ_s Σ_c |S1_s[r, c]| |x_s[c]|
+///                    + (1 + γ'_{m2}) Σ_s Σ_c |ΔS_s[r, c]| |x_s[c]|
+/// ```
+///
+/// with `x_s` formed on the host from the call's densities and weights,
+/// as the fp32 bound's are. For water's `n_pp = 300` the first term's
+/// factor is `2.0e-13`. The unpacking copies `y[r]` into both of its
+/// matrix elements.
+#[test]
+#[ignore = "tier 5: needs two GPUs"]
+fn tier5_two_devices_build_and_pass_as_one_gpu() {
+    let count = fb_core_gpu::device::device_count().unwrap();
+    assert!(count >= 2, "{count} device(s) visible");
+    let basis = water();
+    let dims = EriDims::count(&basis, None);
+    let n = dims.n_ao;
+    let n_pp = pidx(n, 0);
+    let want = [reference(Slab::G), reference(Slab::X)];
+    let calls = host_calls(n);
+    let p = |m: usize, k: usize| pidx(m.max(k), m.min(k));
+    let bar = |n_gpus: usize| gamma(3 * n_pp + n_gpus + OCC + 2, f64::EPSILON / 2.0);
+    for with_x in [false, true] {
+        let n_slabs = if with_x { 2 } else { 1 };
+        let least =
+            ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, products(with_x), false);
+        for (limit, resident) in [(least, false), (1 << 30, true)] {
+            let what = format!("water, {n_slabs} slab(s), at mem_per_gpu = {limit}");
+            let plan = |devices| Plan {
+                devices,
+                mem_per_gpu: Some(limit),
+                threshold: 0.0,
+                with_x,
+                fp32: false,
+                caps: None,
+            };
+            let (one, two) = (run_on(plan(&[0])), run_on(plan(&[0, 1])));
+            println!(
+                "{what}, on devices [0, 1]: batches {:?}, resident rows {:?}",
+                two.batches, two.resident
+            );
+            assert!(!one.clique && two.clique, "{what}: a clique on two devices");
+            let rows: usize = two.resident.iter().sum();
+            if resident {
+                assert_eq!(rows, n_pp, "{what}: every row resident");
+            } else {
+                assert_eq!(rows, 0, "{what}: no row resident");
+                assert!(
+                    two.batches.iter().all(|&b| b > 1),
+                    "{what}: several batches a GPU"
+                );
+            }
+            assert_eq!(
+                two.table, two.dry_table,
+                "{what}: the dry table is the run's"
+            );
+            let (mut ones, mut deltas) = (Vec::new(), Vec::new());
+            for ((slab, got, _), (_, base, _)) in two.slabs.iter().zip(&one.slabs) {
+                check(
+                    &format!("{what}, {slab:?} on devices [0, 1]"),
+                    got,
+                    &want[*slab as usize],
+                );
+                ones.push(base);
+                deltas.push(got.iter().zip(base).map(|(a, b)| a - b).collect::<Vec<_>>());
+            }
+            let deltas: Vec<&Vec<f64>> = deltas.iter().collect();
+            let (bar1, bar2) = (bar(1), bar(2));
+            for (((name, r1), (_, r2)), (ds, weights)) in
+                one.calls.0.iter().zip(&two.calls.0).zip(&calls)
+            {
+                let (y1, y2) = match (r1, r2) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(a), Err(b)) => {
+                        assert!(!with_x, "{what}, {name}: refused, {}", a.message);
+                        assert_eq!(a.kind, b.kind, "{what}, {name}: refused alike");
+                        continue;
+                    }
+                    _ => panic!("{what}, {name}: refused on one placement and not the other"),
+                };
+                let mut worst: f64 = 0.0;
+                for (m, ((y1, y2), (j, k))) in y1.iter().zip(y2).zip(weights).enumerate() {
+                    let terms = magnitudes(n, &ones, ds, (j, k));
+                    let moved = magnitudes(n, &deltas, ds, (j, k));
+                    for a in 0..n {
+                        for b in 0..n {
+                            let r = p(a, b);
+                            let bound = (bar1 + bar2) * terms[r] + (1.0 + bar2) * moved[r];
+                            let (g, w) = (y2[a + b * n], y1[a + b * n]);
+                            let off = (g - w).abs();
+                            assert!(
+                                off <= bound,
+                                "{what}, {name}, matrix {m}: ({a}, {b}) is {g:e} on two \
+                                 devices and {w:e} on one, off by {off:e} over its bound \
+                                 {bound:e}"
+                            );
+                            if bound > 0.0 {
+                                worst = worst.max(off / bound);
+                            }
+                        }
+                    }
+                }
+                println!("{what}, {name}: two devices against one at most {worst:.3} of the bound");
             }
         }
     }
