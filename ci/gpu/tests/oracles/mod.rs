@@ -1,0 +1,133 @@
+//! The host references the CI's device pieces are tested against, the
+//! port of `cpp-final:test/ci_oracles`: plain loops over the host
+//! [`StringSet`]s, written for clarity, not speed, and shared by the
+//! crate's tests (`mod oracles;`). Each walks the same replacement lists as
+//! the kernels but sums in its own order, and scatters where the device
+//! gathers, so an agreement to roundoff is two algorithms agreeing.
+//!
+//! The integrals are `h_eff`, `n × n` row-major, and `eri`, `n⁴` row-major
+//! `(t, u, v, w)`, chemists' order; a vector is alpha-major, element
+//! `I_α n_β + I_β`.
+
+#![allow(dead_code, reason = "each test binary uses the oracles it needs")]
+
+use fb_ci::strings::StringSet;
+
+/// σ = H c, H = E_core + Σ k_tw E_tw + ½ Σ (tu|vw) E_tu E_vw,
+/// `k_tw = h_tw − ½ Σ_u (tu|uw)`: for each determinant K, D_K = (E c)_K
+/// gathered over K's lists, σ_K += Σ k D_K, G_K = ½ (tu|vw) D_K, and
+/// σ_I += ⟨I|E_tu|K⟩ G_K[tu] scattered over K's lists.
+pub fn host_sigma(
+    alpha: &StringSet,
+    beta: &StringSet,
+    e_core: f64,
+    h_eff: &[f64],
+    eri: &[f64],
+    c: &[f64],
+) -> Vec<f64> {
+    let n = alpha.n_orbitals();
+    let nb = beta.count();
+    let at = |t: usize, u: usize, v: usize, w: usize| eri[((t * n + u) * n + v) * n + w];
+    let mut k = vec![0.0; n * n];
+    for t in 0..n {
+        for w in 0..n {
+            let sum: f64 = (0..n).map(|u| at(t, u, u, w)).sum();
+            k[t * n + w] = h_eff[t * n + w] - 0.5 * sum;
+        }
+    }
+    let mut sigma: Vec<f64> = c.iter().map(|x| e_core * x).collect();
+    let mut d = vec![0.0; n * n];
+    let mut g = vec![0.0; n * n];
+    for ka in 0..alpha.count() {
+        for kb in 0..nb {
+            let det = ka * nb + kb;
+            d.fill(0.0);
+            for r in alpha.replacements(ka) {
+                let from = r.target as usize * nb + kb;
+                d[r.q as usize * n + r.p as usize] += f64::from(r.sign) * c[from];
+            }
+            for r in beta.replacements(kb) {
+                let from = ka * nb + r.target as usize;
+                d[r.q as usize * n + r.p as usize] += f64::from(r.sign) * c[from];
+            }
+            sigma[det] += k.iter().zip(&d).map(|(a, b)| a * b).sum::<f64>();
+            // D is sparse: only its nonzero entries enter G.
+            g.fill(0.0);
+            for (vw, &dv) in d.iter().enumerate().filter(|(_, x)| **x != 0.0) {
+                for (tu, gt) in g.iter_mut().enumerate() {
+                    *gt += 0.5 * eri[tu * n * n + vw] * dv;
+                }
+            }
+            for r in alpha.replacements(ka) {
+                let to = r.target as usize * nb + kb;
+                sigma[to] += f64::from(r.sign) * g[r.p as usize * n + r.q as usize];
+            }
+            for r in beta.replacements(kb) {
+                let to = ka * nb + r.target as usize;
+                sigma[to] += f64::from(r.sign) * g[r.p as usize * n + r.q as usize];
+            }
+        }
+    }
+    sigma
+}
+
+/// diag(H) by Slater–Condon's rule over each determinant's occupied spin
+/// orbitals, α ascending then β ascending, `i < j`:
+/// `E_core + Σ_i h_ii + Σ_{i<j} [(ii|jj) − δ_{σ_i σ_j} (ij|ji)]`.
+pub fn host_diagonal(
+    alpha: &StringSet,
+    beta: &StringSet,
+    e_core: f64,
+    h_eff: &[f64],
+    eri: &[f64],
+) -> Vec<f64> {
+    let n = alpha.n_orbitals();
+    let at = |t: usize, u: usize, v: usize, w: usize| eri[((t * n + u) * n + v) * n + w];
+    let mut out = Vec::new();
+    for &sa in alpha.strings() {
+        for &sb in beta.strings() {
+            // Spin orbital s is orbital s % n, α for s < n.
+            let occupied: Vec<usize> = (0..n)
+                .filter(|o| sa >> o & 1 == 1)
+                .chain((0..n).filter(|o| sb >> o & 1 == 1).map(|o| n + o))
+                .collect();
+            let mut sum = e_core;
+            for &s in &occupied {
+                sum += h_eff[(s % n) * n + s % n];
+            }
+            for (x, &sx) in occupied.iter().enumerate() {
+                for &sy in &occupied[x + 1..] {
+                    let (i, j) = (sx % n, sy % n);
+                    sum += at(i, i, j, j);
+                    if (sx < n) == (sy < n) {
+                        sum -= at(i, j, j, i);
+                    }
+                }
+            }
+            out.push(sum);
+        }
+    }
+    out
+}
+
+/// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major: each
+/// `a†_p a_q |K⟩ = s |J⟩` of either spin adds `s c_J c_K` to `γ_pq`.
+pub fn host_rdm1(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
+    let n = alpha.n_orbitals();
+    let nb = beta.count();
+    let mut gamma = vec![0.0; n * n];
+    for ka in 0..alpha.count() {
+        for kb in 0..nb {
+            let ck = c[ka * nb + kb];
+            for r in alpha.replacements(ka) {
+                let j = r.target as usize * nb + kb;
+                gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * ck;
+            }
+            for r in beta.replacements(kb) {
+                let j = ka * nb + r.target as usize;
+                gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * ck;
+            }
+        }
+    }
+    gamma
+}

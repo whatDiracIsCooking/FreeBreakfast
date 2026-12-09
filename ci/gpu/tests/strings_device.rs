@@ -4,7 +4,8 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
+    clippy::disallowed_macros,
+    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
 use fb_ci::strings::{DeviceStringSet, StringSet};

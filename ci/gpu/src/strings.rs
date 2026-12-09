@@ -41,6 +41,8 @@
 //! assert_eq!(set.strings()[link.target as usize], 0b1100);
 //! ```
 
+#![forbid(unsafe_code)]
+
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le, lt};
@@ -116,6 +118,10 @@ impl StringSet {
     /// orbitals, or more strings, or links in all, than an `int32_t`
     /// counts, which the device tables index with; no CI vector over such
     /// a set would fit a card.
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
+    )]
     pub fn new(n_orbitals: usize, n_electrons: usize) -> Result<StringSet> {
         let (n, n_e) = (n_orbitals, n_electrons);
         if n > MAX_ORBITALS {
@@ -165,6 +171,10 @@ impl StringSet {
     }
 
     /// Every string's list, by address, as the module orders it.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
+    )]
     fn lists(&self) -> Vec<Replacement> {
         let n = self.n_orbitals;
         let mut out = Vec::with_capacity(self.count() * self.per_string());
@@ -272,6 +282,10 @@ impl StringSet {
 /// The first `count` integers of popcount `n_e`, ascending, by Gosper's
 /// hack: the next larger integer of the same popcount. The step past the
 /// last can overflow, so it is never taken.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
+)]
 fn ascending(n_e: usize, count: usize) -> Vec<u64> {
     let mut string = if n_e == MAX_ORBITALS {
         u64::MAX
@@ -302,6 +316,7 @@ fn ascending(n_e: usize, count: usize) -> Vec<u64> {
 /// out in its step scratch.
 pub struct DeviceStringSet {
     table: DeviceBuf<u64>,
+    n_orbitals: usize,
     count: usize,
     per: usize,
 }
@@ -313,6 +328,7 @@ impl DeviceStringSet {
     pub fn new(budget: &Budget<'_>, gpu: usize, set: &StringSet) -> DeviceStringSet {
         DeviceStringSet {
             table: budget.device(gpu, Self::staging_len(set)),
+            n_orbitals: set.n_orbitals(),
             count: set.count(),
             per: set.per_string(),
         }
@@ -354,6 +370,12 @@ impl DeviceStringSet {
             *word = link.word();
         }
         stream.upload(&mut self.table, staging)
+    }
+
+    /// n, the orbitals of the set this copy was made for.
+    #[must_use]
+    pub fn n_orbitals(&self) -> usize {
+        self.n_orbitals
     }
 
     /// The strings on the device, by address.
