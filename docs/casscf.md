@@ -157,7 +157,14 @@ solve from its own converged roots takes no iteration.
    the floor below, so the early iterations do not over-solve. ‖g‖², not
    ‖g‖: the steps converge quadratically, so the CI has to keep ahead of
    the next ‖g‖ (at 1e-4 ‖g‖ the C++ tree measured one macro iteration
-   more on every case).
+   more on every case). When the last step's model gradient at its
+   trial, `|μ| ‖x‖` (TRAH's level shift μ and the step's length), is the
+   larger, it is the ‖g‖ the schedule takes: a step along negative
+   curvature leaves a near-converged point for one whose ‖g‖ is far above
+   the last, and a CI asked to the floor there from the old roots does
+   not converge in its 100 iterations (#3235). A step TRAH solved to its
+   tolerance has `|μ| = |gᵀx| ≤ ‖g‖ ‖x‖`, under the last ‖g‖ inside the
+   largest radius of 1, so only such a step moves the schedule.
 3. **The RDMs, the energy and the gradient** at the weights.
 4. **Convergence**: |ΔE| < `conv_tol` over the last accepted iteration and
    ‖g‖ < `conv_tol_grad`. The first iteration has no ΔE, so the loop takes
@@ -396,6 +403,19 @@ cc-pVDZ, `conv_tol_grad` 1e-9, the RTX 3080, CUDA):
 | Fixed, [0.5, 0.5] | 9 | 25 | 100 |
 | β = 3 Eh⁻¹, w → (0.550, 0.450) | 9 | 25 | 108 |
 | β = 10 Eh⁻¹, w → (0.892, 0.108) | 17 | 60 | 223 |
+
+Unequal weights on two close roots give H̃ a term of the pair's own,
+−2 (w_r − w_s) |⟨c_s|H′|c_r⟩|² / (E_s − E_r), and (w_r − w_s) / (E_s − E_r)
+stays at the weights' slope in the energies, of order β, however close the roots come. So a
+stationary point of the held average can be a saddle along rotations that
+couple the two roots, which equal weights' cannot. C₁₈H₂₀ CAS(8,8), cc-pVDZ,
+three roots at β = 3 (#3235) reaches one in 7 macro iterations, at weights
+(0.395, 0.305, 0.300), roots 1 and 2 4 mEh apart. TRAH's Davidson, once
+asked for 0.1 ‖g‖ = 1e-7, finds the negative mode (μ = −2.6e-3), and the
+step leaves along it. The loop then reaches a minimum 8 mEh lower in 30
+macro iterations, 254 Hx and 1808 J/K passes, roots 1 and 2 0.5 mEh apart.
+Equal weights reach their minimum in 11, 71 and 704 (RTX 3080, CUDA,
+`conv_tol_grad` 1e-8).
 
 ## What a run writes
 
