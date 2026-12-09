@@ -5,11 +5,11 @@
 //! - Water's CAS(4,4) over two roots with `[nac] states = [0, 1]` plans
 //!   `casscf_response`, `casscf_df_gradient` and `casscf_nac` after
 //!   `casscf`, and neither `casscf_gradient` nor a DF-RHF gradient step,
-//!   and budgets dry.
+//!   and budgets dry, at fixed weights and with `[casscf]
+//!   dynamic_weights_beta`.
 //! - `[nac] states` equal, past the last root, or missing, and `[casscf]
 //!   nroots = 1`, each `InvalidConfig` naming the key; `[nac]` beside
-//!   `[gradient]`, `InvalidConfig` at `[nac]`'s line; `[casscf]
-//!   dynamic_weights_beta`, `Unsupported` naming the key; `[nac]` under the
+//!   `[gradient]`, `InvalidConfig` at `[nac]`'s line; `[nac]` under the
 //!   SCF, `InvalidConfig` naming the property the method has none of.
 
 mod common;
@@ -44,26 +44,29 @@ fn refused(what: &str, result: Result<Run>) -> Error {
     error
 }
 
-/// The coupling's three steps after the CASSCF, and no gradient's sum.
+/// The coupling's three steps after the CASSCF, and no gradient's sum, at
+/// fixed weights and dynamic ones.
 #[test]
 fn the_coupling_plans_its_three_steps() {
-    let run = dry("nroots = 2\n", "[nac]\nstates = [0, 1]\n").unwrap();
-    println!("{}", run.table);
-    let steps: Vec<_> = (run.plan.edges().into_iter())
-        .map(|(name, _)| name)
-        .collect();
-    for step in [
-        "scf",
-        "eri",
-        "casscf",
-        "casscf_response",
-        "casscf_df_gradient",
-        "casscf_nac",
-    ] {
-        assert!(steps.contains(&step), "{step}: {steps:?}");
-    }
-    for step in ["casscf_gradient", "df_gradient", "gradient"] {
-        assert!(!steps.contains(&step), "{step}: {steps:?}");
+    for casscf in ["nroots = 2\n", "nroots = 2\ndynamic_weights_beta = 3.0\n"] {
+        let run = dry(casscf, "[nac]\nstates = [0, 1]\n").unwrap();
+        println!("{}", run.table);
+        let steps: Vec<_> = (run.plan.edges().into_iter())
+            .map(|(name, _)| name)
+            .collect();
+        for step in [
+            "scf",
+            "eri",
+            "casscf",
+            "casscf_response",
+            "casscf_df_gradient",
+            "casscf_nac",
+        ] {
+            assert!(steps.contains(&step), "{casscf}{step}: {steps:?}");
+        }
+        for step in ["casscf_gradient", "df_gradient", "gradient"] {
+            assert!(!steps.contains(&step), "{casscf}{step}: {steps:?}");
+        }
     }
 }
 
@@ -98,9 +101,8 @@ fn the_states_are_refused_naming_the_key() {
     }
 }
 
-/// `[nac]` beside `[gradient]`, at `[nac]`'s line; the dynamically
-/// weighted coupling, `Unsupported` naming the key; `[nac]` under the
-/// SCF, which has no coupling.
+/// `[nac]` beside `[gradient]`, at `[nac]`'s line; `[nac]` under the SCF,
+/// which has no coupling.
 #[test]
 fn the_other_plans_are_refused() {
     let error = refused(
@@ -109,15 +111,6 @@ fn the_other_plans_are_refused() {
     );
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(error.message.contains("[nac] beside [gradient]"), "{error}");
-    let error = refused(
-        "dynamic weights",
-        dry(
-            "nroots = 2\ndynamic_weights_beta = 3.0\n",
-            "[nac]\nstates = [0, 1]\n",
-        ),
-    );
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(error.message.contains("dynamic_weights_beta"), "{error}");
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[nac]\nstates = [0, 1]\n";
     let mut config = Config::parse(text, &common::geometry("")).unwrap();

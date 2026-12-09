@@ -6,12 +6,14 @@
 //! coupling (`[nac] states = [I, J]`, "The coupling") g^(IJ), to the
 //! tolerance times the gap; with `[casscf] dynamic_weights_beta` ("Dynamic
 //! weights") one solve a root at its g_r, the correction u and the mix
-//! v = e_I + u's multipliers (the `dynamic` module's).
+//! v = e_I + u's multipliers, of a coupling u for g^(IJ) and one more
+//! solve at g^(IJ) + Σ_s u_s g_s (the `dynamic` module's).
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `casscf_response.json`, `residuals` (each solve's true residual, one a
-//! root with dynamic weights), `products` (H̃'s, each solve's), `theta`
-//! (Θ, a rotation a pair of roots) and `mix` (v, empty at fixed weights),
+//! root with dynamic weights, a coupling's last past them), `products`
+//! (H̃'s, each solve's), `theta` (Θ, a rotation a pair of roots) and `mix`
+//! (v, of a coupling u, empty at fixed weights),
 //! which a load reads; `casscf_z_orbital.npy`, z_o over the packed pairs;
 //! and `casscf_z_ci.npy`, z_c, `dim × nroots`, root r the column r.
 
@@ -41,7 +43,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 use super::coupling::{gap, pair};
 pub use super::files::CasscfResponseOutput;
 use super::files::{response_files, response_lines, root};
-use super::tenants::{response_layout, space_of};
+use super::tenants::{columns, response_layout, space_of};
 
 /// The `casscf_response` step: on gpu0 under the manager's lock and every
 /// GPU's, H̃'s J and K through the manager on every GPU. Planned where
@@ -100,9 +102,9 @@ impl Step<MainBus> for CasscfResponseStep {
             Sigma::new(budget, GPU0, &sets.0, &sets.1)?,
             Sigma::new(budget, GPU0, &sets.0, &sets.1)?,
         );
-        let dynamic = shared.options::<CasscfStep>().dynamic_weights()?;
-        let t = response_layout(dims, &space, (&sets, &sigmas.0), (r, dynamic))?;
-        let solves = if dynamic.is_some() { r } else { 1 };
+        let t = response_layout(shared, &space, (&sets, &sigmas.0))?;
+        let dynamic = shared.options::<CasscfStep>().dynamic_weights()?.is_some();
+        let solves = columns(r, dynamic, pair(&shared.config).is_some());
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);
@@ -114,7 +116,7 @@ impl Step<MainBus> for CasscfResponseStep {
             theta: budget.heap(r * (r - 1) / 2),
             residuals: budget.heap(solves),
             products: budget.heap(solves),
-            mix: budget.heap(if dynamic.is_some() { r } else { 0 }),
+            mix: budget.heap(if dynamic { r } else { 0 }),
             one_hot: budget.heap(r),
             strings: (
                 DeviceStringSet::new(budget, GPU0, &sets.0),
@@ -134,9 +136,10 @@ impl Step<MainBus> for CasscfResponseStep {
     /// [`response_tolerance_for`] the solve's, and the Z-vector
     /// ([`fb_mcscf::zvector::Tenants::solve`]) to `[casscf]
     /// response_tolerance`, a coupling's by [`nac::tolerance`]; with
-    /// dynamic weights every root's g_r, each root's solve, u and the mix
-    /// (the `dynamic` module's) in the one solve's place. Its scopes
-    /// `hessian` and `solve`.
+    /// dynamic weights every root's g_r (then a coupling's g^(IJ)), each
+    /// root's solve, u and the mix or a coupling's last solve (the
+    /// `dynamic` module's) in the one solve's place, every solve to the
+    /// one tolerance. Its scopes `hessian` and `solve`.
     ///
     /// # Errors
     /// `Unsupported` for a gap under 1e-10 without `[nac] mult_ediff`; an
@@ -168,11 +171,11 @@ impl Step<MainBus> for CasscfResponseStep {
             sigmas: (sigma, response),
             work,
         } = out;
-        let roots = one_hot.len();
-        let dynamic = shared.options::<CasscfStep>().dynamic_weights()?;
-        let t = response_layout(dims, &space, (sets, sigma), (roots, dynamic))?;
-        // The right-hand sides: the functional's, or every root's g_r.
-        let solves = residuals.len();
+        let (roots, pair) = (one_hot.len(), pair(&shared.config));
+        let t = response_layout(shared, &space, (sets, sigma))?;
+        // The right-hand sides: the functional's, or every root's g_r and
+        // a coupling's g^(IJ) past them; v with dynamic weights alone.
+        let (solves, dynamic) = (residuals.len(), !mix.is_empty());
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let m = n;
         let (dim, count) = (
@@ -185,13 +188,10 @@ impl Step<MainBus> for CasscfResponseStep {
         let manager = eri.fitted()?;
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
         let vectors = part(casscf.vectors(), 0, block);
-        let (pair, tolerance) = (pair(&shared.config), shared.options::<CasscfStep>());
+        let tolerance = shared.options::<CasscfStep>().response_tolerance;
         let tolerance = match pair {
-            Some(pair) => nac::tolerance(
-                tolerance.response_tolerance,
-                gap(&shared.config, casscf.energies(), pair)?,
-            ),
-            None => tolerance.response_tolerance,
+            Some(pair) => nac::tolerance(tolerance, gap(&shared.config, casscf.energies(), pair)?),
+            None => tolerance,
         };
         let root = root(&shared.config);
 
@@ -262,12 +262,13 @@ impl Step<MainBus> for CasscfResponseStep {
         let mut h_energy = scratch.pinned(GPU0, t.h_energy);
         let mut rhs = scratch.device(GPU0, t.rhs);
         // g_I at root I's RDMs, g^(IJ) at the pair's or every g_r at its
-        // root's, then F at the weighted ones, H's.
+        // root's (then g^(IJ), the last column), then F at the weighted
+        // ones, H's.
         for at in 0..=solves {
             one_hot.fill(0.0);
-            one_hot[if solves > 1 { at % roots } else { root }] = 1.0;
+            one_hot[if dynamic { at % roots } else { root }] = 1.0;
             let weights = [&one_hot[..], casscf.weights()][usize::from(at == solves)];
-            match pair.filter(|_| at < solves) {
+            match pair.filter(|_| at + 1 == solves) {
                 Some((bra, ket)) => rdm::trans_rdm12(
                     held.gpu(GPU0),
                     (&strings.0, &strings.1),
@@ -300,7 +301,7 @@ impl Step<MainBus> for CasscfResponseStep {
                 (&mut fock_scratch, h_energy),
                 &mut matrices,
             )?;
-            match (at < solves, pair) {
+            match (at < solves, pair.filter(|_| at + 1 == solves)) {
                 (true, None) => (held.gpu(GPU0).stream()).copy_device(
                     &mut part_mut(&mut rhs, at * count, count),
                     &matrices.gradient,
@@ -310,7 +311,7 @@ impl Step<MainBus> for CasscfResponseStep {
                     (m, nc),
                     &part(&matrices.inactive, 0, m * m),
                     &part(&matrices.gradient, 0, count),
-                    &mut part_mut(&mut rhs, 0, count),
+                    &mut part_mut(&mut rhs, at * count, count),
                 )?,
                 (false, _) => (),
             }

@@ -8,8 +8,11 @@
 //! planned: `nac.npy`, the total d_IJ, `n_atom × 3` in C order, and
 //! `nac.json`, whose `states`, `energies`, `gap`, `mult_ediff`,
 //! `use_etfs`, `numerator` (h_IJ), `csf` (d^CSF), `response_residual` and
-//! `response_products` (the Z-vector's true residual and H̃'s products) a
-//! load reads; a record of another pair or other options is refused.
+//! `response_products` (the Z-vector's true residual, the largest with
+//! dynamic weights, and H̃'s products, all of them), `weights` (the
+//! converged ones) and with dynamic weights `dynamic_weights_beta` (β)
+//! and `mix` (u) a load reads; a record of another pair, other options or
+//! another β is refused.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
@@ -41,8 +44,9 @@ pub struct CasscfNacStep;
 /// ```
 ///
 /// the total by `[nac] mult_ediff` and `use_etfs`; its numerator h_IJ
-/// (hartree/bohr) and CSF term apart, the pair, its energies, and the
-/// Z-vector's true residual and products, which `nac.json` records.
+/// (hartree/bohr) and CSF term apart, the pair, its energies, the
+/// Z-vector's true residual and products, the weights and with dynamic
+/// weights β and u, which `nac.json` records.
 pub struct CasscfNacOutput {
     total: HeapSlab<f64>,
     numerator: HeapSlab<f64>,
@@ -51,6 +55,10 @@ pub struct CasscfNacOutput {
     energies: (f64, f64),
     options: (bool, bool),
     response: (f64, usize),
+    /// The converged weights; with dynamic weights β and u, empty at fixed.
+    weights: HeapSlab<f64>,
+    beta: Option<f64>,
+    mix: HeapSlab<f64>,
 }
 
 impl CasscfNacOutput {
@@ -112,6 +120,12 @@ struct Record {
     csf: Vec<[f64; 3]>,
     response_residual: f64,
     response_products: usize,
+    #[serde(default)]
+    weights: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dynamic_weights_beta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mix: Vec<f64>,
 }
 
 /// `nac.json`.
@@ -130,7 +144,8 @@ impl Step<MainBus> for CasscfNacStep {
     }
 
     /// The total, the numerator and the CSF term on the heap, `3 n_atom`
-    /// each. No scratch: D, W and the CSF matrix are
+    /// each, the weights and with dynamic weights u, `nroots` each. No
+    /// scratch: D, W and the CSF matrix are
     /// `casscf_df_gradient`'s.
     ///
     /// # Errors
@@ -139,6 +154,8 @@ impl Step<MainBus> for CasscfNacStep {
         let config = &shared.config;
         let nac = config.options::<Self>();
         let len = 3 * shared.dims.n_atom;
+        let casscf = config.options::<CasscfStep>();
+        let beta = casscf.dynamic_weights_beta;
         Ok(CasscfNacOutput {
             total: budget.heap(len),
             numerator: budget.heap(len),
@@ -147,6 +164,9 @@ impl Step<MainBus> for CasscfNacStep {
             energies: (f64::NAN, f64::NAN),
             options: (nac.mult_ediff, nac.use_etfs),
             response: (f64::NAN, 0),
+            weights: budget.heap(casscf.nroots),
+            beta,
+            mix: budget.heap(if beta.is_some() { casscf.nroots } else { 0 }),
         })
     }
 
@@ -198,6 +218,8 @@ impl Step<MainBus> for CasscfNacStep {
         let (bra, ket) = out.states;
         out.energies = (casscf.energies()[bra], casscf.energies()[ket]);
         out.response = response.report();
+        out.weights.copy_from_slice(casscf.weights());
+        out.mix.copy_from_slice(response.mix());
         Ok(())
     }
 
@@ -249,23 +271,36 @@ impl Entry for CasscfNacStep {
                         csf: rows(&out.csf),
                         response_residual: out.response.0,
                         response_products: out.response.1,
+                        weights: out.weights.to_vec(),
+                        dynamic_weights_beta: out.beta,
+                        mix: out.mix.to_vec(),
                     };
                     serde_json::to_value(record).expect("the record is plain numbers")
                 },
                 |out, _, value| {
                     let r: Record = read_back::<Self, _>(RECORD, value)?;
                     let options = (r.mult_ediff, r.use_etfs);
-                    if (r.states[0], r.states[1]) != out.states || options != out.options {
+                    let lengths = (r.weights.len(), r.mix.len());
+                    if (r.states[0], r.states[1]) != out.states
+                        || options != out.options
+                        || r.dynamic_weights_beta != out.beta
+                        || lengths != (out.weights.len(), out.mix.len())
+                    {
                         return Err(Error::config(format!(
                             "[{}] load = true: '{RECORD}' is states = {:?} at mult_ediff = {}, \
-                             use_etfs = {}, not [nac]'s {:?} at {}, {}",
+                             use_etfs = {}, dynamic_weights_beta = {:?} over {} roots, not the \
+                             run's {:?} at {}, {}, {:?} over {}",
                             Self::TABLE,
                             r.states,
                             r.mult_ediff,
                             r.use_etfs,
+                            r.dynamic_weights_beta,
+                            r.weights.len(),
                             [out.states.0, out.states.1],
                             out.options.0,
-                            out.options.1
+                            out.options.1,
+                            out.beta,
+                            out.weights.len()
                         )));
                     }
                     let len = out.numerator.len();
@@ -282,6 +317,8 @@ impl Entry for CasscfNacStep {
                     out.csf.copy_from_slice(r.csf.as_flattened());
                     out.energies = (r.energies[0], r.energies[1]);
                     out.response = (r.response_residual, r.response_products);
+                    out.weights.copy_from_slice(&r.weights);
+                    out.mix.copy_from_slice(&r.mix);
                     Ok(())
                 },
             ),

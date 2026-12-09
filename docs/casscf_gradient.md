@@ -291,7 +291,12 @@ v = e_I + u, which `casscf_df_gradient` hands
 the converged weights `casscf` reports (built, #3090). At one root the
 weights are 1 and the key changes nothing: the state-specific chain runs. For a coupling it is the core-off functional at
 γ^IJ + Σ_s u_s γ_s (and Γ alike), b = g^(IJ), its multipliers one solve
-at g^(IJ) + Σ_s u_s g_s or the per-root ones combined.
+at g^(IJ) + Σ_s u_s g_s or the per-root ones combined, the two equal by
+linearity to the solves' tolerance: `casscf_response` takes the one more
+solve, every solve at the gap-scaled tolerance, and `casscf_df_gradient`
+hands `fb_mcscf::gradient::Tenants::coupling` that u at the converged
+weights (built, #3092). `nac.json` records β, the converged weights and
+u.
 
 ### The coupling
 
@@ -350,7 +355,7 @@ functional they build comes from the plan, not from a key of their own.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `casscf_response` | On gpu0 under the manager's lock (H̃'s J and K through the manager on every GPU): the Z-vector of the run's functional, root `[gradient] root`'s g_I, a coupling's g^(IJ) at its gap-scaled tolerance, or with dynamic weights one solve a root, M, u and the mix's multipliers. Not in a one-root plan | z_o, z_c, Θ (or the mix's and v), the products and the true residuals | #3088, #3090, #3091, #3092 |
+| `casscf_response` | On gpu0 under the manager's lock (H̃'s J and K through the manager on every GPU): the Z-vector of the run's functional, root `[gradient] root`'s g_I, a coupling's g^(IJ) at its gap-scaled tolerance, or with dynamic weights one solve a root, M, u and the mix's multipliers, of a coupling one more solve at g^(IJ) + Σ_s u_s g_s. Not in a one-root plan | z_o, z_c, Θ (or the mix's and v, of a coupling u), the products and the true residuals | #3088, #3090, #3091, #3092 |
 | `casscf_df_gradient` | Under the manager's lock and every GPU's: D, W, T^w, the store, its partner and the pairs, and one `gradient_stores` pass; of a coupling the CSF matrix Dᵀ − D on gpu0 after it | The three-center term, W_PQ, and D and W read back; of a coupling Dᵀ − D read back | #3087, #3088, #3091 |
 | `casscf_gradient` | A host step: the one-electron terms at D and W, Σ W_PQ d(P\|Q), ω dV_nn, the sum | The gradient, its terms | #3087 |
 | `casscf_nac` | A host step: h_IJ's one-electron and metric terms and sum, the CSF term by the overlap's half derivative, the total by the options | h_IJ, d^CSF, the total | #3091 |
@@ -360,7 +365,7 @@ functional they build comes from the plan, not from a key of their own.
 | Key | Default | Meaning |
 |---|---|---|
 | `[casscf]` with `[gradient]` | | The gradient of one root, state-specific, of a state average at any fixed weights, or dynamically weighted (built, #3087, #3088, #3090): the flat property table requests the CASSCF's gradient ([`step.tmp.md`](step.tmp.md), "Targets and intermediates"), `casscf_response` planned before the two steps where `[casscf] nroots` passes one; with `dynamic_weights_beta` it solves one Z-vector a root ("Dynamic weights") |
-| `[casscf]` with `[nac]` | | The coupling between two roots at fixed weights (built, #3091): `[nac]` is a flat property table the CASSCF alone implements, mapped to `casscf_nac` by `requests`' `match` and the step's own table (`TABLE` `nac`, its `load` and `write` beside the keys below), `casscf_response` and `casscf_df_gradient` planned before it at the numerator's functional; beside `[gradient]` it is refused, `InvalidConfig` at its line, and a `dynamic_weights_beta` is `Unsupported` naming the key until the dynamically weighted coupling is built (#3092) |
+| `[casscf]` with `[nac]` | | The coupling between two roots at fixed weights (built, #3091) or dynamically weighted (built, #3092, "Dynamic weights"): `[nac]` is a flat property table the CASSCF alone implements, mapped to `casscf_nac` by `requests`' `match` and the step's own table (`TABLE` `nac`, its `load` and `write` beside the keys below), `casscf_response` and `casscf_df_gradient` planned before it at the numerator's functional; beside `[gradient]` it is refused, `InvalidConfig` at its line |
 | `[gradient] root` | 0 | The root, 0-based; past the last is `InvalidConfig` naming the key, and given beside any method but `[casscf]` it is refused, `InvalidConfig` at `[gradient]`'s line (#3088) |
 | `[gradient] terms` | false | As the RHF gradient reads it ([`gradient.md`](gradient.md), "Config"): `gradient.json` holds the five terms, `kinetic`, `potential`, `overlap`, `two_electron` and `nuclear_repulsion`, beside their sum |
 | `[casscf_response]`, `[casscf_df_gradient]`, `[casscf_gradient]`, `[nac]` `load`, `write` | off; off; on; on | Each step's files ([`step_files.md`](step_files.md), "Files"); `[gradient] load` and `write` beside `[casscf]` are refused, as beside `[mp2]`, since the files are `[casscf_gradient]`'s |
@@ -378,7 +383,9 @@ products (#3088), and with dynamic weights `dynamic_weights_beta`
 (β), `mix` (v) and `response_residuals`, each root's true residual,
 `response_residual` then the largest and `response_products` the sum
 (#3090);
-`nac.npy` and `nac.json` are the coupling's (#3091), and
+`nac.npy` and `nac.json` are the coupling's (#3091), `nac.json` with
+`weights` and with dynamic weights `dynamic_weights_beta` and `mix` (u)
+(#3092), and
 `casscf_csf_matrix.npy` beside `casscf_df_gradient`'s files its CSF
 matrix. Each file and its load are
 [`step_files.md`](step_files.md)'s, added by the step's issue.
@@ -389,7 +396,7 @@ In doubles. `dim` is the CI's determinant count.
 
 | Step | On the host | On gpu0 |
 |---|---|---|
-| `casscf_response` | Θ, `nroots (nroots − 1) / 2`, a rotation a pair of roots; with dynamic weights v and a residual and a product count a root, and M and the LU, `nroots²` | z_o, n_pairs, and z_c, `nroots · dim`, the functional's or with dynamic weights the mix's; the strings and the two sigmas' tables, H₀'s and H′'s, and the active-space integrals' scratch; in step scratch the active-space integrals, γ and Γ, the four Fock matrices, H's store and g_I, one H̃ product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds") and the Z-vector's, the CG's vectors of n_pairs among them (`fb_mcscf::zvector::Spans`); with dynamic weights G in g_I's place, `nroots · n_pairs`, every root's z_o and z_c, `nroots` times the above, its Θ pinned, and the dots' (`fb_mcscf::dynamic_response::Spans`) |
+| `casscf_response` | Θ, `nroots (nroots − 1) / 2`, a rotation a pair of roots; with dynamic weights v and a residual and a product count a root, and M and the LU, `nroots²` | z_o, n_pairs, and z_c, `nroots · dim`, the functional's or with dynamic weights the mix's; the strings and the two sigmas' tables, H₀'s and H′'s, and the active-space integrals' scratch; in step scratch the active-space integrals, γ and Γ, the four Fock matrices, H's store and g_I, one H̃ product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds") and the Z-vector's, the CG's vectors of n_pairs among them (`fb_mcscf::zvector::Spans`); with dynamic weights G in g_I's place, `nroots · n_pairs` (of a coupling g^(IJ) past it), every root's z_o and z_c, `nroots` times the above, its Θ pinned, and the dots' (`fb_mcscf::dynamic_response::Spans`); of a coupling the last solve's Z-vector's, its right-hand side, n_pairs, and u |
 | `casscf_df_gradient` | T^w and the store, `n_aux n_occ n_mo` each (`n_occ²` without the response), charged and refused past the host cap; W_PQ, `n_aux²`; D and W read back, `n_ao²` each; the fitted vectors, pinned; with the response F^A, F̄, F_L and R, `n_mo²` each, formed from F^I, ppaa and papa | the transform's and pass two's batches in the ERI buffer; the active-space integrals at the solution, ppaa and papa `n_mo² n_act²` each, γ and Γ, and F^I, F^A and F, `n_mo²` each; the pairs' densities, D and W, `n_ao²` each; with the response its densities and their J/K sums, `n_ao²` each, and the left factors `2 C̃_core` and `C̃_act γ̄`, `n_ao n_occ` each: C̃ itself is never formed |
 | `casscf_gradient`, `casscf_nac` | the terms, `3 n_atom` each; D and W, `n_ao²`, and of a coupling `casscf_df_gradient`'s Dᵀ − D, `n_ao²` | nothing |
 

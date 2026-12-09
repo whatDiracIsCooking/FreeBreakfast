@@ -52,7 +52,7 @@ pub struct CasscfDfGradientOutput {
     /// scratch, which it takes as a buffer.
     pub(super) work: DeviceBuf<u8>,
     /// Root I's one-hot weights: its RDMs', and a state average's mix,
-    /// with dynamic weights v; a coupling's zero correction u.
+    /// with dynamic weights v; a coupling's correction u, zero at fixed.
     pub(super) mix: HeapSlab<f64>,
     /// Of a coupling, Dᵀ − D, `n_ao × n_ao`; empty otherwise.
     pub(super) csf_matrix: HeapSlab<f64>,
@@ -103,7 +103,9 @@ impl CasscfDfGradientOutput {
 /// coordinates, on gpu0, Θ on the heap, and each solve's true residual
 /// `‖H̃ z_o + b‖` and products; with dynamic weights the mix's
 /// multipliers, Σ_s v_s of the roots' at their own g_r, v on the heap and
-/// a report a root (`docs/casscf_gradient.md`, "Dynamic weights"). The
+/// a report a root, of a coupling u and the last solve's at g^(IJ) +
+/// Σ_s u_s g_s and its report past the roots' (`docs/casscf_gradient.md`,
+/// "Dynamic weights"). The
 /// strings, the two sigmas' tables and
 /// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s
 /// scratch on gpu0, held for the body.
@@ -111,10 +113,11 @@ pub struct CasscfResponseOutput {
     pub(super) z_o: DeviceBuf<f64>,
     pub(super) z_c: DeviceBuf<f64>,
     pub(super) theta: HeapSlab<f64>,
-    /// A solve's each: one, or one a root with dynamic weights.
+    /// A solve's each: one, or one a root with dynamic weights, a
+    /// coupling's last past them.
     pub(super) residuals: HeapSlab<f64>,
     pub(super) products: HeapSlab<usize>,
-    /// v = e_I + u with dynamic weights; empty at fixed weights.
+    /// v = e_I + u with dynamic weights, of a coupling u; empty at fixed.
     pub(super) mix: HeapSlab<f64>,
     /// A root's one-hot weights, its RDMs'.
     pub(super) one_hot: HeapSlab<f64>,
@@ -128,7 +131,8 @@ pub struct CasscfResponseOutput {
 impl CasscfResponseOutput {
     /// Each solve's true residual `‖H̃ z_o + b‖`, b its right-hand side:
     /// the one of g_I or a coupling's g^(IJ), or with dynamic weights each
-    /// root's at its own g_r, in the roots' order.
+    /// root's at its own g_r, in the roots' order, then a coupling's at
+    /// g^(IJ) + Σ_s u_s g_s.
     #[must_use]
     pub fn residuals(&self) -> &[f64] {
         &self.residuals
@@ -143,7 +147,8 @@ impl CasscfResponseOutput {
 
     /// With dynamic weights the mix v = e_I + u, summing to 1, whose
     /// multipliers z_o, z_c and Θ are (`docs/casscf_gradient.md`, "Dynamic
-    /// weights"); empty at fixed weights.
+    /// weights"), of a coupling u, summing to 0, the functional's Σ_s u_s
+    /// E_s; empty at fixed weights.
     #[must_use]
     pub fn mix(&self) -> &[f64] {
         &self.mix
@@ -296,16 +301,17 @@ pub(super) fn response_lines(out: &CasscfResponseOutput, shared: &Shared) -> Vec
         Some((bra, ket)) => format!("the coupling <{bra}|d{ket}>'s"),
         None => format!("root {}'s", root(&shared.config)),
     };
-    let ((residual, products), solves) = (out.report(), out.residuals.len());
-    let mix = match out.mix.is_empty() {
-        true => String::new(),
-        false => format!(", dynamic weights' mix v = {:.6?}", &out.mix[..]),
+    let ((residual, products), roots) = (out.report(), out.mix.len());
+    let mix = match (out.mix.is_empty(), pair(&shared.config)) {
+        (true, _) => String::new(),
+        (false, None) => format!(", dynamic weights' mix v = {:.6?}", &out.mix[..]),
+        (false, Some(_)) => format!(", dynamic weights' correction u = {:.6?}", &out.mix[..]),
     };
     Vec::from([format!(
         "casscf_response: {of} Z-vector{}, {} products of the CI-relaxed Hessian, true residual \
          {residual:.2e}{mix}",
-        if solves > 1 {
-            format!(" from {solves} roots'")
+        if roots > 0 {
+            format!(" from {roots} roots'")
         } else {
             String::new()
         },
