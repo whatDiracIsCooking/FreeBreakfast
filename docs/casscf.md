@@ -258,6 +258,39 @@ level-shifted Newton step `x = −(H̃ − μ)⁻¹ g`, μ below H̃'s lowest
 eigenvalue, so it descends past a saddle along the negative curvature;
 `Trah::within` fits it to the trust radius with no further product.
 
+**The preconditioner keeps its sign** (#3215). μ lies below H̃'s lowest
+eigenvalue, so the exact diagonal preconditioner, `(diag(H) − μ)⁻¹`, is
+positive, and the signed one points a correction the wrong way where H's
+diagonal is negative, as it is at a state average's first two macro
+iterations (9 to 13 of `casscf_sa.toml`'s 131 pairs, |diag(H)| down to
+1e-5 against a largest of 95). There the second macro iteration's
+Davidson stops at `MAX_MICRO`; from the third on diag(H) is positive and
+over 1e-2, and it converges in 4 to 9 products. Neither fixed positive
+form was carried, measured on the `casscf*` examples and
+`mcscf/gpu/tests/solve_device.rs`' cases, the two preconditioners in one
+process on the same H̃ and g each macro iteration:
+
+- **`1 / max(|diag(H)|, 1e-2)`** converges `casscf_sa.toml`'s second macro
+  iteration in 12 products (residual 3.3e-3 against 4.4e-3, the signed
+  one's 5.7e-2 at the cap), `casscf.toml`'s first in 8 against 16, and
+  over whole solves of the cc-pVDZ cases takes the same macro iterations
+  or fewer and up to 29% fewer products, each energy the same to 1e-12.
+  But it can converge on a pair above the lowest when the lowest is
+  nearly orthogonal to g (`casscf_dw.toml`'s second macro iteration, μ
+  −5.5e-3 against the signed one's −4.1e-2, an upper bound on the
+  lowest), and at its solution of `casscf_sa_gradient.toml`, the same
+  energy to 1e-12, the Z-vector's `pcg` meets `p·Ap < 0` (−8.5e-20 at
+  ‖r‖ 7.4e-10, sweep 14) where the signed one's converges in 14 products
+  to 9.4e-12; `casscf_dw_gradient.toml` the same. A floor of 1e-8 leaves
+  the cap.
+- **The signed one floored at 1e-2** takes `casscf_sa.toml` to a higher
+  solution, −75.952016 hartree against −75.955972.
+
+The form that keeps both is the Davidson's own, `(diag(H) − θ)⁻¹` at each
+iteration's Ritz value θ: the signed one at the start, where θ is 0, and
+positive once θ is below the diagonal. It needs `trah`'s solve to hand
+the Davidson a shift.
+
 **The trial** is C exp(κ(x)). Its weighted energy needs the next
 iteration's integrals and CI, so the trial is the next macro iteration's
 point: a rise past 1e-11 hartree over the last accepted iteration rejects
