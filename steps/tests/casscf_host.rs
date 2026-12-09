@@ -93,6 +93,7 @@ fn the_weights_and_the_bars_are_refused_naming_the_key() {
         ("conv_tol = 0.0\n", "[casscf] conv_tol"),
         ("conv_tol_grad = -1e-6\n", "[casscf] conv_tol"),
         ("max_cycle = 0\n", "max_cycle"),
+        ("response_tolerance = 0.0\n", "[casscf] response_tolerance"),
         ("nroots = 0\n", "[casscf] nroots"),
         (
             "dynamic_weights_beta = 0.0\n",
@@ -171,16 +172,16 @@ fn the_conventional_eri_is_refused_naming_the_key() {
 }
 
 /// A property table under `[casscf]` that it does not implement, its
-/// Hessian, is refused naming the property and the method.
+/// cubic, is refused naming the property and the method.
 #[test]
 fn a_property_of_the_casscf_is_refused() {
     let error = refused(
-        "[hessian]",
-        dry("", FITTED, "[casscf]\nncas = 4\nnelecas = 4\n[hessian]\n"),
+        "[cubic]",
+        dry("", FITTED, "[casscf]\nncas = 4\nnelecas = 4\n[cubic]\n"),
     );
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
-        error.message.contains("[hessian]") && error.message.contains("casscf"),
+        error.message.contains("[cubic]") && error.message.contains("casscf"),
         "{error}"
     );
 }

@@ -1175,6 +1175,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/casscf_dw_gradient_device.rs`), the same at β = 10, beside its
   u = 0 control; `examples.rs`' `casscf_dw_nac_example` is its fast
   representative.
+- `fb-steps`' `formaldehyde_hessian_along_the_direction_matches_pyscfs_difference`
+  (`tests/casscf_hessian_device.rs`), `[casscf]` with `[hessian]` over
+  H₂CO CAS(4,3) cc-pVDZ from `casscf_hessian_directional.json`'s
+  orbitals and CI, H·d against its difference of PySCF's gradient;
+  `the_stretched_waters_hessian_matches_the_fixture` there is its fast
+  representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

@@ -1,7 +1,8 @@
-//! `casscf_df_hessian` with no device (tier 3, `docs/casscf_hessian.md`,
-//! "Steps", "What it holds"): water's CAS(4,4) in cc-pVDZ over
-//! cc-pVDZ-JKFIT, the chain to the step built by hand (no table plans it
-//! yet) and budgeted dry.
+//! The CASSCF Hessian's steps with no device (tier 3,
+//! `docs/casscf_hessian.md`, "Steps", "Config", "What it holds"): water's
+//! CAS(4,4) in cc-pVDZ over cc-pVDZ-JKFIT budgeted dry, the chain to
+//! `casscf_df_hessian` built by hand for the step's own checks, and
+//! `[hessian]` beside `[casscf]` through `plan` for the table's.
 //!
 //! - Unset, `[eri] mem_per_gpu` budgets and the derivative takes every
 //!   atom in one run.
@@ -10,6 +11,11 @@
 //!   its calls' least of the `eri` step.
 //! - A `[casscf]` of two roots is refused `Unsupported`: a state average's
 //!   root has no Hessian yet.
+//! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
+//!   steps after `casscf`, and none of the DF-RHF Hessian's; beside it a
+//!   `[casscf]` of two roots or with `dynamic_weights_beta` is refused at
+//!   setup `Unsupported` naming the key, `[hessian]`'s `load` and `write`
+//!   `InvalidConfig` naming `[casscf_hessian]`.
 
 mod common;
 
@@ -20,7 +26,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     CasscfDfHessianStep, CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep,
-    HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 /// Water's CAS(4,4) at `[eri]`'s further keys `eri` and `[casscf]`'s
@@ -100,4 +106,72 @@ fn a_state_average_is_refused() {
     println!("{error}");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(error.message.contains("[casscf] nroots = 2"), "{error}");
+}
+
+/// Water's CAS(4,4) with `[hessian]`, `[casscf]`'s further keys `casscf`
+/// and the further tables `more`, planned through [`plan`] and budgeted
+/// dry.
+fn planned(casscf: &str, more: &str) -> Result<Plan<MainBus>> {
+    let text = format!(
+        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 4\nnelecas = 4\n{casscf}\
+         [hessian]\n{more}"
+    );
+    let mut config = Config::parse(&text, &common::geometry(""))?;
+    config.output = None;
+    let plan = plan(MainBus::setup(config, Backing::Dry)?)?;
+    plan.budget(&Executor::new(2))?;
+    Ok(plan)
+}
+
+/// `[hessian]` beside `[casscf]` plans the CASSCF Hessian's steps alone.
+#[test]
+fn hessian_beside_casscf_plans_the_three_steps() {
+    let plan = planned("", "terms = true\n").expect("the plan");
+    let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+    println!("{names:?}");
+    for step in [
+        "hessian_shell",
+        "casscf",
+        "casscf_df_hessian",
+        "casscf_hessian_response",
+        "casscf_hessian",
+    ] {
+        assert!(names.contains(&step), "{step} is planned: {names:?}");
+    }
+    for step in ["df_hessian", "hessian_response", "hessian", "df_gradient"] {
+        assert!(!names.contains(&step), "{step} is not: {names:?}");
+    }
+}
+
+/// The refusals of the module's list, each by its kind and what it names.
+#[test]
+fn a_state_average_or_misplaced_files_beside_hessian_are_refused() {
+    for (casscf, more, kind, names) in [
+        (
+            "nroots = 2\n",
+            "",
+            ErrorKind::Unsupported,
+            "[casscf] nroots = 2",
+        ),
+        (
+            "dynamic_weights_beta = 3.0\n",
+            "",
+            ErrorKind::Unsupported,
+            "[casscf] dynamic_weights_beta = 3",
+        ),
+        (
+            "",
+            "write = true\n",
+            ErrorKind::InvalidConfig,
+            "[casscf_hessian]",
+        ),
+    ] {
+        let Err(error) = planned(casscf, more) else {
+            panic!("{casscf}{more} is refused");
+        };
+        println!("{error}");
+        assert_eq!(error.kind, kind, "{error}");
+        assert!(error.message.contains(names), "{error}");
+    }
 }

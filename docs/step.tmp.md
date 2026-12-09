@@ -153,10 +153,11 @@ Two facts of a method are all a step needs:
   maps to its target step in one function**, a `match` on the run's
   method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
   under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
-  #3067; its gradient #3087), and `[nac]` to `casscf_nac` under the
+  #3067; its gradient #3087), `[hessian]` to `casscf_hessian` under the
+  CASSCF (#3108), and `[nac]` to `casscf_nac` under the
   CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
   implements no property, under the CASSCF for every flat property
-  table but `[gradient]` and `[nac]`, and under every other method for
+  table but `[gradient]`, `[hessian]` and `[nac]`, and under every other method for
   `[nac]`, the table is refused by the missing-property message.
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,
@@ -289,8 +290,8 @@ the last row is.
 - **A flat property table under MP2 or the CASSCF requests a step that
   has a table of its own.** `[gradient]`, `[hessian]` and `[multipoles]`
   request `mp2_gradient`, `mp2_hessian` and `Mp2MultipolesStep` under
-  MP2, and `[gradient]` requests `casscf_gradient` under the CASSCF, by
-  the `match` above, so one table names a step of another name; that
+  MP2, and `[gradient]` and `[hessian]` request `casscf_gradient` and
+  `casscf_hessian` under the CASSCF, by the `match` above, so one table names a step of another name; that
   table gives the step `terms` alone, its `load` and `write` refused
   beside the method, the files being the step's own table's.
 - **`[nac]` is the table of `casscf_nac`**, a property the CASSCF alone
@@ -648,7 +649,8 @@ gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 so (#3064, #3067), as are the CASSCF gradient's `casscf_df_gradient` and
 `casscf_gradient` (#3087), `casscf_response` (#3088; its dynamically
 weighted solves #3090) and `casscf_nac` (#3091), and the CASSCF
-Hessian's `casscf_df_hessian` (#3107). The bus says which
+Hessian's `casscf_df_hessian` (#3107), `casscf_hessian_response` and
+`casscf_hessian` (#3108). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.

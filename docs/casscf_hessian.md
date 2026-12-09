@@ -304,14 +304,32 @@ and M¹ from its first-derivative store, so it joins any plan that holds
 the step.
 
 `casscf_response` is the gradient's (a state average's z, and with dynamic
-weights each root's Y_r, M, u and v); a one-root plan has none.
+weights each root's Y_r, M, u and v); a one-root plan has none, and is
+what `[hessian]` beside `[casscf]` plans today (#3108):
+
+```text
+scf ─ … ─ casscf ─ hessian_shell ─ casscf_df_hessian ─ casscf_hessian_response ─ casscf_hessian
+```
+
+A `[casscf]` of more than one root, or with `dynamic_weights_beta`, is
+refused at setup, `Unsupported` naming the key, until a state average's
+root is built (#3110, #3111). `casscf_hessian_response` solves the CP
+columns in batches, the widest whose scratch is within `[eri]
+mem_per_gpu` (unset, the manager's default), as the derivative's runs
+are; every column at once on the water. Its response is `G^x_o · λ^y_o +
+G^x_c · λ^y_c`, the energy's rows of `casscf_df_hessian`'s right-hand
+sides against λ, as formed; `casscf_hessian` sums E_xy's pieces, the
+host's one-electron, overlap, metric and V_nn terms and the response, and
+`hessian.json`'s `terms` are `explicit` (one-electron, V_nn, three-center,
+metric and the three cross terms), `connection` (the three device pieces
+and `−Σ W S^xy`, the −½ S^xy of τ^xy) and `response`.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `hessian_shell` | The DF-RHF Hessian's ([`hessian.md`](hessian.md), "Steps"): the one-electron second and first derivatives and M¹ by shell pair, on the host, reading nothing | The one-electron store | exists |
 | `casscf_response` | As in the gradient ([`casscf_gradient.md`](casscf_gradient.md), "Steps"): z, and with dynamic weights the per-root solves, M, u and v | z_o, z_c, Θ, v | #3088, #3090 |
 | `casscf_df_hessian` | Under the manager's lock and every GPU's, at one root's RDMs: `derivative`'s walk over the atoms, a run at a time (the widest whose derivative J/K the ERI buffer holds), I^x's F^[x], h_eff^x and (tu\|vw)^x through `jk_derivative` and `transform_derivative` and the CP right-hand sides; the gradient's store, partner and pairs at the Lagrangian's functional (the mix v's with dynamic weights), one `EriManager::hessian` pass with the J and core-exchange cross sides, and the active block's Gram matrix from `transform_derivative`; `exy`'s connection terms at F^[x] | E_xy's device pieces by term: explicit pass, J, K and active cross terms, the connection's three; W_PQ, D^AO and W for the host's one-electron, overlap and metric terms, which `casscf_hessian` contracts with V_nn^xy; F^[x], the right-hand sides and H̃^x, a coordinate each | #3097, #3098, #3103, #3106, #3107 |
-| `casscf_hessian_response` | From `casscf_df_hessian`'s stacks: the 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections | λ^x, the response terms by name, the residuals | #3099, #3100, #3102, #3104, #3105, #3109, #3110, #3111 |
+| `casscf_hessian_response` | From `casscf_df_hessian`'s stacks: the 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections | λ^x, the response terms by name, the residuals | #3099, #3108, #3100, #3102, #3104, #3105, #3109, #3110, #3111 |
 | `casscf_hessian` | A host step and gpu0's eigensolve: the sum, its asymmetry and symmetrized form, the frequencies (and the dipole derivative, #3113) | `hessian.npy`, `hessian.json` | #3108 |
 
 ## Config
@@ -319,7 +337,7 @@ weights each root's Y_r, M, u and v); a one-root plan has none.
 | Key | Default | Meaning |
 |---|---|---|
 | `[hessian]` beside `[casscf]` | | The Hessian of one root; its files are `[casscf_hessian]`'s, as the gradient's are `[casscf_gradient]`'s |
-| `[hessian] root` | 0 | The root; past the last is `InvalidConfig`; beside any method but `[casscf]` refused at its line |
+| `[hessian] root` | 0 | The root; past the last is `InvalidConfig`; beside any method but `[casscf]` refused at its line. Not built: a state average's (#3110) |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's and every CP column's bound on its unreduced true residual ("The bound on the response tolerance"); not positive is `InvalidConfig` |
 | `[hessian] terms` | | As the DF-RHF Hessian reads it ([`hessian.md`](hessian.md), "Config"): which terms `hessian.json` lists |
 

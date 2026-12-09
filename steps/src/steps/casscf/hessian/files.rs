@@ -1,0 +1,290 @@
+//! The `Output`s of `casscf_hessian_response` and `casscf_hessian`, their
+//! accessors and their file lists (each step module's "Its files"), which
+//! their `Entry::files` return, in a module of their own beside the steps,
+//! which would pass their length's cap with them.
+
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::Error;
+use fb_core_gpu::budget::HeapSlab;
+use fb_mcscf::orbital_pairs::Pairs;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::response::CasscfHessianResponseStep;
+use super::sum::CasscfHessianStep;
+use crate::bus::{Config, Dims, Shared};
+use crate::files::{File, HostArray, read_back};
+use crate::registry::Entry;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::hessian::rows;
+
+/// The CP-CASSCF columns of one root (`docs/casscf_hessian.md`, "The
+/// state-specific Hessian"),
+///
+/// ```text
+/// A λ^x = −∂_x g        E_xλ λ^y = G^x_o · λ^y_o + G^x_c · λ^y_c
+/// ```
+///
+/// λ^x a column a coordinate on the host, λ_o over the packed pairs and
+/// λ_c unweighted in PySCF's `gen_g_hop` coordinates, G^x the energy's
+/// rows of `casscf_df_hessian`'s right-hand sides; the response, `3 n_atom
+/// × 3 n_atom` at `x · 3 n_atom + y` in hartree/bohr², as formed, before
+/// any symmetrizing; each column's products of H̃ and unreduced residual,
+/// and the probe column's Rayleigh quotient ρ ≥ λ_min(H̃).
+pub struct CasscfHessianResponseOutput {
+    pub(super) lambda_orbital: HeapSlab<f64>,
+    pub(super) lambda_ci: HeapSlab<f64>,
+    pub(super) response: HeapSlab<f64>,
+    pub(super) products: HeapSlab<usize>,
+    pub(super) residuals: HeapSlab<f64>,
+    pub(super) rho: f64,
+    /// The columns a batch of the solve takes.
+    pub(super) columns: usize,
+    pub(super) sets: (StringSet, StringSet),
+}
+
+impl CasscfHessianResponseOutput {
+    /// `E_xλ λ^y`, `3 n_atom × 3 n_atom` at `x · 3 n_atom + y`.
+    #[must_use]
+    pub fn response(&self) -> &[f64] {
+        &self.response
+    }
+
+    /// λ_o, the packed pairs a column, and λ_c, `dim` a column.
+    #[must_use]
+    pub fn lambda(&self) -> (&[f64], &[f64]) {
+        (&self.lambda_orbital, &self.lambda_ci)
+    }
+
+    /// Each column's products of H̃, its true residual's among them.
+    #[must_use]
+    pub fn products(&self) -> &[usize] {
+        &self.products
+    }
+
+    /// Each column's unreduced residual, in the solve's rows.
+    #[must_use]
+    pub fn residuals(&self) -> &[f64] {
+        &self.residuals
+    }
+
+    /// The probe column's Rayleigh quotient, a bound above H̃'s least
+    /// eigenvalue.
+    #[must_use]
+    pub fn rho(&self) -> f64 {
+        self.rho
+    }
+
+    /// The CP columns a batch of the solve took: the widest whose scratch
+    /// is within `[eri] mem_per_gpu`, unset the manager's default.
+    #[must_use]
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+/// The fields of `casscf_hessian_response.json` a load reads.
+#[derive(Deserialize)]
+struct Record {
+    rho: f64,
+    products: Vec<usize>,
+    residuals: Vec<f64>,
+}
+
+/// The record's name.
+const RECORD: &str = "casscf_hessian_response.json";
+
+/// `casscf_hessian_response`'s files (its module's "Its files"), none
+/// where `[casscf]` names no space, which setup refuses first.
+pub(super) fn response_files(
+    config: &Config,
+    dims: &Dims,
+) -> Vec<File<CasscfHessianResponseOutput>> {
+    let n3 = 3 * dims.n_atom;
+    let Ok(space) = config.options::<CasscfStep>().space(config, dims) else {
+        return Vec::new();
+    };
+    let (na, nb) = space.electrons;
+    let dim: usize = [na, nb]
+        .map(|e| StringSet::new(space.n_act, e).map_or(0, |s| s.count()))
+        .iter()
+        .product();
+    let count = Pairs::new(dims.n_ao, space.n_core, space.n_act).map_or(0, |p| p.count());
+    let response: HostArray<CasscfHessianResponseOutput> = (|o| &o.response, |o| &mut o.response);
+    let orbital: HostArray<CasscfHessianResponseOutput> =
+        (|o| &o.lambda_orbital, |o| &mut o.lambda_orbital);
+    let ci: HostArray<CasscfHessianResponseOutput> = (|o| &o.lambda_ci, |o| &mut o.lambda_ci);
+    Vec::from([
+        File::<CasscfHessianResponseOutput>::record(
+            RECORD,
+            |out, _| {
+                json!({
+                    "rho": out.rho,
+                    "products": out.products.to_vec(),
+                    "residuals": out.residuals.to_vec(),
+                })
+            },
+            |out, _, record| {
+                let r: Record = read_back::<CasscfHessianResponseStep, _>(RECORD, record)?;
+                if r.products.len() != out.products.len()
+                    || r.residuals.len() != out.residuals.len()
+                {
+                    return Err(Error::config(format!(
+                        "[{}] load = true: '{RECORD}' holds {} columns, not 3 n_atom = {}",
+                        CasscfHessianResponseStep::TABLE,
+                        r.products.len(),
+                        out.products.len()
+                    )));
+                }
+                out.rho = r.rho;
+                out.products.copy_from_slice(&r.products);
+                out.residuals.copy_from_slice(&r.residuals);
+                Ok(())
+            },
+        ),
+        File::host(
+            "casscf_response_hessian.npy",
+            Vec::from([n3, n3]),
+            true,
+            response,
+        ),
+        File::host(
+            "casscf_lambda_orbital.npy",
+            Vec::from([count, n3]),
+            false,
+            orbital,
+        ),
+        File::host("casscf_lambda_ci.npy", Vec::from([dim, n3]), false, ci),
+    ])
+}
+
+/// The three parts by name, in the order [`CasscfHessianOutput::terms`]
+/// holds them: `hessian.json`'s `terms` keys.
+pub(super) const TERMS: [&str; 3] = ["explicit", "connection", "response"];
+
+/// `hessian.json`'s name.
+const TOTAL_RECORD: &str = "hessian.json";
+/// The Hessian's file, `3 n_atom × 3 n_atom`.
+const FILE: &str = "hessian.npy";
+
+/// The CASSCF Hessian of one root on the host and what the run found of
+/// it: its parts under `[hessian] terms`, its checks, the CP columns'
+/// record and the frequencies.
+pub struct CasscfHessianOutput {
+    pub(super) total: HeapSlab<f64>,
+    pub(super) terms: Option<HeapSlab<f64>>,
+    pub(super) frequencies: HeapSlab<f64>,
+    pub(super) modes: usize,
+    pub(super) projected: f64,
+    pub(super) asymmetry: f64,
+    pub(super) sum_rule: f64,
+    pub(super) energy: f64,
+    pub(super) gradient_norm: f64,
+    /// The CP columns' products, all of them, largest unreduced residual
+    /// and the probe's ρ.
+    pub(super) cp: (usize, f64, f64),
+}
+
+impl CasscfHessianOutput {
+    /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
+    /// at `x 3 n_atom + y`: the parts' sum symmetrized, exactly symmetric.
+    #[must_use]
+    pub fn total(&self) -> &[f64] {
+        &self.total
+    }
+
+    /// Under `[hessian] terms`, each part by its name, as summed, before
+    /// symmetrizing: `explicit` (the one-electron, nuclear, three-center,
+    /// metric and the three cross terms of E_xy), `connection` (E_xy's
+    /// connection terms, `−Σ W S^xy` among them) and `response`
+    /// (E_xλ λ^y); none without.
+    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        let len = self.total.len().max(1);
+        self.terms
+            .iter()
+            .flat_map(move |t| TERMS.into_iter().zip(t.chunks_exact(len)))
+    }
+
+    /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
+    /// negative: `3 n_atom − 6`, `3 n_atom − 5` for a linear molecule.
+    #[must_use]
+    pub fn frequencies(&self) -> &[f64] {
+        &self.frequencies[..self.modes]
+    }
+
+    /// The largest `|H − Hᵀ|` of the parts' sum, which symmetrizing
+    /// discards.
+    #[must_use]
+    pub fn asymmetry(&self) -> f64 {
+        self.asymmetry
+    }
+
+    /// The largest `|Σ_A H[3 A + k][y]|` of [`Self::total`].
+    #[must_use]
+    pub fn sum_rule(&self) -> f64 {
+        self.sum_rule
+    }
+
+    /// The root's energy, hartree, and the CASSCF's ‖g‖, to which the
+    /// Hessian is first order.
+    #[must_use]
+    pub fn energy(&self) -> (f64, f64) {
+        (self.energy, self.gradient_norm)
+    }
+}
+
+/// The fields of `hessian.json` a load reads.
+#[derive(Deserialize)]
+struct TotalRecord {
+    asymmetry: f64,
+    sum_rule: f64,
+    energy: f64,
+    gradient_norm: f64,
+    root: usize,
+}
+
+/// `hessian.json` and `hessian.npy` (`casscf_hessian`'s module doc's "Its
+/// files").
+pub(super) fn total_files(dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
+    let x = 3 * dims.n_atom;
+    let total: HostArray<CasscfHessianOutput> = (|out| &out.total, |out| &mut out.total);
+    Vec::from([
+        File::<CasscfHessianOutput>::record(TOTAL_RECORD, record, |out, _, record| {
+            let r: TotalRecord = read_back::<CasscfHessianStep, _>(TOTAL_RECORD, record)?;
+            if r.root != 0 {
+                return Err(Error::config(format!(
+                    "[{}] load = true: '{TOTAL_RECORD}' is root {}, not the single root 0",
+                    CasscfHessianStep::TABLE,
+                    r.root
+                )));
+            }
+            (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
+            (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
+            Ok(())
+        }),
+        File::host(FILE, Vec::from([x, x]), false, total),
+    ])
+}
+
+/// `hessian.json` from the `Output` (the module doc's "Its files").
+fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
+    let x = 3 * shared.dims.n_atom;
+    let (products, residual, rho) = out.cp;
+    let mut record = json!({
+        "asymmetry": out.asymmetry,
+        "sum_rule": out.sum_rule,
+        "energy": out.energy,
+        "gradient_norm": out.gradient_norm,
+        "root": 0,
+        "cp": { "products": products, "residual": residual, "rho": rho },
+        "frequencies": out.frequencies(),
+    });
+    if out.terms.is_some() {
+        record["terms"] = out
+            .terms()
+            .map(|(name, t)| (name.to_owned(), rows(t, x)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    record
+}

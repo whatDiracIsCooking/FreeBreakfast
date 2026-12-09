@@ -105,13 +105,6 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "rows",
-        &[
-            "steps/src/steps/hessian/sum.rs",
-            "steps/src/steps/mp2/hessian/sum.rs",
-        ],
-    ),
-    (
         "run",
         &["tools/stamps/src/accd.rs", "tools/stamps/src/main.rs"],
     ),

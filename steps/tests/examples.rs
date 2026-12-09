@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 29] = [
+const EXAMPLES: [&str; 30] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -87,6 +87,7 @@ const EXAMPLES: [&str; 29] = [
     "casscf_dw_gradient.toml",
     "casscf_nac.toml",
     "casscf_dw_nac.toml",
+    "casscf_hessian.toml",
 ];
 
 /// `examples/<file>`.
@@ -807,6 +808,62 @@ fn casscf_sa_gradient_example() {
     assert!(json["response_products"].as_u64().unwrap() > 0, "{text}");
     assert!(
         !dir.join("casscf_z_orbital.npy").exists(),
+        "the response's files are off"
+    );
+}
+
+/// The CASSCF Hessian's example writes both its files: `hessian.npy`,
+/// water's nine coordinates square, symmetric bitwise, and
+/// `hessian.json`, its three parts by name summing to the file within half
+/// its `asymmetry` plus 1e-12 of the sum's reassociation, the root's
+/// energy and ‖g‖, the CP columns' record and three frequencies; the
+/// values are `casscf_hessian_device.rs`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_hessian_example() {
+    let dir = ran("example_casscf_hessian", "casscf_hessian.toml");
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [9, 9], "water's coordinates square");
+    let at = |r: usize, c: usize| h.data[r + 9 * c];
+    for r in 0..9 {
+        for c in 0..9 {
+            assert_eq!(at(r, c).to_bits(), at(c, r).to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    println!("hessian.json: {text}");
+    let terms = json["terms"].as_object().expect("terms = true writes them");
+    let names: BTreeSet<&str> = terms.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from(["connection", "explicit", "response"]),
+        "{text}"
+    );
+    let mut summed = [0.0; 81];
+    for term in terms.values() {
+        for (r, row) in term.as_array().unwrap().iter().enumerate() {
+            for (c, v) in row.as_array().unwrap().iter().enumerate() {
+                summed[9 * r + c] += v.as_f64().unwrap();
+            }
+        }
+    }
+    let asymmetry = json["asymmetry"].as_f64().unwrap();
+    let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
+    assert!(
+        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        "{worst:e}, asymmetry {asymmetry:e}"
+    );
+    assert!(json["energy"].as_f64().unwrap() < 0.0, "{text}");
+    assert!(json["gradient_norm"].as_f64().unwrap() < 1e-8, "{text}");
+    assert!(json["cp"]["products"].as_u64().unwrap() > 0, "{text}");
+    assert!(json["cp"]["residual"].as_f64().unwrap() < 1e-6, "{text}");
+    let frequencies = json["frequencies"].as_array().expect("the frequencies");
+    assert_eq!(frequencies.len(), 3, "water's three modes: {text}");
+    assert!(dir.join("casscf.json").exists(), "the CASSCF's files too");
+    assert!(
+        !dir.join("casscf_lambda_orbital.npy").exists(),
         "the response's files are off"
     );
 }
@@ -1703,8 +1760,7 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// `[casscf_df_hessian]`'s `load` and `write`, a table no plan holds until
 /// `[hessian]` beside `[casscf]` plans its step (#3108), which an example
 /// then sets.
-const SHOWN_IN_A_COMMENT: [&str; 3] =
-    ["input", "casscf_df_hessian.load", "casscf_df_hessian.write"];
+const SHOWN_IN_A_COMMENT: [&str; 1] = ["input"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

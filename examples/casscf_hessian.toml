@@ -1,0 +1,39 @@
+# The analytic nuclear Hessian of water's state-specific DF-CASSCF in
+# cc-pVDZ, CAS(4,4) over the two lone pairs and the two O-H antibonding
+# orbitals, over the DF-RHF's own fit in cc-pVDZ-JKFIT, and its harmonic
+# frequencies. Writes the SCF's files and casscf.toml's, then hessian.npy
+# (3 n_atom x 3 n_atom, hartree/bohr^2, symmetric, the xyz file's atom
+# order) and hessian.json (with the root's energy, the CASSCF's |g| and the
+# CP columns' record, the Hessian first order in both), beside budget.txt
+# and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the Hessian reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method, one root: more, or dynamic_weights_beta, is refused under [hessian]
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-8   # the Hessian is first order in |g|: tighten it past the default 1e-6
+response_tolerance = 1e-10  # default 1e-10: every CP column's unreduced residual, the Hessian first order in it
+
+[hessian]              # requests the CASSCF's Hessian: the chain to the CASSCF, then its three steps; its terms alone, the files being [casscf_hessian]'s
+terms = true           # default false: hessian.json holds the explicit, connection and response parts too
+
+[casscf_df_hessian]    # load: read E_xy's device pieces, W_PQ, D, W and the first-order stacks from the input's files; write: them, off by default
+load = false
+write = false
+
+[casscf_hessian_response] # load: read the CP columns, the response and their record from the input's files, beside [casscf] load; write: them, off by default
+load = false
+write = false
+
+[casscf_hessian]       # load: read hessian.npy and hessian.json from the input; write: them, on by default
+load = false
+write = true

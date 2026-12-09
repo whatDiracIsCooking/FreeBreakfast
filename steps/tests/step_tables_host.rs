@@ -615,6 +615,13 @@ fn a_run_is_its_tables() {
             format!("{scf} casscf casscf_df_gradient casscf_gradient"),
         ),
         (
+            "casscf_hessian",
+            format!(
+                "{scf} hessian_shell casscf casscf_df_hessian casscf_hessian_response \
+                 casscf_hessian"
+            ),
+        ),
+        (
             "casscf_nac",
             format!("{scf} casscf casscf_response casscf_df_gradient casscf_nac"),
         ),
