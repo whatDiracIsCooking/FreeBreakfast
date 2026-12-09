@@ -221,8 +221,10 @@ product of H̃ is H's plus, per column:
 - **b_r = H′ c_r**: a second sigma, its integrals set to (0, h_eff′,
   (tu|vw)′), applied to the roots.
 - **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
-  root (the projector 1 − Σ_s c_s c_sᵀ), to 1e-8 of the right-hand side.
-  The other roots' part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
+  root (the projector 1 − Σ_s c_s c_sᵀ), to 1e-8 of the right-hand side,
+  the loop's; the Z-vector builds H̃ at its own, 1e-2 of its tolerance
+  ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
+  Lagrangian"). The other roots' part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
   what makes H̃ the Hessian of Σ_r w_r E_r at unequal weights, and cancels
   at equal ones.
 - **H_oc δ** is the gradient in x of h_eff′·γ_T + ½ (tu|vw)′·Γ_T,

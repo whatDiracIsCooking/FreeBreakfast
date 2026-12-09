@@ -77,7 +77,7 @@ use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_recipes::LinearOperator;
 
 mod common;
-use common::{corrected, fd, kappa_of, rotated};
+use common::{corrected, fd, kappa_of, pyscf_rows, rotated};
 
 /// The roots against the fixture's, in hartree.
 const ENERGY_BAR: f64 = 1e-8;
@@ -783,45 +783,6 @@ impl Step<Run> for Probe {
     ) -> Status {
         Ok(())
     }
-}
-
-/// For each of the tree's AOs, its row in the fixture's `c`: PySCF orders
-/// an atom's shells by angular momentum, where the tree keeps the BSE
-/// document's order, so 6-31G's sp shells, `1s 2s 2p 3s 3p` here, are
-/// `1s 2s 3s 2p 3p` there (cc-pVDZ's are sorted already, and the two
-/// agree). Within a shell the functions agree.
-fn pyscf_rows(basis: &BasisSet) -> Vec<usize> {
-    let shells = basis.shells();
-    let mut tree = Vec::new();
-    let mut at = 0;
-    for shell in shells {
-        let width = shell.function_count_sphe() as usize;
-        tree.push((shell.center(), shell.angular_momentum(), at, width));
-        at += width;
-    }
-    // PySCF's order: atom by atom, each atom's shells stably by l.
-    let mut pyscf = Vec::new();
-    let mut start = 0;
-    while start < tree.len() {
-        let centre = tree[start].0;
-        let mut end = start;
-        while end < tree.len() && tree[end].0 == centre {
-            end += 1;
-        }
-        let mut atom: Vec<_> = tree[start..end].to_vec();
-        atom.sort_by_key(|shell| shell.1);
-        pyscf.extend(atom);
-        start = end;
-    }
-    let mut row_of = vec![0; at];
-    let mut row = 0;
-    for &(_, _, from, width) in &pyscf {
-        for k in 0..width {
-            row_of[from + k] = row + k;
-        }
-        row += width;
-    }
-    row_of
 }
 
 /// The plan on gpu0, budgeted and run.
