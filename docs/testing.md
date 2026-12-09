@@ -1122,6 +1122,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/solve_device.rs`), the CASSCF loop on `casscf_df.json`'s six
   cc-pVDZ cases in turn, each to PySCF's DF-CASSCF;
   `h2o_631g_reaches_pyscfs_df_casscf` is its fast representative.
+- `fb-mcscf`'s `h2co_dynamic_weights_reach_the_reference`
+  (`tests/dw_solve_device.rs`), the dynamically weighted loop on H₂CO at
+  β = 3 and 10 Eh⁻¹ in turn, each to `dw_casscf.json`; `fb-steps`'
+  `casscf_examples` (`tests/examples.rs`), whose `casscf_dw.toml` runs
+  the dynamic weights through the binary, is its fast representative.
 - `fb-steps`' `the_rohf_starts_reach_pyscfs_df_casscf`
   (`tests/casscf_device.rs`), `[casscf]` from the DF-ROHF of NH₂'s
   doublet and CH₂'s triplet in cc-pVDZ in turn, each chain to PySCF's

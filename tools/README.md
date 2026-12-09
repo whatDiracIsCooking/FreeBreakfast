@@ -125,6 +125,15 @@ emit/casscf_gradient_reference.py
                   root's multipliers, the references fb-mcscf's
                   fixed-weight gradient and Z-vector are tested against.
                   Needs PySCF.
+emit/dw_casscf_reference.py
+                  Write mcscf/gpu/tests/data/dw_casscf.json: the
+                  dynamically weighted DF-CASSCF of H2CO CAS(4,3), two
+                  singlets, at beta 3 and 10, by PySCF's fixed-weight state
+                  average in an outer loop resetting the sech^2 weights
+                  from its roots, each solve polished by
+                  casscf_gradient_reference.py's Newton steps; the
+                  reference fb-mcscf's dynamic weights are tested against.
+                  Needs PySCF.
 emit/casscf_stretched_reference.py
                   Write mcscf/gpu/tests/data/casscf_stretched.json and its
                   .npy files: the stretched water's exact SA-CASSCF

@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 21] = [
+const EXAMPLES: [&str; 22] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -79,6 +79,7 @@ const EXAMPLES: [&str; 21] = [
     "casci.toml",
     "casscf.toml",
     "casscf_sa.toml",
+    "casscf_dw.toml",
 ];
 
 /// `examples/<file>`.
@@ -591,7 +592,8 @@ fn casci_example() {
     }
 }
 
-/// The CASSCF examples, state-specific and state-averaged: each SCF
+/// The CASSCF examples, state-specific, state-averaged and dynamically
+/// weighted: each SCF
 /// energy at the DF-RHF's bar, `casscf.json`'s weighted energy the
 /// weights' sum of its roots' (1e-12, rounding), the lowest root under
 /// the SCF's energy, ‖g‖ under the default `conv_tol_grad`; `casscf_orbitals.npy` square,
@@ -602,7 +604,11 @@ fn casci_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_examples() {
-    for (file, roots) in [("casscf.toml", 1), ("casscf_sa.toml", 2)] {
+    for (file, roots) in [
+        ("casscf.toml", 1),
+        ("casscf_sa.toml", 2),
+        ("casscf_dw.toml", 2),
+    ] {
         let dir = ran(&format!("example_{file}"), file);
         energy_at_bar(&dir, WATER_ENERGY);
         let text = std::fs::read_to_string(dir.join("casscf.json")).unwrap();

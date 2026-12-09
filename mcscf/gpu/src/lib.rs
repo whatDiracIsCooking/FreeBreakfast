@@ -11,7 +11,8 @@
 //! the two-step, state-averaged CASSCF loop over them ([`solve`]), its
 //! step `fb-orbital-opt`'s TRAH over the CI-relaxed Hessian, and the
 //! canonical core and virtual orbitals at its solution
-//! ([`solve::Tenants::canonicalize`]); and one root's Lagrange multipliers
+//! ([`solve::Tenants::canonicalize`]), its weights fixed or set from the
+//! roots' energies ([`dynamic_weights`]); and one root's Lagrange multipliers
 //! over that Hessian, the Z-vector ([`zvector`]). The orbitals are rotated
 //! as `C exp(κ)`, κ unpacked from the step TRAH takes over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
@@ -31,6 +32,7 @@
 #![forbid(unsafe_code)]
 
 pub mod casci;
+pub mod dynamic_weights;
 pub mod fock;
 pub mod gradient;
 pub mod hessian;

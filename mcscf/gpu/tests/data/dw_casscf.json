@@ -1,0 +1,36 @@
+{
+  "description": "Dynamically weighted DF-CASSCF of casscf_df.json's h2co_ccpvdz_sa2 (CAS(4,3), two singlets, cc-pVDZ over cc-pVDZ-JKFIT) from its casscf_start.json orbitals: PySCF's fixed-weight state_average_ (mc1step at conv_tol 1e-12 and conv_tol_grad 1e-9, then casscf_gradient_reference.py's Newton polish to |g| under 1e-10) in an outer loop setting w_r = sech^2(beta (E_r - E_0)) / sum_s sech^2(beta (E_s - E_0)) from e_states until no weight moves by 1e-10",
+  "case": "h2co_ccpvdz_sa2",
+  "aux_basis": "cc-pvdz-jkfit",
+  "provenance": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_reference.py",
+  "cases": [
+    {
+      "beta": 3.0,
+      "energies": [
+        -113.90560719172449,
+        -113.75432887632273
+      ],
+      "weights": [
+        0.549651170959463,
+        0.45034882904053697
+      ],
+      "energy": -113.83747917952408,
+      "gradient_norm": 4.260448541365292e-11,
+      "outer_iterations": 7
+    },
+    {
+      "beta": 10.0,
+      "energies": [
+        -113.9103511343177,
+        -113.73839667324106
+      ],
+      "weights": [
+        0.8924461158406355,
+        0.10755388415936452
+      ],
+      "energy": -113.89185676413037,
+      "gradient_norm": 7.616822925153837e-11,
+      "outer_iterations": 19
+    }
+  ]
+}
