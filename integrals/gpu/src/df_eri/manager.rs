@@ -1234,7 +1234,28 @@ impl EriManager {
     #[doc = include_str!("figures/eri_pass_ring.svg")]
     ///
     /// So a batch's host copy and its upload both run while the batch
-    /// before is contracted, and the GPU never waits for the host.
+    /// before is contracted, and the GPU waits for the host only when the
+    /// copy of a batch takes longer than its contraction. The copy is one
+    /// `memcpy` on the GPU's one host thread, about 14 to 16 GB/s, against
+    /// the 25 GB/s a pinned upload reaches; it binds a pass whose device
+    /// work moves its streamed bytes faster than that (#1999). Measured on
+    /// an RTX A6000 (CUDA, cc-pVDZ over cc-pVDZ-JKFIT, `[eri] mem_per_gpu`
+    /// at 2 GiB, a host load of 4 to 11 on 28 cores), a pass's host
+    /// thread:
+    ///
+    /// | Pass | Streamed | Loop | Host copy | Waiting on the device |
+    /// |---|---|---|---|---|
+    /// | gly10, fp64, one GPU | 6.7 GB | 1.92 s | 0.43 s | 1.46 s |
+    /// | gly10, fp32, one GPU | 3.6 GB | 0.24 s | 0.22 s | 0.004 s |
+    /// | gly10, fp32, two GPUs, each | 1.6 GB | 0.13 s | 0.11 s | 0.005 s |
+    /// | gly20, fp32, one GPU | 29 GB | 1.96 s | 1.87 s | 0.009 s |
+    ///
+    /// An fp64 pass on a card with slow fp64 is the device's, and its copy
+    /// hides under the contractions; an fp32 pass is the copy's, gly10's
+    /// SCF turn 0.29 s streamed against 0.19 s with every row resident,
+    /// and so is an fp64 pass on a card with fast fp64 at these sizes.
+    /// Page-locking the streamed rows of B in place and uploading from
+    /// them would take the copy off the host thread (#3051).
     ///
     /// **A batch of resident rows** ([`Self::resident_rows`], the first of
     /// the share) makes neither move 1 nor the upload: its gather reads the rows where they lie on the GPU, into
