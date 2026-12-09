@@ -7,14 +7,17 @@
 //! `EriManager`'s, and the orbital Hessian at fixed CI, its product a
 //! `fb_recipes::LinearOperator` with a J/K pass a column ([`hessian`]),
 //! and the orbital Hessian with the CI relaxed, H's product plus the CI's
-//! response through `fb-ci`'s sigma and RDMs ([`relaxed_hessian`]).
-//! The orbitals are rotated as `C exp(κ)`, κ unpacked
-//! from the step the optimiser takes over the pairs.
+//! response through `fb-ci`'s sigma and RDMs ([`relaxed_hessian`]); and
+//! the two-step, state-averaged CASSCF loop over them ([`solve`]), its
+//! step `fb-orbital-opt`'s TRAH over the CI-relaxed Hessian. The orbitals
+//! are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes over
+//! the pairs.
 //!
-//! **It knows nothing of a step**: it takes device slices, the
-//! dimensions of the three spaces and, for the Fock, the manager and its
-//! active-space integrals, and for the relaxed Hessian the CI's sigmas,
-//! string sets and roots, and allocates nothing.
+//! **It knows nothing of a step of the run's graph**: it takes device
+//! slices, the dimensions of the three spaces and, for the Fock, the
+//! manager and its active-space integrals, and for the relaxed Hessian
+//! and the loop the CI's sigmas, string sets and roots, and allocates
+//! nothing: its scratch is the caller's lease, laid out in `mem_budget`.
 //! **One crate, not a module of a neighbour** (`docs/testing.md`,
 //! "Selection: the workspace graph is the selection graph"): it links,
 //! through `fb-core-gpu`, where `fb-core` beside it does not, and
@@ -28,6 +31,7 @@ pub mod hessian;
 pub mod orbital_pairs;
 pub mod relaxed_hessian;
 pub mod rotation;
+pub mod solve;
 
 use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
 

@@ -1,0 +1,1109 @@
+//! The two-step, state-averaged CASSCF loop on gpu0, over the SCF's
+//! `EriManager`: the port of `cpp-final:src/mcscf/solve` over
+//! `fb-orbital-opt`'s generalized TRAH in place of the C++ tree's own
+//! subspace code (`docs/casscf.md`, "The loop", "The step"). Each macro
+//! iteration, at the current C:
+//!
+//! 1. **The integrals**, [`EriManager::active_space`]: E_core, h_eff,
+//!    (tu|vw), ppaa and papa; h_eff and (tu|vw) read once into the sigma.
+//! 2. **The CI**, `fb_ci::solver`'s, warm-started from the last
+//!    iteration's roots, accepted or rejected (the first from the caller's
+//!    guess, or the solver's own), to the relative residual
+//!    `min(1e-8, 1e-4 ‖g‖²)` of the last iteration's ‖g‖, held at or above
+//!    [`ci_tolerance_for`]'s floor.
+//! 3. **The RDMs, the energy and the gradient** at the weights,
+//!    `fb_ci::rdm::rdm12` and [`fock::build`].
+//! 4. **Convergence**: |ΔE| < `conv_tol` over the last accepted iteration
+//!    and ‖g‖ < `conv_tol_grad`, so at least two iterations. Converged on a
+//!    CI looser than the floor, the CI is solved again at the same orbitals
+//!    to the floor, warm from its own roots, and the RDMs, the energy and
+//!    the gradient rebuilt over it ("The final CI"); still converged, the
+//!    loop returns, and otherwise goes on, the schedule at its floor.
+//! 5. **Rejection**: a rise of the weighted energy past 1e-11 hartree
+//!    over the last accepted iteration rejects the trial: C returns to the
+//!    accepted orbitals and the step is searched again in the same
+//!    subspace at [`SHRINK`] of its length ([`Trah::within`]), with no new
+//!    product.
+//! 6. **The step**: [`Trah::solve`] over [`RelaxedHessian`], H̃, the
+//!    gradient g and the preconditioner `1 / diag(H)`, |diag(H)| held off
+//!    zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
+//!    `C exp(κ(x))` ([`rotation::exp`]). An accepted trial sets the radius
+//!    by [`updated`] from the ratio of the actual change to the model's
+//!    `q`, which carries no factor: g and H̃ are the energy's own
+//!    derivatives in the packed pairs. A `q` under the rise's 1e-11 is the
+//!    energy's noise, and its ratio leaves the radius.
+//!
+//! The C++ loop's negative-curvature cut, its level shift and its
+//! persistent subspace are not ported (`docs/casscf.md`, "The step").
+//!
+//! **Its scratch is the caller's step scratch**, laid out by
+//! [`Spans::new`] in `mem_budget` and carved once a body
+//! ([`Spans::carve`]), the CI solver's, the CI response's and TRAH's among
+//! it; C, the CI vectors, the manager's scratch buffer, the two sigmas and
+//! the strings are the caller's.
+//!
+//! | C++ (`cpp-final:src/mcscf/solve`) | Rust |
+//! |---|---|
+//! | `solve` | [`Tenants::solve`], over [`Spans::carve`]'s tenants |
+//! | `solve_footprint` | [`Spans::new`], the layout `mem_budget` declares |
+//! | `Options`' `conv_tol`, `conv_tol_grad`, `max_cycle` | [`Options`], the C++ defaults |
+//! | `Options`' tuning (`energy_rise_tolerance`, `ci_loosest`, `ci_per_gradient`) | fixed at the C++ defaults |
+//! | `Options`' trust radius, `max_micro` and augmented-Hessian keys, the negative-curvature cut | `trah`'s own (`docs/casscf.md`, "The step") |
+//! | `ci_tolerance_for` | [`ci_tolerance_for`] |
+//! | `Iteration`, `Solution` | [`Iteration`], [`Solution`]; C and the CI vectors in the caller's buffers |
+//! | `DensityFitting`, the integral-direct and approximate-Hessian modes | not ported: the SCF's fitted manager alone (`docs/casscf.md`, "The decisions") |
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::solver::{Roots, Solver, Solving};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, fits_i32, le};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpans, updated};
+use fb_recipes::LinearOperator;
+
+use crate::OP_N;
+use crate::fock::{self, Matrices};
+use crate::hessian::{self, Hessian};
+use crate::orbital_pairs::Pairs;
+use crate::relaxed_hessian::{RelaxedHessian, Responding, Response};
+use crate::rotation;
+
+/// The GPU the loop runs on: the privileged one.
+const GPU0: usize = 0;
+
+/// A rise of the weighted energy past this, in hartree, rejects a trial:
+/// not 0, since near convergence the energy's own noise (the CI's
+/// residual, the fit's rounding) is about 1e-12.
+const ENERGY_RISE: f64 = 1e-11;
+
+/// The CI's loosest relative tolerance, and its share of the last ‖g‖².
+const CI_LOOSEST: f64 = 1e-8;
+const CI_PER_GRADIENT: f64 = 1e-4;
+
+/// The CI's own floor, its relative tolerance near convergence, which
+/// [`ci_tolerance_for`] tightens when `conv_tol_grad` asks.
+const CI_FLOOR: f64 = 1e-12;
+
+/// [`ci_tolerance_for`]: the CI's absolute residual held to this share of
+/// `conv_tol_grad`, and its relative tolerance never below the roundoff
+/// floor, where the Davidson still converges.
+const CI_PER_GRADIENT_BAR: f64 = 1e-2;
+const CI_ROUNDOFF: f64 = 1e-14;
+
+/// The CI's most Davidson iterations a solve, the C++ tree's.
+const CI_ITERATIONS: usize = 100;
+
+/// The preconditioner's denominator, |diag(H)|, held off zero at this.
+const DIAGONAL_FLOOR: f64 = 1e-8;
+
+/// What a solve stops at (`docs/casscf.md`, "Config"): the C++ tree's
+/// defaults.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// |ΔE| of the weighted energy over the last accepted iteration at
+    /// convergence, hartree.
+    pub conv_tol: f64,
+    /// ‖g‖ at convergence.
+    pub conv_tol_grad: f64,
+    /// Macro iterations, rejected ones included, before
+    /// `MaxIterationsExceeded`.
+    pub max_cycle: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            conv_tol: 1e-10,
+            conv_tol_grad: 1e-6,
+            max_cycle: 50,
+        }
+    }
+}
+
+/// What one macro iteration did.
+#[derive(Clone, Copy, Debug)]
+pub struct Iteration {
+    /// The weighted energy at this iteration's orbitals, hartree.
+    pub energy: f64,
+    /// `energy` less the last accepted iteration's; 0 for the first.
+    pub energy_change: f64,
+    /// ‖g‖ at this iteration's orbitals.
+    pub gradient_norm: f64,
+    /// The trust radius the step from here was taken in, or, rejected,
+    /// the one it was searched again in.
+    pub trust_radius: f64,
+    /// The CI's Davidson iterations, the final CI's added when it took
+    /// one.
+    pub ci_iterations: usize,
+    /// TRAH's micro-iterations of the step taken from here: 0 when
+    /// converged or rejected.
+    pub micro_iterations: usize,
+    /// The columns of H̃ applied for that step, each one J/K pass when
+    /// there is a core.
+    pub hessian_products: usize,
+    /// The manager's J/K passes in this iteration: the integrals', the
+    /// Fock's, H's diagonal's and the products'.
+    pub jk_passes: usize,
+    /// False when the energy rose past 1e-11 hartree over the last
+    /// accepted iteration and these orbitals were dropped.
+    pub accepted: bool,
+}
+
+/// A converged solve, on the host; C and the CI vectors are in the
+/// caller's buffers ([`Tenants::solve`]).
+#[derive(Clone, Debug)]
+pub struct Solution {
+    /// The roots at C: each energy, ⟨S²⟩, and the last solve's Davidson
+    /// iterations.
+    pub roots: Roots,
+    /// `Σ_r w_r E_r`, hartree.
+    pub energy: f64,
+    /// ‖g‖ at C, over the final CI.
+    pub gradient_norm: f64,
+    /// The weighted γ, `n_act × n_act`, `γ_tu` at `t + n_act u`.
+    pub gamma: Vec<f64>,
+    /// The weighted Γ, `n_act⁴`, `Γ_tuvw` at `t + n_act (u + n_act (v +
+    /// n_act w))`.
+    pub gamma2: Vec<f64>,
+    /// Each root's γ, root r at `[r n_act², (r + 1) n_act²)`.
+    pub root_gammas: Vec<f64>,
+    /// The weights the average was solved at, equal ones `1 / nroots`
+    /// exactly.
+    pub weights: Vec<f64>,
+    /// One record per macro iteration run.
+    pub iterations: Vec<Iteration>,
+}
+
+/// The floor of the CI's relative residual tolerance near convergence
+/// (`docs/casscf.md`, "The loop"): `tolerance`, the CI's
+/// own floor, tightened until the absolute residual it allows, about
+/// that times `max(1, |energy|)`, is 1e-2 of `conv_tol_grad`, and never
+/// below 1e-14 relative.
+///
+/// ```
+/// use fb_mcscf::solve::ci_tolerance_for;
+/// // The default conv_tol_grad leaves the CI's own floor.
+/// assert_eq!(ci_tolerance_for(1e-6, -76.0, 1e-12), 1e-12);
+/// // A tight one tightens it, to 1e-2 conv_tol_grad / |E|.
+/// let floor = ci_tolerance_for(1e-9, -100.0, 1e-12);
+/// assert!((floor - 1e-13).abs() < 1e-25);
+/// // And never below the roundoff floor.
+/// assert_eq!(ci_tolerance_for(1e-14, -100.0, 1e-12), 1e-14);
+/// ```
+#[must_use]
+pub fn ci_tolerance_for(conv_tol_grad: f64, energy: f64, tolerance: f64) -> f64 {
+    let scale = energy.abs().max(1.0);
+    tolerance.min(CI_ROUNDOFF.max(CI_PER_GRADIENT_BAR * conv_tol_grad / scale))
+}
+
+/// The weights of `n_roots` roots: `weights` when they are `n_roots`
+/// non-negative numbers summing to 1 within 1e-12, equal ones `1 /
+/// n_roots` when it is empty.
+///
+/// # Errors
+/// `InvalidConfig` for any other `weights`, naming them.
+fn resolved(weights: &[f64], n_roots: usize) -> Result<Vec<f64>> {
+    if weights.is_empty() {
+        #[allow(clippy::cast_precision_loss, reason = "a root count")]
+        let equal = 1.0 / n_roots as f64;
+        return Ok(std::iter::repeat_n(equal, n_roots).collect());
+    }
+    let sum: f64 = weights.iter().sum();
+    if weights.len() != n_roots
+        || weights.iter().any(|w| w.is_nan() || *w < 0.0)
+        || sum.is_nan()
+        || (sum - 1.0).abs() > 1e-12
+    {
+        return Err(Error::config(format!(
+            "mcscf: the weights {weights:?} are not {n_roots} non-negative numbers summing to 1 \
+             within 1e-12 (their sum is {sum})"
+        )));
+    }
+    Ok(weights.to_vec())
+}
+
+/// What a solve is over.
+#[derive(Clone, Copy)]
+struct Shape {
+    n_ao: usize,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    roots: usize,
+    /// A CI vector's length in the full layout.
+    dim: usize,
+    /// The packed pairs.
+    count: usize,
+}
+
+/// The loop's tenants of the caller's scratch, for `n_roots` roots over
+/// one sector: the one layout `mem_budget` declares and the body carves.
+pub struct Spans {
+    shape: Shape,
+    solver: Solver,
+    response: Response,
+    trah: TrahSpans,
+    c_accepted: Span<f64>,
+    start: Span<f64>,
+    integrals: Span<f64>,
+    ppaa: Span<f64>,
+    papa: Span<f64>,
+    gammas: Span<f64>,
+    fock_matrices: [Span<f64>; 4],
+    fock: Span<f64>,
+    store: Span<f64>,
+    inverse: Span<f64>,
+    kappa: Span<f64>,
+    exp: Span<f64>,
+    rotation: Span<f64>,
+    info: Span<i32>,
+    rdm: Span<f64>,
+    rdm1: Span<f64>,
+    root_gammas: Span<f64>,
+    h_slab: Span<f64>,
+    h_integrals: Span<f64>,
+    h_staging: Span<f64>,
+    h_hessian: Span<f64>,
+    h_fock: Span<f64>,
+    h_gradient: Span<f64>,
+    h_rotation: Span<f64>,
+    h_info: Span<i32>,
+    h_out: Span<f64>,
+    h_roots: Span<f64>,
+}
+
+impl Spans {
+    /// The loop's tenants after what `device` and `pinned` already hold,
+    /// for the `n_roots` lowest roots over `alpha` and `beta` through
+    /// `sigma`, at `n_mo` orbitals of which `n_core` core and `n_act`
+    /// active, over the manager of `dims`; `lwork` is `syevd`'s work at an
+    /// order. On gpu0, with L the full layout's length and P the pairs:
+    /// the accepted C (`n_ao n_mo`), the CI's start (`L n_roots`), the
+    /// active-space integrals (`n_act² + n_act⁴ + 2 n_mo² n_act²`), γ and
+    /// Γ, the Fock matrices and g (`3 n_mo² + P`) and [`fock::build`]'s
+    /// scratch, H's store ([`hessian::store_len`]), the preconditioner
+    /// (P), κ, exp(κ) and [`rotation::exp`]'s scratch and flag,
+    /// `rdm12`'s and the sigma's 1-RDM's scratch and each root's γ, then
+    /// [`Solver::new`]'s, [`Response::new`]'s for one column and
+    /// [`TrahSpans::new`]'s over P. Pinned: the manager call's slab
+    /// (`n_aux n_act n_mo`), the integrals' host end, the sigma's staging,
+    /// H's host ([`hessian::host_len`]), the energy's two sums, g, the
+    /// rotation's diagonals and flag, and the solution's read.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for no orbital pair to rotate, and
+    /// [`Pairs::new`]'s, [`Solver::new`]'s, [`TrahSpans::new`]'s and
+    /// `lwork`'s.
+    #[debug_requires(
+        le!(1, n_act) && eq!(alpha.n_orbitals(), n_act) && eq!(beta.n_orbitals(), n_act),
+        "an active orbital, which the strings span"
+    )]
+    pub fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        dims: &EriDims,
+        (sigma, alpha, beta): (&Sigma, &StringSet, &StringSet),
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        n_roots: usize,
+        mut lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        let count = Pairs::new(n_mo, n_core, n_act)?.count();
+        if count == 0 {
+            return Err(Error::config(format!(
+                "mcscf: {n_core} core and {n_act} active orbitals of {n_mo} leave no orbital \
+                 pair to rotate"
+            )));
+        }
+        let (n, m, a, r) = (dims.n_ao, n_mo, n_act, n_roots);
+        let dim = sigma.dim(CiLayout::Full);
+        let (a2, a4) = (a * a, a.pow(4));
+        let shape = Shape {
+            n_ao: n,
+            n_mo: m,
+            n_core,
+            n_act: a,
+            roots: r,
+            dim,
+            count,
+        };
+        let solver = Solver::new(device, pinned, sigma, (alpha, beta), r, &mut lwork)?;
+        let response = Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1));
+        let rotation = rotation::scratch_len(m, &mut lwork)?;
+        let trah = TrahSpans::new(device, pinned, count, &mut lwork)?;
+        Ok(Spans {
+            shape,
+            solver,
+            response,
+            trah,
+            c_accepted: device.span(n * m),
+            start: device.span(dim * r),
+            integrals: device.span(a2 + a4),
+            ppaa: device.span(m * m * a2),
+            papa: device.span(m * m * a2),
+            gammas: device.span(a2 + a4),
+            fock_matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
+            fock: device.span(fock::scratch_len(n, m, a)),
+            store: device.span(hessian::store_len(n, m, n_core, a)),
+            inverse: device.span(count),
+            kappa: device.span(m * m),
+            exp: device.span(m * m),
+            rotation: device.span(rotation),
+            info: device.span(1),
+            rdm: device.span(rdm::scratch_len(a, dim)),
+            rdm1: device.span(sigma.scratch_len(CiLayout::Full)),
+            root_gammas: device.span(r * a2),
+            h_slab: pinned.span(dims.n_aux * a * m),
+            h_integrals: pinned.span(a2 + a4),
+            h_staging: pinned.span(sigma.staging_len()),
+            h_hessian: pinned.span(hessian::host_len(m, n_core, a)),
+            h_fock: pinned.span(2),
+            h_gradient: pinned.span(count),
+            h_rotation: pinned.span(2 * m),
+            h_info: pinned.span(1),
+            h_out: pinned.span(a2 + a4),
+            h_roots: pinned.span(r * a2),
+        })
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one run.
+    #[must_use]
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Tenants<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        let pin = |span| Some(scratch.pinned(GPU0, span));
+        Tenants {
+            shape: self.shape,
+            solving: self.solver.carve(scratch),
+            responding: self.response.carve(scratch),
+            trah: self.trah.carve(scratch),
+            c_accepted: dev(self.c_accepted),
+            start: dev(self.start),
+            integrals: dev(self.integrals),
+            ppaa: dev(self.ppaa),
+            papa: dev(self.papa),
+            gammas: dev(self.gammas),
+            fock_matrices: self.fock_matrices.map(dev),
+            fock: dev(self.fock),
+            store: dev(self.store),
+            inverse: dev(self.inverse),
+            kappa: dev(self.kappa),
+            exp: dev(self.exp),
+            rotation: dev(self.rotation),
+            info: scratch.device(GPU0, self.info),
+            rdm: dev(self.rdm),
+            rdm1: dev(self.rdm1),
+            root_gammas: dev(self.root_gammas),
+            h_slab: scratch.pinned(GPU0, self.h_slab),
+            h_integrals: pin(self.h_integrals),
+            h_staging: pin(self.h_staging),
+            h_hessian: pin(self.h_hessian),
+            h_fock: pin(self.h_fock),
+            h_gradient: pin(self.h_gradient),
+            h_rotation: pin(self.h_rotation),
+            h_info: Some(scratch.pinned(GPU0, self.h_info)),
+            h_out: pin(self.h_out),
+            h_roots: pin(self.h_roots),
+        }
+    }
+}
+
+/// The loop's tenants for one body ([`Spans::carve`]): it solves as often
+/// as asked in them.
+pub struct Tenants<'a> {
+    shape: Shape,
+    solving: Solving<'a>,
+    responding: Responding<'a>,
+    trah: Trah<'a>,
+    c_accepted: DeviceScratch<'a, f64>,
+    start: DeviceScratch<'a, f64>,
+    integrals: DeviceScratch<'a, f64>,
+    ppaa: DeviceScratch<'a, f64>,
+    papa: DeviceScratch<'a, f64>,
+    /// γ, then Γ.
+    gammas: DeviceScratch<'a, f64>,
+    /// F^I, F^A, F and g.
+    fock_matrices: [DeviceScratch<'a, f64>; 4],
+    fock: DeviceScratch<'a, f64>,
+    store: DeviceScratch<'a, f64>,
+    inverse: DeviceScratch<'a, f64>,
+    kappa: DeviceScratch<'a, f64>,
+    exp: DeviceScratch<'a, f64>,
+    rotation: DeviceScratch<'a, f64>,
+    info: DeviceScratch<'a, i32>,
+    rdm: DeviceScratch<'a, f64>,
+    rdm1: DeviceScratch<'a, f64>,
+    root_gammas: DeviceScratch<'a, f64>,
+    h_slab: PinnedScratch<'a, f64>,
+    /// The host ends, home between reads; `None` once a read has failed,
+    /// which ends the tenants.
+    h_integrals: Option<PinnedScratch<'a, f64>>,
+    h_staging: Option<PinnedScratch<'a, f64>>,
+    h_hessian: Option<PinnedScratch<'a, f64>>,
+    h_fock: Option<PinnedScratch<'a, f64>>,
+    h_gradient: Option<PinnedScratch<'a, f64>>,
+    h_rotation: Option<PinnedScratch<'a, f64>>,
+    h_info: Option<PinnedScratch<'a, i32>>,
+    h_out: Option<PinnedScratch<'a, f64>>,
+    h_roots: Option<PinnedScratch<'a, f64>>,
+}
+
+/// What the manager and the CI a solve runs over are: the caller's, for
+/// the whole solve.
+struct Over<'o> {
+    manager: &'o EriManager,
+    dims: &'o EriDims,
+    basis: &'o BasisSet,
+    h: Part<'o, f64>,
+    e_nuc: f64,
+    sets: (&'o DeviceStringSet, &'o DeviceStringSet),
+    weights: &'o [f64],
+}
+
+/// A point's evaluation: the weighted energy, ‖g‖, the roots and the
+/// CI's iterations.
+struct Point {
+    energy: f64,
+    norm: f64,
+    roots: Roots,
+}
+
+/// Where a point's CI starts.
+enum Start<'g> {
+    /// The caller's guess, or the solver's own.
+    Guess(Option<Part<'g, f64>>),
+    /// The last roots.
+    Last,
+}
+
+/// Take a host end home, or panic naming it.
+fn home<T>(end: &mut Option<T>, what: &str) -> T {
+    end.take()
+        .unwrap_or_else(|| panic!("the {what}'s host end is home: no earlier read failed"))
+}
+
+impl Tenants<'_> {
+    /// The state-averaged CASSCF of the roots the tenants were laid out
+    /// for, over the manager `manager` of `dims` and `basis` (the SCF's,
+    /// its J/K passes over every GPU, with the GPU guards and the
+    /// manager's in `held`, as for [`EriManager::build_jk`], made at a
+    /// least holding [`EriManager::active_space_least`]'s and
+    /// `EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, ring))`),
+    /// from the orbitals in `c` (`n_ao × n_mo`, the core, the active space
+    /// and the virtuals), by the module's loop. `h` is the core
+    /// Hamiltonian on gpu0, `e_nuc` the nuclear repulsion, `work` the
+    /// manager call's scratch ([`EriManager::active_space_scratch`]);
+    /// `sigma` holds each iteration's H₀ and `response` each product's H′,
+    /// both over `alpha` and `beta`, the device copies of the sets the
+    /// tenants were laid out for. `weights` are the roots' (empty for
+    /// equal ones); `ci_guess`, the roots' block in the full layout,
+    /// starts the first CI in place of the solver's own guesses.
+    ///
+    /// On return `c` holds the solution's orbitals and `vectors` its CI
+    /// vectors, root r at `[r L, (r + 1) L)` in the full layout.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for weights that are not `n_roots` non-negative
+    /// numbers summing to 1 within 1e-12; `MaxIterationsExceeded` once
+    /// `options.max_cycle` macro iterations have run; and the first error
+    /// of the integrals, the CI, the Fock, the Hessians, TRAH or the
+    /// rotation, or of an enqueue or a read.
+    ///
+    /// # Panics
+    /// If an earlier solve's read failed, which took a host end with it;
+    /// and as [`EriManager::build_jk`], if the manager's state is held
+    /// elsewhere.
+    #[debug_requires(
+        eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(dims.n_ao, self.shape.n_ao),
+        "h is n_ao × n_ao over the AOs the tenants were laid out for"
+    )]
+    #[debug_requires(
+        eq!(c.len(), self.shape.n_ao * self.shape.n_mo)
+            && eq!(vectors.len(), self.shape.dim * self.shape.roots)
+            && ci_guess.as_ref().is_none_or(|g| g.len() == vectors.len()),
+        "C is n_ao × n_mo, and the vectors and a guess the roots' block"
+    )]
+    #[debug_requires(
+        fits_i32!(self.shape.n_ao.checked_mul(self.shape.n_mo)),
+        "C is a 32-bit extent"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager, the orbitals, the CI's sigmas and sets, the weights and the outputs"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the loop, step by step")]
+    pub fn solve(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (h, e_nuc, work): (Part<'_, f64>, f64, &mut DeviceBuf<u8>),
+        (sigma, response): (&mut Sigma, &mut Sigma),
+        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+        (weights, options): (&[f64], &Options),
+        ci_guess: Option<Part<'_, f64>>,
+        (c, vectors): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    ) -> Result<Solution> {
+        let s = self.shape;
+        let weights = resolved(weights, s.roots)?;
+        let over = Over {
+            manager,
+            dims,
+            basis,
+            h,
+            e_nuc,
+            sets: (alpha, beta),
+            weights: &weights,
+        };
+        let pairs = Pairs::new(s.n_mo, s.n_core, s.n_act)?;
+        let (n, m) = (s.n_ao, s.n_mo);
+
+        #[allow(clippy::disallowed_macros, reason = "one record a macro iteration")]
+        let mut iterations: Vec<Iteration> = vec![];
+        // The last accepted iteration's energy, and the step from it with
+        // the Davidson's eigenpair, which a rejection searches again.
+        let mut accepted: Option<f64> = None;
+        let mut step: Option<(Scaled, Newton)> = None;
+        let mut radius = INITIAL_RADIUS;
+        // The schedule's inputs: the last iteration's ‖g‖ and energy (0
+        // before the first, whose schedule is CI_LOOSEST anyway).
+        let (mut last_norm, mut last_energy) = (f64::INFINITY, 0.0);
+        let mut guess = ci_guess;
+        for cycle in 1..=options.max_cycle {
+            let passes = manager.passes();
+            // 1. The integrals at C, H₀ into the sigma.
+            let e_core = self.integrals(&over, held, &*c, work, sigma)?;
+
+            // 2.–3. The CI from the last roots, or the guess, then the RDMs,
+            // the energy and g.
+            let floor = |energy: f64| ci_tolerance_for(options.conv_tol_grad, energy, CI_FLOOR);
+            let tolerance =
+                floor(last_energy).max(CI_LOOSEST.min(CI_PER_GRADIENT * last_norm * last_norm));
+            let start = match cycle {
+                1 => Start::Guess(guess.take()),
+                _ => Start::Last,
+            };
+            let mut point =
+                self.point(&over, held, sigma, (&*c, e_core), tolerance, start, vectors)?;
+            let mut ci_iterations = point.roots.iterations;
+            let ci_floor = floor(if cycle == 1 {
+                point.energy
+            } else {
+                last_energy
+            });
+            let mut change = accepted.map_or(0.0, |e| point.energy - e);
+            let converged = |p: &Point, change: f64| {
+                accepted.is_some()
+                    && change.abs() < options.conv_tol
+                    && p.norm < options.conv_tol_grad
+            };
+            let mut done = converged(&point, change);
+            // The final CI: converged on a looser CI than the floor, the CI
+            // again at these orbitals to the floor, warm from these roots.
+            if done && tolerance > ci_floor {
+                let start = Start::Last;
+                point = self.point(&over, held, sigma, (&*c, e_core), ci_floor, start, vectors)?;
+                ci_iterations += point.roots.iterations;
+                change = accepted.map_or(0.0, |e| point.energy - e);
+                done = converged(&point, change);
+                log::debug!(
+                    "mcscf: macro {cycle}: the final CI from {tolerance:.1e} to {ci_floor:.1e}: \
+                     E {:.12} |g| {:.3e}",
+                    point.energy,
+                    point.norm
+                );
+            }
+            (last_norm, last_energy) = (point.norm, point.energy);
+            let mut record = Iteration {
+                energy: point.energy,
+                energy_change: change,
+                gradient_norm: point.norm,
+                trust_radius: radius,
+                ci_iterations,
+                micro_iterations: 0,
+                hessian_products: 0,
+                jk_passes: 0,
+                accepted: true,
+            };
+
+            // 5. A rise rejects the trial: the same subspace, shorter.
+            if let (false, Some(_), Some((s_last, newton))) = (done, accepted, step)
+                && change > ENERGY_RISE
+            {
+                radius = SHRINK * s_last.length;
+                let s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
+                step = Some((s_new, newton));
+                record.accepted = false;
+                record.trust_radius = radius;
+                record.jk_passes = manager.passes() - passes;
+                iterations.push(record);
+                log::info!(
+                    "mcscf: macro {cycle:3}  E = {:.12}  dE = {change:+.3e}  |g| = {:.3e}  \
+                     rejected; the step searched again in the trust radius {radius:.3e}",
+                    point.energy,
+                    point.norm
+                );
+                self.rotate(held, &pairs, (n, m), s_new.t, c)?;
+                continue;
+            }
+            // A ratio of two changes at the energy's noise is noise, and
+            // leaves the radius: near convergence it would shrink the radius
+            // to a step whose length is itself at rounding.
+            if let (Some(_), Some((s_last, _))) = (accepted, step)
+                && s_last.predicted.abs() > ENERGY_RISE
+            {
+                let ratio = change / s_last.predicted;
+                radius = updated(radius, &s_last, ratio);
+                record.trust_radius = radius;
+            }
+            accepted = Some(point.energy);
+            if done {
+                record.jk_passes = manager.passes() - passes;
+                iterations.push(record);
+                log::info!(
+                    "mcscf: converged in {cycle} macro iterations: E = {:.12}  |g| = {:.3e}",
+                    point.energy,
+                    point.norm
+                );
+                return self.solution(
+                    held,
+                    sigma,
+                    (alpha, beta),
+                    point,
+                    weights,
+                    iterations,
+                    vectors,
+                );
+            }
+            held.gpu(GPU0)
+                .stream()
+                .copy_device(&mut self.c_accepted, &part(&*c, 0, n * m))?;
+
+            // 6. The step over H̃ at C, and the trial C exp(κ(x)).
+            let (newton, products) =
+                self.newton(&over, held, (&*sigma, response), (&*c, &point), &*vectors)?;
+            let s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
+            step = Some((s_new, newton));
+            record.micro_iterations = newton.micro;
+            record.hessian_products = products;
+            record.jk_passes = manager.passes() - passes;
+            iterations.push(record);
+            log::info!(
+                "mcscf: macro {cycle:3}  E = {:.12}  dE = {change:+.3e}  |g| = {:.3e}  ci {}  \
+                 micro {}  Hx {products}  step {:.3e} in {radius:.3e}, predicting {:+.3e}",
+                point.energy,
+                point.norm,
+                ci_iterations,
+                newton.micro,
+                s_new.length,
+                s_new.predicted
+            );
+            self.rotate(held, &pairs, (n, m), s_new.t, c)?;
+        }
+        Err(Error::max_iterations_exceeded(format!(
+            "mcscf: not converged in {} macro iterations (the last |g| {last_norm:.3e})",
+            options.max_cycle
+        )))
+    }
+
+    /// The active-space integrals at `c` into the tenants, and h_eff and
+    /// (tu|vw) read once into `sigma`; E_core.
+    fn integrals(
+        &mut self,
+        over: &Over<'_>,
+        held: &mut Held<'_>,
+        c: &impl DeviceSlice<f64>,
+        work: &mut DeviceBuf<u8>,
+        sigma: &mut Sigma,
+    ) -> Result<f64> {
+        let s = self.shape;
+        let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
+        let (a2, a4) = (a * a, a.pow(4));
+        let e_core = {
+            let (h_eff, eri) = split_at_mut(&mut self.integrals, a2);
+            let mut into = ActiveSpaceInto {
+                h_eff,
+                eri,
+                ppaa: part_mut(&mut self.ppaa, 0, m * m * a2),
+                papa: part_mut(&mut self.papa, 0, m * m * a2),
+            };
+            over.manager.active_space(
+                over.dims,
+                over.basis,
+                held,
+                (over.h, part(c, 0, n * m), m),
+                (s.n_core, a),
+                over.e_nuc,
+                (work, &mut self.h_slab),
+                &mut into,
+            )?
+        };
+        // (tu|vw) column-major is its row-major (wv|ut), the same element
+        // by the 8-fold symmetry, and h_eff is symmetric.
+        let stream = held.gpu(GPU0).stream();
+        let host = home(&mut self.h_integrals, "integrals");
+        let host = turn_read!(stream.download(host, &part(&self.integrals, 0, a2 + a4))?)?;
+        let (h_eff, eri) = host.split_at(a2);
+        let staging = home(&mut self.h_staging, "staging");
+        let staging = turn_read!(sigma.set_integrals(stream, e_core, h_eff, eri, staging)?)?;
+        self.h_staging = Some(staging);
+        self.h_integrals = Some(host);
+        Ok(e_core)
+    }
+
+    /// The CI at `c` to `tolerance` from `start` into `vectors`, then the
+    /// weighted RDMs, the Fock matrices, the energy and g, and ‖g‖ read.
+    /// [`Start::Last`] copies the roots in `vectors` into the start's
+    /// tenant first.
+    #[allow(clippy::too_many_arguments, reason = "the point and its CI")]
+    fn point(
+        &mut self,
+        over: &Over<'_>,
+        held: &mut Held<'_>,
+        sigma: &Sigma,
+        (c, e_core): (&impl DeviceSlice<f64>, f64),
+        tolerance: f64,
+        start: Start<'_>,
+        vectors: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Point> {
+        let s = self.shape;
+        let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
+        let block = s.dim * s.roots;
+        let Tenants {
+            solving,
+            start: last,
+            integrals,
+            ppaa,
+            papa,
+            gammas,
+            fock_matrices,
+            fock,
+            rdm,
+            h_fock,
+            h_gradient,
+            ..
+        } = self;
+        let start = match start {
+            Start::Guess(guess) => guess,
+            Start::Last => {
+                (held.gpu(GPU0).stream()).copy_device(last, &part(&*vectors, 0, block))?;
+                Some(part(&*last, 0, block))
+            }
+        };
+        let roots = solving.solve(
+            held,
+            sigma,
+            over.sets,
+            (tolerance, CI_ITERATIONS),
+            start,
+            &mut part_mut(vectors, 0, block),
+        )?;
+        let (mut gamma, mut gamma2) = split_at_mut(gammas, a * a);
+        rdm::rdm12(
+            held.gpu(GPU0),
+            over.sets,
+            CiLayout::Full,
+            over.weights,
+            &part(&*vectors, 0, block),
+            &mut gamma,
+            &mut gamma2,
+            rdm,
+        )?;
+        let into = active_space_into((integrals, ppaa, papa), m, a);
+        let mut matrices = matrices(fock_matrices, m, s.count);
+        let (energy, host) = fock::build(
+            over.manager,
+            (over.dims, over.basis),
+            held,
+            (over.h, part(c, 0, n * m), m),
+            (s.n_core, a),
+            (e_core, &into),
+            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+            (fock, home(h_fock, "energy")),
+            &mut matrices,
+        )?;
+        *h_fock = Some(host);
+        let g = home(h_gradient, "gradient");
+        let g = turn_read!(held.gpu(GPU0).stream().download(g, &matrices.gradient)?)?;
+        let norm = g.iter().map(|x| x * x).sum::<f64>().sqrt();
+        *h_gradient = Some(g);
+        Ok(Point {
+            energy,
+            norm,
+            roots,
+        })
+    }
+
+    /// TRAH's macro-iteration at `c`: H at the point and its diagonal, the
+    /// preconditioner uploaded, H̃ over the roots in `vectors`, and the
+    /// Davidson over its augmented Hessian; the eigenpair and the columns
+    /// of H̃ applied.
+    fn newton(
+        &mut self,
+        over: &Over<'_>,
+        held: &mut Held<'_>,
+        (sigma, response): (&Sigma, &mut Sigma),
+        (c, point): (&impl DeviceSlice<f64>, &Point),
+        vectors: &impl DeviceSlice<f64>,
+    ) -> Result<(Newton, usize)> {
+        let s = self.shape;
+        let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
+        let (a2, a4) = (a * a, a.pow(4));
+        let block = s.dim * s.roots;
+        let Tenants {
+            responding,
+            trah,
+            integrals,
+            ppaa,
+            papa,
+            gammas,
+            fock_matrices,
+            store,
+            inverse,
+            h_hessian,
+            h_gradient,
+            ..
+        } = self;
+        let into = active_space_into((integrals, ppaa, papa), m, a);
+        let fock = matrices(fock_matrices, m, s.count);
+        let (hessian, host) = Hessian::new(
+            over.manager,
+            (over.dims, over.basis),
+            held,
+            (over.h, part(c, 0, n * m), m),
+            (s.n_core, a),
+            &into,
+            (part(&*gammas, 0, a2), part(&*gammas, a2, a4)),
+            &fock,
+            (store, home(h_hessian, "Hessian")),
+        )?;
+        // 1 / diag(H), |diag(H)| held off zero, uploaded through g's end.
+        let mut up = home(h_gradient, "gradient");
+        for (to, d) in up.iter_mut().zip(&host[..s.count]) {
+            *to = 1.0 / d.abs().max(DIAGONAL_FLOOR).copysign(*d);
+        }
+        *h_hessian = Some(host);
+        let stream = held.gpu(GPU0).stream();
+        *h_gradient = Some(turn_read!(stream.upload(inverse, up)?)?);
+        let mut relaxed = RelaxedHessian::new(
+            hessian,
+            held,
+            (sigma, response),
+            over.sets,
+            (&point.roots.energies, over.weights, part(vectors, 0, block)),
+            (
+                part(&fock.inactive, 0, m * m),
+                part(&into.ppaa, 0, m * m * a2),
+                part(&into.papa, 0, m * m * a2),
+            ),
+            responding,
+        )?;
+        let mut products = 0;
+        let mut counted = |held: &mut Held<'_>,
+                           columns: &[usize],
+                           input: &Part<'_, f64>,
+                           output: &mut PartMut<'_, f64>,
+                           fp32: bool| {
+            products += columns.len();
+            relaxed.apply(held, columns, input, output, fp32)
+        };
+        let gradient = part(&fock.gradient, 0, s.count);
+        let newton = trah.solve(
+            held,
+            "mcscf: TRAH",
+            &mut counted,
+            (&gradient, &part(&*inverse, 0, s.count)),
+            point.norm,
+        )?;
+        Ok((newton, products))
+    }
+
+    /// `c = C_accepted exp(κ(t u))`, u the tail of TRAH's Ritz vector.
+    fn rotate(
+        &mut self,
+        held: &mut Held<'_>,
+        pairs: &Pairs,
+        (n, m): (usize, usize),
+        t: f64,
+        c: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let gpu = held.gpu(GPU0);
+        // In range: `Pairs::new`'s n_mo² and C's contract.
+        let (ni, mi) = (n as i32, m as i32);
+        let Tenants {
+            trah,
+            c_accepted,
+            kappa,
+            exp,
+            rotation: scratch,
+            info,
+            h_rotation,
+            h_info,
+            ..
+        } = self;
+        // κ(u) into exp's tenant, then t κ(u) into κ's.
+        pairs.unpack(gpu, &part(&trah.vectors, 1, pairs.count()), exp)?;
+        gpu.geam(OP_N, OP_N, mi, mi, t, &*exp, mi, 0.0, &*exp, mi, kappa, mi)?;
+        let (up, flag) = rotation::exp(
+            gpu,
+            m,
+            &*kappa,
+            scratch,
+            info,
+            home(h_rotation, "rotation"),
+            home(h_info, "rotation flag"),
+            exp,
+        )?;
+        *h_info = Some(flag);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            mi,
+            mi,
+            1.0,
+            &*c_accepted,
+            ni,
+            &*exp,
+            mi,
+            0.0,
+            &mut part_mut(c, 0, n * m),
+            ni,
+        )?;
+        *h_rotation = Some(turn_read!(up)?);
+        Ok(())
+    }
+
+    /// The solution at a converged point: each root's γ, and the weighted
+    /// γ and Γ, read in one wait.
+    #[allow(clippy::too_many_arguments, reason = "the point and its record")]
+    fn solution(
+        &mut self,
+        held: &mut Held<'_>,
+        sigma: &Sigma,
+        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+        point: Point,
+        weights: Vec<f64>,
+        iterations: Vec<Iteration>,
+        vectors: &impl DeviceSlice<f64>,
+    ) -> Result<Solution> {
+        let s = self.shape;
+        let (a, r, dim) = (s.n_act, s.roots, s.dim);
+        let (a2, a4) = (a * a, a.pow(4));
+        let gpu = held.gpu(GPU0);
+        for root in 0..r {
+            sigma.rdm1(
+                gpu,
+                alpha,
+                beta,
+                CiLayout::Full,
+                &part(vectors, root * dim, dim),
+                &mut part_mut(&mut self.root_gammas, root * a2, a2),
+                &mut self.rdm1,
+            )?;
+        }
+        let on = gpu.stream();
+        let out = home(&mut self.h_out, "solution");
+        let roots = home(&mut self.h_roots, "roots' γ");
+        let read = on
+            .download(out, &part(&self.gammas, 0, a2 + a4))?
+            .join(on.download(roots, &part(&self.root_gammas, 0, r * a2))?)?;
+        let (out, roots) = turn_read!(read)?;
+        let solution = Solution {
+            roots: point.roots,
+            energy: point.energy,
+            gradient_norm: point.norm,
+            gamma: out[..a2].to_vec(),
+            gamma2: out[a2..a2 + a4].to_vec(),
+            root_gammas: roots[..r * a2].to_vec(),
+            weights,
+            iterations,
+        };
+        self.h_out = Some(out);
+        self.h_roots = Some(roots);
+        Ok(solution)
+    }
+}
+
+/// The integrals' tenants as [`EriManager::active_space`] takes and
+/// leaves them.
+fn active_space_into<'t>(
+    (integrals, ppaa, papa): (
+        &'t mut DeviceScratch<'_, f64>,
+        &'t mut DeviceScratch<'_, f64>,
+        &'t mut DeviceScratch<'_, f64>,
+    ),
+    m: usize,
+    a: usize,
+) -> ActiveSpaceInto<'t> {
+    let (h_eff, rest) = split_at_mut(integrals, a * a);
+    ActiveSpaceInto {
+        h_eff,
+        eri: rest,
+        ppaa: part_mut(ppaa, 0, m * m * a * a),
+        papa: part_mut(papa, 0, m * m * a * a),
+    }
+}
+
+/// F^I, F^A, F and g over their tenants.
+fn matrices<'t>(t: &'t mut [DeviceScratch<'_, f64>; 4], m: usize, count: usize) -> Matrices<'t> {
+    let [inactive, active, generalized, gradient] = t;
+    Matrices {
+        inactive: part_mut(inactive, 0, m * m),
+        active: part_mut(active, 0, m * m),
+        generalized: part_mut(generalized, 0, m * m),
+        gradient: part_mut(gradient, 0, count),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fb_core::error_handling::ErrorKind;
+
+    /// Weights are refused unless `n_roots` non-negative numbers summing to
+    /// 1 within 1e-12, each refusal `InvalidConfig` naming them; empty is
+    /// equal ones, `1 / n_roots` exactly.
+    #[test]
+    fn the_weights_are_refused_unless_an_average() {
+        assert_eq!(resolved(&[], 3).unwrap(), [1.0 / 3.0; 3]);
+        assert_eq!(resolved(&[0.7, 0.3], 2).unwrap(), [0.7, 0.3]);
+        assert_eq!(resolved(&[1.0, 0.0], 2).unwrap(), [1.0, 0.0]);
+        assert!(resolved(&[0.5, 0.5 + 0.5e-12], 2).is_ok());
+        for (weights, roots) in [
+            (&[0.5, 0.5][..], 3),
+            (&[1.0][..], 2),
+            (&[1.2, -0.2][..], 2),
+            (&[0.5, 0.5 + 2e-12][..], 2),
+            (&[f64::NAN, 1.0][..], 2),
+        ] {
+            let e = resolved(weights, roots).expect_err("refused");
+            assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
+            assert!(e.message.contains("weights"), "{e}");
+        }
+    }
+
+    /// The CI's floor: the CI's own at the default `conv_tol_grad`,
+    /// tightened to 1e-2 `conv_tol_grad` over max(1, |E|) under it, and
+    /// never below 1e-14.
+    #[test]
+    fn the_ci_floor_follows_conv_tol_grad() {
+        assert_eq!(ci_tolerance_for(1e-6, -76.0, CI_FLOOR), CI_FLOOR);
+        let floor = ci_tolerance_for(1e-9, -100.0, CI_FLOOR);
+        assert!((floor - 1e-13).abs() <= 1e-28, "{floor:e}");
+        assert!((ci_tolerance_for(1e-9, 0.5, CI_FLOOR) - 1e-11_f64.min(CI_FLOOR)).abs() <= 0.0);
+        assert_eq!(ci_tolerance_for(1e-14, -100.0, CI_FLOOR), CI_ROUNDOFF);
+    }
+}

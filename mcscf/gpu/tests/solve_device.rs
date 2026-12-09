@@ -1,0 +1,759 @@
+//! `fb_mcscf::solve` (tier 4): the state-averaged DF-CASSCF of each
+//! closed-shell case of `casscf_df.json` (carried from
+//! `cpp-final:test/gtest/data/casscf/`), from the start orbitals
+//! `tools/emit/casscf_reference.py` commits (the exact RHF's, picked by
+//! index, as frontier orbitals or by AVAS; `casscf_start.json`), over the
+//! tree's cc-pVDZ-JKFIT. The plan is `relaxed_hessian_device.rs`'s: a step
+//! that builds the manager's B, and a step that runs the loop and then,
+//! at the solution's orbitals and with its CI, rebuilds the integrals, the
+//! weighted RDMs and the Fock from scratch.
+//!
+//! - **The weighted energy against PySCF's DF-CASSCF at 1e-8 hartree**
+//!   (`docs/casscf.md`, "The bars"): `cpp-final:test/gtest/
+//!   mcscf_solve_gpu.cpp`'s bar, over PySCF's own 1e-9 agreement of
+//!   `mc1step` and `mc2step`; the energy is quadratic in the orbitals'
+//!   error, so at ‖g‖ under `CONV_TOL_GRAD` it is off by about ‖g‖² over
+//!   H̃'s least eigenvalue, far under it.
+//! - **Each root's energy at 1e-8 too**: first order in the orbitals'
+//!   error, ‖g‖ over H̃'s least eigenvalue, so the solve runs at
+//!   `conv_tol_grad` 1e-9 (`docs/casscf.md`, "Config"); each ⟨S²⟩ S(S+1)
+//!   within the CI's own 1e-6.
+//! - **‖g‖ under `conv_tol_grad`, recomputed over the final CI**: the
+//!   integrals, `rdm12` of the solution's roots and the Fock at its C,
+//!   nothing of the loop's, and the energy with it at 1e-10, the CI's
+//!   floor's second-order part.
+//! - **The record**: each root's γ sums at the weights to the weighted γ
+//!   (1e-10), no accepted iteration rises past the loop's 1e-11, and every
+//!   rejected one did. The macro iterations, the products and the passes
+//!   are printed beside the C++ tree's, not gated (`docs/casscf.md`,
+//!   "Measured").
+//!
+//! `h2o_631g` is the fast case; the rest are slow ones, which return at
+//! once under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow
+//! cases").
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::solve::{Options, Solution, Spans};
+
+/// The weighted energy and each root's against PySCF's, hartree.
+const ENERGY_BAR: f64 = 1e-8;
+/// The loop's convergence: at 1e-9 a root's energy is good to ~1e-8.
+const CONV_TOL_GRAD: f64 = 1e-9;
+/// The recomputed energy against the loop's, and γ's sum against the
+/// weighted γ.
+const REBUILT_BAR: f64 = 1e-10;
+/// ⟨S²⟩ against S(S+1): the CI's own slack.
+const SPIN_BAR: f64 = 1e-6;
+/// The loop's own: a rise under it is noise, not a rejection.
+const ENERGY_RISE: f64 = 1e-11;
+/// The ring of the manager's passes.
+const RING: usize = 2;
+
+/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
+/// non-empty and not starting with `0`, as `FBF_SKIP_IF_FAST_TESTS` reads it.
+fn fast_tests() -> bool {
+    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+fn json(file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(data().join(file)).expect(file)).expect(file)
+}
+
+fn floats(v: &serde_json::Value) -> Vec<f64> {
+    (v.as_array().expect("numbers").iter())
+        .map(|x| x.as_f64().expect("a number"))
+        .collect()
+}
+
+/// One case: the fixture's record and the committed start.
+struct Case {
+    molecule: Molecule,
+    basis: String,
+    weights: Vec<f64>,
+    /// PySCF's DF-CASSCF: the weighted energy and each root's.
+    energy: f64,
+    energies: Vec<f64>,
+    c: Vec<f64>,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    electrons: (usize, usize),
+}
+
+fn case(name: &str) -> Case {
+    let fixture = json("casscf_df.json");
+    let entry = (fixture["cases"].as_array().expect("cases").iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let start = &json("casscf_start.json")["cases"][name];
+    assert_eq!(entry["aux_basis"]["name"], "cc-pVDZ-JKFIT");
+    let atoms = (entry["atoms"].as_array().expect("atoms").iter())
+        .map(|a| {
+            let at = floats(&a["coord"]);
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect();
+    let size = |key: &str| start[key].as_u64().expect("a size") as usize;
+    let nelec = floats(&start["nelec"]);
+    let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
+        .expect("the orbitals")
+        .data;
+    Case {
+        molecule: Molecule::new(atoms, 0, 1),
+        basis: entry["basis"].as_str().expect("a basis").to_owned(),
+        weights: floats(&entry["weights"]),
+        energy: entry["casscf"]["energy"].as_f64().expect("the energy"),
+        energies: floats(&entry["casscf"]["energies"]),
+        c,
+        n_mo: size("nmo"),
+        n_core: size("ncore"),
+        n_act: size("ncas"),
+        electrons: (nelec[0] as usize, nelec[1] as usize),
+    }
+}
+
+/// What every step of the plan reads.
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    /// `T + V`, square.
+    h: Vec<f64>,
+    e_nuc: f64,
+    case: Case,
+    alpha: StringSet,
+    beta: StringSet,
+    /// syevd's work at n_mo, the rotation's, queried on gpu0 before the
+    /// plan.
+    lwork: usize,
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    solve: Slot<SolveOutput>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// The manager's lock and every GPU's.
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let demand = budget.demand();
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            RING,
+            None,
+            (0.0, false, false),
+            (demand.device, demand.pinned),
+            budget,
+        );
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn compute(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The solve's buffers on gpu0, its scratch's layout, the rebuild's
+/// buffers, and what it read back.
+struct SolveOutput {
+    c: DeviceBuf<f64>,
+    h: DeviceBuf<f64>,
+    vectors: DeviceBuf<f64>,
+    work: DeviceBuf<u8>,
+    sets: (DeviceStringSet, DeviceStringSet),
+    sigma: Sigma,
+    response: Sigma,
+    spans: Option<Spans>,
+    // The rebuild at the solution.
+    h_eff: DeviceBuf<f64>,
+    eri: DeviceBuf<f64>,
+    ppaa: DeviceBuf<f64>,
+    papa: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    matrices: [DeviceBuf<f64>; 4],
+    fock_scratch: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+    slab: Vec<f64>,
+    solution: Option<Solution>,
+    /// The rebuild's energy and ‖g‖, and the solve's seconds.
+    rebuilt: (f64, f64),
+    seconds: f64,
+}
+
+/// Upload `host` into the head of `device` through `staging`.
+fn upload(
+    held: &mut Held<'_>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+    mut staging: PinnedBuf<f64>,
+) -> Result<PinnedBuf<f64>> {
+    staging[..host.len()].copy_from_slice(host);
+    held.gpu(0)
+        .stream()
+        .upload(&mut part_mut(device, 0, host.len()), staging)?
+        .sync()
+}
+
+/// Download the head `len` of `device` through `staging`.
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    len: usize,
+    staging: PinnedBuf<f64>,
+) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
+    let staging = held
+        .gpu(0)
+        .stream()
+        .download(staging, &part(device, 0, len))?
+        .sync()?;
+    Ok((staging[..len].to_vec(), staging))
+}
+
+#[derive(Clone, Copy)]
+struct SolveS;
+
+impl SolveS {
+    fn spans(s: &Shared, sigma: &Sigma, (device, pinned): (&mut Layout, &mut Layout)) -> Spans {
+        let r = &s.case;
+        Spans::new(
+            device,
+            pinned,
+            &s.dims,
+            (sigma, &s.alpha, &s.beta),
+            (r.n_mo, r.n_core, r.n_act),
+            r.weights.len(),
+            |order| match order == r.n_mo {
+                true => Ok(s.lwork),
+                false => Err(Error::config(format!("no syevd at order {order}"))),
+            },
+        )
+        .expect("the layout")
+    }
+}
+
+impl Step<Run> for SolveS {
+    const NAME: &'static str = "solve";
+    type Output = SolveOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<SolveOutput> {
+        &bus.solve
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let r = &s.case;
+        let integrals = EriManager::active_space_least(&s.dims, (r.n_mo, r.n_act), RING);
+        let pass = EriManager::jk_least(&s.dims, (Some(r.n_core + r.n_act), 1), (2, RING));
+        on.bytes(EriS, integrals.0.max(pass.0), integrals.1.max(pass.1));
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<SolveOutput> {
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let r = &s.case;
+        let (m, a, roots) = (r.n_mo, r.n_act, r.weights.len());
+        let count = Pairs::new(m, r.n_core, a)?.count();
+        let sigma = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
+        let response = Sigma::new(budget, 0, &s.alpha, &s.beta)?;
+        let dim = sigma.dim(CiLayout::Full);
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let spans = Self::spans(s, &sigma, (&mut device, &mut pinned));
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        Ok(SolveOutput {
+            c: budget.device(0, n * m),
+            h: budget.device(0, n * n),
+            vectors: budget.device(0, dim * roots),
+            work: budget.device(0, EriManager::active_space_scratch(&s.dims, (m, a))),
+            sets: (
+                DeviceStringSet::new(budget, 0, &s.alpha),
+                DeviceStringSet::new(budget, 0, &s.beta),
+            ),
+            h_eff: budget.device(0, a * a),
+            eri: budget.device(0, a.pow(4)),
+            ppaa: budget.device(0, m * m * a * a),
+            papa: budget.device(0, m * m * a * a),
+            gamma: budget.device(0, a * a),
+            gamma2: budget.device(0, a.pow(4)),
+            matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
+            fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
+            rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            staging: Some(budget.pinned(0, [n * m, n * n, count, 2].into_iter().max().unwrap())),
+            strings_staging: Some(budget.pinned(0, strings)),
+            slab: vec![f64::NAN; q * a * m],
+            sigma,
+            response,
+            spans: Some(spans),
+            solution: None,
+            rebuilt: (f64::NAN, f64::NAN),
+            seconds: 0.0,
+        })
+    }
+
+    fn compute(
+        out: &mut SolveOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = &s.case;
+        let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
+        let count = Pairs::new(m, r.n_core, a)?.count();
+        let dim = out.sigma.dim(CiLayout::Full);
+        let block = dim * r.weights.len();
+        let manager = &view.read(EriS).manager;
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [(&mut out.sets.0, &s.alpha), (&mut out.sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload(held, &r.c, &mut out.c, staging)?;
+
+        let mut tenants = out.spans.take().expect("the layout is home").carve(lease);
+        let options = Options {
+            conv_tol_grad: CONV_TOL_GRAD,
+            ..Options::default()
+        };
+        let started = Instant::now();
+        let solution = tenants.solve(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&out.h, 0, n * n), s.e_nuc, &mut out.work),
+            (&mut out.sigma, &mut out.response),
+            (&out.sets.0, &out.sets.1),
+            (&r.weights, &options),
+            None,
+            (&mut out.c, &mut out.vectors),
+        )?;
+        out.seconds = started.elapsed().as_secs_f64();
+
+        // The rebuild at the solution's C with its CI, nothing of the loop's.
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(&mut out.h_eff, 0, a * a),
+            eri: part_mut(&mut out.eri, 0, a.pow(4)),
+            ppaa: part_mut(&mut out.ppaa, 0, m * m * a * a),
+            papa: part_mut(&mut out.papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+            (r.n_core, a),
+            s.e_nuc,
+            (&mut out.work, &mut out.slab),
+            &mut into,
+        )?;
+        let len = out.rdm_scratch.len();
+        rdm::rdm12(
+            held.gpu(0),
+            (&out.sets.0, &out.sets.1),
+            CiLayout::Full,
+            &solution.weights,
+            &part(&out.vectors, 0, block),
+            &mut part_mut(&mut out.gamma, 0, a * a),
+            &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+            &mut part_mut(&mut out.rdm_scratch, 0, len),
+        )?;
+        let [inactive, active, generalized, gradient] = &mut out.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let energy;
+        (energy, staging) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+            (r.n_core, a),
+            (e_core, &into),
+            (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+            (&mut out.fock_scratch, staging),
+            &mut matrices,
+        )?;
+        let g;
+        (g, staging) = download(held, &out.matrices[3], count, staging)?;
+        out.rebuilt = (energy, g.iter().map(|x| x * x).sum::<f64>().sqrt());
+        out.staging = Some(staging);
+        out.solution = Some(solution);
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The plan of `name` on gpu0, budgeted and run.
+fn run(name: &str) -> Plan<Run> {
+    fb_core_gpu::check_library().unwrap();
+    let case = case(name);
+    let place =
+        |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&case.molecule).unwrap();
+    let basis = place(fb_io::basis::resolve_basis(&case.basis).unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (n, q) = (dims.n_ao, dims.n_aux);
+    assert_eq!(n * case.n_mo, case.c.len(), "{name}: C is n_ao × n_mo");
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
+    let charges = fb_integrals_host::v_potential_en::point_charges(&case.molecule);
+    let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
+    // Both are the packed lower triangle, row p's columns `q <= p` at
+    // `p (p + 1) / 2 + q`, as the metric's.
+    let mut h = vec![0.0; n * n];
+    for p in 0..n {
+        for r in 0..=p {
+            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
+            h[p + n * r] = v;
+            h[r + n * p] = v;
+        }
+    }
+    let e_nuc = nuclear_repulsion_energy(&case.molecule);
+    let alpha = StringSet::new(case.n_act, case.electrons.0).unwrap();
+    let beta = StringSet::new(case.n_act, case.electrons.1).unwrap();
+    let lwork = {
+        let gpu = GpuResources::new(0, 0);
+        let gpu = gpu.lock().unwrap();
+        gpu.syevd_lwork(case.n_mo).unwrap()
+    };
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            h,
+            e_nuc,
+            case,
+            alpha,
+            beta,
+            lwork,
+        },
+        eri: Slot::new(),
+        solve: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(SolveS);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan
+}
+
+/// Every check of one case's solve (the module's list), and its table row.
+fn check(name: &str) {
+    let plan = run(name);
+    let r = &plan.bus().shared.case;
+    let out = plan.output(SolveS);
+    let sol = out.solution.as_ref().expect("the solution");
+    let macro_iterations = sol.iterations.len();
+    let products: usize = sol.iterations.iter().map(|i| i.hessian_products).sum();
+    let passes: usize = sol.iterations.iter().map(|i| i.jk_passes).sum();
+    println!(
+        "{name}: {macro_iterations} macro iterations, {products} Hessian products, {passes} J/K \
+         passes, {:.2} s",
+        out.seconds
+    );
+    for (k, it) in sol.iterations.iter().enumerate() {
+        println!(
+            "{name}   {:2} E {:.12} dE {:+.3e} |g| {:.3e} radius {:.3e} ci {:3} micro {:2} Hx \
+             {:3} jk {:3}{}",
+            k + 1,
+            it.energy,
+            it.energy_change,
+            it.gradient_norm,
+            it.trust_radius,
+            it.ci_iterations,
+            it.micro_iterations,
+            it.hessian_products,
+            it.jk_passes,
+            if it.accepted { "" } else { " rejected" }
+        );
+    }
+
+    // The weighted energy and each root's against PySCF's.
+    let off = (sol.energy - r.energy).abs();
+    println!(
+        "{name}: E {:.12} against {:.12}, off {off:.2e}",
+        sol.energy, r.energy
+    );
+    assert!(
+        off <= ENERGY_BAR,
+        "{name}: the weighted energy is off by {off:e}"
+    );
+    let (na, nb) = r.electrons;
+    let two_s = (na - nb) as f64;
+    let target = 0.25 * two_s * (two_s + 2.0);
+    let mut weighted = 0.0;
+    for (root, (e, want)) in sol.roots.energies.iter().zip(&r.energies).enumerate() {
+        let off = (e - want).abs();
+        println!("{name} root {root}: E {e:.12}, off {off:.2e}");
+        assert!(off <= ENERGY_BAR, "{name} root {root} is off by {off:e}");
+        let s2 = sol.roots.spin_squares[root];
+        assert!(
+            (s2 - target).abs() <= SPIN_BAR,
+            "{name} root {root}: <S^2> {s2}"
+        );
+        weighted += sol.weights[root] * e;
+    }
+    assert!(
+        (weighted - sol.energy).abs() <= REBUILT_BAR,
+        "{name}: the weighted sum"
+    );
+
+    // ‖g‖ over the final CI, rebuilt, and the energy with it.
+    let (energy, norm) = out.rebuilt;
+    println!(
+        "{name}: |g| {:.3e}, rebuilt {norm:.3e}; E rebuilt off {:.2e}",
+        sol.gradient_norm,
+        (energy - sol.energy).abs()
+    );
+    assert!(
+        sol.gradient_norm < CONV_TOL_GRAD,
+        "{name}: |g| {}",
+        sol.gradient_norm
+    );
+    assert!(norm < CONV_TOL_GRAD, "{name}: the rebuilt |g| {norm:e}");
+    assert!(
+        (energy - sol.energy).abs() <= REBUILT_BAR,
+        "{name}: the rebuilt energy"
+    );
+
+    // Each root's γ sums at the weights to the weighted one.
+    let a2 = r.n_act * r.n_act;
+    for i in 0..a2 {
+        let sum: f64 = (0..r.weights.len())
+            .map(|k| sol.weights[k] * sol.root_gammas[k * a2 + i])
+            .sum();
+        assert!(
+            (sum - sol.gamma[i]).abs() <= REBUILT_BAR,
+            "{name}: γ element {i}"
+        );
+    }
+
+    // No accepted iteration rises, and every rejected one did.
+    for (k, it) in sol.iterations.iter().enumerate().skip(1) {
+        match it.accepted {
+            true => assert!(
+                it.energy_change <= ENERGY_RISE,
+                "{name}: iteration {} rose",
+                k + 1
+            ),
+            false => assert!(
+                it.energy_change > ENERGY_RISE,
+                "{name}: iteration {}",
+                k + 1
+            ),
+        }
+    }
+    assert!(sol.iterations.last().is_some_and(|i| i.accepted));
+}
+
+/// The fast case: H₂O 6-31G CAS(4,4).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2o_631g_reaches_pyscfs_df_casscf() {
+    check("h2o_631g");
+}
+
+/// The slow cases, each in turn: H₂O CAS(4,4), N₂ CAS(6,6), H₂CO SA2 at
+/// equal and at (0.7, 0.3) weights, the N₂ triplet and H₂O by AVAS, all
+/// cc-pVDZ. Slow: `h2o_631g_reaches_pyscfs_df_casscf` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_cc_pvdz_cases_reach_pyscfs_df_casscf() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for name in [
+        "h2o_ccpvdz",
+        "n2_ccpvdz",
+        "h2co_ccpvdz_sa2",
+        "h2co_ccpvdz_sa2_weighted",
+        "n2_ccpvdz_triplet",
+        "h2o_ccpvdz_avas",
+    ] {
+        check(name);
+    }
+}

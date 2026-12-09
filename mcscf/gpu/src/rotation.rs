@@ -45,12 +45,13 @@ const SINC_SERIES: f64 = 1e-8;
 
 /// The device scratch [`exp`] takes at `n`, in elements: `−κ²` and then V,
 /// two `n × n` products, Θ² and the two diagonals, and `syevd`'s work
-/// buffer, asked of `gpu`'s solver.
+/// buffer at `n`, which `lwork` gives (a guard's `syevd_lwork` in a body,
+/// the budget's in `mem_budget`).
 ///
 /// # Errors
-/// The size query's refusal.
-pub fn scratch_len(gpu: &GpuResources, n: usize) -> Result<usize> {
-    Ok(3 * n * n + 3 * n + gpu.syevd_lwork(n)?)
+/// `lwork`'s refusal.
+pub fn scratch_len(n: usize, lwork: impl FnOnce(usize) -> Result<usize>) -> Result<usize> {
+    Ok(3 * n * n + 3 * n + lwork(n)?)
 }
 
 /// `exp(κ)` of the `n × n` column-major antisymmetric device matrix
