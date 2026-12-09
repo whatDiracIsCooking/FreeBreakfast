@@ -14,6 +14,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_gradient.json` | The fixed-weight gradient and Z-vector tests (`tests/gradient_device.rs`, `tests/zvector_device.rs`, `tests/lagrangian_device.rs`): PySCF's `df.grad.casscf` terms on H₂O and the skew H₂O, and `df.grad.sacasscf`'s on both roots of H₂CO SA-2 with each root's `Lvec`; `fb-steps`' `tests/casscf_gradient_device.rs`: the H₂O case and CH₂'s triplet through `[casscf]` with `[gradient]` | `tools/emit/casscf_gradient_reference.py`, carried from `cpp-final:tools/emit/casscf_gradient_reference.py`, which checks its energies against `casscf_df.json`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_gradient_reference.py` |
 | `dw_casscf.json` | `tests/dw_solve_device.rs`: the dynamically weighted H₂CO CAS(4,3) at β = 3 and 10 Eh⁻¹ from `casscf_start.json`'s `h2co_ccpvdz_sa2` start, each root's energy (1e-8) and the weights (1e-6) | `tools/emit/dw_casscf_reference.py`, PySCF's fixed-weight DF state average in an outer loop setting the weights from its roots until none moves by 1e-10, each solve polished by `casscf_gradient_reference.py`'s Newton steps over its fitted `_scf`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_reference.py` |
 | `dw_casscf_derivatives.json`, `dw_casscf_derivatives_beta<β>_c.npy` | The dynamically weighted gradient and coupling tests: the skew H₂CO CAS(4,3), two singlets, at β = 3 and 10 Eh⁻¹, its fixed point (orbitals, signed CI, energies, weights) and, along one committed unit displacement, each root's d · ∇E_I and the pair's d · d_IJ by five-point differences, each with its error estimate | `tools/emit/dw_casscf_derivative_reference.py`, differences over `dw_casscf_reference.py`'s outer loop, the overlaps by `casscf_nac_reference.py`'s `finite_difference`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_derivative_reference.py` |
+| `dw_casscf_hessian.json` | The dynamically weighted Hessian's tests: `dw_casscf_derivatives.json`'s fixed point at β = 3 and 10 Eh⁻¹ (its `c` and CI are the start) and, along two committed unit displacements (the first that file's), each root's H_I · d by a Richardson difference, with its error estimate, and each root's gradient at R₀ | `tools/emit/dw_casscf_hessian_reference.py`, the Richardson central difference (h, 2h) of `casscf_hessian_prototype.py`'s dense analytic dynamically weighted gradient, re-converged at each point, refused past an estimate of 1e-7: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/dw_casscf_hessian_reference.py` |
 | `casscf_stretched.json`, `casscf_stretched_<case>_{c,ci}.npy`, `casscf_stretched_<case>_root<I>_z_{orb,ci,theta}.npy` | The Z-vector and SA gradient tests (`tests/zvector_device.rs`, `tests/lagrangian_device.rs`): the stretched water's exact gradients and z where PySCF has no method (unequal weights, Θ at three roots) | `tools/emit/casscf_stretched_reference.py --part gradient`, the gradient's part of `cpp-final:tools/emit/casscf_hessian_reference.py`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part gradient` |
 | `casscf_hessian.json`, `casscf_hessian_<case>_<key>.npy`, `casscf_hessian_<case>_root<I>_<key>.npy` | The fixed-weight CASSCF Hessian's tests: the stretched water's per-term fixture, state-specific and the four state averages carried from `cpp-final:test/gtest/data/casscf_hessian/` (per case `c`, `ci`, `rhs_*`, `lambda_*`; per root E_xy's pieces, `fock`, `fock_x`, the response terms, z's terms, `third`, the eliminated pairs' `coupling` and `rot`, `hessian` and `relaxed_fd`), and the partly equal (0.4, 0.4, 0.2)'s `hessian` and `relaxed_fd` by the per-pair rule; `c` in the tree's normalization, its rows in PySCF's AO order (`pyscf_rows`) | `tools/emit/casscf_stretched_reference.py --part hessian`, `cpp-final:tools/emit/casscf_hessian_reference.py` whole again, each Hessian against its Richardson `relaxed_fd` at 1e-7: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part hessian` |
 | `casscf_hessian_directional.json`, `casscf_hessian_directional_<case>_{c,ci}.npy` | The Hessian's second basis: H₂CO CAS(4,3) cc-pVDZ, state-specific and SA-2 at (0.5, 0.5), each root's H·d along one committed random unit d, with its error estimate, and R0's orbitals (the tree's AO order and normalization) and CI | `tools/emit/casscf_stretched_reference.py --part directional`, the Richardson central difference (h, 2h) of PySCF's analytic `df.grad.casscf` / `df.grad.sacasscf`, each displaced solve polished to \|g\| < 1e-10, refused past an estimate of 1e-7: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part directional` |
@@ -31,7 +32,9 @@ array 1e-8 of its largest element, H·d 1e-7 hartree/bohr².
 `casscf_nac.json`: energies 1e-9 hartree, couplings 1e-8 bohr⁻¹.
 `tests/pytest/test_dw_casscf_derivative_reference.py` does the same for
 `dw_casscf_derivatives.json`: energies and weights 1e-9, the directional
-derivatives 1e-6.
+derivatives 1e-6. `tests/pytest/test_dw_casscf_hessian_reference.py` does
+the same for `dw_casscf_hessian.json`: energies and weights 1e-9, H · d
+1e-7 hartree/bohr².
 
 ## `casscf_gradient.json`
 
@@ -233,3 +236,35 @@ gradient estimate 2.5e-7 hartree/bohr and coupling estimate 3.4e-7
 bohr⁻¹ (at 5e-3, root 0's gradient at β = 3 was 2.1e-6, over the bar,
 though its five-point value moved by 2e-10), `two_start` 1e-13 and
 `antisymmetry` 1e-12. The run takes about 13 minutes at eight threads.
+
+## `dw_casscf_hessian.json`
+
+The dynamically weighted DF-CASSCF Hessian's references
+(docs/casscf_hessian.md, "Dynamic weights"), on `dw_casscf_derivatives.json`'s
+skew H₂CO, CAS(4,3), two singlets, cc-pVDZ over `cc-pVDZ-JKFIT`, at β = 3
+and 10 Eh⁻¹. PySCF has no dynamically weighted method, and a second
+difference of energies is too coarse, so H_I · d is a first difference of
+the dense analytic dynamically weighted gradient of
+`tools/emit/casscf_hessian_prototype.py` (the mix v = e_I + u, z by
+Woodbury), each point re-converged by its Newton on
+F = Σ_r w_r(E) ∇E_r, the weights the roots' sech² at every step.
+
+Top level: `name`, `from` (`dw_casscf_derivatives.json`), `basis`,
+`aux_basis`, `atoms`, `ncore`, `ncas`, `nelecas` as that file's,
+`direction_seed` (the second direction's), `step` (h, bohr), `error_bar`
+and `cases`, one per β:
+
+| Key | Meaning |
+|---|---|
+| `beta`, `weights`, `energies` | The fixed point at R₀, from that file's orbitals, CI and weights, re-converged to \|F\| < 1e-12; both agree with that file's to 1e-9 |
+| `gradient` | Per root, the analytic gradient at R₀, n_atom × 3 (hartree/bohr) |
+| `directions` | Per direction: `direction` (unit d, n_atom × 3) and per `root`: `hessian_direction` (H_I · d, the Richardson difference over R₀ + k h d, k = −2, −1, 1, 2), `three_point`, `error_estimate` (max \|five-point − three-point\|), `translation` (its largest sum over the atoms) |
+| `checks` | `start` (energies and weights against the source, 1e-9), `gradient_guard` (the largest \|d · ∇E_I − the source's `directional`\| over that record's `error_estimate`, under 1), `r0_residual`, `displaced_residual` (\|F\|, 1e-10), `error_estimate` (the worst, 1e-7) |
+
+As written, at `step` 6.25e-5 bohr (at 1e-3 root 0's estimate at β = 3
+was 2.1e-7, and at 2.5e-4 root 1's at β = 10 along the second direction
+5.1e-7, both over the bar; each scaled as h²): the worst estimate
+3.9e-8 hartree/bohr² (that root), the rest under 4.2e-9; the guard's
+largest miss 8.0e-9 hartree/bohr, 3.3% of its record's estimate; every
+displaced \|F\| under 6.8e-12; H · d's sums over the atoms under
+1.7e-10. The run takes about ten minutes at eight threads.
