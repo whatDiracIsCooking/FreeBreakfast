@@ -1449,6 +1449,26 @@ class DiffError(Exception):
     """The range a push gate was asked to read cannot be diffed."""
 
 
+def whole_tree(
+    ref: str | None, root: Path, git_env: dict[str, str]
+) -> list[str] | None:
+    """Every file of `ref`'s tree, a submodule as its own path: what a push
+    of `ref`'s whole history changes. None when there is no ref or git
+    cannot read it."""
+    if not ref:
+        return None
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z", ref],
+        env=git_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    return sorted(f for f in proc.stdout.split("\0") if f)
+
+
 def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | None:
     """The files a push changes: pre-commit's PRE_COMMIT_FROM_REF...TO_REF,
     the same three-dot diff its own `files:` filters read (two dots when the
@@ -1457,18 +1477,23 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
     a line saying so (#1502): a hand run before the commit tests the edit. A
     submodule appears as its own path, never the files inside it.
 
-    None means tier 4 runs: pre-commit sets no refs for a push of a whole
-    history, and under pre-commit a range git cannot read (a shallow clone
-    missing the remote's commit) is reported and tested in full, never
-    skipped. By hand, an unreadable range raises DiffError instead, naming
-    the fix."""
+    A push of a whole history (its root commit among the pushed) carries no
+    range: pre-commit sets PRE_COMMIT_LOCAL_BRANCH alone, and the push
+    changes every file of that ref's tree, which it lists (the nightly's
+    one-file `badges` branch, metrics.py's publish_badge, so runs nothing).
+
+    None means tier 4 runs: a whole history whose tree cannot be read (or
+    no ref named at all), and under pre-commit a range git cannot read (a
+    shallow clone missing the remote's commit) is reported and tested in
+    full, never skipped. By hand, an unreadable range raises DiffError
+    instead, naming the fix."""
     old, new = env.get("PRE_COMMIT_FROM_REF"), env.get("PRE_COMMIT_TO_REF")
     hooked = env.get("PRE_COMMIT") == "1"
+    git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
     if not (old and new):
         if hooked:
-            return None
+            return whole_tree(env.get("PRE_COMMIT_LOCAL_BRANCH"), root, git_env)
         old, new = "origin/main", "HEAD"
-    git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
     for spec in (f"{old}...{new}", f"{old}..{new}"):
         proc = subprocess.run(
             [

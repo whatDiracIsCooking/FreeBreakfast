@@ -281,9 +281,39 @@ def test_hooked_unreadable_range_tests_in_full(
     assert "testing in full" in capsys.readouterr().err
 
 
-def test_a_whole_history_push_tests_in_full(repo: Path) -> None:
-    # pre-commit sets no refs when the push includes the root commit.
+def test_a_whole_history_push_changes_its_whole_tree(repo: Path) -> None:
+    # pre-commit sets no range when the push includes the root commit, only
+    # the local ref: every file of its tree changes.
+    hooked = _clean_env(PRE_COMMIT="1", PRE_COMMIT_LOCAL_BRANCH="refs/heads/main")
+    assert gates.changed_files(hooked, repo) == ["README.md", "src/a.cppm", "tool.py"]
+    # A history of one data file, the nightly's badge, fires nothing.
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input="{}\n",
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "mktree"],
+        input=f"100644 blob {blob}\tcoverage.json\n",
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    badge = _git(repo, "commit-tree", tree, "-m", "badge")
+    files = gates.changed_files(
+        _clean_env(PRE_COMMIT="1", PRE_COMMIT_LOCAL_BRANCH=badge), repo
+    )
+    assert files == ["coverage.json"] and not gates.tier4_fires(files)
+
+
+def test_a_whole_history_push_with_no_readable_ref_tests_in_full(repo: Path) -> None:
     assert gates.changed_files(_clean_env(PRE_COMMIT="1"), repo) is None
+    hooked = _clean_env(PRE_COMMIT="1", PRE_COMMIT_LOCAL_BRANCH="refs/heads/gone")
+    assert gates.changed_files(hooked, repo) is None
 
 
 def test_shallow_clone(repo: Path, tmp_path: Path) -> None:
