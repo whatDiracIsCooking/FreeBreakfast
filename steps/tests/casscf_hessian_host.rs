@@ -11,8 +11,8 @@
 //!   its calls' least of the `eri` step.
 //! - A state average's root at (0.7, 0.3), the chain with
 //!   `casscf_response`, budgets, and so does a dynamically weighted one,
-//!   whose every root's stacks past the host cap are refused naming the
-//!   walk a root at a time (#3300).
+//!   every root's stacks resident, whose one root's stacks past the host
+//!   cap are refused naming the walk a root at a time.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
 //!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
 //!   state average `casscf_response` too, at distinct weights, at two
@@ -123,22 +123,30 @@ fn an_eri_buffer_under_the_steps_least_is_refused() {
 }
 
 /// A state average's root budgets, and so does a dynamically weighted one,
-/// whose every root's stacks past the host cap are refused
-/// `Unsupported` naming the walk a root at a time (#3300).
+/// every root's stacks resident under the host cap; one root's past it
+/// are refused `Unsupported` naming the walk a root at a time, which the
+/// step takes where every root's pass it and one root's do not
+/// (`dynamic.rs`' own test of the choice).
 #[test]
 fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refused() {
     dry("", "nroots = 2\nweights = [0.7, 0.3]\n").expect("the plan budgets");
     let dynamic = "nroots = 2\ndynamic_weights_beta = 3.0\n";
-    dry("", dynamic).expect("a dynamically weighted root budgets");
+    let plan = dry("", dynamic).expect("a dynamically weighted root budgets");
+    let out = plan.output(CasscfDfHessianStep);
+    assert!(
+        !out.walked(),
+        "every root's stacks are resident under the cap"
+    );
+    drop(out);
     let Err(error) = dry_capped(dynamic, 0) else {
-        panic!("every root's stacks past the host cap are refused");
+        panic!("one root's stacks past the host cap are refused");
     };
     // Every step's refusal is gathered; the step's names the walk.
     let text = error.to_string();
     println!("{text}");
     assert!(
-        text.contains("with [casscf] dynamic_weights_beta every root's derivative stacks")
-            && text.contains("#3300"),
+        text.contains("with [casscf] dynamic_weights_beta one root's derivative stacks")
+            && text.contains("walked a root at a time"),
         "{text}"
     );
 }

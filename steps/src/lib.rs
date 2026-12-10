@@ -217,13 +217,13 @@ pub use steps::casscf::gradient::nac::{CasscfNacOutput, CasscfNacStep, NacTable}
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf::gradient::sum::{CasscfGradientOutput, CasscfGradientStep};
 pub use steps::casscf::hessian::CasscfDfHessianOutput;
-#[cfg(feature = "test-support")]
-pub use steps::casscf::hessian::DYNAMIC_CORRECTIONS_OFF;
 pub use steps::casscf::hessian::df::CasscfDfHessianStep;
 pub use steps::casscf::hessian::response::{
     CasscfHessianResponseOutput, CasscfHessianResponseStep,
 };
 pub use steps::casscf::hessian::sum::{CasscfHessianOutput, CasscfHessianStep};
+#[cfg(feature = "test-support")]
+pub use steps::casscf::hessian::{DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF};
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
 pub use steps::casscf::{CasscfOutput, CasscfStep};
 pub use steps::ccsd::gradient::{

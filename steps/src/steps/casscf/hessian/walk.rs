@@ -3,7 +3,8 @@
 //! stacks; a state average's at fixed weights the average's run into its
 //! right-hand sides and root I's one-hot run into F^\[x\] and the root's
 //! own; with dynamic weights each root's one-hot run into its own stacks
-//! ([`CasscfDfHessianOutput::roots`]), which [`super::dynamic`] sums. In a
+//! ([`CasscfDfHessianOutput::roots`]), or walked into one root's, which
+//! [`super::dynamic`] folds as each run ends. In a
 //! module of its own beside the step, which would pass its length's cap
 //! with it.
 
@@ -24,7 +25,8 @@ pub(super) enum Which {
     /// Root I's one-hot run: F^\[x\] and the root's right-hand sides, H̃^x
     /// into the run's scratch.
     Root,
-    /// With dynamic weights root s's one-hot run into its own stacks, H̃^x
+    /// With dynamic weights root s's one-hot run into its own stacks (or
+    /// walked into the one root's the step holds), H̃^x
     /// (which no weight moves) root 0's into the step's and the others'
     /// into the run's scratch.
     OneHot(usize),
@@ -74,6 +76,11 @@ impl<'s> Targets<'s> {
         Targets { out, scratch, n3 }
     }
 
+    /// The step's stacks, which a run has written.
+    pub(super) fn out(&mut self) -> &mut CasscfDfHessianOutput {
+        self.out
+    }
+
     /// `which` run's stacks over the coordinates `x`, `3 first` to `3
     /// last`, F^\[x\] `m2` and H̃^x `r2` a coordinate.
     pub(super) fn stacks(
@@ -111,8 +118,9 @@ impl<'s> Targets<'s> {
                 }
             }
             Which::OneHot(s) => {
+                // Walked, one root's stacks hold each root's in turn.
+                let at = if o.walked { (0, 1, n3) } else { (s, roots, n3) };
                 let [f, orbital, ci, theta] = &mut o.roots;
-                let at = (s, roots, n3);
                 Stacks {
                     fock: root_rows(f, at, x),
                     rhs_orbital: root_rows(orbital, at, x),

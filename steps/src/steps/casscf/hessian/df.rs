@@ -15,10 +15,10 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
-use super::body;
 use super::hessian_files::hessian_files;
 use super::tenants::{atoms, hessian_least, layout, layout_weights};
 use super::{CasscfDfHessianOutput, TERMS};
+use super::{body, dynamic, stacks_cap};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -81,9 +81,10 @@ impl Step<MainBus> for CasscfDfHessianStep {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; with
-    /// `dynamic_weights_beta` every root's stacks past the host cap, naming
-    /// the walk a root at a time (#3300). `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
-    /// past the last. `Unsupported`: [`derivative::fits`]',
+    /// `dynamic_weights_beta` one root's stacks past the host cap (every
+    /// root's past it walk a root at a time). `InvalidConfig` with no
+    /// `[eri]`, `[casscf]`'s refusals, a root past the last, and a load of
+    /// every root's stacks without their files. `Unsupported`: [`derivative::fits`]',
     /// [`hessian_explicit::fits`]', [`exy::fits`]' and at a state average
     /// [`gradient::lagrangian_fits`]' (a basis past the derivative kernels
     /// and a set `[eri] mem_per_gpu` under a call's least, naming the
@@ -135,22 +136,21 @@ impl Step<MainBus> for CasscfDfHessianStep {
             (true, false) => [n3 * count, n3 * dim * r, n3 * (r - 1)],
             (true, true) => [n3 * count, n3 * dim * r, n3 * theta],
         };
-        let roots = if dynamic {
-            [n * n, count, dim * r, r - 1].map(|len| r * n3 * len)
-        } else {
-            [0; 4]
+        // With dynamic weights every root's stacks where the cap holds
+        // them, else one root's, walked (the `dynamic` module's shapes).
+        let one = [n * n, count, dim * r, r - 1].map(|len| n3 * len);
+        let walked = dynamic
+            && dynamic::walks(
+                (one.iter().sum(), 2 * r * n3),
+                r,
+                stacks_cap(shared.host_cap),
+            )?;
+        let roots = match (dynamic, walked) {
+            (false, _) => [0; 4],
+            (true, false) => one.map(|len| r * len),
+            (true, true) => one,
         };
-        let stacks = roots.iter().sum::<usize>() + r * n3;
-        if dynamic && stacks.saturating_mul(size_of::<f64>()) as u64 > shared.host_cap {
-            return Err(Error::unsupported(format!(
-                "the {} step: with [casscf] dynamic_weights_beta every root's derivative \
-                 stacks, {stacks} doubles, pass the host cap's {} bytes; the walk a root at \
-                 a time is #3300",
-                Self::NAME,
-                shared.host_cap
-            )));
-        }
-        Ok(CasscfDfHessianOutput {
+        let out = CasscfDfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
             densities: budget.heap(2 * n * n),
@@ -162,12 +162,17 @@ impl Step<MainBus> for CasscfDfHessianStep {
             root_rhs: root_rhs.map(|len| budget.heap(len)),
             one_hot: budget.heap(r),
             roots: roots.map(|len| budget.heap(len)),
+            walked,
             energy_x: budget.heap(if dynamic { r * n3 } else { 0 }),
+            z_g_x: budget.heap(if dynamic { r * n3 } else { 0 }),
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,
             sets,
-        })
+        };
+        // A load of every root's stacks where they are held, not walked.
+        files::check_kept::<Self>(&out, shared)?;
+        Ok(out)
     }
 
     /// At the CASSCF's canonical C and roots: the active-space integrals,
@@ -198,8 +203,10 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// ([`root_rotation::gaps`](fb_mcscf::root_rotation::gaps)), before any
     /// device work. An enqueue's, a copy's or a read's failure, and the
     /// manager calls'. `InvalidConfig` for a state average's root with no
-    /// `casscf_response` in the plan; with dynamic weights `Unsupported`
-    /// where two converged weights agree, by design.
+    /// `casscf_response` in the plan. With dynamic weights, before any
+    /// device work, `Numerical` for a converged weight under 1e-6, naming
+    /// the root and β, and `Unsupported` where two converged weights
+    /// agree, by design.
     fn compute(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -246,8 +253,9 @@ pub(super) fn set_one_hot(out: &mut CasscfDfHessianOutput, shared: &Shared) {
     out.one_hot[at] = 1.0;
 }
 
-/// The module doc's "Its files", and the run's width and the pieces'
-/// largest element.
+/// The module doc's "Its files", and the run's width, with dynamic
+/// weights whether the roots' stacks were walked, and the pieces' largest
+/// element.
 impl Entry for CasscfDfHessianStep {
     type Options = crate::StepTable;
 
@@ -265,9 +273,17 @@ impl Entry for CasscfDfHessianStep {
     fn lines(out: &CasscfDfHessianOutput, shared: &Shared) -> Vec<String> {
         let largest =
             (out.terms().flat_map(|(_, t)| t.iter())).fold(0.0_f64, |l, x| l.max(x.abs()));
+        // With dynamic weights, whether the roots' stacks were walked.
+        let roots = match (out.z_g_x.is_empty(), out.walked) {
+            (true, _) => "",
+            (false, false) => "; every root's derivative stacks resident",
+            (false, true) => {
+                "; the roots' derivative stacks walked a root at a time, past the host cap"
+            }
+        };
         Vec::from([format!(
-            "{}: the derivative in runs of {} of the {} atoms; max |E_xy device piece| = \
-             {largest:.6e} hartree/bohr²",
+            "{}: the derivative in runs of {} of the {} atoms{roots}; max |E_xy device piece| \
+             = {largest:.6e} hartree/bohr²",
             Self::NAME,
             out.atoms,
             shared.dims.n_atom

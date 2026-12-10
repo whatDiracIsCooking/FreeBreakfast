@@ -46,7 +46,8 @@ const ROOT_RHS: [&str; 3] = [
 ];
 
 /// With dynamic weights every root's one-hot F^\[x\], orbital, CI and Θ
-/// stacks' files, a root the last axis.
+/// stacks' files, a root the last axis, held where the step holds every
+/// root's: not where it walked a root at a time.
 const ROOTS: [&str; 4] = [
     "casscf_roots_fock_derivative.npy",
     "casscf_roots_rhs_orbital.npy",
@@ -55,6 +56,8 @@ const ROOTS: [&str; 4] = [
 ];
 /// With dynamic weights E_s^(x) + V_nn^x's file, `nroots × 3 n_atom`.
 const ENERGY_X: &str = "casscf_energy_derivative.npy";
+/// With dynamic weights z·G_s^x's file, `nroots × 3 n_atom`.
+const Z_G_X: &str = "casscf_roots_z_rhs.npy";
 
 /// The step's files (the module doc's "Its files"), none where `[casscf]`
 /// names no space, which setup refuses first.
@@ -152,31 +155,43 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
             ),
         ]);
         if dynamic {
+            files.push(array(
+                Z_G_X,
+                &[r, x],
+                false,
+                (|o| &o.z_g_x, |o| &mut o.z_g_x),
+            ));
+            // Every root's stacks where the step holds them, not walked.
+            let resident = |o: &CasscfDfHessianOutput| !o.walked;
             files.extend([
                 array(
                     ROOTS[0],
                     &[n, n, x, r],
                     false,
                     (|o| &o.roots[0], |o| &mut o.roots[0]),
-                ),
+                )
+                .kept(resident),
                 array(
                     ROOTS[1],
                     &[count, x, r],
                     false,
                     (|o| &o.roots[1], |o| &mut o.roots[1]),
-                ),
+                )
+                .kept(resident),
                 array(
                     ROOTS[2],
                     &[dim, r, x, r],
                     false,
                     (|o| &o.roots[2], |o| &mut o.roots[2]),
-                ),
+                )
+                .kept(resident),
                 array(
                     ROOTS[3],
                     &[r - 1, x, r],
                     false,
                     (|o| &o.roots[3], |o| &mut o.roots[3]),
-                ),
+                )
+                .kept(resident),
                 array(
                     ENERGY_X,
                     &[r, x],

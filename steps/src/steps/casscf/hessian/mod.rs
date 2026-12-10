@@ -29,8 +29,10 @@
 //! average's; with dynamic weights every root's one-hot stacks,
 //! `casscf_roots_fock_derivative.npy`, `casscf_roots_rhs_orbital.npy`,
 //! `casscf_roots_rhs_ci.npy` and `casscf_roots_rhs_theta.npy`, as the
-//! root's with a root the last axis, and `casscf_energy_derivative.npy`,
-//! E_s^(x) + V_nn^x, `nroots × 3 n_atom`; each Fortran. The store and its
+//! root's with a root the last axis, where the step held them all (not
+//! walked a root at a time), `casscf_energy_derivative.npy`, E_s^(x) +
+//! V_nn^x, and `casscf_roots_z_rhs.npy`, z·G_s^x, `nroots × 3 n_atom`
+//! each; each Fortran. The store and its
 //! partner are in no file.
 
 mod body;
@@ -112,6 +114,29 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
 pub static DYNAMIC_CORRECTIONS_OFF: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// The bytes `casscf_df_hessian`'s dynamically weighted stacks are held
+/// against in place of the host cap, for the crate's own tests alone
+/// (feature `test-support`); 0, the default, the host cap. The stacks of a
+/// small case are far under the host cap's MiB, so the walk a root at a
+/// time is reached through this cap of their own. Without the feature it
+/// does not exist and the host cap holds them.
+#[cfg(feature = "test-support")]
+pub static DERIVATIVE_STACKS_CAP: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The bytes the dynamically weighted stacks are held against: the host
+/// cap `host_cap`, or a test build's `DERIVATIVE_STACKS_CAP` where set.
+pub(crate) fn stacks_cap(host_cap: u64) -> u64 {
+    #[cfg(feature = "test-support")]
+    {
+        let cap = DERIVATIVE_STACKS_CAP.load(std::sync::atomic::Ordering::Relaxed);
+        if cap > 0 {
+            return cap;
+        }
+    }
+    host_cap
+}
+
 /// Whether `DYNAMIC_CORRECTIONS_OFF` is set; false in every build without
 /// the feature.
 pub(crate) fn corrections_off() -> bool {
@@ -163,8 +188,10 @@ pub(crate) const TERMS: [&str; 7] = [
 /// F^\[x\] and, of a state average, its own orbital, CI and Θ right-hand
 /// sides ([`Self::root_rhs`]); with dynamic weights F^\[x\] and the
 /// root's own are the mix v's, the average's right-hand sides carry the
-/// W′ term, and every root's one-hot stacks and E_s^(x) are kept
-/// ([`Self::roots`], [`Self::energy_x`]). The gradient's store and its partner,
+/// W′ term, every root's E_s^(x) and z·G_s^x are kept ([`Self::energy_x`],
+/// [`Self::z_g_x`]), and every root's one-hot stacks where the host cap
+/// holds them all ([`Self::roots`]); past it the walk takes the roots one
+/// at a time through one root's stacks ([`Self::walked`]). The gradient's store and its partner,
 /// `n_aux × n_occ × n_occ` each, are charged on the heap and in no file;
 /// a state average's are the explicit pass's own scratch.
 pub struct CasscfDfHessianOutput {
@@ -183,8 +210,14 @@ pub struct CasscfDfHessianOutput {
     /// Root I's one-hot weights.
     pub(super) one_hot: HeapSlab<f64>,
     /// With dynamic weights every root's one-hot F^\[x\], orbital, CI and
-    /// Θ stacks, root s's at `s` times one's length; empty otherwise.
+    /// Θ stacks, root s's at `s` times one's length, or walked one root's,
+    /// each root's in turn; empty otherwise.
     pub(super) roots: [HeapSlab<f64>; 4],
+    /// Whether the roots' stacks were walked a root at a time, past the
+    /// host cap.
+    pub(super) walked: bool,
+    /// With dynamic weights z·G_s^x at `s + nroots x`; empty otherwise.
+    pub(super) z_g_x: HeapSlab<f64>,
     /// With dynamic weights E_s^(x) + V_nn^x at `s + nroots x`; empty
     /// otherwise.
     pub(super) energy_x: HeapSlab<f64>,
@@ -277,10 +310,32 @@ impl CasscfDfHessianOutput {
     /// the orbital, CI and Θ right-hand sides, each laid out as
     /// [`Self::fock`] and [`Self::root_rhs`]' at fixed weights, root s's
     /// block at `s` times one root's length, its Θ rows the `nroots − 1`
-    /// pairs holding s; empty at fixed weights.
+    /// pairs holding s; empty at fixed weights and where the walk took
+    /// the roots one at a time ([`Self::walked`]).
     #[must_use]
     pub fn roots(&self) -> [&[f64]; 4] {
+        if self.walked {
+            return [&[]; 4];
+        }
         self.roots.each_ref().map(|slab| &slab[..])
+    }
+
+    /// Whether the walk took the roots one at a time: with dynamic weights
+    /// every root's stacks past the host cap, one root's held and each
+    /// folded into the sums and z·G_s^x as its run ends
+    /// (`docs/casscf_hessian.md`, "What it holds").
+    #[must_use]
+    pub fn walked(&self) -> bool {
+        self.walked
+    }
+
+    /// With dynamic weights z·G_s^x at `s + nroots x`, the mix's z
+    /// (`casscf_response`'s) against root s's one-hot right-hand sides,
+    /// what `casscf_hessian_response`'s corrections read in place of the
+    /// stacks; empty at fixed weights.
+    #[must_use]
+    pub fn z_g_x(&self) -> &[f64] {
+        &self.z_g_x
     }
 
     /// With dynamic weights each root's energy derivative at fixed
