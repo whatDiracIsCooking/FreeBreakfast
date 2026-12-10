@@ -1,0 +1,41 @@
+{
+  "cases": {
+    "h6_631g_sa2": {
+      "difference": [
+        [
+          -0.04403340473794574
+        ],
+        [
+          0.007180332346035101
+        ]
+      ],
+      "value": [
+        0.02109768542810127
+      ]
+    },
+    "h8_ring_sto3g_sa3_polished": {
+      "difference": [
+        [
+          0.017927206994006184
+        ],
+        [
+          0.027423039532070703
+        ]
+      ],
+      "value": [
+        0.0013465907051234856
+      ]
+    }
+  },
+  "directions": [
+    33241,
+    33242
+  ],
+  "h": 3.90625e-6,
+  "provenance": {
+    "card": "NVIDIA RTX A6000",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test nevpt2_qd_adjoint_device -- --include-ignored --exact writes_the_difference_references --test-threads=1",
+    "revision": "6a5cc442b191-dirty"
+  },
+  "seed": 33240
+}

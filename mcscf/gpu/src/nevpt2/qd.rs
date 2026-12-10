@@ -215,7 +215,7 @@ fn coupling(class: Class, mean: &[f64], ket: &ClassEnergy, state: usize) -> Resu
 }
 
 /// The eight classes of an element and their total.
-fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
+pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
     let total = classes.iter().map(|c| c.energy).sum();
     let classes = <[ClassEnergy; 8]>::try_from(classes)
         .map_err(|_| Error::config("nevpt2: not eight classes"))?;
@@ -379,7 +379,7 @@ fn same(a: Part<'_, f64>, b: Part<'_, f64>) -> bool {
 /// n, when `pairs` is n × n for some n ≥ 1, some entry is given and every
 /// given entry shares the first's integrals, δ and orbital energies; the
 /// errors name `who`.
-fn states(who: &str, pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
+pub(super) fn states(who: &str, pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
     let n = pairs.len().isqrt();
     if n == 0 || n * n != pairs.len() {
         return Err(Error::config(format!(
