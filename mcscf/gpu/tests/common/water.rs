@@ -5,15 +5,21 @@
 //! virtuals each mixed by a fixed random rotation ([`MIXED_SEEDS`], as
 //! `nevpt2_adjoint_device.rs`'s). The mixings are redundant rotations, so
 //! the CASSCF stays converged, but SC and PC are not invariant to them, so
-//! z^c and A's inactive blocks are not zero there.
+//! z^c and A's inactive blocks are not zero there. [`Cas::run`] then
+//! canonicalizes the core and the virtuals over f = F^I + F^A at the root's
+//! γ (`fb_mcscf::canonical`), as the step's orbitals are
+//! (`docs/nevpt2_gradient.md`, "The inactive multipliers z^c"): z^c's
+//! division is stationarity only where f is diagonal over each inactive
+//! space, so the Lagrangian, its gate and its stationarity hold there and
+//! not at the mixed orbitals.
 //!
 //! The plan is two steps over the bus [`Run`]: [`EriS`] builds the
 //! manager's B, and the test's own probe, whose body [`Cas::run`] takes to
 //! the point: the integrals in the MO basis on the host (B read back whole
 //! by `EriManager::b_whole`) and up, the active space by the manager, the
 //! CASCI's lowest root by `fb_ci`'s solver over it (the CASSCF's root at
-//! its orbitals), its RDMs, the Fock and the orbital gradient by
-//! `fock::build`, H and H̃ at them (`zvector_device.rs`'s and
+//! its orbitals), its RDMs, the Fock by `fock::build`, the canonical
+//! orbitals and the integrals again at them, the orbital gradient, H and H̃ at them (`zvector_device.rs`'s and
 //! `lagrangian_device.rs`'s construction) with the response at
 //! `response_tolerance_for(TOLERANCE)`, handed to the test's closure as a
 //! [`Point`].
@@ -44,6 +50,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, pair_columns};
+use fb_mcscf::canonical;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::nevpt2::adjoint::Functional;
@@ -51,6 +58,7 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::zvector::response_tolerance_for;
+use fb_recipes::einsum::{Block, permute};
 
 use super::{Carved, Tables, fd};
 
@@ -496,6 +504,12 @@ pub struct Cas {
     store: DeviceBuf<f64>,
     vector: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
+    /// f = F^I + F^A, R and the canonicalization's scratch and flags.
+    fsum: DeviceBuf<f64>,
+    r: DeviceBuf<f64>,
+    canonical: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    staging_info: Option<PinnedBuf<i32>>,
     /// The host end of every read, the point's own and the test's.
     pub staging: Option<PinnedBuf<f64>>,
     strings: Option<PinnedBuf<u64>>,
@@ -503,9 +517,9 @@ pub struct Cas {
     layouts: Option<(Tables, CiSolver, Response, SigmaSpans)>,
 }
 
-/// The point [`Cas::run`] hands the test: on gpu0 the mixed orbitals C
+/// The point [`Cas::run`] hands the test: on gpu0 the canonical orbitals C
 /// (`n_ao × n_mo`), h and B over every orbital (`[p][q]` and
-/// `[p][q][Q]`), the root, unit, and its strings; the root's energy (E_core
+/// `[p][q][Q]`) and the AO core Hamiltonian, the root, unit, and its strings; the root's energy (E_core
 /// included), the CASSCF's orbital gradient and H's diagonal over the
 /// packed pairs on the host; H̃ at the root's RDMs; a spare sigma over the
 /// strings, the test's own; the integrals on the host; and the staging.
@@ -513,6 +527,8 @@ pub struct Point<'p, 'a, 't> {
     pub c: Part<'p, f64>,
     pub h_mo: Part<'p, f64>,
     pub b_mo: Part<'p, f64>,
+    /// The core Hamiltonian in the AO basis, `n_ao²`, on gpu0.
+    pub h_ao: Part<'p, f64>,
     pub vector: Part<'p, f64>,
     pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     pub energy: f64,
@@ -522,6 +538,8 @@ pub struct Point<'p, 'a, 't> {
     pub spare: &'p mut Sigma<'a>,
     pub host_h: &'p [f64],
     pub host_b: &'p [f64],
+    /// The canonical C on the host, `n_ao × n_mo` column-major.
+    pub host_c: &'p [f64],
     pub staging: &'p mut Option<PinnedBuf<f64>>,
 }
 
@@ -582,6 +600,11 @@ impl Cas {
             store: dev(store_len(n, m, nc, a)),
             vector: dev(dim),
             rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            fsum: dev(m * m),
+            r: dev(m * m),
+            canonical: dev(canonical::scratch_len(n, (m, nc, a), |o| s.lwork(o))?),
+            info: budget.device::<i32>(0, 2),
+            staging_info: Some(budget.pinned::<i32>(0, 2)),
             staging: Some(budget.pinned(0, staging)),
             strings: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
@@ -626,17 +649,9 @@ impl Cas {
         }
         self.strings = Some(strings);
 
-        // C and h up; h and B over every orbital on the host, and up.
-        let (b_rows, _) = manager.b_whole()?;
-        let host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &w.c, m);
-        let host_h = host_h_mo(n, &w.h, &w.c, m);
+        // The mixed C and h up.
         let mut staging = self.staging.take().expect("the staging is home");
-        for (host, device) in [
-            (&w.c[..], &mut self.c),
-            (&w.h[..], &mut self.h),
-            (&host_h[..], &mut self.h_mo),
-            (&host_b[..], &mut self.b_mo),
-        ] {
+        for (host, device) in [(&w.c[..], &mut self.c), (&w.h[..], &mut self.h)] {
             staging[..host.len()].copy_from_slice(host);
             staging = held
                 .gpu(0)
@@ -708,6 +723,79 @@ impl Cas {
             (&mut self.fock_scratch, staging),
             &mut matrices,
         )?;
+
+        // The core and the virtuals canonical over f = F^I + F^A.
+        {
+            let gpu = held.gpu(0);
+            let square = Block::whole(&[m * m]);
+            permute(
+                gpu,
+                1.0,
+                (&part(&matrices.inactive, 0, m * m), &square),
+                0.0,
+                (&mut self.fsum, &square),
+            )?;
+            permute(
+                gpu,
+                1.0,
+                (&part(&matrices.active, 0, m * m), &square),
+                1.0,
+                (&mut self.fsum, &square),
+            )?;
+            let mut orbital = vec![0.0; m];
+            let (up, host_info) = canonical::canonicalize(
+                gpu,
+                n,
+                (m, nc, a),
+                &part(&self.fsum, 0, m * m),
+                &mut part_mut(&mut self.c, 0, n * m),
+                &mut part_mut(&mut self.r, 0, m * m),
+                &mut self.canonical,
+                &mut self.info,
+                staging,
+                self.staging_info.take().expect("the staging is home"),
+                &mut orbital,
+            )?;
+            staging = up.sync()?;
+            self.staging_info = Some(host_info);
+        }
+
+        // h and B over every orbital at the canonical C on the host, and up;
+        // the active space and the Fock again there.
+        let (host_c, back) = read(held, &self.c, n * m, staging)?;
+        staging = back;
+        let (b_rows, _) = manager.b_whole()?;
+        let host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &host_c, m);
+        let host_h = host_h_mo(n, &w.h, &host_c, m);
+        for (host, device) in [(&host_h[..], &mut self.h_mo), (&host_b[..], &mut self.b_mo)] {
+            staging[..host.len()].copy_from_slice(host);
+            staging = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(device, 0, host.len()), staging)?
+                .sync()?;
+        }
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (nc, a),
+            w.e_nuc,
+            (&mut t.work, &mut self.slab),
+            &mut into,
+        )?;
+        (_, staging) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
+            (nc, a),
+            (e_core, &into),
+            (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+            (&mut self.fock_scratch, staging),
+            &mut matrices,
+        )?;
         let (g, back) = read(held, &matrices.gradient, count, staging)?;
         let (hessian, host) = Hessian::new(
             manager,
@@ -749,6 +837,7 @@ impl Cas {
                 c: part(&self.c, 0, n * m),
                 h_mo: part(&self.h_mo, 0, m * m),
                 b_mo: part(&self.b_mo, 0, m * m * q),
+                h_ao: part(&self.h, 0, n * n),
                 vector: part(&self.vector, 0, dim),
                 sets: (&t.sets.0, &t.sets.1),
                 energy: energies[0],
@@ -758,6 +847,7 @@ impl Cas {
                 spare: &mut spare,
                 host_h: &host_h,
                 host_b: &host_b,
+                host_c: &host_c,
                 staging: &mut self.staging,
             },
         )

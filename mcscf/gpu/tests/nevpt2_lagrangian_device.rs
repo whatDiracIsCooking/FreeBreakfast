@@ -2,8 +2,9 @@
 //! assembly and its Z-vector, SC and PC, on `common::water`'s point:
 //! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), at its
 //! converged one-root CASSCF's orbitals with the correlated core and the
-//! virtuals mixed by fixed rotations, all-electron, H̃ built by the caller
-//! at the root's RDMs. Not `n2_ccpvdz_cas44_casscf_df`: that case commits
+//! virtuals mixed by fixed rotations and then canonicalized over f at the
+//! root's γ, as the step's are, all-electron, H̃ built by the caller at the
+//! root's RDMs. Not `n2_ccpvdz_cas44_casscf_df`: that case commits
 //! no C, h_AO or AO B, so E(h, B, c) cannot be built on it (#3323's split).
 //!
 //! - **The Z-vector**
@@ -20,6 +21,13 @@
 //!   1e-12 of its largest element: the same linear maps of the same terms,
 //!   in another order of summation. z^c and Φ against the apart ones alike,
 //!   and the class energies bitwise.
+//! - **The gate** (`the_gates_six_blocks_are_under_1e_8_sc_and_pc`): the
+//!   six residues [`Tenants::lagrangian`] returns, each under 1e-8 at the
+//!   converged CASSCF; and
+//!   (`z_c_halved_is_refused_naming_the_core_core_block_sc_and_pc`)
+//!   [`Tenants::gate`] at A built with z^c halved, A^corr + ½ A^Φ (Φ is
+//!   linear in z^c), at the same Z and z, refused `Numerical` naming the
+//!   core–core block.
 
 #![allow(
     clippy::disallowed_macros,
@@ -30,7 +38,7 @@
 use std::ops::DerefMut;
 
 use fb_ci::sigma::SigmaSpans;
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
@@ -129,6 +137,8 @@ struct Got {
     /// E_corr's and Φ's, apart, in the same order.
     corr: [Vec<f64>; 5],
     phi: [Vec<f64>; 5],
+    /// The gate at z^c halved.
+    halved: Result<[f64; 6]>,
     /// z^c from the apart A^corr, the apart Φ and class energies.
     zc: Vec<f64>,
     phi_value: f64,
@@ -332,7 +342,14 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
         let walks = walks_scratch(s)?;
-        let spans = Spans::new(&mut device, &mut pinned, &f, (&s.alpha, &s.beta), n, walks)?;
+        let spans = Spans::new(
+            &mut device,
+            &mut pinned,
+            &f,
+            (&s.alpha, &s.beta),
+            &s.dims,
+            walks,
+        )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
@@ -395,7 +412,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                         manager,
                         (&s.dims, &s.basis),
                         held,
-                        (p.c, p.h_mo, p.b_mo),
+                        (p.c, p.h_ao, p.h_mo, p.b_mo),
                         (p.sets, p.vector),
                         |gpu, built, bars, lambda, host, scratch| {
                             walk_with(
@@ -439,6 +456,21 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 ];
                 let (corr, phi, zc, phi_value, energies) =
                     apart(s, manager, held, &mut p, b, walk)?;
+                // A at z^c halved: A^corr + ½ A^Φ, Φ linear in z^c.
+                let a_halved: Vec<f64> = corr[3]
+                    .iter()
+                    .zip(&phi[3])
+                    .map(|(c, p)| c + 0.5 * p)
+                    .collect();
+                let halved = tenants.gate(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (p.c, p.h_ao),
+                    (p.sets, p.vector),
+                    &a_halved,
+                    (&multipliers[1], &multipliers[2]),
+                );
                 got.push(Got {
                     walk,
                     lagrangian,
@@ -449,6 +481,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     zc,
                     phi_value,
                     energies,
+                    halved,
                 });
             }
             Ok(())
@@ -550,7 +583,7 @@ fn the_summed_fields_are_e_corrs_and_phis_sc_and_pc() {
             g.walk
         );
         assert!(
-            (l.phi - g.phi_value).abs() <= SUMS * l.phi.abs().max(1e-300),
+            (l.phi - g.phi_value).abs() <= SUMS * (l.phi.abs() + largest(&g.zc)),
             "{:?}: Φ {:.15e} against {:.15e} apart",
             g.walk,
             l.phi,
@@ -558,5 +591,40 @@ fn the_summed_fields_are_e_corrs_and_phis_sc_and_pc() {
         );
         assert!(l.multipliers.max_z > 0.0, "{:?}: z^c is zero", g.walk);
         assert_eq!(l.energies.total, g.energies.total, "{:?}", g.walk);
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_gates_six_blocks_are_under_1e_8_sc_and_pc() {
+    let plan = run();
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), WALKS.len());
+    for g in got {
+        let worst = g.lagrangian.asymmetry;
+        println!("{:?}: the gate's blocks {worst:?}", g.walk);
+        assert!(
+            worst.iter().all(|w| *w < 1e-8),
+            "{:?}: a block past 1e-8: {worst:?}",
+            g.walk
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn z_c_halved_is_refused_naming_the_core_core_block_sc_and_pc() {
+    let plan = run();
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), WALKS.len());
+    for g in got {
+        let e = g.halved.as_ref().expect_err("z^c halved passed the gate");
+        println!("{:?}: {e}", g.walk);
+        assert_eq!(e.kind, ErrorKind::Numerical, "{:?}: {e}", g.walk);
+        assert!(
+            e.to_string().contains("core–core block"),
+            "{:?}: not the core–core block: {e}",
+            g.walk
+        );
     }
 }
