@@ -1,0 +1,162 @@
+{
+ "benzene": {
+  "nao": 114,
+  "naux": 558,
+  "nocc": 21,
+  "nvir": 93,
+  "coordinates": 36,
+  "setup_s": {
+   "scf": 0.24579719500070496,
+   "mo_blocks": 0.06177310400016722,
+   "explicit_A": 0.03645622700059903,
+   "rhs": 2.858393167000031
+  },
+  "rows": {
+   "baseline at 1e-10": {
+    "coordinates": 36,
+    "outer_sweeps": 18,
+    "exact_fp64_per_coordinate": 16.666666666666668,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 2.8334124,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.963025567460714e-11,
+    "wall_s": 0.04521452699918882,
+    "gflop_fp64_equivalent_at_2": 2.8334124,
+    "gflop_fp64_equivalent_at_64": 2.8334124
+   },
+   "baseline at 1e-6, the dipole's columns too": {
+    "coordinates": 39,
+    "outer_sweeps": 12,
+    "exact_fp64_per_coordinate": 10.717948717948717,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 1.822102128,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.062489044062652e-07,
+    "wall_s": 0.026601898000080837,
+    "gflop_fp64_equivalent_at_2": 1.822102128,
+    "gflop_fp64_equivalent_at_64": 1.822102128
+   },
+   "baseline": {
+    "coordinates": 36,
+    "outer_sweeps": 12,
+    "exact_fp64_per_coordinate": 10.777777777777779,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 1.832273352,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.062489044062652e-07,
+    "wall_s": 0.022643135000180337,
+    "gflop_fp64_equivalent_at_2": 1.832273352,
+    "gflop_fp64_equivalent_at_64": 1.832273352
+   },
+   "1: diagonal + exact Coulomb (Woodbury)": {
+    "coordinates": 36,
+    "outer_sweeps": 10,
+    "exact_fp64_per_coordinate": 9.833333333333334,
+    "inner_fp64_per_coordinate": 8.833333333333334,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 1.709466201,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 8.392179182903659e-07,
+    "wall_s": 0.04541953999978432,
+    "gflop_fp64_equivalent_at_2": 1.709466201,
+    "gflop_fp64_equivalent_at_64": 1.709466201
+   },
+   "2: exact operator in fp32": {
+    "coordinates": 36,
+    "outer_sweeps": 3,
+    "exact_fp64_per_coordinate": 4.0,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 13.944444444444445,
+    "gflop_fp64_per_coordinate": 0.680018976,
+    "gflop_fp32_per_coordinate": 2.370621708,
+    "largest_true_residual": 6.74681953917487e-08,
+    "wall_s": 0.029846969999198336,
+    "gflop_fp64_equivalent_at_2": 1.8653298299999999,
+    "gflop_fp64_equivalent_at_64": 0.7170599401875001
+   }
+  }
+ },
+ "gly5": {
+  "nao": 379,
+  "naux": 1861,
+  "nocc": 80,
+  "nvir": 299,
+  "coordinates": 114,
+  "setup_s": {
+   "scf": 23.037421666000228,
+   "mo_blocks": 2.8004014889993414,
+   "explicit_A": 10.447877870999946,
+   "rhs": 603.3803806699998
+  },
+  "rows": {
+   "baseline at 1e-10": {
+    "coordinates": 114,
+    "outer_sweeps": 21,
+    "exact_fp64_per_coordinate": 21.333333333333332,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 511.86452650666666,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.974313236314729e-11,
+    "wall_s": 9.568996235999293,
+    "gflop_fp64_equivalent_at_2": 511.86452650666666,
+    "gflop_fp64_equivalent_at_64": 511.86452650666666
+   },
+   "baseline at 1e-6, the dipole's columns too": {
+    "coordinates": 117,
+    "outer_sweeps": 16,
+    "exact_fp64_per_coordinate": 12.7008547008547,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 304.73985832888894,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.896451604555412e-07,
+    "wall_s": 6.423565018998488,
+    "gflop_fp64_equivalent_at_2": 304.73985832888894,
+    "gflop_fp64_equivalent_at_64": 304.73985832888894
+   },
+   "baseline": {
+    "coordinates": 114,
+    "outer_sweeps": 12,
+    "exact_fp64_per_coordinate": 12.605263157894736,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 302.4462683347368,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.896451604555412e-07,
+    "wall_s": 5.619907996999245,
+    "gflop_fp64_equivalent_at_2": 302.4462683347368,
+    "gflop_fp64_equivalent_at_64": 302.4462683347368
+   },
+   "1: diagonal + exact Coulomb (Woodbury)": {
+    "coordinates": 114,
+    "outer_sweeps": 10,
+    "exact_fp64_per_coordinate": 9.894736842105264,
+    "inner_fp64_per_coordinate": 8.894736842105264,
+    "inner_fp32_per_coordinate": 0.0,
+    "gflop_fp64_per_coordinate": 238.9482855629854,
+    "gflop_fp32_per_coordinate": 0.0,
+    "largest_true_residual": 9.899499134703586e-07,
+    "wall_s": 5.440642838000713,
+    "gflop_fp64_equivalent_at_2": 238.9482855629854,
+    "gflop_fp64_equivalent_at_64": 238.9482855629854
+   },
+   "2: exact operator in fp32": {
+    "coordinates": 114,
+    "outer_sweeps": 3,
+    "exact_fp64_per_coordinate": 4.0,
+    "inner_fp64_per_coordinate": 0.0,
+    "inner_fp32_per_coordinate": 14.596491228070175,
+    "gflop_fp64_per_coordinate": 95.97459872,
+    "gflop_fp32_per_coordinate": 350.2230970835088,
+    "largest_true_residual": 1.852478026689592e-07,
+    "wall_s": 4.810825181000837,
+    "gflop_fp64_equivalent_at_2": 271.0861472617544,
+    "gflop_fp64_equivalent_at_64": 101.44683461192983
+   }
+  }
+ }
+}
