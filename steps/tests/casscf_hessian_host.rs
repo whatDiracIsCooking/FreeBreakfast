@@ -40,12 +40,23 @@ use fb_steps::{
 /// `casscf`, the chain to `casscf_df_hessian` budgeted dry, with
 /// `casscf_response` past one root.
 fn dry(eri: &str, casscf: &str) -> Result<Plan<MainBus>> {
+    dry_at(eri, casscf, None)
+}
+
+/// [`dry`] with no `[eri]` keys and the host cap at `mib` MiB.
+fn dry_capped(casscf: &str, mib: u64) -> Result<Plan<MainBus>> {
+    dry_at("", casscf, Some(mib))
+}
+
+/// [`dry`] at the host cap `mib` MiB, unset the default.
+fn dry_at(eri: &str, casscf: &str, mib: Option<u64>) -> Result<Plan<MainBus>> {
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}[casscf]\nncas = 4\nnelecas = 4\n{casscf}"
     );
     let mut config = Config::parse(&text, &common::geometry(""))?;
     config.output = None;
+    config.resources.host_cap_mib = mib;
     let mut dag = Dag::new();
     dag.add(OverlapStep)
         .add(CoreHamiltonianStep)
@@ -108,19 +119,24 @@ fn an_eri_buffer_under_the_steps_least_is_refused() {
     assert!(error.message.contains("[eri] mem_per_gpu"), "{error}");
 }
 
-/// A state average's root budgets; a dynamically weighted one is
-/// refused, `Unsupported` naming the key.
+/// A state average's root budgets, and so does a dynamically weighted one,
+/// whose every root's stacks past the host cap are refused
+/// `Unsupported` naming the walk a root at a time (#3300).
 #[test]
-fn a_state_averages_root_budgets_and_a_dynamic_one_is_refused() {
+fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refused() {
     dry("", "nroots = 2\nweights = [0.7, 0.3]\n").expect("the plan budgets");
-    let Err(error) = dry("", "nroots = 2\ndynamic_weights_beta = 3.0\n") else {
-        panic!("a dynamically weighted root is refused");
+    let dynamic = "nroots = 2\ndynamic_weights_beta = 3.0\n";
+    dry("", dynamic).expect("a dynamically weighted root budgets");
+    let Err(error) = dry_capped(dynamic, 0) else {
+        panic!("every root's stacks past the host cap are refused");
     };
-    println!("{error}");
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    // Every step's refusal is gathered; the step's names the walk.
+    let text = error.to_string();
+    println!("{text}");
     assert!(
-        error.message.contains("dynamic_weights_beta = 3"),
-        "{error}"
+        text.contains("with [casscf] dynamic_weights_beta every root's derivative stacks")
+            && text.contains("#3300"),
+        "{text}"
     );
 }
 

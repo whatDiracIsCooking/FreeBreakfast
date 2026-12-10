@@ -1180,6 +1180,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/casscf_dw_gradient_device.rs`), the same at β = 10, beside its
   u = 0 control; `examples.rs`' `casscf_dw_nac_example` is its fast
   representative.
+- `fb-steps`' `skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient`
+  (`tests/casscf_dw_hessian_device.rs`), `casscf_df_hessian` at
+  `[casscf] dynamic_weights_beta = 3` over the skew H₂CO's two roots, each
+  root a run from `dw_casscf_derivatives.json`'s orbitals and CI, its
+  gradient through z against `dw_casscf_hessian.json`'s;
+  `a_state_averages_root_matches_the_fixture`
+  (`tests/casscf_hessian_device.rs`) is its fast representative.
+- `fb-steps`' `skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient`
+  (`tests/casscf_dw_hessian_device.rs`), the same at β = 10;
+  `a_state_averages_root_matches_the_fixture` is its fast representative.
 - `fb-steps`' `every_state_averages_root_matches_the_fixture`
   (`tests/casscf_hessian_device.rs`), `casscf_df_hessian` at the other
   roots of the stretched water's (0.7, 0.3) and (0.5, 0.3, 0.2) averages;

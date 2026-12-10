@@ -7,16 +7,18 @@
 //! beside the step, which would pass its length's cap with it.
 
 use fb_basis::BasisSet;
-use fb_ci::sigma::Sigma;
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{Part, part};
+use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::derivative::{self, Point};
 use fb_mcscf::exy::{self, Connection};
+use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::{self, Pieces};
 use fb_mcscf::sa_terms::{self, Transition};
 use fb_mcscf::zvector::rotating_pairs;
@@ -24,19 +26,23 @@ use fb_mcscf::zvector::rotating_pairs;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 
-/// A state average's root's tenants past [`Tenants`](super::tenants::Tenants)' own: on gpu0 root
-/// I's γ and Γ and its four Fock matrices, and [`sa_terms::Spans`] with
-/// its z part ([`sa_terms::Spans::with_z`]); pinned, the average's F^\[x\]
-/// and the one-hot run's H̃^x of a run, z_o and z_c's reads, z in the
-/// operator's layout, γ_T, Γ_T and F^\[x\]_T, the base `(γ_I + γ_T, Γ_I +
-/// Γ_T)`, and z_o's connection pieces (three `(3 n_atom)²` and two
-/// `n_ao²`). `h_hx` and `h_vx` of [`Tenants`](super::tenants::Tenants) hold every coordinate here,
-/// which `z_c` and `z_o` read.
+/// A state average's root's tenants past [`Tenants`](super::tenants::Tenants)' own: on gpu0
+/// [`PointSpans`] a set (root I's at fixed weights; with dynamic weights
+/// every root's), and [`sa_terms::Spans`] with its z part
+/// ([`sa_terms::Spans::with_z`]); pinned, the sets' weights, with dynamic
+/// weights every root's g_r (on gpu0 too) and a root's γ and Γ, the average's F^\[x\] and the other runs'
+/// H̃^x of a run, z_o and z_c's reads, z in the operator's layout, γ_T, Γ_T
+/// and F^\[x\]_T, the base `(γ_I + γ_T, Γ_I + Γ_T)` (the mix's with
+/// dynamic weights), and z_o's connection pieces (three `(3 n_atom)²` and
+/// two `n_ao²`). `h_hx` and `h_vx` of [`Tenants`](super::tenants::Tenants)
+/// hold every coordinate here, which `z_c` and `z_o` read.
 pub(super) struct RootSpans {
-    pub(super) gamma: Span<f64>,
-    pub(super) gamma2: Span<f64>,
-    pub(super) matrices: [Span<f64>; 4],
+    pub(super) points: Vec<PointSpans>,
     pub(super) terms: sa_terms::Spans,
+    pub(super) gradients: Span<f64>,
+    pub(super) h_weights: Span<f64>,
+    pub(super) h_gradients: Span<f64>,
+    pub(super) h_rdms: [Span<f64>; 2],
     pub(super) h_fock: Span<f64>,
     pub(super) h_hamiltonian: Span<f64>,
     pub(super) h_z_o: Span<f64>,
@@ -47,15 +53,28 @@ pub(super) struct RootSpans {
     pub(super) h_pieces: [Span<f64>; 5],
 }
 
-/// [`RootSpans`]' RDMs carved: root I's γ and Γ on gpu0.
-pub(super) struct RootRdms<'a> {
+/// One set of weights' γ and Γ and its four Fock matrices on gpu0, a
+/// derivative run's point.
+pub(super) struct PointSpans {
+    pub(super) gamma: Span<f64>,
+    pub(super) gamma2: Span<f64>,
+    pub(super) matrices: [Span<f64>; 4],
+}
+
+/// [`PointSpans`] carved.
+pub(super) struct PointRdms<'a> {
     pub(super) gamma: DeviceScratch<'a, f64>,
     pub(super) gamma2: DeviceScratch<'a, f64>,
+    pub(super) matrices: [DeviceScratch<'a, f64>; 4],
 }
 
 /// [`RootSpans`]' rest carved, each host end home until its read.
 pub(super) struct Root<'a> {
     pub(super) terms: Option<sa_terms::Tenants<'a>>,
+    pub(super) gradients: DeviceScratch<'a, f64>,
+    pub(super) h_weights: PinnedScratch<'a, f64>,
+    pub(super) h_gradients: Option<PinnedScratch<'a, f64>>,
+    pub(super) h_rdms: [Option<PinnedScratch<'a, f64>>; 2],
     pub(super) h_fock: PinnedScratch<'a, f64>,
     pub(super) h_hamiltonian: PinnedScratch<'a, f64>,
     pub(super) h_z_o: Option<PinnedScratch<'a, f64>>,
@@ -68,24 +87,28 @@ pub(super) struct Root<'a> {
 
 impl RootSpans {
     /// The tenants carved from `scratch` on gpu0, once for the body: the
-    /// RDMs, the four Fock matrices and the rest.
+    /// sets' RDMs and Fock matrices, and the rest.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one body.
-    pub(super) fn carve<'a>(
-        self,
-        scratch: &'a Lease<'_>,
-    ) -> (RootRdms<'a>, [DeviceScratch<'a, f64>; 4], Root<'a>) {
+    pub(super) fn carve<'a>(self, scratch: &'a Lease<'_>) -> (Vec<PointRdms<'a>>, Root<'a>) {
         let pin = |span| scratch.pinned(GPU0, span);
+        let points = (self.points.into_iter())
+            .map(|p| PointRdms {
+                gamma: scratch.device(GPU0, p.gamma),
+                gamma2: scratch.device(GPU0, p.gamma2),
+                matrices: p.matrices.map(|span| scratch.device(GPU0, span)),
+            })
+            .collect();
         (
-            RootRdms {
-                gamma: scratch.device(GPU0, self.gamma),
-                gamma2: scratch.device(GPU0, self.gamma2),
-            },
-            self.matrices.map(|span| scratch.device(GPU0, span)),
+            points,
             Root {
                 terms: Some(self.terms.carve(scratch)),
+                gradients: scratch.device(GPU0, self.gradients),
+                h_weights: pin(self.h_weights),
+                h_gradients: Some(pin(self.h_gradients)),
+                h_rdms: self.h_rdms.map(|span| Some(pin(span))),
                 h_fock: pin(self.h_fock),
                 h_hamiltonian: pin(self.h_hamiltonian),
                 h_z_o: Some(pin(self.h_z_o)),
@@ -99,7 +122,105 @@ impl RootSpans {
     }
 }
 
+/// The four Fock matrices of a set's tenants `t`, `n_mo = m` and `count`
+/// packed pairs, as [`derivative::Point`] reads them.
+pub(super) fn matrices<'p>(
+    t: &'p mut [DeviceScratch<'_, f64>; 4],
+    (m, count): (usize, usize),
+) -> Matrices<'p> {
+    let [inactive, active, generalized, gradient] = t;
+    Matrices {
+        inactive: part_mut(inactive, 0, m * m),
+        active: part_mut(active, 0, m * m),
+        generalized: part_mut(generalized, 0, m * m),
+        gradient: part_mut(gradient, 0, count),
+    }
+}
+
 impl Root<'_> {
+    /// Each set's weights into `h_weights` and its γ, Γ and Fock matrices
+    /// into `points` (the module doc's): root I's one-hot weights `one_hot`
+    /// at fixed weights, with dynamic weights (a mix `mix`) each root's
+    /// one-hot ones, every root's g_r read to `h_gradients`; over
+    /// the `roots` of the strings `sets` and the active-space integrals
+    /// `into` at C `c` and h `h`, `(nc, a)` the core and active orbitals
+    /// and `count` the packed pairs, through `rdm_scratch` and
+    /// `fock_scratch`. Gives `h_energy` back.
+    ///
+    /// # Errors
+    /// [`rdm::rdm12`]'s, [`fock::build`]'s, a copy's and the read's.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager, the point's pieces, the weights, the scratch and where the sets go"
+    )]
+    pub(super) fn points<'h>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (h, c, (nc, a), count): (Part<'_, f64>, Part<'_, f64>, (usize, usize), usize),
+        (e_core, into): (f64, &ActiveSpaceInto<'_>),
+        (sets, roots): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Part<'_, f64>),
+        (one_hot, mix): (&[f64], Option<&[f64]>),
+        (rdm_scratch, fock_scratch, mut h_energy): (
+            &mut DeviceScratch<'_, f64>,
+            &mut DeviceScratch<'_, f64>,
+            PinnedScratch<'h, f64>,
+        ),
+        points: &mut [PointRdms<'_>],
+    ) -> Result<PinnedScratch<'h, f64>> {
+        let (r, m) = (one_hot.len(), dims.n_ao);
+        let weights = &mut self.h_weights[..];
+        weights.fill(0.0);
+        match mix {
+            Some(_) => (0..r).for_each(|s| weights[s * r + s] = 1.0),
+            None => weights[..r].copy_from_slice(one_hot),
+        }
+        for (k, point) in points.iter_mut().enumerate() {
+            rdm::rdm12(
+                held.gpu(GPU0),
+                sets,
+                CiLayout::Full,
+                &self.h_weights[k * r..(k + 1) * r],
+                roots,
+                &mut point.gamma,
+                &mut point.gamma2,
+                rdm_scratch,
+            )?;
+            let mut matrices = matrices(&mut point.matrices, (m, count));
+            (_, h_energy) = fock::build(
+                manager,
+                (dims, basis),
+                held,
+                (h, c, m),
+                (nc, a),
+                (e_core, into),
+                (
+                    part(&point.gamma, 0, a * a),
+                    part(&point.gamma2, 0, a.pow(4)),
+                ),
+                (&mut *fock_scratch, h_energy),
+                &mut matrices,
+            )?;
+            if mix.is_some() {
+                held.gpu(GPU0).stream().copy_device(
+                    &mut part_mut(&mut self.gradients, k * count, count),
+                    &matrices.gradient,
+                )?;
+            }
+        }
+        if mix.is_some() {
+            let gradients = part(&self.gradients, 0, r * count);
+            let on = held.gpu(GPU0).stream();
+            let home = self
+                .h_gradients
+                .take()
+                .expect("the gradients' read is home");
+            self.h_gradients = Some(turn_read!(on.download(home, &gradients)?)?);
+        }
+        Ok(h_energy)
+    }
+
     /// The root's passes after the walk into `into` (the module doc's):
     /// z from `response` (z_o, z_c and the rotating pairs' Θ, `(count,
     /// dim, roots)` its parts' shape, `(nc, a)` the core and active orbitals) in the operator's layout; `z_c` over

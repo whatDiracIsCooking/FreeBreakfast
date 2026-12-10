@@ -26,28 +26,34 @@
 //! and of a state average `casscf_rhs_theta.npy`, the rotating pairs × `3
 //! n_atom`, and the root's own `casscf_root_rhs_orbital.npy`,
 //! `casscf_root_rhs_ci.npy` and `casscf_root_rhs_theta.npy`, as the
-//! average's; each Fortran. The store and its partner are in no file.
+//! average's; with dynamic weights every root's one-hot stacks,
+//! `casscf_roots_fock_derivative.npy`, `casscf_roots_rhs_orbital.npy`,
+//! `casscf_roots_rhs_ci.npy` and `casscf_roots_rhs_theta.npy`, as the
+//! root's with a root the last axis, and `casscf_energy_derivative.npy`,
+//! E_s^(x) + V_nn^x, `nroots × 3 n_atom`; each Fortran. The store and its
+//! partner are in no file.
 
 mod body;
 mod cp;
 mod cp_body;
 pub mod df;
+mod dynamic;
 mod files;
+mod hessian_files;
 pub mod response;
 mod root;
 mod sa_response;
 pub mod sum;
 mod tenants;
+mod walk;
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::HeapSlab;
-use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::rotating_pairs;
 
-use crate::bus::{Config, Dims};
-use crate::files::{File, HostArray};
+use crate::bus::Config;
 use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
@@ -157,7 +163,10 @@ pub(crate) const TERMS: [&str; 7] = [
 /// right-hand sides at the average's weights (the root's alone), the
 /// orbital, CI and Θ ones and H̃^x; and at the root's one-hot weights
 /// F^\[x\] and, of a state average, its own orbital, CI and Θ right-hand
-/// sides ([`Self::root_rhs`]). The gradient's store and its partner,
+/// sides ([`Self::root_rhs`]); with dynamic weights F^\[x\] and the
+/// root's own are the mix v's, the average's right-hand sides carry the
+/// W′ term, and every root's one-hot stacks and E_s^(x) are kept
+/// ([`Self::roots`], [`Self::energy_x`]). The gradient's store and its partner,
 /// `n_aux × n_occ × n_occ` each, are charged on the heap and in no file;
 /// a state average's are the explicit pass's own scratch.
 pub struct CasscfDfHessianOutput {
@@ -175,6 +184,12 @@ pub struct CasscfDfHessianOutput {
     pub(super) root_rhs: [HeapSlab<f64>; 3],
     /// Root I's one-hot weights.
     pub(super) one_hot: HeapSlab<f64>,
+    /// With dynamic weights every root's one-hot F^\[x\], orbital, CI and
+    /// Θ stacks, root s's at `s` times one's length; empty otherwise.
+    pub(super) roots: [HeapSlab<f64>; 4],
+    /// With dynamic weights E_s^(x) + V_nn^x at `s + nroots x`; empty
+    /// otherwise.
+    pub(super) energy_x: HeapSlab<f64>,
     pub(super) store: HeapSlab<f64>,
     pub(super) partner: HeapSlab<f64>,
     /// The atoms a run of the derivative takes.
@@ -211,15 +226,16 @@ impl CasscfDfHessianOutput {
         &self.densities[self.densities.len() / 2..]
     }
 
-    /// F^\[x\] at the root's one-hot weights, `n_mo²` a coordinate
-    /// ([`fb_mcscf::derivative::Stacks`]).
+    /// F^\[x\] at the root's one-hot weights, with dynamic weights at the
+    /// mix v's, `n_mo²` a coordinate ([`fb_mcscf::derivative::Stacks`]).
     #[must_use]
     pub fn fock(&self) -> &[f64] {
         &self.fock
     }
 
     /// The orbital right-hand side at the average's weights, the packed
-    /// pairs a coordinate.
+    /// pairs a coordinate; with dynamic weights with Σ_rs W′_rs E_s^(x) g_r
+    /// in ([`fb_mcscf::dynamic_hessian::right_hand_side`]).
     #[must_use]
     pub fn rhs_orbital(&self) -> &[f64] {
         &self.rhs_orbital
@@ -248,13 +264,33 @@ impl CasscfDfHessianOutput {
 
     /// The root's own orbital, CI and Θ right-hand sides at its one-hot
     /// weights, laid out as the average's, the Θ ones over the pairs that
-    /// rotate at the one-hot weights; for one root the average's.
+    /// rotate at the one-hot weights; with dynamic weights the mix v's, Θ
+    /// over every pair; for one root the average's.
     #[must_use]
     pub fn root_rhs(&self) -> [&[f64]; 3] {
         match &self.root_rhs {
             [o, ..] if o.is_empty() => [&self.rhs_orbital, &self.rhs_ci, &self.rhs_theta],
             [o, c, t] => [o, c, t],
         }
+    }
+
+    /// With dynamic weights every root's own stacks at its one-hot
+    /// weights (`docs/casscf_hessian.md`, "Dynamic weights"), F^\[x\]_s,
+    /// the orbital, CI and Θ right-hand sides, each laid out as
+    /// [`Self::fock`] and [`Self::root_rhs`]' at fixed weights, root s's
+    /// block at `s` times one root's length, its Θ rows the `nroots − 1`
+    /// pairs holding s; empty at fixed weights.
+    #[must_use]
+    pub fn roots(&self) -> [&[f64]; 4] {
+        self.roots.each_ref().map(|slab| &slab[..])
+    }
+
+    /// With dynamic weights each root's energy derivative at fixed
+    /// parameters, E_s^(x) + V_nn^x at `s + nroots x`, H̃^x's diagonal and
+    /// the nuclei's; empty at fixed weights.
+    #[must_use]
+    pub fn energy_x(&self) -> &[f64] {
+        &self.energy_x
     }
 
     /// The root's one-hot weights, a weight a root.
@@ -269,122 +305,4 @@ impl CasscfDfHessianOutput {
     pub fn atoms(&self) -> usize {
         self.atoms
     }
-}
-
-/// The pieces' file, `7 × 3 n_atom × 3 n_atom` in C order.
-const TERMS_FILE: &str = "casscf_explicit_hessian.npy";
-/// W_PQ's file, `n_aux × n_aux`.
-const METRIC_WEIGHT: &str = "casscf_hessian_metric_weight.npy";
-/// D and W's file, `n_ao × n_ao × 2`.
-const DENSITIES: &str = "casscf_hessian_densities.npy";
-/// F^[x]'s file, `n_mo × n_mo × 3 n_atom`.
-const FOCK: &str = "casscf_fock_derivative.npy";
-/// The orbital right-hand sides' file, the pairs × `3 n_atom`.
-const RHS_ORBITAL: &str = "casscf_rhs_orbital.npy";
-/// The CI right-hand sides' file, `dim × nroots × 3 n_atom`.
-const RHS_CI: &str = "casscf_rhs_ci.npy";
-/// H̃^x's file, `nroots × nroots × 3 n_atom`.
-const HAMILTONIAN: &str = "casscf_hamiltonian_derivative.npy";
-/// A state average's Θ right-hand sides' file, the rotating pairs × `3
-/// n_atom`.
-const RHS_THETA: &str = "casscf_rhs_theta.npy";
-/// A state average's root's own right-hand sides' files, as the
-/// average's.
-const ROOT_RHS: [&str; 3] = [
-    "casscf_root_rhs_orbital.npy",
-    "casscf_root_rhs_ci.npy",
-    "casscf_root_rhs_theta.npy",
-];
-
-/// The step's files (the module doc's "Its files"), none where `[casscf]`
-/// names no space, which setup refuses first.
-fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHessianOutput>> {
-    let casscf = config.options::<CasscfStep>();
-    let Ok(space) = casscf.space(config, dims) else {
-        return Vec::new();
-    };
-    let (n, q, x, r) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom, casscf.nroots);
-    let (na, nb) = space.electrons;
-    let dim = [na, nb]
-        .map(|e| StringSet::new(space.n_act, e).map_or(0, |s| s.count()))
-        .iter()
-        .product();
-    let count = Pairs::new(n, space.n_core, space.n_act).map_or(0, |p| p.count());
-    let array = |name, shape: &[usize], c_order, held: HostArray<CasscfDfHessianOutput>| {
-        File::host(name, shape.to_vec(), c_order, held)
-    };
-    let mut files = Vec::from([
-        array(
-            TERMS_FILE,
-            &[TERMS.len(), x, x],
-            true,
-            (|o| &o.terms, |o| &mut o.terms),
-        ),
-        array(
-            METRIC_WEIGHT,
-            &[q, q],
-            false,
-            (|o| &o.w_pq, |o| &mut o.w_pq),
-        ),
-        array(
-            DENSITIES,
-            &[n, n, 2],
-            false,
-            (|o| &o.densities, |o| &mut o.densities),
-        ),
-        array(FOCK, &[n, n, x], false, (|o| &o.fock, |o| &mut o.fock)),
-        array(
-            RHS_ORBITAL,
-            &[count, x],
-            false,
-            (|o| &o.rhs_orbital, |o| &mut o.rhs_orbital),
-        ),
-        array(
-            RHS_CI,
-            &[dim, r, x],
-            false,
-            (|o| &o.rhs_ci, |o| &mut o.rhs_ci),
-        ),
-        array(
-            HAMILTONIAN,
-            &[r, r, x],
-            false,
-            (|o| &o.hamiltonian, |o| &mut o.hamiltonian),
-        ),
-    ]);
-    if r > 1 {
-        let Ok(weights) = resolved(&casscf.weights, r, None) else {
-            return files;
-        };
-        let theta = rotating_pairs(&weights).filter(|&p| p).count();
-        // One-hot, root I's pair with each other root rotates.
-        let root_theta = r - 1;
-        files.extend([
-            array(
-                RHS_THETA,
-                &[theta, x],
-                false,
-                (|o| &o.rhs_theta, |o| &mut o.rhs_theta),
-            ),
-            array(
-                ROOT_RHS[0],
-                &[count, x],
-                false,
-                (|o| &o.root_rhs[0], |o| &mut o.root_rhs[0]),
-            ),
-            array(
-                ROOT_RHS[1],
-                &[dim, r, x],
-                false,
-                (|o| &o.root_rhs[1], |o| &mut o.root_rhs[1]),
-            ),
-            array(
-                ROOT_RHS[2],
-                &[root_theta, x],
-                false,
-                (|o| &o.root_rhs[2], |o| &mut o.root_rhs[2]),
-            ),
-        ]);
-    }
-    files
 }
