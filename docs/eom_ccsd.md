@@ -301,7 +301,7 @@ scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transitio
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `eom` | Reads `ccsd` and `mo_store`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases" | ω, R1 and R2 a root; the residual norms; the iterations | #3489 |
+| `eom` | Reads `ccsd` and `mo_store`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases" | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step) |
 | `eom_left` | Reads `ccsd`, `eom` and `mo_store`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root | L1 and L2 a root, the left ω, the largest `\|L_j·R_k\|`, j ≠ k | #3490 |
 | `eom_transition` | Reads `scf`, `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The two densities a root on gpu0, the moments and f on the host | M_0k, M_k0 and f a root | #3491 |
 
@@ -394,7 +394,7 @@ analysis").
 | The left sigma against the script's | 1e-10 relative | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`) | #3487 |
 | Both densities and r0 against the script's; `tr D` of the script's pair | 1e-10 relative; 1e-12 | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`); amplitude-sized sums | #3488 |
 | The step's sigma against the central difference of the `ccsd` step's own residual turn | 1e-7 relative | the device residual's rounding over h | #3489 |
-| ω against `eom_ccsd.json` at `[eom] tolerance` 1e-9, `[ccsd] amplitude_tolerance` 1e-10 | 1e-8 Eh | first order in the residual times the root's condition, under 10 | #3489 |
+| ω against `eom_ccsd.json` at `[eom] tolerance` 1e-9, `[ccsd] amplitude_tolerance` 1e-10 | 1e-8 Eh | first order in the residual times the root's condition, under 10 | #3546 |
 | `⟨L, A R⟩ = ⟨L A, R⟩` through the two steps' sigmas | 1e-10 relative | two contraction orders of the same sums | #3490 |
 | Left ω against right ω; `L_k·R_k`; `\|L_j·R_k\|`, j ≠ k | 1e-8 Eh; 1e-12 of 1; 1e-7 | first order in both residuals over the roots' gaps, at least 1e-2 Eh | #3490 |
 | ω and f against `eom_ccsd_transition.json` (water STO-3G with the core frozen, the dense H̄; H2 cc-pVDZ, FCI), a degenerate group's f summed | 1e-8 Eh; 1e-6 | f is first order in the amplitudes', Λ's and both vectors' residuals, each at most 1e-9 times a condition under 100 | #3491 |
@@ -467,7 +467,8 @@ sigma, `eom` whole and a root, `eom_left` and `eom_transition` beside the
 | The right phase | `cc/gpu/src/eom/right.rs` | #3486 |
 | The left sigma | `cc/gpu/src/ccsd/lambda.rs`, `cc/gpu/src/ccsd/density.rs` | #3487 |
 | The transition densities | `cc/gpu/src/eom/transition.rs` | #3488 |
-| `[eom]`, the `eom` step, its files and the example | `fb-steps`, `steps/src/steps/eom/`, `examples/eom_ccsd.toml` | #3489 |
+| The right sigma's turn over every GPU | `fb-steps`, `steps/src/steps/eom/right.rs` | #3489 |
+| `[eom]`, the `eom` step, its files and the example | `fb-steps`, `steps/src/steps/eom/`, `examples/eom_ccsd.toml` | #3546 |
 | `eom_left` | `steps/src/steps/eom/left.rs` | #3490 |
 | `eom_transition`, `[eom] properties` | `steps/src/steps/eom/transition.rs`, `examples/eom_ccsd_properties.toml` | #3491 |
 | What it measured | "Measured" on this page | #3492 |

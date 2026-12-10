@@ -2,8 +2,9 @@
 //! right sigma", "The phases"): every term of `σ = A R` but the ladder's,
 //! a task a block of active occupied orbitals as the amplitudes' residual
 //! phase deals them ([`RightPhase`]); the host's gather of the tasks' rows
-//! ([`RightPhase::gather`]); and on gpu0 Φᴿ ([`RightPhase::phi`]) and the
-//! sum with the ladder's slices ([`RightPhase::sum`]). Written from the
+//! ([`RightPhase::gather`]), or on gpu0 ([`RightPhase::gather_rest`]); and
+//! on gpu0 Φᴿ ([`RightPhase::phi`]) and the sum with the ladder's slices
+//! ([`RightPhase::sum`]). Written from the
 //! safe wrappers alone: the contraction and the permute-add.
 
 #![forbid(unsafe_code)]
@@ -697,6 +698,43 @@ impl RightPhase {
                 out[at..at + len].copy_from_slice(&from[at..at + len]);
             }
         }
+    }
+
+    /// The rows of every task of a deal over `n` but gpu0's into `out`,
+    /// this phase's result on gpu0, from `from` on the device, laid out as
+    /// [`gather`](RightPhase::gather) leaves the host's: as
+    /// [`ResidualPhase::gather_rest`] places the residual's. With gpu0's
+    /// share run into the same `out`, every row is written. Enqueue-only;
+    /// one GPU's deal places nothing.
+    ///
+    /// # Errors
+    /// A copy's failure.
+    #[debug_requires(lt!(0, n), "a GPU at least")]
+    #[debug_requires(
+        eq!(from.len(), self.out_len()) && eq!(out.len(), self.out_len()),
+        "from and out are the phase's result"
+    )]
+    pub fn gather_rest(
+        &self,
+        gpu: &GpuResources,
+        n: usize,
+        from: &impl DeviceSlice<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (o, v) = (self.n_act, self.n_vir);
+        let (row2, row1) = (o * v * v, v);
+        let base = self.amplitudes();
+        for (p, (i0, ni)) in self.tasks() {
+            if p % n == 0 {
+                continue;
+            }
+            for (at, len) in [(row2 * i0, row2 * ni), (base + row1 * i0, row1 * ni)] {
+                let src = part(from, at, len);
+                gpu.stream()
+                    .copy_device(&mut part_mut(out, at, len), &src)?;
+            }
+        }
+        Ok(())
     }
 
     /// σ on `gpu`'s stream from the ladder's and this phase's, by the

@@ -21,7 +21,7 @@ impl Context<'_> {
     /// ([`Phases::held`](super::cut::Phases)), one GPU writes it in place
     /// and over several each GPU's batches come down into its host slab,
     /// which then goes up whole to every GPU.
-    pub(super) fn dress(
+    pub(crate) fn dress(
         &self,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -94,7 +94,7 @@ impl Context<'_> {
     /// The start on every GPU: the active orbital energies, `B_ov` and
     /// the slabs up, `(ia|jb)`, `t1 = 0`, the MP2 amplitudes and `u`; then
     /// on gpu0 their energy and Φ, read. The energy, the DF-MP2 one.
-    pub(super) fn start(
+    pub(crate) fn start(
         &self,
         held: &mut Held<'_>,
         streams: &StepStreams,
