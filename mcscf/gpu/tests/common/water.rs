@@ -43,13 +43,16 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Layout, Lease, Ledger, LockId, ManagerId,
+    PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, pair_columns};
+use fb_integrals::df_eri::{
+    ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
+};
 use fb_mcscf::canonical;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
@@ -541,6 +544,9 @@ pub struct Point<'p, 'a, 't> {
     /// The canonical C on the host, `n_ao × n_mo` column-major.
     pub host_c: &'p [f64],
     pub staging: &'p mut Option<PinnedBuf<f64>>,
+    /// The active space's scratch and host slab, for [`Moved::lagrangian`].
+    pub work: &'p mut ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+    pub slab: &'p mut [f64],
 }
 
 impl Cas {
@@ -849,7 +855,384 @@ impl Cas {
                 host_b: &host_b,
                 host_c: &host_c,
                 staging: &mut self.staging,
+                work: &mut t.work,
+                slab: &mut self.slab,
             },
         )
     }
+}
+
+/// The correlation energy's contraction, the class walk [`Moved`] runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contraction {
+    Sc,
+    Pc,
+}
+
+/// Every walk at its whole extent.
+pub const BATCH: fb_mcscf::nevpt2::sc::Batch = fb_mcscf::nevpt2::sc::Batch::Width(0);
+/// PC's floor at this point, of S's largest eigenvalue: 1e-5, not the
+/// energy's round-off cut. Three classes' metrics carry near-null modes,
+/// 1e-7 to 2e-6 of their largest, which a move of the root lifts linearly:
+/// at the round-off cut they are kept and E_corr is near a pole along the
+/// CI (a stencil's derivative 0.23 against the adjoint's 7e-3); at 1e-5
+/// they are dropped at every point a stencil reaches, the dropped counts
+/// constant ([44, 44, 0, 0, 0, 2, 2, 3]), and the next kept mode, 1.3e-4,
+/// is an order clear of the floor.
+pub const PC_FLOOR: f64 = 1e-5;
+
+/// The single-state Lagrangian's multipliers, held over a moved point:
+/// Z over the packed pairs, z in the root's full layout and z^c (`n_mo²`
+/// column-major), as `lagrangian::Tenants::lagrangian` leaves them.
+pub struct Multipliers<'m> {
+    pub z_o: &'m [f64],
+    pub z_c: &'m [f64],
+    pub zc: &'m [f64],
+}
+
+/// L's terms at a point (`docs/nevpt2_gradient.md`, "The single-state
+/// Lagrangian"): `L = E_cas + E_corr + Z · g_orb + z · g_ci + ⟨z^c, f⟩`.
+#[derive(Clone, Copy, Debug)]
+pub struct Terms {
+    pub e_cas: f64,
+    pub e_corr: f64,
+    pub orbital: f64,
+    pub ci: f64,
+    pub phi: f64,
+}
+
+impl Terms {
+    /// L, then each term in the doc's order.
+    pub fn all(&self) -> [f64; 6] {
+        let l = self.e_cas + self.e_corr + self.orbital + self.ci + self.phi;
+        [l, self.e_cas, self.e_corr, self.orbital, self.ci, self.phi]
+    }
+}
+
+/// L's evaluation at a moved point, the multipliers held (#3508; #3329's
+/// QD stationarity extends it): at orbitals C′ and a unit root c′, every
+/// term rebuilt there. h and B over C′ on the host and up; E_corr by the
+/// builders and the class walk, ε rebuilt; the active space at C′, the
+/// Fock by `fock::build` at c′'s RDMs, so E_cas, g_orb and f = F^I + F^A;
+/// and H₀ c′ by the spare sigma over C′'s active space, so
+/// `g_ci = 2 (H₀ − E) c′`.
+pub struct Moved {
+    c: DeviceBuf<f64>,
+    vector: DeviceBuf<f64>,
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    arrays: DeviceBuf<f64>,
+    scratch: DeviceBuf<f64>,
+    info: DeviceBuf<i32>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    integrals: [DeviceBuf<f64>; 4],
+    matrices: [DeviceBuf<f64>; 4],
+    fock_scratch: DeviceBuf<f64>,
+    sigma: DeviceBuf<f64>,
+    host: Option<PinnedBuf<f64>>,
+    host_info: Option<PinnedBuf<i32>>,
+}
+
+impl Moved {
+    /// The evaluation's buffers from `budget` at the water's shape.
+    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>) -> Result<Moved> {
+        let f = s.functional();
+        let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
+        let (dim, count) = (s.dim(), s.count());
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let (sd, sp) = f.sc_energy_scratch(dim, BATCH)?;
+        let (pd, pp) = fb_mcscf::nevpt2::pc::class_energies_scratch(&f.counts, BATCH, s.lwork)?;
+        let (bd, bp) = f.builders_scratch(dim)?;
+        let scratch = [
+            sd,
+            pd,
+            bd,
+            rdm::scratch_len(a, dim),
+            sizing.scratch_len(CiLayout::Full),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(1);
+        let host = [
+            sp,
+            pp,
+            bp,
+            n * m,
+            q * m * m,
+            m * m,
+            dim,
+            count,
+            a.pow(4),
+            sizing.staging_len(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(1);
+        let dev = |len: usize| budget.device(0, len.max(1));
+        Ok(Moved {
+            c: dev(n * m),
+            vector: dev(dim),
+            h_mo: dev(m * m),
+            b_mo: dev(q * m * m),
+            arrays: dev(f.arrays_len()),
+            scratch: dev(scratch),
+            info: budget.device::<i32>(0, 1),
+            gamma: dev(a * a),
+            gamma2: dev(a.pow(4)),
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
+            matrices: [m * m, m * m, m * m, count].map(dev),
+            fock_scratch: dev(fock::scratch_len(n, m, a)),
+            sigma: dev(dim),
+            host: Some(budget.pinned(0, host)),
+            host_info: Some(budget.pinned::<i32>(0, 1)),
+        })
+    }
+
+    /// L's terms at the orbitals `c` (`n_ao × n_mo` column-major) and the
+    /// unit root `vector`, both on the host, `held` the multipliers held,
+    /// over `p`'s strings, AO core Hamiltonian, spare sigma and active-space
+    /// scratch, `b_rows` the manager's B read back whole.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the point, its walk and the multipliers"
+    )]
+    #[allow(clippy::too_many_lines, reason = "L, term by term")]
+    pub fn lagrangian<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut Point<'_, '_, '_>,
+        b_rows: &[f64],
+        contraction: Contraction,
+        (c, vector): (&[f64], &[f64]),
+        mult: &Multipliers<'_>,
+    ) -> Result<Terms> {
+        let f = s.functional();
+        let w = &s.water;
+        let (n, m, a, nc, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, w.n_core, f.counts.aux);
+        let (dim, count) = (s.dim(), s.count());
+        let host_h = host_h_mo(n, &w.h, c, m);
+        let host_b = host_b_mo(&s.dims, &s.basis, b_rows, c, m);
+        let mut end = self.host.take().expect("the host end is home");
+        for (host, device) in [
+            (c, &mut self.c),
+            (vector, &mut self.vector),
+            (&host_h[..], &mut self.h_mo),
+            (&host_b[..], &mut self.b_mo),
+        ] {
+            end[..host.len()].copy_from_slice(host);
+            end = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(device, 0, host.len()), end)?
+                .sync()?;
+        }
+        self.host = Some(end);
+
+        // E_corr over E(h, B, c), ε rebuilt.
+        let e_corr = {
+            let gpu = held.gpu(0);
+            let integrals = (part(&self.h_mo, 0, m * m), part(&self.b_mo, 0, q * m * m));
+            let vector = part(&self.vector, 0, dim);
+            match contraction {
+                Contraction::Sc => {
+                    fb_mcscf::nevpt2::adjoint::sc_energy(
+                        gpu,
+                        &f,
+                        integrals,
+                        p.sets,
+                        &vector,
+                        BATCH,
+                        &mut self.arrays,
+                        &mut self.host,
+                        &mut self.scratch,
+                    )?
+                    .total
+                }
+                Contraction::Pc => {
+                    let built = fb_mcscf::nevpt2::adjoint::builders(
+                        gpu,
+                        &f,
+                        integrals,
+                        p.sets,
+                        &vector,
+                        &mut self.arrays,
+                        &mut self.host,
+                        &mut self.scratch,
+                    )?;
+                    fb_mcscf::nevpt2::pc::class_energies(
+                        gpu,
+                        &f.counts,
+                        &built.blocks(),
+                        &built.inputs(),
+                        BATCH,
+                        PC_FLOOR,
+                        &mut self.host,
+                        &mut self.host_info,
+                        &mut self.scratch,
+                        &mut self.info,
+                    )?
+                    .total
+                }
+            }
+        };
+
+        // The active space and the Fock at C′ and c′'s RDMs.
+        rdm::rdm12(
+            held.gpu(0),
+            p.sets,
+            CiLayout::Full,
+            &[1.0],
+            &part(&self.vector, 0, dim),
+            &mut part_mut(&mut self.gamma, 0, a * a),
+            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+            &mut self.scratch,
+        )?;
+        let [h_eff, eri, ppaa, papa] = &mut self.integrals;
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(h_eff, 0, a * a),
+            eri: part_mut(eri, 0, a.pow(4)),
+            ppaa: part_mut(ppaa, 0, m * m * a * a),
+            papa: part_mut(papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (p.h_ao, part(&self.c, 0, n * m), m),
+            (nc, a),
+            w.e_nuc,
+            (&mut *p.work, &mut *p.slab),
+            &mut into,
+        )?;
+        let [inactive, active, generalized, gradient] = &mut self.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let end = self.host.take().expect("the host end is home");
+        let (e_cas, end) = fock::build(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            (p.h_ao, part(&self.c, 0, n * m), m),
+            (nc, a),
+            (e_core, &into),
+            (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
+            (&mut self.fock_scratch, end),
+            &mut matrices,
+        )?;
+        let (g, end) = read(held, &matrices.gradient, count, end)?;
+        let (f_i, end) = read(held, &matrices.inactive, m * m, end)?;
+        let (f_a, end) = read(held, &matrices.active, m * m, end)?;
+        let orbital: f64 = g.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
+        let phi: f64 = f_i
+            .iter()
+            .zip(&f_a)
+            .zip(mult.zc)
+            .map(|((i, a), z)| (i + a) * z)
+            .sum();
+
+        // g_ci = 2 (H₀ − E) c′, H₀ over C′'s active space.
+        let (h_eff, end) = read(held, &into.h_eff, a * a, end)?;
+        let (eri, end) = read(held, &into.eri, a.pow(4), end)?;
+        let end = p
+            .spare
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, end)?
+            .sync()?;
+        p.spare.apply(
+            held.gpu(0),
+            p.sets.0,
+            p.sets.1,
+            CiLayout::Full,
+            &part(&self.vector, 0, dim),
+            &mut part_mut(&mut self.sigma, 0, dim),
+            &mut self.scratch,
+        )?;
+        let (h_c, end) = read(held, &self.sigma, dim, end)?;
+        self.host = Some(end);
+        let energy: f64 = h_c.iter().zip(vector).map(|(h, c)| h * c).sum();
+        let ci: f64 = h_c
+            .iter()
+            .zip(vector)
+            .zip(mult.z_c)
+            .map(|((h, c), z)| 2.0 * (h - energy * c) * z)
+            .sum();
+        Ok(Terms {
+            e_cas,
+            e_corr,
+            orbital,
+            ci,
+            phi,
+        })
+    }
+}
+
+/// `contraction`'s class walk backwards over the builders' `built`, as
+/// `lagrangian::Tenants::lagrangian` takes it; PC's class energies as SC's,
+/// the norms and amplitudes empty.
+#[allow(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
+pub fn walk<H>(
+    contraction: Contraction,
+    gpu: &GpuResources,
+    f: &Functional,
+    built: &fb_mcscf::nevpt2::adjoint::Built<'_>,
+    bars: &mut fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>,
+    lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<fb_mcscf::nevpt2::sc::ClassEnergies>
+where
+    H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
+{
+    use fb_mcscf::nevpt2::sc::{ClassEnergies, ClassEnergy};
+    let counts = f.counts;
+    match contraction {
+        Contraction::Sc => fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint(
+            gpu,
+            &counts,
+            &built.blocks(),
+            &built.inputs(),
+            BATCH,
+            bars,
+            lambda,
+            host,
+            scratch,
+        ),
+        Contraction::Pc => fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint(
+            gpu,
+            &counts,
+            &built.blocks(),
+            &built.inputs(),
+            BATCH,
+            PC_FLOOR,
+            bars,
+            lambda,
+            host,
+            host_info,
+            scratch,
+            info,
+        )
+        .map(|e| ClassEnergies {
+            classes: e.classes.map(|c| ClassEnergy {
+                norm: 0.0,
+                energy: c.energy,
+                amplitudes: Vec::new(),
+            }),
+            total: e.total,
+        }),
+    }
+}
+
+/// The scratch either walk backwards takes, `(device, pinned)`.
+pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
+    let c = s.functional().counts;
+    let sc = fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint_scratch(&c, BATCH)?;
+    let pc = fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint_scratch(&c, BATCH, s.lwork)?;
+    Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
 }
