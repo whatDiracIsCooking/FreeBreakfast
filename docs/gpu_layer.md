@@ -966,8 +966,9 @@ GPUs onto one of them.
   `fb_cc::ccsd::ladder::LadderPhase::run` (the body of its `run_share`
   and of `run_share_into`, which lands nothing and writes `Ω^lad` on the
   device),
-  `fb_cc::ccsd::dress::DressPhase::run_share`, whose one buffer goes up
-  and then down, waited on before the host reads what came down,
+  `fb_cc::ccsd::dress::DressPhase::run` (the body of its `run_share`
+  and of `run_first_order_share`), whose one buffer goes up and then
+  down, waited on before the host reads what came down,
   `fb_cc::ccsd::dress::DressPhase::upload_vv`, the same buffer taking
   `B̃_vv`'s host slab up a run at a time to a GPU that holds it,
   `fb_cc::ccsd::residual::ResidualPhase::run_share`,

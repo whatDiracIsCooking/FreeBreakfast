@@ -377,11 +377,11 @@ analysis").
 | The dense left sigma: `⟨L, A R⟩ = ⟨L A, R⟩` | 1e-12 relative | the dense einsums' rounding | this page's script |
 | The dense A's lowest four eigenvalues against PySCF's `EOMEESinglet` on the same fitted integrals, its Davidson at 1e-10 | 1e-8 Eh | the two codes' stopping points, the amplitudes' 1e-10 and the Davidson's, times ten | this page's script, #3481 |
 | H2 in cc-pVDZ: ω and the strengths of a degenerate group against the FCI | 1e-9 Eh; 1e-8 | both exact; the amplitudes' 1e-11 through ω and the eigenvectors | this page's script, #3482 |
-| The first-order blocks and F̃ˣ against the script's | 1e-12 relative | sums of at most `n_mo` products | #3484 |
-| The mixed ladder's slices against the script's; with the second slab the first, twice the unmixed walk | 1e-12; 1e-13 relative | the tile's sums | #3485 |
-| σ1 and the non-ladder σ2 against the script's | 1e-11 relative | the residual phase's rounding over `o v²` sums | #3486 |
-| The left sigma against the script's | 1e-11 relative | the Λ phase's rounding | #3487 |
-| Both densities and r0 against the script's; `tr D` of the script's pair | 1e-12 relative; 1e-12 | amplitude-sized sums | #3488 |
+| The first-order blocks and F̃ˣ against the script's | 1e-10 relative | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`) | #3484 |
+| The mixed ladder's slices against the script's; with the second slab the first, twice the unmixed walk | 1e-10; 1e-13 relative | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`); the tile's sums | #3485 |
+| σ1 and the non-ladder σ2 against the script's | 1e-10 relative | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`) | #3486 |
+| The left sigma against the script's | 1e-10 relative | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`) | #3487 |
+| Both densities and r0 against the script's; `tr D` of the script's pair | 1e-10 relative; 1e-12 | the tree's B against PySCF's, 1e-10 of B's largest (`steps/tests/chain_device.rs::waters_b_matches_pyscf`); amplitude-sized sums | #3488 |
 | The step's sigma against the central difference of the `ccsd` step's own residual turn | 1e-7 relative | the device residual's rounding over h | #3489 |
 | ω against `eom_ccsd.json` at `[eom] tolerance` 1e-9, `[ccsd] amplitude_tolerance` 1e-10 | 1e-8 Eh | first order in the residual times the root's condition, under 10 | #3489 |
 | `⟨L, A R⟩ = ⟨L A, R⟩` through the two steps' sigmas | 1e-10 relative | two contraction orders of the same sums | #3490 |
