@@ -59,8 +59,17 @@
 //! caller's step scratch, which does not grow with the roots. It reads only
 //! the replacement lists, so it takes the two [`DeviceStringSet`]s and no
 //! integrals.
+//!
+//! **[`rdm3`] is one vector's 3-RDM** and its two contracted 4-RDMs, f3ca
+//! and f3ac, `n⁶` each, PySCF's `make_dm123` and `_contract4pdm`'s, which
+//! SC- and PC-NEVPT2 read: the port of `cpp-final:src/nevpt2/rdm`, tiled
+//! over the determinants at the widest tile its scratch holds
+//! ([`rdm3_scratch_len`]); its own conventions are in its own docs.
 
 #![forbid(unsafe_code)]
+
+mod rdm3;
+pub use rdm3::{rdm3, rdm3_scratch_len};
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;

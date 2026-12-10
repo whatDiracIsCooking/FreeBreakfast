@@ -1,0 +1,511 @@
+//! `fb_ci::rdm::rdm3` on GPU 0 (tier 4): one vector's dm3, f3ca and f3ac
+//! against PySCF's `make_dm123` and `_contract4pdm` on the NEVPT2 goldens
+//! that carry them, tiled against one tile, against the host oracle
+//! `host_rdm3` over open shells, and its refusals.
+//!
+//! The goldens are `fb-mcscf`'s, `mcscf/gpu/tests/data/nevpt2/` (that
+//! directory's README has their layout), read here by path from this
+//! crate's manifest, as `fb-steps` reads the tree's `tests/data`: N₂'s
+//! CAS(4,4) over DF-RHF and over DF-CASSCF orbitals and its CAS(8,8), the
+//! three cases up to CAS(8,8) that carry dm3 and the f3s. Their `.npy`
+//! files are read by [`npy`], a reader of exactly what that generator
+//! writes, since `fb-ci` reaches no `fb-io` by any edge.
+//!
+//! The bars, by analysis: against PySCF, 1e-10 on each element, the vector
+//! and the integrals being the stored ones, each element a sum of O(1)
+//! products over the determinants (and for the f3s over three orbital
+//! indices), so the difference is the two summations' roundoff, ~1e-15 a
+//! term. Tiled against one tile, 1e-13 of each tensor's largest element:
+//! the same products, summed across tiles in another grouping, so a few
+//! ulps of the partial sums, which are of the largest element's size (f3
+//! reaches 35 at CAS(8,8), whose ulp is 7e-15; an absolute 1e-13 there
+//! would be 14 ulps, and the measured 7e-14 is 10). Against the oracle, 1e-12 of
+//! the largest element: the same sums in another order and by another
+//! route (the 4-RDM contracted directly, where the device takes fdm2 and
+//! the wedge).
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
+)]
+
+mod oracles;
+
+use fb_ci::rdm::{rdm3, rdm3_scratch_len};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::ErrorKind;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
+};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use oracles::host_rdm3;
+use std::path::{Path, PathBuf};
+
+/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
+fn uniform(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+}
+
+/// A random unit vector of `dim`.
+fn unit(dim: usize, state: &mut u64) -> Vec<f64> {
+    let mut x: Vec<f64> = (0..dim).map(|_| uniform(state)).collect();
+    let norm = x.iter().map(|a| a * a).sum::<f64>().sqrt();
+    x.iter_mut().for_each(|a| *a /= norm);
+    x
+}
+
+/// Random real `(tu|vw)` over `n` orbitals, `n⁴` row-major, with the
+/// eightfold symmetry real orbitals give.
+fn random_eri(n: usize, state: &mut u64) -> Vec<f64> {
+    let mut eri = vec![0.0; n.pow(4)];
+    let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
+    for t in 0..n {
+        for u in 0..=t {
+            for v in 0..n {
+                for w in 0..=v {
+                    if t * n + u < v * n + w {
+                        continue;
+                    }
+                    let x = uniform(state);
+                    for (a, b) in [((t, u), (v, w)), ((v, w), (t, u))] {
+                        for (p, q) in [a, (a.1, a.0)] {
+                            for (r, s) in [b, (b.1, b.0)] {
+                                eri[at(p, q, r, s)] = x;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eri
+}
+
+/// The `.npy` files the NEVPT2 generator writes: `'<f8'`, C or Fortran
+/// order, format 1 to 3. Returns the shape and the elements in C order.
+fn npy(path: &Path) -> (Vec<usize>, Vec<f64>) {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert_eq!(&bytes[..6], b"\x93NUMPY", "{}", path.display());
+    let (len, start) = if bytes[6] == 1 {
+        (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10)
+    } else {
+        let len = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        (len as usize, 12)
+    };
+    let header = std::str::from_utf8(&bytes[start..start + len]).unwrap();
+    assert!(
+        header.contains("'descr': '<f8'"),
+        "{}: {header}",
+        path.display()
+    );
+    let fortran = header.contains("'fortran_order': True");
+    let shape_at = header.find("'shape': (").unwrap() + "'shape': (".len();
+    let shape: Vec<usize> = header[shape_at..header[shape_at..].find(')').unwrap() + shape_at]
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let data: Vec<f64> = bytes[start + len..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
+        .collect();
+    assert_eq!(
+        data.len(),
+        shape.iter().product::<usize>(),
+        "{}",
+        path.display()
+    );
+    if !fortran || shape.len() < 2 {
+        return (shape, data);
+    }
+    // Fortran order: the first index fastest. Walk C order's indices and
+    // read each element at its Fortran offset.
+    let mut c = vec![0.0; data.len()];
+    let mut index = vec![0; shape.len()];
+    for x in &mut c {
+        let mut at = 0;
+        for d in (0..shape.len()).rev() {
+            at = at * shape[d] + index[d];
+        }
+        *x = data[at];
+        for d in (0..shape.len()).rev() {
+            index[d] += 1;
+            if index[d] < shape[d] {
+                break;
+            }
+            index[d] = 0;
+        }
+    }
+    (shape, c)
+}
+
+/// `values` on GPU 0, synced.
+fn device(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+    let mut buf = budget.device::<f64>(0, values.len());
+    let mut staged = budget.pinned::<f64>(0, values.len());
+    staged.copy_from_slice(values);
+    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
+    buf
+}
+
+/// `d` read back to the host, after `stream` drains.
+fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
+    let host = budget.pinned::<f64>(0, d.len());
+    stream.download(host, d).unwrap().sync().unwrap().to_vec()
+}
+
+/// The device copy of `set` in `table` on GPU 0, synced.
+fn strings<'a>(
+    budget: &Budget<'_>,
+    stream: &Stream,
+    table: DeviceScratch<'a, u64>,
+    set: &StringSet,
+) -> DeviceStringSet<'a> {
+    let mut copy = DeviceStringSet::new(table, set);
+    let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
+    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
+    copy
+}
+
+/// The ledger's budget on GPU 0, the library checked.
+fn ledger() -> Ledger {
+    fb_ci::check_library().unwrap();
+    fb_core_gpu::check_library().unwrap();
+    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    Ledger::new(caps, Backing::Real, vec![0], false)
+}
+
+/// A finished ledger on GPU 0 whose one step, `tables`, holds `device`'s
+/// bytes of scratch: the lease the device tables are carved from.
+fn tables(device: &Scratch) -> Ledger {
+    let tables = ledger();
+    tables
+        .budget("tables")
+        .scratch(0, Kind::Device, device.bytes());
+    tables.finish(&["tables"], &[vec![]]).unwrap();
+    tables
+}
+
+/// One call's result: the tile count, or the refusal, and dm3, f3ca and
+/// f3ac as they are after it.
+type Run = (Result<usize, ErrorKind>, [Vec<f64>; 3]);
+
+/// [`rdm3`] of `c` over `alpha` and `beta` with `eri`, at a scratch of
+/// `scratch` doubles, the outputs filled with NaN's bytes first, so a
+/// refusal shows them untouched.
+fn run(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    c: &[f64],
+    eri: &[f64],
+    scratch: usize,
+) -> Run {
+    let stream = gpu.stream();
+    let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(alpha));
+    let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
+    let tables = tables(&at);
+    let lease = tables.lease("tables");
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
+    let n6 = alpha.n_orbitals().pow(6);
+    let (cd, eri_d) = (device(budget, stream, c), device(budget, stream, eri));
+    let mut out = [0; 3].map(|_| budget.device::<f64>(0, n6));
+    for o in &mut out {
+        stream.fill(o, 0xff).unwrap();
+    }
+    let mut work = budget.device::<f64>(0, scratch.max(1));
+    let mut work = fb_core_gpu::device::part_mut(&mut work, 0, scratch);
+    let [dm3, f3ca, f3ac] = &mut out;
+    let tiles = rdm3(
+        gpu,
+        (&dev_a, dev_b),
+        &cd,
+        &eri_d,
+        dm3,
+        f3ca,
+        f3ac,
+        &mut work,
+    )
+    .map_err(|e| e.kind);
+    (tiles, out.map(|o| read(budget, stream, &o)))
+}
+
+/// `max |a − b|`.
+fn off(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+}
+
+/// `max |a − b|` over `max |b|`.
+fn relative(a: &[f64], b: &[f64]) -> f64 {
+    let top = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    off(a, b) / top.max(f64::MIN_POSITIVE)
+}
+
+/// The NEVPT2 goldens' directory, `fb-mcscf`'s.
+fn goldens() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mcscf/gpu/tests/data/nevpt2")
+}
+
+/// A golden case: its sets, its CI vector, its `(tu|vw)` (from the
+/// physicists' `h2e[p, q, r, s] = (pr|qs)`), and PySCF's dm3, f3ca and
+/// f3ac.
+struct Case {
+    name: String,
+    alpha: StringSet,
+    beta: StringSet,
+    ci: Vec<f64>,
+    eri: Vec<f64>,
+    want: [Vec<f64>; 3],
+}
+
+/// The cases of `nevpt2_cases.json` that carry dm3 and the f3s.
+fn cases() -> Vec<Case> {
+    let dir = goldens();
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("nevpt2_cases.json")).unwrap())
+            .unwrap();
+    let mut out = Vec::new();
+    for (name, case) in doc["cases"].as_object().unwrap() {
+        if !case["rdm3"].as_bool().unwrap() {
+            continue;
+        }
+        let n = case["ncas"].as_u64().unwrap() as usize;
+        let ne = case["nelecas"].as_array().unwrap();
+        let (na, nb) = (
+            ne[0].as_u64().unwrap() as usize,
+            ne[1].as_u64().unwrap() as usize,
+        );
+        let at = dir.join(name);
+        let (shape, ci) = npy(&at.join("ci.npy"));
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        assert_eq!(shape, [alpha.count(), beta.count()], "{name}");
+        let (_, h2e) = npy(&at.join("h2e.npy"));
+        let mut eri = vec![0.0; n.pow(4)];
+        for t in 0..n {
+            for u in 0..n {
+                for v in 0..n {
+                    for w in 0..n {
+                        eri[((t * n + u) * n + v) * n + w] = h2e[((t * n + v) * n + u) * n + w];
+                    }
+                }
+            }
+        }
+        let want = ["dm3", "f3ca", "f3ac"].map(|a| npy(&at.join(format!("{a}.npy"))).1);
+        out.push(Case {
+            name: name.clone(),
+            alpha,
+            beta,
+            ci,
+            eri,
+            want,
+        });
+    }
+    out
+}
+
+/// Against PySCF: on each golden case that carries them, dm3, f3ca and
+/// f3ac in one tile within 1e-10 of `make_dm123`'s and `_contract4pdm`'s
+/// on each element; and on the two CAS(4,4) cases, within 1e-12 of the
+/// largest element of the host oracle's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn rdm3_matches_pyscfs_make_dm123_and_contract4pdm() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let cases = cases();
+    assert_eq!(cases.len(), 3, "the three cases up to CAS(8,8)");
+    for case in &cases {
+        let n = case.alpha.n_orbitals();
+        let n_det = case.ci.len();
+        let sets = (&case.alpha, &case.beta);
+        let (tiles, got) = run(
+            &budget,
+            &gpu,
+            sets,
+            &case.ci,
+            &case.eri,
+            rdm3_scratch_len(n, n_det),
+        );
+        assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
+        for ((g, w), what) in got.iter().zip(&case.want).zip(["dm3", "f3ca", "f3ac"]) {
+            let err = off(g, w);
+            assert!(err < 1e-10, "{}: {what} off PySCF's by {err:e}", case.name);
+        }
+        if n == 4 {
+            let (dm3, f3ca, f3ac) = host_rdm3(&case.alpha, &case.beta, &case.ci, &case.eri);
+            for ((g, w), what) in got
+                .iter()
+                .zip([dm3, f3ca, f3ac])
+                .zip(["dm3", "f3ca", "f3ac"])
+            {
+                let err = relative(g, &w);
+                assert!(
+                    err < 1e-12,
+                    "{}: {what} off the oracle's by {err:e}",
+                    case.name
+                );
+            }
+        }
+    }
+}
+
+/// Tiled against one tile: on each golden case, scratches of
+/// `rdm3_scratch_len(n, w + 1) − 1` doubles give tiles of exactly w,
+/// the count saying so: w = 1 and 7 on the CAS(4,4) cases (36
+/// determinants: 36 tiles, and 6 with the last one) and 23 on CAS(8,8)
+/// (4900: 214 tiles, the last one determinant). Each tensor within 1e-13
+/// of the largest element of the one tile's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn tiles_at_a_small_budget_match_one_tile() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for case in &cases() {
+        let n = case.alpha.n_orbitals();
+        let n_det = case.ci.len();
+        let sets = (&case.alpha, &case.beta);
+        let (_, whole) = run(
+            &budget,
+            &gpu,
+            sets,
+            &case.ci,
+            &case.eri,
+            rdm3_scratch_len(n, n_det),
+        );
+        let widths: &[usize] = if n == 4 { &[1, 7] } else { &[23] };
+        for &w in widths {
+            let scratch = rdm3_scratch_len(n, w + 1) - 1;
+            let (tiles, got) = run(&budget, &gpu, sets, &case.ci, &case.eri, scratch);
+            assert_eq!(tiles, Ok(n_det.div_ceil(w)), "{}: width {w}", case.name);
+            for ((g, x), what) in got.iter().zip(&whole).zip(["dm3", "f3ca", "f3ac"]) {
+                let err = relative(g, x);
+                assert!(
+                    err < 1e-13,
+                    "{}, width {w}: {what} off one tile's by {err:e}",
+                    case.name
+                );
+            }
+        }
+    }
+}
+
+/// Any N_α and N_β: on random unit vectors and random symmetric `(tu|vw)`,
+/// dm3, f3ca and f3ac within 1e-12 of the largest element of the host
+/// oracle's, in one tile and at width 7, over N_α > N_β, N_α < N_β, an
+/// empty spin, a full one and one orbital.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn open_shells_match_the_host_oracle() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for (n, na, nb) in [
+        (4, 2, 1),
+        (4, 1, 3),
+        (5, 3, 2),
+        (6, 3, 2),
+        (4, 2, 0),
+        (4, 4, 2),
+        (1, 1, 0),
+    ] {
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let n_det = alpha.count() * beta.count();
+        let mut state = 3273 + (n * 100 + na * 10 + nb) as u64;
+        let c = unit(n_det, &mut state);
+        let eri = random_eri(n, &mut state);
+        let (dm3, f3ca, f3ac) = host_rdm3(&alpha, &beta, &c, &eri);
+        for width in [n_det, 7] {
+            let scratch = rdm3_scratch_len(n, width);
+            let (tiles, got) = run(&budget, &gpu, (&alpha, &beta), &c, &eri, scratch);
+            let what = format!("n {n}, ({na}, {nb}), width {width}");
+            assert_eq!(tiles, Ok(n_det.div_ceil(width.min(n_det))), "{what}");
+            for ((g, w), name) in got
+                .iter()
+                .zip([&dm3, &f3ca, &f3ac])
+                .zip(["dm3", "f3ca", "f3ac"])
+            {
+                let err = relative(g, w);
+                assert!(err < 1e-12, "{what}: {name} off the oracle's by {err:e}");
+            }
+        }
+    }
+}
+
+/// The refusals, each before anything is enqueued, the outputs keeping
+/// their NaNs: a scratch of `rdm3_scratch_len(n, 1) − 1` doubles and of
+/// none is `Unsupported`; a vector one short or one long is
+/// `InvalidConfig`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (n, na, nb) = (4, 2, 1);
+    let (alpha, beta) = (
+        StringSet::new(n, na).unwrap(),
+        StringSet::new(n, nb).unwrap(),
+    );
+    let n_det = alpha.count() * beta.count();
+    let mut state = 77;
+    let c = unit(n_det + 1, &mut state);
+    let eri = random_eri(n, &mut state);
+    let whole = rdm3_scratch_len(n, n_det);
+    let refusals = [
+        (
+            &c[..n_det],
+            rdm3_scratch_len(n, 1) - 1,
+            ErrorKind::Unsupported,
+        ),
+        (&c[..n_det], 0, ErrorKind::Unsupported),
+        (&c[..n_det - 1], whole, ErrorKind::InvalidConfig),
+        (&c[..], whole, ErrorKind::InvalidConfig),
+    ];
+    for (v, scratch, kind) in refusals {
+        let (tiles, got) = run(&budget, &gpu, (&alpha, &beta), v, &eri, scratch);
+        let what = format!("{} doubles, scratch {scratch}", v.len());
+        assert_eq!(tiles, Err(kind), "{what}");
+        assert!(
+            got.iter().flatten().all(|x| x.is_nan()),
+            "{what}: an output was written"
+        );
+    }
+    // The least scratch that holds one determinant runs, one tile each.
+    let (tiles, _) = run(
+        &budget,
+        &gpu,
+        (&alpha, &beta),
+        &c[..n_det],
+        &eri,
+        rdm3_scratch_len(n, 1),
+    );
+    assert_eq!(tiles, Ok(n_det));
+}

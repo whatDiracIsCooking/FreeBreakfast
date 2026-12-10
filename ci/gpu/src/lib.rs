@@ -6,7 +6,8 @@
 //! two such copies, from E_core, h_eff and (tu|vw) set per call; [`solver`]
 //! is the lowest roots of one spin over the sigma, through `fb-recipes`'
 //! Davidson, and S² on a vector; [`rdm`] is the state-averaged γ and Γ of a
-//! block of vectors at given weights, `make_rdm12`'s.
+//! block of vectors at given weights, `make_rdm12`'s, and one vector's
+//! 3-RDM with its contracted 4-RDMs, `make_dm123`'s and `_contract4pdm`'s.
 //!
 //! **It knows nothing of a basis, the integrals' crates or a step**: it
 //! never depends on `fb-integrals`, `fb-basis` or `fb-io`, and a method
