@@ -719,4 +719,5 @@ device bytes against the budget's charge.
 ## Out of scope
 
 As the milestone states: the polarizability, the conventional path, a
-semi-numerical Hessian, NEVPT2 and the cubic.
+semi-numerical Hessian and the cubic. The NEVPT2 Hessian builds on this
+page: [`nevpt2_hessian.md`](nevpt2_hessian.md).

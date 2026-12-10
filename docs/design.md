@@ -104,6 +104,16 @@ adjoint, the QD functional E[W], the dynamic weights' derivation, the
 coupling's three functionals, the frozen core and open shells, the steps
 and what each holds, the config, the bars, and the issue that builds each
 piece.
+[`nevpt2_hessian.md`](nevpt2_hessian.md), the SC- and PC-NEVPT2
+Hessian under `[hessian]` beside `[nevpt2]`, of one root or of one
+QD-NEVPT2 state, is written the same way: the 2n+1 form over the
+gradient's own Lagrangian along one parametrization, the parameter
+response and the total tangent, the Hessian-vector product forward over
+reverse, the skeleton's gauge, the rotation cross terms and the κ_oo
+rows, a QD state's two terms and the divisions it refuses, the dynamic
+weights' derivation, where there is no Hessian, open shells, the steps
+and what each holds, the config, the bars, and the issue that builds each
+piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by
