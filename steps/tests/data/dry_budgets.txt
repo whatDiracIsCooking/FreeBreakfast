@@ -1228,6 +1228,51 @@ scratch pinned 0: packed 65.00 KiB, plain sum 142.00 KiB, lower bound 65.00 KiB 
 remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
 locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+== nevpt2.toml
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+casscf                     4.78 KiB            -        344 B
+core_hamiltonian           4.50 KiB            -            -
+eri                        2.22 MiB   602.25 KiB          0 B
+guess                      4.50 KiB            -            -
+metric                   105.12 KiB            -            -
+nevpt2                            -            -        208 B
+orthogonalizer             4.50 KiB            -            -
+overlap                    4.50 KiB            -            -
+scf                        9.19 KiB            -     9.19 KiB
+outputs (sum)              2.36 MiB   602.25 KiB     9.73 KiB
+scratch (packed)           1.20 MiB   285.50 KiB            -
+  plain sum                2.37 MiB   611.75 KiB            -
+  lower bound              1.20 MiB   285.50 KiB            -
+blas workspace           128.00 MiB            -            -
+remainder                291.81 KiB            -            -
+total                    131.84 MiB   887.75 KiB     9.73 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 1.20 MiB, plain sum 2.37 MiB, lower bound 1.20 MiB (nevpt2)
+  casscf                 624.50 KiB at offset 0 B
+  core_hamiltonian         2.50 KiB at offset 405.25 KiB
+  eri                    405.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  nevpt2                   1.20 MiB at offset 0 B
+  orthogonalizer           9.25 KiB at offset 53.25 KiB
+  overlap                  2.50 KiB at offset 407.75 KiB
+  scf                    108.75 KiB at offset 0 B
+scratch pinned 0: packed 285.50 KiB, plain sum 611.75 KiB, lower bound 285.50 KiB (casscf)
+  casscf                 285.50 KiB at offset 0 B
+  core_hamiltonian         4.75 KiB at offset 53.25 KiB
+  eri                     22.00 KiB at offset 0 B
+  guess                    4.50 KiB at offset 58.00 KiB
+  metric                  53.25 KiB at offset 0 B
+  nevpt2                 229.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 62.50 KiB
+  overlap                  2.50 KiB at offset 62.50 KiB
+  scf                      9.75 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+locks declared: casscf: Gpu(0), casscf: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), nevpt2: Gpu(0), nevpt2: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
 == overlap.toml
 memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0

@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 32] = [
+const EXAMPLES: [&str; 33] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -90,6 +90,7 @@ const EXAMPLES: [&str; 32] = [
     "casscf_hessian.toml",
     "casscf_sa_hessian.toml",
     "casscf_dw_hessian.toml",
+    "nevpt2.toml",
 ];
 
 /// `examples/<file>`.
@@ -739,6 +740,52 @@ fn casscf_examples() {
             assert!((trace - 4.0).abs() <= 1e-10, "root {k}: tr γ = {trace}");
         }
     }
+}
+
+/// The NEVPT2 example: its SCF energy at the DF-RHF's bar, and
+/// `nevpt2.json`'s one root, PC over the CASSCF: its eight classes in
+/// PySCF's order, none positive (a closed shell's ground state), their
+/// sum its correlation energy and the reference's plus that its total
+/// (1e-12, the reassociation), and the reference's energy under the
+/// SCF's. The values are `nevpt2_device.rs`'s to check: the example's
+/// water is not a reference's geometry to the digits a 1e-7 bar reads.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_example() {
+    let dir = ran("example_nevpt2", "nevpt2.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("nevpt2.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2.json parses");
+    println!("nevpt2.json: {text}");
+    assert_eq!(json["contraction"], "pc", "{text}");
+    assert_eq!(json["frozen_core"], 0, "{text}");
+    let roots = json["roots"].as_array().unwrap();
+    assert_eq!(roots.len(), 1, "{text}");
+    let root = &roots[0];
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let classes = root["classes"].as_array().unwrap();
+    let names: Vec<&str> = classes
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Sr", "Si", "Sijrs", "Sijr", "Srsi", "Srs", "Sij", "Sir"],
+        "{text}"
+    );
+    assert!(
+        classes.iter().all(|c| number(&c["energy"]) <= 0.0),
+        "{text}"
+    );
+    let correlation = number(&root["correlation_energy"]);
+    let sum: f64 = classes.iter().map(|c| number(&c["energy"])).sum();
+    assert!((sum - correlation).abs() <= 1e-12, "{text}");
+    let reference = number(&root["reference_energy"]);
+    assert!(reference < WATER_ENERGY, "the CASSCF under the RHF: {text}");
+    assert!(
+        (number(&root["energy"]) - reference - correlation).abs() <= 1e-12,
+        "{text}"
+    );
 }
 
 /// The CASSCF gradient's example writes both its files: `gradient.npy`,

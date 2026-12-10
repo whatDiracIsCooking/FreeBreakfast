@@ -56,6 +56,9 @@ before any block exists. Its modules:
   intermediates, each class's metric solved once.
 - **`qd`** (#3281, #3282): the SC and PC effective Hamiltonians' couplings
   over pairs of states sharing orbitals.
+- **`state`** (#3283): the state-specific result of every root of a
+  reference, the body of `[nevpt2]`, its scratch laid out by its
+  caller's `mem_budget`.
 
 What it reads of other crates:
 
@@ -408,7 +411,22 @@ Per root the class energies, SC's norms or PC's dropped counts, and the
 total; with `quasi_degenerate` H_eff, its eigenvalues and eigenvectors and
 the diagonal; and `frozen_core` resolved. Each file and its load are
 [`step_files.md`](step_files.md)'s, added by the step's issues (#3283,
-#3284).
+#3284). The state-specific run writes `nevpt2.json`: the contraction,
+`frozen_core` resolved to a count, and per root its reference energy, its
+eight classes in PySCF's order (each its energy beside SC's `norm` or
+PC's `dropped`), their sum and the total; a load reads it all back.
+
+**The step** (#3283) is `fb_steps::Nevpt2Step`, the run's method over a
+`[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
+vectors, and hands them to `fb_mcscf::nevpt2::state`, which wires "The
+state-specific result" root by root. F^I's J/K pass is taken once, by `fock::build`
+over the first root's RDMs, and each root's F^A is two gemvs over the
+active-space integrals' ppaa and papa. A class walk's scratch is the
+whole walk's, capped at 1 GiB of each kind and never under one row's, so
+`Batch::Budget` fits the widest batch it holds. Until their issues land,
+its setup refuses a `[casci]` reference (#3500), `quasi_degenerate`
+(#3284), a `frozen_core` other than `false` (#3499) and an open shell
+(#3285), each naming its issue.
 
 ## What the derivative milestones read
 
@@ -481,7 +499,9 @@ on one card.
 | PC's Sr, Si and Sir, the cut and the refusals | #3280 |
 | SC-QD's couplings | #3281 |
 | PC-QD's couplings | #3282 |
-| `[nevpt2]`, state-specific, over `[casscf]` or `[casci]` | #3283 |
+| `[nevpt2]`, state-specific, over `[casscf]` | #3283 |
+| `[nevpt2] frozen_core` | #3499 |
+| `[nevpt2]` over `[casci]`, `[casci]` keeping C and the CI vectors | #3500 |
 | `[nevpt2] quasi_degenerate` | #3284 |
 | Open shells through the step | #3285 |
 | "Measured" and the crate docs | #3286 |
