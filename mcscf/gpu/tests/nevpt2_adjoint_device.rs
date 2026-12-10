@@ -1,0 +1,1003 @@
+//! `fb_mcscf::nevpt2::adjoint`'s forward (tier 4): the functional
+//! E(h, B, c)'s builders and `sc_energy` over a real `EriManager`, on
+//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), 3 core
+//! and 17 virtual orbitals, at its converged orbitals with the correlated
+//! core (orbitals 1 and 2) and the virtuals each mixed by a fixed random
+//! rotation (`MIXED_SEEDS`, as `nevpt2_sc_adjoint_device.rs`'s), the
+//! lowest core orbital left as it is. The functional takes the orbitals as
+//! they are, so this is a point of it like any other, and off the
+//! symmetric one no perturber's norm is rounding (#3430), which the
+//! reverse pass's differences (#3432) need. The run is a plan of two
+//! steps, as `nevpt2_integrals_mo_blocks_device.rs`'s: one builds the
+//! manager's B, and a probe carries B and h to the orbitals on the host
+//! (B read back whole by `EriManager::b_whole`), solves the CASCI's
+//! ground state there by `fb_ci`'s solver, and runs the builders and the
+//! energy all-electron and with the lowest core orbital frozen.
+//!
+//! - **Each builder's output against the host's** from the same h_MO and
+//!   B_MO by `docs/nevpt2_gradient.md`'s formulas (F^I's four blocks, ε
+//!   at every core and virtual orbital, B_cc and B_vv's diagonal), within
+//!   1e-12 of the output's largest element: the same sums in another
+//!   order, `fock_device`'s bar. With the frozen orbital h1e, the
+//!   `h1e_v_*` values and ε are the all-electron ones, `h1e_v_si` and
+//!   `h1e_v_sir` the correlated core's columns.
+//! - **The five blocks and h2e against `integrals::mo_blocks` and `h2e`**
+//!   over the same orbitals (the frame's, past the frozen one), at the
+//!   same bar.
+//! - **dm1 and dm2, dm3's traces, against `fb_ci::rdm::rdm12`** of the
+//!   same vector (γ, and Γ_pqrs + δ_qr γ_ps, `make_dm123`'s ⟨E_pq E_rs⟩),
+//!   at the same bar: equal to rounding on an N-electron vector.
+//! - **`sc_energy`'s class energies equal `sc::class_energies`** run on
+//!   the builders' own inputs, every norm and energy and the total, within
+//!   1e-12 hartree, all-electron and frozen.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_ci::rdm;
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::solver::Solver as CiSolver;
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::types::Double3;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
+};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+};
+use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
+use fb_mcscf::nevpt2::adjoint::{Functional, builders, sc_energy};
+use fb_mcscf::nevpt2::integrals::{
+    Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
+};
+use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, class_energies};
+
+mod common;
+
+use common::fd;
+
+/// Every builder's output against its reference, of the largest element.
+const BAR: f64 = 1e-12;
+/// `sc_energy` against `class_energies` on the builders' inputs, hartree.
+const SAME: f64 = 1e-12;
+/// The ring of the manager's passes.
+const RING: usize = 2;
+/// The frozen orbitals of each run.
+const FROZEN: [usize; 2] = [0, 1];
+/// The seeds of the correlated core's and the virtuals' rotations.
+const MIXED_SEEDS: [u64; 2] = [777, 778];
+/// The CASCI's relative residual and its iterations.
+const CI_TOLERANCE: f64 = 1e-12;
+const CI_ITERATIONS: usize = 200;
+/// The active electrons of each spin.
+const ELECTRONS: (usize, usize) = (2, 2);
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+/// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×
+/// n_mo`) and AO core Hamiltonian.
+struct Reference {
+    molecule: Molecule,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    c: Vec<f64>,
+    h: Vec<f64>,
+}
+
+/// A random orthogonal `n × n` matrix, row-major: `seed`'s rows by
+/// Gram–Schmidt.
+fn rotation(seed: u64, n: usize) -> Vec<f64> {
+    let mut u = fd::direction(seed, n * n);
+    for i in 0..n {
+        for j in 0..i {
+            let dot: f64 = (0..n).map(|k| u[i * n + k] * u[j * n + k]).sum();
+            for k in 0..n {
+                u[i * n + k] -= dot * u[j * n + k];
+            }
+        }
+        let norm = (0..n).map(|k| u[i * n + k].powi(2)).sum::<f64>().sqrt();
+        for k in 0..n {
+            u[i * n + k] /= norm;
+        }
+    }
+    u
+}
+
+/// `c`'s columns `[p0, p0 + len)` replaced by `u` (row-major `len²`)
+/// times them, column `p0 + i` taking `Σ_k u[i, k]` column `p0 + k`.
+fn mix(c: &mut [f64], n: usize, p0: usize, u: &[f64], len: usize) {
+    let old = c[n * p0..n * (p0 + len)].to_vec();
+    for i in 0..len {
+        for mu in 0..n {
+            c[mu + n * (p0 + i)] = (0..len).map(|k| u[i * len + k] * old[mu + n * k]).sum();
+        }
+    }
+}
+
+fn reference() -> Reference {
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(data().join("casscf_fock.json")).expect("casscf_fock.json"),
+    )
+    .expect("casscf_fock.json");
+    let atoms = doc["atoms"]
+        .as_array()
+        .expect("atoms")
+        .iter()
+        .map(|a| {
+            let at: Vec<f64> = a["coord"]
+                .as_array()
+                .expect("a coordinate")
+                .iter()
+                .map(|v| v.as_f64().expect("a number"))
+                .collect();
+            Atom {
+                position: Double3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+            }
+        })
+        .collect();
+    let size = |key: &str| doc[key].as_u64().expect("a size") as usize;
+    let npy = |file: &str| {
+        fb_io::npy::read_npy(&data().join(file))
+            .expect("a committed array")
+            .data
+    };
+    let (n_mo, n_core, n_act) = (size("nmo"), size("ncore"), size("ncas"));
+    let n_ao = size("nao");
+    let mut c = npy(doc["points"]["converged"]["c"].as_str().expect("a file"));
+    let n_virt = n_mo - n_core - n_act;
+    mix(
+        &mut c,
+        n_ao,
+        1,
+        &rotation(MIXED_SEEDS[0], n_core - 1),
+        n_core - 1,
+    );
+    let v0 = n_core + n_act;
+    mix(&mut c, n_ao, v0, &rotation(MIXED_SEEDS[1], n_virt), n_virt);
+    Reference {
+        molecule: Molecule::new(atoms, 0, 1),
+        n_mo,
+        n_core,
+        n_act,
+        c,
+        h: npy(doc["h"].as_str().expect("a file")),
+    }
+}
+
+/// The functional with `frozen` core orbitals left out of the walk.
+fn functional(dims: &EriDims, r: &Reference, frozen: usize) -> Functional {
+    Functional {
+        counts: Counts {
+            aux: dims.n_aux,
+            core: r.n_core - frozen,
+            act: r.n_act,
+            virt: r.n_mo - r.n_core - r.n_act,
+        },
+        frozen,
+        electrons: ELECTRONS.0 + ELECTRONS.1,
+    }
+}
+
+struct Shared {
+    basis: BasisSet,
+    aux: BasisSet,
+    dims: EriDims,
+    /// The metric (P|Q), square, column-major.
+    metric: Vec<f64>,
+    reference: Reference,
+    alpha: StringSet,
+    beta: StringSet,
+    lwork: usize,
+}
+
+impl Shared {
+    fn dim(&self) -> usize {
+        self.alpha.count() * self.beta.count()
+    }
+}
+
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    eri: Slot<Eri>,
+    probe: Slot<ProbeOutput>,
+}
+
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The manager and the metric it is built from.
+struct Eri {
+    manager: EriManager,
+    metric: Vec<DeviceBuf<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// The manager's lock and every GPU's.
+fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+    budget.locks(
+        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
+    );
+}
+
+#[derive(Clone, Copy)]
+struct EriS;
+
+impl Step<Run> for EriS {
+    const NAME: &'static str = "eri";
+    const STREAMS: usize = 2;
+    type Output = Eri;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Eri> {
+        &bus.eri
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
+        let q = s.dims.n_aux;
+        let demand = budget.demand();
+        let manager = EriManager::new(
+            &s.dims,
+            1,
+            RING,
+            None,
+            (0.0, false, false),
+            (demand.device, demand.pinned),
+            budget,
+        );
+        lock_eri_and_every_gpu(budget);
+        Ok(Eri {
+            manager,
+            metric: (0..budget.gpus())
+                .map(|g| budget.device(g, q * q))
+                .collect(),
+            staging: Some(budget.pinned(0, q * q)),
+        })
+    }
+
+    fn compute(
+        out: &mut Eri,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&s.metric);
+        for (g, metric) in out.metric.iter_mut().enumerate() {
+            staging = held.gpu(g).stream().upload(metric, staging)?.sync()?;
+        }
+        out.staging = Some(staging);
+        out.manager.build(
+            &s.dims,
+            (&s.basis, &s.aux),
+            &out.metric,
+            held,
+            streams,
+            scratch,
+        )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// What one run of the builders read back, beside its references.
+struct Got {
+    frozen: usize,
+    h1e: Vec<f64>,
+    h2e: Vec<f64>,
+    sr: Vec<f64>,
+    si: Vec<f64>,
+    sir: Vec<f64>,
+    dm1: Vec<f64>,
+    dm2: Vec<f64>,
+    cc: Vec<f64>,
+    vvd: Vec<f64>,
+    epsilon: Vec<f64>,
+    blocks: MoBlocks<Vec<f64>>,
+    /// `integrals::mo_blocks` and `h2e` over the frame's orbitals.
+    want_blocks: MoBlocks<Vec<f64>>,
+    want_h2e: Vec<f64>,
+    walked: ClassEnergies,
+    energy: ClassEnergies,
+}
+
+/// The probe's buffers on gpu0, and what it read back.
+struct ProbeOutput {
+    c: DeviceBuf<f64>,
+    h_mo: DeviceBuf<f64>,
+    b_mo: DeviceBuf<f64>,
+    vector: DeviceBuf<f64>,
+    gamma: DeviceBuf<f64>,
+    gamma2: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    arrays: DeviceBuf<f64>,
+    scratch: DeviceBuf<f64>,
+    blocks: MoBlocks<DeviceBuf<f64>>,
+    h2e: DeviceBuf<f64>,
+    tables: Option<common::Tables>,
+    ci: Option<CiSolver>,
+    /// `mo_blocks`' host end, in the step scratch.
+    mo_host: Option<Span<f64>>,
+    staging: Option<PinnedBuf<f64>>,
+    strings: Option<PinnedBuf<u64>>,
+    /// The host's h_MO and B_MO, `[p][q]` and `[p][q][Q]`.
+    host_h: Vec<f64>,
+    host_b: Vec<f64>,
+    /// rdm12's γ and Γ of the vector.
+    rdm12: (Vec<f64>, Vec<f64>),
+    got: Vec<Got>,
+}
+
+#[derive(Clone, Copy)]
+struct Probe;
+
+/// The head `len` of `device` down through `staging`.
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    len: usize,
+    staging: &mut Option<PinnedBuf<f64>>,
+) -> Result<Vec<f64>> {
+    let end = staging.take().expect("the staging is home");
+    let end = held
+        .gpu(0)
+        .stream()
+        .download(end, &part(device, 0, len))?
+        .sync()?;
+    let got = end[..len].to_vec();
+    *staging = Some(end);
+    Ok(got)
+}
+
+/// `host` up into the head of `device` through `staging`.
+fn upload(
+    held: &mut Held<'_>,
+    host: &[f64],
+    device: &mut DeviceBuf<f64>,
+    staging: &mut Option<PinnedBuf<f64>>,
+) -> Status {
+    let mut end = staging.take().expect("the staging is home");
+    end[..host.len()].copy_from_slice(host);
+    let end = held
+        .gpu(0)
+        .stream()
+        .upload(&mut part_mut(device, 0, host.len()), end)?
+        .sync()?;
+    *staging = Some(end);
+    Ok(())
+}
+
+/// B over every orbital on the host from B's packed rows `b`, `[p][q][Q]`.
+fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference) -> Vec<f64> {
+    let (n, q, n_col, m) = (dims.n_ao, dims.n_aux, dims.n_col, r.n_mo);
+    let c = &r.c;
+    let mut pair = vec![(0, 0); n_col];
+    pair_columns(dims, basis, |col, mu, nu, _| {
+        pair[col] = (mu as usize, nu as usize)
+    });
+    let mut bmo = vec![0.0; q * m * m];
+    let mut square = vec![0.0; n * n];
+    let mut half = vec![0.0; n * m];
+    for row in 0..q {
+        for (&(mu, nu), &x) in pair.iter().zip(&b[row * n_col..][..n_col]) {
+            square[mu + n * nu] = x;
+            square[nu + n * mu] = x;
+        }
+        for p in 0..m {
+            for mu in 0..n {
+                half[mu + n * p] = (0..n).map(|nu| square[mu + n * nu] * c[nu + n * p]).sum();
+            }
+        }
+        for p in 0..m {
+            for qq in 0..m {
+                bmo[(p * m + qq) * q + row] =
+                    (0..n).map(|mu| c[mu + n * p] * half[mu + n * qq]).sum();
+            }
+        }
+    }
+    bmo
+}
+
+/// `Cᵀ h C`, `[p][q]`.
+fn host_h_mo(n: usize, r: &Reference) -> Vec<f64> {
+    let (c, m) = (&r.c, r.n_mo);
+    let mut out = vec![0.0; m * m];
+    for p in 0..m {
+        for qq in 0..m {
+            out[p * m + qq] = (0..n)
+                .map(|mu| {
+                    c[mu + n * p]
+                        * (0..n)
+                            .map(|nu| r.h[mu + n * nu] * c[nu + n * qq])
+                            .sum::<f64>()
+                })
+                .sum();
+        }
+    }
+    out
+}
+
+/// The host's integrals over every orbital, `n_core` the whole core.
+struct Host<'a> {
+    h: &'a [f64],
+    b: &'a [f64],
+    m: usize,
+    q: usize,
+    n_core: usize,
+}
+
+impl Host<'_> {
+    fn b(&self, p: usize, r: usize, l: usize) -> f64 {
+        self.b[(p * self.m + r) * self.q + l]
+    }
+
+    /// `(pq|rs)`.
+    fn eri(&self, p: usize, qq: usize, r: usize, s: usize) -> f64 {
+        (0..self.q)
+            .map(|l| self.b(p, qq, l) * self.b(r, s, l))
+            .sum()
+    }
+
+    /// F^I_pq over the whole core.
+    fn fock(&self, p: usize, qq: usize) -> f64 {
+        self.h[p * self.m + qq]
+            + (0..self.n_core)
+                .map(|j| 2.0 * self.eri(p, qq, j, j) - self.eri(p, j, j, qq))
+                .sum::<f64>()
+    }
+}
+
+impl Step<Run> for Probe {
+    const NAME: &'static str = "probe";
+    type Output = ProbeOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<ProbeOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) =
+            mo_blocks_least(&s.dims, &functional(&s.dims, &s.reference, 0).counts);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
+        let r = &s.reference;
+        let (n, m, a, q) = (s.dims.n_ao, r.n_mo, r.n_act, s.dims.n_aux);
+        let dim = s.dim();
+        let all = functional(&s.dims, r, 0);
+        let lens = all.counts.lens();
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let lwork = |order| match order <= dim {
+            true => Ok(s.lwork),
+            false => Err(Error::config(format!("no syevd at order {order}"))),
+        };
+        let ci = CiSolver::new(
+            &mut device,
+            &mut pinned,
+            &sizing,
+            (&s.alpha, &s.beta),
+            1,
+            lwork,
+        )?;
+        let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
+        let mo_host = pinned.span(mo_blocks_scratch(&all.counts).1);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        let mut need = (mo_blocks_scratch(&all.counts).0.max(h2e_scratch(a)), 0);
+        let mut arrays = 0;
+        for frozen in FROZEN {
+            let f = functional(&s.dims, r, frozen);
+            let (d, p) = f.sc_energy_scratch(dim, Batch::Width(0))?;
+            need = (need.0.max(d), need.1.max(p));
+            arrays = arrays.max(f.arrays_len());
+        }
+        let staging = [n * m, m * m * q, sizing.staging_len(), a.pow(4), need.1]
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len.max(1));
+        Ok(ProbeOutput {
+            c: dev(n * m),
+            h_mo: dev(m * m),
+            b_mo: dev(m * m * q),
+            vector: dev(dim),
+            gamma: dev(a * a),
+            gamma2: dev(a.pow(4)),
+            rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            arrays: dev(arrays),
+            scratch: dev(need.0),
+            blocks: MoBlocks {
+                aa: dev(lens.aa),
+                ca: dev(lens.ca),
+                va: dev(lens.va),
+                cv: dev(lens.cv),
+                vc: dev(lens.vc),
+            },
+            h2e: dev(a.pow(4)),
+            tables: Some(tables),
+            ci: Some(ci),
+            mo_host: Some(mo_host),
+            staging: Some(budget.pinned(0, staging)),
+            strings: Some(budget.pinned(0, strings)),
+            host_h: Vec::new(),
+            host_b: Vec::new(),
+            rdm12: (Vec::new(), Vec::new()),
+            got: Vec::new(),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    fn compute(
+        out: &mut ProbeOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = &s.reference;
+        let (n, m, a, q) = (s.dims.n_ao, r.n_mo, r.n_act, s.dims.n_aux);
+        let dim = s.dim();
+        let manager = &view.read(EriS).manager;
+        let mut t = out
+            .tables
+            .take()
+            .expect("laid out once")
+            .carve(lease, (&s.alpha, &s.beta));
+        let mut strings = out.strings.take().expect("the staging is home");
+        for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings = Some(strings);
+
+        // The integrals at the orbitals, on the host and up.
+        let (b, _) = manager.b_whole()?;
+        out.host_b = host_b_mo(&s.dims, &s.basis, &b, r);
+        out.host_h = host_h_mo(n, r);
+        upload(held, &r.c, &mut out.c, &mut out.staging)?;
+        upload(held, &out.host_h, &mut out.h_mo, &mut out.staging)?;
+        upload(held, &out.host_b, &mut out.b_mo, &mut out.staging)?;
+
+        // The CASCI's ground state: H over the active space from the
+        // host's integrals, the whole core's mean field in h_eff.
+        let host = Host {
+            h: &out.host_h,
+            b: &out.host_b,
+            m,
+            q,
+            n_core: r.n_core,
+        };
+        let a0 = r.n_core;
+        let h_eff: Vec<f64> = (0..a * a)
+            .map(|k| host.fock(a0 + k / a, a0 + k % a))
+            .collect();
+        let eri: Vec<f64> = (0..a.pow(4))
+            .map(|k| {
+                let (t, u, v, w) = (k / a.pow(3), (k / (a * a)) % a, (k / a) % a, k % a);
+                host.eri(a0 + t, a0 + u, a0 + v, a0 + w)
+            })
+            .collect();
+        let staging = out.staging.take().expect("the staging is home");
+        let staging = t
+            .sigma
+            .set_integrals(held.gpu(0).stream(), 0.0, &h_eff, &eri, staging)?
+            .sync()?;
+        out.staging = Some(staging);
+        let mut mo_host = Some(lease.pinned(0, out.mo_host.take().expect("carved once")));
+        let mut solving = out.ci.take().expect("laid out once").carve(lease);
+        let roots = solving.solve(
+            held,
+            &t.sigma,
+            (&t.sets.0, &t.sets.1),
+            (CI_TOLERANCE, CI_ITERATIONS),
+            None,
+            &mut part_mut(&mut out.vector, 0, dim),
+        )?;
+        println!(
+            "the CASCI's ground state: {:.12} (E_core aside), ⟨S²⟩ {:.1e}, {} iterations",
+            roots.energies[0], roots.spin_squares[0], roots.iterations
+        );
+        rdm::rdm12(
+            held.gpu(0),
+            (&t.sets.0, &t.sets.1),
+            CiLayout::Full,
+            &[1.0],
+            &part(&out.vector, 0, dim),
+            &mut part_mut(&mut out.gamma, 0, a * a),
+            &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+            &mut out.rdm_scratch,
+        )?;
+        out.rdm12 = (
+            download(held, &out.gamma, a * a, &mut out.staging)?,
+            download(held, &out.gamma2, a.pow(4), &mut out.staging)?,
+        );
+
+        for frozen in FROZEN {
+            let f = functional(&s.dims, r, frozen);
+            let (c, lens) = (f.counts, f.counts.lens());
+            let vector = part(&out.vector, 0, dim);
+            let integrals = (part(&out.h_mo, 0, m * m), part(&out.b_mo, 0, m * m * q));
+            let sets = (&t.sets.0, &t.sets.1);
+            let gpu = held.gpu(0);
+            let mut arrays = part_mut(&mut out.arrays, 0, f.arrays_len());
+            gpu.stream().fill(&mut arrays, 0xFF)?;
+            let built = builders(
+                gpu,
+                &f,
+                integrals,
+                sets,
+                &vector,
+                &mut arrays,
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            let inputs = built.inputs();
+            let blocks = built.blocks();
+            let mut read = |p: Part<'_, f64>| -> Result<Vec<f64>> {
+                let end = out.staging.take().expect("the staging is home");
+                let end = gpu.stream().download(end, &p)?.sync()?;
+                let got = end[..p.len()].to_vec();
+                out.staging = Some(end);
+                Ok(got)
+            };
+            let got_h1e = read(inputs.h1e)?;
+            let got_h2e = read(inputs.h2e)?;
+            let got_sr = read(inputs.h1e_v_sr)?;
+            let got_si = read(inputs.h1e_v_si)?;
+            let got_sir = read(inputs.h1e_v_sir)?;
+            let got_dm1 = read(inputs.dm1)?;
+            let got_dm2 = read(inputs.dm2)?;
+            let got_cc = read(built.b_cc())?;
+            let got_vvd = read(built.b_vv_diagonal())?;
+            let got_blocks = MoBlocks {
+                aa: read(blocks.aa)?,
+                ca: read(blocks.ca)?,
+                va: read(blocks.va)?,
+                cv: read(blocks.cv)?,
+                vc: read(blocks.vc)?,
+            };
+            let epsilon = built.epsilon().to_vec();
+            let walked = class_energies(
+                gpu,
+                &c,
+                &blocks,
+                &inputs,
+                Batch::Width(0),
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            drop(built);
+            let energy = sc_energy(
+                gpu,
+                &f,
+                integrals,
+                sets,
+                &vector,
+                Batch::Width(0),
+                &mut arrays,
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+
+            // The references over the frame's orbitals.
+            let b = &mut out.blocks;
+            let mut into = MoBlocks {
+                aa: part_mut(&mut b.aa, 0, lens.aa),
+                ca: part_mut(&mut b.ca, 0, lens.ca),
+                va: part_mut(&mut b.va, 0, lens.va),
+                cv: part_mut(&mut b.cv, 0, lens.cv),
+                vc: part_mut(&mut b.vc, 0, lens.vc),
+            };
+            mo_blocks(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                part(&out.c, n * frozen, n * (m - frozen)),
+                &c,
+                &mut mo_host,
+                &mut out.scratch,
+                &mut into,
+            )?;
+            h2e(held.gpu(0), &c, &into, &mut out.h2e, &mut out.scratch)?;
+            let want_blocks = MoBlocks {
+                aa: download(held, &into.aa, lens.aa, &mut out.staging)?,
+                ca: download(held, &into.ca, lens.ca, &mut out.staging)?,
+                va: download(held, &into.va, lens.va, &mut out.staging)?,
+                cv: download(held, &into.cv, lens.cv, &mut out.staging)?,
+                vc: download(held, &into.vc, lens.vc, &mut out.staging)?,
+            };
+            let want_h2e = download(held, &out.h2e, a.pow(4), &mut out.staging)?;
+            out.got.push(Got {
+                frozen,
+                h1e: got_h1e,
+                h2e: got_h2e,
+                sr: got_sr,
+                si: got_si,
+                sir: got_sir,
+                dm1: got_dm1,
+                dm2: got_dm2,
+                cc: got_cc,
+                vvd: got_vvd,
+                epsilon,
+                blocks: got_blocks,
+                want_blocks,
+                want_h2e,
+                walked,
+                energy,
+            });
+        }
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The plan on gpu0, budgeted and run.
+fn run() -> Plan<Run> {
+    let reference = reference();
+    let place = |stamp: fb_basis::BasisStamp| {
+        stamp
+            .primitive_normalized()
+            .place(&reference.molecule)
+            .unwrap()
+    };
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let q = dims.n_aux;
+    let packed = fb_integrals_host::df_metric::metric(&aux);
+    let mut metric = vec![0.0; q * q];
+    for p in 0..q {
+        for r in 0..=p {
+            let v = packed[p * (p + 1) / 2 + r];
+            metric[p + q * r] = v;
+            metric[r + q * p] = v;
+        }
+    }
+    let alpha = StringSet::new(reference.n_act, ELECTRONS.0).unwrap();
+    let beta = StringSet::new(reference.n_act, ELECTRONS.1).unwrap();
+    let lwork = {
+        let gpu = GpuResources::new(0, 0);
+        let gpu = gpu.lock().unwrap();
+        let dim = alpha.count() * beta.count();
+        fb_core_gpu::device::syevd_lwork(std::iter::once(dim), |k| gpu.syevd_lwork(k)).unwrap()
+    };
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            basis,
+            aux,
+            dims,
+            metric,
+            reference,
+            alpha,
+            beta,
+            lwork,
+        },
+        eri: Slot::new(),
+        probe: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Probe);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan
+}
+
+/// `got` against `want` within [`BAR`] of `want`'s largest element.
+fn close(what: &str, got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{what}'s length");
+    assert!(
+        got.iter().all(|v| v.is_finite()),
+        "every element of {what} is written"
+    );
+    let of = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let off = got
+        .iter()
+        .zip(want)
+        .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+    println!("{what}: max off {off:.2e} of {of:.3e}");
+    assert!(of > 1e-3, "{what} is not empty");
+    assert!(off <= BAR * of, "{what}: {off:e} of {of:e}");
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_builders_are_the_hosts_and_sc_energy_is_class_energies_with_and_without_a_frozen_core() {
+    let plan = run();
+    let s = &plan.bus().shared;
+    let r = &s.reference;
+    let probe = plan.output(Probe);
+    let (m, a, q) = (r.n_mo, r.n_act, s.dims.n_aux);
+    let (a0, v0, nv) = (r.n_core, r.n_core + r.n_act, r.n_mo - r.n_core - r.n_act);
+    let host = Host {
+        h: &probe.host_h,
+        b: &probe.host_b,
+        m,
+        q,
+        n_core: r.n_core,
+    };
+    let (gamma, gamma2) = &probe.rdm12;
+    let g: Vec<f64> = (0..q)
+        .map(|l| {
+            (0..a * a)
+                .map(|k| gamma[k] * host.b(a0 + k / a, a0 + k % a, l))
+                .sum()
+        })
+        .collect();
+    // ε over every orbital, 0 on the active.
+    let epsilon: Vec<f64> = (0..m)
+        .map(|p| match (a0..v0).contains(&p) {
+            true => 0.0,
+            false => {
+                let coulomb: f64 = (0..q).map(|l| host.b(p, p, l) * g[l]).sum();
+                let exchange: f64 = (0..a * a)
+                    .map(|k| gamma[k] * host.eri(p, a0 + k / a, a0 + k % a, p))
+                    .sum();
+                host.fock(p, p) + coulomb - 0.5 * exchange
+            }
+        })
+        .collect();
+    let dm2: Vec<f64> = (0..a.pow(4))
+        .map(|k| {
+            let (p, qq, rr, ss) = (k / a.pow(3), (k / (a * a)) % a, (k / a) % a, k % a);
+            gamma2[k] + f64::from(u8::from(qq == rr)) * gamma[p * a + ss]
+        })
+        .collect();
+    let cc: Vec<f64> = (0..r.n_core * r.n_core * q)
+        .map(|k| host.b(k / (r.n_core * q), (k / q) % r.n_core, k % q))
+        .collect();
+    let vvd: Vec<f64> = (0..nv * q)
+        .map(|k| host.b(v0 + k / q, v0 + k / q, k % q))
+        .collect();
+    for got in &probe.got {
+        let fr = got.frozen;
+        let nc = r.n_core - fr;
+        let at = |name: &str| format!("frozen {fr}: {name}");
+        let h1e: Vec<f64> = (0..a * a)
+            .map(|k| host.fock(a0 + k / a, a0 + k % a))
+            .collect();
+        let sr: Vec<f64> = (0..nv * a)
+            .map(|k| {
+                let (x, t) = (v0 + k / a, a0 + k % a);
+                host.fock(x, t) - (0..a).map(|u| host.eri(x, a0 + u, a0 + u, t)).sum::<f64>()
+            })
+            .collect();
+        let si: Vec<f64> = (0..a * nc)
+            .map(|k| host.fock(a0 + k / nc, fr + k % nc))
+            .collect();
+        let sir: Vec<f64> = (0..nv * nc)
+            .map(|k| host.fock(v0 + k / nc, fr + k % nc))
+            .collect();
+        close(&at("h1e"), &got.h1e, &h1e);
+        close(&at("h1e_v_sr"), &got.sr, &sr);
+        close(&at("h1e_v_si"), &got.si, &si);
+        close(&at("h1e_v_sir"), &got.sir, &sir);
+        close(&at("ε"), &got.epsilon, &epsilon);
+        close(&at("B_cc"), &got.cc, &cc);
+        close(&at("B_vv's diagonal"), &got.vvd, &vvd);
+        close(&at("dm1"), &got.dm1, gamma);
+        close(&at("dm2"), &got.dm2, &dm2);
+        close(&at("h2e"), &got.h2e, &got.want_h2e);
+        let (w, b) = (&got.want_blocks, &got.blocks);
+        close(&at("B_aa"), &b.aa, &w.aa);
+        close(&at("B_ca"), &b.ca, &w.ca);
+        close(&at("B_va"), &b.va, &w.va);
+        close(&at("B_cv"), &b.cv, &w.cv);
+        close(&at("B_vc"), &b.vc, &w.vc);
+        let (walked, energy) = (&got.walked, &got.energy);
+        println!(
+            "frozen {fr}: E_SC {:.12}, sc_energy off class_energies by {:.1e}",
+            energy.total,
+            (energy.total - walked.total).abs()
+        );
+        assert!(
+            energy.total.is_finite() && energy.total < 0.0,
+            "{}",
+            at("a correlation energy")
+        );
+        assert!(
+            (energy.total - walked.total).abs() <= SAME,
+            "{}",
+            at("the total")
+        );
+        for (k, (e, w)) in energy.classes.iter().zip(&walked.classes).enumerate() {
+            assert!(
+                (e.norm - w.norm).abs() <= SAME,
+                "{}",
+                at(&format!("class {k}'s norm"))
+            );
+            assert!(
+                (e.energy - w.energy).abs() <= SAME,
+                "{}",
+                at(&format!("class {k}'s energy"))
+            );
+        }
+    }
+}

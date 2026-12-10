@@ -1,0 +1,932 @@
+//! The SC-NEVPT2 correlation energy as a function E(h, B, c) of the
+//! integrals in the MO basis of the orbitals and the CI vector
+//! (`docs/nevpt2_gradient.md`, "The functional E(h, B, c)"): the port of
+//! `cpp-final:src/nevpt2/gradient/builders.cppm`'s forward half and its
+//! README's "The functional" and "The frozen core". [`builders`] builds
+//! every array the class walks read from `(h, B, c)`, and [`sc_energy`]
+//! runs them through [`class_energies`]. The reverse pass that reads the
+//! arrays they keep is #3432's.
+//!
+//! # The functional
+//!
+//! ```text
+//! F^I_pq = h_pq + Σ_j [2 (pq|jj) − (pj|jq)]
+//! ε_p    = F^I_pp + Σ_tu γ_tu [(pp|tu) − ½ (pt|up)]          p core or virtual
+//! h1e = F^I_tu,  h1e_v_si = F^I_ti,  h1e_v_sir = F^I_ai,  h1e_v_sr = F^I_at − Σ_u (au|ut)
+//! ```
+//!
+//! with `(pq|rs) = Σ_L B_L,pq B_L,rs`, j over the whole core. Three choices
+//! fix what the functional is:
+//!
+//! - **The orbitals are taken as they are**: ε is the generalized Fock's
+//!   diagonal at the orbitals given, never re-canonicalized.
+//! - **ε moves with γ**: it is built from `(h, B, γ)` at every call, never
+//!   an input.
+//! - **dm1 and dm2 are traces of dm3**, `dm2[p,q,r,s] = Σ_t dm3[p,q,r,s,t,t]
+//!   / N` and dm1 the same of dm2 (`nevpt2.tex` eq. `traces`): on an
+//!   N-electron vector they are `make_dm123`'s `⟨E_pq E_rs⟩` and γ to
+//!   rounding, and no RDM but dm3 depends on c directly.
+//!
+//! Beyond the energy's five blocks the builders read **B_cc whole** and
+//! **B_vv's diagonal**, `B_L,aa`; nothing reads B_vv off it.
+//!
+//! # The builders
+//!
+//! In order, every array dense row-major on gpu0 in the caller's `arrays`
+//! ([`Functional::arrays_len`]), the letter `l` the aux index:
+//!
+//! 1. The blocks, each a permute out of B_MO: B_aa, B_ca and B_cv over the
+//!    whole core, B_va, the walk's B_vc over the correlated core, B_cc
+//!    whole, its diagonal `B_L,ii`, and B_vv's diagonal. The δ of the
+//!    active orbitals and of the whole core, up through the host end.
+//! 2. `h2e[t,u,v,w] = (tv|uw)` by [`h2e`], and `(tu|vw)` its permute.
+//! 3. dm3, f3ca and f3ac by `fb_ci::rdm::rdm3` over `(tu|vw)`.
+//! 4. The table below, build by build, each output written from its block
+//!    of h (a permute), or zeroed, and then each term added: one einsum,
+//!    or a batched dot where its output letter is in every operand.
+//!
+//! | output | from h | terms |
+//! |---|---|---|
+//! | dm2 | | `pqrstt->pqrs` / N |
+//! | dm1 | | `pqrr->pq` / N |
+//! | d | | `jjl->l` (B_cc) |
+//! | g | | `tu,tul->l` (dm1, B_aa) |
+//! | h1e | `h_tu` | 2 `tul,l->tu`; −`jtl,jul->tu` (B_ca²) |
+//! | h1e_v_sr | `h_at` | 2 `atl,l->at`; −`jal,jtl->at` (B_cv, B_ca); −`aul,utl->at` (B_va, B_aa) |
+//! | h1e_v_si (whole core) | `h_ti` | 2 `itl,l->ti`; −`jtl,jil->ti` (B_ca, B_cc) |
+//! | h1e_v_sir (whole core) | `h_ai` | 2 `ial,l->ai`; −`jal,jil->ai` (B_cv, B_cc) |
+//! | ε_i | `h_ii` | 2 `il,l->i` (B_ii, d); −`ijl,jil->i`; `il,l->i` (B_ii, g); −½ `itl,tu,iul->i` |
+//! | ε_a | `h_aa` | 2 `al,l->a` (B_aa diagonal, d); −`jal,jal->a`; `al,l->a` (g); −½ `atl,tu,aul->a` |
+//!
+//! d and g are the Coulomb densities of the whole core and of the active
+//! space. 5. ε comes down to the host, whose finish reads it.
+//!
+//! # The frozen core
+//!
+//! **The split is by reader** (`docs/nevpt2_gradient.md`, "Frozen core"):
+//! the builders run over the whole core, the frozen orbitals the first
+//! [`Functional::frozen`], so h1e, every `h1e_v_*` value and ε are the
+//! all-electron ones; the class walk reads the correlated frame. Its
+//! blocks are B_ca's and B_cv's rows past the frozen core and B_vc over
+//! the correlated core, and `h1e_v_si`, `h1e_v_sir` and e_core the
+//! correlated core's columns and elements of the whole core's, each a
+//! permute. [`Functional::counts`] is the frame's, its core the correlated
+//! one, as [`class_energies`] takes it.
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `ScArrays`, `zeroed_arrays` | the caller's `arrays`, [`Functional::arrays_len`] doubles, and [`Built`] over them |
+//! | `fock_builds`, `trace_builds` | the private table above, one list |
+//! | `shared_arrays`, `sc_arrays` | [`builders`] |
+//! | `ScArrays::inputs`, `walk_blocks` | [`Built::inputs`], [`Built::blocks`] |
+//! | `sc_energy` | [`sc_energy`] |
+//! | `shared_arrays_footprint` | [`Functional::builders_scratch`], [`Functional::sc_energy_scratch`] |
+//! | B_mo from AO B and C inside the call | the caller's B_MO, `[p][q][Q]` over every orbital |
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_ci::rdm::{rdm3, rdm3_scratch_len};
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, le};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
+};
+use fb_core_gpu::turn_read;
+use fb_recipes::einsum::{Block, permute};
+
+use super::integrals::{Counts, MoBlocks, h2e, h2e_scratch};
+use super::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
+use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
+
+/// The functional's shape: the class walk's counts, the frozen core in
+/// front of them, and the active electrons.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let f = Functional {
+///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+///     frozen: 1,
+///     electrons: 4,
+/// };
+/// assert_eq!(f.n_mo(), 12);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Functional {
+    /// The class walk's frame: the correlated core, the active and the
+    /// virtual orbitals, and the aux functions.
+    pub counts: Counts,
+    /// The frozen core orbitals, the lowest, before the correlated core.
+    pub frozen: usize,
+    /// The active electrons N, `N_α + N_β`: the traces' divisor.
+    pub electrons: usize,
+}
+
+impl Functional {
+    /// Every orbital, `n_f + n_core + n_act + n_virt`.
+    #[must_use]
+    pub fn n_mo(&self) -> usize {
+        let c = &self.counts;
+        self.frozen + c.core + c.act + c.virt
+    }
+
+    /// The doubles of `arrays` [`builders`] writes: every array of the
+    /// module's "The builders", each dense, one after another.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
+    /// let f = |frozen| Functional { counts, frozen, electrons: 4 };
+    /// assert!(f(1).arrays_len() > f(0).arrays_len());
+    /// ```
+    #[must_use]
+    pub fn arrays_len(&self) -> usize {
+        Shape::of(self).lens().iter().sum()
+    }
+
+    /// The `(device, pinned)` doubles of scratch [`builders`] takes over a
+    /// CI vector of `n_det` determinants: the most of its einsums', h2e's
+    /// and `rdm3`'s at a tile of every determinant; and the host end's,
+    /// the δs going up and ε coming down.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for an einsum the lowering refuses at these counts.
+    pub fn builders_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
+        let s = Shape::of(self);
+        let mut device = h2e_scratch(s.a).max(rdm3_scratch_len(s.a, n_det.max(1)));
+        for build in BUILDS {
+            for term in build.terms {
+                let dims: Vec<Dims> = term.ops.iter().map(|&f| s.dims(f)).collect();
+                let dims: Vec<&[usize]> = dims.iter().map(Dims::s).collect();
+                let need = match term.batched {
+                    true => quadratic_scratch(term.spec, &dims)?,
+                    false => einsum_scratch(term.spec, &dims, s.dims(build.out).s())?,
+                };
+                device = device.max(need);
+            }
+        }
+        Ok((device, s.pinned()))
+    }
+
+    /// The `(device, pinned)` doubles of scratch [`sc_energy`] takes: the
+    /// more of [`Self::builders_scratch`]'s and of [`class_energies_scratch`]'s
+    /// at `batch`, which reuse one scratch in turn.
+    ///
+    /// # Errors
+    /// Either's.
+    pub fn sc_energy_scratch(&self, n_det: usize, batch: Batch) -> Result<(usize, usize)> {
+        let (bd, bp) = self.builders_scratch(n_det)?;
+        let (cd, cp) = class_energies_scratch(&self.counts, batch)?;
+        Ok((bd.max(cd), bp.max(cp)))
+    }
+}
+
+/// One array of the builders', in the order `arrays` lays them out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Aa,
+    Ca,
+    Va,
+    Cv,
+    Vc,
+    Cc,
+    Ccd,
+    Vvd,
+    DeltaA,
+    DeltaC,
+    H2e,
+    Eri,
+    Dm3,
+    F3ca,
+    F3ac,
+    Dm2,
+    Dm1,
+    D,
+    G,
+    H1e,
+    Sr,
+    SiW,
+    SirW,
+    EpsC,
+    EpsV,
+    Si,
+    Sir,
+}
+
+impl Field {
+    const ALL: [Field; 27] = [
+        Field::Aa,
+        Field::Ca,
+        Field::Va,
+        Field::Cv,
+        Field::Vc,
+        Field::Cc,
+        Field::Ccd,
+        Field::Vvd,
+        Field::DeltaA,
+        Field::DeltaC,
+        Field::H2e,
+        Field::Eri,
+        Field::Dm3,
+        Field::F3ca,
+        Field::F3ac,
+        Field::Dm2,
+        Field::Dm1,
+        Field::D,
+        Field::G,
+        Field::H1e,
+        Field::Sr,
+        Field::SiW,
+        Field::SirW,
+        Field::EpsC,
+        Field::EpsV,
+        Field::Si,
+        Field::Sir,
+    ];
+}
+
+/// An orbital space's first absolute orbital and extent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Space {
+    /// The whole core, the frozen orbitals first.
+    Core,
+    Act,
+    Virt,
+}
+
+/// What a build's output starts from: a block of h, its diagonal over
+/// one space, or zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum From {
+    H(Space, Space),
+    Diagonal(Space),
+    Zero,
+}
+
+/// One term of a build, `out += scale · spec(ops)`, `/ N` when
+/// `per_electron`; a batched dot (`quadratic`) when its output letter is
+/// in every operand, an einsum otherwise, whose trace contracts with
+/// `delta`.
+struct Term {
+    spec: &'static str,
+    ops: &'static [Field],
+    scale: f64,
+    per_electron: bool,
+    batched: bool,
+    delta: Option<Field>,
+}
+
+/// One build: its output, what it starts from, and its terms.
+struct Build {
+    out: Field,
+    from: From,
+    terms: &'static [Term],
+}
+
+/// An einsum term.
+const fn term(spec: &'static str, ops: &'static [Field], scale: f64) -> Term {
+    Term {
+        spec,
+        ops,
+        scale,
+        per_electron: false,
+        batched: false,
+        delta: None,
+    }
+}
+
+/// A batched dot.
+const fn dot(spec: &'static str, ops: &'static [Field], scale: f64) -> Term {
+    Term {
+        batched: true,
+        ..term(spec, ops, scale)
+    }
+}
+
+/// A trace over `delta`, `/ N` when `per_electron`.
+const fn trace(spec: &'static str, of: &'static [Field], delta: Field, per_electron: bool) -> Term {
+    Term {
+        per_electron,
+        delta: Some(delta),
+        ..term(spec, of, 1.0)
+    }
+}
+
+use Field as F;
+
+/// The builders after the RDMs, in the order they run (the module's
+/// table); #3432 runs them backwards, the last first.
+const BUILDS: &[Build] = &[
+    Build {
+        out: F::Dm2,
+        from: From::Zero,
+        terms: &[trace("pqrstt->pqrs", &[F::Dm3], F::DeltaA, true)],
+    },
+    Build {
+        out: F::Dm1,
+        from: From::Zero,
+        terms: &[trace("pqrr->pq", &[F::Dm2], F::DeltaA, true)],
+    },
+    Build {
+        out: F::D,
+        from: From::Zero,
+        terms: &[trace("jjl->l", &[F::Cc], F::DeltaC, false)],
+    },
+    Build {
+        out: F::G,
+        from: From::Zero,
+        terms: &[term("tu,tul->l", &[F::Dm1, F::Aa], 1.0)],
+    },
+    Build {
+        out: F::H1e,
+        from: From::H(Space::Act, Space::Act),
+        terms: &[
+            term("tul,l->tu", &[F::Aa, F::D], 2.0),
+            term("jtl,jul->tu", &[F::Ca, F::Ca], -1.0),
+        ],
+    },
+    Build {
+        out: F::Sr,
+        from: From::H(Space::Virt, Space::Act),
+        terms: &[
+            term("atl,l->at", &[F::Va, F::D], 2.0),
+            term("jal,jtl->at", &[F::Cv, F::Ca], -1.0),
+            term("aul,utl->at", &[F::Va, F::Aa], -1.0),
+        ],
+    },
+    Build {
+        out: F::SiW,
+        from: From::H(Space::Act, Space::Core),
+        terms: &[
+            term("itl,l->ti", &[F::Ca, F::D], 2.0),
+            term("jtl,jil->ti", &[F::Ca, F::Cc], -1.0),
+        ],
+    },
+    Build {
+        out: F::SirW,
+        from: From::H(Space::Virt, Space::Core),
+        terms: &[
+            term("ial,l->ai", &[F::Cv, F::D], 2.0),
+            term("jal,jil->ai", &[F::Cv, F::Cc], -1.0),
+        ],
+    },
+    Build {
+        out: F::EpsC,
+        from: From::Diagonal(Space::Core),
+        terms: &[
+            term("il,l->i", &[F::Ccd, F::D], 2.0),
+            dot("ijl,jil->i", &[F::Cc, F::Cc], -1.0),
+            term("il,l->i", &[F::Ccd, F::G], 1.0),
+            dot("itl,tu,iul->i", &[F::Ca, F::Dm1, F::Ca], -0.5),
+        ],
+    },
+    Build {
+        out: F::EpsV,
+        from: From::Diagonal(Space::Virt),
+        terms: &[
+            term("al,l->a", &[F::Vvd, F::D], 2.0),
+            dot("jal,jal->a", &[F::Cv, F::Cv], -1.0),
+            term("al,l->a", &[F::Vvd, F::G], 1.0),
+            dot("atl,tu,aul->a", &[F::Va, F::Dm1, F::Va], -0.5),
+        ],
+    },
+];
+
+/// An array's extents, at most six.
+#[derive(Clone, Copy, Debug)]
+struct Dims([usize; 6], usize);
+
+impl Dims {
+    fn s(&self) -> &[usize] {
+        &self.0[..self.1]
+    }
+}
+
+/// The extents a [`Functional`] gives every array.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    /// Aux functions.
+    q: usize,
+    /// Frozen, whole core, correlated core, active and virtual orbitals.
+    f: usize,
+    cw: usize,
+    c: usize,
+    a: usize,
+    v: usize,
+}
+
+impl Shape {
+    fn of(fun: &Functional) -> Shape {
+        let k = &fun.counts;
+        Shape {
+            q: k.aux,
+            f: fun.frozen,
+            cw: fun.frozen + k.core,
+            c: k.core,
+            a: k.act,
+            v: k.virt,
+        }
+    }
+
+    fn m(&self) -> usize {
+        self.cw + self.a + self.v
+    }
+
+    /// A space's first absolute orbital and extent.
+    fn space(&self, s: Space) -> (usize, usize) {
+        match s {
+            Space::Core => (0, self.cw),
+            Space::Act => (self.cw, self.a),
+            Space::Virt => (self.cw + self.a, self.v),
+        }
+    }
+
+    fn dims(&self, field: Field) -> Dims {
+        let Shape { q, cw, c, a, v, .. } = *self;
+        let d = |of: &[usize]| {
+            let mut out = Dims([0; 6], of.len());
+            out.0[..of.len()].copy_from_slice(of);
+            out
+        };
+        match field {
+            F::Aa => d(&[a, a, q]),
+            F::Ca => d(&[cw, a, q]),
+            F::Va => d(&[v, a, q]),
+            F::Cv => d(&[cw, v, q]),
+            F::Vc => d(&[v, c, q]),
+            F::Cc => d(&[cw, cw, q]),
+            F::Ccd => d(&[cw, q]),
+            F::Vvd => d(&[v, q]),
+            F::DeltaA | F::Dm1 | F::H1e => d(&[a, a]),
+            F::DeltaC => d(&[cw, cw]),
+            F::H2e | F::Eri | F::Dm2 => d(&[a; 4]),
+            F::Dm3 | F::F3ca | F::F3ac => d(&[a; 6]),
+            F::D | F::G => d(&[q]),
+            F::Sr => d(&[v, a]),
+            F::SiW => d(&[a, cw]),
+            F::SirW => d(&[v, cw]),
+            F::EpsC => d(&[cw]),
+            F::EpsV => d(&[v]),
+            F::Si => d(&[a, c]),
+            F::Sir => d(&[v, c]),
+        }
+    }
+
+    fn lens(&self) -> [usize; 27] {
+        Field::ALL.map(|f| self.dims(f).s().iter().product())
+    }
+
+    /// Where `field` starts in `arrays`, and its length.
+    fn run(&self, field: Field) -> (usize, usize) {
+        let lens = self.lens();
+        let k = field as usize;
+        (lens[..k].iter().sum(), lens[k])
+    }
+
+    /// The host end's doubles: the larger δ going up, ε coming down.
+    fn pinned(&self) -> usize {
+        (self.a * self.a)
+            .max(self.cw * self.cw)
+            .max(self.cw + self.v)
+    }
+}
+
+/// `arrays` once [`builders`] has written them, and ε on the host: the
+/// class walk's inputs and blocks, and what the builders read beyond them.
+pub struct Built<'a> {
+    shape: Shape,
+    arrays: Part<'a, f64>,
+    epsilon: Vec<f64>,
+}
+
+impl Built<'_> {
+    fn get(&self, field: Field) -> Part<'_, f64> {
+        let (at, len) = self.shape.run(field);
+        part(&self.arrays, at, len)
+    }
+
+    /// The class walk's inputs: h1e, h2e, the `h1e_v_*` over the
+    /// correlated core, the RDMs, the active δ, and ε's correlated core
+    /// and virtual elements.
+    #[must_use]
+    pub fn inputs(&self) -> EnergyInputs<'_> {
+        let s = &self.shape;
+        let v0 = s.cw + s.a;
+        EnergyInputs {
+            h1e: self.get(F::H1e),
+            h2e: self.get(F::H2e),
+            h1e_v_sr: self.get(F::Sr),
+            h1e_v_si: self.get(F::Si),
+            h1e_v_sir: self.get(F::Sir),
+            dm1: self.get(F::Dm1),
+            dm2: self.get(F::Dm2),
+            dm3: self.get(F::Dm3),
+            f3ca: self.get(F::F3ca),
+            f3ac: self.get(F::F3ac),
+            delta: self.get(F::DeltaA),
+            e_core: &self.epsilon[s.f..s.cw],
+            e_virt: &self.epsilon[v0..v0 + s.v],
+        }
+    }
+
+    /// The class walk's five blocks: B_ca's and B_cv's rows past the
+    /// frozen core, B_vc over the correlated core.
+    #[must_use]
+    pub fn blocks(&self) -> MoBlocks<Part<'_, f64>> {
+        let s = &self.shape;
+        let tail = |field: Field, row: usize| {
+            let (at, len) = s.run(field);
+            let skip = s.f * row * s.q;
+            part(&self.arrays, at + skip, len - skip)
+        };
+        MoBlocks {
+            aa: self.get(F::Aa),
+            ca: tail(F::Ca, s.a),
+            va: self.get(F::Va),
+            cv: tail(F::Cv, s.v),
+            vc: self.get(F::Vc),
+        }
+    }
+
+    /// B_cc over the whole core, `[i][j][Q]`.
+    #[must_use]
+    pub fn b_cc(&self) -> Part<'_, f64> {
+        self.get(F::Cc)
+    }
+
+    /// B_vv's diagonal, `B_Q,aa` at `Q + n_aux a`.
+    #[must_use]
+    pub fn b_vv_diagonal(&self) -> Part<'_, f64> {
+        self.get(F::Vvd)
+    }
+
+    /// ε over every orbital, `n_mo`: the generalized Fock's diagonal at
+    /// every core and virtual orbital, the frozen core's included, 0 on
+    /// the active.
+    #[must_use]
+    pub fn epsilon(&self) -> &[f64] {
+        &self.epsilon
+    }
+}
+
+/// The run `out` of `runs` to write, and every other to read.
+fn split<'r, 'a>(
+    runs: &'r mut [PartMut<'a, f64>],
+    out: Field,
+) -> (&'r mut PartMut<'a, f64>, Others<'r, 'a>) {
+    let at = out as usize;
+    let (before, rest) = runs.split_at_mut(at);
+    let (target, after) = rest.split_at_mut(1);
+    (&mut target[0], Others { before, after, at })
+}
+
+/// Every run but one, to read.
+struct Others<'r, 'a> {
+    before: &'r [PartMut<'a, f64>],
+    after: &'r [PartMut<'a, f64>],
+    at: usize,
+}
+
+impl Others<'_, '_> {
+    fn get(&self, field: Field) -> Part<'_, f64> {
+        let k = field as usize;
+        // INVARIANT: no build reads its own output, so `k` is never `at`.
+        debug_assert_ne!(k, self.at, "a build reads its own output");
+        let run = match k < self.at {
+            true => &self.before[k],
+            false => &self.after[k - self.at - 1],
+        };
+        part(run, 0, run.len())
+    }
+}
+
+/// `values` up into `dst` through the host end.
+#[track_caller]
+fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    dst: &mut impl DeviceSliceMut<f64>,
+    values: impl Iterator<Item = f64>,
+) -> Status {
+    let mut end = crate::home(host, "nevpt2 builders'");
+    for (to, v) in end[..dst.len()].iter_mut().zip(values) {
+        *to = v;
+    }
+    *host = Some(turn_read!(gpu.stream().upload(dst, end)?)?);
+    Ok(())
+}
+
+/// `src` down through the host end.
+#[track_caller]
+fn read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    src: &impl DeviceSlice<f64>,
+) -> Result<Vec<f64>> {
+    let end = crate::home(host, "nevpt2 builders'");
+    let end = turn_read!(gpu.stream().download(end, src)?)?;
+    let out = end[..src.len()].to_vec();
+    *host = Some(end);
+    Ok(out)
+}
+
+/// Cut each named run off the front of `$rest`, its length the next of
+/// `$lens`, in the order named.
+macro_rules! cut {
+    ($rest:ident, $lens:ident; $($name:ident),+ $(,)?) => {
+        $(
+            #[allow(unused_mut, reason = "the last cut's rest is not cut again")]
+            let ($name, mut $rest) = split_at_mut(&mut $rest, $lens.next().unwrap_or(0));
+        )+
+        let _ = $rest.len();
+    };
+}
+
+/// Every array the class walks read, built from `h_mo` (`Cᵀ h C`,
+/// `n_mo²` row-major), `b_mo` (B over every orbital, `[p][q][Q]`, element
+/// `(Q, p, q)` at `Q + n_aux (q + n_mo p)`, the frozen core first) and
+/// the unit CI vector `vector` over `alpha` and `beta` in the full layout,
+/// into `arrays` on `gpu`'s stream (the module's "The builders"), with
+/// `scratch` of [`Functional::builders_scratch`]'s doubles and a host end
+/// of its pinned ones. It waits on the stream for ε, which it returns on
+/// the host with views of the arrays.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
+/// host end under [`Functional::builders_scratch`]'s at one determinant
+/// (`rdm3` tiles at the widest the scratch holds) or an einsum the
+/// lowering refuses; `rdm3`'s, for a vector not `n_α n_β` long; a
+/// permute's, a gemm's or a copy's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), f.counts.act) && eq!(beta.n_orbitals(), f.counts.act),
+    "the strings span the active orbitals"
+)]
+#[debug_requires(
+    le!(1, f.electrons) && le!(f.electrons, 2 * f.counts.act),
+    "the active space holds the electrons"
+)]
+#[debug_requires(eq!(h_mo.len(), f.n_mo() * f.n_mo()), "h_mo is n_mo²")]
+#[debug_requires(
+    eq!(b_mo.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "b_mo is n_mo² n_aux"
+)]
+#[debug_requires(le!(f.arrays_len(), arrays.len()), "arrays holds every array")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the integrals, the vector over its strings, the arrays, the host end and the scratch"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the blocks, h2e, the RDMs, the table and the frame's copies, in order"
+)]
+#[track_caller]
+pub fn builders<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    arrays: &'a mut impl DeviceSliceMut<f64>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Built<'a>> {
+    let s = Shape::of(f);
+    let (need, pinned) = f.builders_scratch(1)?;
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < need || room < pinned {
+        return Err(Error::config(format!(
+            "nevpt2 builders: the scratch is {} doubles and the host end {room}, under the \
+             {need} and {pinned} a tile of one determinant takes",
+            scratch.len()
+        )));
+    }
+    let (m, q) = (s.m(), s.q);
+    let total = f.arrays_len();
+    {
+        let mut lens = s.lens().into_iter();
+        let mut rest = part_mut(arrays, 0, total);
+        cut!(rest, lens;
+            aa, ca, va, cv, vc, cc, ccd, vvd, delta_a, delta_c, h2e_out, eri, dm3, f3ca,
+            f3ac, dm2, dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir);
+        let mut runs = [
+            aa, ca, va, cv, vc, cc, ccd, vvd, delta_a, delta_c, h2e_out, eri, dm3, f3ca, f3ac, dm2,
+            dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
+        ];
+
+        // 1. The blocks out of B_MO, and the δs.
+        let whole_b = [m, m, q];
+        let (c0, cw) = s.space(Space::Core);
+        let (a0, na) = s.space(Space::Act);
+        let (v0, nv) = s.space(Space::Virt);
+        for (field, x, y) in [
+            (F::Aa, (a0, na), (a0, na)),
+            (F::Ca, (c0, cw), (a0, na)),
+            (F::Va, (v0, nv), (a0, na)),
+            (F::Cv, (c0, cw), (v0, nv)),
+            (F::Vc, (v0, nv), (s.f, s.c)),
+            (F::Cc, (c0, cw), (c0, cw)),
+        ] {
+            let from = Block::of(&whole_b, &[x.0, y.0, 0], &[x.1, y.1, q]);
+            let to = Block::whole(&[x.1, y.1, q]);
+            permute(
+                gpu,
+                1.0,
+                (&b_mo, &from),
+                0.0,
+                (&mut runs[field as usize], &to),
+            )?;
+        }
+        // B_vv's diagonal: row a of B_MO read at a stride of n_mo + 1 rows.
+        let from = Block::of(&[m, (m + 1) * q], &[v0, 0], &[nv, q]);
+        permute(
+            gpu,
+            1.0,
+            (&b_mo, &from),
+            0.0,
+            (&mut runs[F::Vvd as usize], &Block::whole(&[nv, q])),
+        )?;
+        {
+            let (out, others) = split(&mut runs, F::Ccd);
+            let from = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
+            permute(
+                gpu,
+                1.0,
+                (&others.get(F::Cc), &from),
+                0.0,
+                (out, &Block::whole(&[cw, q])),
+            )?;
+        }
+        let identity = |n: usize| (0..n * n).map(move |k| f64::from(u8::from(k / n == k % n)));
+        put(gpu, host, &mut runs[F::DeltaA as usize], identity(s.a))?;
+        put(gpu, host, &mut runs[F::DeltaC as usize], identity(cw))?;
+
+        // 2. h2e over the walk's blocks, and (tu|vw) its permute.
+        {
+            let (out, others) = split(&mut runs, F::H2e);
+            let (ca, cv) = (others.get(F::Ca), others.get(F::Cv));
+            let blocks = MoBlocks {
+                aa: others.get(F::Aa),
+                ca: part(&ca, s.f * s.a * q, ca.len() - s.f * s.a * q),
+                va: others.get(F::Va),
+                cv: part(&cv, s.f * s.v * q, cv.len() - s.f * s.v * q),
+                vc: others.get(F::Vc),
+            };
+            h2e(gpu, &f.counts, &blocks, out, scratch)?;
+        }
+        {
+            let (out, others) = split(&mut runs, F::Eri);
+            let from = Block::whole(&[s.a; 4]).permuted(&[0, 2, 1, 3]);
+            permute(
+                gpu,
+                1.0,
+                (&others.get(F::H2e), &from),
+                0.0,
+                (out, &Block::whole(&[s.a; 4])),
+            )?;
+        }
+
+        // 3. The 3-RDMs.
+        {
+            let (front, back) = runs.split_at_mut(F::Dm3 as usize);
+            let [dm3, f3ca, f3ac, ..] = back else {
+                return Err(Error::config(
+                    "nevpt2 builders: the RDMs' runs are not laid out",
+                ));
+            };
+            let eri = &front[F::Eri as usize];
+            rdm3(gpu, (alpha, beta), vector, eri, dm3, f3ca, f3ac, scratch)?;
+        }
+
+        // 4. The table.
+        let per_electron = 1.0 / f.electrons as f64;
+        for build in BUILDS {
+            let out_dims = s.dims(build.out);
+            let (out, others) = split(&mut runs, build.out);
+            match build.from {
+                From::Zero => gpu.stream().zero(out)?,
+                From::H(rows, cols) => {
+                    let ((r0, nr), (k0, nk)) = (s.space(rows), s.space(cols));
+                    let from = Block::of(&[m, m], &[r0, k0], &[nr, nk]);
+                    permute(
+                        gpu,
+                        1.0,
+                        (&h_mo, &from),
+                        0.0,
+                        (out, &Block::whole(&[nr, nk])),
+                    )?;
+                }
+                From::Diagonal(space) => {
+                    let (p0, n) = s.space(space);
+                    let from = Block::of(&[m, m + 1], &[p0, 0], &[n, 1]);
+                    permute(gpu, 1.0, (&h_mo, &from), 0.0, (out, &Block::whole(&[n, 1])))?;
+                }
+            }
+            for t in build.terms {
+                let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
+                let operands: Vec<(Part<'_, f64>, &[usize])> = t
+                    .ops
+                    .iter()
+                    .zip(&dims)
+                    .map(|(&o, d)| (others.get(o), d.s()))
+                    .collect();
+                let scale = match t.per_electron {
+                    true => t.scale * per_electron,
+                    false => t.scale,
+                };
+                match t.batched {
+                    true => {
+                        let delta = others.get(F::DeltaA);
+                        quadratic(gpu, t.spec, &operands, delta, scale, out, scratch)?;
+                    }
+                    false => {
+                        let delta = t.delta.map(|d| others.get(d));
+                        einsum(
+                            gpu,
+                            t.spec,
+                            &operands,
+                            delta,
+                            scale,
+                            (out, out_dims.s()),
+                            scratch,
+                        )?;
+                    }
+                }
+            }
+        }
+
+        // The walk's columns of the whole core's h1e_v_si and h1e_v_sir.
+        for (field, whole, rows) in [(F::Si, F::SiW, s.a), (F::Sir, F::SirW, s.v)] {
+            let (out, others) = split(&mut runs, field);
+            let from = Block::of(&[rows, cw], &[0, s.f], &[rows, s.c]);
+            permute(
+                gpu,
+                1.0,
+                (&others.get(whole), &from),
+                0.0,
+                (out, &Block::whole(&[rows, s.c])),
+            )?;
+        }
+    }
+
+    // 5. ε down to the host.
+    let arrays: &'a _ = arrays;
+    let view = part(arrays, 0, total);
+    let (at_c, len_c) = s.run(F::EpsC);
+    let (at_v, len_v) = s.run(F::EpsV);
+    let core = read(gpu, host, &part(&view, at_c, len_c))?;
+    let virt = read(gpu, host, &part(&view, at_v, len_v))?;
+    let active = std::iter::repeat_n(0.0, s.a);
+    let epsilon = core.into_iter().chain(active).chain(virt).collect();
+    Ok(Built {
+        shape: s,
+        arrays: view,
+        epsilon,
+    })
+}
+
+/// The SC-NEVPT2 correlation energy E(h, B, c): [`builders`] into
+/// `arrays`, then [`class_energies`] over the arrays at `batch`, in one
+/// `scratch` of [`Functional::sc_energy_scratch`]'s doubles and its host
+/// end.
+///
+/// # Errors
+/// [`builders`]' and [`class_energies`]'.
+///
+/// # Panics
+/// [`builders`]' and [`class_energies`]'.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders' arguments and the batch"
+)]
+#[track_caller]
+pub fn sc_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    integrals: (Part<'_, f64>, Part<'_, f64>),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    batch: Batch,
+    arrays: &mut impl DeviceSliceMut<f64>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergies> {
+    let built = builders(gpu, f, integrals, strings, vector, arrays, host, scratch)?;
+    class_energies(
+        gpu,
+        &f.counts,
+        &built.blocks(),
+        &built.inputs(),
+        batch,
+        host,
+        scratch,
+    )
+}
