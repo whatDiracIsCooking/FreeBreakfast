@@ -21,7 +21,8 @@
 //! derivative along a fixed z as an action ([`third_derivative`]), and the
 //! eliminated pairs of its roots, their couplings and each root's term
 //! ([`root_rotation`]), and a state-averaged root's L_xλ, the caller's
-//! right-hand side plus I^x z ([`sa_terms`]). The
+//! right-hand side plus I^x z ([`sa_terms`]), and the DF second derivative
+//! at a caller's MO adjoint, Σ h̄ h^xy + Σ Λ B^xy ([`adjoint_xy`]). The
 //! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
 //! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
@@ -40,6 +41,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adjoint_xy;
 pub mod canonical;
 pub mod casci;
 pub mod derivative;
