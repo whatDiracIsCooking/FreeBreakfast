@@ -1,6 +1,6 @@
-//! Strongly contracted NEVPT2 of one state, class by class: the port of
-//! the single-state half of `cpp-final:src/nevpt2/energy/energy.cpp`, its
-//! README the spec. A state's inputs are [`EnergyInputs`]; one class's
+//! Strongly contracted NEVPT2 of one state, class by class, and the norms
+//! of a QD transition entry: the port of the class walks of
+//! `cpp-final:src/nevpt2/energy/energy.cpp`, its README the spec. A state's inputs are [`EnergyInputs`]; one class's
 //! norm, energy and amplitudes are [`class_energy`], over the scratch
 //! [`scratch`] sizes; the eight and their total are [`class_energies`],
 //! over [`class_energies_scratch`]'s.
@@ -69,8 +69,16 @@
 //! | `norm_to_energy`, `append_sc_amplitudes`, `single_function_*` | the private finish, [`ClassEnergy::amplitudes`] |
 //! | `walk_step`, `batch_step`, `slab_buffer` | [`Batch`]: its width, 0 the whole extent, or the widest the scratch holds |
 //! | `ScAmplitudes`' class lists | [`ClassEnergy::amplitudes`], in the same order |
+//! | `make_hdm1`, `make_hdm2` at `overlap` 0, `sc_couplings`' pair tables | a transition entry's walk, below; the couplings are [`super::qd`]'s |
 //!
-//! **Not here**: the QD walk over pairs of states.
+//! **A transition entry** (QD-NEVPT2's (I, J), I ≠ J; [`super::qd`]) walks
+//! the norm table alone, over the pair's transition RDMs: the class's
+//! norm intermediates (each class's below) less what reads δ alone, which
+//! is ⟨I|J⟩ = 0 (hdm1's 2δ and hdm2's two δδ rows), and its norm terms less
+//! the one that reads no RDM (Sir's `ri,ri`). Each perturber's packed norm
+//! is kept in the amplitudes' order in place of its amplitude; there is no
+//! H table, no one-function η and no guard. Sijrs reads no RDM: it is not
+//! walked.
 
 use std::ops::DerefMut;
 
@@ -349,6 +357,25 @@ fn builds(class: Class) -> &'static [Intermediate] {
     }
 }
 
+/// The intermediates a transition entry's norm table reads, in
+/// [`builds`]' order: the module's "A transition entry".
+fn norm_builds(class: Class) -> &'static [Intermediate] {
+    match class {
+        Class::Si => &[I::Dm3H, I::Dm2H, I::Hdm1],
+        Class::Sijr => &[I::Hdm1],
+        Class::Srs => &[I::Rm2],
+        Class::Sij => &[I::Dm2b, I::Hdm2],
+        Class::Sr | Class::Sijrs | Class::Srsi | Class::Sir => &[],
+    }
+}
+
+/// Whether a term reads the state: an RDM or an intermediate. A
+/// transition entry drops the one that does not (Sir's `ri,ri`), whose
+/// factor is ⟨I|J⟩ = 0.
+fn reads_state(srcs: &[Src]) -> bool {
+    srcs.iter().any(|s| matches!(s, Made(_) | Dm1 | Dm2 | Dm3))
+}
+
 /// The norm table's terms.
 fn norm_terms(class: Class) -> &'static [Term] {
     const S0: Src = Slab(0);
@@ -614,6 +641,54 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
+    walk(
+        gpu, class, counts, blocks, inputs, true, batch, host, scratch,
+    )
+}
+
+/// The transition entry `inputs`'s packed norm of each of `class`'s
+/// perturbers, in [`ClassEnergy::amplitudes`]' order (the module's "A
+/// transition entry"); empty for Sijrs. Its scratch and host end are
+/// [`class_energy`]'s, and so are its errors.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(clippy::too_many_arguments, reason = "class_energy's")]
+#[track_caller]
+pub(super) fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<f64>> {
+    if class == Class::Sijrs {
+        return Ok(Vec::new());
+    }
+    walk(
+        gpu, class, counts, blocks, inputs, false, batch, host, scratch,
+    )
+    .map(|c| c.amplitudes)
+}
+
+/// [`class_energy`]'s body, of the state's own entry (`own`) or of a
+/// transition's, whose amplitudes are its packed norms.
+#[allow(clippy::too_many_arguments, reason = "class_energy's and the entry")]
+#[track_caller]
+fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    own: bool,
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergy> {
     if !walked(class, counts) {
         return Ok(ClassEnergy::none());
     }
@@ -637,6 +712,7 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         gpu,
         counts,
         inputs,
+        own,
         host,
     };
     if class == Class::Sijrs {
@@ -680,6 +756,8 @@ struct Walk<'w, 'a, H> {
     gpu: &'w GpuResources,
     counts: &'w Counts,
     inputs: &'w EnergyInputs<'a>,
+    /// The state's own entry, or a transition's.
+    own: bool,
     host: &'w mut Option<H>,
 }
 
@@ -809,7 +887,12 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         let counts = self.counts;
         let (n, nc) = (counts.act, counts.core);
         let inputs = *self.inputs;
-        let built = builds(class);
+        let own = self.own;
+        let built = if own {
+            builds(class)
+        } else {
+            norm_builds(class)
+        };
         let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
         let made_len: usize = lens.iter().sum();
         let whole = whole_count(class, counts);
@@ -831,6 +914,9 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                 .collect();
             let mut out = part_mut(&mut tail, 0, lens[k]);
             make(gpu, which, n, &inputs, &earlier, &mut out, &mut region)?;
+            if !own {
+                without_overlap(gpu, which, n, inputs.delta, &mut out, &mut region)?;
+            }
             at += lens[k];
         }
         let made = part(&made, 0, made_len);
@@ -844,9 +930,12 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
             part(&made, at, which.len(n))
         };
         let eta = match one_function(class) {
-            Some((metric, dyall)) => self.eta(class, get(metric), get(dyall), &mut region)?,
-            None => None,
+            Some((metric, dyall)) if own => {
+                self.eta(class, get(metric), get(dyall), &mut region)?
+            }
+            _ => None,
         };
+        let h_terms = if own { h_terms(class) } else { &[] };
         if whole > 0 {
             gpu.stream().zero(&mut tables_whole)?;
         }
@@ -915,8 +1004,8 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
             let (_, mut from) = split_at_mut(&mut tab, norm_at);
             // Each target is written within its table's first rows.
             let (mut t_norm, mut t_h) = split_at_mut(&mut from, h_at - norm_at);
-            for (terms, table) in [(norm_terms(class), &mut t_norm), (h_terms(class), &mut t_h)] {
-                for &(spec, alpha, srcs) in terms {
+            for (terms, table) in [(norm_terms(class), &mut t_norm), (h_terms, &mut t_h)] {
+                for &(spec, alpha, srcs) in terms.iter().filter(|t| own || reads_state(t.2)) {
                     let operands: Vec<(Part<'_, f64>, &[usize])> =
                         srcs.iter().map(|&s| resolve(s)).collect();
                     quadratic(gpu, spec, &operands, inputs.delta, alpha, table, &mut work)?;
@@ -930,7 +1019,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                     finish(
                         counts,
                         inputs,
-                        class,
+                        (class, own),
                         at,
                         tables,
                         eta,
@@ -948,7 +1037,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                 finish(
                     counts,
                     inputs,
-                    class,
+                    (class, own),
                     (0, counts.virt),
                     tables,
                     eta,
@@ -1019,11 +1108,67 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
     }
 }
 
+/// A transition entry's `which`, built whole into `out`, less its rows
+/// that read δ alone, whose factor is ⟨I|J⟩ = 0: hdm1's `2δ`, and hdm2's
+/// `−2 δ_il δ_jk + 4 δ_ik δ_jl` from δ ⊗ δ, a rank-one gemm into
+/// `scratch`'s first `n_act⁴`, permuted twice. Any other intermediate has
+/// none. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` for `n_act²` past the BLAS's 32-bit dispatch; a
+/// permute's or the gemm's failure.
+#[track_caller]
+fn without_overlap(
+    gpu: &GpuResources,
+    which: Intermediate,
+    n: usize,
+    delta: Part<'_, f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    match which {
+        I::Hdm1 => {
+            let two = Block::whole(&[n, n]);
+            permute(gpu, -2.0, (&delta, &two), 1.0, (out, &two))
+        }
+        I::Hdm2 => {
+            let n2 = i32::try_from(n * n).map_err(|_| {
+                Error::config("nevpt2 Hdm2: n_act² is past the BLAS's 32-bit dispatch")
+            })?;
+            let n4 = n.pow(4);
+            let mut outer = part_mut(scratch, 0, n4);
+            // outer[i, j, k, l] = δ_ij δ_kl.
+            gpu.gemm(
+                OP_N, OP_N, n2, n2, 1, 1.0, &delta, n2, &delta, 1, 0.0, &mut outer, n2,
+            )?;
+            let outer = part(&outer, 0, n4);
+            let four = Block::whole(&[n; 4]);
+            // δ_il δ_jk = outer[i, l, j, k]; δ_ik δ_jl = outer[i, k, j, l].
+            permute(
+                gpu,
+                2.0,
+                (&outer, &four.permuted(&[0, 2, 3, 1])),
+                1.0,
+                (out, &four),
+            )?;
+            permute(
+                gpu,
+                -4.0,
+                (&outer, &four.permuted(&[0, 2, 1, 3])),
+                1.0,
+                (out, &four),
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 /// One read's share of a class: its tables packed into perturbers
 /// (Sijr's over `(r, j ≤ i)`, Srsi's over `(r ≤ s, i)`, each the sum of a
 /// pair, the diagonal halved; Sir's `(i, r)` tables read over `(r, i)`),
 /// each one's Δ over the batch `[b0, b1)`, and PySCF's `_norm_to_energy`
-/// summed into `sums`, each amplitude appended.
+/// summed into `sums`, each amplitude appended; of a transition entry
+/// (not `own`), each packed norm appended and summed alone.
 #[allow(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
@@ -1031,7 +1176,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
 fn finish(
     counts: &Counts,
     inputs: &EnergyInputs<'_>,
-    class: Class,
+    (class, own): (Class, bool),
     (b0, b1): (usize, usize),
     (norm, h): (&[f64], &[f64]),
     eta: Option<f64>,
@@ -1041,13 +1186,18 @@ fn finish(
     let (nc, nv) = (counts.core, counts.virt);
     let (ec, ev) = (inputs.e_core, inputs.e_virt);
     let mut add = |a: usize, b: usize, scale: f64, d: f64| {
-        let (n_k, h_k) = (scale * (norm[a] + norm[b]), scale * (h[a] + h[b]));
+        let n_k = scale * (norm[a] + norm[b]);
+        sums.0 += n_k;
+        if !own {
+            amplitudes.push(n_k);
+            return;
+        }
+        let h_k = scale * (h[a] + h[b]);
         let c = match eta {
             Some(eta) => -1.0 / (d + eta),
             None if n_k.abs() > NUMERICAL_ZERO => -1.0 / (d + h_k / n_k),
             None => 0.0,
         };
-        sums.0 += n_k;
         sums.1 += n_k * c;
         amplitudes.push(c);
     };

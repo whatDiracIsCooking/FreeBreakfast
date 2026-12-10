@@ -1,0 +1,289 @@
+//! SC-QD-NEVPT2's couplings over n states: the port of
+//! `cpp-final:src/nevpt2/energy/qd.cpp`'s `sc_effective_hamiltonian` and
+//! `energy.cpp`'s `sc_couplings`, the C++ README's "SC-QD-NEVPT2" the
+//! spec, `docs/nevpt2.md`'s "QD-NEVPT2" the design.
+//!
+//! **The coupling** of class k, ⟨I|V|Ψ_J⁽¹⁾⟩, is
+//!
+//! ```text
+//! C_IJ = −Σ_t T̄^t_IJ / (Δ_t + H^J_t / N^J_t) = Σ_t T̄^t_IJ c^J_t
+//! ```
+//!
+//! the denominator the ket's own and `c^J_t` its amplitude, 0 where its
+//! guard drops t, and T̄ the mean over (I, J) and (J, I) of the class's
+//! norm einsum over the pair's transition RDMs (SC's "A transition
+//! entry"): PySCF folds two Hermitian conjugates of Sr's, Si's and Sir's
+//! norms into one, which holds only at I = J, and the mean is the
+//! unfolded sum. At I = J it is [`class_energies`]' arithmetic, which is
+//! what the diagonal runs. Sijrs reads no RDM: its off-diagonal is
+//! ⟨I|J⟩ = 0 times its energy.
+//!
+//! **The call shape** is the step's: the diagonal once, every state's own
+//! entry and no other, which walks each state's classes once and hands
+//! back its amplitudes, the kets; then per unordered pair I < J its two
+//! transition entries alone, the kets passed back, so no state's own walk
+//! runs twice. Each transition entry walks its norm table once, and the
+//! pair's two couplings read the two walks.
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `sc_effective_hamiltonian`, `qd_states`, `qd_omissions` | [`sc_effective_hamiltonian`], its `InvalidConfig` errors |
+//! | `sc_couplings`, `add_pair_shares` | its body: [`class_energies`] on the diagonal, the mean of two transition entries' norms against the kets off it |
+//! | `ScAmplitudes`, `CachedKets` | the diagonal's [`ClassEnergy::amplitudes`], passed back as `kets` |
+//! | `ClassEnergies` per element | [`ClassEnergies`], `None` where the entry is omitted |
+//!
+//! H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI) and its diagonalization are the
+//! step's.
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
+
+use super::integrals::{Counts, MoBlocks};
+use super::sc::{
+    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies, transition_norms,
+};
+
+/// The couplings of `pairs`, n × n entries row-major over the MO blocks
+/// `blocks` on gpu0: `pairs[I n + J]` the inputs of bra I and ket J, its
+/// RDMs the transition ones (`⟨I|E_pq|J⟩`, the dm2 and dm3 in
+/// `make_dm123`'s order) and at I = J state I's own, or `None` where it is
+/// omitted. Every entry shares the first given one's integrals, `h1e_v_*`,
+/// δ and orbital energies.
+///
+/// Either every diagonal entry is given and `kets` is empty, or none is
+/// and `kets` holds the n states' own [`ClassEnergies`], a diagonal call's
+/// elements, whose amplitudes are the kets; an off-diagonal entry is given
+/// only beside its transpose.
+///
+/// Each element is the entry's eight classes: at I = J state I's
+/// [`class_energies`], its amplitudes the ket's; off it, each class's
+/// `norm` the transition norm `Σ_t T̄^t_IJ`, its `energy` the coupling
+/// `C_IJ` and its amplitudes empty, `total` the classes' sum (the module's
+/// "The coupling"). `None` where the entry is omitted. `scratch` and
+/// `host` hold [`class_energies_scratch`](super::sc::class_energies_scratch)'s
+/// doubles at `batch`; each walk is SC's at `batch`.
+///
+/// ```no_run
+/// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
+/// use fb_core_gpu::device::GpuResources;
+/// use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
+/// use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+///
+/// // The step's shape over two states: the diagonal, then the pair.
+/// fn two_states(
+///     gpu: &GpuResources,
+///     counts: &Counts,
+///     blocks: &MoBlocks<DeviceBuf<f64>>,
+///     own: [EnergyInputs<'_>; 2],
+///     pair: [EnergyInputs<'_>; 2],
+///     host: &mut Option<PinnedBuf<f64>>,
+///     scratch: &mut DeviceBuf<f64>,
+/// ) -> fb_core::error_handling::Result<[f64; 4]> {
+///     let batch = Batch::Budget;
+///     let diagonal = [Some(own[0]), None, None, Some(own[1])];
+///     let diagonal =
+///         sc_effective_hamiltonian(gpu, counts, blocks, &diagonal, &[], batch, host, scratch)?;
+///     let kets: Vec<ClassEnergies> = [0, 3].map(|k| diagonal[k].clone().unwrap()).to_vec();
+///     let off = [None, Some(pair[0]), Some(pair[1]), None];
+///     let off = sc_effective_hamiltonian(gpu, counts, blocks, &off, &kets, batch, host, scratch)?;
+///     let total = |e: &Option<ClassEnergies>| e.as_ref().map_or(0.0, |e| e.total);
+///     Ok([total(&diagonal[0]), total(&off[1]), total(&off[2]), total(&diagonal[3])])
+/// }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for pairs not n × n for
+/// any n ≥ 1, none given, an entry not sharing the first given one's
+/// integrals, δ and orbital energies, a diagonal given in part, an
+/// off-diagonal without its transpose, or `kets` not the n states' when
+/// the diagonal is omitted or given beside it; when a ket's amplitudes
+/// are not its class's perturbers, `InvalidConfig` naming the class and
+/// the state. [`class_energy`](super::sc::class_energy)'s, the first walk's
+/// to fail.
+///
+/// # Panics
+/// [`class_energy`](super::sc::class_energy)'s.
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[allow(clippy::too_many_arguments, reason = "class_energies' and the kets")]
+#[track_caller]
+pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[ClassEnergies],
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<Option<ClassEnergies>>> {
+    let n = states(pairs)?;
+    let own = omissions(pairs, n, kets.len())?;
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes"
+    )]
+    let mut out: Vec<Option<ClassEnergies>> = vec![None; n * n];
+    if own {
+        for j in 0..n {
+            if let Some(inputs) = &pairs[j * n + j] {
+                out[j * n + j] = Some(class_energies(
+                    gpu, counts, blocks, inputs, batch, host, scratch,
+                )?);
+            }
+        }
+    }
+    let kets: Vec<ClassEnergies> = if own {
+        (0..n).filter_map(|j| out[j * n + j].clone()).collect()
+    } else {
+        kets.to_vec()
+    };
+    for j in 0..n {
+        for i in 0..j {
+            let (Some(ij), Some(ji)) = (&pairs[i * n + j], &pairs[j * n + i]) else {
+                continue;
+            };
+            let mut at_ij = Vec::new();
+            let mut at_ji = Vec::new();
+            for (k, &class) in Class::ALL.iter().enumerate() {
+                let norms_ij =
+                    transition_norms(gpu, class, counts, blocks, ij, batch, host, scratch)?;
+                let norms_ji =
+                    transition_norms(gpu, class, counts, blocks, ji, batch, host, scratch)?;
+                let mean: Vec<f64> = norms_ij
+                    .iter()
+                    .zip(&norms_ji)
+                    .map(|(a, b)| 0.5 * (a + b))
+                    .collect();
+                // C_IJ reads ket J's amplitudes, C_JI ket I's.
+                at_ij.push(coupling(class, &mean, &kets[j].classes[k], j)?);
+                at_ji.push(coupling(class, &mean, &kets[i].classes[k], i)?);
+            }
+            out[i * n + j] = Some(eight(at_ij)?);
+            out[j * n + i] = Some(eight(at_ji)?);
+        }
+    }
+    Ok(out)
+}
+
+/// A transition element of `class`: the norm `Σ_t T̄_t` and the coupling
+/// `Σ_t T̄_t c_t` over the ket `ket` of state `state`; Sijrs's is zero.
+fn coupling(class: Class, mean: &[f64], ket: &ClassEnergy, state: usize) -> Result<ClassEnergy> {
+    if class != Class::Sijrs && mean.len() != ket.amplitudes.len() {
+        return Err(Error::config(format!(
+            "nevpt2::sc_effective_hamiltonian: state {state}'s {class:?} ket has {} amplitudes, \
+             and the class {} perturbers",
+            ket.amplitudes.len(),
+            mean.len()
+        )));
+    }
+    Ok(ClassEnergy {
+        norm: mean.iter().sum(),
+        energy: mean.iter().zip(&ket.amplitudes).map(|(t, c)| t * c).sum(),
+        amplitudes: Vec::new(),
+    })
+}
+
+/// The eight classes of an element and their total.
+fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
+    let total = classes.iter().map(|c| c.energy).sum();
+    let classes = <[ClassEnergy; 8]>::try_from(classes)
+        .map_err(|_| Error::config("nevpt2: not eight classes"))?;
+    Ok(ClassEnergies { classes, total })
+}
+
+/// Whether two device views are one: the same start and length.
+fn same(a: Part<'_, f64>, b: Part<'_, f64>) -> bool {
+    std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len()
+}
+
+/// n, when `pairs` is n × n for some n ≥ 1, some entry is given and every
+/// given entry shares the first's integrals, δ and orbital energies.
+fn states(pairs: &[Option<EnergyInputs<'_>>]) -> Result<usize> {
+    let n = pairs.len().isqrt();
+    if n == 0 || n * n != pairs.len() {
+        return Err(Error::config(format!(
+            "nevpt2::sc_effective_hamiltonian: {} pair inputs is not n × n for any n ≥ 1",
+            pairs.len()
+        )));
+    }
+    let Some(first) = pairs.iter().flatten().next() else {
+        return Err(Error::config(
+            "nevpt2::sc_effective_hamiltonian: every entry is omitted",
+        ));
+    };
+    let shared = |p: &EnergyInputs<'_>| {
+        same(p.h1e, first.h1e)
+            && same(p.h2e, first.h2e)
+            && same(p.h1e_v_sr, first.h1e_v_sr)
+            && same(p.h1e_v_si, first.h1e_v_si)
+            && same(p.h1e_v_sir, first.h1e_v_sir)
+            && same(p.delta, first.delta)
+            && std::ptr::eq(p.e_core, first.e_core)
+            && std::ptr::eq(p.e_virt, first.e_virt)
+    };
+    for (at, p) in pairs.iter().enumerate() {
+        if p.as_ref().is_some_and(|p| !shared(p)) {
+            return Err(Error::config(format!(
+                "nevpt2::sc_effective_hamiltonian: pair ({}, {}) does not share the first given \
+                 entry's integrals, δ and orbital energies",
+                at / n,
+                at % n
+            )));
+        }
+    }
+    Ok(n)
+}
+
+/// Whether the diagonal is given, when `pairs`' (n × n) omitted entries
+/// are as [`sc_effective_hamiltonian`] takes them: every diagonal entry or
+/// none, each off-diagonal beside its transpose, and `kets` kets the n
+/// states' with the diagonal omitted and none beside it.
+fn omissions(pairs: &[Option<EnergyInputs<'_>>], n: usize, kets: usize) -> Result<bool> {
+    let given = |i: usize, j: usize| pairs[i * n + j].is_some();
+    let who = "nevpt2::sc_effective_hamiltonian";
+    for i in 0..n {
+        if given(i, i) != given(0, 0) {
+            return Err(Error::config(format!(
+                "{who}: state {i}'s own entry is {} and state 0's is not: give every diagonal \
+                 entry or none",
+                if given(i, i) { "given" } else { "omitted" }
+            )));
+        }
+        for j in 0..i {
+            if given(i, j) != given(j, i) {
+                let (a, b) = if given(i, j) { (i, j) } else { (j, i) };
+                return Err(Error::config(format!(
+                    "{who}: pair ({a}, {b}) is given without its transpose"
+                )));
+            }
+        }
+    }
+    let own = given(0, 0);
+    if own && kets != 0 {
+        return Err(Error::config(format!(
+            "{who}: the diagonal is given, and so are {kets} kets"
+        )));
+    }
+    if !own && kets != n {
+        return Err(Error::config(format!(
+            "{who}: the diagonal is omitted, and {kets} kets are given for {n} states"
+        )));
+    }
+    Ok(own)
+}
