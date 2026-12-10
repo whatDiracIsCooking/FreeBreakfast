@@ -1,0 +1,33 @@
+[package]
+name = "fb-optimize-nuclear-hessian"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The DF-RHF Hessian's CPHF alone on one GPU, from a run's files: today's two products behind an operator seam, a lockstep PCG of its own, and the counts a prototype is timed by"
+
+[[bin]]
+name = "harness"
+path = "src/main.rs"
+
+[dependencies]
+# The molecule and the two bases, placed as the binary places them; the
+# metric and the moment integrals on the host; the run's .npy files.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-io = { path = "../../io" }
+fb-integrals-host = { path = "../../integrals/host" }
+# The budget, the flow (a bus of two steps), the streams and BLAS.
+fb-core-gpu = { path = "../../core/gpu" }
+# The ERI manager: B's build, the MO store and today's two products.
+fb-integrals = { path = "../../integrals/gpu" }
+# The CPHF's diagonal and its floored inverse (`gaps`).
+fb-scf = { path = "../../scf/gpu" }
+# hessian_response.json, for the step's own sweeps.
+serde_json = "1"
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
