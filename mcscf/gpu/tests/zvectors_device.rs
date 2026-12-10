@@ -17,7 +17,9 @@
 //!   largest element (`df_sacasscf_hessian_gpu.cpp`'s bar, the fixture's
 //!   own solve tolerance; λ_c through the projector `(S² − 2)(S² − 6) /
 //!   12`, the fixture's roots carrying a quintet part under 1e-6 its
-//!   singlet-space λ leaves out), every unreduced residual under 1e-8, and
+//!   singlet-space λ leaves out), every unreduced residual under the
+//!   tolerance (the unequal weights' too, Θ's part along the roots
+//!   entering the CI rows at exact roots), and
 //!   the probe's ρ above 1e-3 (`cpp-final` measured 4.9e-3 at least,
 //!   against a bar near 1e-6).
 //! - **A large column** (#3462): three equal weights' right-hand sides
@@ -91,12 +93,10 @@ use fb_mcscf::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pai
 mod common;
 use common::pyscf_rows;
 
-/// Each column's tolerance on H̃'s true residual, the default.
+/// Each column's tolerance, the default, and every unreduced residual's bar.
 const TOLERANCE: f64 = 1e-10;
 /// λ against the fixture, of each block's largest element.
 const FIXTURE_BAR: f64 = 1e-7;
-/// Every unreduced residual.
-const RESIDUAL_BAR: f64 = 1e-8;
 /// The probe's ρ on the water at least.
 const RHO_FLOOR: f64 = 1e-3;
 /// Θ by hand, of its largest element.
@@ -185,8 +185,6 @@ struct Case {
     ci: Option<Vec<f64>>,
     rhs: (Vec<f64>, Vec<f64>, Vec<f64>),
     want: Want,
-    /// Every unreduced residual's bar.
-    residual_bar: f64,
 }
 
 /// One molecule's cases.
@@ -269,7 +267,6 @@ fn water() -> Reference {
                     theta: theta("lambda_theta"),
                 },
                 weights,
-                residual_bar: RESIDUAL_BAR,
             }
         })
         .collect();
@@ -296,7 +293,6 @@ fn water() -> Reference {
             ci: times(ci),
             theta: theta.as_ref().map(times),
         },
-        residual_bar: TOLERANCE,
     };
     cases.push(scaled);
     // The equal-weight pair's second root alone, at its orbitals, with the
@@ -315,7 +311,6 @@ fn water() -> Reference {
             Vec::new(),
         ),
         want: Want::Refused,
-        residual_bar: RESIDUAL_BAR,
     };
     cases.push(excited);
     Reference {
@@ -366,7 +361,6 @@ fn family() -> Reference {
                 Vec::new(),
             ),
             want: Want::Refused,
-            residual_bar: RESIDUAL_BAR,
         }],
     }
 }
@@ -1094,10 +1088,7 @@ fn check_all(plan: &Plan<Run>) {
         );
         assert!(got.rho > RHO_FLOOR, "{name}: ρ {:e}", got.rho);
         for (x, residual) in got.residuals.iter().enumerate() {
-            assert!(
-                *residual < case.residual_bar,
-                "{name} column {x}: {residual:e}"
-            );
+            assert!(*residual < TOLERANCE, "{name} column {x}: {residual:e}");
         }
         check(
             &format!("{name} λ_o"),
