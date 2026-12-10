@@ -1,0 +1,235 @@
+//! EOM-CCSD's transition densities, `fb_cc::eom::transition`, on GPU 0
+//! (tier 4), against their own traces over seeded amplitudes, λ, vectors
+//! and integrals: the check that the reference's part is where the page
+//! puts it and every other term traceless. The densities against the dense
+//! script's are `fb-steps`' `tests/eom_transition_device.rs`, which has
+//! the tree's AO B.
+//!
+//! **The traces.** `𝒰` is a similarity, `(1 − t)ᵀ (1 + t)ᵀ = 1` with
+//! `t² = 0`, and every F̄ is traceless (its bc and kj diagonals cancel, its
+//! ai and kc blocks are off the diagonal), as is a commutator, so `tr
+//! D^{k0} = 0` for any L and `tr D^{0k} = 2 n_occ (r0 + λ·R)` for any R
+//! (`docs/eom_ccsd.md`, "The transition densities"). λ is scaled on the
+//! host so that `r0 + λ·R = 0`, the biorthogonal pair's condition, and
+//! both traces vanish. A frozen orbital carries no amplitude, so its row
+//! and column of either density are zero but `D^{0k}`'s diagonal, `2 (r0
+//! + λ·R)`, which the unscaled λ leaves nonzero.
+//!
+//! **The bar, 1e-12 of the density's 2-norm**: each trace is a sum of
+//! `2 o² v²` (450) products of these magnitudes cancelling to zero,
+//! `≈ 1e-14` of the norm at ε each, and the undressing's `n_mo`-term sums
+//! add their own ε each; ten of that and margin. r0 against the host's
+//! `η·R / ω`, two sums of at most `o² v²` products: 1e-13 relative.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
+)]
+
+use fb_cc::eom::transition::TransitionPhase;
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+
+/// `n_frz`, `n_act`, `n_vir`: one frozen orbital, so its row is checked.
+const DIMS: (usize, usize, usize) = (1, 3, 5);
+
+/// The traces' bar, of the density's 2-norm.
+const TRACE_BAR: f64 = 1e-12;
+
+/// r0's bar, relative.
+const R0_BAR: f64 = 1e-13;
+
+/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
+fn uniform(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+}
+
+/// `n` seeded numbers in [-1, 1) times `scale`.
+fn seeded(n: usize, seed: u64, scale: f64) -> Vec<f64> {
+    let mut state = seed;
+    (0..n).map(|_| scale * uniform(&mut state)).collect()
+}
+
+/// `t[i, j, a, b]` at `b + v (a + v (j + o i))`.
+fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
+    let (_, o, v) = DIMS;
+    b + v * (a + v * (j + o * i))
+}
+
+/// A seeded doubles tensor with `t_ij^ab = t_ji^ba`, of magnitude an
+/// eighth.
+fn symmetric(seed: u64) -> Vec<f64> {
+    let (_, o, v) = DIMS;
+    let s = seeded(o * o * v * v, seed, 1.0);
+    let mut t = vec![0.0; s.len()];
+    for i in 0..o {
+        for j in 0..o {
+            for a in 0..v {
+                for b in 0..v {
+                    t[at(i, j, a, b)] = 0.0625 * (s[at(i, j, a, b)] + s[at(j, i, b, a)]);
+                }
+            }
+        }
+    }
+    t
+}
+
+/// `values` on GPU 0, through `stream`, synced.
+fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+    let mut buf = budget.device::<f64>(0, values.len());
+    let mut staged = budget.pinned::<f64>(0, values.len());
+    staged.copy_from_slice(values);
+    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
+    buf
+}
+
+/// `buf` on the host, synced.
+fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
+    let out = budget.pinned::<f64>(0, buf.len());
+    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
+}
+
+/// `Σ x y`.
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(a, b)| a * b).sum()
+}
+
+/// The trace of the `n × n` row-major `d`, and its 2-norm.
+fn trace_and_norm(d: &[f64], n: usize) -> (f64, f64) {
+    let trace = (0..n).map(|p| d[p * (n + 1)]).sum();
+    (trace, dot(d, d).sqrt())
+}
+
+/// Seeded t, λ, R, L, F̃_ov and `(ia|jb)` at ω = 0.4: λ scaled so `r0 +
+/// λ·R = 0`, and unscaled, each pair's traces, r0 against the host's,
+/// and the frozen orbital's row and column.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
+fn the_traces_are_the_reference_coefficients() {
+    fb_core_gpu::check_library().unwrap();
+    fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
+    let (f, o, v) = DIMS;
+    let (n, nocc) = (f + o + v, f + o);
+    let omega = 0.4;
+    let t1 = seeded(o * v, 3, 0.1);
+    let t2 = symmetric(5);
+    let r1 = seeded(o * v, 7, 0.5);
+    let r2 = symmetric(11);
+    let l1 = seeded(o * v, 13, 0.5);
+    let l2 = symmetric(17);
+    let lam1 = seeded(o * v, 19, 0.1);
+    let lam2 = symmetric(23);
+    let f_ov = seeded(o * v, 29, 0.1);
+    let g = symmetric(31);
+
+    // r0 = η·R / ω on the host, and λ·R.
+    let mut eta_r = 2.0 * dot(&f_ov, &r1);
+    for i in 0..o {
+        for j in 0..o {
+            for a in 0..v {
+                for b in 0..v {
+                    let u = 2.0 * r2[at(i, j, a, b)] - r2[at(i, j, b, a)];
+                    eta_r += g[at(i, j, a, b)] * u;
+                }
+            }
+        }
+    }
+    let r0 = eta_r / omega;
+    let lam_r = dot(&lam1, &r1) + dot(&lam2, &r2);
+    // λ scaled so that r0 + λ·R = 0.
+    let s = -r0 / lam_r;
+    let scaled1: Vec<f64> = lam1.iter().map(|x| s * x).collect();
+    let scaled2: Vec<f64> = lam2.iter().map(|x| s * x).collect();
+
+    let devices = vec![0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let held = gpu.lock().unwrap();
+    let ring = ForkStream::new(0);
+    let stream = held.stream();
+    let up = |x: &[f64]| upload(&budget, stream, x);
+    let (d_t1, d_t2, d_r1, d_r2) = (up(&t1), up(&t2), up(&r1), up(&r2));
+    let (d_l1, d_l2, d_f_ov, d_g) = (up(&l1), up(&l2), up(&f_ov), up(&g));
+
+    let phase = TransitionPhase::new(f, o, v);
+    let mut scratch = budget.device::<f64>(0, phase.device_len());
+    stream.fill(&mut scratch, 0xFF).unwrap();
+    let mut staging = Some(budget.pinned::<f64>(0, phase.staging_len()));
+    let mut d0k = |lam1: &[f64], lam2: &[f64]| {
+        let (d_lam1, d_lam2) = (up(lam1), up(lam2));
+        let mut d = budget.device::<f64>(0, n * n);
+        let mut r0 = budget.device::<f64>(0, 1);
+        stream.fill(&mut d, 0xFF).unwrap();
+        staging = Some(
+            (phase.d0k(
+                &held,
+                &ring,
+                staging.take().unwrap(),
+                omega,
+                (&d_t1, &d_t2),
+                (&d_lam1, &d_lam2),
+                (&d_r1, &d_r2),
+                (&d_f_ov, &d_g),
+                &mut d,
+                &mut r0,
+                &mut scratch,
+            ))
+            .unwrap(),
+        );
+        (
+            download(&budget, stream, &d),
+            download(&budget, stream, &r0)[0],
+        )
+    };
+    let (biorthogonal, r0_biorthogonal) = d0k(&scaled1, &scaled2);
+    let (unscaled, r0_unscaled) = d0k(&lam1, &lam2);
+    drop(d0k);
+    let mut d = budget.device::<f64>(0, n * n);
+    stream.fill(&mut d, 0xFF).unwrap();
+    (phase.dk0(&held, (&d_t1, &d_t2), (&d_l1, &d_l2), &mut d, &mut scratch)).unwrap();
+    let dk0 = download(&budget, stream, &d);
+
+    let miss_r0 = [r0_biorthogonal, r0_unscaled].map(|x| (x - r0).abs() / r0.abs());
+    let (tr_0k, norm_0k) = trace_and_norm(&biorthogonal, n);
+    let (tr_k0, norm_k0) = trace_and_norm(&dk0, n);
+    let (tr_u, norm_u) = trace_and_norm(&unscaled, n);
+    let want_u = 2.0 * nocc as f64 * (r0 + lam_r);
+    println!(
+        "r0 off by {:.1e} {:.1e} relative; tr D^0k {tr_0k:.1e} of {norm_0k:.3}, tr D^k0 \
+         {tr_k0:.1e} of {norm_k0:.3}; unscaled λ: tr {tr_u:.6e} against {want_u:.6e}",
+        miss_r0[0], miss_r0[1]
+    );
+    assert!(miss_r0.iter().all(|x| *x <= R0_BAR), "r0: {miss_r0:?}");
+    assert!(tr_0k.abs() <= TRACE_BAR * norm_0k, "tr D^0k: {tr_0k:e}");
+    assert!(tr_k0.abs() <= TRACE_BAR * norm_k0, "tr D^k0: {tr_k0:e}");
+    assert!(
+        (tr_u - want_u).abs() <= TRACE_BAR * norm_u,
+        "tr D^0k at the unscaled λ: {tr_u:e} against {want_u:e}"
+    );
+
+    // The frozen orbital's row and column: zero, but D^0k's diagonal.
+    let off_frozen = |d: &[f64]| {
+        (0..n)
+            .filter(|&q| q != 0)
+            .fold(0.0_f64, |m, q| m.max(d[q].abs()).max(d[q * n].abs()))
+    };
+    assert_eq!(off_frozen(&unscaled), 0.0, "D^0k's frozen row and column");
+    assert_eq!(off_frozen(&dk0), 0.0, "D^k0's frozen row and column");
+    assert_eq!(dk0[0], 0.0, "D^k0's frozen diagonal");
+    let diagonal = 2.0 * (r0 + lam_r);
+    assert!(
+        (unscaled[0] - diagonal).abs() <= TRACE_BAR * norm_u,
+        "D^0k's frozen diagonal: {} against {diagonal}",
+        unscaled[0]
+    );
+}
