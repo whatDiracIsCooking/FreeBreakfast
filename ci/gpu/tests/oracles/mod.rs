@@ -285,3 +285,105 @@ pub fn host_spin_square(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f
     }
     s2c
 }
+
+/// `E_pq c` for every pair, `n² × n_det`, pair `p n + q` first: each
+/// `a†_p a_q |K⟩ = s |J⟩` of either spin adds `s c_K` to `(E_pq c)_J`.
+fn apply_all(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<Vec<f64>> {
+    let n = alpha.n_orbitals();
+    let nb = beta.count();
+    let mut out = vec![vec![0.0; c.len()]; n * n];
+    for ka in 0..alpha.count() {
+        for kb in 0..nb {
+            let ck = c[ka * nb + kb];
+            for r in alpha.replacements(ka) {
+                let pq = r.p as usize * n + r.q as usize;
+                out[pq][r.target as usize * nb + kb] += f64::from(r.sign) * ck;
+            }
+            for r in beta.replacements(kb) {
+                let pq = r.p as usize * n + r.q as usize;
+                out[pq][ka * nb + r.target as usize] += f64::from(r.sign) * ck;
+            }
+        }
+    }
+    out
+}
+
+/// One vector's dm3, f3ca and f3ac, `n⁶` row-major each, by the operators'
+/// definitions (`fb_ci::rdm::rdm3`'s conventions), with `eri` `n⁴`
+/// chemists': `dm3[pq, rs, tu] = (E_qp c)·(E_rs E_tu c)`, and for f3ca the
+/// vector `z_tu = Σ_j E_tj Σ_ki (ki|uj) E_ki c` in the place of `E_tu c`,
+/// for f3ac `z_tu = Σ_j E_ju Σ_ik (ik|jt) E_ik c`. Neither fdm2 nor the
+/// wedge: the 4-RDM's contraction applied directly.
+pub fn host_rdm3(
+    alpha: &StringSet,
+    beta: &StringSet,
+    c: &[f64],
+    eri: &[f64],
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let at = |a: usize, b: usize, cc: usize, d: usize| eri[((a * n + b) * n + cc) * n + d];
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let e1 = apply_all(alpha, beta, c);
+    // Σ_ab coefficient(a, b) E_ab c.
+    let combine = |coef: &dyn Fn(usize, usize) -> f64| {
+        let mut y = vec![0.0; c.len()];
+        for a in 0..n {
+            for b in 0..n {
+                let w = coef(a, b);
+                y.iter_mut()
+                    .zip(&e1[a * n + b])
+                    .for_each(|(s, v)| *s += w * v);
+            }
+        }
+        y
+    };
+    // z_ca[t u] and z_ac[t u].
+    let mut z_ca = vec![vec![0.0; c.len()]; nn];
+    let mut z_ac = vec![vec![0.0; c.len()]; nn];
+    for u in 0..n {
+        for j in 0..n {
+            // y = Σ_ki (ki|uj) E_ki c, then E_tj y into z_ca[t u].
+            let y = combine(&|k, i| at(k, i, u, j));
+            let ey = apply_all(alpha, beta, &y);
+            for t in 0..n {
+                z_ca[t * n + u]
+                    .iter_mut()
+                    .zip(&ey[t * n + j])
+                    .for_each(|(s, v)| *s += v);
+            }
+        }
+    }
+    for t in 0..n {
+        for j in 0..n {
+            // y = Σ_ik (ik|jt) E_ik c, then E_ju y into z_ac[t u].
+            let y = combine(&|i, k| at(i, k, j, t));
+            let ey = apply_all(alpha, beta, &y);
+            for u in 0..n {
+                z_ac[t * n + u]
+                    .iter_mut()
+                    .zip(&ey[j * n + u])
+                    .for_each(|(s, v)| *s += v);
+            }
+        }
+    }
+    let mut out = [
+        vec![0.0; nn * nn * nn],
+        vec![0.0; nn * nn * nn],
+        vec![0.0; nn * nn * nn],
+    ];
+    for tu in 0..nn {
+        for (o, z) in out.iter_mut().zip([&e1[tu], &z_ca[tu], &z_ac[tu]]) {
+            let ez = apply_all(alpha, beta, z);
+            for p in 0..n {
+                for q in 0..n {
+                    for rs in 0..nn {
+                        o[((p * n + q) * nn + rs) * nn + tu] = dot(&e1[q * n + p], &ez[rs]);
+                    }
+                }
+            }
+        }
+    }
+    let [dm3, f3ca, f3ac] = out;
+    (dm3, f3ca, f3ac)
+}

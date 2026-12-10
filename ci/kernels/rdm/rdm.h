@@ -1,8 +1,11 @@
 /* The determinant CI's state-averaged 2-RDM: the gather of the one-replacement
  * intermediate D, unpacked over the orbital pairs, and Gamma's assembly from
- * M = sum w D^T D and gamma. Forked from cpp-final:src/ci/rdm/ci_rdm.cu;
- * rdm.cu defines them, fb_ci.h includes this, and devtools/rust-bindings.py
- * reads it into fb-ci. Plain C: no templates, no vendor types.
+ * M = sum w D^T D and gamma, forked from cpp-final:src/ci/rdm/ci_rdm.cu; and
+ * one vector's 3-RDM and contracted 4-RDMs: the gather of R and L2, the
+ * consume's copy of (tu|vw), fdm2 and the wedge, forked from
+ * cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu defines them, fb_ci.h
+ * includes this, and devtools/rust-bindings.py reads it into fb-ci. Plain C:
+ * no templates, no vendor types.
  *
  * The layout and the link tables are the sigma's (sigma/sigma.h), but for
  * the pairs: D's column of the pair (p, q) is p n + q, every ordered pair, as
@@ -57,6 +60,66 @@ fb_launch_status fb_ci_rdm_gather_d(wwr_stream stream, bool symmetric, int32_t n
 /// errors only.
 fb_launch_status fb_ci_rdm_assemble(wwr_stream stream, int32_t n, const double *m,
                                     const double *gamma, double *gamma2);
+
+/// R and L2 of determinants begin to begin + width - 1 of the full-layout
+/// vector c, on stream, in doubles: for determinant K, R[tu, K] = <K| E_tu |c>
+/// and L2[pqrs, K] = <c| E_pq E_rs |K>, over K's alpha links (its beta string
+/// held) and its beta links (its alpha string held), and for L2 the
+/// intermediate string's links after K's, each a+_p a_q |K> = s |J>. r is
+/// n^2 x width and l2 n^4 x width, row-major (column K of row tu at
+/// tu width + K - begin), both overwritten. c is n_alpha n_beta doubles. One
+/// thread a determinant, writing its own column alone; a link outside its set
+/// or the orbitals is skipped. alpha_links holds n_alpha alpha_per words and
+/// beta_links n_beta beta_per; every pointer is a device pointer, and r and l2
+/// overlap none of the others nor each other.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
+/// begin or width, determinants that end past the vector's, or a null
+/// pointer; nothing for no width; otherwise the launch's status. Launch
+/// errors only: a fault inside the kernel surfaces at the next
+/// synchronization.
+fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, int32_t n, int32_t n_alpha, int32_t n_beta,
+                                   const uint64_t *alpha_links, int32_t alpha_per,
+                                   const uint64_t *beta_links, int32_t beta_per, int32_t begin,
+                                   int32_t width, const double *c, double *r, double *l2);
+
+/// The consume's copy of (tu|vw), on stream, in doubles: consume[x, a, p, q]
+/// = (ax|qp), n^4 row-major, from eri, n^4 row-major (t, u, v, w), chemists'
+/// order. One thread an element. Both pointers are device pointers, and
+/// consume overlaps eri in nothing.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64 or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_rdm3_consume_eri(wwr_stream stream, int32_t n, const double *eri,
+                                        double *consume);
+
+/// One order's fdm2, n^4 row-major (i, j, k, l), overwritten, on stream, in
+/// doubles, from eri, n^4 row-major chemists' (tu|vw), and the summed dm3, n^6
+/// row-major: with ac, fdm2[i, j, k, l] = sum_cef (kc|ef) dm3[i, j, c, l, e, f]
+/// (PySCF's 'NEVPTkern_aedf_ecdf' correction); without it,
+/// fdm2[i, j, k, l] = sum_abc (lc|ba) dm3[a, b, c, k, j, i]
+/// ('NEVPTkern_cedf_aedf''s). One thread an element. Every pointer is a
+/// device pointer, and fdm2 overlaps neither of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64 or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_rdm3_fdm2(wwr_stream stream, bool ac, int32_t n, const double *eri,
+                                 const double *dm3, double *fdm2);
+
+/// PySCF's wedge reconstruction of one order's f3, n^6 row-major, in place,
+/// on stream, in doubles: for every i > j, f3[j, b, i, c, d, e] =
+/// f3[i, c, j, b, d, e], then f3[j, i, i, c, d, e] += fdm2[j, c, d, e] and
+/// f3[j, b, i, j, d, e] -= fdm2[i, b, d, e]. One thread a pair (i, j), which
+/// writes only the elements whose first index is j and third i, and reads no
+/// element another thread writes. Both pointers are device pointers, apart.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64 or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_rdm3_wedge(wwr_stream stream, int32_t n, const double *fdm2, double *f3);
 
 #ifdef __cplusplus
 }
