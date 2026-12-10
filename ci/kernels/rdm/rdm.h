@@ -1,7 +1,8 @@
 /* The determinant CI's state-averaged 2-RDM: the gather of the one-replacement
  * intermediate D, unpacked over the orbital pairs, and Gamma's assembly from
  * M = sum w D^T D and gamma, forked from cpp-final:src/ci/rdm/ci_rdm.cu; and
- * one vector's 3-RDM and contracted 4-RDMs: the gather of R and L2, the
+ * one vector's 3-RDM and contracted 4-RDMs, and two vectors' transition
+ * 3-RDM: the gather of R and L2 (between a bra and a ket), the
  * consume's copy of (tu|vw), fdm2 and the wedge, forked from
  * cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu defines them, fb_ci.h
  * includes this, and devtools/rust-bindings.py reads it into fb-ci. Plain C:
@@ -61,28 +62,31 @@ fb_launch_status fb_ci_rdm_gather_d(wwr_stream stream, bool symmetric, int32_t n
 fb_launch_status fb_ci_rdm_assemble(wwr_stream stream, int32_t n, const double *m,
                                     const double *gamma, double *gamma2);
 
-/// R and L2 of determinants begin to begin + width - 1 of the full-layout
-/// vector c, on stream, in doubles: for determinant K, R[tu, K] = <K| E_tu |c>
-/// and L2[pqrs, K] = <c| E_pq E_rs |K>, over K's alpha links (its beta string
-/// held) and its beta links (its alpha string held), and for L2 the
-/// intermediate string's links after K's, each a+_p a_q |K> = s |J>. r is
-/// n^2 x width and l2 n^4 x width, row-major (column K of row tu at
-/// tu width + K - begin), both overwritten. c is n_alpha n_beta doubles. One
-/// thread a determinant, writing its own column alone; a link outside its set
-/// or the orbitals is skipped. alpha_links holds n_alpha alpha_per words and
-/// beta_links n_beta beta_per; every pointer is a device pointer, and r and l2
-/// overlap none of the others nor each other.
+/// R and L2 of determinants begin to begin + width - 1 between the
+/// full-layout vectors bra <I| and ket |J>, on stream, in doubles: for
+/// determinant K, R[tu, K] = <K| E_tu |J> and L2[pqrs, K] = <I| E_pq E_rs |K>,
+/// over K's alpha links (its beta string held) and its beta links (its alpha
+/// string held), and for L2 the intermediate string's links after K's, each
+/// a+_p a_q |K> = s |J'>. One pointer for both is one vector's R and L2,
+/// operation for operation. r is n^2 x width and l2 n^4 x width, row-major
+/// (column K of row tu at tu width + K - begin), both overwritten. bra and
+/// ket are n_alpha n_beta doubles each. One thread a determinant, writing its
+/// own column alone; a link outside its set or the orbitals is skipped.
+/// alpha_links holds n_alpha alpha_per words and beta_links n_beta beta_per;
+/// every pointer is a device pointer, and r and l2 overlap none of the others
+/// nor each other.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
-/// begin or width, determinants that end past the vector's, or a null
+/// begin or width, determinants that end past the vectors', or a null
 /// pointer; nothing for no width; otherwise the launch's status. Launch
 /// errors only: a fault inside the kernel surfaces at the next
 /// synchronization.
 fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, int32_t n, int32_t n_alpha, int32_t n_beta,
                                    const uint64_t *alpha_links, int32_t alpha_per,
                                    const uint64_t *beta_links, int32_t beta_per, int32_t begin,
-                                   int32_t width, const double *c, double *r, double *l2);
+                                   int32_t width, const double *bra, const double *ket, double *r,
+                                   double *l2);
 
 /// The consume's copy of (tu|vw), on stream, in doubles: consume[x, a, p, q]
 /// = (ax|qp), n^4 row-major, from eri, n^4 row-major (t, u, v, w), chemists'

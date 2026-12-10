@@ -12,7 +12,8 @@
 // to a column of D is coalesced. A thread owns its row, so nothing is atomic
 // and the summation order is fixed.
 //
-// One vector's 3-RDM and contracted 4-RDMs (forked from
+// One vector's 3-RDM and contracted 4-RDMs, and two vectors' transition
+// 3-RDM, whose gather reads L2 over the bra and R over the ket (forked from
 // cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu, the same sums in the same order over
 // this library's link words) are four more: the gather of R and L2, one thread
 // a determinant over K's own lists and, for L2, the intermediate string's
@@ -165,13 +166,14 @@ __device__ bool link_inside(const uint64_t word, const int32_t count, const int3
   return link_target(word) < static_cast<uint32_t>(count) && link_p(word) < n && link_q(word) < n;
 }
 
-// R and L2 of determinants [begin, begin + width), full layout.
+// R and L2 of determinants [begin, begin + width), full layout: R over the
+// ket, L2 over the bra, the same vector for one vector's.
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_gather_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                        const uint64_t *const alpha_links, const int32_t alpha_per,
                        const uint64_t *const beta_links, const int32_t beta_per,
-                       const int32_t begin, const int32_t width, const double *const c,
-                       double *const r, double *const l2) {
+                       const int32_t begin, const int32_t width, const double *const bra,
+                       const double *const ket, double *const r, double *const l2) {
   const int64_t k = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
   if (k >= width) {
     return;
@@ -195,7 +197,7 @@ __global__ void __launch_bounds__(kFourWarps)
   const uint64_t *const a = alpha_links + (static_cast<size_t>(ka) * alpha_per);
   const uint64_t *const b = beta_links + (static_cast<size_t>(kb) * beta_per);
 
-  // R[tu, K] = <K| E_tu |c>: each link (p, q, J, s) of K is <K| E_qp |J> = s.
+  // R[tu, K] = <K| E_tu |ket>: each link (p, q, J, s) of K is <K| E_qp |J> = s.
   double *const r_col = r + k;
   for (int64_t tu = 0; tu < nn; ++tu) {
     r_col[tu * ld] = 0.0;
@@ -203,18 +205,18 @@ __global__ void __launch_bounds__(kFourWarps)
   for (int32_t e = 0; e < alpha_per; ++e) {
     const uint64_t l = a[e];
     if (link_inside(l, n_alpha, n)) {
-      r_col[swapped(l) * ld] += sign(l) * c[at(link_target(l), kb)];
+      r_col[swapped(l) * ld] += sign(l) * ket[at(link_target(l), kb)];
     }
   }
   for (int32_t e = 0; e < beta_per; ++e) {
     const uint64_t l = b[e];
     if (link_inside(l, n_beta, n)) {
-      r_col[swapped(l) * ld] += sign(l) * c[at(ka, link_target(l))];
+      r_col[swapped(l) * ld] += sign(l) * ket[at(ka, link_target(l))];
     }
   }
 
-  // L2[pqrs, K] = <c| E_pq E_rs |K>: E_rs over K's links to M, then E_pq over
-  // M's to J, each pair of links adding s s' c_J.
+  // L2[pqrs, K] = <bra| E_pq E_rs |K>: E_rs over K's links to M, then E_pq
+  // over M's to J, each pair of links adding s s' bra_J.
   double *const l2_col = l2 + k;
   for (int64_t pqrs = 0; pqrs < nn * nn; ++pqrs) {
     l2_col[pqrs * ld] = 0.0;
@@ -230,13 +232,13 @@ __global__ void __launch_bounds__(kFourWarps)
     for (int32_t f = 0; f < alpha_per; ++f) {
       const uint64_t o = m[f];
       if (link_inside(o, n_alpha, n)) {
-        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * c[at(link_target(o), kb)];
+        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * bra[at(link_target(o), kb)];
       }
     }
     for (int32_t f = 0; f < beta_per; ++f) {
       const uint64_t o = b[f];
       if (link_inside(o, n_beta, n)) {
-        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * c[at(ma, link_target(o))];
+        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * bra[at(ma, link_target(o))];
       }
     }
   }
@@ -250,14 +252,14 @@ __global__ void __launch_bounds__(kFourWarps)
     for (int32_t f = 0; f < alpha_per; ++f) {
       const uint64_t o = a[f];
       if (link_inside(o, n_alpha, n)) {
-        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * c[at(link_target(o), mb)];
+        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * bra[at(link_target(o), mb)];
       }
     }
     const uint64_t *const m = beta_links + (static_cast<size_t>(mb) * beta_per);
     for (int32_t f = 0; f < beta_per; ++f) {
       const uint64_t o = m[f];
       if (link_inside(o, n_beta, n)) {
-        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * c[at(ka, link_target(o))];
+        l2_col[((pair(o) * nn) + rs) * ld] += sign(l) * sign(o) * bra[at(ka, link_target(o))];
       }
     }
   }
@@ -427,20 +429,22 @@ extern "C" fb_launch_status
 fb_ci_rdm3_gather(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
                   const int32_t n_beta, const uint64_t *const alpha_links, const int32_t alpha_per,
                   const uint64_t *const beta_links, const int32_t beta_per, const int32_t begin,
-                  const int32_t width, const double *const c, double *const r, double *const l2) {
+                  const int32_t width, const double *const bra, const double *const ket,
+                  double *const r, double *const l2) {
   using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
       begin < 0 || width < 0 || int64_t{begin} + width > vector_rows(false, n_alpha, n_beta) ||
-      alpha_links == nullptr || beta_links == nullptr || c == nullptr || r == nullptr ||
-      l2 == nullptr) {
+      alpha_links == nullptr || beta_links == nullptr || bra == nullptr || ket == nullptr ||
+      r == nullptr || l2 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   if (width == 0) {
     return FB_LAUNCH_SUCCESS;
   }
   rdm3_gather_kernel<<<blocks(width), free_breakfast::kFourWarps, 0,
-                       static_cast<::wwr::wwrStream_t>(stream)>>>(
-      n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, c, r, l2);
+                       static_cast<::wwr::wwrStream_t>(stream)>>>(n, n_alpha, n_beta, alpha_links,
+                                                                  alpha_per, beta_links, beta_per,
+                                                                  begin, width, bra, ket, r, l2);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 

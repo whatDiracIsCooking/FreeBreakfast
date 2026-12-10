@@ -387,3 +387,42 @@ pub fn host_rdm3(
     let [dm3, f3ca, f3ac] = out;
     (dm3, f3ca, f3ac)
 }
+
+/// The transition dm2 and dm3 of `bra` ⟨I| and `ket` |J⟩, `n⁴` and `n⁶`
+/// row-major, by the operators' definitions (`fb_ci::rdm::trans_rdm3`'s
+/// conventions): `dm2[pq, rs] = (E_qp I)·(E_rs J)` and
+/// `dm3[pq, rs, tu] = (E_qp I)·(E_rs E_tu J)`, each `E` applied to a whole
+/// vector, where the device gathers per determinant and sums by gemms.
+pub fn host_trans_rdm3(
+    alpha: &StringSet,
+    beta: &StringSet,
+    bra: &[f64],
+    ket: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let e_bra = apply_all(alpha, beta, bra);
+    let e_ket = apply_all(alpha, beta, ket);
+    let mut dm2 = vec![0.0; nn * nn];
+    let mut dm3 = vec![0.0; nn * nn * nn];
+    for p in 0..n {
+        for q in 0..n {
+            let left = &e_bra[q * n + p];
+            for rs in 0..nn {
+                dm2[(p * n + q) * nn + rs] = dot(left, &e_ket[rs]);
+            }
+        }
+    }
+    for tu in 0..nn {
+        let ee = apply_all(alpha, beta, &e_ket[tu]);
+        for p in 0..n {
+            for q in 0..n {
+                for rs in 0..nn {
+                    dm3[((p * n + q) * nn + rs) * nn + tu] = dot(&e_bra[q * n + p], &ee[rs]);
+                }
+            }
+        }
+    }
+    (dm2, dm3)
+}

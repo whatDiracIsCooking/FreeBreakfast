@@ -111,20 +111,24 @@ pub(crate) fn assemble(
     launch_status("fb_ci_rdm_assemble", launch)
 }
 
-/// R and L2 of determinants `[begin, begin + width)` of the full-layout
-/// vector `c`: `R[tu, K] = ⟨K|E_tu|c⟩` into `r`, `n² × width`, and
-/// `L2[pqrs, K] = ⟨c|E_pq E_rs|K⟩` into `l2`, `n⁴ × width`, both row-major
-/// and overwritten (`fb_ci_rdm3_gather`). Enqueue-only.
+/// R and L2 of determinants `[begin, begin + width)` between the
+/// full-layout vectors `bra` ⟨I| and `ket` |J⟩: `R[tu, K] = ⟨K|E_tu|J⟩` into
+/// `r`, `n² × width`, and `L2[pqrs, K] = ⟨I|E_pq E_rs|K⟩` into `l2`,
+/// `n⁴ × width`, both row-major and overwritten (`fb_ci_rdm3_gather`). One
+/// vector's are `bra` and `ket` the same. Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure, or its refusal (determinants past the vector's);
+/// The launch's failure, or its refusal (determinants past the vectors');
 /// a fault inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
     fits_i32!(begin.checked_add(width)),
     "the determinants' end fits a 32-bit index"
 )]
-#[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
+#[requires(
+    le!(rows(false, alpha, beta), bra.len()) && le!(rows(false, alpha, beta), ket.len()),
+    "bra and ket hold the vectors"
+)]
 #[requires(
     le!(width * n * n, r.len()) && le!(width * n.pow(4), l2.len()),
     "r and l2 hold the tile's R and L2"
@@ -136,19 +140,19 @@ pub(crate) fn gather_r_l2(
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
-    c: &impl DeviceSlice<f64>,
+    (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     r: &mut impl DeviceSliceMut<f64>,
     l2: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let (r, l2) = (write_address(r), write_address(l2));
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    // SAFETY: `c` holds the vector over the two sets' counts and `r` and
-    // `l2` the tile's R and L2 (the contracts); each table holds its count's
-    // lists, and the kernel skips a link outside its set or the n orbitals,
-    // so no index passes those counts. `r` and `l2` have no other user until
-    // the work enqueued here finishes (DeviceSliceMut's promise), so they
-    // are apart from each other and from what the kernel reads.
+    // SAFETY: `bra` and `ket` hold the vectors over the two sets' counts and
+    // `r` and `l2` the tile's R and L2 (the contracts); each table holds its
+    // count's lists, and the kernel skips a link outside its set or the n
+    // orbitals, so no index passes those counts. `r` and `l2` have no other
+    // user until the work enqueued here finishes (DeviceSliceMut's promise),
+    // so they are apart from each other and from what the kernel reads.
     let launch = || unsafe {
         fb_ci_rdm3_gather(
             gpu.stream().raw(),
@@ -161,7 +165,8 @@ pub(crate) fn gather_r_l2(
             per(beta),
             begin as i32,
             width as i32,
-            c.as_ptr(),
+            bra.as_ptr(),
+            ket.as_ptr(),
             r,
             l2,
         )

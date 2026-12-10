@@ -130,11 +130,12 @@ amplitudes' two divisions came from the coupled-cluster library,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 4, the sigma's, then as the solver's joined,
+`FB_CI_ABI_VERSION` is 5, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`, then
 as the 3-RDM's joined, `fb_ci_rdm3_gather`, `fb_ci_rdm3_consume_eri`,
-`fb_ci_rdm3_fdm2` and `fb_ci_rdm3_wedge`;
+`fb_ci_rdm3_fdm2` and `fb_ci_rdm3_wedge`, then as `fb_ci_rdm3_gather` took
+a bra and a ket for the transition 3-RDM;
 `FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and

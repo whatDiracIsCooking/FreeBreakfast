@@ -1,7 +1,11 @@
 //! `fb_ci::rdm::rdm3` on GPU 0 (tier 4): one vector's dm3, f3ca and f3ac
 //! against PySCF's `make_dm123` and `_contract4pdm` on the NEVPT2 goldens
 //! that carry them, tiled against one tile, against the host oracle
-//! `host_rdm3` over open shells, and its refusals.
+//! `host_rdm3` over open shells, and its refusals. And
+//! `fb_ci::rdm::trans_rdm3`: the transition dm1, dm2 and dm3 of every
+//! ordered pair of roots against the QD-NEVPT2 goldens, at bra = ket
+//! against `rdm3`'s dm3, against the host oracles `host_trans_rdm1` and
+//! `host_trans_rdm3` over open shells, and its refusals.
 //!
 //! The goldens are `fb-mcscf`'s, `mcscf/gpu/tests/data/nevpt2/` (that
 //! directory's README has their layout), read here by path from this
@@ -23,6 +27,18 @@
 //! the largest element: the same sums in another order and by another
 //! route (the 4-RDM contracted directly, where the device takes fdm2 and
 //! the wedge).
+//!
+//! The transition's goldens are `fb-mcscf`'s too,
+//! `mcscf/gpu/tests/data/qd_nevpt2/` (that directory's README, "`qd_nevpt2/`",
+//! has their layout): each case's signed CI vectors, whose signs fix every
+//! pair's phase, and each ordered pair's dm1, dm2 and dm3. Their bar is the
+//! one-vector build's against PySCF, 1e-10 on each element, for the same
+//! reason: the vectors are the stored ones, each element a sum of O(1)
+//! products over at most 4 900 determinants, so the two summations differ
+//! by ~1e-15 a term, at one tile and at seven determinants a tile alike.
+//! At bra = ket and one tile, dm3 is `rdm3`'s by the same gather and gemm
+//! in the same order, held at 1e-13 of the largest element (`rdm3`'s
+//! tiled bar), which an operation-for-operation build meets at zero.
 
 #![allow(
     clippy::disallowed_methods,
@@ -32,14 +48,14 @@
 
 mod oracles;
 
-use fb_ci::rdm::{rdm3, rdm3_scratch_len};
+use fb_ci::rdm::{rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
-use oracles::host_rdm3;
+use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};
 use std::path::{Path, PathBuf};
 
 /// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
@@ -506,6 +522,251 @@ fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
         &c[..n_det],
         &eri,
         rdm3_scratch_len(n, 1),
+    );
+    assert_eq!(tiles, Ok(n_det));
+}
+
+/// [`trans_rdm3`] of `bra` and `ket` over `alpha` and `beta`, at a scratch
+/// of `scratch` doubles, the outputs filled with NaN's bytes first, so a
+/// refusal shows them untouched: the tile count, or the refusal, and dm1,
+/// dm2 and dm3 as they are after it.
+fn run_trans(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    (bra, ket): (&[f64], &[f64]),
+    scratch: usize,
+) -> Run {
+    let stream = gpu.stream();
+    let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(alpha));
+    let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
+    let tables = tables(&at);
+    let lease = tables.lease("tables");
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
+    let n = alpha.n_orbitals();
+    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
+    let mut out = [n.pow(2), n.pow(4), n.pow(6)].map(|len| budget.device::<f64>(0, len));
+    for o in &mut out {
+        stream.fill(o, 0xff).unwrap();
+    }
+    let mut work = budget.device::<f64>(0, scratch.max(1));
+    let mut work = fb_core_gpu::device::part_mut(&mut work, 0, scratch);
+    let [dm1, dm2, dm3] = &mut out;
+    let tiles = trans_rdm3(
+        gpu,
+        (&dev_a, dev_b),
+        (&bra_d, &ket_d),
+        (dm1, dm2, dm3),
+        &mut work,
+    )
+    .map_err(|e| e.kind);
+    (tiles, out.map(|o| read(budget, stream, &o)))
+}
+
+/// The scratch [`trans_rdm3`] takes for a tile of `width` determinants
+/// over `n` orbitals: R and L2, `n² + n⁴` doubles a determinant.
+fn trans_scratch(n: usize, width: usize) -> usize {
+    width * (n * n + n.pow(4))
+}
+
+/// Against the QD-NEVPT2 goldens: on each case of `qd_nevpt2.json`, every
+/// ordered pair (I, J) of its signed roots, the diagonal's among them,
+/// dm1, dm2 and dm3 within 1e-10 of `pair_I_J`'s on each element, in one
+/// tile and at seven determinants a tile.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mcscf/gpu/tests/data/qd_nevpt2");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("qd_nevpt2.json")).unwrap())
+            .unwrap();
+    let cases = doc["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7, "the seven QD cases");
+    let mut pairs = 0;
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let n = case["ncas"].as_u64().unwrap() as usize;
+        // A singlet's electrons, split evenly, or a pair (N_α, N_β).
+        let (na, nb) = match &case["nelecas"] {
+            serde_json::Value::Array(ne) => (
+                ne[0].as_u64().unwrap() as usize,
+                ne[1].as_u64().unwrap() as usize,
+            ),
+            ne => {
+                let ne = ne.as_u64().unwrap() as usize;
+                (ne - ne / 2, ne / 2)
+            }
+        };
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let n_det = alpha.count() * beta.count();
+        let nroots = case["nroots"].as_u64().unwrap() as usize;
+        let at = dir.join(name);
+        let (shape, ci) = npy(&at.join("ci.npy"));
+        assert_eq!(shape, [nroots, alpha.count(), beta.count()], "{name}");
+        let root = |r: usize| &ci[r * n_det..(r + 1) * n_det];
+        for i in 0..nroots {
+            for j in 0..nroots {
+                let pair = at.join(format!("pair_{i}_{j}"));
+                let want = ["dm1", "dm2", "dm3"].map(|a| npy(&pair.join(format!("{a}.npy"))).1);
+                for width in [n_det, 7] {
+                    let (tiles, got) = run_trans(
+                        &budget,
+                        &gpu,
+                        (&alpha, &beta),
+                        (root(i), root(j)),
+                        trans_scratch(n, width),
+                    );
+                    let what = format!("{name}, pair ({i}, {j}), width {width}");
+                    assert_eq!(tiles, Ok(n_det.div_ceil(width)), "{what}");
+                    for ((g, w), array) in got.iter().zip(&want).zip(["dm1", "dm2", "dm3"]) {
+                        let err = off(g, w);
+                        assert!(err < 1e-10, "{what}: {array} off the golden's by {err:e}");
+                    }
+                }
+                pairs += 1;
+            }
+        }
+    }
+    // Three SA-2 cases of four pairs and four SA-3 cases of nine.
+    assert_eq!(pairs, 3 * 4 + 4 * 9, "every ordered pair");
+}
+
+/// One vector for both: on each NEVPT2 golden case, `trans_rdm3`'s dm3 of
+/// the case's vector with itself within 1e-13 of the largest element of
+/// `rdm3`'s, both in one tile.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_at_bra_equal_ket_is_rdm3s_dm3() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for case in &cases() {
+        let n = case.alpha.n_orbitals();
+        let n_det = case.ci.len();
+        let sets = (&case.alpha, &case.beta);
+        let (_, one) = run(
+            &budget,
+            &gpu,
+            sets,
+            &case.ci,
+            &case.eri,
+            rdm3_scratch_len(n, n_det),
+        );
+        let (tiles, got) = run_trans(
+            &budget,
+            &gpu,
+            sets,
+            (&case.ci, &case.ci),
+            trans_scratch(n, n_det),
+        );
+        assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
+        let err = relative(&got[2], &one[0]);
+        assert!(err < 1e-13, "{}: dm3 off rdm3's by {err:e}", case.name);
+    }
+}
+
+/// Any N_α and N_β: on two random unit vectors and random symmetric
+/// `(tu|vw)`, dm1 within 1e-12 of the largest element of
+/// `host_trans_rdm1`'s and dm2 and dm3 of `host_trans_rdm3`'s, in one tile
+/// and at width 7, over N_α > N_β, N_α < N_β, an empty spin, a full one
+/// and one orbital.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_over_open_shells_matches_the_host_oracles() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for (n, na, nb) in [
+        (4, 2, 1),
+        (4, 1, 3),
+        (5, 3, 2),
+        (4, 2, 0),
+        (4, 4, 2),
+        (1, 1, 0),
+    ] {
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let n_det = alpha.count() * beta.count();
+        let mut state = 3276 + (n * 100 + na * 10 + nb) as u64;
+        let bra = unit(n_det, &mut state);
+        let ket = unit(n_det, &mut state);
+        let dm1 = host_trans_rdm1(&alpha, &beta, &bra, &ket);
+        let (dm2, dm3) = host_trans_rdm3(&alpha, &beta, &bra, &ket);
+        for width in [n_det, 7] {
+            let scratch = trans_scratch(n, width);
+            let (tiles, got) = run_trans(&budget, &gpu, (&alpha, &beta), (&bra, &ket), scratch);
+            let what = format!("n {n}, ({na}, {nb}), width {width}");
+            assert_eq!(tiles, Ok(n_det.div_ceil(width.min(n_det))), "{what}");
+            for ((g, w), name) in got
+                .iter()
+                .zip([&dm1, &dm2, &dm3])
+                .zip(["dm1", "dm2", "dm3"])
+            {
+                let err = relative(g, w);
+                assert!(err < 1e-12, "{what}: {name} off the oracle's by {err:e}");
+            }
+        }
+    }
+}
+
+/// The transition's refusals, each before anything is enqueued, the
+/// outputs keeping their NaNs: a scratch of `n² + n⁴ − 1` doubles and of
+/// none is `Unsupported`; a bra or a ket one short or one long is
+/// `InvalidConfig`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (n, na, nb) = (4, 2, 1);
+    let (alpha, beta) = (
+        StringSet::new(n, na).unwrap(),
+        StringSet::new(n, nb).unwrap(),
+    );
+    let n_det = alpha.count() * beta.count();
+    let mut state = 76;
+    let c = unit(n_det + 1, &mut state);
+    let whole = trans_scratch(n, n_det);
+    let fit = &c[..n_det];
+    let refusals = [
+        (fit, fit, trans_scratch(n, 1) - 1, ErrorKind::Unsupported),
+        (fit, fit, 0, ErrorKind::Unsupported),
+        (&c[..n_det - 1], fit, whole, ErrorKind::InvalidConfig),
+        (fit, &c[..], whole, ErrorKind::InvalidConfig),
+    ];
+    for (bra, ket, scratch, kind) in refusals {
+        let (tiles, got) = run_trans(&budget, &gpu, (&alpha, &beta), (bra, ket), scratch);
+        let what = format!("{} and {} doubles, scratch {scratch}", bra.len(), ket.len());
+        assert_eq!(tiles, Err(kind), "{what}");
+        assert!(
+            got.iter().flatten().all(|x| x.is_nan()),
+            "{what}: an output was written"
+        );
+    }
+    // The least scratch that holds one determinant runs, one tile each.
+    let (tiles, _) = run_trans(
+        &budget,
+        &gpu,
+        (&alpha, &beta),
+        (fit, fit),
+        trans_scratch(n, 1),
     );
     assert_eq!(tiles, Ok(n_det));
 }

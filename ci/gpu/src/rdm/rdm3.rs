@@ -40,6 +40,26 @@
 //! determinant; the last tile takes the remainder. Its regions are the
 //! consume's copy of `(tu|vw)` and fdm2 (`n⁴` each) and the tile's R, L2 and
 //! W (`2 n² + n⁴` per determinant).
+//!
+//! **Between two vectors**, [`trans_rdm3`] is the same gather with L2 over
+//! the bra ⟨I| and R over the ket |J⟩, so `dm3 += L2 Rᵀ` is
+//! `⟨I|E_pq E_rs E_tu|J⟩` as it stands, and per tile `dm1 += Rᵀ c_I` and
+//! `dm2 += L2ᵀ c_J` one gemv each over the tile's slice of the other vector:
+//!
+//! ```text
+//! dm1[p, q]                = ⟨I| E_pq |J⟩
+//! dm2[p, q, r, s]          = ⟨I| E_pq E_rs |J⟩
+//! dm3[p, q, r, s, t, u]    = ⟨I| E_pq E_rs E_tu |J⟩
+//! ```
+//!
+//! dm2 and dm3 in `make_dm123(I, J)`'s order, dm1 the transpose of its (in
+//! dm2's order, [`trans_rdm1`](super::trans_rdm1)'s). No f3: QD-NEVPT2 reads
+//! f3ca and f3ac on a root's diagonal alone, which [`rdm3`] gives, so the
+//! transition build has no consume, fdm2 or wedge and reads no integrals.
+//! Its scratch is R and L2 alone, `n² + n⁴` doubles a determinant, so
+//! [`rdm3_scratch_len`]`(n, width)` holds a tile at least `width` wide. At
+//! one vector for both, at the same tile width, dm3 is [`rdm3`]'s operation
+//! for operation.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -148,7 +168,7 @@ pub fn rdm3(
             n,
             (alpha, beta),
             (begin, count),
-            vector,
+            (vector, vector),
             &mut rt,
             &mut l2t,
         )?;
@@ -177,6 +197,102 @@ pub fn rdm3(
     launch::wedge(gpu, n, &fdm2, f3ca)?;
     launch::fdm2(gpu, true, n, eri, &*dm3, &mut fdm2)?;
     launch::wedge(gpu, n, &fdm2, f3ac)?;
+    Ok(tiles)
+}
+
+/// The transition dm1 into `dm1` (`n²`), dm2 into `dm2` (`n⁴`) and dm3 into
+/// `dm3` (`n⁶`), each row-major, between the full-layout unit vectors `bra`
+/// and `ket` over `alpha` and `beta`, on `gpu`'s stream with its BLAS (the
+/// module's conventions), tiled over the determinants at the widest tile of
+/// `n² + n⁴` doubles a determinant that `scratch` holds: per tile
+/// [`fb_ci_rdm3_gather`](crate::fb_ci_rdm3_gather), dm3's gemm and the dm1
+/// and dm2 gemvs. Returns the number of tiles. It does not synchronize.
+///
+/// # Errors
+/// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
+/// `Unsupported` for a scratch under `n² + n⁴` doubles, a tile of one
+/// determinant; both before anything is enqueued, the outputs untouched.
+/// Then the failure of an enqueue, a launch, a gemm or a gemv.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(
+    eq!(dm1.len(), alpha.n_orbitals().pow(2))
+        && eq!(dm2.len(), alpha.n_orbitals().pow(4))
+        && eq!(dm3.len(), alpha.n_orbitals().pow(6)),
+    "dm1, dm2 and dm3 are n², n⁴ and n⁶"
+)]
+pub fn trans_rdm3(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    (dm1, dm2, dm3): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let n = alpha.n_orbitals();
+    let (nn, n4) = (n * n, n.pow(4));
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let n_det = n_alpha * n_beta;
+    for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
+        if v != n_det {
+            return Err(Error::config(format!(
+                "trans_rdm3: the {what} holds {v} doubles, but {n_alpha} × {n_beta} determinants \
+                 are {n_det}"
+            )));
+        }
+    }
+    let per_det = nn + n4;
+    if scratch.len() < per_det {
+        return Err(Error::unsupported(format!(
+            "trans_rdm3: a tile of one determinant over {n} orbitals needs {per_det} doubles of \
+             scratch, and the scratch holds {}",
+            scratch.len()
+        )));
+    }
+    // The widest tile the scratch holds, at most every determinant, and
+    // within the BLAS's i32.
+    let width = (scratch.len() / per_det).min(n_det).min(i32::MAX as usize);
+    let (mut r, mut l2) = split_at_mut(scratch, nn * width);
+
+    let stream = gpu.stream();
+    stream.zero(dm1)?;
+    stream.zero(dm2)?;
+    stream.zero(dm3)?;
+    let mut tiles = 0;
+    for begin in (0..n_det).step_by(width) {
+        let count = width.min(n_det - begin);
+        let mut rt = part_mut(&mut r, 0, count * nn);
+        let mut l2t = part_mut(&mut l2, 0, count * n4);
+        launch::gather_r_l2(
+            gpu,
+            n,
+            (alpha, beta),
+            (begin, count),
+            (bra, ket),
+            &mut rt,
+            &mut l2t,
+        )?;
+        // count is at most i32::MAX, and n⁴ at most 2²⁴: every dimension
+        // and leading dimension below fits the BLAS's i32.
+        let (nn32, n4_32, c32) = (nn as i32, n4 as i32, count as i32);
+        // dm3[pqrs, tu] += Σ_K L2[pqrs, K] R[tu, K], as in rdm3.
+        gpu.gemm(
+            OP_T, OP_N, nn32, n4_32, c32, 1.0, &rt, c32, &l2t, c32, 1.0, dm3, nn32,
+        )?;
+        // dm1[tu] += Σ_K R[tu, K] bra[K] and dm2[pqrs] += Σ_K L2[pqrs, K]
+        // ket[K]: R and L2 are column-major count × n² and count × n⁴.
+        let (bra_t, ket_t) = (part(bra, begin, count), part(ket, begin, count));
+        gpu.gemv(OP_T, c32, nn32, 1.0, &rt, c32, &bra_t, 1.0, dm1)?;
+        gpu.gemv(OP_T, c32, n4_32, 1.0, &l2t, c32, &ket_t, 1.0, dm2)?;
+        tiles += 1;
+    }
     Ok(tiles)
 }
 
