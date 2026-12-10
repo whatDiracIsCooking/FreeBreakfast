@@ -22,6 +22,7 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
+use crate::fp32_triangle::{self, BuildBuffers, Fp32Triangle, PassBuffers, Split};
 use crate::kept::{self, Buffers, Kept, KeptExchange};
 use crate::operator::{MoStore, Operator, Triangle};
 use crate::outer;
@@ -45,6 +46,9 @@ pub enum Product {
     /// The inner-outer solve (#3190): the outer flexible PCG on the MO
     /// store's fp64 product, preconditioned by operator 3's fp32 PCG.
     InnerOuter,
+    /// The triangle in fp32 for the early sweeps (#3191), the MO store's
+    /// fp64 product for the restart, the last sweeps and the residuals.
+    Fp32Triangle,
 }
 
 impl Product {
@@ -53,6 +57,7 @@ impl Product {
             Product::MoStore => "MO store (mo_rotation_product)",
             Product::Triangle => "triangle (orbital_hessian_product)",
             Product::InnerOuter => "inner-outer (operator 3, fp32 inner)",
+            Product::Fp32Triangle => "fp32 triangle, MO store finish",
         }
     }
 }
@@ -91,6 +96,8 @@ pub struct Row {
     pub u: Vec<f64>,
     /// The inner-outer solve's own counts.
     pub inner: Option<outer::Counts>,
+    /// The process's resident peak and resident set after the solve, kB.
+    pub resident: (u64, u64),
 }
 
 /// What the run measured.
@@ -106,6 +113,10 @@ pub struct Measured {
     /// Operator 3's product against the exact one on B's first columns:
     /// each `‖Ã b − M b‖ / ‖M b‖`.
     pub inner_error: Vec<f64>,
+    /// The fp32 triangle's build, seconds, and its host bytes.
+    pub fp32_build: Option<(f64, usize)>,
+    /// The process's resident peak and set (kB) at points of the step.
+    pub snapshots: Vec<(&'static str, (u64, u64))>,
 }
 
 struct Shared {
@@ -280,6 +291,10 @@ struct Cphf {
     /// The inner-outer solve's buffers.
     kept: Option<Buffers>,
     io: Option<outer::Vectors>,
+    /// The fp32 triangle, packed, and its build's and pass's buffers.
+    tri32: HeapSlab<f32>,
+    bb: Option<BuildBuffers>,
+    pb: Option<PassBuffers>,
     measured: Option<Measured>,
 }
 
@@ -355,6 +370,38 @@ impl Step<Run> for CphfStep {
         } else {
             (None, None)
         };
+        let fp32_tri = s.input.products.contains(&Product::Fp32Triangle);
+        let (bb, pb) = if fp32_tri {
+            let l = BuildBuffers::lens((o, v));
+            let d = |len: usize| budget.device::<f64>(GPU0, len);
+            let most = fp32_triangle::PASS_MOST.max(o * vo).min(vo * vo);
+            (
+                Some(BuildBuffers {
+                    rect: d(l[0]),
+                    vo: d(l[1]),
+                    vot: d(l[2]),
+                    vv: d(l[3]),
+                    oo: d(l[4]),
+                    h_rect: Some(budget.pinned(GPU0, fp32_triangle::RECT_DOWN.max(vo).min(l[0]))),
+                    h_vo: Some(budget.pinned(GPU0, l[1])),
+                    h_vv: Some(budget.pinned(GPU0, l[3])),
+                    h_oo: Some(budget.pinned(GPU0, l[4])),
+                }),
+                Some(PassBuffers {
+                    rect: [budget.device(GPU0, most), budget.device(GPU0, most)],
+                    h: [
+                        Some(budget.pinned(GPU0, most)),
+                        Some(budget.pinned(GPU0, most)),
+                    ],
+                    x64: d(vok),
+                    x32: budget.device(GPU0, vok),
+                    y32: budget.device(GPU0, vok),
+                    y64: d(vok),
+                }),
+            )
+        } else {
+            (None, None)
+        };
         let out = Cphf {
             c: budget.device(GPU0, n * n),
             h_c: Some(budget.pinned(GPU0, n * n)),
@@ -386,6 +433,9 @@ impl Step<Run> for CphfStep {
             h_wait: Some(budget.pinned(GPU0, 1)),
             kept,
             io,
+            tri32: budget.heap(if fp32_tri { vo * (vo + 1) / 2 } else { 0 }),
+            bb,
+            pb,
             measured: None,
         };
         Ok(out)
@@ -417,6 +467,10 @@ impl Step<Run> for CphfStep {
                 b.vv.len() < l[5] || b.blocks.len() < l[8] || b.t32.len() < l[13]
             }),
             out.io.as_ref().is_some_and(|v| v.gi.len() < vok),
+            out.pb
+                .as_ref()
+                .is_some_and(|p| p.y64.len() < vok || p.rect[1].is_empty())
+                || (out.bb.is_some() && out.tri32.len() < vo * (vo + 1) / 2),
         ];
         if short.iter().any(|&b| b) {
             return Err(Error::allocation(
@@ -444,6 +498,7 @@ impl Step<Run> for CphfStep {
         // The card's gemm rates at n_ao.
         let rates = gemm_rates(held, n, out)?;
 
+        let mut snapshots = vec![("cphf's start", fp32_triangle::resident())];
         // The MO store, as the binary's mo_store step builds it.
         let t = Instant::now();
         manager.mo_store(
@@ -454,10 +509,12 @@ impl Step<Run> for CphfStep {
             (&mut out.oo, &mut out.vo, &mut out.vv),
         )?;
         let store_seconds = t.elapsed().as_secs_f64();
+        snapshots.push(("the MO store built", fp32_triangle::resident()));
         let mut triangle_seconds = None;
 
         let mut rows = Vec::new();
         let (mut kept_info, mut inner_error) = (None, Vec::new());
+        let mut fp32_build = None;
         for &product in &s.input.products {
             if product == Product::InnerOuter {
                 let q = s.dims.n_aux;
@@ -562,9 +619,22 @@ impl Step<Run> for CphfStep {
                     seconds,
                     u,
                     inner: Some(c),
+                    resident: fp32_triangle::resident(),
                 });
                 kept_info = Some(info);
                 continue;
+            }
+            if product == Product::Fp32Triangle && fp32_build.is_none() {
+                let t = Instant::now();
+                fp32_triangle::build(
+                    held,
+                    (o, v, s.dims.n_aux),
+                    (&out.oo, &out.vo, &out.vv),
+                    out.bb.as_mut().expect("asked, so made"),
+                    &mut out.tri32,
+                )?;
+                fp32_build = Some((t.elapsed().as_secs_f64(), 4 * out.tri32.len()));
+                snapshots.push(("the fp32 triangle built", fp32_triangle::resident()));
             }
             if product == Product::Triangle && triangle_seconds.is_none() {
                 let t = Instant::now();
@@ -576,6 +646,7 @@ impl Step<Run> for CphfStep {
                     &mut out.triangle,
                 )?;
                 triangle_seconds = Some(t.elapsed().as_secs_f64());
+                snapshots.push(("the fp64 triangle built", fp32_triangle::resident()));
             }
             let Cphf {
                 diagonal,
@@ -587,13 +658,33 @@ impl Step<Run> for CphfStep {
                 vv,
                 triangle,
                 h_b,
+                tri32,
+                pb,
                 ..
             } = &mut *out;
             let gap = part(&*diagonal, 0, vo);
             let mut store_op;
             let mut triangle_op;
+            let mut split_op;
             let op: &mut dyn Operator = match product {
                 Product::InnerOuter => unreachable!("solved above"),
+                Product::Fp32Triangle => {
+                    split_op = Split {
+                        fp32: Fp32Triangle {
+                            orbitals: (o, v),
+                            tri: tri32,
+                            gap: part(&*diagonal, 0, vo),
+                            b: pb.as_mut().expect("asked, so made"),
+                        },
+                        fp64: MoStore {
+                            manager,
+                            orbitals: (o, v, s.dims.n_aux),
+                            blocks: (oo, vo_block, vv),
+                            gap,
+                        },
+                    };
+                    &mut split_op
+                }
                 Product::MoStore => {
                     store_op = MoStore {
                         manager,
@@ -670,6 +761,45 @@ impl Step<Run> for CphfStep {
                     .download(back, &part(&vectors.product, 0, 1))?
             )?;
             *h_b = Some(back);
+            if product == Product::Fp32Triangle {
+                // The fp32 triangle's product against the store's fp64
+                // one on B's first columns.
+                let c = k.min(4);
+                let cvo = c * vo;
+                op.apply(
+                    held,
+                    &part(&*b, 0, cvo),
+                    c,
+                    true,
+                    &mut part_mut(&mut vectors.product, 0, cvo),
+                )?;
+                op.apply(
+                    held,
+                    &part(&*b, 0, cvo),
+                    c,
+                    false,
+                    &mut part_mut(&mut vectors.gathered, 0, cvo),
+                )?;
+                let host = h_b.take().expect("home");
+                let host = turn_read!(
+                    held.gpu(GPU0)
+                        .stream()
+                        .download(host, &part(&vectors.gathered, 0, cvo))?
+                )?;
+                let exact = host[..cvo].to_vec();
+                let host = turn_read!(
+                    held.gpu(GPU0)
+                        .stream()
+                        .download(host, &part(&vectors.product, 0, cvo))?
+                )?;
+                for j in 0..c {
+                    let (e, a) = (&exact[j * vo..][..vo], &host[j * vo..][..vo]);
+                    let d: f64 = e.iter().zip(a).map(|(x, y)| (x - y) * (x - y)).sum();
+                    let nrm: f64 = e.iter().map(|x| x * x).sum();
+                    inner_error.push((d / nrm).sqrt());
+                }
+                *h_b = Some(host);
+            }
             let t = Instant::now();
             let counts = pcg::solve(
                 held,
@@ -677,7 +807,10 @@ impl Step<Run> for CphfStep {
                 (vo, k),
                 (&part(&*b, 0, vok), &part(&*diagonal, vo, vo)),
                 &mut part_mut(x, 0, vok),
-                s.input.stop,
+                {
+                    let (t, m, f) = s.input.stop;
+                    (t, m, f || product == Product::Fp32Triangle)
+                },
                 op,
             )?;
             let seconds = t.elapsed().as_secs_f64();
@@ -691,6 +824,7 @@ impl Step<Run> for CphfStep {
                 seconds,
                 u,
                 inner: None,
+                resident: fp32_triangle::resident(),
             });
         }
         out.measured = Some(Measured {
@@ -699,6 +833,8 @@ impl Step<Run> for CphfStep {
             builds: (store_seconds, triangle_seconds),
             kept: kept_info,
             inner_error,
+            fp32_build,
+            snapshots,
         });
         Ok(())
     }
