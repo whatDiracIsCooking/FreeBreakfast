@@ -1201,6 +1201,16 @@ item's case its first name after the crate, which `fb-doc-check`'s
   orbitals and CI, H·d against its difference of PySCF's gradient;
   `the_stretched_waters_hessian_matches_the_fixture` there is its fast
   representative.
+- `fb-steps`' `every_equal_pairs_root_matches_the_fixture`
+  (`tests/casscf_hessian_device.rs`), the other roots of the stretched
+  water's (0.5, 0.5), three equal and (0.4, 0.4, 0.2) averages, the pairs
+  of equal weights' term among them; `an_equal_pairs_root_matches_the_fixture`,
+  one root of each, is its fast representative.
+- `fb-steps`' `formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference`
+  (`tests/casscf_hessian_device.rs`), the same H·d at both roots of
+  H₂CO's SA-2, a pair of equal weights;
+  `an_equal_pairs_root_matches_the_fixture` there is its fast
+  representative.
 - `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
   solve at order 512 in four side, triangle and operation cases against
   substitution on the host, most of its time the library's first load of

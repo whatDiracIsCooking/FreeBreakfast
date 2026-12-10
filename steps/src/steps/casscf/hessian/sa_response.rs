@@ -1,13 +1,16 @@
 //! A state average's root in `casscf_hessian_response`
 //! (`docs/casscf_hessian.md`, "The state-averaged Hessian"): past the CP
-//! columns Λ, its three response terms by name ([`RESPONSE_TERMS`]),
+//! columns Λ, its four response terms by name ([`RESPONSE_TERMS`]),
 //!
 //! ```text
 //! L_xλ Λ        = (G_I^x + I^x z) · λ^y          sa_terms::Tenants::lxl
 //! Λᵀ ∇²E_I Λ    = λ^x · H_I λ^y                  RelaxedHessian::apply_coupled at e_I
 //! Λᵀ T(·, Λ, z) = λ^x · T(·, λ^y, z)             ThirdDerivative::apply
+//! ΔH_I          = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I − E_s)  root_rotation::Tenants::run
 //! ```
 //!
+//! the last over the pairs of equal weights holding root I
+//! (`docs/casscf_hessian.md`, "Root rotations"), zero when none is;
 //! the operator at `casscf_response`'s z built once for both of its
 //! uses; root I's own parameter Hessian has its CI rows times `2 w_r` and
 //! its Θ rows times `2 (w_r − w_s)` at the one-hot weights, the rows'
@@ -27,6 +30,7 @@ use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::root_rotation;
 use fb_mcscf::sa_terms::{self, Rhs};
 use fb_mcscf::third_derivative::{self, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
@@ -41,7 +45,8 @@ use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 /// The response terms of a state average's root, in the order
 /// [`CasscfHessianResponseOutput::terms`](super::files::CasscfHessianResponseOutput::terms)
 /// holds them.
-pub(super) const RESPONSE_TERMS: [&str; 3] = ["lxlambda_lambda", "root_hessian", "third"];
+pub(super) const RESPONSE_TERMS: [&str; 4] =
+    ["lxlambda_lambda", "root_hessian", "third", "rotation"];
 
 /// Λ on the host: λ_o (`count` a column), λ_c (`R L` a column) and Θ (a
 /// rotating pair a column), and their parts' lengths a column.
@@ -83,6 +88,7 @@ pub(super) struct Sa<'a> {
     walk: derivative::Tenants<'a>,
     op: third_derivative::Tenants<'a>,
     terms: sa_terms::Tenants<'a>,
+    pub(super) rotation: root_rotation::Tenants<'a>,
     m1: DeviceScratch<'a, f64>,
     z: DeviceScratch<'a, f64>,
     v: DeviceScratch<'a, f64>,
@@ -96,6 +102,9 @@ pub(super) struct Sa<'a> {
     h_z: Option<PinnedScratch<'a, f64>>,
     h_io: Option<PinnedScratch<'a, f64>>,
     h_lxl: PinnedScratch<'a, f64>,
+    pub(super) h_coupling: PinnedScratch<'a, f64>,
+    pub(super) h_theta: PinnedScratch<'a, f64>,
+    pub(super) h_term: PinnedScratch<'a, f64>,
 }
 
 impl SaSpans {
@@ -113,6 +122,7 @@ impl SaSpans {
             walk: self.walk.carve(scratch),
             op: self.op.carve(scratch),
             terms: self.terms.carve(scratch),
+            rotation: self.rotation.carve(scratch),
             m1: dev(self.m1),
             z: dev(self.z),
             v: dev(self.v),
@@ -126,6 +136,9 @@ impl SaSpans {
             h_z: Some(pin(self.h_z)),
             h_io: Some(pin(self.h_io)),
             h_lxl: pin(self.h_lxl),
+            h_coupling: pin(self.h_coupling),
+            h_theta: pin(self.h_theta),
+            h_term: pin(self.h_term),
         }
     }
 }

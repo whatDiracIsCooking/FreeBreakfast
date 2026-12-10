@@ -63,8 +63,9 @@ fn weighted_theta(into: &mut [f64], stacks: &[f64], c: &[f64], n3: usize) {
 ///
 /// # Errors
 /// `Unsupported` where two converged weights agree: every pair rotates at
-/// dynamic weights, and a pair weighted alike has no Hessian term yet
-/// (#3299).
+/// dynamic weights, and the fixed weights' eliminated term (#3299) is
+/// root I's at e_I, not the mix v's with the W′ and W″ corrections, which
+/// the dynamic chain's last piece decides (#3111).
 pub(super) fn combine(
     out: &mut CasscfDfHessianOutput,
     shared: &Shared,
@@ -78,7 +79,7 @@ pub(super) fn combine(
     {
         return Err(Error::unsupported(format!(
             "the {} step: the converged dynamic weights {weights:?} weigh roots {p} and {q} \
-             alike, a pair whose Hessian term is not built yet (#3299)",
+             alike, a pair whose dynamically weighted Hessian term is not built yet (#3111)",
             CasscfDfHessianStep::NAME
         )));
     }

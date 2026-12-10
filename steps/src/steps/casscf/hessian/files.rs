@@ -35,7 +35,7 @@ use crate::steps::hessian::rows;
 /// right-hand sides. The response, `3 n_atom × 3 n_atom` at
 /// `x · 3 n_atom + y` in hartree/bohr², as formed, before any
 /// symmetrizing: of one root
-/// E_xλ λ^y, of a state average's root its three terms (`terms`, each
+/// E_xλ λ^y, of a state average's root its four terms (`terms`, each
 /// laid out as the response) summed, L_xλ Λ twice, once transposed. Each
 /// column's products of H̃ and unreduced residual, and the probe column's
 /// Rayleigh quotient ρ ≥ λ_min(H̃).
@@ -55,7 +55,7 @@ pub struct CasscfHessianResponseOutput {
 
 impl CasscfHessianResponseOutput {
     /// The response, `3 n_atom × 3 n_atom` at `x · 3 n_atom + y`: `E_xλ
-    /// λ^y` of one root, the three [`Self::terms`] summed of a state
+    /// λ^y` of one root, the four [`Self::terms`] summed of a state
     /// average's, `lxlambda_lambda` with its transpose.
     #[must_use]
     pub fn response(&self) -> &[f64] {
@@ -64,7 +64,9 @@ impl CasscfHessianResponseOutput {
 
     /// A state average's root's response terms by name, each laid out as
     /// [`Self::response`]: `lxlambda_lambda`, L_xλ λ^y; `root_hessian`,
-    /// λ^x · ∇²E_I λ^y; `third`, λ^x · T(·, λ^y, z). None for one root.
+    /// λ^x · ∇²E_I λ^y; `third`, λ^x · T(·, λ^y, z); `rotation`, the
+    /// eliminated pairs' 2 ℋ^x_Is ℋ^y_Is / (E_I − E_s), zero when no pair
+    /// holding root I has equal weights. None for one root.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.response.len().max(1);
         RESPONSE_TERMS.into_iter().zip(self.terms.chunks_exact(len))
@@ -210,12 +212,18 @@ pub(super) fn response_files(
 /// keys.
 pub(super) const TERMS: [&str; 3] = ["explicit", "connection", "response"];
 
-/// A state average's root's four parts by name, in the order
+/// A state average's root's five parts by name, in the order
 /// [`CasscfHessianOutput::terms`] holds them: E_xy at the Lagrangian, its
 /// z part folded in (the explicit pass takes root I's densities and z's in
 /// one call, so the z part has no piece of its own), then the response's
-/// three ([`super::sa_response`]'s): `hessian.json`'s `terms` keys.
-pub(super) const SA_TERMS: [&str; 4] = ["exy", "lxlambda_lambda", "root_hessian", "third"];
+/// four ([`super::sa_response`]'s): `hessian.json`'s `terms` keys.
+pub(super) const SA_TERMS: [&str; 5] = [
+    "exy",
+    "lxlambda_lambda",
+    "root_hessian",
+    "third",
+    "rotation",
+];
 
 /// `hessian.json`'s name.
 const TOTAL_RECORD: &str = "hessian.json";

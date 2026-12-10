@@ -29,7 +29,7 @@ response_tolerance = 1e-10  # the Z-vector's and every CP column's bound, the de
 
 [hessian]              # requests the CASSCF's Hessian: the chain to the CASSCF, casscf_response, then its three steps
 root = 1               # 0-based, default 0: the second root's Hessian at the averaged orbitals
-terms = true           # default false: hessian.json holds exy, lxlambda_lambda, root_hessian and third too
+terms = true           # default false: hessian.json holds exy, lxlambda_lambda, root_hessian, third and rotation too
 
 [casscf_hessian]       # load: read hessian.npy and hessian.json from the input; write: them, on by default
 load = false

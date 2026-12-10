@@ -42,6 +42,9 @@
 //! 1 / (2 |θ|), so past 10 per bohr the Hessian describes E_I over less
 //! than 0.05 bohr, under a zero-point amplitude, and frequencies from it
 //! mean nothing. The stretched water's cases sit at |θ| ≤ 1.9 per bohr.
+//! [`gaps`] is the first alone, for a caller to refuse before its own
+//! work; [`mixing`] holds a rotating pair's Θ^x of λ^x to the same bound,
+//! the rate it turns the two roots too.
 //!
 //! **Its scratch is the caller's step scratch**, laid out by [`Spans::new`]
 //! in `mem_budget` and carved once a body ([`Spans::carve`]): on gpu0 the
@@ -185,6 +188,70 @@ impl Spans {
     }
 }
 
+/// The eliminated pairs' gaps (the module's first refusal), before any
+/// device work: `Numerical` for a pair r < s whose `weights` agree
+/// ([`rotating_pairs`] false) and whose `energies` are under 1e-8 hartree
+/// apart, naming the pair. [`Tenants::run`] makes the same check; a
+/// caller makes it first to refuse before its own work.
+///
+/// # Errors
+/// That refusal.
+#[debug_requires(eq!(energies.len(), weights.len()), "an energy a root")]
+pub fn gaps(weights: &[f64], energies: &[f64]) -> Status {
+    let r = weights.len();
+    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+    for ((low, high), rotates) in pairs.zip(rotating_pairs(weights)) {
+        let gap = (energies[low] - energies[high]).abs();
+        if !rotates && gap < GAP_FLOOR {
+            return Err(Error::numerical(format!(
+                "the CASSCF Hessian's roots {low} and {high}, of equal weights, are {gap:.3e} \
+                 hartree apart, under {GAP_FLOOR:.0e}: at a degeneracy the root has no Hessian"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The rotating pairs' mixing rate (the module's second refusal, at a
+/// pair that is a parameter): `Numerical` for λ^x's Θ (`theta`, a rotating
+/// pair of `weights` a coordinate, in pair order, as
+/// [`zvector`](crate::zvector)'s `Lambda::theta`) past 10 per bohr,
+/// naming the pair and the coordinate. Θ^x_rs is the rate root r turns
+/// into root s per bohr, as θ^x is an eliminated pair's, and the same
+/// bound holds it.
+///
+/// # Errors
+/// That refusal.
+pub fn mixing(weights: &[f64], theta: &[f64]) -> Status {
+    let r = weights.len();
+    // The rotating pairs, walked again a coordinate: nothing on the heap.
+    let rotating = || {
+        (0..r)
+            .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+            .zip(rotating_pairs(weights))
+            .filter_map(|(pair, rotates)| rotates.then_some(pair))
+    };
+    let p = rotating().count();
+    if p == 0 {
+        return Ok(());
+    }
+    for (x, column) in theta.chunks_exact(p).enumerate() {
+        for ((low, high), value) in rotating().zip(column) {
+            if value.abs() > MAX_ROTATION {
+                let axis = ["x", "y", "z"][x % 3];
+                return Err(Error::numerical(format!(
+                    "the CASSCF Hessian's roots {low} and {high}, of distinct weights, mix at \
+                     {:.3e} per bohr along atom {}'s {axis}, past {MAX_ROTATION}: so near an \
+                     intersection one root's Hessian is no smooth function of the geometry",
+                    value.abs(),
+                    x / 3,
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Tenants<'_> {
     /// ℋ, θ and ΔH (the module's equations) into `out` at `point`'s
     /// orbitals, roots and weights, the roots' `energies` (any common
@@ -261,16 +328,7 @@ impl Tenants<'_> {
                 .zip(rotating_pairs(point.weights))
                 .filter_map(|(pair, rotates)| (!rotates).then_some(pair))
         };
-        for (low, high) in eliminated() {
-            let gap = (energies[low] - energies[high]).abs();
-            if gap < GAP_FLOOR {
-                return Err(Error::numerical(format!(
-                    "the CASSCF Hessian's roots {low} and {high}, of equal weights, are \
-                     {gap:.3e} hartree apart, under {GAP_FLOOR:.0e}: at a degeneracy the root \
-                     has no Hessian"
-                )));
-            }
-        }
+        gaps(point.weights, energies)?;
         if eliminated().next().is_none() {
             return Ok(());
         }
@@ -374,5 +432,42 @@ impl Tenants<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::{gaps, mixing};
+
+    /// An eliminated pair under 1e-8 hartree apart is refused naming the
+    /// pair, and a rotating one at the same gap is not.
+    #[test]
+    fn a_degenerate_eliminated_pair_is_refused() {
+        let error = gaps(&[0.4, 0.4, 0.2], &[-1.0, -1.0 + 1e-9, -0.5]).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Numerical, "{error}");
+        assert!(error.message.contains("roots 0 and 1"), "{error}");
+        gaps(&[0.5, 0.3, 0.2], &[-1.0, -1.0 + 1e-9, -0.5]).expect("every pair rotates");
+        gaps(&[0.4, 0.4, 0.2], &[-1.0, -0.9, -0.9]).expect("(1, 2) rotates");
+    }
+
+    /// λ's Θ past 10 per bohr is refused naming the pair and the
+    /// coordinate, and at 10 is not.
+    #[test]
+    fn a_rotating_pair_mixing_past_ten_per_bohr_is_refused() {
+        // (0.4, 0.4, 0.2): the pairs (0, 2) and (1, 2) rotate, two a
+        // coordinate; atom 1's y is coordinate 4.
+        let mut theta = [0.0; 2 * 6];
+        theta[2 * 4 + 1] = -10.5;
+        let error = mixing(&[0.4, 0.4, 0.2], &theta).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Numerical, "{error}");
+        assert!(
+            error.message.contains("roots 1 and 2") && error.message.contains("atom 1's y"),
+            "{error}"
+        );
+        theta[2 * 4 + 1] = 10.0;
+        mixing(&[0.4, 0.4, 0.2], &theta).expect("at the bound");
+        mixing(&[0.5, 0.5], &[]).expect("no pair rotates");
     }
 }

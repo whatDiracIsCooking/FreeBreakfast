@@ -17,6 +17,7 @@ use fb_mcscf::exy::Connection;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::Pieces;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::root_rotation;
 
 use super::CasscfDfHessianOutput;
 use super::df::{CasscfDfHessianStep, set_one_hot};
@@ -55,6 +56,7 @@ pub(super) fn compute(
     let averaged = r > 1;
     let single = [1.0];
     let weights: &[f64] = if averaged { casscf.weights() } else { &single };
+    root_rotation::gaps(weights, &casscf.energies()[..weights.len()])?; // before any device work
     let (laid, dynamic) = layout_weights(shared)?;
     let t = layout(dims, &space, &out.sets, out.atoms, (&laid, dynamic))?;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);

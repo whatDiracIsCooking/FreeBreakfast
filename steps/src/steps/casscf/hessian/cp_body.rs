@@ -9,10 +9,12 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
+use fb_mcscf::derivative::Point;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::root_rotation::{self, Rotations};
 use fb_mcscf::sa_terms::Rhs;
 use fb_mcscf::zvector::{Lambda, response_tolerance_for};
 
@@ -207,6 +209,7 @@ pub(super) fn compute(
                     residuals: &mut out.residuals,
                 },
             )?;
+            root_rotation::mixing(weights, &out.lambda_theta)?;
         } else if let Some(sa) = &mut sa {
             let mut relaxed = relaxed.at_weights(one_hot);
             let lambda = (
@@ -264,6 +267,7 @@ pub(super) fn compute(
     );
     let columns = columns(lambda, (count, dim * r), n3);
     let (lxl, rest) = out.terms.split_at_mut(x2);
+    let (rest, rotation) = rest.split_at_mut(2 * x2);
     sa.operator_terms(
         manager,
         (shared, (&dims.eri, (&shared.basis, aux))),
@@ -274,15 +278,54 @@ pub(super) fn compute(
         &rhs,
         (lxl, &mut rest[x2..]),
     )?;
-    // The response: L_xλ Λ, its transpose, root I's and the third's.
-    let (lxl, root, third) = (
+    // The eliminated pairs' term (`docs/casscf_hessian.md`, "Root
+    // rotations"), every root's into the host's and root I's read out,
+    // from F^I (any weights'), ppaa, papa and the roots at the average's
+    // weights, which name the pairs; zero when none holding I is equal.
+    let _rotation = scope!(info, "rotation");
+    let matrices = Matrices {
+        inactive: part_mut(&mut inactive, 0, m * m),
+        active: part_mut(&mut active, 0, m * m),
+        generalized: part_mut(&mut generalized, 0, m * m),
+        gradient: part_mut(&mut g_packed, 0, count),
+    };
+    let point = Point {
+        c,
+        h,
+        fock: &matrices,
+        integrals: (
+            part(&into.ppaa, 0, m * m * a * a),
+            part(&into.papa, 0, m * m * a * a),
+        ),
+        rdms: (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+        roots: part(&vectors, 0, dim * r),
+        weights,
+    };
+    let (rr, root) = (r * r, one_hot.iter().position(|w| *w == 1.0).unwrap_or(0));
+    sa.rotation.run(
+        held,
+        strings,
+        &point,
+        casscf.energies(),
+        (stacks.hamiltonian(), &out.lambda_orbital),
+        &mut Rotations {
+            coupling: &mut sa.h_coupling[..n3 * rr],
+            theta: &mut sa.h_theta[..n3 * rr],
+            term: &mut sa.h_term[..x2 * r],
+        },
+    )?;
+    rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
+    // The response: L_xλ Λ, its transpose, root I's, the third's and the
+    // eliminated pairs'.
+    let (lxl, root, third, rotation) = (
         &out.terms[..x2],
         &out.terms[x2..2 * x2],
-        &out.terms[2 * x2..],
+        &out.terms[2 * x2..3 * x2],
+        &out.terms[3 * x2..],
     );
     for (at, e) in out.response.iter_mut().enumerate() {
         let (x, y) = (at / n3, at % n3);
-        *e = lxl[at] + lxl[y * n3 + x] + root[at] + third[at];
+        *e = lxl[at] + lxl[y * n3 + x] + root[at] + third[at] + rotation[at];
     }
     Ok(())
 }
