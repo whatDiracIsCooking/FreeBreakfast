@@ -737,7 +737,8 @@ own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
 (`mp2_response`'s relaxed density in the MO basis, the MP2 Hessian's
 parts' sums) or runs the rest of its work on it (`mp2_hessian`'s
-harmonic analysis, as `hessian`'s does) keeps a `load` body that calls
+harmonic analysis, as `hessian`'s and `casscf_hessian`'s do, the
+intensities from the dipole derivative it read) keeps a `load` body that calls
 the generic one first; `hessian_response`'s rebuilds its J/K weights
 before it. A file the `Output` holds only at a reader's request
 (`hessian_response`'s whole stacks, and S^x and `F^[x]` the cubic

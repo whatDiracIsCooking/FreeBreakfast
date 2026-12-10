@@ -145,8 +145,8 @@ impl CasscfHessianResponseOutput {
 
 /// `hessian.json`'s `notice` of a state average's root whose field runs no
 /// column yet ([`super::fields`]), which writes no dipole derivative.
-const NOTICE: &str = "a state average's root writes no dipole_derivative yet at a pair of equal \
-                      weights (#3301) or with dynamic_weights_beta (#3117)";
+const NOTICE: &str = "a state average's root writes no dipole_derivative or intensities yet at \
+                      a pair of equal weights (#3301) or with dynamic_weights_beta (#3117)";
 
 /// A state average's field terms by name, in the order
 /// [`CasscfHessianResponseOutput::field_terms`] holds them.
@@ -215,8 +215,11 @@ pub struct CasscfHessianOutput {
     /// The CP columns' products, all of them, largest unreduced residual
     /// and the probe's ρ.
     pub(super) cp: (usize, f64, f64),
-    /// Of one root ∂μ_c/∂x at `3 x + c`; empty past one root.
+    /// ∂μ_c/∂x at `3 x + c` where the field runs; empty where not.
     pub(super) dipole_derivative: HeapSlab<f64>,
+    /// The IR intensities, a value a coordinate, where the field runs;
+    /// empty where not.
+    pub(super) intensities: HeapSlab<f64>,
     /// Whether the field runs ([`super::fields`]), so the dipole
     /// derivative is written.
     pub(super) field: bool,
@@ -305,6 +308,15 @@ impl CasscfHessianOutput {
     #[must_use]
     pub fn dipole_derivative(&self) -> &[f64] {
         &self.dipole_derivative
+    }
+
+    /// The internal modes' IR intensities (`docs/hessian.md`,
+    /// "Intensities"), km/mol, in [`Self::frequencies`]' order: the
+    /// harmonic analysis's projection of [`Self::dipole_derivative`] on
+    /// the normal modes. Empty where the dipole derivative is.
+    #[must_use]
+    pub fn intensities(&self) -> &[f64] {
+        &self.intensities[..self.modes.min(self.intensities.len())]
     }
 
     /// `hessian.json`'s `notice` where the field runs no column and

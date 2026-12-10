@@ -40,8 +40,8 @@ What a config can ask for today, each with a runnable example under
 | Analytic nuclear gradient of one root of a dynamically weighted DF-CASSCF, one Z-vector a root and the weights' correction | `casscf_dw_gradient.toml` |
 | Nonadiabatic coupling ⟨I\|∂J/∂R⟩ between two roots of a state-averaged DF-CASSCF at fixed weights, with PySCF's `mult_ediff` and `use_etfs` | `casscf_nac.toml` |
 | Nonadiabatic coupling between two roots of a dynamically weighted DF-CASSCF, the weights' correction in its Z-vector | `casscf_dw_nac.toml` |
-| Analytic nuclear Hessian and harmonic frequencies of a state-specific DF-CASSCF over the SCF's own fit, its CP-CASSCF columns one block solve | `casscf_hessian.toml` |
-| Analytic nuclear Hessian and harmonic frequencies of one root of a state-averaged DF-CASSCF at distinct fixed weights, its Z-vector first | `casscf_sa_hessian.toml` |
+| Analytic nuclear Hessian, harmonic frequencies and IR intensities of a state-specific DF-CASSCF over the SCF's own fit, its CP-CASSCF columns and the field's one block solve | `casscf_hessian.toml` |
+| Analytic nuclear Hessian, harmonic frequencies and IR intensities of one root of a state-averaged DF-CASSCF at distinct fixed weights, its Z-vector first | `casscf_sa_hessian.toml` |
 | Analytic nuclear Hessian and harmonic frequencies of one root of a dynamically weighted DF-CASSCF, its CP columns by Woodbury and the weights' W′ and W″ corrections | `casscf_dw_hessian.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Multipole moments of the SCF density through the octupole | `multipoles.toml` |

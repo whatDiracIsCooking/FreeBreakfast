@@ -117,7 +117,10 @@ fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
     }
     match out.notice() {
         Some(notice) => record["notice"] = notice.into(),
-        None => record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE),
+        None => {
+            record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE);
+            record["intensities"] = out.intensities().into();
+        }
     }
     if out.terms.is_some() {
         record["terms"] = out
