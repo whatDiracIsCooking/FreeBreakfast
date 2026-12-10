@@ -1,6 +1,6 @@
 //! `casscf_df_hessian`'s field (`docs/casscf_hessian.md`, "The dipole
-//! derivative"), of one root and of a state average's root at distinct
-//! fixed weights ([`fields`]): h^F = Cᵀ r_c C, the integrals
+//! derivative"), of one root and of a state average's root at fixed
+//! weights ([`fields`]): h^F = Cᵀ r_c C, the integrals
 //! [`derivative::Tenants::field`] takes into the stacks' last three
 //! columns ([`Field::stacks`]), and the field's connection −Σ W^F S^x, of
 //! one root at the field call's F^\[F\] and at a state average at h^F γ,
@@ -18,7 +18,6 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::s_overlap::overlap_into;
 use fb_mcscf::derivative::{self, Point};
 use fb_mcscf::solve::resolved;
-use fb_mcscf::zvector::rotating_pairs;
 
 use super::CasscfDfHessianOutput;
 use super::field_products::{Device, connection, integrals};
@@ -309,8 +308,8 @@ impl Field<'_> {
 /// The field components whose CP columns the CASSCF Hessian of
 /// `config`'s `[casscf]` carries (`docs/casscf_hessian.md`, "The dipole
 /// derivative"): the dipole's three, last in every stack, of one root and
-/// of a state average's root at distinct fixed weights; none at a pair of
-/// equal weights (#3301) or with `dynamic_weights_beta` (#3117), whose
+/// of a state average's root at any fixed weights, its pairs of equal
+/// weights among them; none with `dynamic_weights_beta` (#3117), whose
 /// dipole derivative is not yet written, nor where setup refuses the
 /// weights first.
 pub(crate) fn fields(config: &Config) -> usize {
@@ -327,10 +326,9 @@ pub(crate) fn fields(config: &Config) -> usize {
 }
 
 /// Whether the field's columns run at the average's `weights`, with
-/// `dynamic` weights or not ([`fields`]): one root, or every pair's
-/// weights distinct and fixed.
+/// `dynamic` weights or not ([`fields`]): one root, or fixed weights.
 pub(super) fn carries(weights: &[f64], dynamic: bool) -> bool {
-    weights.len() == 1 || (!dynamic && rotating_pairs(weights).all(|p| p))
+    weights.len() == 1 || !dynamic
 }
 
 /// The columns of a stack of `n_atom` atoms under `config`: a coordinate

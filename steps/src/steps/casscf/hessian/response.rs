@@ -203,7 +203,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// [`lxl`](fb_mcscf::sa_terms::Tenants::lxl) over it with root I's
     /// one-hot stacks; the pairs of equal weights' term
     /// ([`root_rotation::Tenants::run`]) from `casscf_df_hessian`'s H̃^x and
-    /// λ_o; the response their sum, L_xλ Λ with its transpose. With dynamic
+    /// λ_o, and where the field runs its own at ℋ^F from H̃^F and λ^F's
+    /// orbital part ([`root_rotation::Tenants::coupling`],
+    /// [`root_rotation::term`]); the response their sum, L_xλ Λ with its transpose. With dynamic
     /// weights the block solve's operator is `A + G W′ Gᵀ`, by Woodbury over
     /// `casscf_response`'s roots' g_r and z_r (the `woodbury` module's), and
     /// each root's g_s·λ^x is formed; the terms are at the mix v and the
@@ -227,6 +229,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     ///
     /// [`Hessian::new`]: fb_mcscf::hessian::Hessian::new
     /// [`root_rotation::Tenants::run`]: fb_mcscf::root_rotation::Tenants::run
+    /// [`root_rotation::Tenants::coupling`]: fb_mcscf::root_rotation::Tenants::coupling
+    /// [`root_rotation::term`]: fb_mcscf::root_rotation::term
     /// [`RelaxedHessian::at_weights`]: fb_mcscf::relaxed_hessian::RelaxedHessian::at_weights
     /// [`ThirdDerivative::new`]: fb_mcscf::third_derivative::ThirdDerivative::new
     /// [`response_tolerance_for`]: fb_mcscf::zvector::response_tolerance_for

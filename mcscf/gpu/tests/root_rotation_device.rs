@@ -20,6 +20,11 @@
 //!   contributes, ΔH_0 and ΔH_1 equal 2 ℋ^x_01 ℋ^y_01 / ± (E_0 − E_1) of
 //!   the same orbitals and κ at three equal weights within 1e-12 (the same
 //!   arithmetic), and ΔH_2 is exactly zero.
+//! - **Two stacks**, at three equal weights: the last three coordinates
+//!   taken as a stack of their own, as a field's three columns are,
+//!   `Tenants::coupling`'s ℋ of them and `term`'s ΔH_I(x, y) of every
+//!   coordinate against them are `run`'s own columns within 1e-12 (the
+//!   same arithmetic).
 //! - **Refusals**: at three equal weights roots 0 and 1 given energies
 //!   1e-9 hartree apart, and at (0.5, 0.5) 1e-3 apart (ℋ up to 0.055, so
 //!   |θ| ≈ 55 per bohr, past 10), each `Numerical`.
@@ -325,6 +330,10 @@ struct Found {
     cases: Vec<(Got, Option<Got>)>,
     degenerate: Option<Error>,
     mixing: Option<Error>,
+    /// At three equal weights, the last three coordinates as a second
+    /// stack: their ℋ by `coupling` and the term against every
+    /// coordinate's by `term`, `(x, y)` at `x + n (y + 3 I)`.
+    sides: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 struct ProbeOutput {
@@ -667,6 +676,27 @@ impl Step<Run> for Probe {
                 close[1] = close[0] + 1e-3;
                 out.found.mixing = call(&point, &close).err();
             }
+            if case.name == "h2o_631g_sa3" {
+                // The last three coordinates as a stack of their own, as a
+                // field's three columns are taken.
+                let (rr, tail) = (nroots * nroots, nx - 3);
+                let mut side = vec![f64::NAN; 3 * rr];
+                rotation.coupling(
+                    held,
+                    sets,
+                    &point,
+                    (&hamiltonian[tail * rr..], &kappa[tail * count..]),
+                    &mut side,
+                )?;
+                let mut term = vec![f64::NAN; nx * 3 * nroots];
+                root_rotation::term(
+                    &case.weights,
+                    &case.energies,
+                    (&got.coupling, &side),
+                    &mut term,
+                )?;
+                out.found.sides = Some((side, term));
+            }
             out.found.cases.push((got, equal));
         }
         out.staging = Some(staging);
@@ -859,6 +889,28 @@ fn the_eliminated_pairs_term_is_the_fixtures() {
             println!("{name}: root 2's term and the rotating pairs' ℋ exactly zero");
         }
     }
+    // Two stacks: the tail's ℋ and its term against every coordinate are
+    // `run`'s own columns, the same arithmetic.
+    let (side, term) = found.sides.as_ref().expect("the two stacks ran");
+    let at = (r.cases.iter().position(|c| c.name == "h2o_631g_sa3")).expect("three equal");
+    let nr = 3;
+    let (got, _) = &found.cases[at];
+    let rr = nr * nr;
+    let off = gap(
+        "two stacks: coupling",
+        side,
+        &got.coupling[(n - 3) * rr..],
+        SAME_BAR,
+    );
+    assert!(off <= SAME_BAR, "the tail's ℋ is off by {off:e}");
+    let want: Vec<f64> = (0..n * 3 * nr)
+        .map(|at| {
+            let (x, y, root) = (at % n, at / n % 3, at / (3 * n));
+            got.term[x + n * (n - 3 + y + n * root)]
+        })
+        .collect();
+    let off = gap("two stacks: term", term, &want, SAME_BAR);
+    assert!(off <= SAME_BAR, "the two stacks' term is off by {off:e}");
     for (what, error, says) in [
         ("degenerate pair", &found.degenerate, "hartree apart"),
         ("mixing rate", &found.mixing, "per bohr"),

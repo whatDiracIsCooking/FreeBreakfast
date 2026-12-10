@@ -42,8 +42,10 @@ solves' rounding over h binds. See FIELD_STEP for the step.
   `casscf_stretched_reference.py` (`cpp-final:tools/emit/
   casscf_hessian_reference.py`'s), where PySCF refuses unequal weights:
   6-31G / cc-pVDZ-JKFIT CAS(4,4), at (0.5, 0.3, 0.2)
-  (`h2o_631g_sa3_unequal`) and (0.4, 0.4, 0.2) (`h2o_631g_sa3_mixed`, the
-  pair (0, 1) eliminated), every root, and state-specific (`h2o_631g`).
+  (`h2o_631g_sa3_unequal`), (0.4, 0.4, 0.2) (`h2o_631g_sa3_mixed`, the
+  pair (0, 1) eliminated) and three equal weights (`h2o_631g_sa3`, every
+  pair eliminated: the equal-pair term's control, #3301), every root, and
+  state-specific (`h2o_631g`).
   R0 is `casscf_hessian.json`'s (its energies to ENERGY_AGREEMENT); at
   each field point h and h^x gain the field's terms, Newton re-converges
   to |dE_SA / dlambda| < 1e-11 and each root's relaxed gradient is the
@@ -165,6 +167,7 @@ WATER_CASES = [
     {"name": "h2o_631g", "weights": [1.0], "intensities": True},
     {"name": "h2o_631g_sa3_unequal", "weights": [0.5, 0.3, 0.2]},
     {"name": "h2o_631g_sa3_mixed", "weights": [0.4, 0.4, 0.2]},
+    {"name": "h2o_631g_sa3", "weights": [1 / 3, 1 / 3, 1 / 3]},
 ]
 H2CO_CASES = [
     {"name": "h2co_ccpvdz", "weights": [1.0], "descend": True},

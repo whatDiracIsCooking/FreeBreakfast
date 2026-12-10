@@ -70,7 +70,8 @@
 //!   total against `hessian` within 1e-7 and against `relaxed_fd` within
 //!   1e-6, the asymmetry, the sum rule and every CP column's unreduced
 //!   residual under the response tolerance. One root of each is the fast
-//!   tier's, the rest slow.
+//!   tier's, the rest slow. The dipole derivative at these weights is the
+//!   next item's.
 //! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
 //!   "The dipole derivative"), on the stretched water's run above: the
 //!   field's F^\[F\] against h^F γ at the run's orbitals and
@@ -91,7 +92,7 @@
 //!   bar: the dipole derivative's error and the modes' turn by the
 //!   Hessian's 1e-7), and a loaded step's, formed again from the
 //!   `dipole_derivative` it read, bitwise the writer's.
-//! - **The dipole derivative of a state average's root at distinct fixed
+//! - **The dipole derivative of a state average's root at any fixed
 //!   weights**, on the state averages' runs above: every stack and Λ
 //!   carries the field's three columns last, the coordinates' ahead of
 //!   them checked as above, λ^F's unreduced residuals under the response
@@ -102,10 +103,18 @@
 //!   Lagrangian's relaxed D, and the dipole derivative against
 //!   `casscf_dipole_derivative.json`'s within twice each element's
 //!   estimate plus 1e-7 e, its sum over the atoms per axis under 1e-7 e,
-//!   the field block the sum of its four terms by name, and an intensity
-//!   a frequency. Root 2 is the fast tier's, roots 0 and 1 slow. At equal
-//!   weights no column of the field runs and `hessian.json` writes no
-//!   dipole derivative and no intensities.
+//!   the field block the sum of its five terms by name (`rotation` zero
+//!   at distinct weights), and an intensity a frequency. Root 2 is the
+//!   fast tier's, roots 0 and 1 slow. At a pair of equal weights
+//!   (`docs/casscf_hessian.md`, "Root rotations") the field block's
+//!   `rotation` is the eliminated pairs' 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s):
+//!   (0.4, 0.4, 0.2)'s every root against `h2o_631g_sa3_mixed` and three
+//!   equal weights' against `h2o_631g_sa3` within the same bars, the
+//!   latter's dipole derivative less that term missing the reference by
+//!   more than ten bars, 1e-6 e, the control (3.0 e for roots 1 and 2 in
+//!   the prototype); (0.4, 0.4, 0.2)'s root 0 and three equal's root 1 the
+//!   fast tier's, the rest slow. H₂CO SA-2's both roots, slow, against
+//!   `h2co_ccpvdz_sa2`, an equal pair.
 //! - **H₂CO's H·d**, slow: CAS(4,3) from the file's orbitals and CI,
 //!   state-specific and both roots of SA-2 (an equal pair), against the
 //!   committed difference of PySCF's gradient within twice its recorded
@@ -661,9 +670,7 @@ fn formaldehyde_along_the_direction(name: &str, root: usize) {
         hessian.sum_rule()
     );
     assert!(off <= bar, "H·d is off by {off:e}");
-    if weights.len() == 1 {
-        dipole_derivative_matches(name, root, hessian.dipole_derivative());
-    }
+    dipole_derivative_matches(name, root, hessian.dipole_derivative());
     let response = run.plan.output(CasscfHessianResponseStep);
     let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
     println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
@@ -1271,9 +1278,8 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     for (x, r) in response.residuals().iter().enumerate() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
-    // The field's three columns last at distinct weights, none at equal.
-    let distinct = rotating_pairs(&weights).all(|p| p);
-    let fields = if distinct { 3 } else { 0 };
+    // The field's three columns last at any fixed weights.
+    let fields = 3;
     assert_eq!(response.residuals().len(), n3 + fields, "the CP columns");
     assert_eq!(out.fock().len(), (n3 + fields) * m * m, "F^[x]'s columns");
     let mut terms = Vec::new();
@@ -1360,37 +1366,26 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     }
     assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
     assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
-    // The dipole derivative at distinct weights, none at equal ones.
+    // The dipole derivative at any fixed weights, its field block the sum
+    // of its five terms.
     let response = plan.output(CasscfHessianResponseStep);
-    let named: Vec<&str> = response.field_terms().map(|(n, _)| n).collect();
-    if distinct {
-        assert_eq!(
-            named,
-            ["lxlambda_lambda", "lambda_lxf", "root_hessian", "third"],
-            "the field's terms by name"
-        );
-        let sum: Vec<f64> = (0..n3 * 3)
-            .map(|at| response.field_terms().map(|(_, t)| t[at]).sum())
-            .collect();
-        assert_eq!(gap(&sum, response.field()), 0.0, "the field block's terms");
-        if dipole_case("casscf_dipole_derivative.json", name).is_some() {
-            let d = plan.output(CasscfDfHessianStep).d().to_vec();
-            relaxed_dipole_matches(plan, (name, root), &d);
-            dipole_derivative_matches(name, root, hessian.dipole_derivative());
-        }
-        assert_eq!(
-            hessian.intensities().len(),
-            hessian.frequencies().len(),
-            "an intensity a frequency"
-        );
-    } else {
-        assert!(named.is_empty() && response.field().is_empty());
-        assert!(hessian.dipole_derivative().is_empty() && hessian.notice().is_some());
-        assert!(hessian.intensities().is_empty(), "no intensities");
+    field_block_is_its_terms(&response, n3, &weights);
+    assert!(hessian.notice().is_none(), "no notice at fixed weights");
+    if dipole_case("casscf_dipole_derivative.json", name).is_some() {
+        let d = plan.output(CasscfDfHessianStep).d().to_vec();
+        relaxed_dipole_matches(plan, (name, root), &d);
+        dipole_derivative_matches(name, root, hessian.dipole_derivative());
     }
+    assert_eq!(
+        hessian.intensities().len(),
+        hessian.frequencies().len(),
+        "an intensity a frequency"
+    );
     // The control: at three equal weights the total less the eliminated
-    // pairs' term misses the difference by construction.
+    // pairs' term misses the difference by construction, and so does the
+    // dipole derivative less the field's.
     if name == "h2o_631g_sa3" {
+        dipole_control_misses(name, root, &response, hessian.dipole_derivative());
         let fd = square(&fixture_array(arrays, "relaxed_fd"));
         let rotation = (hessian.terms().find(|(n, _)| *n == "rotation")).expect("the term");
         let less: Vec<f64> = (hessian.total().iter())
@@ -1407,6 +1402,61 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
 /// three equal weights: more than this, hartree/bohr² (the prototype's
 /// 5.2e-2 and 0.48).
 const CONTROL_BAR: f64 = 1e-2;
+/// The dipole derivative less the field's eliminated pairs' term against
+/// the reference at three equal weights: more than ten times
+/// [`DIPOLE_BAR`], e (the prototype's 6.8e-2 and 3.0).
+const DIPOLE_CONTROL_BAR: f64 = 10.0 * DIPOLE_BAR;
+
+/// A state average's field block (`n3 × 3`) against the sum of its five
+/// terms by name, exactly, and its `rotation` zero where no pair of
+/// `weights` is equal.
+fn field_block_is_its_terms(
+    response: &fb_steps::CasscfHessianResponseOutput,
+    n3: usize,
+    weights: &[f64],
+) {
+    let named: Vec<&str> = response.field_terms().map(|(n, _)| n).collect();
+    assert_eq!(
+        named,
+        [
+            "lxlambda_lambda",
+            "lambda_lxf",
+            "root_hessian",
+            "third",
+            "rotation"
+        ],
+        "the field's terms by name"
+    );
+    let sum: Vec<f64> = (0..n3 * 3)
+        .map(|at| response.field_terms().map(|(_, t)| t[at]).sum())
+        .collect();
+    assert_eq!(gap(&sum, response.field()), 0.0, "the field block's terms");
+    if rotating_pairs(weights).all(|p| p) {
+        let (_, rotation) = (response.field_terms().last()).expect("the rotation term");
+        assert!(rotation.iter().all(|v| *v == 0.0), "no pair is equal");
+    }
+}
+
+/// The control at three equal weights: `got`, root `root`'s dipole
+/// derivative, less the field's eliminated pairs' term misses case
+/// `name`'s reference by more than [`DIPOLE_CONTROL_BAR`]. `dμ = Z δ −
+/// (… + rotation)`, so less the term is `dμ + rotation`.
+fn dipole_control_misses(
+    name: &str,
+    root: usize,
+    response: &fb_steps::CasscfHessianResponseOutput,
+    got: &[f64],
+) {
+    let (_, rotation) = (response.field_terms().last()).expect("the rotation term");
+    let less: Vec<f64> = got.iter().zip(rotation).map(|(d, r)| d + r).collect();
+    let want = flat_rows(&dipole_reference(name, root)["dipole_derivative"]);
+    let off = gap(&less, &want);
+    println!("{name} root {root}: dμ/dx without the field's rotation term {off:.3e} off");
+    assert!(
+        off > DIPOLE_CONTROL_BAR,
+        "the dipole control misses by only {off:e}"
+    );
+}
 /// A state average's total against the fixture's difference of its
 /// analytic gradient, hartree/bohr² (the fixture's bar).
 const FD_BAR: f64 = 1e-6;
@@ -1452,6 +1502,18 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
     );
     assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
     assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
+    // The dipole derivative, the field's eliminated pair (0, 1) among its
+    // terms, against the reference.
+    let weights: Vec<f64> = (case["weights"].as_array().unwrap().iter())
+        .map(|w| w.as_f64().unwrap())
+        .collect();
+    field_block_is_its_terms(&response, n3, &weights);
+    dipole_derivative_matches(name, root, hessian.dipole_derivative());
+    assert_eq!(
+        hessian.intensities().len(),
+        hessian.frequencies().len(),
+        "an intensity a frequency"
+    );
 }
 
 /// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,

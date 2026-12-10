@@ -1,11 +1,18 @@
 //! A state average's root's field block in `casscf_hessian_response`
 //! (`docs/casscf_hessian.md`, "The dipole derivative"): Λ's columns on the
-//! host ([`Columns`]), and the four terms at y = F_c read out of the
-//! terms over every column ([`split`]), each the coordinates' term by
+//! host ([`Columns`]), and the five terms at y = F_c, three read out of
+//! the terms over every column ([`split`]), each the coordinates' term by
 //! name, summed into the field block. In a module of its own beside the
 //! step, which would pass its length's cap with it.
 
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::Status;
+use fb_core_gpu::flow::Held;
+use fb_mcscf::derivative::Point;
+use fb_mcscf::root_rotation;
+
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
+use super::sa_response::Sa;
 use crate::steps::hessian_response::DIPOLE;
 
 /// Λ on the host: λ_o (`count` a column), λ_c (`R L` a column) and Θ (a
@@ -68,7 +75,8 @@ impl Columns<'_> {
 /// coordinates' blocks into [`CasscfHessianResponseOutput::terms`]'
 /// `lxlambda_lambda`, `root_hessian` and `third`, and the field's columns
 /// into [`CasscfHessianResponseOutput::field_terms`]' beside `lambda_lxf`,
-/// λ^xᵀ L_λF, already there; the field block their sum.
+/// λ^xᵀ L_λF, and `rotation`, the eliminated pairs', already there; the
+/// field block their sum.
 pub(super) fn split(
     out: &mut CasscfHessianResponseOutput,
     squares: &[f64],
@@ -85,7 +93,7 @@ pub(super) fn split(
         }
     }
     // The field's order (FIELD_TERMS): lxlambda_lambda, lambda_lxf,
-    // root_hessian, third.
+    // root_hessian, third, rotation.
     for (term, from) in [(0, lxl), (2, root), (3, third)] {
         for x in 0..n3 {
             let to = &mut out.field_terms[term * f2 + x * DIPOLE..][..DIPOLE];
@@ -97,4 +105,43 @@ pub(super) fn split(
             .map(|term| out.field_terms[term * f2 + at])
             .sum();
     }
+}
+
+/// The field's eliminated pairs' term (`docs/casscf_hessian.md`, "The
+/// dipole derivative", "Root rotations") into `out`'s
+/// [`CasscfHessianResponseOutput::field_terms`]' `rotation`, after the
+/// coordinates' ℋ^x in `sa`'s coupling: ℋ^F by
+/// [`root_rotation::Tenants::coupling`] at `point`, from the stacks' H̃^F
+/// (`hamiltonian`'s columns past the coordinates') and λ^F's orbital
+/// part, then root `root`'s 2 Σ_s ℋ^x_Is ℋ^F_Is / (E_I − E_s) by
+/// [`root_rotation::term`] at the roots' `energies`, the field second.
+///
+/// # Errors
+/// The coupling's and the term's.
+pub(super) fn rotation_field(
+    sa: &mut Sa<'_>,
+    held: &mut Held<'_>,
+    (sets, point): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Point<'_>),
+    (energies, root, hamiltonian): (&[f64], usize, &[f64]),
+    out: &mut CasscfHessianResponseOutput,
+) -> Status {
+    let (r, f2) = (point.weights.len(), out.field.len());
+    let (rr, n3) = (r * r, f2 / DIPOLE);
+    let (nx, count) = (n3 + DIPOLE, out.lambda_orbital.len() / (n3 + DIPOLE));
+    let (h_x, h_f) = sa.h_coupling.split_at_mut(n3 * rr);
+    let h_f = &mut h_f[..DIPOLE * rr];
+    let field = (
+        &hamiltonian[n3 * rr..nx * rr],
+        &out.lambda_orbital[n3 * count..nx * count],
+    );
+    sa.rotation.coupling(held, sets, point, field, h_f)?;
+    let into = &mut sa.h_term[..f2 * r];
+    root_rotation::term(point.weights, energies, (&h_x[..n3 * rr], h_f), into)?;
+    let last = FIELD_TERMS.len() - 1;
+    let to = &mut out.field_terms[last * f2..(last + 1) * f2];
+    for (at, e) in to.iter_mut().enumerate() {
+        let (x, c) = (at / DIPOLE, at % DIPOLE);
+        *e = into[x + n3 * (c + DIPOLE * root)];
+    }
+    Ok(())
 }

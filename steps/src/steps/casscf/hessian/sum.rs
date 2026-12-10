@@ -15,11 +15,10 @@
 //! state average `z` (`casscf_response`'s `products`, all of them, and
 //! largest true `residual`) and with dynamic weights
 //! `dynamic_weights_beta` and `mix` (v), and of one root and of a state
-//! average's root at distinct fixed weights `dipole_derivative` (`3
-//! n_atom` rows of three, e), a load reads, refusing another root, count
-//! of roots, β or count of rows (at a pair of equal weights or with
-//! dynamic weights none yet, its `notice` naming the issues that add
-//! it), and
+//! average's root at fixed weights `dipole_derivative` (`3 n_atom` rows
+//! of three, e), a load reads, refusing another root, count of roots, β
+//! or count of rows (with dynamic weights none yet, its `notice` naming
+//! the issue that adds it), and
 //! whose `cp` (the CP columns' `products`, all of them, largest unreduced
 //! `residual` and the probe's `rho`), `frequencies`, `intensities` (where
 //! `dipole_derivative` is written, each internal mode's in km/mol) and
@@ -72,8 +71,8 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// sum's asymmetry `max |H − Hᵀ|`, keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
 /// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does. Of
-/// one root and of a state average's root at distinct fixed weights it
-/// forms the dipole derivative
+/// one root and of a state average's root at fixed weights it forms the
+/// dipole derivative
 /// ([`CasscfHessianOutput::dipole_derivative`]), which a load reads, and
 /// hands it to the analysis for the IR intensities
 /// ([`CasscfHessianOutput::intensities`]). No

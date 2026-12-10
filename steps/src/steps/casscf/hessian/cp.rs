@@ -77,9 +77,11 @@ pub(super) struct CpTenants {
 /// of the operator's layout, the columns in and their covectors out;
 /// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
 /// z_o's and z_c's reads, z in the operator's layout, a block's host end
-/// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ^x and θ^x
-/// (`nroots²` a coordinate) and every root's term (`(3 n_atom)²` a
-/// root); where the field runs, h^F's and the field's terms'.
+/// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ (`nroots²`
+/// a column, the field's three past the coordinates' where it runs) and
+/// θ^x (`nroots²` a coordinate) and every root's term (`(3 n_atom)²` a
+/// root, after it the field's `3 n_atom × 3` in its room); where the field
+/// runs, h^F's and the field's terms'.
 pub(super) struct SaSpans {
     pub(super) walk: derivative::Spans,
     pub(super) op: third_derivative::Spans,
@@ -219,7 +221,7 @@ pub(super) fn cp_layout(
             h_z: pinned.span(size),
             h_io: pinned.span(k * size),
             h_lxl: pinned.span(n3 * size),
-            h_coupling: pinned.span(n3 * roots * roots),
+            h_coupling: pinned.span(nx * roots * roots),
             h_theta: pinned.span(n3 * roots * roots),
             h_term: pinned.span(n3 * n3 * roots),
             field: carries(weights, dynamic.is_some())
