@@ -11,7 +11,8 @@
 //! are the dress at the JSON's t1 and ε, the first-order blocks and F̃ˣ
 //! the first-order dress along the probe's R1, t2 the JSON's; `(ia|jb)`,
 //! u, Φ and the Fock blocks are formed on the host as the `ccsd` step
-//! forms them, Φᴿ by the phase on the card, and σ summed on the card by
+//! forms them (`common::eom::turn_blocks`, `fock_blocks`), Φᴿ by the
+//! phase on the card, and σ summed on the card by
 //! [`RightPhase::sum`] over a zero ladder.
 //!
 //! **The bar, 1e-10 relative**, the reference's own input error: the
@@ -33,7 +34,7 @@
 
 mod common;
 
-use common::eom::{case, dims, dress, flat, misses, probes, store};
+use common::eom::{case, dims, dress, flat, fock_blocks, misses, probes, store, turn_blocks};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::eom::right::RightPhase;
@@ -67,7 +68,7 @@ fn the_right_phase_matches_the_dense_scripts() {
     let _card = common::hold_the_card();
     let case = case();
     let (f, o, v, q) = dims(&case);
-    let (n, nocc) = (f + o + v, f + o);
+    let n = f + o + v;
     let store = store(&case, "eom_right");
     let eps = flat(&case["arrays"]["eps"]["values"]);
     let t1 = flat(&case["arrays"]["t1"]["values"]);
@@ -95,60 +96,9 @@ fn the_right_phase_matches_the_dense_scripts() {
     let mut fock_x = vec![f64::NAN; n * n];
     dress_phase.first_order_fock(&fock, &r1, &along[4], &mut fock_x);
 
-    // u, (ia|jb) and Φ on the host, as the `ccsd` step's turn has them.
-    let at = |i: usize, j: usize, a: usize, b: usize| b + v * (a + v * (j + o * i));
-    let ov = &at_t[2];
-    let (mut u, mut g) = (vec![0.0; t2.len()], vec![0.0; t2.len()]);
-    for i in 0..o {
-        for j in 0..o {
-            for a in 0..v {
-                for b in 0..v {
-                    u[at(i, j, a, b)] = 2.0 * t2[at(i, j, a, b)] - t2[at(i, j, b, a)];
-                    g[at(i, j, a, b)] = (0..q)
-                        .map(|p| ov[p + q * (a + v * i)] * ov[p + q * (b + v * j)])
-                        .sum();
-                }
-            }
-        }
-    }
-    let mut phi_vv = vec![0.0; v * v];
-    let mut phi_oo = vec![0.0; o * o];
-    for k in 0..o {
-        for l in 0..o {
-            for c in 0..v {
-                for d in 0..v {
-                    for b in 0..v {
-                        phi_vv[c + v * b] += u[at(k, l, b, d)] * g[at(k, l, c, d)];
-                    }
-                    for j in 0..o {
-                        phi_oo[j + o * k] += u[at(l, j, c, d)] * g[at(k, l, d, c)];
-                    }
-                }
-            }
-        }
-    }
-    // A Fock matrix's blocks over the active orbitals: ov (o × v), vo
-    // (v × o), oo ([k, j]) plus `oo_add`, vv ([b, c]) less `vv_less`.
-    let blocks = |fk: &[f64], oo_add: &[f64], vv_less: &[f64]| {
-        let (mut f_ov, mut f_vo) = (vec![0.0; o * v], vec![0.0; v * o]);
-        let (mut f_oo, mut f_vv) = (vec![0.0; o * o], vec![0.0; v * v]);
-        for k in 0..o {
-            for c in 0..v {
-                f_ov[c + v * k] = fk[(f + k) * n + nocc + c];
-                f_vo[k + o * c] = fk[(nocc + c) * n + f + k];
-            }
-            for j in 0..o {
-                f_oo[j + o * k] = fk[(f + k) * n + f + j] + oo_add[j + o * k];
-            }
-        }
-        for b in 0..v {
-            for c in 0..v {
-                f_vv[c + v * b] = fk[(nocc + b) * n + nocc + c] - vv_less[c + v * b];
-            }
-        }
-        [f_ov, f_vo, f_oo, f_vv]
-    };
-    let [f_ov, _, fp_oo, fp_vv] = blocks(&fock, &phi_oo, &phi_vv);
+    // u, (ia|jb), Φ and the Fock blocks on the host, as the `ccsd` step's
+    // turn has them.
+    let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((f, o, v, q), &t2, &at_t[2], &fock);
 
     let up = |x: &[f64]| upload(&budget, stream, x);
     let (d_t2, d_u, d_r2, d_g) = (up(&t2), up(&u), up(&r2), up(&g));
@@ -177,7 +127,7 @@ fn the_right_phase_matches_the_dense_scripts() {
         download(&budget, stream, &d_phi_vv),
         download(&budget, stream, &d_phi_oo),
     );
-    let [fx_ov, fx_vo, fpx_oo, fpx_vv] = blocks(&fock_x, &phi_r_oo, &phi_r_vv);
+    let [fx_ov, fx_vo, fpx_oo, fpx_vv] = fock_blocks((f, o, v), &fock_x, &phi_r_oo, &phi_r_vv);
     let (d_fx_ov, d_fx_vo, d_fpx_oo, d_fpx_vv) = (up(&fx_ov), up(&fx_vo), up(&fpx_oo), up(&fpx_vv));
 
     // The phase in one share, then σ on the card over a zero ladder.

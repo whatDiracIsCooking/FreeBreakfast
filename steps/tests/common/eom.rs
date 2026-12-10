@@ -245,7 +245,6 @@ pub fn turn_blocks(
     ov: &[f64],
     fock: &[f64],
 ) -> (Vec<f64>, Vec<f64>, [Vec<f64>; 3]) {
-    let (n, nocc) = (f + o + v, f + o);
     let at = |i: usize, j: usize, a: usize, b: usize| b + v * (a + v * (j + o * i));
     let (mut u, mut g) = (vec![0.0; t2.len()], vec![0.0; t2.len()]);
     for i in 0..o {
@@ -275,19 +274,36 @@ pub fn turn_blocks(
             }
         }
     }
-    let (mut f_ov, mut fp_oo, mut fp_vv) = (vec![0.0; o * v], vec![0.0; o * o], vec![0.0; v * v]);
+    let [f_ov, _, fp_oo, fp_vv] = fock_blocks((f, o, v), fock, &phi_oo, &phi_vv);
+    (u, g, [f_ov, fp_oo, fp_vv])
+}
+
+/// The `n_mo × n_mo` Fock matrix `fock`'s blocks over the active orbitals
+/// of `(f, o, v)`, as the residual and right phases take them: `F_ov` (`o
+/// × v`), `F_vo` (`v × o`, `[c, k]`), `F_oo + oo_add` (`[k, j]`) and
+/// `F_vv − vv_less` (`[b, c]`); F′'s at Φ, F′ˣ's at Φᴿ.
+pub fn fock_blocks(
+    (f, o, v): (usize, usize, usize),
+    fock: &[f64],
+    oo_add: &[f64],
+    vv_less: &[f64],
+) -> [Vec<f64>; 4] {
+    let (n, nocc) = (f + o + v, f + o);
+    let (mut f_ov, mut f_vo) = (vec![0.0; o * v], vec![0.0; v * o]);
+    let (mut f_oo, mut f_vv) = (vec![0.0; o * o], vec![0.0; v * v]);
     for k in 0..o {
         for c in 0..v {
             f_ov[c + v * k] = fock[(f + k) * n + nocc + c];
+            f_vo[k + o * c] = fock[(nocc + c) * n + f + k];
         }
         for j in 0..o {
-            fp_oo[j + o * k] = fock[(f + k) * n + f + j] + phi_oo[j + o * k];
+            f_oo[j + o * k] = fock[(f + k) * n + f + j] + oo_add[j + o * k];
         }
     }
     for b in 0..v {
         for c in 0..v {
-            fp_vv[c + v * b] = fock[(nocc + b) * n + nocc + c] - phi_vv[c + v * b];
+            f_vv[c + v * b] = fock[(nocc + b) * n + nocc + c] - vv_less[c + v * b];
         }
     }
-    (u, g, [f_ov, fp_oo, fp_vv])
+    [f_ov, f_vo, f_oo, f_vv]
 }

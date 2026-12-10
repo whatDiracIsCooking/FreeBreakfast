@@ -975,6 +975,8 @@ GPUs onto one of them.
   `B̃_vv`'s host slab up a run at a time to a GPU that holds it,
   `fb_cc::ccsd::residual::ResidualPhase::run_share`,
   `fb_cc::eom::right::RightPhase::run_share`,
+  `fb_cc::eom::transition::TransitionPhase::d0k`, whose staging takes
+  the occupied diagonal's ones up once and comes home at its end,
   `fb_cc::ccsd::lambda::LambdaPhase::run_share`, and the CCSD density
   phase's `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,
   `fb_cc::ccsd::density::DensityPhase::densities` (the body of its
