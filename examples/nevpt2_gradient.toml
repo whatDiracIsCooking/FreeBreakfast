@@ -1,0 +1,32 @@
+# The single-state SC-NEVPT2 Lagrangian of water in cc-pVDZ over its
+# DF-CASSCF, CAS(4,4) over the two lone pairs and the two O-H antibonding
+# orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT: the response half of
+# the NEVPT2 gradient, whose derivative pass and gradient.json #3530 adds.
+# Writes the SCF's and the CASSCF's files, as casscf.toml does, then
+# nevpt2_response.json (E_corr, the Z-vector's residual, z^c's
+# diagnostics and the symmetry gate's six blocks) and the multipliers and
+# the extra MO adjoint as .npy, beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: one root, the gradient's; a state average's is #3330's QD gradient
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-8   # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [gradient] no nevpt2 energy step runs
+contraction = "sc"
+
+[gradient]             # the NEVPT2 gradient's response; root other than 0 is refused here
+
+[nevpt2_response]      # load: read its files from the input; write: them, on by default
+load = false
+write = true

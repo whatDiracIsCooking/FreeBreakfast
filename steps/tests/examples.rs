@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 36] = [
+const EXAMPLES: [&str; 37] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -91,6 +91,7 @@ const EXAMPLES: [&str; 36] = [
     "casscf_sa_hessian.toml",
     "casscf_dw_hessian.toml",
     "nevpt2.toml",
+    "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
     "qd_nevpt2.toml",
     "qd_nevpt2_dw.toml",
@@ -884,6 +885,35 @@ fn qd_nevpt2_examples() {
                 "{text}"
             );
         }
+    }
+}
+
+/// The NEVPT2 gradient's example, its response half: its SCF energy at
+/// the DF-RHF's bar and `nevpt2_response.json`: SC, the Z-vector's
+/// residual under `[casscf] response_tolerance`'s default 1e-10, the
+/// gate's six blocks under 1e-8, and the classes' sum its E_corr (1e-12,
+/// the reassociation). The values are `nevpt2_gradient_device.rs`'s to
+/// check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_gradient_example() {
+    let dir = ran("example_nevpt2_gradient", "nevpt2_gradient.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("nevpt2_response.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2_response.json");
+    println!("nevpt2_response.json: {text}");
+    assert_eq!(json["contraction"], "sc", "{text}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    assert!(number(&json["residual"]) <= 1e-10, "{text}");
+    for block in json["asymmetry"].as_array().unwrap() {
+        assert!(number(block) < 1e-8, "{text}");
+    }
+    let sum: f64 = (json["classes"].as_array().unwrap().iter())
+        .map(|c| number(&c["energy"]))
+        .sum();
+    assert!((sum - number(&json["e_corr"])).abs() <= 1e-12, "{text}");
+    for file in ["nevpt2_z_orbital.npy", "nevpt2_adjoint_lambda.npy"] {
+        assert!(dir.join(file).is_file(), "{file}");
     }
 }
 

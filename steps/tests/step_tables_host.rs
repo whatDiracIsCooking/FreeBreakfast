@@ -678,6 +678,7 @@ fn a_run_is_its_tables() {
         ("multipoles", format!("{scf} multipoles")),
         ("nevpt2", format!("{scf} casscf nevpt2")),
         ("nevpt2_casci", format!("{scf} casci nevpt2")),
+        ("nevpt2_gradient", format!("{scf} casscf nevpt2_response")),
         ("overlap", "overlap".to_owned()),
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),
         ("qd_nevpt2_dw", format!("{scf} casscf nevpt2")),

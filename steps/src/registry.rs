@@ -387,6 +387,7 @@ steps! {
     casscf::hessian::response::CasscfHessianResponseStep,
     casscf::hessian::sum::CasscfHessianStep,
     nevpt2::Nevpt2Step,
+    nevpt2::response::Nevpt2ResponseStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by
@@ -527,7 +528,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(steps, 51, "the steps");
+        assert_eq!(steps, 52, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -590,7 +591,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 51, "the step tables the registry parses");
+        assert_eq!(parsed, 52, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -613,7 +614,7 @@ mod tests {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
                 | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac"
-                | "casscf_hessian" => StepKind::Property,
+                | "casscf_hessian" | "nevpt2_response" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

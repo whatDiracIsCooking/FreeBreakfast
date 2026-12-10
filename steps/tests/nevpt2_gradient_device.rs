@@ -1,0 +1,135 @@
+//! `nevpt2_response` on a card (tier 4): `[gradient]` beside `[nevpt2]`
+//! from the config on `h2o_skew_ccpvdz` (`tests/data/nevpt2_gradient/`'s
+//! fragment, `fb-mcscf`'s `nevpt2_gradient.json` case: skewed water,
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC; and
+//! the step's files' round trip (`docs/step_files.md`, "The round-trip
+//! tests").
+//!
+//! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
+//! bars"):
+//! - **The Z-vector's true residual at or under `[casscf]
+//!   response_tolerance`**, its default 1e-10: the solve's own stopping
+//!   rule, re-measured unreduced.
+//! - **The gate's six blocks under 1e-8**: the Z-vector's 1e-10 through
+//!   ‖∂g‖ (the page's row).
+//! - **E_corr the `[nevpt2]` energy step's at 1e-10 hartree**, over the
+//!   same CASSCF, loaded from the gradient run's files: the two compute
+//!   the same functional at the same orbitals, the energy step's
+//!   canonicalization over the root's own Fock being the CASSCF's own at
+//!   one root, with ε the Fock's diagonal against its eigenvalues, equal
+//!   to the canonicalization's error, a few ε ‖F‖; and the walks' sums in
+//!   another order, ~1e-13.
+
+#![allow(
+    clippy::disallowed_macros,
+    reason = "a test's reference and host checks, outside any step's body"
+)]
+
+mod common;
+
+use std::path::Path;
+
+use fb_core_gpu::budget::Backing;
+use fb_steps::{CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, run};
+
+/// The gate's bar.
+const GATE: f64 = 1e-8;
+/// E_corr against the energy step's, hartree.
+const ENERGY_BAR: f64 = 1e-10;
+
+/// The fragment `h2o_skew_ccpvdz.toml` with `extra` after its `[nevpt2]`
+/// line; writing into `output`, and with `input` the CASSCF loaded from
+/// it.
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the step's reference, which none holds.
+fn config(extra: &str, (input, output): (Option<&Path>, &Path)) -> Config {
+    let dir = common::data("nevpt2_gradient");
+    let text = std::fs::read_to_string(dir.join("h2o_skew_ccpvdz.toml")).unwrap();
+    let mut config = Config::parse(&format!("{text}{extra}"), &dir).unwrap();
+    if input.is_some() {
+        config.options_mut::<CasscfStep>().load = true;
+    }
+    config.input = input.map(Path::to_path_buf);
+    config.output = Some(output.to_path_buf());
+    config
+}
+
+/// SC and PC: the run completes, the Z-vector's residual is under the
+/// tolerance, the gate under 1e-8, and E_corr the energy step's over the
+/// same CASSCF.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the case's geometry has no committed run directory, and the
+// CASSCF it reads is the step's reference, which none holds.
+fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
+    for contraction in ["sc", "pc"] {
+        let base = common::fresh_output(&format!("nevpt2_gradient_{contraction}"));
+        let keys = format!("contraction = \"{contraction}\"\n");
+        let gradient = base.join("gradient");
+        let first = config(&format!("{keys}[gradient]\n"), (None, &gradient));
+        let tolerance = first.options::<CasscfStep>().response_tolerance;
+        let ran = run(first, Backing::Real).expect("the gradient's run");
+        let out = ran.plan.output(Nevpt2ResponseStep);
+        let (residual, products) = out.residual();
+        println!(
+            "{contraction}: E_corr {:.12}, residual {residual:.3e} in {products} products, \
+             gate {:?}, z^c {:?}",
+            out.correlation_energy(),
+            out.asymmetry(),
+            out.inactive()
+        );
+        assert!(
+            residual <= tolerance,
+            "{contraction}: residual {residual:e}"
+        );
+        assert!(products > 0, "{contraction}: no product of H̃");
+        for (k, block) in out.asymmetry().iter().enumerate() {
+            assert!(*block < GATE, "{contraction}: gate block {k} at {block:e}");
+        }
+        let e_corr = out.correlation_energy();
+        drop(out);
+        drop(ran);
+        let energy = run(
+            config(&keys, (Some(&gradient), &base.join("energy"))),
+            Backing::Real,
+        )
+        .expect("the energy's run");
+        let want = energy.plan.output(Nevpt2Step).correlation_energies()[0];
+        let miss = (e_corr - want).abs();
+        println!("{contraction}: E_corr against [nevpt2]'s {want:.12}, |d| {miss:.1e}");
+        assert!(miss <= ENERGY_BAR, "{contraction}: |d| = {miss:e}");
+    }
+}
+
+/// `nevpt2_response`'s files through [`common::round_trip`] on water's
+/// CAS(4,4), SC: the loading run's class energies and diagnostics the
+/// writing run's, bitwise, read from its record.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the committed run directories hold the SCF alone, and the
+// step reads the CASSCF's solution, which none holds.
+fn nevpt2_response_files_round_trip() {
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                [casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
+                [nevpt2]\ncontraction = \"sc\"\n[gradient]\n[nevpt2_response]\n";
+    let files = [
+        "nevpt2_response.json",
+        "nevpt2_z_orbital.npy",
+        "nevpt2_z_ci.npy",
+        "nevpt2_inactive.npy",
+        "nevpt2_adjoint_h.npy",
+        "nevpt2_adjoint_lambda.npy",
+        "nevpt2_adjoint_x.npy",
+    ];
+    let (ran, loaded) =
+        common::round_trip::<Nevpt2ResponseStep>(text, Backing::Real, "nevpt2_response", &files);
+    let (a, b) = (
+        ran.plan.output(Nevpt2ResponseStep),
+        loaded.plan.output(Nevpt2ResponseStep),
+    );
+    assert_eq!(a.class_energies(), b.class_energies());
+    assert_eq!(a.correlation_energy(), b.correlation_energy());
+    assert_eq!(a.asymmetry(), b.asymmetry());
+    assert_eq!(a.multipliers(), b.multipliers());
+}

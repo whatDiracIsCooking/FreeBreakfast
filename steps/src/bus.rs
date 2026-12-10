@@ -65,6 +65,7 @@ use crate::steps::mp2::gradient::{
 use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::nevpt2::Nevpt2Output;
+use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::one_electron_cubic::OneElectronCubicOutput;
 use crate::steps::one_electron_gradient::OneElectronGradientOutput;
 use crate::steps::one_electron_hessian::OneElectronHessianOutput;
@@ -987,6 +988,7 @@ pub struct MainBus {
     pub(crate) casscf: Slot<CasscfOutput>,
     pub(crate) ccsd: Slot<CcsdOutput>,
     pub(crate) nevpt2: Slot<Nevpt2Output>,
+    pub(crate) nevpt2_response: Slot<Nevpt2ResponseOutput>,
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
@@ -1192,6 +1194,7 @@ impl MainBus {
             casscf: Slot::new(),
             ccsd: Slot::new(),
             nevpt2: Slot::new(),
+            nevpt2_response: Slot::new(),
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),
