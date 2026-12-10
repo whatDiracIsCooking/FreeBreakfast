@@ -264,7 +264,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         for roots in [1, 2, 3] {
             let one = water::walks_scratch(s)?;
             let qd = water::qd_walks_scratch(s, roots)?;
-            spans.push(Some(Spans::new(
+            spans.push(Some(Spans::qd(
                 &mut *layouts.0,
                 &mut *layouts.1,
                 &f,
