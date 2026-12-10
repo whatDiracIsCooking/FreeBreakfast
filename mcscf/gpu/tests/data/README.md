@@ -19,6 +19,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_stretched.json`, `casscf_stretched_<case>_{c,ci}.npy`, `casscf_stretched_<case>_root<I>_z_{orb,ci,theta}.npy` | The Z-vector and SA gradient tests (`tests/zvector_device.rs`, `tests/lagrangian_device.rs`): the stretched water's exact gradients and z where PySCF has no method (unequal weights, Θ at three roots) | `tools/emit/casscf_stretched_reference.py --part gradient`, the gradient's part of `cpp-final:tools/emit/casscf_hessian_reference.py`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part gradient` |
 | `casscf_hessian.json`, `casscf_hessian_<case>_<key>.npy`, `casscf_hessian_<case>_root<I>_<key>.npy` | The fixed-weight CASSCF Hessian's tests (`tests/derivative_device.rs`: `c`, `ci`, `rhs_*`, each root's `fock_x`, `root_rhs_*` and `gradient`; `tests/third_derivative_device.rs`: the state averages' `c`, `ci`, `lambda_*`, each root's `z_*`, `third`, `random_*` and `third_random`; `tests/integral_derivative_device.rs`: the state averages' `c`, `ci`, `lambda_*`, each root's `z_*`, `root_rhs_*`, `lxl_lambda`, `lxl_z_fd_*` and its `lxl_z_fd` record): the stretched water's per-term fixture, state-specific and the four state averages carried from `cpp-final:test/gtest/data/casscf_hessian/` (per case `c`, `ci`, `rhs_*`, `lambda_*`; per root E_xy's pieces, `fock`, `fock_x`, the response terms, z's terms, `third`, the eliminated pairs' `coupling` and `rot`, `hessian` and `relaxed_fd`; at a state average I^x z along one coordinate, `lxl_z_fd_*`, the fourth-order central difference (h = 1e-3 bohr) of the SA Hessian along z at fixed parameters, with its `coordinate` and `error_estimate`, |five-point − three-point|, which the `lxl_z_fd` part adds from the committed point without touching the other entries), and the partly equal (0.4, 0.4, 0.2)'s `hessian` and `relaxed_fd` by the per-pair rule; `c` in the tree's normalization, its rows in PySCF's AO order (`pyscf_rows`) | `tools/emit/casscf_stretched_reference.py --part hessian`, `cpp-final:tools/emit/casscf_hessian_reference.py` whole again, each Hessian against its Richardson `relaxed_fd` at 1e-7, and `lxl_z_fd_*` within its estimate of the analytic `lxl_z`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part hessian` (`--part lxl_z_fd` for the difference alone) |
 | `casscf_hessian_directional.json`, `casscf_hessian_directional_<case>_{c,ci}.npy` | The Hessian's second basis: H₂CO CAS(4,3) cc-pVDZ, state-specific and SA-2 at (0.5, 0.5), each root's H·d along one committed random unit d, with its error estimate, and R0's orbitals (the tree's AO order and normalization) and CI | `tools/emit/casscf_stretched_reference.py --part directional`, the Richardson central difference (h, 2h) of PySCF's analytic `df.grad.casscf` / `df.grad.sacasscf`, each displaced solve polished to \|g\| < 1e-10, refused past an estimate of 1e-7: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_stretched_reference.py --part directional` |
+| `casscf_dipole_derivative.json` | The fixed-weight dipole derivative's and IR intensities' tests (#3116, #3117): per case each root's ∂μ_c/∂x, 3 n_atom × 3, by a Richardson difference in the field of an analytic relaxed gradient, with each element's error estimate; H₂CO CAS(4,3) cc-pVDZ state-specific and SA-2 at `casscf_hessian_directional.json`'s R₀, the stretched water state-specific, (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2) at `casscf_hessian.json`'s, and the state-specific water's frequencies and intensities from that file's Hessian | `tools/emit/casscf_dipole_derivative_reference.py`, PySCF's `df.grad.casscf` / `df.grad.sacasscf` (H₂CO) and `casscf_stretched_reference.py`'s exact gradient (the water) at h + F · r, re-solved at every field point, refused past an estimate or a sum over atoms of 1e-7 e: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_dipole_derivative_reference.py` |
 | `casscf_nac.json`, `casscf_nac_<case>_c.npy` | The fixed-weight coupling tests (`tests/nac_device.rs`: every ordered pair's transition terms, g^(IJ), h_IJ, `trans_1` and `csf` of H₂CO SA-2 and the skew SA-3, the latter solved from the unequal case's `c`): PySCF's DF couplings and their pieces (numerator, CSF term, `grad_elec_active`, `gen_g_hop_active`'s orbital vector, z) for every ordered pair of H₂CO SA-2 and the skew H₂CO SA-3 at equal weights, and the skew SA-3 at (0.5, 0.3, 0.2)'s directional couplings by the overlaps' difference, with its orbitals, CI and energies | `tools/emit/casscf_nac_reference.py`, carried from `cpp-final:tools/emit/casscf_nac_reference.py` over `casscf_gradient_reference.py`'s CASSCF: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_nac_reference.py` |
 
 The PySCF generators read the tree's own `data/basis` and `data/aux_basis`
@@ -36,6 +37,12 @@ array 1e-8 of its largest element, H·d 1e-7 hartree/bohr².
 derivatives 1e-6. `tests/pytest/test_dw_casscf_hessian_reference.py` does
 the same for `dw_casscf_hessian.json`: energies and weights 1e-9, H · d
 1e-7 hartree/bohr².
+`tests/pytest/test_casscf_dipole_derivative_reference.py` holds
+`casscf_dipole_derivative.json` to its generator's schema and case list:
+R₀'s energies the Hessian fixtures' to 1e-9, each error estimate
+recomputed from `coarse` and under 1e-7 e, and each sum over atoms less
+the charge under 1e-7 e; and (slow) reruns it: energies 1e-9 hartree,
+each dipole derivative 1e-7 e.
 
 ## `casscf_gradient.json`
 
@@ -269,3 +276,36 @@ was 2.1e-7, and at 2.5e-4 root 1's at β = 10 along the second direction
 largest miss 8.0e-9 hartree/bohr, 3.3% of its record's estimate; every
 displaced \|F\| under 6.8e-12; H · d's sums over the atoms under
 1.7e-10. The run takes about ten minutes at eight threads.
+
+## `casscf_dipole_derivative.json`
+
+The fixed-weight DF-CASSCF dipole derivative's references
+(docs/casscf_hessian.md, "The dipole derivative"). The field couples to
+the electrons alone, h → h + F · r, so root I's
+∂μ_c/∂x = Z_A δ_kc − ∂(∂E_I/∂x)/∂F_c, the second term a difference in
+the field of an analytic relaxed gradient that is re-solved at every
+field point F = s h e_c, s = ±1, ±2, ±4. H₂CO (CAS(4,3) cc-pVDZ /
+`cc-pVDZ-JKFIT`, `h2co_ccpvdz` and `h2co_ccpvdz_sa2`) takes PySCF's
+`df.grad.casscf` / `df.grad.sacasscf`, the field entering through
+`SCF.get_hcore` and the gradients' `hcore_generator`. The stretched
+water (`h2o_631g`, `h2o_631g_sa3_unequal` at (0.5, 0.3, 0.2) and
+`h2o_631g_sa3_mixed` at (0.4, 0.4, 0.2), its pair (0, 1) eliminated)
+takes `casscf_stretched_reference.py`'s exact gradient, because PySCF
+refuses unequal weights. Each R₀ is its Hessian fixture's (`r0_from`;
+its orbitals and CI are there).
+
+Top level: `field_step` (h, a.u.), `offsets`, `error_bar`, `km_per_mol`,
+`provenance` and `cases`:
+
+| Key | Meaning |
+|---|---|
+| `name`, `gradient`, `basis`, `aux_basis`, `atoms` (`symbol`, `z`, `coord` in bohr), `charge`, `ncore`, `ncas`, `nelecas`, `weights`, `eliminated_pairs`, `energies` | The case and its R₀ |
+| `r0_from` | `<file>:<case>`, the Hessian fixture whose R₀ this is (energies within 1e-9) |
+| `checks` | `r0_energies` (against `r0_from`), `dipole_integrals` (`int1e_irp`'s derivative against a fourth-order difference of `int1e_r`), H₂CO's `polish_gradient` (the field points' largest \|g\|) |
+| `roots` | Per `root`: `energy`, `dipole_derivative` ([x][c], x = 3 A + k, e: the five-point difference over h and 2h), `coarse` (the same over 2h and 4h), `error_estimate` (\|`dipole_derivative` − `coarse`\| / 15 per element, the first's h⁴ truncation), `max_error_estimate`, `translation` (the largest \|Σ_A ∂μ_c/∂R_Ak − q δ_kc\|) |
+| `harmonic` | `h2o_631g` alone: `hessian_from` (`casscf_hessian_h2o_631g_root0_hessian.npy`), `masses` (the most abundant isotopes'), `frequencies` (cm⁻¹, PySCF's `harmonic_analysis` of the symmetrized Hessian; an imaginary mode is negative, because the stretched water is not a minimum) and `intensities` (km/mol, `km_per_mol` · \|Σ_x L_xq ∂μ/∂x\|², L its `norm_mode`) |
+
+As written, at h = 1.25e-4 a.u.: the worst estimate is 5.1e-9 e
+(`h2o_631g_sa3_mixed` root 1), against 7.0e-8 at #3113's 2.5e-4. H₂CO's
+estimates are under 4.5e-10 and every sum over atoms is under 3.4e-10.
+The run takes about seven minutes at eight threads.
