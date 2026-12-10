@@ -41,10 +41,10 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_ci::rdm::{self, rdm3, rdm3_scratch_len};
+use fb_ci::rdm::{self, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, syevd_lwork};
@@ -158,6 +158,28 @@ pub struct Spans {
     h_walk: Span<f64>,
     h_walk_info: Span<i32>,
     h_delta: Span<f64>,
+    /// QD's tenants ([`Spans::quasi_degenerate`]), `None` for the
+    /// state-specific result.
+    qd: Option<QdSpans>,
+}
+
+/// QD-NEVPT2's tenants beside the state-specific ones (the module's
+/// "QD-NEVPT2").
+struct QdSpans {
+    /// Each root's dm1, dm2, dm3, f3ca and f3ac.
+    own: Vec<[Span<f64>; 5]>,
+    /// A pair's transition dm1, dm2 and dm3, of (I, J) then of (J, I).
+    pair: [Span<f64>; 6],
+    /// A transition entry's f3ca and f3ac: zeros, read by no norm.
+    zeros: Span<f64>,
+    /// H_eff, then its eigenvectors in place.
+    heff: Span<f64>,
+    eigenvalues: Span<f64>,
+    work: Span<f64>,
+    info: Span<i32>,
+    /// H_eff and its eigenvalues up and down.
+    h_heff: Span<f64>,
+    h_info: Span<i32>,
 }
 
 impl Spans {
@@ -298,7 +320,44 @@ impl Spans {
             h_walk: pinned.span(walk_pinned),
             h_walk_info: pinned.span(1),
             h_delta: pinned.span(a2),
+            qd: None,
         })
+    }
+
+    /// The same tenants for QD-NEVPT2 ([`Tenants::quasi_degenerate`]),
+    /// with QD's after what `device` and `pinned` already hold: on gpu0
+    /// every root's dm1, dm2, dm3, f3ca and f3ac, one pair's transition
+    /// dm1, dm2 and dm3 both ways, an `n_act⁶` of zeros, and H_eff's
+    /// eigensolve (`n_roots²`, its eigenvalues, `syevd`'s work at
+    /// `lwork(n_roots)` and its flag); pinned, H_eff and its eigenvalues'
+    /// host end and the flag's.
+    ///
+    /// # Errors
+    /// `lwork`'s.
+    pub fn quasi_degenerate(
+        mut self,
+        device: &mut Layout,
+        pinned: &mut Layout,
+        mut lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        let (a, r) = (self.shape.a, self.shape.roots);
+        let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
+        let own = (0..r)
+            .map(|_| [a2, a4, a6, a6, a6].map(|len| device.span(len)))
+            .collect();
+        let pair = [a2, a4, a6, a2, a4, a6].map(|len| device.span(len));
+        self.qd = Some(QdSpans {
+            own,
+            pair,
+            zeros: device.span(a6),
+            heff: device.span(r * r),
+            eigenvalues: device.span(r),
+            work: device.span(lwork(r)?),
+            info: device.span(1),
+            h_heff: pinned.span(r * r + r),
+            h_info: pinned.span(1),
+        });
+        Ok(self)
     }
 
     /// The tenants of `scratch` on gpu0, carved once a body by
@@ -381,6 +440,17 @@ pub struct Results<'a> {
     pub dropped: &'a mut [u64],
 }
 
+/// Where QD-NEVPT2's effective Hamiltonian lands, over n roots.
+pub struct QdResults<'a> {
+    /// H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI), `n × n`, symmetric.
+    pub heff: &'a mut [f64],
+    /// Its eigenvalues ascending, the QD total energies.
+    pub eigenvalues: &'a mut [f64],
+    /// Its eigenvectors over the roots, column k at `k n`, each signed so
+    /// its largest-magnitude component is positive.
+    pub eigenvectors: &'a mut [f64],
+}
+
 impl Tenants<'_> {
     /// Every root's classes into `results` (the module's stages), over
     /// `reference` with the GPU guards and the manager's in `held`, its CI
@@ -409,6 +479,72 @@ impl Tenants<'_> {
         held: &mut Held<'_>,
         sets: (&DeviceStringSet, &DeviceStringSet),
         results: &mut Results<'_>,
+    ) -> Status {
+        self.run(reference, held, sets, results, None)
+    }
+
+    /// QD-NEVPT2 of the roots together (`docs/nevpt2.md`, "QD-NEVPT2"),
+    /// over tenants laid out by [`Spans::quasi_degenerate`]: the core and
+    /// the virtuals canonicalized once over the state-averaged Fock F^I +
+    /// F^A(Σ_r w_r γ_r) at `weights`, one set of orbitals, blocks and
+    /// h2e every root shares (a frozen core frozen as the module's "The
+    /// frozen core" has it); each root's own RDMs; the diagonal call
+    /// ([`super::qd::sc_effective_hamiltonian`] or
+    /// [`super::qd::pc_effective_hamiltonian`]) once, its elements each
+    /// root's classes on the shared orbitals, into `results`; then per
+    /// unordered pair I < J the transition dm1, dm2 and dm3 of (I, J) and
+    /// (J, I) by `trans_rdm3` and the pair's call with the kets passed
+    /// back; and H_eff = E_I δ_IJ + ½ (C_IJ + C_JI), E the reference's
+    /// `energies`, and its eigensolve, into `qd`.
+    ///
+    /// # Errors
+    /// [`Self::roots`]', `trans_rdm3`'s, the couplings' (a PC refusal
+    /// naming the class and the state among them), and `Numerical` for
+    /// H_eff's eigensolve flag.
+    ///
+    /// # Panics
+    /// If the tenants were not laid out by [`Spans::quasi_degenerate`], or
+    /// an earlier read failed, which took a host end with it.
+    #[debug_requires(
+        eq!(weights.len(), self.spans.shape.roots)
+            && eq!(energies.len(), self.spans.shape.roots),
+        "a weight and an energy a root"
+    )]
+    #[debug_requires(
+        eq!(qd.heff.len(), self.spans.shape.roots.pow(2))
+            && eq!(qd.eigenvalues.len(), self.spans.shape.roots)
+            && eq!(qd.eigenvectors.len(), self.spans.shape.roots.pow(2)),
+        "H_eff and its eigenvectors n², its eigenvalues n"
+    )]
+    pub fn quasi_degenerate(
+        self,
+        reference: &Reference<'_>,
+        held: &mut Held<'_>,
+        sets: (&DeviceStringSet, &DeviceStringSet),
+        (weights, energies): (&[f64], &[f64]),
+        results: &mut Results<'_>,
+        qd: &mut QdResults<'_>,
+    ) -> Status {
+        self.run(
+            reference,
+            held,
+            sets,
+            results,
+            Some((weights, energies, qd)),
+        )
+    }
+
+    /// [`Self::roots`]' and [`Self::quasi_degenerate`]'s body: QD's where
+    /// `qd` holds its weights, energies and results.
+    #[allow(clippy::too_many_lines, reason = "the module's stages, in order")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    fn run(
+        self,
+        reference: &Reference<'_>,
+        held: &mut Held<'_>,
+        sets: (&DeviceStringSet, &DeviceStringSet),
+        results: &mut Results<'_>,
+        qd: Option<(&[f64], &[f64], &mut QdResults<'_>)>,
     ) -> Status {
         let (scratch, me) = (self.scratch, self.spans);
         let Shape {
@@ -541,94 +677,137 @@ impl Tenants<'_> {
         let (mi, ai, mm) = (m as i32, (a * a) as i32, (m * m) as i32);
         let square = [m, m];
 
+        let (mut own, qd_spans) = match me.qd {
+            Some(q) => {
+                let own: Vec<[DeviceScratch<'_, f64>; 5]> =
+                    q.own.into_iter().map(|o| o.map(dev)).collect();
+                let rest = (q.pair, q.zeros, q.heff, q.eigenvalues, q.work, q.info);
+                (Some(own), Some((rest, (q.h_heff, q.h_info))))
+            }
+            None => (None, None),
+        };
         for r in 0..roots {
             let root = scope!(info, "root");
-            // 1–3: the root's RDMs, its Fock and the orbitals over it.
-            rdm12(held, r, &mut gamma, &mut gamma2, &mut rdm)?;
-            let gpu = held.gpu(GPU0);
-            let on = gpu.stream();
-            on.copy_device(&mut f, &part(&inactive, 0, m * m))?;
-            gpu.gemv(OP_N, mm, ai, 1.0, &ppaa, mm, &gamma, 1.0, &mut f)?;
-            gpu.gemv(OP_N, mm, ai, -0.5, &papa, mm, &gamma, 1.0, &mut f)?;
-            on.copy_device(&mut c_r, &c)?;
-            let (up, back) = canonical::canonicalize(
-                gpu,
-                n,
-                (m, nc, a),
-                &f,
-                &mut c_r,
-                &mut rot,
-                &mut canonical,
-                &mut info,
-                h_canonical
-                    .take()
-                    .expect("the canonicalization's host end is home"),
-                h_info.take().expect("the flags' host end is home"),
-                &mut epsilon[..m],
-            )?;
-            h_info = Some(back);
-            h_canonical = Some(turn_read!(up)?);
-
-            // 4: Rᵀ F^I R and the one-electron blocks.
-            gpu.gemm(
-                OP_N, OP_N, mi, mi, mi, 1.0, &inactive, mi, &rot, mi, 0.0, &mut t, mi,
-            )?;
-            gpu.gemm(
-                OP_T, OP_N, mi, mi, mi, 1.0, &rot, mi, &t, mi, 0.0, &mut fi, mi,
-            )?;
-            for (at, extent, to) in [
-                ([nc, nc], [a, a], &mut h1e),
-                ([nc + a, nc], [v, a], &mut sr),
-                ([nc, nf], [a, nc - nf], &mut si),
-                ([nc + a, nf], [v, nc - nf], &mut sir),
-            ] {
-                let from = Block::of(&square, &at, &extent);
-                permute(gpu, 1.0, (&fi, &from), 0.0, (to, &Block::whole(&extent)))?;
+            // 1–3: the root's RDMs, its Fock and the orbitals over it; for
+            // QD once, over the state average.
+            let shared = qd.is_none() || r == 0;
+            match (&qd, shared) {
+                (Some((w, _, _)), true) => rdm::rdm12(
+                    held.gpu(GPU0),
+                    sets,
+                    CiLayout::Full,
+                    w,
+                    &reference.vectors,
+                    &mut gamma,
+                    &mut gamma2,
+                    &mut rdm,
+                )?,
+                _ => rdm12(held, r, &mut gamma, &mut gamma2, &mut rdm)?,
             }
-
-            // 5: the MO blocks over C_r, and h2e.
-            mo_blocks(
-                reference.manager,
-                (dims, basis),
-                held,
-                part(&c_r, n * nf, n * (m - nf)),
-                &counts,
-                &mut h_mo,
-                &mut mo,
-                &mut blocks,
-            )?;
-            let gpu = held.gpu(GPU0);
-            h2e(gpu, &counts, &blocks, &mut h2e_out, &mut h2e_s)?;
-            if v > 0 {
-                contract(
+            if shared {
+                let gpu = held.gpu(GPU0);
+                let on = gpu.stream();
+                on.copy_device(&mut f, &part(&inactive, 0, m * m))?;
+                gpu.gemv(OP_N, mm, ai, 1.0, &ppaa, mm, &gamma, 1.0, &mut f)?;
+                gpu.gemv(OP_N, mm, ai, -0.5, &papa, mm, &gamma, 1.0, &mut f)?;
+                on.copy_device(&mut c_r, &c)?;
+                let (up, back) = canonical::canonicalize(
                     gpu,
-                    -1.0,
-                    "rbq,baq->ra",
-                    (&blocks.va, &Block::whole(&[v, a, counts.aux])),
-                    (&blocks.aa, &Block::whole(&[a, a, counts.aux])),
-                    1.0,
-                    (&mut sr, &Block::whole(&[v, a])),
-                    &mut contraction,
+                    n,
+                    (m, nc, a),
+                    &f,
+                    &mut c_r,
+                    &mut rot,
+                    &mut canonical,
+                    &mut info,
+                    h_canonical
+                        .take()
+                        .expect("the canonicalization's host end is home"),
+                    h_info.take().expect("the flags' host end is home"),
+                    &mut epsilon[..m],
                 )?;
-            }
+                h_info = Some(back);
+                h_canonical = Some(turn_read!(up)?);
 
-            // 6: dm2 = Γ + δ_qr γ_ps; dm3, f3ca and f3ac.
-            gpu.stream().copy_device(&mut dm2, &gamma2)?;
+                // 4: Rᵀ F^I R and the one-electron blocks.
+                gpu.gemm(
+                    OP_N, OP_N, mi, mi, mi, 1.0, &inactive, mi, &rot, mi, 0.0, &mut t, mi,
+                )?;
+                gpu.gemm(
+                    OP_T, OP_N, mi, mi, mi, 1.0, &rot, mi, &t, mi, 0.0, &mut fi, mi,
+                )?;
+                for (at, extent, to) in [
+                    ([nc, nc], [a, a], &mut h1e),
+                    ([nc + a, nc], [v, a], &mut sr),
+                    ([nc, nf], [a, nc - nf], &mut si),
+                    ([nc + a, nf], [v, nc - nf], &mut sir),
+                ] {
+                    let from = Block::of(&square, &at, &extent);
+                    permute(gpu, 1.0, (&fi, &from), 0.0, (to, &Block::whole(&extent)))?;
+                }
+
+                // 5: the MO blocks over C_r, and h2e.
+                mo_blocks(
+                    reference.manager,
+                    (dims, basis),
+                    held,
+                    part(&c_r, n * nf, n * (m - nf)),
+                    &counts,
+                    &mut h_mo,
+                    &mut mo,
+                    &mut blocks,
+                )?;
+                let gpu = held.gpu(GPU0);
+                h2e(gpu, &counts, &blocks, &mut h2e_out, &mut h2e_s)?;
+                if v > 0 {
+                    contract(
+                        gpu,
+                        -1.0,
+                        "rbq,baq->ra",
+                        (&blocks.va, &Block::whole(&[v, a, counts.aux])),
+                        (&blocks.aa, &Block::whole(&[a, a, counts.aux])),
+                        1.0,
+                        (&mut sr, &Block::whole(&[v, a])),
+                        &mut contraction,
+                    )?;
+                }
+            }
+            if qd.is_some() && r == 0 {
+                // The state average's RDMs gave the Fock; root 0's own now.
+                rdm12(held, 0, &mut gamma, &mut gamma2, &mut rdm)?;
+            }
+            let gpu = held.gpu(GPU0);
+
+            // 6: dm2 = Γ + δ_qr γ_ps; dm3, f3ca and f3ac, QD's in the
+            // root's own, with its γ beside them.
+            let [dm1_r, dm2_r, dm3_r, f3ca_r, f3ac_r] = match own.as_mut() {
+                Some(own) => {
+                    let [d1, d2, d3, ca, ac] = &mut own[r];
+                    gpu.stream().copy_device(d1, &gamma)?;
+                    [d1, d2, d3, ca, ac]
+                }
+                None => [&mut gamma, &mut dm2, &mut dm3, &mut f3ca, &mut f3ac],
+            };
+            gpu.stream().copy_device(dm2_r, &gamma2)?;
             let row = Block::whole(&[a, 1, 1, a]);
             for k in 0..a {
                 let at = Block::of(&[a, a, a, a], &[0, k, k, 0], &[a, 1, 1, a]);
-                permute(gpu, 1.0, (&gamma, &row), 1.0, (&mut dm2, &at))?;
+                permute(gpu, 1.0, (&*dm1_r, &row), 1.0, (&mut *dm2_r, &at))?;
             }
             rdm3(
                 gpu,
                 sets,
                 &part(&reference.vectors, r * dim, dim),
                 &eri,
-                &mut dm3,
-                &mut f3ca,
-                &mut f3ac,
+                dm3_r,
+                f3ca_r,
+                f3ac_r,
                 &mut rdm3_s,
             )?;
+            if qd.is_some() {
+                drop(root);
+                continue;
+            }
 
             // 7: the classes.
             let inputs = EnergyInputs {
@@ -686,6 +865,239 @@ impl Tenants<'_> {
             }
             drop(root);
         }
+        let (Some((_, energies, out)), Some((spans, (h_heff, h_info))), Some(own)) =
+            (qd, qd_spans, own)
+        else {
+            return Ok(());
+        };
+        let (pair_spans, zeros_span, heff_span, w_span, work_span, info_span) = spans;
+
+        // QD: the diagonal once, then each pair with the kets passed back.
+        let couplings = scope!(info, "couplings");
+        let n_roots = roots;
+        let base = EnergyInputs {
+            h1e: whole(&h1e),
+            h2e: whole(&h2e_out),
+            h1e_v_sr: whole(&sr),
+            h1e_v_si: whole(&si),
+            h1e_v_sir: whole(&sir),
+            dm1: whole(&delta),
+            dm2: whole(&dm2),
+            dm3: whole(&dm3),
+            f3ca: whole(&f3ca),
+            f3ac: whole(&f3ac),
+            delta: whole(&delta),
+            e_core: &epsilon[nf..nc],
+            e_virt: &epsilon[nc + a..m],
+        };
+        let mut pairs: Vec<Option<EnergyInputs<'_>>> =
+            (0..n_roots * n_roots).map(|_| None).collect();
+        for (k, o) in own.iter().enumerate() {
+            pairs[k * n_roots + k] = Some(EnergyInputs {
+                dm1: whole(&o[0]),
+                dm2: whole(&o[1]),
+                dm3: whole(&o[2]),
+                f3ca: whole(&o[3]),
+                f3ac: whole(&o[4]),
+                ..base
+            });
+        }
+        // C_IJ, row-major, from each element's total.
+        let mut c = (0..n_roots * n_roots).map(|_| 0.0).collect::<Vec<f64>>();
+        let gpu = held.gpu(GPU0);
+        let diagonal = Coupled::of(
+            me.pc,
+            gpu,
+            (&counts, &blocks, &pairs),
+            None,
+            (&mut h_walk, &mut h_walk_info),
+            (&mut walk, &mut walk_info),
+        )?;
+        for k in 0..n_roots {
+            let at = k * 8;
+            match &diagonal {
+                Coupled::Sc(d) => {
+                    let e = d[k * n_roots + k].as_ref().expect("the diagonal's element");
+                    for (j, class) in e.classes.iter().enumerate() {
+                        results.classes[at + j] = class.energy;
+                        results.norms[at + j] = class.norm;
+                    }
+                    (results.correlation[k], c[k * n_roots + k]) = (e.total, e.total);
+                }
+                Coupled::Pc(d) => {
+                    let e = d[k * n_roots + k].as_ref().expect("the diagonal's element");
+                    for (j, class) in e.classes.iter().enumerate() {
+                        results.classes[at + j] = class.energy;
+                        results.dropped[at + j] = class.dropped as u64;
+                    }
+                    (results.correlation[k], c[k * n_roots + k]) = (e.total, e.total);
+                }
+            }
+        }
+        let kets = diagonal.kets(n_roots);
+        let mut pair: Vec<DeviceScratch<'_, f64>> = pair_spans.into_iter().map(dev).collect();
+        let mut zeros = dev(zeros_span);
+        gpu.stream().zero(&mut zeros)?;
+        for i in 0..n_roots {
+            for j in i + 1..n_roots {
+                let vector = |k: usize| part(&reference.vectors, k * dim, dim);
+                let [d1, d2, d3, e1, e2, e3] = &mut pair[..] else {
+                    unreachable!("six spans")
+                };
+                trans_rdm3(
+                    gpu,
+                    sets,
+                    (&vector(i), &vector(j)),
+                    (d1, d2, d3),
+                    &mut rdm3_s,
+                )?;
+                trans_rdm3(
+                    gpu,
+                    sets,
+                    (&vector(j), &vector(i)),
+                    (e1, e2, e3),
+                    &mut rdm3_s,
+                )?;
+                let mut off: Vec<Option<EnergyInputs<'_>>> =
+                    (0..n_roots * n_roots).map(|_| None).collect();
+                let transition = |d1, d2, d3| EnergyInputs {
+                    dm1: d1,
+                    dm2: d2,
+                    dm3: d3,
+                    f3ca: whole(&zeros),
+                    f3ac: whole(&zeros),
+                    ..base
+                };
+                off[i * n_roots + j] = Some(transition(whole(d1), whole(d2), whole(d3)));
+                off[j * n_roots + i] = Some(transition(whole(e1), whole(e2), whole(e3)));
+                let got = Coupled::of(
+                    me.pc,
+                    gpu,
+                    (&counts, &blocks, &off),
+                    Some(&kets),
+                    (&mut h_walk, &mut h_walk_info),
+                    (&mut walk, &mut walk_info),
+                )?;
+                for at in [i * n_roots + j, j * n_roots + i] {
+                    c[at] = got.total(at);
+                }
+            }
+        }
+        drop(couplings);
+
+        // H_eff and its eigensolve on gpu0, read once.
+        for i in 0..n_roots {
+            for j in 0..n_roots {
+                let e = if i == j { energies[i] } else { 0.0 };
+                out.heff[i * n_roots + j] = e + 0.5 * (c[i * n_roots + j] + c[j * n_roots + i]);
+            }
+        }
+        let mut heff = dev(heff_span);
+        let (mut w, mut work) = (dev(w_span), dev(work_span));
+        let mut flag = scratch.device(GPU0, info_span);
+        let mut host = scratch.pinned(GPU0, h_heff);
+        host[..n_roots * n_roots].copy_from_slice(out.heff);
+        let host = turn_read!(gpu.stream().upload(&mut heff, host)?)?;
+        gpu.syevd(n_roots, &mut heff, &mut w, &mut work, &mut flag)?;
+        let flags = turn_read!((gpu.stream()).download(scratch.pinned(GPU0, h_info), &flag)?)?;
+        if flags[0] != 0 {
+            return Err(Error::numerical(format!(
+                "nevpt2 QD: H_eff's eigensolve returned flag {}",
+                flags[0]
+            )));
+        }
+        let host = turn_read!(gpu.stream().download(host, &heff)?)?;
+        out.eigenvectors.copy_from_slice(&host[..n_roots * n_roots]);
+        let host = turn_read!(gpu.stream().download(host, &w)?)?;
+        out.eigenvalues.copy_from_slice(&host[..n_roots]);
+        // Each column signed so its largest-magnitude component is positive.
+        for column in out.eigenvectors.chunks_mut(n_roots) {
+            let largest = column
+                .iter()
+                .copied()
+                .fold(0.0_f64, |l, x| if x.abs() > l.abs() { x } else { l });
+            if largest < 0.0 {
+                column.iter_mut().for_each(|x| *x = -*x);
+            }
+        }
         Ok(())
+    }
+}
+
+/// One call of the couplings, SC's or PC's: its n × n elements.
+enum Coupled {
+    Sc(Vec<Option<sc::ClassEnergies>>),
+    Pc(Vec<Option<pc::ClassEnergies>>),
+}
+
+/// The kets a diagonal call hands back.
+enum Kets {
+    Sc(Vec<sc::ClassEnergies>),
+    Pc(Vec<pc::ClassEnergies>),
+}
+
+impl Coupled {
+    /// [`super::qd::sc_effective_hamiltonian`] or
+    /// [`super::qd::pc_effective_hamiltonian`] (where `pc`) of `pairs`, at
+    /// the walks' widest batch and PC's floor 0, with `kets` passed back
+    /// off the diagonal.
+    #[allow(clippy::type_complexity, reason = "the calls' own operands")]
+    fn of<H, I>(
+        pc: bool,
+        gpu: &fb_core_gpu::device::GpuResources,
+        (counts, blocks, pairs): (
+            &Counts,
+            &MoBlocks<impl fb_core_gpu::device::DeviceSlice<f64>>,
+            &[Option<EnergyInputs<'_>>],
+        ),
+        kets: Option<&Kets>,
+        (host, host_info): (&mut Option<H>, &mut Option<I>),
+        (scratch, info): (
+            &mut impl fb_core_gpu::device::DeviceSliceMut<f64>,
+            &mut impl fb_core_gpu::device::DeviceSliceMut<i32>,
+        ),
+    ) -> Result<Coupled>
+    where
+        H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
+        I: fb_core_gpu::device::HostSliceMut<i32> + std::ops::DerefMut<Target = [i32]>,
+    {
+        let batch = Batch::Budget;
+        Ok(match (pc, kets) {
+            (false, kets) => {
+                let kets = match kets {
+                    Some(Kets::Sc(k)) => &k[..],
+                    _ => &[],
+                };
+                Coupled::Sc(super::qd::sc_effective_hamiltonian(
+                    gpu, counts, blocks, pairs, kets, batch, host, scratch,
+                )?)
+            }
+            (true, kets) => {
+                let kets = match kets {
+                    Some(Kets::Pc(k)) => &k[..],
+                    _ => &[],
+                };
+                Coupled::Pc(super::qd::pc_effective_hamiltonian(
+                    gpu, counts, blocks, pairs, kets, batch, 0.0, host, host_info, scratch, info,
+                )?)
+            }
+        })
+    }
+
+    /// The diagonal's elements, the n states' kets.
+    fn kets(&self, n: usize) -> Kets {
+        let own = |k: usize| k * n + k;
+        match self {
+            Coupled::Sc(e) => Kets::Sc((0..n).filter_map(|k| e[own(k)].clone()).collect()),
+            Coupled::Pc(e) => Kets::Pc((0..n).filter_map(|k| e[own(k)].clone()).collect()),
+        }
+    }
+
+    /// Element `at`'s total, 0 where it is omitted.
+    fn total(&self, at: usize) -> f64 {
+        match self {
+            Coupled::Sc(e) => e[at].as_ref().map_or(0.0, |e| e.total),
+            Coupled::Pc(e) => e[at].as_ref().map_or(0.0, |e| e.total),
+        }
     }
 }

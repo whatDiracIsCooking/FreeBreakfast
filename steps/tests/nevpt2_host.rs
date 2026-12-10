@@ -9,7 +9,8 @@
 //!   at their line.
 //! - Both `[casscf]` and `[casci]`, and neither, `InvalidConfig` naming
 //!   the two tables; a `[casci]` reference, naming #3500.
-//! - `quasi_degenerate = true`, naming #3284; N_α ≠ N_β, `Unsupported`
+//! - `quasi_degenerate = true` over two roots planned; beside `[casci]`
+//!   refused naming both, and over one root; N_α ≠ N_β, `Unsupported`
 //!   naming #3285.
 //! - `frozen_core` resolved to a count the run reports, and a count past
 //!   the `[casscf]` core refused, `true` resolving past it among them.
@@ -116,15 +117,34 @@ fn both_references_neither_and_a_casci_are_refused_naming_the_tables() {
     }
 }
 
-/// `quasi_degenerate` is refused until #3284 builds it, naming the key
-/// and the issue.
+/// `quasi_degenerate` plans and budgets over a `[casscf]` of two roots,
+/// its effective Hamiltonian charged; beside `[casci]` it is refused
+/// naming both, and over one root naming `nroots`.
 #[test]
-fn quasi_degenerate_is_refused_naming_its_issue() {
-    let keys = "quasi_degenerate = true\n";
-    let error = refused(keys, dry("", FITTED, &format!("{CASSCF}[nevpt2]\n{keys}")));
-    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-    for name in ["quasi_degenerate", "#3284"] {
-        assert!(error.message.contains(name), "{name}: {error}");
+fn quasi_degenerate_plans_over_two_roots_and_is_refused_beside_casci_or_one() {
+    let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
+    let run = dry(
+        "",
+        FITTED,
+        &format!("{sa2}[nevpt2]\nquasi_degenerate = true\n"),
+    )
+    .unwrap();
+    assert!(run.plan.output(Nevpt2Step).qd_energies().is_some());
+    for (tables, names) in [
+        (
+            format!("{CASCI}[nevpt2]\nquasi_degenerate = true\n"),
+            ["quasi_degenerate", "[casci]"],
+        ),
+        (
+            format!("{CASSCF}[nevpt2]\nquasi_degenerate = true\n"),
+            ["quasi_degenerate", "nroots = 1"],
+        ),
+    ] {
+        let error = refused(&tables, dry("", FITTED, &tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for name in names {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
     }
 }
 

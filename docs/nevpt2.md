@@ -415,6 +415,11 @@ the diagonal; and `frozen_core` resolved. Each file and its load are
 `frozen_core` resolved to a count, and per root its reference energy, its
 eight classes in PySCF's order (each its energy beside SC's `norm` or
 PC's `dropped`), their sum and the total; a load reads it all back.
+With `quasi_degenerate` the roots' entries are the diagonal, each root's
+classes on the shared orbitals, and `quasi_degenerate` beside them holds
+`effective_hamiltonian` by rows, `energies` (its eigenvalues ascending)
+and `vectors` (its eigenvectors, one list over the roots each, signed so
+its largest-magnitude component is positive).
 
 **The step** (#3283) is `fb_steps::Nevpt2Step`, the run's method over a
 `[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
@@ -424,10 +429,16 @@ over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so
 `Batch::Budget` fits the widest batch it holds. Until their issues land,
-its setup refuses a `[casci]` reference (#3500), `quasi_degenerate`
-(#3284) and an open shell (#3285), each naming its issue. `frozen_core`
-(#3499) resolves once to a count, reported in the run's lines and
-`nevpt2.json`.
+its setup refuses a `[casci]` reference (#3500) and an open shell
+(#3285), each naming its issue. `frozen_core` (#3499) resolves once to a
+count, reported in the run's lines and `nevpt2.json`. With
+`quasi_degenerate` (#3284) the same body canonicalizes once over F^I +
+F^A(Σ w_r γ_r) at `CasscfOutput::weights`, the converged ones of fixed
+and dynamic weights alike, holds every root's RDMs, and calls the
+couplings' diagonal once and each pair's with the kets passed back;
+H_eff's eigensolve is one `syevd` on gpu0. Its eigenvectors' components
+are over the reference's roots, whose CI phases are the solver's, so a
+comparison across codes holds them by magnitude.
 
 ## What the derivative milestones read
 

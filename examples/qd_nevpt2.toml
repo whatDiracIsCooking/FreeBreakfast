@@ -1,0 +1,29 @@
+# The SC-QD-NEVPT2 of water's two lowest singlets in cc-pVDZ over their
+# state-averaged DF-CASSCF, CAS(4,4) over the two lone pairs and the two
+# O-H antibonding orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT. Writes
+# the SCF's and the CASSCF's files, as casscf_sa.toml does, then
+# nevpt2.json: each root's classes on the shared orbitals (the effective
+# Hamiltonian's diagonal), H_eff, its eigenvalues (the QD energies) and its
+# eigenvectors over the roots; beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: QD needs a [casscf] of two roots or more
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+nroots = 2
+weights = [0.5, 0.5]   # fixed weights; the shared orbitals are canonical over their Fock
+conv_tol_grad = 1e-8   # NEVPT2 is first order in the reference's error: tighten the CASSCF
+
+[nevpt2]               # the run's method, over the state average's roots together
+contraction = "sc"     # default "pc"
+quasi_degenerate = true  # default false: the effective Hamiltonian in place of each root's own
+frozen_core = true     # default false; true: the chemical core, water's 1s, frozen

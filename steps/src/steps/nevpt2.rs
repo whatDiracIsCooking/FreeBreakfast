@@ -13,24 +13,24 @@
 //! counts beside their energies), their sum and the total.
 
 pub mod options;
+mod tenants;
 
-use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease};
+use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::integrals::{Counts, mo_blocks_least};
-use fb_mcscf::nevpt2::state::{Reference, Results, Spans};
+use fb_mcscf::nevpt2::state::{QdResults, Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
-use crate::steps::selection::{Space, StringSpans};
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
 use options::{Contraction, RECORD, record, report, set_record};
+use tenants::{layout, space};
 
 /// The state-specific NEVPT2 (`[nevpt2]`), the run's method over a
 /// `[casscf]`: `nevpt2`, an all-GPU step that reaches the other GPUs
@@ -82,6 +82,18 @@ pub struct Nevpt2Output {
     norms: HeapSlab<f64>,
     /// PC's dropped counts, in `classes`' layout; 0 under SC.
     dropped: HeapSlab<u64>,
+    /// With `quasi_degenerate`, H_eff and its spectrum.
+    qd: Option<Qd>,
+}
+
+/// QD-NEVPT2's answer over n roots, on the heap.
+struct Qd {
+    /// H_eff, `n × n` row-major.
+    heff: HeapSlab<f64>,
+    /// Its eigenvalues, ascending.
+    eigenvalues: HeapSlab<f64>,
+    /// Its eigenvectors, column k at `k n`.
+    eigenvectors: HeapSlab<f64>,
 }
 
 impl Nevpt2Output {
@@ -126,70 +138,33 @@ impl Nevpt2Output {
         &self.norms[8 * r..8 * (r + 1)]
     }
 
+    /// With `quasi_degenerate`, H_eff, `n × n` row-major over the roots:
+    /// H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI).
+    #[must_use]
+    pub fn effective_hamiltonian(&self) -> Option<&[f64]> {
+        self.qd.as_ref().map(|q| &q.heff[..])
+    }
+
+    /// With `quasi_degenerate`, the QD-NEVPT2 total energies, H_eff's
+    /// eigenvalues, ascending.
+    #[must_use]
+    pub fn qd_energies(&self) -> Option<&[f64]> {
+        self.qd.as_ref().map(|q| &q.eigenvalues[..])
+    }
+
+    /// With `quasi_degenerate`, H_eff's eigenvectors over the roots,
+    /// column k at `k n` for energy k, each signed so its largest-magnitude
+    /// component is positive.
+    #[must_use]
+    pub fn qd_vectors(&self) -> Option<&[f64]> {
+        self.qd.as_ref().map(|q| &q.eigenvectors[..])
+    }
+
     /// Root `r`'s eight PC dropped counts, all 0 under SC.
     #[must_use]
     pub fn dropped(&self, r: usize) -> &[u64] {
         &self.dropped[8 * r..8 * (r + 1)]
     }
-}
-
-/// The space `[casscf]` names, and its strings.
-///
-/// # Errors
-/// [`Space::new`]'s and [`StringSet::new`]'s, which setup refuses first.
-fn space(shared: &Shared) -> Result<(Space, (StringSet, StringSet))> {
-    let space = (shared.options::<CasscfStep>()).space(&shared.config, &shared.dims)?;
-    let (na, nb) = space.electrons;
-    let sets = (
-        StringSet::new(space.n_act, na)?,
-        StringSet::new(space.n_act, nb)?,
-    );
-    Ok((space, sets))
-}
-
-/// The step's scratch on gpu0: the strings, then the body's
-/// ([`Spans::new`]); pinned, the strings' staging, then the body's.
-struct Tenants {
-    device: Layout,
-    pinned: Layout,
-    strings: StringSpans,
-    body: Spans,
-}
-
-/// [`Tenants`] over the space and its strings, PC's or SC's walks by
-/// `contraction`, `lwork` syevd's work at an order on gpu0.
-///
-/// # Errors
-/// [`Spans::new`]'s.
-fn layout(
-    shared: &Shared,
-    (space, sets): (&Space, &(StringSet, StringSet)),
-    contraction: Contraction,
-    lwork: impl FnMut(usize) -> Result<usize>,
-) -> Result<Tenants> {
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let (na, nb) = space.electrons;
-    let strings = StringSpans::new(&mut device, &mut pinned, sets, na != nb);
-    let roots = shared.options::<CasscfStep>().nroots;
-    let body = Spans::new(
-        &mut device,
-        &mut pinned,
-        &shared.dims.eri,
-        (
-            shared.options::<Nevpt2Step>().frozen(&shared.dims),
-            space.n_core,
-            space.n_act,
-        ),
-        (sets.0.count() * sets.1.count(), roots),
-        contraction == Contraction::Pc,
-        lwork,
-    )?;
-    Ok(Tenants {
-        device,
-        pinned,
-        strings,
-        body,
-    })
 }
 
 impl Step<MainBus> for Nevpt2Step {
@@ -231,7 +206,7 @@ impl Step<MainBus> for Nevpt2Step {
         }
     }
 
-    /// Its scratch on gpu0 (the strings, then [`Spans::new`]'s); the manager's
+    /// Its scratch on gpu0 (the strings, then [`fb_mcscf::nevpt2::state::Spans::new`]'s); the manager's
     /// lock and every GPU's; in the `Output`, each root's classes on the
     /// heap.
     ///
@@ -271,6 +246,11 @@ impl Step<MainBus> for Nevpt2Step {
             classes: budget.heap(8 * r),
             norms: budget.heap(8 * r),
             dropped: budget.heap(8 * r),
+            qd: options.quasi_degenerate.then(|| Qd {
+                heff: budget.heap(r * r),
+                eigenvalues: budget.heap(r),
+                eigenvectors: budget.heap(r * r),
+            }),
         };
         let l = layout(shared, (&space, &sets), out.contraction, |k| {
             shared.syevd_lwork(budget, k)
@@ -320,9 +300,19 @@ impl Step<MainBus> for Nevpt2Step {
             dropped: &mut out.dropped,
         };
         let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-        l.body
-            .carve(scratch)
-            .roots(&reference, held, sets, &mut results)?;
+        let body = l.body.carve(scratch);
+        match out.qd.as_mut() {
+            None => body.roots(&reference, held, sets, &mut results)?,
+            Some(q) => {
+                let mut qd = QdResults {
+                    heff: &mut q.heff,
+                    eigenvalues: &mut q.eigenvalues,
+                    eigenvectors: &mut q.eigenvectors,
+                };
+                let weights = (casscf.weights(), casscf.energies());
+                body.quasi_degenerate(&reference, held, sets, weights, &mut results, &mut qd)?;
+            }
+        }
         for line in report(out) {
             log::info!("{line}");
         }
