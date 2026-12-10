@@ -18,6 +18,10 @@
 //!   energy's raw partial derivatives onto a bar a field of its inputs
 //!   and onto Λ, each term's einsum run with the output and an operand
 //!   swapping roles, for the gradient.
+//! - **The functional E(h, B, c)** ([`adjoint`]): every array the
+//!   class walks read built from the integrals in the MO basis of the
+//!   orbitals and the CI vector, ε rebuilt from them, a frozen core split
+//!   by reader, and SC's energy over them, for the gradient.
 //! - **SC-QD-NEVPT2's couplings** ([`qd`]): ⟨I|V|Ψ_J⁽¹⁾⟩ of every
 //!   class over n states' pair inputs, the diagonal SC's own classes and
 //!   each transition entry's norms walked as SC's.
@@ -33,6 +37,7 @@
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
 //! guard's.
 
+pub mod adjoint;
 pub mod integrals;
 pub mod intermediates;
 pub mod pc;
