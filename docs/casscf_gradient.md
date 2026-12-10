@@ -15,7 +15,8 @@ holds, the config, the bars and the issue that builds each piece. Each
 piece's own spec is its rustdoc page ([`design.md`](design.md), "Where a
 design lives"). Each rule it states has a row in [`rules.md`](rules.md),
 "The CASSCF gradient and coupling". The CASSCF Hessian builds on this
-page (#3094).
+page (#3094), and so do the NEVPT2 gradient and coupling
+([`nevpt2_gradient.md`](nevpt2_gradient.md)).
 
 ## The decisions
 
@@ -25,7 +26,7 @@ page (#3094).
 | The two-electron terms | **One store and a list of Coulomb pairs**, one `EriManager::gradient_stores` pass ([`mp2_gradient.md`](mp2_gradient.md), "The store"): the derivative integrals are walked once a gradient, whatever the case | The gradient is linear in Γ and W_PQ; the store's shape is the DF-MP2 gradient's, so no new pass and no change to `integrals/gpu/src/df_eri/gradient.rs` ("The store and the pairs") |
 | The store's shape | Left factor C_occ; right factor C_occ for a functional alone (`n_occ × n_occ`), C (`n_occ × n_mo`) once the orbital response is in it; scale −1; partner the unfitted pairs T over the same factors | Every term fits it, the response's κ folded into the slab since C κ lies in C's span; the prototype held each case to PySCF ("What the equations were checked against") |
 | The functional | One form for every case: ω E_cc + E_act(γ, Γ) at a core weight ω, 1 for a root and 0 for a coupling or a mix summing to 0 | The energy is affine in the active RDMs at fixed orbitals, so a root, a mix, z_c's transition RDMs and a coupling's numerator differ only in (γ, Γ, ω) |
-| The Z-vector | `fb_recipes::pcg` over the CI-relaxed Hessian H̃ ([`casscf.md`](casscf.md), "The CI-relaxed Hessian"), one column, the true residual, one restart; z_c in PySCF's `gen_g_hop` coordinates, unweighted; Θ read off z_c's part along the roots | The C++ tree's solve, which `zvector`'s tests hold; the Schur, coupled and block solvers are not ported |
+| The Z-vector | `fb_recipes::pcg` over the CI-relaxed Hessian H̃ ([`casscf.md`](casscf.md), "The CI-relaxed Hessian"), one column, the true residual, one restart; z_c in PySCF's `gen_g_hop` coordinates, unweighted; Θ read off z_c's part along the roots | The C++ tree's solve, which `zvector`'s tests hold; its Schur block solve, `BlockTenants::solve`, is the Hessian's and the NEVPT2 Lagrangian's ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The Z-vector's right-hand sides"), and the coupled solvers are not ported |
 | Dynamic weights | One Z-vector a root and a correction u from them, by the Woodbury identity, the rest the fixed-weight Lagrangian at the converged weights | The weights' response is rank `nroots`, so the operator H̃ + G W′ᵀ Gᵀ is never formed ("Dynamic weights") |
 | Where it runs | The Z-vector and the densities on gpu0 in fp64, every J and K and the derivative pass through the manager over every GPU; the one-electron terms and the CSF term on the host | As the energy's: nothing is split but the manager's passes, so a result is the same on any GPU count by construction |
 
@@ -540,8 +541,10 @@ after 100 iterations (the largest |r| 4.7e-9), a follow-up of #3093.
 
 ## Out of scope
 
-As the milestone states: the combination-of-couplings overload, a caller's
-Lagrangian (`extra`, a CI right-hand side, the multipliers that hold a
-state average's roots apart), intersections, geometry optimization, the
+As the milestone states: intersections, geometry optimization, the
 averaged energy's own gradient, the conventional ERI and the Hessian
-(#3094).
+(#3094). A caller's Lagrangian (an extra MO adjoint, CI and rotation
+right-hand sides, the multipliers that hold a state average's roots apart)
+and the combination of couplings with a caller's density are the NEVPT2
+gradient's and coupling's ([`nevpt2_gradient.md`](nevpt2_gradient.md);
+#3316, #3320, #3322).

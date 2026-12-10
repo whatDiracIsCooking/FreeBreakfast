@@ -1,0 +1,694 @@
+# Rust rebuild: the NEVPT2 gradient and the QD-NEVPT2 coupling
+
+This page is the design of record for `[gradient]` beside `[nevpt2]`, the
+analytic nuclear gradient of the SC- or PC-NEVPT2 energy of a one-root
+DF-CASSCF and of one QD-NEVPT2 state of a DF-SA-CASSCF, and for `[nac]`
+beside `[nevpt2] quasi_degenerate`, the QD-NEVPT2 derivative coupling
+between two QD states, each at fixed and at dynamic weights, closed and
+open shells. It is written before its milestone, as
+[`casscf_gradient.md`](casscf_gradient.md) was, from
+`cpp-final:src/nevpt2/gradient/README.md`, `cpp-final:src/nevpt2/nac/README.md`,
+`cpp-final:src/pipeline/nevpt2_gradient/README.md` and
+`cpp-final:src/pipeline/nevpt2_nac/README.md`, whose conventions, signs,
+floors and refusals hold where this page does not restate them, with the
+milestone's decisions in place of the C++ tree's. The dynamically weighted
+and the open-shell cases are new. `docs/nevpt2/nevpt2.tex` is the
+derivation: "The single-state gradient", "The QD-NEVPT2 gradient" and
+"Interstate and derivative couplings" there are the equations this page
+names, by label (`nevpt2.tex` eq. `zc`). The energy's page,
+[`nevpt2.md`](nevpt2.md), holds the conventions, the layouts and the
+config spelling this page reads. The page keeps what spans the pieces: the
+decisions, the equations with every factor fixed, the coordinates of the
+Z-vector's right-hand sides, the dynamic weights' derivation, the steps
+and what each holds, the config, the bars and the issue that builds each
+piece. Each piece's own spec is its rustdoc page ([`design.md`](design.md),
+"Where a design lives"). Each rule it states has a row in
+[`rules.md`](rules.md), "The NEVPT2 gradient and coupling". The NEVPT2
+Hessian builds on this page (#3341).
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| Which crate | Modules of `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust; the RDM adjoints' kernels are `fb-ci`'s (`fb_ci::rdm`), beside its forward 3-RDMs | The energy's crate and edges ([`nevpt2.md`](nevpt2.md), "The decisions"): the same link footprint, `unsafe` status and dependents, so no crate boundary has a reason |
+| Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set | The energy's ([`nevpt2.md`](nevpt2.md), "The decisions"), and the CASSCF gradient's |
+| Where it runs | gpu0, the manager's J/K passes, transforms and derivative pass aside | As the energy's: one GPU's walk, nothing split but the manager's passes, so a result is the same on any GPU count by construction |
+| The derivative pass | **One**: the CASSCF gradient's store, pairs and `EriManager::gradient_stores` pass ([`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs"), the correlation energy's adjoint (h̄, Λ, X) entering as a caller's extra MO adjoint, the store `n_aux × n_mo × n_mo` when it is given | The gradient is linear in every density; the energy's adjoint is one more MO-basis density on the same derivative integrals, so no second pass and no new kernel |
+| The functional | The energy as a function of (h, B, c) in the MO basis of the orbitals taken as they are, ε rebuilt from (h, B, γ) at every point ("The functional E(h, B, c)") | One reverse pass reaches every input; the pseudocanonical conditions are the Lagrangian's, not the functional's, since SC and PC are not invariant to an inactive rotation |
+| The Z-vector | `fb_mcscf::zvector::BlockTenants::solve`, one column, its orbital, CI and rotation right-hand sides in the energy's rows ("The Z-vector's right-hand sides"); with dynamic weights its `Dynamic` term in the gradient's orientation | The solve that takes all three kinds of rows and the weights' rank-`nroots` term; the single solve takes an orbital right-hand side alone |
+| A QD state | The functional E[W] = Σ_MN W_MN H_MN at W = u_K u_Kᵀ, linear in W, its trace 1 for a state and 0 for a coupling ("The QD functional and its Lagrangian") | u_K is an eigenvector of a symmetric matrix and needs no multiplier; the coupling's numerator is the same Lagrangian at W^PQ |
+| Dynamic weights | Twice: through the CASSCF's condition (the solve's `Dynamic` term, u) and explicitly through γ_SA in ε and f^SA (q); the rest the fixed-weight Lagrangian at the converged weights for the mix ρ + q + u ("Dynamic weights") | Derived below; both are rank `nroots` |
+| The coupling | d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2, three Z-vectors a pair, one derivative pass over their sum or three apart (`[nac] pieces`) | The pieces are reported apart only when asked; the fold's one solve is not ported |
+| What is ported | The reverse halves alone: no forward tangent, Hessian-vector product, intersection, several-W solve, fold or `[optimize]` | The Hessian's milestone builds the tangents and products (#3341); the rest has no consumer |
+| References | Generated and committed, never recomputed in a test: at fixed weights the `cpp-final` goldens, carried; at dynamic weights and open shells, differences of this tree's own `[nevpt2]` energy | [`testing.md`](testing.md), "Finite-difference references are generated, not recomputed" |
+
+## The module and its edges
+
+`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing, as the
+energy's modules do ([`nevpt2.md`](nevpt2.md), "The module and its
+edges"). The gradient adds:
+
+- **`sc_adjoint`** (#3314, #3318, #3324) and **`pc_adjoint`** (#3319,
+  #3321, #3325): the class walks backwards, each einsum's adjoint the same
+  einsum with the output and an operand swapping roles, onto `EnergyBars`
+  (a bar a field of `EnergyInputs`) and Λ; SC-QD's and PC-QD's couplings
+  backwards at H̄ = W.
+- **`integrals`' adjoints** (#3312): h2e's, each slab's and the MO
+  blocks', each adding onto Λ.
+- **`adjoint`** (#3323): the functional E(h, B, c), its builders and their
+  reverse pass, the orbital source term; **`qd_adjoint`** (#3328), E[W]'s.
+- **`zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
+- **`lagrangian`** (#3326, #3329, #3331): the Lagrangians, their
+  Z-vectors and the symmetry gate, at fixed and dynamic weights.
+- **`nac`** (#3317, #3332, #3336): the PT2 transition density and the
+  coupling's three functionals.
+
+What it reads of other crates and modules: `fb_ci::rdm`'s adjoints of
+`rdm3` (#3311) and `trans_rdm3` (#3313); `fb_mcscf::zvector`'s block
+solve; `fb_mcscf::gradient`'s Lagrangian with a caller's extra MO adjoint
+(#3316) and a symmetric combination of transition functionals over pairs
+(#3320); `fb_mcscf::nac`'s combination Σ T_MN d_MN with a caller's density
+D^X (#3322); `fb_mcscf::dynamic_weights`' W′ and `fb_mcscf::dynamic_response`'s
+per-root Z-vectors. `fb-steps` holds `nevpt2_response` and `nevpt2_nac`
+("Steps").
+
+## The equations
+
+### Conventions
+
+The energy's ([`nevpt2.md`](nevpt2.md), "Conventions and layouts") and the
+CASSCF gradient's ([`casscf_gradient.md`](casscf_gradient.md),
+"Conventions"): C's columns core (i, j), active (t, u, v, w), virtual (a,
+b); the packed pairs x_pq, p > q, κ_pq = x_pq, κ_qp = −x_pq; B^L the
+fitted three-index integrals in the MO basis, (pq|rs) = Σ_L B^L_pq B^L_rs;
+the RDMs spin-summed. Every adjoint is a raw partial derivative at fixed
+everything else: h̄ = ∂E/∂h_MO (`n_mo²`), Λ_L = ∂E/∂B^L
+(`n_aux × n_mo × n_mo`), y = ∂E/∂c at fixed (h, B), unprojected. Every
+gradient is `n_atom × 3`, hartree/bohr.
+
+### The functional E(h, B, c)
+
+Everything the class walks read is built from (h, B) in the MO basis of
+the orbitals and the CI vector c (`nevpt2.tex`, "The energy as a function
+of (h, B, C, c)"):
+
+```text
+F^I_pq = h_pq + Σ_j [2 (pq|jj) − (pj|jq)]
+ε_p    = F^I_pp + Σ_tu γ_tu [(pp|tu) − ½ (pt|up)]          p core or virtual
+h1e = F^I_tu,  h1e_v_si = F^I_ti,  h1e_v_sir = F^I_ai,  h1e_v_sr = F^I_at − Σ_u (au|ut)
+```
+
+h2e and the slabs are the energy's maps of B's blocks, and dm3, f3ca and
+f3ac `rdm3`'s over (tu|vw). Three choices fix what is differentiated:
+
+- **The orbitals are taken as they are.** ε is the generalized Fock's
+  diagonal, never re-canonicalized: on the step's canonical orbitals it is
+  their eigenvalues, and off them it is not. SC and PC are not invariant
+  to a core–core or virtual–virtual rotation, so the pseudocanonical
+  conditions f_ij = f_ab = 0 belong to the Lagrangian ("The inactive
+  multipliers z^c").
+- **ε moves with γ.** It is rebuilt from (h, B, γ) at every point, never
+  an input, so its bar reaches γ, and so y, and (h, B). A check whose two
+  sides both held ε fixed would differentiate another functional and
+  agree.
+- **dm1 and dm2 are traces of dm3**, dm2[p,q,r,s] = Σ_t dm3[p,q,r,s,t,t] / N
+  and dm1 the same of dm2 (`nevpt2.tex` eq. `traces`), equal to
+  `rdm12`'s to rounding on an N-electron vector. Their bars fold into dm3's
+  by the trace's adjoint, so y is `rdm3`'s adjoint alone: no sigma vector
+  and no symmetry of a 2-RDM's bar is assumed.
+
+Beyond the energy's five MO blocks the builders read **B_cc whole** and
+**B_vv's diagonal**; nothing reads B_vv off it.
+
+### The reverse pass and the orbital source term
+
+The walk's bars go onto `EnergyBars` and, through each slab's adjoint,
+onto Λ; then each builder is run backwards, the last first: the orbital
+energies and F^I's blocks onto the blocks', B_cc's, B_vv's diagonal's and
+γ's bars; dm1 and dm2 into dm3; `rdm3`'s adjoint onto y and (tu|vw)'s bar,
+and (tu|vw)'s builder onto B_aa's; the integrals' adjoints onto Λ, **B_cc's
+bar onto Λ's core–core corner whole**; h̄ the F^I blocks' and the orbital
+energies' bars at C^T h C's corners. h̄ and each Λ_L are symmetrized last,
+(Λ_L + Λ_Lᵀ) / 2, since h and B^L are symmetric and every reader takes them
+so. A builder's adjoint is its einsum's, the output and an operand swapping
+roles, so no derivative is written by hand; a trace is an einsum with a δ
+operand that takes no bar.
+
+Along C → C (1 + θ) any functional of (h, B) with symmetric adjoints moves
+by Σ θ_xy X_xy (`nevpt2.tex` eqs. `X`, `Xao`):
+
+```text
+X = 2 h h̄ + 2 Σ_L B^L Λ_L          A = X − Xᵀ,   dE = Σ_{p>q} κ_pq A_pq along C exp(κ)
+```
+
+X needs B^L_xq with x any orbital, formed without the full-range B by an
+AO half-transform: Λ̃_q = Λ_q Cᵀ per q (one strided-batched gemm), D =
+B_AOᵀ Λ̃ with B_AO read as an `(n_aux n_ao) × n_ao` matrix by its symmetry
+in the pair, and X = 2 Cᵀ D + 2 h h̄. Every block of A has a reader: the
+non-redundant blocks the Z-vector, core–core and virtual–virtual z^c,
+active–active the gauge identity, which the gate checks.
+
+### The inactive multipliers z^c
+
+L = E + ⟨z^c, f⟩, f the generalized Fock over D = 2 on the core diagonal
+and γ on the active block (γ_SA = Σ_r w_r γ_r for a state average, whose
+core and virtuals are canonical over f^SA). Along κ_pq within one inactive
+space f_pq and f_qp move by κ_pq (ε_p − ε_q) and nothing else f reads
+moves at first order, so stationarity is one division a pair
+(`nevpt2.tex` eq. `zc`, Park 2019 Eqs. 56–57):
+
+```text
+z_pq = z_qp = −A_pq / (2 (ε_p − ε_q))       p ≠ q, both core or both virtual
+```
+
+⟨z, f⟩ the full Frobenius sum, A the functional's. It takes A and ε and
+nothing else, so it is SC's, PC's and QD's alike. **The degenerate-pair
+rule**, under a gap of **1e-6 Eh**:
+
+- |A_pq| above **1e-8**: refused, `Numerical`, naming both orbitals, the
+  gap and |A|. SC's z grows as the inverse gap there, with no limit.
+- |A_pq| at or under A's rounding bound, **n_mo² unit roundoffs of A's
+  largest element**: z = 0. A pair across irreps, or at a symmetric point,
+  where A carries no ratio.
+- Otherwise the division. PC's A vanishes with the gap, A_pq = (ε_p − ε_q)
+  K_pq with K_pq finite, so its z has the limit −K_pq / 2, and dropping it
+  would be an error of O(z) in the gradient, not of O(gap)
+  (#974's measurements, in `cpp-final:src/nevpt2/gradient/README.md`).
+
+**Φ = ⟨z, f⟩'s adjoints**, at fixed z, with g_L = Σ B^L_rs D_rs and
+w_L = Σ B^L_pq z_pq, B in the MO basis whole (z spans the virtual block,
+which nothing else reads off its diagonal):
+
+```text
+Φ    = ⟨z, h⟩ + Σ_L w_L g_L − ½ Σ_L tr(z B^L D B^L)
+h̄^Φ  = z          Λ^Φ_L = z g_L + D w_L − ½ (z B^L D + D B^L z)
+𝒲    = ∂Φ/∂γ = Σ_L w_L B^L_aa − ½ Σ_L (B^L z B^L)_aa
+y^c_r = w_r Σ_tu (𝒲 + 𝒲ᵀ)_tu E_tu c_r
+X^Φ, A^Φ by the source term above
+```
+
+y^c is raw, as y is: one sigma of a one-body operator, no two-electron
+part, batched over the roots and each scaled by w_r, so spin-free and in
+each root's sector. One root is weight 1.
+
+### The single-state Lagrangian
+
+On a converged one-root CASSCF (`nevpt2.tex` eq. `L`):
+
+```text
+L = E_cas + E_corr + Z · g_orb + z · g_ci + ⟨z^c, f⟩        g_ci = 2 (H₀ − E) c
+```
+
+E_corr's adjoint and Φ's add field by field: h̄, Λ, X, A and y + y^c. Then
+the Z-vector (below), the gate, and one derivative pass with (Z, z) as the
+Lagrangian's multipliers and (h̄, Λ, X) of E_corr + Φ as its extra MO
+adjoint (`nevpt2.tex` eq. `total`): E_cas's and the multipliers' terms are
+the ones `fb_mcscf::gradient` builds at the root's mix, and the extra
+adjoint's are added to its densities and its store ("The derivative
+pass").
+
+### The Z-vector's right-hand sides
+
+`fb_mcscf::zvector::BlockTenants::solve` takes its right-hand sides **in
+the energy's rows** (its rustdoc, "The block solve"): over the packed pairs
+b_o; each root's CI rows b_c,r off every root, the form of
+`2 w_r Q H^x c_r`, Q = 1 − Σ_s c_s c_sᵀ; and a rotating pair's
+`2 (w_r − w_s) H^x_rs`. The solve's own rows are those over 2 w_r and
+2 (w_r − w_s), so a caller passes the raw derivatives of its functional
+and the solve does the division. For a functional F, each row is ∂F along
+its parameter:
+
+| Row | What the caller passes | The solve divides it into |
+|---|---|---|
+| Orbital, pair p > q | b_o = g_F + pack(A), g_F the orbital gradient of F's CASSCF part | b_o |
+| CI, root r | b_c,r = Q ȳ_r, ȳ_r = ∂(E_corr + Φ)/∂c_r raw | ȳ_r / (2 w_r), projected |
+| Rotation, r < s rotating | b_Θ,sr = τ_sr = c_sᵀ ȳ_r − c_rᵀ ȳ_s | t_sr = τ_sr / (2 (w_r − w_s)) |
+
+τ_sr is ∂F along c_r → c_r + θ c_s, c_s → c_s − θ c_r, the direction the
+energy's `2 (w_r − w_s) H^x_rs` is taken along. The multipliers come back
+in the solve's coordinates, z_c unweighted in PySCF's `gen_g_hop`
+coordinates, root r's CI row `(H₀ − E_r) z_c,r + P H′(z_o) c_r = −P ȳ_r /
+(2 w_r)`, and Θ for each rotating pair, which is what `fb_mcscf::gradient`'s
+Lagrangian takes, so nothing is mapped back.
+
+- **One root**, w = 1: b_o = g + pack(A), g the CASSCF's own gradient
+  (below its convergence, kept), and b_c = Q (y + y^c). The solve's row is
+  then the C++ tree's ½ (y + y^c) (`nevpt2.tex`, "Lagrangian, Z-vector,
+  gate and nuclear term": `zvector`'s CI row is half of eq. `cp`'s).
+- **A QD state** ("The QD functional and its Lagrangian"): b_o = g^ρ +
+  Σ ζ_sr g^(sr) + pack(A), b_c,r = Q ȳ_r every root, and τ on the rotating
+  pairs; the solve's rows are the C++ tree's ȳ_r / (2 w_r) and t
+  (`nevpt2.tex` eq. `qd-tau`).
+
+The tolerance is `[casscf] response_tolerance` on the true residual, the
+solve's unreduced check after it ([`casscf_gradient.md`](casscf_gradient.md),
+"The state-averaged Lagrangian"); a coupling's numerator scales it by its
+H_eff gap in [1e-2, 1] hartree, as the CASSCF coupling does. **A root of
+weight under 1e-8** (`ROTATION_WEIGHT_TOLERANCE`) has no CI row to divide
+into and is refused, `InvalidConfig` naming the weights, before the solve.
+
+### The symmetry gate
+
+L is stationary in every rotation, so its total X^L is symmetric in every
+block; its antisymmetric part
+
+```text
+A^L = 2 (F − Fᵀ)(γ + γ_z, Γ + Γ_z) + A^Z + A^corr + A^{z^c}
+```
+
+F the generalized Fock at the root's RDMs plus z's transition RDMs, A^Z =
+2 (F′ − F′ᵀ), F′ F's derivative along C (1 + ε κ(Z)) over every pair, the
+redundant ones included, by the five-point stencil at ±s, ±2s, max |s κ| =
+0.1, exact to the quotient's rounding since F is a polynomial of degree 4
+in C. **A block past 1e-8 is refused**, `Numerical`, naming it: on the
+non-redundant pairs A^L is the Z-vector's residual, on the inactive pairs
+z^c's, on the active pairs the gauge identity's, so a wrong factor names
+its block. For a QD state the CAS part is at the mix's RDMs plus ζ's, z's
+transition RDMs at the weights with Θ folded in, A^Z at the weighted RDMs.
+
+### The derivative pass
+
+`fb_mcscf::gradient`'s Lagrangian ([`casscf_gradient.md`](casscf_gradient.md),
+"The state-averaged Lagrangian", "A mix") with a caller's **extra MO
+adjoint** (h̄, Λ, X): the derivative of a functional E_x(h, B) at fixed C,
+whose terms join the pass's (`nevpt2.tex` eq. `grad`):
+
+```text
+D   += C h̄ Cᵀ                                  the one-electron density
+W   += ½ C sym(X) Cᵀ                           the energy-weighted density
+S⁰_Q,xy += −½ Λ_Q,xy    every x, y               the store, at scale −1 against T over C on both sides
+```
+
+The store's rule ([`casscf_gradient.md`](casscf_gradient.md), "The store
+and the pairs") at s = −1: a term s ⟨T, S⁰⟩ with S⁰ self-adjoint in the
+pair has the derivative 2 s ⟨S⁰, dT⟩, so ⟨Λ, dB⟩ is S⁰ = −½ Λ, its Γ and
+metric weight the store's own; Λ symmetric a row is what the rule asks.
+**The store is then `n_aux × n_mo × n_mo`**, rows over every orbital, its
+partner T the unfitted pairs over C on both sides; the CASSCF's own rows
+are its occupied block, unchanged. With no extra adjoint nothing changes.
+The metric's part is symmetric in the aux pair because every NEVPT2
+quantity is built from (pq|rs), invariant to a rotation of the aux index.
+One pass, whatever the case.
+
+### The QD functional and its Lagrangian
+
+For any symmetric n × n W over the roots (`nevpt2.tex` eq. `EW`):
+
+```text
+E[W] = Σ_MN W_MN H_MN = Σ_M ρ_M E_M + Σ_MN W_MN C_MN        ρ = diag W
+```
+
+state K's energy at W = u_K u_Kᵀ, u_K H_eff's eigenvector (signed largest
+component positive). Against a symmetric W the couplings' symmetrization
+drops out, so the unsymmetrized C is differentiated. **The functional
+mirrors E(h, B, c)'s over the shared orbitals**: one set of builders, ε
+the **state-averaged** Fock's diagonal with γ_SA = Σ_r w_r γ_r rebuilt
+from the roots at every point, each root's own dm3 with its f3s, each
+ordered pair's transition dm3. **The reverse pass**: the QD walk at H̄ = W,
+each transition pair's bars through the traces' adjoint and the transition
+`rdm3`'s adjoint onto ȳ_bra and ȳ_ket (SC a pair at a time, PC every pair
+after its walk); the shared builders backwards, γ̄_SA collecting in the
+shared dm1 bar; each root's own dm1 bar taking w_r γ̄_SA, so **every root
+carries ε's share through γ_SA**, its W_rr zero or not; then h̄, Λ, X, A as
+one root's. γ̄_SA is returned, with ⟨γ̄_SA, γ_r⟩ a root.
+
+The Lagrangian (`nevpt2.tex` eq. `qdL`):
+
+```text
+L = E[W] + Z · g_SA + Σ_r 2 w_r z_r · (H − E_r) c_r
+    + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩
+```
+
+z^c over E[W]'s A and f^SA's ε, Φ^SA's adjoint at the weights, the two
+summed, then from the summed raw ȳ (`nevpt2.tex` eq. `qd-tau`):
+
+- **τ_sr = c_sᵀ ȳ_r − c_rᵀ ȳ_s**, the derivative along the pair's rotation;
+- **a pair of equal weights** (within `ROTATION_WEIGHT_TOLERANCE` of the
+  larger) is no parameter of E_SA, so ⟨c_s|H|c_r⟩ = 0 takes its own
+  multiplier, **ζ_sr = −τ_sr / (E_s − E_r)**; its terms are ζ_sr g^(sr),
+  the orbital gradient of ⟨c_s|H|c_r⟩ (the core off), in b_o, and the
+  Hellmann–Feynman term of Σ ζ_sr ⟨c_s|H|c_r⟩, a symmetric combination of
+  transition functionals at ω = 0 in the same derivative pass;
+- **a pair of unequal weights** is a rotation row, b_Θ,sr = τ_sr.
+
+Two CASSCF roots under **1e-8 hartree** apart that ζ divides by are refused,
+`Numerical`, naming both: the state gradient does not exist at a degenerate
+reference pair, SC's diverging and PC's depending on the direction of
+approach (#892's measurements, in
+`cpp-final:src/nevpt2/gradient/README.md`). A QD state within 1e-8 of
+another is refused likewise: u_K has no derivative there.
+
+**The W form.** Everything in L is linear in W but the core energy, which
+Σ_M ρ_M E_M carries at tr W. The derivative pass takes the mix ρ = diag W
+at ω = tr W: **tr W 1** (a state, ρ_r = u_rK² ≥ 0) or **0** (a coupling's
+W^PQ, the core off). g^ρ is the Fock's gradient at the ρ-weighted RDMs,
+affine in them, its core part ω times. A W of any other trace, not n²
+long, not symmetric to 1e-12 or not finite is refused, `InvalidConfig`.
+So G(W₁ + W₂) = G(W₁) + G(W₂) over the traces taken.
+
+### Dynamic weights
+
+With `[casscf] dynamic_weights_beta` the weights are w(E_cas), sech² of
+the CASSCF roots' energies ([`casscf.md`](casscf.md), "Dynamic weights"),
+W′_rs = ∂w_r/∂E_s, each row and column summing to 0, not symmetric. The
+QD energy E_K = F(x, R, w) reads them **twice**: through the CASSCF's
+condition, which fixes the orbitals at the weights, and **explicitly**,
+through γ_SA = Σ_r w_r γ_r in ε and in f^SA, whose pseudocanonical
+conditions hold over the weights' Fock.
+
+**The explicit derivative.** At fixed weights, the inactive rotations are
+eliminated by z^c, so the reduced functional F = E[W] + Φ^SA is stationary
+in them and its total derivative in w_r at fixed orbitals, CI and geometry
+is the partial of the Lagrangian's two explicit readers:
+
+```text
+p_r = ∂(E[W] + Φ^SA)/∂w_r = ⟨γ̄_SA + 𝒲, γ_r⟩
+```
+
+γ̄_SA E[W]'s shared dm1 bar ("The QD functional and its Lagrangian") and
+𝒲 = ∂Φ/∂γ ("The inactive multipliers z^c"), a Frobenius dot each. E_r
+(the CASSCF energies in Σ ρ_r E_r) read no weight, and the multipliers'
+CI and rotation terms carry (H − E_r) c_r and ⟨c_s|H|c_r⟩, zero at the
+solution with every derivative in w.
+
+**The CASSCF's condition.** As [`casscf_gradient.md`](casscf_gradient.md),
+"Dynamic weights", has it, with x the CASSCF's parameters (the
+non-redundant rotations, the CI, the rotations among the roots), G = [g_r]
+the roots' gradients over them and J the fixed-weight operator of the
+block solve (the CASSCF's electronic Hessian; `nevpt2.tex` eq. `cp`),
+the orbitals satisfy Σ_r w_r(E(x, R)) g_r(x, R) = 0 and
+
+```text
+(J + G W′ Gᵀ) ẋ = −(Σ_r w_r ∂_R g_r + G W′ ∂_R E)        dE_s/dR = ∂_R E_s + g_s · ẋ
+```
+
+**The derivation.** With b = ∂_x F at fixed weights, the right-hand side
+of the table above,
+
+```text
+dE_K/dR = ∂_R F + b · ẋ + Σ_r p_r dw_r/dR
+        = ∂_R F + b · ẋ + Σ_rs p_r W′_rs (∂_R E_s + g_s · ẋ)
+        = ∂_R F̃ + b̃ · ẋ,        F̃ = F + Σ_s q_s E_s,   q = W′ᵀ p,   b̃ = b + G q
+```
+
+So the explicit weights are the functional F̃ at fixed weights:
+**q_s = Σ_r W′_rs p_r**, Σ_s q_s E_s added to the functional. That is the
+CASSCF's dynamic gradient of a functional with right-hand side b̃, whose
+multipliers solve the transpose of the system above:
+
+```text
+(J + G W′ᵀ Gᵀ) z = −b̃            J z = −(b̃ + G u),   u = W′ᵀ Gᵀ z
+```
+
+and by Woodbury over the roots' Z-vectors z_r = −Y_r = −J⁻¹ g_r, which
+`fb_mcscf::dynamic_response` solves once a root, with M = GᵀY
+(symmetric, as the CASSCF gradient's) and λ₀ = −J⁻¹ b̃ the fixed-weight
+solve:
+
+```text
+(1 + M W′ᵀ) a = Gᵀ λ₀          z = λ₀ − Y W′ᵀ a          u = W′ᵀ a
+```
+
+an `nroots × nroots` LU on the host, a pivot at or under 1e-12 of the
+largest refused `Numerical` naming β. **This is the gradient's orientation,
+W′ᵀ**: the block solve's `Dynamic` term is the CP-CASSCF's, J + G W′ Gᵀ
+([`casscf_hessian.md`](casscf_hessian.md), "Dynamic weights": λ^x and z
+solve transposed systems), so the NEVPT2 Lagrangian asks the solve for the
+transposed term (#3331).
+
+**The result.** dE_K/dR is the fixed-weight Lagrangian at the converged
+weights of the functional
+
+```text
+F̃ + Σ_s u_s E_s = E^corr[W] + Φ^SA + Σ_s (ρ_s + q_s + u_s) E_s
+```
+
+**the mix v = ρ + q + u** in Σ ρ_s E_s's place, its multipliers z, the
+extra adjoint E^corr[W] + Φ^SA's at the converged weights. q and u each sum
+to 0, W′'s rows and columns doing, so v sums to tr W and the core's
+switch ω is unchanged. In the solve's rows, q and u reach the orbital rows
+alone, b̃_o = b_o + Σ_s q_s g_s and the u term; z^c is unchanged.
+
+**Why the CI and rotation rows are unchanged.** G has no CI or rotation
+rows: at eigenvectors ∂E_s/∂c_s = 2 Q (H − E_s) c_s = 0 and E_s's
+derivative along a pair's rotation is 2 ⟨c_r|H|c_s⟩ = 0, so neither q's
+Σ q_s E_s nor the G W′ᵀ Gᵀ term adds to them; and p is a derivative in w at
+fixed c, which leaves ∂F/∂c_r, ȳ_r, as it is at the converged weights. So
+the weights reach the CI only through the orbitals, and b_c and b_Θ are the
+fixed-weight ones. Nor do they reach z^c: E_s is invariant to an inactive
+rotation, so q and u add nothing to A's inactive blocks. Every pair of
+roots of distinct energies has distinct weights, so at dynamic weights τ
+goes to the rotation rows and ζ is zero but for weights within
+`ROTATION_WEIGHT_TOLERANCE`.
+
+With W′ = 0 q and u vanish and this is the fixed-weight Lagrangian. The gate is taken at the mix v.
+
+### The coupling
+
+With Ψ̃_P = Σ_M (|M⟩ + |Ψ⁽¹⁾_M⟩) R_MP, R H_eff's eigenvectors over the
+CASSCF roots (`nevpt2.tex`, "The derivative coupling"; Park 2020 Eqs.
+45–50):
+
+```text
+d_PQ  = ⟨Ψ_P|∇Ψ_Q⟩ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2
+h_PQ  = R_Pᵀ (∇H_eff) R_Q = G(W^PQ)          W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ),  tr W^PQ = 0
+T^PQ  = ½ (R_P R_Qᵀ − R_Q R_Pᵀ)
+d^CAS = Σ_MN T^PQ_MN ⟨M|∇N⟩                   d^PT2 = Σ_xy D^PT2_xy ⟨φ_x|∇φ_y⟩
+D^PT2_xy = Σ_MN T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩
+```
+
+- **h_PQ** is the W form at W^PQ, the core off; its Z-vector at the
+  gap-scaled tolerance. **d^NEV** = h_PQ / (E_Q − E_P) is R's own
+  derivative.
+- **d^CAS** is `fb_mcscf::nac`'s combination at T^PQ: the pairs'
+  numerators as one symmetric combination of transition functionals at
+  Σ_{M<N} 2 T_MN / (E_N − E_M) (γ^(MN), Γ^(MN)), one Z-vector, plus the
+  CSF term ½ G[Dᵀ − D] at D = C_a γ^T C_aᵀ, γ^T = Σ T_MN γ^(MN).
+- **d^PT2**: Ψ⁽¹⁾_M lies outside the active space, so ∇ reaches it only
+  through |N⟩'s orbitals. It is the combination at T = 0 with the caller's
+  density D^X = D^PT2: its basis motion ½ G[C (D^Xᵀ − D^X) Cᵀ] and its
+  orbitals' response, D^X − D^Xᵀ in A's place in the orbital right-hand
+  side, no CI or rotation rows. **D^PT2** is nonzero on (t, i), (a, t) and
+  (a, i) alone, one class each (Si, Sr, Sir), from the T-weighted
+  transition dm1 and dm2 and the amplitudes the QD walk hands over: SC one
+  more walk of the Sr, Si and Sir slabs, PC two einsums a state and class
+  and no slab (`nevpt2.tex`, "The PT2 transition density"). T is checked
+  antisymmetric to 1e-12 of its largest element.
+- **Three Z-vectors a pair**: h_PQ's, d^CAS's and d^PT2's, each its own
+  right-hand side, so the pieces can be reported apart. The derivative
+  pass is one over their sum by the options' coefficients, or three with
+  `[nac] pieces`. The fold's one solve (Park 2020 Eqs. 51–52) is not
+  ported.
+- **The options** are the CASSCF coupling's, `mult_ediff` and `use_etfs`,
+  ΔE = E_Q − E_P, csf the CSF part of d^CAS plus d^PT2's basis motion:
+
+| `mult_ediff` | `use_etfs` | The total |
+|---|---|---|
+| false | false | h_PQ / ΔE + d^CAS + d^PT2 (the default) |
+| false | true | h_PQ / ΔE + d^CAS + d^PT2 − csf |
+| true | false | h_PQ + ΔE (d^CAS + d^PT2) |
+| true | true | h_PQ + ΔE (d^CAS + d^PT2 − csf) |
+
+  Without `mult_ediff` an H_eff gap under 1e-10 hartree is `Unsupported`;
+  QD states within 1e-8, and two CASSCF roots within 1e-8 that T^PQ
+  couples, are refused, `Numerical`, naming them.
+- **Bra P, ket Q**: d_PQ = −d_QP, h_PQ = h_QP. d_PQ changes sign with the
+  CI phases as R carries them, s_m(P) s_m(Q), m(P) the index of R_P's
+  largest component; nothing fixes a phase.
+
+**Dynamically weighted.** Each functional takes the dynamic weights
+through its own right-hand side. **h_PQ** is the dynamically weighted W
+form at W^PQ: q and u, the mix ρ + q + u summing to 0. **d^CAS and
+d^PT2** take u alone, by the CASSCF coupling's dynamically weighted path
+at their own right-hand sides ([`casscf_gradient.md`](casscf_gradient.md),
+"Dynamic weights"): neither reads the weights but through the orbitals.
+D^PT2 depends on the weights through ε over γ_SA, but it multiplies
+⟨φ_x|∇φ_y⟩ and is not differentiated, so the weights reach d^PT2 only
+through the orbitals' response, which u carries; no q.
+
+## Frozen core
+
+The gradients take `[nevpt2] frozen_core` ([`nevpt2.md`](nevpt2.md),
+"Frozen core"); the coupling refuses it. **The split is by reader**: the
+builders (F^I's blocks, d, g, ε) run over the whole core, so h1e, every
+`h1e_v_*` value and ε are the all-electron ones; the class walk reads the
+correlated frame, the MO blocks from the first unfrozen column, e_core,
+`h1e_v_si` and `h1e_v_sir` over the correlated core. **The reverse pass is
+that split backwards**: the walk's bars land at the correlated offsets of
+the builders' (the frozen columns' bars zero), and its Λ, `n_aux (n_mo −
+n_f)²`, is added at the whole Λ's corner (n_f, n_f). From there h̄, Λ, X, A
+and ε are the whole frame's. **z^c is unchanged and covers the new
+pairs**: the core is canonicalized whole and then frozen, so f_ij = 0 holds
+over every core pair; a frozen–correlated pair has A ≠ 0 (its rotation
+moves an orbital into or out of the classes) and takes the division as it
+is, a frozen–frozen pair A = 0 to rounding. Nothing else changes: the
+frozen core reaches the Z-vector, the gate and the pass through A, h̄, Λ, X
+and y alone.
+
+## Open shells
+
+Every statement above is over spin-summed RDMs and spin-free operators:
+`rdm3`'s and `trans_rdm3`'s adjoints take any N_α and N_β (#3311, #3313),
+y^c is a sigma of the spin-summed E_tu, f and ε are the spin-summed Fock's,
+the CSF matrix and D^PT2 are spin-summed one-particle densities, and the
+CASSCF's Lagrangian and its Z-vector already take an open-shell state
+average ([`casscf_gradient.md`](casscf_gradient.md), "Config": an ROHF
+start is taken). **Nothing in the equations changes.** What the C++ path
+assumed and this one does not: its step refused N_α ≠ N_β, and every
+footprint and sigma there was over one string set. Each root is the
+M_S = S component of its multiplet, all of one spin. The open-shell
+references, a doublet's state-specific and QD gradients and two doublet
+states' coupling, are differences of this tree's own energy, the only
+check the open-shell path has (#3335, #3337).
+
+## Steps
+
+After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
+
+```text
+one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_gradient ─ casscf_gradient
+a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_gradient ─ nevpt2_nac
+```
+
+`nevpt2_response` takes `casscf_response`'s place, which the plan does not
+hold beside it, and **no `nevpt2` energy step is planned**: the adjoint's
+forward pass is the energy, and E_corr, H_eff and its eigenvectors are its
+own.
+
+| Step | What it does | Its `Output` | Built by |
+|---|---|---|---|
+| `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2 | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336 |
+| `casscf_df_gradient` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces` | As the CASSCF gradient's; of a coupling each piece's | #3316, #3327, #3330, #3334 |
+| `casscf_gradient` | A host step, unchanged | The gradient, its terms | #3327 |
+| `nevpt2_nac` | A host step: the one-electron, metric and CSF terms, summed by the options | The total, with `pieces` h_PQ, d^CAS, d^PT2 and csf | #3334 |
+
+## Config
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[nevpt2]` with `[gradient]` | | The SC- or PC-NEVPT2 gradient (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[gradient] root` of a state average, at fixed or dynamic weights; `frozen_core` taken |
+| `[gradient] root` | 0 | Without `quasi_degenerate`, 0 alone; with it, the QD state K, H_eff's eigenvalues ascending; past the last is `InvalidConfig` naming the key |
+| `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket |
+| `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
+| `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |
+| `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's |
+
+**Refused when the config is read**, each `InvalidConfig` naming the keys:
+`[gradient]` or `[nac]` beside `[nevpt2]` over a `[casci]`; `[gradient]`
+beside `[nevpt2]` over a `[casscf]` of two or more roots without
+`quasi_degenerate` (the state-specific gradient of a state average's root:
+its reference is the QD gradient); `[gradient] root` other than 0 without
+`quasi_degenerate`; `[nac]` beside `[nevpt2]` without `quasi_degenerate`;
+`[nac]` with `frozen_core`; `[nac]` beside `[gradient]`; and the energy's
+own refusals ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
+`contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the
+gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
+H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic
+weights `dynamic_weights_beta`, `weights`, `mix` and each solve's residual.
+`nac.json` holds `states`, the eigenvalues and R, the gaps, `max_zeta`,
+each solve's residual, and with `pieces` the four pieces. Each file and its
+load are [`step_files.md`](step_files.md)'s, added by the step's issue.
+
+## What it holds
+
+In doubles, beside the energy's ([`nevpt2.md`](nevpt2.md), "Where it runs
+and what it holds") and the CASSCF gradient's
+([`casscf_gradient.md`](casscf_gradient.md), "What it holds"), each a
+function of the counts declared in `mem_budget`'s scratch layout:
+
+| Step | On gpu0 | On the host |
+|---|---|---|
+| `nevpt2_response` | B in the MO basis whole, `n_aux n_mo²`, and Λ, `n_aux n_mo²` (with a frozen core the walk's frame's too), Λ̃ for X, `n_aux n_ao n_mo`; the MO blocks' bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; `rdm3`'s adjoint's scratch; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's; Λ read back for the pass |
+| `casscf_df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
+
+**The same departure as the energy's from [`memory.md`](memory.md),
+"Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
+gpu0, as the energy's MO blocks are; the slabs are never held whole.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"). The references are
+generated and committed, never recomputed in a test: at fixed weights the
+`cpp-final` goldens carried unedited (`mcscf/gpu/tests/data/README.md`'s
+`nevpt2_gradient/` and `qd_nevpt2_gradient/`, #3308; `qd_nevpt2_nac/`,
+#3309), Richardson differences of re-converged energies and the brute-force
+first-order wave functions; at dynamic weights and open shells, differences
+of this tree's own `[nevpt2]` energy (#3310, #3335, #3337). **A gradient is
+held to 1e-6 hartree/bohr**, not to the references' error bars, at most
+1e-7: the oracle is a difference of energies each converged to about
+1e-10, which over the finest step, 2.5e-4 bohr, is up to 2e-7, and 1e-6
+keeps a factor over that.
+
+| Held | Against | Bar | Why |
+|---|---|---|---|
+| Every adjoint (the RDMs', each class walk's, E(h, B, c)'s, E[W]'s, Φ's), ⟨bars, direction⟩ | the five-point difference of its forward along the direction | 1e-7 relative to the largest term | the difference's truncation and rounding |
+| The DF adjoints, the transition `rdm3`'s, (tu\|vw)'s bar | duality against the forward | 1e-12 relative | exact in arithmetic, linear or bilinear |
+| A walk in batches, an adjoint in tiles | whole | 1e-13 | the same sums |
+| z^c's stationarity; ∂E[W]/∂w_r against ⟨γ̄_SA, γ_r⟩ | the five-point difference | 1e-8 | the difference's truncation |
+| Each Lagrangian's stationarity (orbital, CI, root-pair directions, and the weights moving with the energies at dynamic weights) | zero | 1e-7 of the source's norm | the Z-vector's tolerance through the difference |
+| The gate's six blocks | zero | 1e-8 | the Z-vector's 1e-10 through ‖∂g‖ |
+| The extra adjoint's part of a gradient | the difference of its closed form | 1e-7 hartree/bohr | the difference's error at h = 5e-3 |
+| The single-state SC and PC gradients from the config, every component | the carried Richardson values | 1e-6 hartree/bohr | above |
+| Each QD state's, fixed weights; dynamic weights; open shells | the carried differences; #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
+| The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3337's | max(1e-6, twice the error bar), up to s_P s_Q | above |
+| `pieces = false` | the sum of the pieces | 1e-8 | three solves' tolerances |
+| d_PQ = −d_QP, every piece | itself | 1e-10 of its norm | the passes' sums |
+| q and u | their sums | 1e-12 | W′'s rows and columns |
+| At W′ = 0 | the fixed-weight result | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |
+| Every gradient's sum over atoms | zero | 1e-8 | translation invariance |
+| With q and u dropped at β = 10 | the dynamic reference | misses the bar | the correction is what the case tests |
+
+## What a run measured
+
+The steps' wall time by stage (the adjoint's class walks, the RDM
+adjoints, the Z-vector, the derivative pass) for the SC and PC
+state-specific gradient, a QD state's, a dynamically weighted one and a
+coupling, with the peak device memory against each footprint: filled by
+#3338, all on CUDA on one card.
+
+## Where each piece is built
+
+| Piece | Issue |
+|---|---|
+| This page | #3307 |
+| The single-state and QD gradient references, carried | #3308 |
+| The coupling's references, carried | #3309 |
+| The dynamically weighted references | #3310 |
+| `rdm3`'s adjoint | #3311 |
+| The density-fitted adjoints onto Λ | #3312 |
+| `trans_rdm3`'s adjoint | #3313 |
+| SC's reverse: the einsum's adjoint, the slab reverse, Sijrs, Sijr, Srsi, Srs, Sij | #3314 |
+| z^c and Φ's adjoint | #3315 |
+| A caller's extra MO adjoint in the derivative pass | #3316 |
+| The PT2 transition density | #3317 |
+| SC's reverse: Sir, Sr, Si and the Dyall sweep | #3318 |
+| PC's reverse: the class solve's adjoint, Sijr, Srsi, Srs, Sij | #3319 |
+| ζ and t, and a symmetric combination of transition functionals | #3320 |
+| PC's reverse: Sir, Sr, Si, the floor and the kept span's rotation | #3321 |
+| The combination Σ T_MN d_MN with a caller's D^X | #3322 |
+| E(h, B, c), the builders backwards, the frozen core | #3323 |
+| SC-QD's couplings backwards | #3324 |
+| PC-QD's couplings backwards | #3325 |
+| The single-state Lagrangian, its Z-vector and gate | #3326 |
+| `[nevpt2]` with `[gradient]`, one root | #3327 |
+| E[W]'s adjoint | #3328 |
+| The QD Lagrangian in the W form | #3329 |
+| A QD state's gradient through the steps | #3330 |
+| Dynamic weights in the QD Lagrangian | #3331 |
+| The QD coupling's functionals | #3332 |
+| The dynamically weighted gradient through the steps | #3333 |
+| `[nevpt2]` with `[nac]` | #3334 |
+| Open shells: the gradients | #3335 |
+| The dynamically weighted coupling | #3336 |
+| Open shells: the coupling | #3337 |
+| "What a run measured" and the crate docs | #3338 |
+
+## Out of scope
+
+The forward tangents, the Hessian-vector products and the Hessian (#3341);
+conical intersections and their MECI search; the several-W solve; the
+fold; `[optimize]`; a W of trace other than 0 or 1; the frozen core in the
+coupling; the state-specific NEVPT2 gradient of a state average's root;
+any gradient over a `[casci]`; the conventional ERI; multi-GPU walks; a
+mixed-spin effective Hamiltonian.

@@ -73,14 +73,14 @@ and PySCF's conventions, the loop and its CI schedule, the CI-relaxed
 Hessian, the step over the generalized TRAH, what runs where, the config,
 the bars, and the issue that builds each piece.
 [`casscf_gradient.md`](casscf_gradient.md), the CASSCF gradient under
-`calculation = "casscf_gradient"` and the nonadiabatic coupling under
-`"casscf_nac"`, is written the same way: the functional every case is, the
+`[gradient]` beside `[casscf]` and the nonadiabatic coupling under
+`[nac]`, is written the same way: the functional every case is, the
 one store and its pairs, the state-averaged Lagrangian and its orbital
 response, the dynamic weights' correction, the coupling, the steps and
 what each holds, the config, the bars, the prototype that checked the
 store, and the issue that builds each piece.
 [`casscf_hessian.md`](casscf_hessian.md), the CASSCF Hessian under
-`calculation = "casscf_hessian"`, is written the same way: the 2n+1 form
+`[hessian]` beside `[casscf]`, is written the same way: the 2n+1 form
 at the gradient's z, E_xy and its store forms through the manager, the
 state-averaged terms, the root rotations per pair, the dynamic weights'
 W′ and W″ corrections, the steps and what each holds, the config, the
@@ -94,6 +94,16 @@ what each reads, SC against PC, the state-specific and the
 quasi-degenerate results, the frozen core, what it holds, the config,
 what the derivative milestones read, the bars, and the issue that builds
 each piece.
+[`nevpt2_gradient.md`](nevpt2_gradient.md), the SC- and PC-NEVPT2
+gradient under `[gradient]` beside `[nevpt2]`, of one root or of one
+QD-NEVPT2 state, and the QD-NEVPT2 coupling under `[nac]`, is written the
+same way: the functional E(h, B, c) and its reverse pass, the inactive
+multipliers z^c, the Lagrangians and the Z-vector's right-hand sides in the
+block solve's coordinates, the one derivative pass with the extra MO
+adjoint, the QD functional E[W], the dynamic weights' derivation, the
+coupling's three functionals, the frozen core and open shells, the steps
+and what each holds, the config, the bars, and the issue that builds each
+piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by
