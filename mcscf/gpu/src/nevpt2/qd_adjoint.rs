@@ -101,7 +101,7 @@ const OWN_RUNS: usize = 10;
 
 /// The doubles of one root's own RDMs: dm1, dm2, dm3, f3ca and f3ac over
 /// `a` active orbitals.
-fn own_len(a: usize) -> usize {
+pub(super) fn own_len(a: usize) -> usize {
     a * a + a.pow(4) + 3 * a.pow(6)
 }
 
@@ -213,7 +213,7 @@ fn trace_spec(out: Field) -> &'static str {
 
 /// The ordered pairs (bra, ket), bra ≠ ket, of `n` roots in row-major
 /// order: the transition runs' order.
-fn off_diagonal(n: usize) -> impl Iterator<Item = (usize, usize)> {
+pub(super) fn off_diagonal(n: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..n * n)
         .map(move |k| (k / n, k % n))
         .filter(|(i, j)| i != j)
@@ -253,7 +253,7 @@ fn add(
 
 /// dm2 and dm1, dm3's traces `/ N`, into `dm12`'s head (`a²`, dm1) and
 /// tail (`a⁴`, dm2), over δ.
-fn traces(
+pub(super) fn traces(
     gpu: &GpuResources,
     (a, per_electron): (usize, f64),
     delta: Part<'_, f64>,
@@ -328,9 +328,9 @@ fn traces_adjoint(
 /// shared arrays, each root's own RDMs and each ordered pair's transition
 /// ones.
 pub struct QdBuilt<'a> {
-    built: Built<'a>,
-    rdms: Part<'a, f64>,
-    roots: usize,
+    pub(super) built: Built<'a>,
+    pub(super) rdms: Part<'a, f64>,
+    pub(super) roots: usize,
 }
 
 impl QdBuilt<'_> {

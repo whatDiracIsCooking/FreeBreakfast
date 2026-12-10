@@ -1,13 +1,18 @@
 //! `fb_mcscf::nevpt2::tangent` (tier 4): `builders_tangent`, the forward
 //! tangent of the functional E(h, B, c)'s builders and of f's inactive
-//! blocks, on `nevpt2_adjoint_device.rs`'s point: `casscf_fock.json`'s
-//! water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), 3 core and 17 virtual
-//! orbitals, at its converged orbitals with the correlated core (orbitals 1
-//! and 2) and the virtuals each mixed by a fixed random rotation
-//! (`MIXED_SEEDS`), the CI vector `fb_ci`'s solver's ground state over the
-//! host's integrals, its sign fixed by its largest element, all-electron.
-//! `n2_ccpvdz_cas44_casscf_df` commits no C, h_AO or AO B, so no (h, B, c)
-//! can be moved on it (the split of #3323). One plan of two steps, as
+//! blocks, and `qd_builders_tangent`, the same over a state average with
+//! its weight slot, on `nevpt2_adjoint_device.rs`'s point:
+//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), 3 core
+//! and 17 virtual orbitals, at its converged orbitals with the correlated
+//! core (orbitals 1 and 2) and the virtuals each mixed by a fixed random
+//! rotation (`MIXED_SEEDS`), the CI vectors `fb_ci`'s solver's two lowest
+//! roots over the host's integrals, each one's sign fixed by its largest
+//! element, all-electron; the single state is root 0, and the state
+//! averages (`AVERAGES`) take both at equal weights, 0.5 / 0.5, and at
+//! unequal ones, 0.6 / 0.4. `n2_ccpvdz_cas44_casscf_df`, `h6_631g_sa2`
+//! and `h2co_ccpvdz_sa2_weighted` commit no C, h_AO or AO B, so no
+//! (h, B, c) can be moved on them (the split of #3323). One plan of two
+//! steps, as
 //! `nevpt2_adjoint_device.rs`'s: one builds the manager's B, and a probe
 //! carries B and h to the orbitals on the host, solves the CASCI there and
 //! runs the builders and their tangent.
@@ -43,6 +48,30 @@
 //! - **Linearity**: the tangent along the sum of the two directions, a
 //!   third direction of the same call, against the sum of their tangents,
 //!   every element within 1e-12 of the output's largest.
+//!
+//! Over a state average every output is read as the walks and κ_oo read
+//! it (`qd_names`): the shared ones with γ_SA, ε_SA and f^SA's blocks, and
+//! each entry of `QdBuilt::pairs`, a root's own RDMs on the diagonal and a
+//! pair's transition dm1, dm2 and dm3 off it.
+//!
+//! - **The value's γ_SA is Σ_r w_r γ_r** of its roots' own dm1, and f^SA's
+//!   blocks the host's at it, within 1e-12 of the largest element.
+//! - **Each output's tangent against the five-point difference**, as for
+//!   one state, along the same two directions of (h, B) with every root's
+//!   vector moved by a random direction (raw, unnormalized), at each
+//!   average, within 1e-7 of `Σ_i |w_i ṫ_i|`; the outputs are again
+//!   polynomials of degree at most four in the step (γ_SA quadratic in the
+//!   roots), so the stencil is exact but for rounding.
+//! - **Along ẇ alone** (ḣ = Ḃ = ċ = 0, ẇ = `W_DOT`, summing to 0): every
+//!   output's tangent against half the difference of the value at w + ẇ
+//!   and w − ẇ, elementwise within 1e-9 of the larger of the two's largest
+//!   element. The builders are linear in w at fixed (h, B, c), so this
+//!   difference is exact in arithmetic, no approximation, and is taken in
+//!   the test; γ_SA's, ε_SA's and f^SA's are not empty.
+//! - **At one root of weight 1** the shared outputs are `builders_tangent`'s
+//!   and the root's own RDMs its dm1, dm2, dm3, f3ca and f3ac, the value's
+//!   and along the first two directions, within 1e-12 of the largest
+//!   element (the same calls, so bitwise in fact).
 
 #![allow(
     clippy::disallowed_macros,
@@ -74,7 +103,9 @@ use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::nevpt2::adjoint::{Functional, builders};
 use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::tangent::{Outputs, builders_tangent};
+use fb_mcscf::nevpt2::tangent::{
+    Outputs, QdOutputs, builders_tangent, qd_builders_tangent, qd_outputs_len,
+};
 
 mod common;
 
@@ -105,8 +136,17 @@ const TAKEN: fd::Taken = fd::Taken {
 const DIFFERENCE: f64 = 1e-7;
 /// Every ⟨w, value⟩ at the undisplaced point against the stored ones.
 const GUARD: f64 = 1e-10;
-/// The reference's one case.
+/// The reference's single-state case.
 const CASE: &str = "builders";
+/// The CASCI's roots the state averages take, root 0 the single state's.
+const ROOTS: usize = 2;
+/// The state averages, by their case in the reference.
+const AVERAGES: [(&str, [f64; ROOTS]); 2] = [("equal", [0.5, 0.5]), ("unequal", [0.6, 0.4])];
+/// The weight direction, summing to 0, of the check along ẇ alone.
+const W_DOT: [f64; ROOTS] = [0.25, -0.25];
+/// The tangent along ẇ alone against the difference of the value at
+/// w ± ẇ, relative to the larger of the two's largest element.
+const WEIGHT_BAR: f64 = 1e-9;
 
 /// The outputs read, in order.
 const NAMES: [&str; 20] = [
@@ -131,6 +171,42 @@ const NAMES: [&str; 20] = [
     "f_core",
     "f_virt",
 ];
+
+/// The state average's outputs read, in order, over `roots` roots: the
+/// shared ones, then each entry of `QdBuilt::pairs`, row-major, a root's
+/// own dm1, dm2, dm3, f3ca and f3ac on the diagonal and a pair's
+/// transition dm1, dm2 and dm3 off it.
+fn qd_names(roots: usize) -> Vec<String> {
+    let mut names: Vec<String> = [
+        "h1e",
+        "h2e",
+        "h1e_v_sr",
+        "h1e_v_si",
+        "h1e_v_sir",
+        "γ_SA",
+        "B_aa",
+        "B_ca",
+        "B_va",
+        "B_cv",
+        "B_vc",
+        "B_cc",
+        "B_vv's diagonal",
+        "ε_SA",
+        "f^SA_core",
+        "f^SA_virt",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for k in 0..roots * roots {
+        let (i, j) = (k / roots, k % roots);
+        let rdms: &[&str] = match i == j {
+            true => &["dm1", "dm2", "dm3", "f3ca", "f3ac"],
+            false => &["dm1", "dm2", "dm3"],
+        };
+        names.extend(rdms.iter().map(|r| format!("({i}, {j})'s {r}")));
+    }
+    names
+}
 
 /// A direction of (h, B, c): h symmetric `n_mo²`, each B_L symmetric over
 /// its orbital pair in B_MO's `[p][q][Q]` layout, and the CI vector's.
@@ -427,11 +503,15 @@ impl Step<Run> for EriS {
     }
 }
 
+/// Outputs read back, one array each.
+type Arrays = Vec<Vec<f64>>;
+
 /// The probe's buffers on gpu0, and what it read back.
 struct ProbeOutput {
     h_mo: DeviceBuf<f64>,
     b_mo: DeviceBuf<f64>,
-    vector: DeviceBuf<f64>,
+    /// The roots, `ROOTS × dim`, root 0 the single state's.
+    vectors: DeviceBuf<f64>,
     gamma: DeviceBuf<f64>,
     gamma2: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
@@ -462,6 +542,24 @@ struct ProbeOutput {
     deltas: Vec<Vec<f64>>,
     /// The projections at the stencil, by direction, at −2h, −h, h and 2h.
     stencil: Vec<[Vec<f64>; 4]>,
+    /// The state averages' value and tangents, every root's ċ a direction,
+    /// zeros a direction long, and the moved roots.
+    qd_value: DeviceBuf<f64>,
+    qd_tangents: DeviceBuf<f64>,
+    qd_c: DeviceBuf<f64>,
+    qd_zero: DeviceBuf<f64>,
+    qd_moved: DeviceBuf<f64>,
+    /// By case: the value's outputs by [`qd_names`], each direction's, and
+    /// the projections at the stencil.
+    qd_got: BTreeMap<String, Vec<Vec<f64>>>,
+    qd_tangents_got: BTreeMap<String, Vec<Vec<Vec<f64>>>>,
+    qd_stencil: BTreeMap<String, Vec<[Vec<f64>; 4]>>,
+    /// By case: the tangent along ẇ alone, and half the difference of the
+    /// value at w + ẇ and w − ẇ.
+    weight_tangent: BTreeMap<String, (Arrays, Arrays)>,
+    /// At one root of weight 1, the value and each direction: the shared
+    /// outputs by [`NAMES`], and the root's own dm1, dm2, dm3, f3ca, f3ac.
+    one_root: Vec<(Arrays, Arrays)>,
 }
 
 #[derive(Clone, Copy)]
@@ -530,6 +628,50 @@ fn outputs(
     out.push(o.built.epsilon().to_vec());
     for p in [o.f_core, o.f_virt] {
         out.push(download(gpu, &p, p.len(), staging)?);
+    }
+    Ok(out)
+}
+
+/// Every output of the state average `o` over `roots` roots by
+/// [`qd_names`], down.
+fn qd_outputs(
+    gpu: &GpuResources,
+    o: &QdOutputs<'_>,
+    roots: usize,
+    staging: &mut Option<PinnedBuf<f64>>,
+) -> Result<Vec<Vec<f64>>> {
+    let built = &o.shared.built;
+    let (inputs, blocks) = (built.inputs(), built.blocks());
+    let mut out = Vec::new();
+    for p in [
+        inputs.h1e,
+        inputs.h2e,
+        inputs.h1e_v_sr,
+        inputs.h1e_v_si,
+        inputs.h1e_v_sir,
+        inputs.dm1,
+        blocks.aa,
+        blocks.ca,
+        blocks.va,
+        blocks.cv,
+        blocks.vc,
+        built.b_cc(),
+        built.b_vv_diagonal(),
+    ] {
+        out.push(download(gpu, &p, p.len(), staging)?);
+    }
+    out.push(built.epsilon().to_vec());
+    for p in [o.shared.f_core, o.shared.f_virt] {
+        out.push(download(gpu, &p, p.len(), staging)?);
+    }
+    for (k, e) in o.qd.pairs().iter().enumerate() {
+        let mut rdms = vec![e.dm1, e.dm2, e.dm3];
+        if k / roots == k % roots {
+            rdms.extend([e.f3ca, e.f3ac]);
+        }
+        for p in rdms {
+            out.push(download(gpu, &p, p.len(), staging)?);
+        }
     }
     Ok(out)
 }
@@ -643,7 +785,7 @@ impl Step<Run> for Probe {
             &mut pinned,
             &sizing,
             (&s.alpha, &s.beta),
-            1,
+            ROOTS,
             lwork,
         )?;
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
@@ -651,7 +793,8 @@ impl Step<Run> for Probe {
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let (need, host) = f.tangent_scratch(dim)?;
         let (m2, bq, len) = (m * m, m * m * q, f.outputs_len());
-        let staging = [3 * bq, len, sizing.staging_len(), a.pow(4), host]
+        let (vl, qlen) = (ROOTS * dim, qd_outputs_len(&f, ROOTS));
+        let staging = [3 * bq, len, qlen, sizing.staging_len(), a.pow(4), host]
             .into_iter()
             .max()
             .unwrap_or(0);
@@ -662,7 +805,7 @@ impl Step<Run> for Probe {
         Ok(ProbeOutput {
             h_mo: dev(m2),
             b_mo: dev(bq),
-            vector: dev(dim),
+            vectors: dev(vl),
             gamma: dev(a * a),
             gamma2: dev(a.pow(4)),
             rdm_scratch: dev(rdm::scratch_len(a, dim)),
@@ -685,6 +828,16 @@ impl Step<Run> for Probe {
             tangents_got: Vec::new(),
             deltas: Vec::new(),
             stencil: Vec::new(),
+            qd_value: dev(qlen),
+            qd_tangents: dev(2 * qlen),
+            qd_c: dev(2 * vl),
+            qd_zero: dev(bq.max(vl)),
+            qd_moved: dev(vl),
+            qd_got: BTreeMap::new(),
+            qd_tangents_got: BTreeMap::new(),
+            qd_stencil: BTreeMap::new(),
+            weight_tangent: BTreeMap::new(),
+            one_root: Vec::new(),
         })
     }
 
@@ -723,8 +876,8 @@ impl Step<Run> for Probe {
         upload(gpu, &out.host_h, &mut out.h_mo, &mut out.staging)?;
         upload(gpu, &out.host_b, &mut out.b_mo, &mut out.staging)?;
 
-        // The CASCI's ground state over the host's integrals, its sign
-        // fixed by its largest element.
+        // The CASCI's two lowest roots over the host's integrals, each
+        // one's sign fixed by its largest element.
         let host = Host {
             h: &out.host_h,
             b: &out.host_b,
@@ -749,42 +902,45 @@ impl Step<Run> for Probe {
             .sync()?;
         out.staging = Some(staging);
         let mut solving = out.ci.take().expect("laid out once").carve(lease);
+        let vl = ROOTS * dim;
         let roots = solving.solve(
             held,
             &t.sigma,
             (&t.sets.0, &t.sets.1),
             (CI_TOLERANCE, CI_ITERATIONS),
             None,
-            &mut part_mut(&mut out.vector, 0, dim),
+            &mut part_mut(&mut out.vectors, 0, vl),
         )?;
         println!(
-            "the CASCI's ground state: {:.12} (E_core aside), {} iterations",
-            roots.energies[0], roots.iterations
+            "the CASCI's roots: {:.12?} (E_core aside), ⟨S²⟩ {:.3?}, {} iterations",
+            roots.energies, roots.spin_squares, roots.iterations
         );
         let gpu = held.gpu(0);
-        let mut host_c = download(gpu, &out.vector, dim, &mut out.staging)?;
-        let largest = host_c
-            .iter()
-            .copied()
-            .fold(0.0_f64, |l, x| if x.abs() > l.abs() { x } else { l });
-        if largest < 0.0 {
-            host_c.iter_mut().for_each(|x| *x = -*x);
-            upload(gpu, &host_c, &mut out.vector, &mut out.staging)?;
+        let mut host_c = download(gpu, &out.vectors, vl, &mut out.staging)?;
+        for root in host_c.chunks_mut(dim) {
+            let largest = root
+                .iter()
+                .copied()
+                .fold(0.0_f64, |l, x| if x.abs() > l.abs() { x } else { l });
+            if largest < 0.0 {
+                root.iter_mut().for_each(|x| *x = -*x);
+            }
         }
+        upload(gpu, &host_c, &mut out.vectors, &mut out.staging)?;
         let sets = (&t.sets.0, &t.sets.1);
         rdm::rdm12(
             gpu,
             sets,
             CiLayout::Full,
             &[1.0],
-            &part(&out.vector, 0, dim),
+            &part(&out.vectors, 0, dim),
             &mut part_mut(&mut out.gamma, 0, a * a),
             &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
             &mut out.rdm_scratch,
         )?;
         out.gamma_host = download(gpu, &out.gamma, a * a, &mut out.staging)?;
         let integrals = (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq));
-        let vector = part(&out.vector, 0, dim);
+        let vector = part(&out.vectors, 0, dim);
 
         // The builders alone.
         let total = f.arrays_len();
@@ -846,6 +1002,134 @@ impl Step<Run> for Probe {
             download(gpu, &value, total, &mut out.staging)?
         };
 
+        // At one root of weight 1, along the first two directions.
+        {
+            let qlen = qd_outputs_len(&f, 1);
+            let mut value = part_mut(&mut out.qd_value, 0, qlen);
+            let mut tangents = part_mut(&mut out.qd_tangents, 0, 2 * qlen);
+            let (got, along) = qd_builders_tangent(
+                gpu,
+                &f,
+                &[1.0],
+                integrals,
+                sets,
+                &vector,
+                (
+                    part(&out.dots.0, 0, 2 * m2),
+                    part(&out.dots.1, 0, 2 * bq),
+                    part(&out.dots.2, 0, 2 * dim),
+                ),
+                None,
+                (&mut value, &mut tangents),
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            for o in std::iter::once(&got).chain(&along) {
+                let shared = outputs(gpu, &o.shared, &mut out.staging)?;
+                let own = qd_outputs(gpu, o, 1, &mut out.staging)?.split_off(16);
+                out.one_root.push((shared, own));
+            }
+        }
+
+        // The state averages: the value and the tangent along the two
+        // directions, every root moved, and along ẇ alone against half the
+        // difference of the value at w ± ẇ, exact, the builders being
+        // linear in w.
+        let qlen = qd_outputs_len(&f, ROOTS);
+        let dq = TAKEN.directions.map(|seed| direction(seed, m, q, vl));
+        upload(
+            gpu,
+            &[dq[0].c.clone(), dq[1].c.clone()].concat(),
+            &mut out.qd_c,
+            &mut out.staging,
+        )?;
+        gpu.stream().zero(&mut out.qd_zero)?;
+        let vectors = part(&out.vectors, 0, vl);
+        for (case, weights) in AVERAGES {
+            let mut value = part_mut(&mut out.qd_value, 0, qlen);
+            let mut tangents = part_mut(&mut out.qd_tangents, 0, 2 * qlen);
+            let (got, along) = qd_builders_tangent(
+                gpu,
+                &f,
+                &weights,
+                integrals,
+                sets,
+                &vectors,
+                (
+                    part(&out.dots.0, 0, 2 * m2),
+                    part(&out.dots.1, 0, 2 * bq),
+                    part(&out.qd_c, 0, 2 * vl),
+                ),
+                None,
+                (&mut value, &mut tangents),
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            let got = qd_outputs(gpu, &got, ROOTS, &mut out.staging)?;
+            let along = along
+                .iter()
+                .map(|o| qd_outputs(gpu, o, ROOTS, &mut out.staging))
+                .collect::<Result<Vec<_>>>()?;
+            out.qd_got.insert(case.to_owned(), got);
+            out.qd_tangents_got.insert(case.to_owned(), along);
+
+            let mut value = part_mut(&mut out.qd_value, 0, qlen);
+            let mut tangents = part_mut(&mut out.qd_tangents, 0, qlen);
+            let (_, along) = qd_builders_tangent(
+                gpu,
+                &f,
+                &weights,
+                integrals,
+                sets,
+                &vectors,
+                (
+                    part(&out.qd_zero, 0, m2),
+                    part(&out.qd_zero, 0, bq),
+                    part(&out.qd_zero, 0, vl),
+                ),
+                Some(&W_DOT),
+                (&mut value, &mut tangents),
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            let tangent = qd_outputs(gpu, &along[0], ROOTS, &mut out.staging)?;
+            drop(along);
+            let mut at = |sign: f64| -> Result<Vec<Vec<f64>>> {
+                let moved: Vec<f64> = weights
+                    .iter()
+                    .zip(W_DOT)
+                    .map(|(w, d)| w + sign * d)
+                    .collect();
+                let mut value = part_mut(&mut out.qd_value, 0, qlen);
+                let mut none = part_mut(&mut out.qd_tangents, 0, 0);
+                let (got, _) = qd_builders_tangent(
+                    gpu,
+                    &f,
+                    &moved,
+                    integrals,
+                    sets,
+                    &vectors,
+                    (
+                        part(&out.qd_zero, 0, 0),
+                        part(&out.qd_zero, 0, 0),
+                        part(&out.qd_zero, 0, 0),
+                    ),
+                    None,
+                    (&mut value, &mut none),
+                    &mut out.staging,
+                    &mut out.scratch,
+                )?;
+                qd_outputs(gpu, &got, ROOTS, &mut out.staging)
+            };
+            let (plus, minus) = (at(1.0)?, at(-1.0)?);
+            let half = plus
+                .iter()
+                .zip(&minus)
+                .map(|(p, n)| p.iter().zip(n).map(|(x, y)| 0.5 * (x - y)).collect())
+                .collect();
+            out.weight_tangent.insert(case.to_owned(), (tangent, half));
+        }
+
         // Under the generator, every output's projection at the stencil.
         let Some(step) = s.step else {
             return Ok(());
@@ -858,7 +1142,7 @@ impl Step<Run> for Probe {
                 let (mh, mb, mc) = &mut out.moved;
                 upload(gpu, &moved(&out.host_h, &dir.h), mh, &mut out.staging)?;
                 upload(gpu, &moved(&out.host_b, &dir.b), mb, &mut out.staging)?;
-                upload(gpu, &moved(&host_c, &dir.c), mc, &mut out.staging)?;
+                upload(gpu, &moved(&host_c[..dim], &dir.c), mc, &mut out.staging)?;
                 let mut value = part_mut(&mut out.value, 0, len);
                 let mut none = part_mut(&mut out.tangents, 0, 0);
                 let (got, _) = builders_tangent(
@@ -880,6 +1164,43 @@ impl Step<Run> for Probe {
             };
             out.stencil
                 .push([at(-2.0 * step)?, at(-step)?, at(step)?, at(2.0 * step)?]);
+        }
+        for (case, weights) in AVERAGES {
+            let mut stencil = Vec::new();
+            for dir in &dq {
+                let mut at = |x: f64| -> Result<Vec<f64>> {
+                    let moved = |base: &[f64], by: &[f64]| -> Vec<f64> {
+                        base.iter().zip(by).map(|(v, w)| v + x * w).collect()
+                    };
+                    let (mh, mb, _) = &mut out.moved;
+                    upload(gpu, &moved(&out.host_h, &dir.h), mh, &mut out.staging)?;
+                    upload(gpu, &moved(&out.host_b, &dir.b), mb, &mut out.staging)?;
+                    let mc = &mut out.qd_moved;
+                    upload(gpu, &moved(&host_c, &dir.c), mc, &mut out.staging)?;
+                    let mut value = part_mut(&mut out.qd_value, 0, qlen);
+                    let mut none = part_mut(&mut out.qd_tangents, 0, 0);
+                    let (got, _) = qd_builders_tangent(
+                        gpu,
+                        &f,
+                        &weights,
+                        (part(&out.moved.0, 0, m2), part(&out.moved.1, 0, bq)),
+                        sets,
+                        &part(&out.qd_moved, 0, vl),
+                        (
+                            part(&out.qd_zero, 0, 0),
+                            part(&out.qd_zero, 0, 0),
+                            part(&out.qd_zero, 0, 0),
+                        ),
+                        None,
+                        (&mut value, &mut none),
+                        &mut out.staging,
+                        &mut out.scratch,
+                    )?;
+                    Ok(project(&qd_outputs(gpu, &got, ROOTS, &mut out.staging)?))
+                };
+                stencil.push([at(-2.0 * step)?, at(-step)?, at(step)?, at(2.0 * step)?]);
+            }
+            out.qd_stencil.insert(case.to_owned(), stencil);
         }
         Ok(())
     }
@@ -1003,25 +1324,45 @@ fn the_value_is_the_builders_and_its_f_blocks_are_the_hosts() {
         q,
         n_core: nc,
     };
-    let gamma = &probe.gamma_host;
-    let g: Vec<f64> = (0..q)
-        .map(|l| {
-            (0..a * a)
-                .map(|k| gamma[k] * host.b(a0 + k / a, a0 + k % a, l))
-                .sum()
-        })
-        .collect();
-    let f = |p: usize, x: usize| {
-        let coulomb: f64 = (0..q).map(|l| host.b(p, x, l) * g[l]).sum();
-        let exchange: f64 = (0..a * a)
-            .map(|k| gamma[k] * host.eri(p, a0 + k / a, a0 + k % a, x))
-            .sum();
-        host.fock(p, x) + coulomb - 0.5 * exchange
+    // f's two blocks at γ, the host's.
+    let blocks = |gamma: &[f64]| {
+        let g: Vec<f64> = (0..q)
+            .map(|l| {
+                (0..a * a)
+                    .map(|k| gamma[k] * host.b(a0 + k / a, a0 + k % a, l))
+                    .sum()
+            })
+            .collect();
+        let f = |p: usize, x: usize| {
+            let coulomb: f64 = (0..q).map(|l| host.b(p, x, l) * g[l]).sum();
+            let exchange: f64 = (0..a * a)
+                .map(|k| gamma[k] * host.eri(p, a0 + k / a, a0 + k % a, x))
+                .sum();
+            host.fock(p, x) + coulomb - 0.5 * exchange
+        };
+        let f_core: Vec<f64> = (0..nc * nc).map(|k| f(k / nc, k % nc)).collect();
+        let f_virt: Vec<f64> = (0..nv * nv).map(|k| f(v0 + k / nv, v0 + k % nv)).collect();
+        (f_core, f_virt)
     };
-    let f_core: Vec<f64> = (0..nc * nc).map(|k| f(k / nc, k % nc)).collect();
-    let f_virt: Vec<f64> = (0..nv * nv).map(|k| f(v0 + k / nv, v0 + k % nv)).collect();
+    let (f_core, f_virt) = blocks(&probe.gamma_host);
     close("f_core", &probe.got[18], &f_core);
     close("f_virt", &probe.got[19], &f_virt);
+    // f^SA's at each state average's γ_SA, Σ_r w_r γ_r of the roots' own.
+    let names = qd_names(ROOTS);
+    let own_dm1 = |r: usize| {
+        let at = names.iter().position(|n| *n == format!("({r}, {r})'s dm1"));
+        at.expect("a root's own dm1")
+    };
+    for (case, weights) in AVERAGES {
+        let got = &probe.qd_got[case];
+        let gamma: Vec<f64> = (0..a * a)
+            .map(|k| (0..ROOTS).map(|r| weights[r] * got[own_dm1(r)][k]).sum())
+            .collect();
+        close(&format!("{case}: γ_SA"), &got[5], &gamma);
+        let (f_core, f_virt) = blocks(&gamma);
+        close(&format!("{case}: f^SA_core"), &got[14], &f_core);
+        close(&format!("{case}: f^SA_virt"), &got[15], &f_virt);
+    }
 }
 
 #[test]
@@ -1061,6 +1402,103 @@ fn each_outputs_tangent_matches_the_difference_of_the_value() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn each_state_averages_tangent_matches_the_difference_of_the_value() {
+    let plan = run(None);
+    let probe = plan.output(Probe);
+    let names = qd_names(ROOTS);
+    for (case, _) in AVERAGES {
+        let reference = fd::read(TEST, &TAKEN, case);
+        let moved = fd::guard(TEST, &reference, &project(&probe.qd_got[case]), GUARD);
+        println!("{case}: the value's projections moved by {moved:.1e} since the reference");
+        for (u, tangent) in probe.qd_tangents_got[case].iter().enumerate() {
+            for (k, t) in tangent.iter().enumerate() {
+                let w = weight(k, t.len());
+                let got: f64 = w.iter().zip(t).map(|(w, x)| w * x).sum();
+                let scale: f64 = w.iter().zip(t).map(|(w, x)| (w * x).abs()).sum();
+                let diff = reference.difference[u][k];
+                let off = (got - diff).abs();
+                println!(
+                    "{case} direction {u} {}: ⟨w, ṫ⟩ {got:.12e}, difference {diff:.12e}, off \
+                     {off:.1e} of {scale:.1e}",
+                    names[k]
+                );
+                assert!(
+                    scale > 0.0,
+                    "{case} direction {u}: {}'s tangent is zero",
+                    names[k]
+                );
+                assert!(
+                    off <= DIFFERENCE * scale,
+                    "{case} direction {u}: {}'s tangent is {off:e} off the difference, past \
+                     {DIFFERENCE:e} of {scale:e}",
+                    names[k]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_weight_tangent_is_the_difference_in_the_weights() {
+    let plan = run(None);
+    let probe = plan.output(Probe);
+    let names = qd_names(ROOTS);
+    for (case, _) in AVERAGES {
+        let (tangent, half) = &probe.weight_tangent[case];
+        for (k, (t, d)) in tangent.iter().zip(half).enumerate() {
+            assert_eq!(t.len(), d.len(), "{case}: {}'s length", names[k]);
+            let of = largest(t).max(largest(d));
+            let off = t
+                .iter()
+                .zip(d)
+                .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
+            println!(
+                "{case} along ẇ: {}: max off {off:.2e} of {of:.3e}",
+                names[k]
+            );
+            assert!(
+                off <= WEIGHT_BAR * of,
+                "{case} along ẇ: {} is {off:e} off the difference, past {WEIGHT_BAR:e} of {of:e}",
+                names[k]
+            );
+        }
+        for k in [5, 13, 14, 15] {
+            assert!(
+                largest(&tangent[k]) > 1e-6,
+                "{case} along ẇ: {}'s tangent is empty",
+                names[k]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_the_state_averages_tangent_is_the_single_states() {
+    let plan = run(None);
+    let probe = plan.output(Probe);
+    let singles = std::iter::once(&probe.got).chain(&probe.tangents_got[..2]);
+    for (u, ((shared, own), single)) in probe.one_root.iter().zip(singles).enumerate() {
+        let what = match u {
+            0 => "the value".to_owned(),
+            _ => format!("direction {}", u - 1),
+        };
+        for (k, name) in NAMES.iter().enumerate() {
+            close(&format!("{what}: {name}"), &shared[k], &single[k]);
+        }
+        for (k, name) in ["dm1", "dm2", "dm3", "f3ca", "f3ac"].iter().enumerate() {
+            close(
+                &format!("{what}: the root's own {name}"),
+                &own[k],
+                &single[5 + k],
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn the_tangent_is_linear_in_the_direction() {
     let plan = run(None);
     let probe = plan.output(Probe);
@@ -1089,7 +1527,9 @@ fn the_tangent_is_linear_in_the_direction() {
 /// tangent the difference was measured at most 9.0e-14 off (ε along the
 /// second direction, of a largest term sum 4.3) and at most 7.3e-14 of
 /// that sum (f_core along the first), under the bar of 1e-7 by six orders;
-/// the guard moved by 4.2e-15 between two processes.
+/// the guard moved by 4.2e-15 between two processes. Over the state
+/// averages, the same stencil along the same directions with every root
+/// moved: at most 2.0e-13 of the sum (h1e along the second).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn writes_the_difference_references() {
@@ -1117,5 +1557,22 @@ fn writes_the_difference_references() {
             difference,
         },
     );
+    for (case, _) in AVERAGES {
+        let difference = probe.qd_stencil[case]
+            .iter()
+            .map(|[a, b, c, d]| {
+                (0..a.len())
+                    .map(|k| (a[k] - 8.0 * b[k] + 8.0 * c[k] - d[k]) / (12.0 * h))
+                    .collect()
+            })
+            .collect();
+        cases.insert(
+            case.to_owned(),
+            fd::Case {
+                value: project(&probe.qd_got[case]),
+                difference,
+            },
+        );
+    }
     fd::write(TEST, &TAKEN, &cases);
 }
