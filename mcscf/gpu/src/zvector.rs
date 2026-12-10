@@ -74,12 +74,14 @@
 //!    calling H̃ singular. ρ is returned; the column is in no result.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
 //!    w by `fb_recipes::pcg` from zero, unpreconditioned, over the coupled
-//!    product's CI rows at x_o = 0, to `tolerance` (skipped for a batch
-//!    with no CI rows); H_oc (w + Θ^w) by one coupled product at x_o = 0;
-//!    then `pcg` on H̃'s block product, preconditioned by `1 / diag(H)`
-//!    as the single solve is, to `tolerance` per column, each column's
-//!    products counted; λ_c and Θ off the last product's δ per column
-//!    ([`RelaxedHessian::delta`]).
+//!    product's CI rows at x_o = 0, to half `tolerance` (skipped for a
+//!    batch with no CI rows); H_oc (w + Θ^w) by one coupled product at
+//!    x_o = 0; then `pcg` on H̃'s block product, preconditioned by
+//!    `1 / diag(H)` as the single solve is, to half `tolerance` per
+//!    column, each column's products counted; λ_c and Θ off the last
+//!    product's δ per column ([`RelaxedHessian::delta`]). The halves are
+//!    what hold the unreduced residual, which adds the two in quadrature,
+//!    under `tolerance` at fixed weights (`UNREDUCED_SHARE`).
 //! 4. **Dynamic weights** ([`Dynamic`]): the operator is `A + G W′ Gᵀ`
 //!    and λ by Woodbury from the fixed-weight λ₀ above and the roots'
 //!    z_r = −Y_r = −A⁻¹ g_r the caller has: `(1 + M W′) β = Gᵀ λ₀`,
@@ -411,6 +413,15 @@ impl Tenants<'_> {
 /// along, and the CP equations are checked on what nothing inner stands
 /// in for.
 const UNREDUCED_CEILING: f64 = 1e-6;
+/// The share of the block solve's tolerance t that each of its two solves,
+/// the CI rows' w and H̃'s λ_o, stops at. A column's unreduced residual is
+/// `‖r‖² = r_o² + ‖e_w + e_δ‖² + r_Θ²`: the orbital rows are H̃'s true
+/// residual r_o, the CI rows w's e_w plus the inner CI responses' e_δ, and
+/// the rotation rows r_Θ exact up to rounding. Each at t the norm reaches
+/// √2 t; at t / 2 it is under t while ‖e_δ‖ ≤ (√3 − 1) t / 2, about
+/// 0.37 t (`docs/casscf_hessian.md`, "The bound on the response
+/// tolerance").
+const UNREDUCED_SHARE: f64 = 0.5;
 /// The probe's Rayleigh quotient at or under this share of max diag(H)
 /// calls H̃ singular: each product's CI response leaves H̃ known to about
 /// 1e-8 of ‖H‖ ≥ max diag(H) (`cpp-final:src/hessian`, "A
@@ -604,13 +615,14 @@ impl BlockTenants<'_> {
     /// λ for the columns of the CP-CASSCF's right-hand side `rhs` (the
     /// module's "The block solve"), on `relaxed`, H̃ at the weights it was
     /// built at, each positive, laid out for at least the layout's `k`
-    /// columns, with `diagonal` H's diagonal over the pairs; each column
-    /// to `tolerance` on H̃'s true residual, then checked on the unreduced
-    /// equations. `rhs` is the energy's rows, as
-    /// [`derivative::Stacks`](crate::derivative::Stacks) holds them, a
-    /// column after another: over the pairs (`count`), each root's CI rows
-    /// `2 w_r Q H^x c_r` off every root in the full layout (`R L`), and
-    /// `2 (w_r − w_s) H^x_rs` a rotating pair ([`rotating_pairs`]); the
+    /// columns, with `diagonal` H's diagonal over the pairs; each column's
+    /// CI rows' solve and H̃'s to half `tolerance` on their true residuals,
+    /// so that at fixed weights its unreduced residual is under
+    /// `tolerance`, then checked on the unreduced equations. `rhs` is the
+    /// energy's rows, as [`derivative::Stacks`](crate::derivative::Stacks)
+    /// holds them, a column after another: over the pairs (`count`), each
+    /// root's CI rows `2 w_r Q H^x c_r` off every root in the full layout
+    /// (`R L`), and `2 (w_r − w_s) H^x_rs` a rotating pair ([`rotating_pairs`]); the
     /// solve's rows are those over `2 w_r` and `2 (w_r − w_s)`. With
     /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury. Into
     /// `into`'s stacks; the probe column's Rayleigh quotient ρ back.
@@ -827,7 +839,7 @@ impl BlockTenants<'_> {
                     "the CP-CASSCF's CI rows",
                     (&part(minus_y, 0, lk), &*ones),
                     &mut part_mut(w, 0, lk),
-                    (tolerance, MAX_PRODUCTS, false),
+                    (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
                     &mut ci_residuals[..kb],
                     &mut ci_rows,
                 )?;
@@ -884,7 +896,7 @@ impl BlockTenants<'_> {
                 "the CP-CASSCF's columns",
                 (&part(minus, 0, nk), &*inverse),
                 &mut part_mut(lambda_o, 0, nk),
-                (tolerance, MAX_PRODUCTS, false),
+                (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
                 &mut residuals[..kb],
                 &mut counted,
             )?;

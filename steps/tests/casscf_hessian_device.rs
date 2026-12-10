@@ -52,8 +52,9 @@
 //!   gauge against the fixture's `lambda_*` within 1e-7 of each block's
 //!   largest, and the root's three response terms against `lxl_lambda`,
 //!   `root_hessian_lambda` and `third` within 1e-7 hartree/bohr²
-//!   (`df_sacasscf_hessian_gpu.cpp`'s bars), the unreduced residuals
-//!   printed. Then `casscf_hessian`: the total against the fixture's
+//!   (`df_sacasscf_hessian_gpu.cpp`'s bars), and every CP column's
+//!   unreduced residual under `[casscf] response_tolerance`. Then
+//!   `casscf_hessian`: the total against the fixture's
 //!   `hessian` and each written part (`exy` against `exy + exy_z`,
 //!   `lxlambda_lambda`, `root_hessian`, `third`) against its array within
 //!   1e-7 hartree/bohr², the asymmetry under 1e-8, the sum rule under 1e-7
@@ -897,10 +898,13 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         );
         worst.push((what, off, top, LAMBDA_BAR));
     }
-    // Printed, not gated: the solve holds H̃'s true residual, and λ is
-    // held to the fixture above.
+    // Every column's unreduced residual under the tolerance ("The bound on
+    // the response tolerance").
     let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
     println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
+    for (x, r) in response.residuals().iter().enumerate() {
+        assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
+    }
     let mut terms = Vec::new();
     let fixture = ["lxl_lambda", "root_hessian_lambda", "third"];
     for ((term, got), key) in response.terms().zip(fixture) {

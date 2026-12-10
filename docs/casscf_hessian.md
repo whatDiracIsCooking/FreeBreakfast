@@ -299,6 +299,27 @@ the 1e-7 bar by more than a hundred. The same τ is the Z-vector's
 (the gradient's), and the CP columns share it. Unreduced residuals, not
 H̃'s, are what is bounded: the CI rows of a column carry the same τ.
 
+The block solve holds a column's unreduced residual under τ by its stops
+(`fb_mcscf::zvector`, "The block solve"). At fixed weights the residual
+is
+
+```text
+‖r‖² = r_o² + ‖e_w + e_δ‖² + r_Θ²
+```
+
+r_o H̃'s true residual (the orbital rows, H_oc taken at the same δ as
+H̃'s product), e_w the CI rows' own solve's (w's), e_δ the inner CI
+responses' left in λ_c = δ + w, and r_Θ the rotation rows', exact up to
+rounding (Θ is read off δ's part along the roots). Two solves each
+stopped at τ would let ‖r‖ reach √2 τ, and at a state average's root the
+CI rows' share sits near τ. Each stops at τ/2, so ‖r‖ ≤ τ while ‖e_δ‖ ≤ (√3 − 1) τ / 2, about 0.37 τ. e_δ is not
+bounded by τ beforehand: the inner solves stop on a unit right-hand side
+at `response_tolerance_for(τ)`, so it scales with the column. That room
+is what the device tests' gate on every column's unreduced residual
+checks, at one root and at a state average's. The same stops serve one
+root. With dynamic weights, the Woodbury correction is outside this
+bound.
+
 ### The dipole derivative
 
 **A perturbation is generic**: a nuclear coordinate x or a field
