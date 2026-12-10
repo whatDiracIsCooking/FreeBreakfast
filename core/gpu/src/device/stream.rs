@@ -682,3 +682,159 @@ impl Drop for Event {
         log_destroy("event destroy", &status, location);
     }
 }
+
+/// A stream's enqueues held back from the device: from
+/// [`Stream::capture`] on, each is recorded into a graph instead of run,
+/// and none reaches the device until [`Capture::launch`] puts them all on
+/// the stream at once, in their order, behind what it held before the
+/// capture. Dropped without a launch, the recorded work is thrown away.
+/// For the step-end sync's negative control alone (`flow::controls`,
+/// feature `test-support`): an order between the host and the device that
+/// no delay could promise.
+///
+/// The capture is the runtime's relaxed mode, so other threads' calls
+/// meanwhile are unrestricted; on the captured stream a host wait, an
+/// event query and a wait on an event recorded off the capture are
+/// refused, and the enqueue that tried returns the runtime's error.
+#[cfg(feature = "test-support")]
+pub struct Capture<'s> {
+    stream: &'s Stream,
+}
+
+/// A captured graph launched, kept until its work has run: dropping it
+/// waits for that work, then frees the graph's executable.
+#[cfg(feature = "test-support")]
+pub struct Launched {
+    exec: wwr_sys::wwr_graph_exec,
+    done: Event,
+}
+
+// SAFETY: the executable is a runtime object any thread may name, as a
+// stream is; the drop takes it by value, after its event's wait.
+#[cfg(feature = "test-support")]
+unsafe impl Send for Launched {}
+
+#[cfg(feature = "test-support")]
+impl Stream {
+    /// Begin holding this stream's enqueues back from the device, until
+    /// [`Capture::launch`].
+    ///
+    /// # Errors
+    /// The runtime's refusal, a stream already capturing among them.
+    #[track_caller]
+    pub fn capture(&self) -> Result<Capture<'_>> {
+        let _current = ScopedDevice::new(self.physical);
+        // SAFETY: a live stream, with its device current.
+        runtime_status("wwr_stream_begin_capture", || unsafe {
+            wwr_sys::wwr_stream_begin_capture(
+                self.raw,
+                wwr_sys::wwr_stream_capture_mode::WWR_STREAM_CAPTURE_MODE_RELAXED,
+            )
+        })?;
+        Ok(Capture { stream: self })
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Capture<'_> {
+    /// The capture ended and the stream's recorded work put on it, behind
+    /// what it held before the capture.
+    ///
+    /// # Errors
+    /// The runtime's failure to end the capture, a capture an enqueue
+    /// invalidated among them, to make the graph's executable, or to launch
+    /// it; the recorded work then never runs.
+    #[track_caller]
+    pub fn launch(self) -> Result<Launched> {
+        let stream = self.stream;
+        std::mem::forget(self);
+        let _current = ScopedDevice::new(stream.physical);
+        let graph = end_capture(stream)?;
+        let mut exec: wwr_sys::wwr_graph_exec = std::ptr::null_mut();
+        // SAFETY: writes one handle through a valid local, from a live
+        // graph, with its device current.
+        let made = runtime_status("wwr_graph_instantiate", || unsafe {
+            wwr_sys::wwr_graph_instantiate(&mut exec, graph, 0)
+        });
+        // SAFETY: the graph `end_capture` made, destroyed once, here; the
+        // executable made from it does not need it.
+        let freed = runtime_status("wwr_graph_destroy", || unsafe {
+            wwr_sys::wwr_graph_destroy(graph)
+        });
+        made?;
+        freed?;
+        let done = Event::new(stream.physical);
+        let launched = Launched { exec, done };
+        // SAFETY: a live executable and a live stream, of one device.
+        runtime_status("wwr_graph_launch", || unsafe {
+            wwr_sys::wwr_graph_launch(launched.exec, stream.raw)
+        })?;
+        launched.done.record(stream)?;
+        Ok(launched)
+    }
+}
+
+/// The graph of `stream`'s capture, ended; its device is current.
+///
+/// # Errors
+/// The runtime's failure to end the capture.
+#[cfg(feature = "test-support")]
+#[track_caller]
+fn end_capture(stream: &Stream) -> Result<wwr_sys::wwr_graph> {
+    let mut graph: wwr_sys::wwr_graph = std::ptr::null_mut();
+    // SAFETY: a capturing stream, writing one handle through a valid local.
+    let ended = runtime_status("wwr_stream_end_capture", || unsafe {
+        wwr_sys::wwr_stream_end_capture(stream.raw, &mut graph)
+    });
+    match ended {
+        Err(e) => {
+            if !graph.is_null() {
+                // SAFETY: the graph the failed end wrote, destroyed once.
+                let _ = runtime_status("wwr_graph_destroy", || unsafe {
+                    wwr_sys::wwr_graph_destroy(graph)
+                });
+            }
+            Err(e)
+        }
+        Ok(()) => Ok(graph),
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for Capture<'_> {
+    fn drop(&mut self) {
+        let location = Location::caller();
+        let current = ScopedDevice::try_new(self.stream.physical);
+        log_destroy("capture end", &current, location);
+        let ended = end_capture(self.stream);
+        if let Ok(graph) = &ended {
+            // SAFETY: the graph the end made, destroyed once, unlaunched.
+            let freed = runtime_status("wwr_graph_destroy", || unsafe {
+                wwr_sys::wwr_graph_destroy(*graph)
+            });
+            log_destroy("graph destroy", &freed, location);
+        }
+        log_destroy("capture end", &ended, location);
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for Launched {
+    fn drop(&mut self) {
+        let location = Location::caller();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a test-only graph's executable freed after its work, when a test turns its hold off, between runs"
+        )]
+        let waited = self.done.sync();
+        log_destroy("graph wait", &waited, location);
+        let current = ScopedDevice::try_new(self.done.physical);
+        log_destroy("graph exec destroy", &current, location);
+        // SAFETY: made by `wwr_graph_instantiate` in `Capture::launch`,
+        // destroyed once, here, after its launch's work has run.
+        let status = runtime_status("wwr_graph_exec_destroy", || unsafe {
+            wwr_sys::wwr_graph_exec_destroy(self.exec)
+        });
+        log_destroy("graph exec destroy", &status, location);
+    }
+}

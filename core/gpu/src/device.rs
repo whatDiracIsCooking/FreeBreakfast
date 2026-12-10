@@ -90,6 +90,8 @@ pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, write_address,
 };
+#[cfg(feature = "test-support")]
+pub use stream::{Capture, Launched};
 pub use stream::{Event, Pending, Stream, sync_meter, upload_each};
 /// The BLAS mode enums [`GpuResources`]' calls and the recipes take
 /// (`gemm`'s operations, `dgmm`'s and `trsm`'s side, `trsm`'s fill and

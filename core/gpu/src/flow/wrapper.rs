@@ -234,12 +234,6 @@ pub(crate) fn acquire<'a, B: Bus>(
         let _ = release(streams, held);
         return Err(e);
     }
-    // A host step, the one kind that takes no lock: the delay control's
-    // copies ahead of its uploads, when a test set it.
-    #[cfg(feature = "test-support")]
-    if held.taken.is_empty() {
-        controls::delay(streams)?;
-    }
     Ok(held)
 }
 
@@ -329,47 +323,33 @@ pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant
 /// The negative control of the step-end sync, for a dependent's tests
 /// alone (feature `test-support`): two switches. One makes the wrapper
 /// skip every sync and release the locks with the step's work still in
-/// flight; the other enqueues a long device-side delay on a host step's
-/// first stream on each GPU before its `compute`, ahead of its uploads, so
-/// that with the sync skipped the next step always runs before those
-/// copies, and with it kept always after. With the sync skipped in the
-/// ledger's NaN mode the wrapper also refills a step's host scratch with
-/// NaN as soon as it releases, as the next holder of those bytes would,
-/// so a host step's delayed upload carries NaN. A run with both set must
-/// fail under the NaN fill, which is what shows the sync is load-bearing.
-/// Without the feature neither exists and the wrapper always syncs.
+/// flight. The other holds a host step's enqueues on its first stream on
+/// each chosen GPU back from the device, from just before its body to a
+/// point the wrapper picks ([`Stream::capture`](crate::device::Stream::capture)):
+/// with the sync kept, before the sync, so the hold changes nothing; with
+/// it skipped, only after the release, and in the ledger's NaN mode after
+/// the wrapper has refilled the step's host scratch with NaN, as the next
+/// holder of those bytes would. A host step's uploads then carry NaN
+/// whatever the host's or the card's load, an order by dependency, not by
+/// time. A run with both set must fail under the NaN fill, which is what
+/// shows the sync is load-bearing. Without the feature neither exists and
+/// the wrapper always syncs.
 #[cfg(feature = "test-support")]
 pub mod controls {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, PoisonError};
 
-    use crate::budget::{Backing, Cap, Caps, DeviceBuf, Ledger};
-    use fb_core::error_handling::Status;
+    use fb_core::error_handling::{Result, Status};
 
+    use crate::budget::LockId;
+    use crate::device::{Capture, Launched};
     use crate::flow::StepStreams;
 
     static SKIP: AtomicBool = AtomicBool::new(false);
 
-    /// The bytes of each of the delay's two buffers.
-    const DELAY_BYTES: usize = 64 << 20;
-
-    /// The device copies of [`DELAY_BYTES`] each delay enqueues: on an RTX
-    /// 3080 at about 700 GB/s, 400 copies of 64 MiB read and write 51 GB,
-    /// some 75 ms, against the microseconds between a step's release and
-    /// the next step's NaN fill.
-    const DELAY_COPIES: usize = 400;
-
-    /// One device's delay buffers, and the ledger of the control's own
-    /// that made them.
-    struct Buffers {
-        physical: i32,
-        to: DeviceBuf<u8>,
-        from: DeviceBuf<u8>,
-        _ledger: Ledger,
-    }
-
-    /// Each device's delay buffers, kept until the delay is turned off.
-    static DELAY: Mutex<Vec<Buffers>> = Mutex::new(Vec::new());
+    /// The devices whose host steps are held, and the graphs their holds
+    /// launched, kept until the hold is turned off.
+    static HOLD: Mutex<(Vec<i32>, Vec<Launched>)> = Mutex::new((Vec::new(), Vec::new()));
 
     /// Skip the step-end sync in every execute of the process from now on
     /// (`true`), or sync again (`false`).
@@ -381,53 +361,72 @@ pub mod controls {
         SKIP.load(Ordering::SeqCst)
     }
 
-    /// Delay every host step's uploads on the devices `physical` from now
-    /// on, its two buffers made on each of them here; `&[]` turns the delay
-    /// off and frees them. Call it between executes, never during one.
-    #[track_caller]
-    pub fn delay_host_steps(physical: &[i32]) {
-        let mut delay = DELAY.lock().unwrap_or_else(PoisonError::into_inner);
-        delay.clear();
-        let cap = Cap {
-            written: None,
-            used: u64::MAX,
-            reading: None,
-        };
-        for &p in physical {
-            let caps = Caps {
-                device: vec![cap],
-                host: cap,
-            };
-            let ledger = Ledger::new(caps, Backing::Real, vec![p], false);
-            let budget = ledger.budget("delay");
-            let (to, from) = (
-                budget.device::<u8>(0, DELAY_BYTES),
-                budget.device::<u8>(0, DELAY_BYTES),
-            );
-            delay.push(Buffers {
-                physical: p,
-                to,
-                from,
-                _ledger: ledger,
-            });
-        }
+    /// Hold every host step's enqueues on the devices `physical` from now
+    /// on; `&[]` turns the hold off, waiting for the work the holds
+    /// launched. Call it between executes, never during one.
+    pub fn hold_host_steps(physical: &[i32]) {
+        let mut hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        hold.0 = physical.to_vec();
+        hold.1.clear();
     }
 
-    /// The delay on the step's first stream on each GPU whose device has
-    /// buffers.
-    pub(crate) fn delay(streams: &StepStreams) -> Status {
-        let mut delay = DELAY.lock().unwrap_or_else(PoisonError::into_inner);
-        for gpu in &streams.gpus {
-            let Some(stream) = gpu.streams.first().map(crate::device::ForkStream::stream) else {
-                continue;
-            };
-            if let Some(d) = delay.iter_mut().find(|d| d.physical == stream.physical()) {
-                for _ in 0..DELAY_COPIES {
-                    stream.copy_device(&mut d.to, &d.from)?;
+    /// One host step's hold: a capture on its first stream on each held
+    /// GPU, put on the device by [`Hold::launch`].
+    pub(crate) struct Hold<'s> {
+        captures: Vec<Capture<'s>>,
+    }
+
+    /// The hold of a step that took the locks `taken`, before its body:
+    /// none but for a host step, the one kind that takes no lock, on a held
+    /// device.
+    ///
+    /// # Errors
+    /// A capture's refusal; the captures begun are then ended, their work
+    /// none.
+    pub(crate) fn hold<'s>(streams: &'s StepStreams, taken: &[LockId]) -> Result<Hold<'s>> {
+        let mut captures = Vec::new();
+        if taken.is_empty() {
+            let physical = HOLD
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+                .clone();
+            for gpu in &streams.gpus {
+                if let Some(first) = gpu.streams.first().map(crate::device::ForkStream::stream)
+                    && physical.contains(&first.physical())
+                {
+                    captures.push(first.capture()?);
                 }
             }
         }
-        Ok(())
+        Ok(Hold { captures })
+    }
+
+    impl Hold<'_> {
+        /// The held work put on the device, each capture's after the
+        /// stream's earlier work; its graphs kept until the hold is turned
+        /// off.
+        ///
+        /// # Errors
+        /// The first launch's failure, after every launch was tried.
+        pub(crate) fn launch(self) -> Status {
+            let mut status = Ok(());
+            for capture in self.captures {
+                match capture.launch() {
+                    Ok(launched) => HOLD
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .1
+                        .push(launched),
+                    Err(e) => {
+                        if status.is_ok() {
+                            status = Err(e);
+                        }
+                    }
+                }
+            }
+            status
+        }
     }
 }
 
