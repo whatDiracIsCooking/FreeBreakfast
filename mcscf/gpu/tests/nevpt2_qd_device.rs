@@ -1,4 +1,5 @@
-//! `fb_mcscf::nevpt2::qd::sc_effective_hamiltonian` on GPU 0 (tier 4),
+//! `fb_mcscf::nevpt2::qd::sc_effective_hamiltonian` and
+//! `pc_effective_hamiltonian` on GPU 0 (tier 4),
 //! from each `qd_nevpt2/` case's golden B blocks, active integrals,
 //! orbital energies and every ordered pair's transition dm1, dm2, dm3,
 //! f3ca and f3ac (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`"):
@@ -19,6 +20,16 @@
 //!   entry not sharing the integrals, a diagonal given in part, an
 //!   off-diagonal without its transpose, and kets missing or given beside
 //!   the diagonal.
+//! - **PC's elements against the goldens**: each class's coupling against
+//!   `pc_couplings` and the element's total against `pc_heff2`, within
+//!   1e-10 hartree, and each element's cut count against its ket's
+//!   `pc_dropped`, on every case, by the whole n × n call and by the
+//!   diagonal at batches of three then each pair with the kets passed
+//!   back; each diagonal element against `pc::class_energies` within
+//!   1e-13, its cut counts equal; a ket short of an amplitude is an
+//!   `InvalidConfig` error.
+//! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
+//!   that state; each other state's diagonal alone is taken.
 
 #![allow(
     clippy::disallowed_methods,
@@ -30,10 +41,11 @@ use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Part, Stream, part};
+use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
-use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
+use fb_mcscf::nevpt2::pc;
+use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{
     Batch, Class, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch,
 };
@@ -141,6 +153,10 @@ struct Case {
     couplings: Vec<f64>,
     /// `[I, J]` row-major.
     heff2: Vec<f64>,
+    /// PC's: `[I, J, k]`, `[I, J]` and `[J, k]` row-major.
+    pc_couplings: Vec<f64>,
+    pc_heff2: Vec<f64>,
+    pc_dropped: Vec<f64>,
 }
 
 impl Case {
@@ -196,6 +212,9 @@ impl Case {
             t_norms: must(&dir, "t_norms").1,
             couplings: must(&dir, "couplings").1,
             heff2: must(&dir, "heff2").1,
+            pc_couplings: must(&dir, "pc_couplings").1,
+            pc_heff2: must(&dir, "pc_heff2").1,
+            pc_dropped: must(&dir, "pc_dropped").1,
         }
     }
 
@@ -467,4 +486,210 @@ fn a_malformed_pair_set_is_an_invalid_config_error() {
     let mut short = kets.clone();
     short[1].classes[0].amplitudes.pop();
     refused(&pair, &short, "a ket short of its class's perturbers");
+}
+
+/// `pc_effective_hamiltonian` of `pairs` at `batch` and the round-off
+/// cut, over scratch and a host end of `pc::class_energies_scratch`'s
+/// doubles.
+fn pc_couplings(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    case: &Case,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[pc::ClassEnergies],
+    batch: Batch,
+) -> fb_core::error_handling::Result<Vec<Option<pc::ClassEnergies>>> {
+    let n = case.counts.act;
+    let lwork = syevd_lwork(1..=n.pow(3).max(2 * n * n), |k| gpu.syevd_lwork(k)).unwrap();
+    let (dev, pinned) = pc::class_energies_scratch(&case.counts, batch, lwork).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    pc_effective_hamiltonian(
+        gpu,
+        &case.counts,
+        &case.blocks,
+        pairs,
+        kets,
+        batch,
+        0.0,
+        &mut host,
+        &mut host_info,
+        &mut work,
+        &mut info,
+    )
+}
+
+/// `pc::class_energies` of `inputs`, whole, at the round-off cut.
+fn pc_class_energies(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    case: &Case,
+    inputs: &EnergyInputs<'_>,
+) -> fb_core::error_handling::Result<pc::ClassEnergies> {
+    let n = case.counts.act;
+    let batch = Batch::Width(0);
+    let lwork = syevd_lwork(1..=n.pow(3).max(2 * n * n), |k| gpu.syevd_lwork(k)).unwrap();
+    let (dev, pinned) = pc::class_energies_scratch(&case.counts, batch, lwork).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    pc::class_energies(
+        gpu,
+        &case.counts,
+        &case.blocks,
+        inputs,
+        batch,
+        0.0,
+        &mut host,
+        &mut host_info,
+        &mut work,
+        &mut info,
+    )
+}
+
+/// Every element of `got` against the case's PC goldens: each class's
+/// coupling and the total within `GOLDEN`, each cut count its ket's. The
+/// largest miss.
+fn pc_against_goldens(name: &str, case: &Case, got: &[Option<pc::ClassEnergies>]) -> f64 {
+    let n = case.n;
+    let mut worst: f64 = 0.0;
+    for i in 0..n {
+        for j in 0..n {
+            let got = got[i * n + j].as_ref().unwrap();
+            for (k, class) in Class::ALL.iter().enumerate() {
+                let c = &got.classes[k];
+                let de = c.energy - case.pc_couplings[(i * n + j) * 8 + k];
+                worst = worst.max(de.abs());
+                assert!(
+                    de.abs() < GOLDEN,
+                    "{name} ({i}, {j}) {class:?}: coupling {de:e} off the goldens"
+                );
+                let dropped = case.pc_dropped[j * 8 + k];
+                assert!(
+                    c.dropped as f64 == dropped,
+                    "{name} ({i}, {j}) {class:?}: {} modes dropped, ket {j}'s are {dropped}",
+                    c.dropped
+                );
+            }
+            let dt = got.total - case.pc_heff2[i * n + j];
+            worst = worst.max(dt.abs());
+            assert!(
+                dt.abs() < GOLDEN,
+                "{name} ({i}, {j}): total {dt:e} off pc_heff2"
+            );
+        }
+    }
+    worst
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    for name in CASES {
+        let case = Case::load(&budget, &gpu, name);
+        let n = case.n;
+        let all = pc_couplings(
+            &budget,
+            &gpu,
+            &case,
+            &case.pairs(|_, _| true),
+            &[],
+            Batch::Width(0),
+        )
+        .unwrap();
+        let worst = pc_against_goldens(name, &case, &all);
+        eprintln!("{name}: the whole call within {worst:.1e} of the PC goldens");
+
+        // The step's shape: the diagonal, then each pair with the kets.
+        let three = Batch::Width(3);
+        let diagonal =
+            pc_couplings(&budget, &gpu, &case, &case.pairs(|i, j| i == j), &[], three).unwrap();
+        let kets: Vec<pc::ClassEnergies> = (0..n)
+            .map(|j| diagonal[j * n + j].clone().unwrap())
+            .collect();
+        let mut split = diagonal.clone();
+        for (i, j) in (0..n).flat_map(|j| (0..j).map(move |i| (i, j))) {
+            let keep = |a: usize, b: usize| (a, b) == (i, j) || (a, b) == (j, i);
+            let pair = pc_couplings(&budget, &gpu, &case, &case.pairs(keep), &kets, three).unwrap();
+            for p in 0..n * n {
+                assert_eq!(
+                    pair[p].is_some(),
+                    keep(p / n, p % n),
+                    "{name}: entry ({}, {}) of pair ({i}, {j})",
+                    p / n,
+                    p % n
+                );
+                if keep(p / n, p % n) {
+                    split[p].clone_from(&pair[p]);
+                }
+            }
+        }
+        let worst = pc_against_goldens(name, &case, &split);
+        eprintln!("{name}: the diagonal then each pair within {worst:.1e} of the PC goldens");
+        let mut short = kets.clone();
+        short[1].classes[0].g.pop();
+        let keep = |a: usize, b: usize| a + b == 1;
+        let e = pc_couplings(&budget, &gpu, &case, &case.pairs(keep), &short, three)
+            .expect_err("a ket short of its class's amplitudes was taken");
+        assert_eq!(e.kind, ErrorKind::InvalidConfig, "{name}: {e}");
+
+        let mut diagonal: f64 = 0.0;
+        for j in 0..n {
+            let own = pc_class_energies(&budget, &gpu, &case, &case.inputs(j, j)).unwrap();
+            let got = all[j * n + j].as_ref().unwrap();
+            for (k, class) in Class::ALL.iter().enumerate() {
+                let (a, b) = (&got.classes[k], &own.classes[k]);
+                let d = (a.energy - b.energy).abs();
+                diagonal = diagonal.max(d);
+                assert!(
+                    d < DIAGONAL && a.dropped == b.dropped,
+                    "{name} state {j} {class:?} is {d:e} off pc::class_energies, dropping {} \
+                     modes to its {}",
+                    a.dropped,
+                    b.dropped
+                );
+            }
+        }
+        eprintln!("{name}: the diagonal within {diagonal:.1e} of pc::class_energies");
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    let case = Case::load(&budget, &gpu, "h2co_skew_ccpvdz_sa3");
+    let a = case.counts.act;
+    let zeros = upload(&budget, gpu.stream(), &vec![0.0; a.pow(6)]);
+    let zeroed = EnergyInputs {
+        dm1: whole(&zeros, a * a),
+        dm2: whole(&zeros, a.pow(4)),
+        dm3: whole(&zeros, a.pow(6)),
+        f3ca: whole(&zeros, a.pow(6)),
+        f3ac: whole(&zeros, a.pow(6)),
+        ..case.inputs(1, 1)
+    };
+    let mut pairs = case.pairs(|i, j| i == j);
+    pairs[4] = Some(zeroed);
+    let e = pc_couplings(&budget, &gpu, &case, &pairs, &[], Batch::Width(0))
+        .expect_err("a state with zeroed RDMs was taken");
+    let said = e.to_string();
+    eprintln!("{said}");
+    assert_eq!(e.kind, ErrorKind::Numerical, "{said}");
+    assert!(
+        said.contains("PC Sr:") && said.contains("state 1"),
+        "the refusal names neither Sr nor state 1: {said}"
+    );
+    for j in [0, 2] {
+        pc_class_energies(&budget, &gpu, &case, &case.inputs(j, j))
+            .unwrap_or_else(|e| panic!("state {j} alone was refused: {e}"));
+    }
 }

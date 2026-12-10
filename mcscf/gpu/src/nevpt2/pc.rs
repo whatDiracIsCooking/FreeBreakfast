@@ -79,8 +79,28 @@
 //! | `pc_class_energies_footprint` | [`class_energies_scratch`] |
 //! | `EnergyInputs::pc_floor` | `floor`, an argument |
 //! | `PcAmplitudes::Class`' `u` and `g` at one state | [`ClassEnergy::u`], [`ClassEnergy::g`] |
+//! | `pc_kets`' transition T and t1, `Finish::add_cached` | the private `coupling`, of a transition entry |
 //!
-//! **Not here**: the QD walk over pairs of states.
+//! # A transition entry
+//!
+//! QD-NEVPT2's coupling `C_IJ = ⟨I|V|Ψ_J⁽¹⁾⟩` of a class reads ket J's
+//! own solve, U_J and its amplitudes `g_J`, and the pair (J, I)'s
+//! transition RDMs (bra J, ket I): `b_{I←J,t} = S^(J,I) x_t + S₁^(J,I) h1_t`,
+//! S and S₁ the class's over those RDMs, **unsymmetrized**, hdm1's `2 δ`
+//! and hdm2's two `δ δ` rows dropped (their factor ⟨I|J⟩ = 0), and no K.
+//! So `y_{I←J,t} = T_{I←J}ᵀ x_t + t1_{I←J}ᵀ h1_t` with `T = Sᵀ U_J` and
+//! `t1 = S₁ᵀ U_J`, the walk's einsums unchanged, and
+//!
+//! ```text
+//! C_IJ = −c Σ_tk y_{I←J,tk} g_{J,tk}
+//! ```
+//!
+//! Sijr's and Srsi's `2 direct − exchange` the bilinear
+//! `−Σ_tk y_{I←J,tk} (2 g_{J,tk} − g_{J,t′k})`, t′ the tuple's exchange
+//! partner, so the walk reads no exchange slab. Nothing is averaged, so C
+//! is not symmetric. Sijrs's is ⟨I|J⟩ = 0 times its energy. The coupling's
+//! cut is the ket's, and its poles were the ket's walk's to refuse. The
+//! QD walk over pairs of states is [`super::qd`]'s.
 
 use std::ops::DerefMut;
 
@@ -197,6 +217,63 @@ fn matrices(class: Class) -> &'static [Intermediate] {
         Class::Sij => &[I::Dm2b, I::Hdm2, I::Hdm3, I::A9],
         Class::Sir => &[I::A12, I::A13],
         Class::Sijrs => &[],
+    }
+}
+
+/// The intermediates a transition entry's S and S₁ are built from, in
+/// order: [`matrices`]' less K's.
+fn transition_matrices(class: Class) -> &'static [Intermediate] {
+    use Intermediate as I;
+    match class {
+        Class::Si => &[I::Dm3H, I::Dm2H],
+        Class::Sijr => &[I::Hdm1],
+        Class::Srs => &[I::Rm2],
+        Class::Sij => &[I::Dm2b, I::Hdm2],
+        Class::Sr | Class::Srsi | Class::Sir | Class::Sijrs => &[],
+    }
+}
+
+/// `x` as the BLAS's 32-bit dispatch takes it.
+///
+/// # Errors
+/// `InvalidConfig` naming the class past it.
+fn dispatch(class: Class, x: usize) -> Result<i32> {
+    i32::try_from(x).map_err(|_| {
+        Error::config(format!(
+            "nevpt2 PC {class:?}: a basis of {x} is past the BLAS's 32-bit dispatch"
+        ))
+    })
+}
+
+/// A transition entry's `which` in place: hdm1 without its `2 δ` and
+/// hdm2 without its two `δ δ` rows, whose factor is ⟨I|J⟩ = 0
+/// (`make_hdm1` and `make_hdm2` at `overlap` 0); any other unchanged.
+/// Enqueue-only.
+///
+/// # Errors
+/// A permute's or an einsum's failure.
+#[track_caller]
+fn without_overlap(
+    gpu: &GpuResources,
+    which: Intermediate,
+    n: usize,
+    delta: Part<'_, f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let two = [n; 2];
+    match which {
+        Intermediate::Hdm1 => {
+            let whole = Block::whole(&two);
+            permute(gpu, -2.0, (&delta, &whole), 1.0, (out, &whole))
+        }
+        Intermediate::Hdm2 => {
+            let ops = [(delta, &two[..]), (delta, &two[..])];
+            let four = [n; 4];
+            einsum(gpu, "il,jk->ijkl", &ops, None, 2.0, (out, &four), work)?;
+            einsum(gpu, "ik,jl->ijkl", &ops, None, -4.0, (out, &four), work)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -554,10 +631,36 @@ where
             ..ClassEnergy::none()
         });
     }
-    let (d, extent) = sizes(class, counts);
+    let extent = sizes(class, counts).1;
     if tuples(class, counts, extent) == 0 {
         return Ok(ClassEnergy::none());
     }
+    let step = step(gpu, class, counts, batch, host, scratch)?;
+    let mut walk = Walk {
+        gpu,
+        counts,
+        inputs,
+        host,
+        host_info,
+    };
+    walk.class(class, blocks, step, floor, None, scratch, info)
+}
+
+/// The step of `class`'s walk at `batch` over `scratch` and `host`,
+/// [`plan`]'s at syevd's work over the class's orders.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
+/// contraction past the BLAS's 32-bit dispatch.
+fn step<H: HostSliceMut<f64>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    batch: Batch,
+    host: &Option<H>,
+    scratch: &impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let d = sizes(class, counts).0;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let width = match batch {
@@ -575,6 +678,67 @@ where
             plan.pinned
         )));
     }
+    Ok(plan.step)
+}
+
+/// The coupling of `class`, `C_IJ`, of the transition entry `inputs`, the
+/// pair (J, I)'s (bra J, ket I: `⟨J|E_pq|I⟩`), against the ket `ket`,
+/// state J's own [`class_energy`] (the module's "A transition entry"):
+/// its `energy` the coupling, its cut the ket's, its `u` and `g` empty.
+/// Its scratch, host ends and `info` are [`class_energy`]'s; it reads no
+/// eigensolve's flag and refuses no pole, the ket's walk having checked
+/// them. Sijrs's is zero: ⟨I|J⟩ = 0.
+///
+/// # Errors
+/// `InvalidConfig` naming the class, before anything is enqueued, when
+/// the ket's U or amplitudes are not the class's basis by its perturbers
+/// over some kept modes; [`class_energy`]'s otherwise but its
+/// `Numerical`.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy's, the ket for the floor"
+)]
+#[track_caller]
+pub(super) fn coupling<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    ket: &ClassEnergy,
+    batch: Batch,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<ClassEnergy>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (d, extent) = sizes(class, counts);
+    let perturbers = tuples(class, counts, extent);
+    if class == Class::Sijrs || perturbers == 0 {
+        return Ok(ClassEnergy {
+            energy: 0.0,
+            u: Vec::new(),
+            g: Vec::new(),
+            ..*ket
+        });
+    }
+    let m = ket.u.len() / d.max(1);
+    if m == 0 || m > d || ket.u.len() != d * m || ket.g.len() != perturbers * m {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?}: the ket's U holds {} doubles and its amplitudes {}, not a \
+             basis of {d} by some kept modes and {perturbers} perturbers by them",
+            ket.u.len(),
+            ket.g.len()
+        )));
+    }
+    let step = step(gpu, class, counts, batch, host, scratch)?;
     let mut walk = Walk {
         gpu,
         counts,
@@ -582,7 +746,7 @@ where
         host,
         host_info,
     };
-    walk.class(class, blocks, plan.step, floor, scratch, info)
+    walk.class(class, blocks, step, 0.0, Some(ket), scratch, info)
 }
 
 /// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
@@ -637,6 +801,13 @@ struct Solved {
     kept: f64,
     /// U, `d × m` column-major.
     u: Vec<f64>,
+}
+
+/// The ket a walk contracts against: a state's own solve, or of a
+/// transition entry the ket state's [`ClassEnergy`] and its kept modes.
+enum Ket<'k> {
+    Own(Solved),
+    Of(&'k ClassEnergy, usize),
 }
 
 /// A class's denominators `λ_k + Δ_t` over its walk, the C++'s
@@ -759,8 +930,13 @@ where
         Ok(())
     }
 
-    /// The class: its intermediates, its solve, then its walk and its
-    /// poles.
+    /// The class: its intermediates, its solve (or, of a transition
+    /// entry, the ket's), then its walk and its poles (of a transition
+    /// entry, its coupling).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the class, its walk, its floor or its ket, and its tenants"
+    )]
     #[track_caller]
     fn class(
         &mut self,
@@ -768,6 +944,7 @@ where
         blocks: &MoBlocks<impl DeviceSlice<f64>>,
         step: usize,
         floor: f64,
+        ket: Option<&ClassEnergy>,
         scratch: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<ClassEnergy> {
@@ -777,14 +954,20 @@ where
         let (d, extent) = sizes(class, counts);
         let n1 = n1(class, n);
         let inputs = *self.inputs;
-        let built = matrices(class);
+        let own = ket.is_none();
+        let built = if own {
+            matrices(class)
+        } else {
+            transition_matrices(class)
+        };
         let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
         let made_len: usize = lens.iter().sum();
         let (mut made, mut rest) = split_at_mut(scratch, made_len);
         let (mut t, mut rest) = split_at_mut(&mut rest, d * d);
         let (mut t1, mut region) = split_at_mut(&mut rest, d * n1);
 
-        // The intermediates, each after those it reads.
+        // The intermediates, each after those it reads; a transition
+        // entry's without the terms that read no RDM.
         let mut at = 0;
         for (k, &which) in built.iter().enumerate() {
             let (done, mut tail) = split_at_mut(&mut made, at);
@@ -799,6 +982,9 @@ where
                 .collect();
             let mut out = part_mut(&mut tail, 0, lens[k]);
             make(gpu, which, n, &inputs, &earlier, &mut out, &mut region)?;
+            if !own {
+                without_overlap(gpu, which, n, inputs.delta, &mut out, &mut region)?;
+            }
             at += lens[k];
         }
         let made = part(&made, 0, made_len);
@@ -811,11 +997,28 @@ where
                 .sum();
             part(&made, at, which.len(n))
         };
-        let solved =
-            self.solve_class(class, &get, d, floor, (&mut t, &mut t1), &mut region, info)?;
-        let m = solved.lambda.len();
+        let ket = match ket {
+            None => Ket::Own(self.solve_class(
+                class,
+                &get,
+                d,
+                floor,
+                (&mut t, &mut t1),
+                &mut region,
+                info,
+            )?),
+            Some(ket) => {
+                let m = ket.u.len() / d;
+                self.transition(class, &get, (d, m), ket, (&mut t, &mut t1), &mut region)?;
+                Ket::Of(ket, m)
+            }
+        };
+        let m = match &ket {
+            Ket::Own(solved) => solved.lambda.len(),
+            Ket::Of(_, m) => *m,
+        };
 
-        // The walk.
+        // The walk; a transition entry's reads no exchange rows.
         let td = t_dims(class, n, m);
         let t_block = |b: usize| part(&t, b * (d / 2) * m, td.iter().product());
         let t1d = t1_dims(class, n, m);
@@ -831,7 +1034,7 @@ where
             let out = y_dims(class, counts, nb, m);
             let (mut y, mut rest) = split_at_mut(&mut region, shares(class) * count);
             gpu.stream().zero(&mut y)?;
-            for &(block, spec, share, tb) in walked(class) {
+            for &(block, spec, share, tb) in walked(class).iter().filter(|w| own || w.2 == 0) {
                 let dims = slab_dims(block, counts, nb);
                 let len = dims.iter().product();
                 let (mut x, mut work) = split_at_mut(&mut rest, len);
@@ -866,31 +1069,42 @@ where
                 einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
             }
             let inputs = self.inputs;
-            let lambda = &solved.lambda;
-            self.read(&part(&y, 0, shares(class) * count), |y| {
-                finish(
+            let ket = &ket;
+            self.read(&part(&y, 0, shares(class) * count), |y| match ket {
+                Ket::Own(solved) => finish(
                     counts,
                     inputs,
                     class,
                     (b0, b1),
                     y,
-                    lambda,
+                    &solved.lambda,
                     &mut energy,
                     &mut g,
                     &mut poles,
-                );
+                ),
+                Ket::Of(ket, m) => energy += couple(counts, class, (b0, b1), y, *m, &ket.g),
             })?;
             b0 = b1;
         }
-        poles.check(class, d)?;
-        Ok(ClassEnergy {
-            energy,
-            dropped: solved.dropped,
-            cut: solved.cut,
-            kept: solved.kept,
-            u: solved.u,
-            g,
-        })
+        match ket {
+            Ket::Own(solved) => {
+                poles.check(class, d)?;
+                Ok(ClassEnergy {
+                    energy,
+                    dropped: solved.dropped,
+                    cut: solved.cut,
+                    kept: solved.kept,
+                    u: solved.u,
+                    g,
+                })
+            }
+            Ket::Of(ket, _) => Ok(ClassEnergy {
+                energy,
+                u: Vec::new(),
+                g: Vec::new(),
+                ..*ket
+            }),
+        }
     }
 
     /// The C++'s `solve_class` (the module's "The solve"): the class's S,
@@ -913,18 +1127,10 @@ where
         region: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Solved> {
-        use Intermediate as I;
         let gpu = self.gpu;
         let n = self.counts.act;
         let n1 = n1(class, n);
-        let inputs = *self.inputs;
-        let dispatch = |x: usize| {
-            i32::try_from(x).map_err(|_| {
-                Error::config(format!(
-                    "nevpt2 PC {class:?}: a basis of {x} is past the BLAS's 32-bit dispatch"
-                ))
-            })
-        };
+        let dispatch = |x: usize| dispatch(class, x);
         let di = dispatch(d)?;
         let d2 = d * d;
         let (mut s_sym, mut rest) = split_at_mut(region, d2);
@@ -939,60 +1145,20 @@ where
         let (mut inv, mut rest) = split_at_mut(&mut rest, d);
         let (mut s1, mut work) = split_at_mut(&mut rest, d * n1);
 
-        // S and K row-major d × d, regrouped into v and w where they are
-        // not an intermediate or an RDM as they lie; S₁ into s1.
-        let all = [n; 6];
-        let (s, k) = match class {
-            Class::Sijr => (get(I::Hdm1), get(I::A3)),
-            Class::Srsi => (inputs.dm1, get(I::K27)),
-            Class::Sij => (get(I::Hdm2), get(I::A9)),
-            Class::Srs => {
-                gpu.stream().zero(&mut v)?;
-                let ops = [(get(I::Rm2), &all[..4])];
-                einsum(
-                    gpu,
-                    SRS_METRIC,
-                    &ops,
-                    None,
-                    1.0,
-                    (&mut v, &all[..4]),
-                    &mut work,
-                )?;
-                (part(&v, 0, d2), get(I::A7))
-            }
-            Class::Sr | Class::Si => {
-                let (dm3, dm2, k) = if class == Class::Sr {
-                    (inputs.dm3, inputs.dm2, get(I::A16))
-                } else {
-                    (get(I::Dm3H), get(I::Dm2H), get(I::A22))
-                };
-                gpu.stream().zero(&mut v)?;
-                gpu.stream().zero(&mut s1)?;
-                let ops = [(dm3, &all[..])];
-                einsum(gpu, S3_METRIC, &ops, None, 1.0, (&mut v, &all), &mut work)?;
-                let ops = [(dm2, &all[..4])];
-                einsum(
-                    gpu,
-                    S3_ONE_BODY,
-                    &ops,
-                    None,
-                    1.0,
-                    (&mut s1, &all[..4]),
-                    &mut work,
-                )?;
-                (part(&v, 0, d2), k)
-            }
-            _ => {
-                let (a12, a13) = (get(I::A12), get(I::A13));
-                self.sir((&mut v, &mut w, &mut s1), (a12, a13), &mut x, &mut work)?;
-                (part(&v, 0, d2), part(&w, 0, d2))
-            }
-        };
+        // S and K row-major d × d into v and w, S₁ into s1.
+        self.regroup(
+            class,
+            get,
+            true,
+            (&mut v, &mut w, &mut s1),
+            &mut x,
+            &mut work,
+        )?;
 
         // S and K symmetrized: ½ (A + Aᵀ), which row-major is its
         // column-major self.
-        gpu.geam(OP_N, OP_T, di, di, 0.5, &s, di, 0.5, &s, di, &mut s_sym, di)?;
-        gpu.geam(OP_N, OP_T, di, di, 0.5, &k, di, 0.5, &k, di, &mut k_sym, di)?;
+        gpu.geam(OP_N, OP_T, di, di, 0.5, &v, di, 0.5, &v, di, &mut s_sym, di)?;
+        gpu.geam(OP_N, OP_T, di, di, 0.5, &w, di, 0.5, &w, di, &mut k_sym, di)?;
 
         // S = V diag(σ) Vᵀ, σ ascending, so the dropped modes are a prefix.
         gpu.stream().copy_device(&mut v, &s_sym)?;
@@ -1060,18 +1226,124 @@ where
         })
     }
 
-    /// Sir's S, K and S₁ (the module's "Sir's basis"), row-major, into
-    /// `s`, `k` and `s1`, its `S₂₂` built in `tmp` first, the einsums'
-    /// scratch `work`.
+    /// The class's S, row-major `d × d`, into `s`, its K into `k` when
+    /// `own` (a state's own entry; a transition's has none), and its S₁,
+    /// row-major `d × n1`, into `s1`, from its intermediates `get` and the
+    /// inputs (the module's table), unsymmetrized; `tmp` holds `d²`
+    /// doubles, `work` the einsums' scratch.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the class, its matrices and its tenants"
+    )]
     #[track_caller]
-    fn sir(
+    fn regroup<'m>(
         &self,
+        class: Class,
+        get: &impl Fn(Intermediate) -> Part<'m, f64>,
+        own: bool,
         (s, k, s1): (
             &mut impl DeviceSliceMut<f64>,
             &mut impl DeviceSliceMut<f64>,
             &mut impl DeviceSliceMut<f64>,
         ),
-        (a12, a13): (Part<'_, f64>, Part<'_, f64>),
+        tmp: &mut impl DeviceSliceMut<f64>,
+        work: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        use Intermediate as I;
+        let gpu = self.gpu;
+        let on = gpu.stream();
+        let inputs = *self.inputs;
+        let all = [self.counts.act; 6];
+        let (metric, dyall) = match class {
+            Class::Sijr => (Some(get(I::Hdm1)), I::A3),
+            Class::Srsi => (Some(inputs.dm1), I::K27),
+            Class::Sij => (Some(get(I::Hdm2)), I::A9),
+            Class::Srs => {
+                on.zero(s)?;
+                let ops = [(get(I::Rm2), &all[..4])];
+                einsum(gpu, SRS_METRIC, &ops, None, 1.0, (s, &all[..4]), work)?;
+                (None, I::A7)
+            }
+            Class::Sr | Class::Si => {
+                let (dm3, dm2, k) = if class == Class::Sr {
+                    (inputs.dm3, inputs.dm2, I::A16)
+                } else {
+                    (get(I::Dm3H), get(I::Dm2H), I::A22)
+                };
+                on.zero(s)?;
+                on.zero(s1)?;
+                let ops = [(dm3, &all[..])];
+                einsum(gpu, S3_METRIC, &ops, None, 1.0, (s, &all), work)?;
+                let ops = [(dm2, &all[..4])];
+                einsum(gpu, S3_ONE_BODY, &ops, None, 1.0, (s1, &all[..4]), work)?;
+                (None, k)
+            }
+            Class::Sir => {
+                let k = own.then(|| (k, [get(I::A12), get(I::A13)]));
+                return self.sir((s, s1), k, tmp, work);
+            }
+            Class::Sijrs => return Ok(()),
+        };
+        if let Some(metric) = metric {
+            on.copy_device(s, &metric)?;
+        }
+        if own {
+            on.copy_device(k, &get(dyall))?;
+        }
+        Ok(())
+    }
+
+    /// A transition entry's T and t1 against the ket `ket` (the module's
+    /// "A transition entry"): S and S₁ of the entry, unsymmetrized, from
+    /// its intermediates `get`; U the ket's, `d × m` column-major, put up;
+    /// `T = Sᵀ U` laid row-major `d × m` (the column-major `m × d`
+    /// `Uᵀ S`) and `t1 = S₁ᵀ U` laid row-major `n1 × m`. `region` the
+    /// rest of the scratch.
+    #[track_caller]
+    fn transition<'m>(
+        &mut self,
+        class: Class,
+        get: &impl Fn(Intermediate) -> Part<'m, f64>,
+        (d, m): (usize, usize),
+        ket: &ClassEnergy,
+        (t, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        region: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let gpu = self.gpu;
+        let n1 = n1(class, self.counts.act);
+        let (di, mi) = (dispatch(class, d)?, dispatch(class, m)?);
+        let d2 = d * d;
+        let (mut s, mut rest) = split_at_mut(region, d2);
+        let (mut k, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut tmp, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut u, mut rest) = split_at_mut(&mut rest, d * m);
+        let (mut s1, mut work) = split_at_mut(&mut rest, d * n1);
+        self.regroup(
+            class,
+            get,
+            false,
+            (&mut s, &mut k, &mut s1),
+            &mut tmp,
+            &mut work,
+        )?;
+        self.put(&mut u, ket.u.iter().copied())?;
+        // S row-major is Sᵀ column-major: Uᵀ S is (OP_T U)(OP_T Sᵀ).
+        gpu.gemm(OP_T, OP_T, mi, di, di, 1.0, &u, di, &s, di, 0.0, t, mi)?;
+        if n1 > 0 {
+            let n1i = dispatch(class, n1)?;
+            gpu.gemm(OP_T, OP_T, mi, n1i, di, 1.0, &u, di, &s1, n1i, 0.0, t1, mi)?;
+        }
+        Ok(())
+    }
+
+    /// Sir's S and S₁ (the module's "Sir's basis"), row-major, into `s`
+    /// and `s1`, and its K from a12 and a13 into `k` when given, its `S₂₂`
+    /// built in `tmp` first, the einsums' scratch `work`.
+    #[track_caller]
+    fn sir<K: DeviceSliceMut<f64>>(
+        &self,
+        (s, s1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        k: Option<(&mut K, [Part<'_, f64>; 2])>,
         tmp: &mut impl DeviceSliceMut<f64>,
         work: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
@@ -1103,13 +1375,15 @@ where
         }
         permute(gpu, 1.0, (&s22, &whole), 0.0, (s, &square(1, 1)))?;
         // K: a12's blocks and a13.
-        for (x, y, alpha, from) in [
-            (0, 0, 2.0, a12),
-            (0, 1, -1.0, a12),
-            (1, 0, -1.0, a12),
-            (1, 1, 1.0, a13),
-        ] {
-            permute(gpu, alpha, (&from, &whole), 0.0, (k, &square(x, y)))?;
+        if let Some((k, [a12, a13])) = k {
+            for (x, y, alpha, from) in [
+                (0, 0, 2.0, a12),
+                (0, 1, -1.0, a12),
+                (1, 0, -1.0, a12),
+                (1, 1, 1.0, a13),
+            ] {
+                permute(gpu, alpha, (&from, &whole), 0.0, (k, &square(x, y)))?;
+            }
         }
         // S₁ = [2 dm1[q,p]; −dm1[q,p]], d × 1.
         let dm1_t = Block::whole(&[n, n]).permuted(&[1, 0]);
@@ -1234,4 +1508,47 @@ fn finish(
         }
         Class::Sijrs => {}
     }
+}
+
+/// One read's share of a transition entry's coupling against the ket's
+/// amplitudes `g` (`m` modes a perturber, the tuples in the module's
+/// order): `−c Σ_tk y_tk g_tk` over the batch `[b0, b1)`, Sijr's and
+/// Srsi's `−Σ_tk y_tk (2 g_tk − g_t′k)`, t′ the exchange partner, (r, i, j)
+/// of (r, j, i) and (s, r, i) of (r, s, i).
+fn couple(
+    counts: &Counts,
+    class: Class,
+    (b0, b1): (usize, usize),
+    y: &[f64],
+    m: usize,
+    g: &[f64],
+) -> f64 {
+    let (nc, nv) = (counts.core, counts.virt);
+    let first = b0 * tuples(class, counts, 1);
+    let count = (b1 - b0) * tuples(class, counts, 1);
+    let dot =
+        |t: usize, at: &dyn Fn(usize) -> f64| -> f64 { (0..m).map(|k| y[t * m + k] * at(k)).sum() };
+    let gk = |t: usize, k: usize| g[t * m + k];
+    let mut sum = 0.0;
+    for t in 0..count {
+        sum -= match class {
+            Class::Sijr => {
+                // t = (r, j, i) globally; its partner (r, i, j).
+                let (r, j, i) = ((first + t) / (nc * nc), (t / nc) % nc, t % nc);
+                let own = first + t;
+                let partner = (r * nc + i) * nc + j;
+                dot(t, &|k| 2.0 * gk(own, k) - gk(partner, k))
+            }
+            Class::Srsi => {
+                // t = (r, s, i) globally; its partner (s, r, i).
+                let at = first + t;
+                let (r, s, i) = (at / (nv * nc), (at / nc) % nv, at % nc);
+                let partner = (s * nv + r) * nc + i;
+                dot(t, &|k| 2.0 * gk(at, k) - gk(partner, k))
+            }
+            Class::Srs | Class::Sij => 0.5 * dot(t, &|k| gk(first + t, k)),
+            _ => dot(t, &|k| gk(first + t, k)),
+        };
+    }
+    sum
 }
