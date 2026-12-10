@@ -657,8 +657,25 @@ Decide "main has moved" by `git merge-base --is-ancestor origin/main
 origin/<branch>`, **never** by `gh pr view --json baseRefOid`, which reports
 main's current tip rather than the branch's parent — an orchestrator once
 read it, skipped the rebuild, and landed a combination nobody had built. If
-it has moved (it will have, after any earlier merge in this run), rebase and
-push:
+it has moved (it will have, after any earlier merge in this run), **choose
+the re-check by what landed**. Several sessions merge to `main` at once, so a
+full gate after every move turns into a queue of ~20-minute retries:
+
+1. **No overlap.** The new commits touch no crate in the PR's crates'
+   dependency closure, in either direction (check with
+   `git log <old base>..origin/main --stat` against `cargo tree`). Then
+   `gh pr update-branch <M> --rebase` rebases it on the server, and CI's
+   rerun plus the merge are all it needs: no GPU run.
+2. **Overlap, but no call.** They change a crate the PR builds next to.
+   Rebase locally, then run `cargo clippy --locked --all-targets -D warnings`
+   and a test build (`cargo test --no-run`) over the overlapping crates,
+   with no card. That takes 2–3 minutes and catches a moved symbol, a
+   grown type or a changed signature. Then merge through
+   `gh pr update-branch <M> --rebase` and CI's rerun; the local rebase was
+   only for the build.
+3. **A call.** The new commits use something the PR changed (grep them for
+   the PR's changed public names), or the PR's code calls something they
+   changed. Rebase and push, and the push gate is the check:
 
 ```bash
 git -C <wt> fetch origin main && git -C <wt> rebase origin/main
@@ -672,10 +689,11 @@ tier 4 tests every crate either side changed, the rebased combination, and
 CI reruns tiers 1 to 3 on the new head. Never run `test.py pr` on top of it,
 or rerun anything solely because of a rebase.
 
-When the PR's diff cannot interact with what landed (no file overlap, no
-symbol it uses moved — check with `git log <old base>..origin/main --stat`
-and a grep), `gh pr update-branch <M> --rebase` rebases it on the server
-instead: no push hook, and CI reruns.
+The cost of 1 and 2: a failure only a runtime run of the combination
+would show can reach `main` without a GPU run. For disjoint work that is
+unlikely, and the next PR's push gate catches it; file what it finds. If a
+textual conflict stops the server rebase, resolve it locally (a registry
+row each side changed: keep both) and apply 2 or 3 by the same test.
 
 A Python- or docs-only PR skips the rebuild; the required checks cover it.
 Docs-only is not pytest-free: `docs/testing.md` is pinned by pytest
