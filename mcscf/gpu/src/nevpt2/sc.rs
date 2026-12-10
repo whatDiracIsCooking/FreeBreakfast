@@ -1,19 +1,30 @@
 //! Strongly contracted NEVPT2 of one state, class by class: the port of
-//! the first half of `cpp-final:src/nevpt2/energy/energy.cpp`, its README
-//! the spec. A state's inputs are [`EnergyInputs`]; one class's norm,
-//! energy and amplitudes are [`class_energy`], over the scratch
-//! [`scratch`] sizes.
+//! the single-state half of `cpp-final:src/nevpt2/energy/energy.cpp`, its
+//! README the spec. A state's inputs are [`EnergyInputs`]; one class's
+//! norm, energy and amplitudes are [`class_energy`], over the scratch
+//! [`scratch`] sizes; the eight and their total are [`class_energies`],
+//! over [`class_energies_scratch`]'s.
 //!
 //! # The walk
 //!
-//! A class builds its RDM-only intermediates once ([`make`]), then walks
-//! its batch axis ([`ExtBlock::batch_axis`]) `width` at a time (0 is the
-//! whole extent): each step builds its slab ([`slab`]) and contracts it
-//! against them into the slab's norm and H tables, one value a perturber,
-//! which are read back and finished on the host. The finish is
-//! elementwise, so splitting it by slab only reassociates the sums. Srsi
-//! fills its whole `(v, v, c)` tables first, since its symmetrization pairs
-//! `(r, s)` with `(s, r)` across slabs.
+//! A class builds its RDM-only intermediates once ([`make`]), in the
+//! order the table's column lists them, each held through its walk; then
+//! it walks its batch axis ([`ExtBlock::batch_axis`]) a [`Batch`] at a
+//! time: each step builds its slabs ([`slab`]) and contracts them, its
+//! rows of `h1e_v` and its intermediates or RDMs into the slab's norm and
+//! H tables, one value a perturber, which are read back and finished on
+//! the host. The finish is elementwise, so splitting it by slab only
+//! reassociates the sums. Srsi fills its whole `(v, v, c)` tables first,
+//! since its symmetrization pairs `(r, s)` with `(s, r)` across slabs.
+//! The `n_act⁶` intermediates held at once are at most two, Si's a22 and
+//! dm3_h.
+//!
+//! **The batch** ([`Batch`]) is the caller's width, 0 the whole extent, or
+//! the widest the scratch and the host end hold, fitted to them by
+//! `fb_core_gpu::budget::widest` when the class's walk starts
+//! (`docs/memory.md`, "Adaptive widths"): its bytes at a width are its
+//! layout's ([`scratch`]), and a class none of whose widths fits, not one
+//! row of its batch axis, is refused.
 //!
 //! **The finish** is PySCF's `_norm_to_energy`: the class's norm `Σ_k N_k`
 //! and energy `−Σ_k N_k / (Δ_k + H_k / N_k)` over the perturbers whose
@@ -26,16 +37,22 @@
 //! block, Y its metric in the pairing its tables contract), none when
 //! `⟨Y, Y⟩ ≤ 1e-14`.
 //!
-//! | class | slab | intermediates | tables | Δ | amplitudes |
+//! | class | slabs | intermediates | tables | Δ | amplitudes |
 //! |---|---|---|---|---|---|
+//! | Sr | `[r,a,b,c]` | a16, h1e_sr, a17, a19 | `(r)` | `ε_r` | `(r)` |
+//! | Si | `[t,u,i,v]` | a22, a23, a25, dm3_h, dm2_h, hdm1 | `(i)` | `−ε_i` | `(i)` |
 //! | Sijrs | `[i,a,j,b]` | none | none: θ = 2 g_iajb − g_ibja, `Σ g θ` and `Σ g θ / D` | `ε_i + ε_j − ε_a − ε_b` | none |
 //! | Sijr | `[r,p,j,i]` | hdm1, a3 | `(r, j, i)`, symmetrized in `(i, j)`, the diagonal halved | `ε_r − ε_j − ε_i` | `(r, j ≤ i)` |
 //! | Srsi | `[r,s,i,p]`, `[s,r,i,a]` | k27 | `(r, s, i)` whole, symmetrized in `(r, s)`, the diagonal halved | `ε_r + ε_s − ε_i` | `(r ≤ s, i)` |
-//! | Srs | `[r,s,q,p]` | rm2, a7 (over rm3) | `(r, s)` | `ε_r + ε_s` | `(r, s)` |
-//! | Sij | `[q,p,i,j]` | hdm2, a9 (over hdm3) | `(i, j)` | `−ε_i − ε_j` | `(i, j)` |
+//! | Srs | `[r,s,q,p]` | rm2, rm3, a7 | `(r, s)` | `ε_r + ε_s` | `(r, s)` |
+//! | Sij | `[q,p,i,j]` | dm2b, hdm2, hdm3, a9 | `(i, j)` | `−ε_i − ε_j` | `(i, j)` |
+//! | Sir | `[r,t,i,u]`, `[r,u,t,i]` | a12, a13 | `(i, r)` | `ε_r − ε_i` | `(r, i)` |
 //!
-//! Each table is the C++'s einsum strings, by `quadratic` where a slab
-//! meets itself through an intermediate. **Sijrs** is `sijrs_kernel`'s
+//! Each table is the C++'s einsum strings, operands in the string's
+//! order, by `quadratic` where a slab meets itself, another slab or a row
+//! of `h1e_v` through an intermediate or an RDM. `h1e_v` is a batch's
+//! rows of `h1e_v_sr` or `h1e_v_sir`, or its columns of `h1e_v_si`, laid
+//! dense by a permute first. **Sijrs** is `sijrs_kernel`'s
 //! fold: the slab permuted to `[j, i, a, b]`, θ by two permutes, its norm
 //! a dot, θ divided by `fb_recipes::divide_t1` over the occupied `ε_j` and
 //! the "virtual" `ε_a + ε_b − ε_i` of each `(i, a, b)` (the denominator
@@ -46,19 +63,21 @@
 //! |---|---|
 //! | `EnergyInputs` | [`EnergyInputs`], row-major, the orbital energies on the host, the identity δ given |
 //! | `energy_sijrs`, `sijrs_kernel` | [`class_energy`] of [`Class::Sijrs`]: permute, `divide_t1`, two gemm dots |
-//! | `energy_sijr`, `energy_srsi`, `energy_srs`, `energy_sij` at one state | [`class_energy`] of the class |
+//! | `energy_sr`, `energy_si`, `energy_sijr`, `energy_srsi`, `energy_srs`, `energy_sij`, `energy_sir` at one state | [`class_energy`] of the class |
+//! | `class_energies`, `ClassEnergies` | [`class_energies`], [`ClassEnergies`] |
+//! | `class_energies_footprint` | [`class_energies_scratch`], the most of the classes' [`scratch`], which reuse one scratch in turn |
 //! | `norm_to_energy`, `append_sc_amplitudes`, `single_function_*` | the private finish, [`ClassEnergy::amplitudes`] |
-//! | `walk_step`, `batch_step`, `slab_buffer` | `width`, the caller's: 0 the whole extent |
+//! | `walk_step`, `batch_step`, `slab_buffer` | [`Batch`]: its width, 0 the whole extent, or the widest the scratch holds |
 //! | `ScAmplitudes`' class lists | [`ClassEnergy::amplitudes`], in the same order |
 //!
-//! **Not here**: Sr, Si and Sir, the batch from the budget, the footprint
-//! and the QD walk over pairs of states.
+//! **Not here**: the QD walk over pairs of states.
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::widest;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
@@ -79,7 +98,7 @@ const NUMERICAL_ZERO: f64 = 1e-14;
 /// `n_core` correlated core and `n_virt` virtual orbitals ([`Counts`]).
 /// The energy is a function of `(h, B, c)` through them: B through the
 /// slabs, the CI vector through the RDMs. Sr, Si and Sir read the
-/// `h1e_v_*`, and those three classes and the RDMs past dm2 the 3-RDMs.
+/// `h1e_v_*`; Sr, Si, Sir, Srs and Sij dm3, and Sr and Si f3ca and f3ac.
 #[derive(Clone, Copy)]
 pub struct EnergyInputs<'a> {
     /// The active `h1eff`, `n_act²`.
@@ -114,6 +133,10 @@ pub struct EnergyInputs<'a> {
 /// A strongly contracted class, PySCF's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
+    /// S(−1)′, an active to a virtual and two active.
+    Sr,
+    /// S(+1)′, a core and two active to an active.
+    Si,
     /// S(0), two core to two virtual: no RDM.
     Sijrs,
     /// S(+1), two core and an active to a virtual.
@@ -124,6 +147,42 @@ pub enum Class {
     Srs,
     /// S(+2), two core to two active.
     Sij,
+    /// S(0)′, a core and an active to a virtual and an active.
+    Sir,
+}
+
+impl Class {
+    /// The eight, in PySCF's order.
+    pub const ALL: [Class; 8] = [
+        Class::Sr,
+        Class::Si,
+        Class::Sijrs,
+        Class::Sijr,
+        Class::Srsi,
+        Class::Srs,
+        Class::Sij,
+        Class::Sir,
+    ];
+}
+
+/// How much of a class's batch axis one slab takes.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::{Batch, Class, scratch};
+///
+/// // The budget's least is a batch of one.
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let one = scratch(Class::Sir, &counts, Batch::Width(1)).unwrap();
+/// assert_eq!(scratch(Class::Sir, &counts, Batch::Budget).unwrap(), one);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Batch {
+    /// At most this many a slab, 0 the whole extent.
+    Width(usize),
+    /// The widest the scratch and the host end hold, each class's fitted
+    /// when its walk starts; [`scratch`]'s is a batch of one.
+    Budget,
 }
 
 /// One class's answer for one state.
@@ -149,6 +208,16 @@ impl ClassEnergy {
     }
 }
 
+/// The eight classes of one state and their total.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassEnergies {
+    /// Each class's, in [`Class::ALL`]'s order.
+    pub classes: [ClassEnergy; 8],
+    /// `Σ` of the classes' energies: the SC-NEVPT2 correlation energy,
+    /// hartree.
+    pub total: f64,
+}
+
 /// A class's walk: its step and its scratch.
 struct Plan {
     /// The batch's width, at most the extent.
@@ -159,45 +228,82 @@ struct Plan {
 }
 
 /// The `(device, pinned)` doubles of scratch [`class_energy`] takes for
-/// `class` over `counts` at `width` (0 the whole extent): the class's
-/// intermediates, then the larger of their builds' scratch and the walk's
-/// (its slabs, tables and contractions); pinned, its tables and what the
-/// one-function test reads.
+/// `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
+/// of one): the class's intermediates, then the larger of their builds'
+/// scratch and the walk's (its slabs, a batch's `h1e_v`, its tables and
+/// contractions); pinned, its tables and what the one-function test
+/// reads.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
-/// use fb_mcscf::nevpt2::sc::{Class, scratch};
+/// use fb_mcscf::nevpt2::sc::{Batch, Class, scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
-/// let (whole, _) = scratch(Class::Srs, &counts, 0).unwrap();
-/// let (one, _) = scratch(Class::Srs, &counts, 1).unwrap();
+/// let (whole, _) = scratch(Class::Srs, &counts, Batch::Width(0)).unwrap();
+/// let (one, _) = scratch(Class::Srs, &counts, Batch::Width(1)).unwrap();
 /// assert!(one <= whole);
 /// ```
 ///
 /// # Errors
 /// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
-pub fn scratch(class: Class, counts: &Counts, width: usize) -> Result<(usize, usize)> {
+pub fn scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => 1,
+    };
     plan(class, counts, width).map(|p| (p.device, p.pinned))
+}
+
+/// The `(device, pinned)` doubles of scratch [`class_energies`] takes
+/// over `counts` at `batch`: the most of the eight classes' [`scratch`],
+/// since each class takes the one scratch in turn.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::{Batch, Class, class_energies_scratch, scratch};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let all = class_energies_scratch(&counts, Batch::Width(0)).unwrap();
+/// let sr = scratch(Class::Sr, &counts, Batch::Width(0)).unwrap();
+/// assert!(sr.0 <= all.0 && sr.1 <= all.1);
+/// ```
+///
+/// # Errors
+/// [`scratch`]'s.
+pub fn class_energies_scratch(counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
+    Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
+        let (cd, cp) = scratch(class, counts, batch)?;
+        Ok((d.max(cd), p.max(cp)))
+    })
 }
 
 /// Whether the class has a perturber over these counts.
 fn walked(class: Class, c: &Counts) -> bool {
     match class {
-        Class::Sijrs | Class::Sijr | Class::Srsi => c.core > 0 && c.virt > 0,
-        Class::Srs => c.virt > 0,
-        Class::Sij => c.core > 0,
+        Class::Sijrs | Class::Sijr | Class::Srsi | Class::Sir => c.core > 0 && c.virt > 0,
+        Class::Srs | Class::Sr => c.virt > 0,
+        Class::Sij | Class::Si => c.core > 0,
     }
 }
 
 /// The slab block, and its walk's slabs, of a class.
 fn slabs(class: Class) -> &'static [ExtBlock] {
     match class {
+        Class::Sr => &[ExtBlock::Sr],
+        Class::Si => &[ExtBlock::Si],
         Class::Sijrs => &[ExtBlock::Sijrs],
         Class::Sijr => &[ExtBlock::Sijr],
         Class::Srsi => &[ExtBlock::Srsi, ExtBlock::SrsiT],
         Class::Srs => &[ExtBlock::Srs],
         Class::Sij => &[ExtBlock::Sij],
+        Class::Sir => &[ExtBlock::Sir1, ExtBlock::Sir2],
     }
+}
+
+/// The extent of a class's batch axis.
+fn extent(class: Class, counts: &Counts) -> usize {
+    let first = slabs(class)[0];
+    first.shape(counts)[first.batch_axis()]
 }
 
 /// A slab's extents over a batch of `nb`.
@@ -207,51 +313,176 @@ fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
     shape
 }
 
-/// A table's terms: the C++'s string and scale, and whether its Y is
-/// the class's second slab (Srsi's `h_b`) rather than its first.
-type Terms = &'static [(&'static str, f64, bool)];
+/// What a table term reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Src {
+    /// The class's slab of this index among its [`slabs`].
+    Slab(usize),
+    /// The batch's `h1e_v`.
+    H1eV,
+    /// One of the class's intermediates.
+    Made(Intermediate),
+    Dm1,
+    Dm2,
+    Dm3,
+}
 
-/// The norm table's terms, over the norm's M.
-fn table_terms(class: Class) -> Terms {
+use Intermediate as I;
+use Src::{Dm1, Dm2, Dm3, H1eV, Made, Slab};
+
+/// A table's term: the C++'s string, its scale and its operands in the
+/// string's order.
+type Term = (&'static str, f64, &'static [Src]);
+
+/// The intermediates a class builds, in order, each held through its
+/// walk.
+fn builds(class: Class) -> &'static [Intermediate] {
     match class {
+        Class::Sr => &[I::A16, I::H1eSr, I::A17, I::A19],
+        Class::Si => &[I::A22, I::A23, I::A25, I::Dm3H, I::Dm2H, I::Hdm1],
+        Class::Sijrs => &[],
+        Class::Sijr => &[I::Hdm1, I::A3],
+        Class::Srsi => &[I::K27],
+        Class::Srs => &[I::Rm2, I::Rm3, I::A7],
+        Class::Sij => &[I::Dm2b, I::Hdm2, I::Hdm3, I::A9],
+        Class::Sir => &[I::A12, I::A13],
+    }
+}
+
+/// The norm table's terms.
+fn norm_terms(class: Class) -> &'static [Term] {
+    const S0: Src = Slab(0);
+    const S1: Src = Slab(1);
+    match class {
+        Class::Sr => &[
+            ("ipqr,rpqbac,iabc->i", 1.0, &[S0, Dm3, S0]),
+            ("ipqr,rpqa,ia->i", 2.0, &[S0, Dm2, H1eV]),
+            ("ip,pa,ia->i", 1.0, &[H1eV, Dm1, H1eV]),
+        ],
+        Class::Si => &[
+            ("qpir,rpqbac,baic->i", 1.0, &[S0, Made(I::Dm3H), S0]),
+            ("qpir,rpqa,ai->i", 2.0, &[S0, Made(I::Dm2H), H1eV]),
+            ("pi,pa,ai->i", 1.0, &[H1eV, Made(I::Hdm1), H1eV]),
+        ],
         Class::Sijr => &[
-            ("rpji,raji,pa->rji", 2.0, false),
-            ("rpji,raij,pa->rji", -1.0, false),
+            ("rpji,raji,pa->rji", 2.0, &[S0, S0, Made(I::Hdm1)]),
+            ("rpji,raij,pa->rji", -1.0, &[S0, S0, Made(I::Hdm1)]),
         ],
         Class::Srsi => &[
-            ("rsip,rsia,pa->rsi", 2.0, false),
-            ("rsip,sria,pa->rsi", -1.0, true),
+            ("rsip,rsia,pa->rsi", 2.0, &[S0, S0, Dm1]),
+            ("rsip,sria,pa->rsi", -1.0, &[S0, S1, Dm1]),
         ],
-        Class::Srs => &[("rsqp,rsba,pqba->rs", 0.5, false)],
-        Class::Sij => &[("qpij,baij,pqab->ij", 0.5, false)],
+        Class::Srs => &[("rsqp,rsba,pqba->rs", 0.5, &[S0, S0, Made(I::Rm2)])],
+        Class::Sij => &[("qpij,baij,pqab->ij", 0.5, &[S0, S0, Made(I::Hdm2)])],
+        Class::Sir => &[
+            ("rpiq,raib,qpab->ir", 2.0, &[S0, S0, Dm2]),
+            ("rpiq,rabi,qpab->ir", -1.0, &[S0, S1, Dm2]),
+            ("rpqi,raib,qpab->ir", -1.0, &[S1, S0, Dm2]),
+            ("raqi,rabi,qb->ir", 2.0, &[S1, S1, Dm1]),
+            ("rpqi,rabi,qbap->ir", -1.0, &[S1, S1, Dm2]),
+            ("rpqi,raai,qp->ir", 1.0, &[S1, S1, Dm1]),
+            ("rpiq,ri,qp->ir", 4.0, &[S0, H1eV, Dm1]),
+            ("rpqi,ri,qp->ir", -2.0, &[S1, H1eV, Dm1]),
+            ("ri,ri->ir", 2.0, &[H1eV, H1eV]),
+        ],
         Class::Sijrs => &[],
     }
 }
 
-/// H's terms, over H's M: the norm's strings, but Srs's, which reads a7
-/// `pqab` where the norm reads rm2 `pqba`.
-fn h_terms(class: Class) -> Terms {
+/// H's terms.
+fn h_terms(class: Class) -> &'static [Term] {
+    const S0: Src = Slab(0);
+    const S1: Src = Slab(1);
     match class {
-        Class::Srs => &[("rsqp,rsba,pqab->rs", 0.5, false)],
-        _ => table_terms(class),
+        Class::Sr => &[
+            ("ipqr,pqrabc,iabc->i", 1.0, &[S0, Made(I::A16), S0]),
+            ("ipqr,pqra,ia->i", 2.0, &[S0, Made(I::A17), H1eV]),
+            ("ip,pa,ia->i", 1.0, &[H1eV, Made(I::A19), H1eV]),
+        ],
+        Class::Si => &[
+            ("qpir,pqrabc,baic->i", 1.0, &[S0, Made(I::A22), S0]),
+            ("qpir,pqra,ai->i", 2.0, &[S0, Made(I::A23), H1eV]),
+            ("pi,pa,ai->i", 1.0, &[H1eV, Made(I::A25), H1eV]),
+        ],
+        Class::Sijr => &[
+            ("rpji,raji,pa->rji", 2.0, &[S0, S0, Made(I::A3)]),
+            ("rpji,raij,pa->rji", -1.0, &[S0, S0, Made(I::A3)]),
+        ],
+        Class::Srsi => &[
+            ("rsip,rsia,pa->rsi", 2.0, &[S0, S0, Made(I::K27)]),
+            ("rsip,sria,pa->rsi", -1.0, &[S0, S1, Made(I::K27)]),
+        ],
+        // a7 is read `pqab` where the norm reads rm2 `pqba`.
+        Class::Srs => &[("rsqp,rsba,pqab->rs", 0.5, &[S0, S0, Made(I::A7)])],
+        Class::Sij => &[("qpij,baij,pqab->ij", 0.5, &[S0, S0, Made(I::A9)])],
+        Class::Sir => &[
+            ("rpiq,raib,pqab->ir", 2.0, &[S0, S0, Made(I::A12)]),
+            ("rpiq,rabi,pqab->ir", -1.0, &[S0, S1, Made(I::A12)]),
+            ("rpqi,raib,pqab->ir", -1.0, &[S1, S0, Made(I::A12)]),
+            ("rpqi,rabi,pqab->ir", 1.0, &[S1, S1, Made(I::A13)]),
+        ],
+        Class::Sijrs => &[],
     }
 }
 
-/// The intermediates a class's walk reads: the norm's M (none for Srsi,
-/// whose is dm1) and H's.
-fn kept(class: Class) -> (Option<Intermediate>, Intermediate) {
+/// A batch's `h1e_v`'s extents, and how many doubles a dense copy of it
+/// takes in the walk (Si's columns), at a batch of `nb`.
+fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
     match class {
-        Class::Sijr => (Some(Intermediate::Hdm1), Intermediate::A3),
-        Class::Srsi => (None, Intermediate::K27),
-        Class::Srs => (Some(Intermediate::Rm2), Intermediate::A7),
-        _ => (Some(Intermediate::Hdm2), Intermediate::A9),
+        Class::Sr => ([nb, c.act], 0),
+        Class::Si => ([c.act, nb], c.act * nb),
+        _ => ([nb, c.core], 0),
+    }
+}
+
+/// A source's extents at a batch of `nb`.
+fn src_dims(class: Class, c: &Counts, nb: usize, src: Src) -> Vec<usize> {
+    let n = c.act;
+    match src {
+        Slab(k) => slab_dims(slabs(class)[k], c, nb).to_vec(),
+        H1eV => h1e_v_dims(class, c, nb).0.to_vec(),
+        Made(i) => [n; 6][..i.rank()].to_vec(),
+        Dm1 => [n; 2].to_vec(),
+        Dm2 => [n; 4].to_vec(),
+        Dm3 => [n; 6].to_vec(),
+    }
+}
+
+/// The values a table holds per step at a batch of `nb` (Srsi's tables
+/// are whole, beside its walk: none).
+fn table_count(class: Class, c: &Counts, nb: usize) -> usize {
+    match class {
+        Class::Sijr => nb * c.core * c.core,
+        Class::Srsi | Class::Sijrs => 0,
+        Class::Srs => nb * c.virt,
+        Class::Sir => c.core * nb,
+        Class::Sr | Class::Si => nb,
+        Class::Sij => nb * c.core,
+    }
+}
+
+/// Srsi's whole tables' values, each.
+fn whole_count(class: Class, c: &Counts) -> usize {
+    if class == Class::Srsi {
+        c.virt * c.virt * c.core
+    } else {
+        0
+    }
+}
+
+/// The intermediates a one-function class's η reads: its metric (the
+/// norm's M) and its Dyall block (H's).
+fn one_function(class: Class) -> Option<(Intermediate, Intermediate)> {
+    match class {
+        Class::Srs => Some((I::Rm2, I::A7)),
+        Class::Sij => Some((I::Hdm2, I::A9)),
+        _ => None,
     }
 }
 
 fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
     let (n, nc, nv) = (counts.act, counts.core, counts.virt);
-    let first = slabs(class)[0];
-    let extent = first.shape(counts)[first.batch_axis()];
+    let extent = extent(class, counts);
     let step = if width == 0 {
         extent
     } else {
@@ -274,64 +505,65 @@ fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
             pinned: (nc * nv * nv).max(2),
         });
     }
-    // The tables: whole for Srsi, a step's for the others.
-    let count = match class {
-        Class::Sijr => step * nc * nc,
-        Class::Srsi => nv * nv * nc,
-        Class::Srs => step * nv,
-        _ => step * nc,
-    };
-    let mk = |i: Intermediate| i.scratch(n);
-    let (n4, n6) = (n.pow(4), n.pow(6));
-    let (kept_len, build) = match class {
-        Class::Sijr => (
-            2 * n * n,
-            mk(Intermediate::Hdm1)?.max(mk(Intermediate::A3)?),
-        ),
-        Class::Srsi => (n * n + 2 * count, mk(Intermediate::K27)?),
-        Class::Srs => (
-            2 * n4,
-            mk(Intermediate::Rm2)?.max(n6 + mk(Intermediate::Rm3)?.max(mk(Intermediate::A7)?)),
-        ),
-        _ => (
-            2 * n4,
-            (n4 + mk(Intermediate::Dm2b)?.max(mk(Intermediate::Hdm2)?))
-                .max(n6 + mk(Intermediate::Hdm3)?.max(mk(Intermediate::A9)?)),
-        ),
-    };
-    let all = [n; 4];
-    let m_dims = &all[..kept(class).1.rank()];
+    let made: usize = builds(class).iter().map(|b| b.len(n)).sum();
+    let build = builds(class)
+        .iter()
+        .try_fold(0, |m, b| Ok::<_, Error>(m.max(b.scratch(n)?)))?;
+    let whole = whole_count(class, counts);
+    let count = table_count(class, counts, step);
     let mut work = 0;
     for &b in slabs(class) {
         work = work.max(b.scratch(counts, step));
     }
-    let x = slab_dims(slabs(class)[0], counts, step);
-    let y = slab_dims(*slabs(class).last().unwrap_or(&first), counts, step);
-    for &(spec, _, second) in table_terms(class).iter().chain(h_terms(class)) {
-        let y = if second { &y } else { &x };
-        work = work.max(quadratic_scratch(spec, [&x, y, m_dims])?);
+    for &(spec, _, srcs) in norm_terms(class).iter().chain(h_terms(class)) {
+        let dims: Vec<Vec<usize>> = srcs
+            .iter()
+            .map(|&s| src_dims(class, counts, step, s))
+            .collect();
+        let refs: Vec<&[usize]> = dims.iter().map(Vec::as_slice).collect();
+        work = work.max(quadratic_scratch(spec, &refs)?);
     }
     let slabs_len: usize = slabs(class).iter().map(|&b| slab_len(b)).sum();
-    let tables = if class == Class::Srsi { 0 } else { 2 * count };
-    let walk = slabs_len + tables + work;
+    let walk = slabs_len + h1e_v_dims(class, counts, step).1 + 2 * count + work;
     // Srs and Sij read dm1 and η's two dots back, and permute Srs's Y
     // beside them.
-    let (pinned, eta) = match class {
-        Class::Srs | Class::Sij => ((2 * count).max(n * n).max(2), n4 + 2),
-        _ => (2 * count, 0),
+    let (pinned, eta) = match one_function(class) {
+        Some(_) => ((2 * count).max(n * n).max(2), n.pow(4) + 2),
+        None => (2 * count.max(whole), 0),
     };
     Ok(Plan {
         step,
-        device: kept_len + build.max(walk).max(eta),
+        device: made + 2 * whole + build.max(walk).max(eta),
         pinned,
     })
 }
 
+/// The widest batch whose [`plan`] fits `room`, `(device, pinned)`
+/// doubles (the module's "The batch").
+fn fit(class: Class, counts: &Counts, room: (usize, usize)) -> Result<usize> {
+    let widths: Vec<usize> = (1..=extent(class, counts).max(1)).collect();
+    let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
+    let room_bytes = (bytes(room.0) as u64, bytes(room.1) as u64);
+    let fits = widest(&widths, room_bytes, |w| {
+        plan(class, counts, w).map_or((usize::MAX, usize::MAX), |p| {
+            (bytes(p.device), bytes(p.pinned))
+        })
+    });
+    fits.ok_or_else(|| {
+        let least = plan(class, counts, 1).map_or((0, 0), |p| (p.device, p.pinned));
+        Error::config(format!(
+            "nevpt2 {class:?}: a batch of one row takes {} doubles of scratch and {} of its host \
+             end, and the budget holds {} and {}",
+            least.0, least.1, room.0, room.1
+        ))
+    })
+}
+
 /// `class`'s norm, energy and amplitudes for the state `inputs` over the
-/// MO blocks `blocks` on gpu0, its slabs `width` of its batch axis at a
-/// time (0 the whole extent), each read back through the host end `host`
-/// (the module's "The walk"). `scratch` and `host` hold [`scratch`]'s
-/// doubles. It synchronizes once a slab.
+/// MO blocks `blocks` on gpu0, its slabs `batch` of its batch axis at a
+/// time, each read back through the host end `host` (the module's "The
+/// walk"). `scratch` and `host` hold [`scratch`]'s doubles. It
+/// synchronizes once a slab.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
@@ -352,8 +584,20 @@ fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
     "the active arrays are n_act², n_act⁴"
 )]
 #[debug_requires(
-    !matches!(class, Class::Srs | Class::Sij) || inputs.dm3.len() == counts.act.pow(6),
-    "Srs's and Sij's dm3 is n_act⁶"
+    matches!(class, Class::Sijrs | Class::Sijr | Class::Srsi)
+        || inputs.dm3.len() == counts.act.pow(6),
+    "Sr's, Si's, Srs's, Sij's and Sir's dm3 is n_act⁶"
+)]
+#[debug_requires(
+    !matches!(class, Class::Sr | Class::Si)
+        || (inputs.f3ca.len() == counts.act.pow(6) && inputs.f3ac.len() == counts.act.pow(6)),
+    "Sr's and Si's f3ca and f3ac are n_act⁶"
+)]
+#[debug_requires(
+    inputs.h1e_v_sr.len() == counts.virt * counts.act
+        && inputs.h1e_v_si.len() == counts.act * counts.core
+        && inputs.h1e_v_sir.len() == counts.virt * counts.core,
+    "the h1e_v are n_virt n_act, n_act n_core and n_virt n_core"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -366,15 +610,19 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     counts: &Counts,
     blocks: &MoBlocks<impl DeviceSlice<f64>>,
     inputs: &EnergyInputs<'_>,
-    width: usize,
+    batch: Batch,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    let plan = plan(class, counts, width)?;
     if !walked(class, counts) {
         return Ok(ClassEnergy::none());
     }
     let host_len = host.as_ref().map_or(0, |h| h.len());
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => fit(class, counts, (scratch.len(), host_len))?,
+    };
+    let plan = plan(class, counts, width)?;
     if scratch.len() < plan.device || host_len < plan.pinned {
         return Err(Error::config(format!(
             "nevpt2 {class:?}: its scratch is {} doubles and its host end {}, under the {} and {} \
@@ -395,6 +643,36 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         return walk.sijrs(blocks, plan.step, scratch);
     }
     walk.class(class, blocks, plan.step, scratch)
+}
+
+/// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
+/// and their total: [`class_energy`] of each in turn over the one
+/// `scratch` and `host`, which hold [`class_energies_scratch`]'s doubles.
+///
+/// # Errors
+/// [`class_energy`]'s, the first class's to fail.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[track_caller]
+pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergies> {
+    let classes: Vec<ClassEnergy> = Class::ALL
+        .iter()
+        .map(|&class| class_energy(gpu, class, counts, blocks, inputs, batch, host, scratch))
+        .collect::<Result<_>>()?;
+    let total = classes.iter().map(|c| c.energy).sum();
+    let classes = <[ClassEnergy; 8]>::try_from(classes)
+        .map_err(|_| Error::config("nevpt2: not eight classes"))?;
+    Ok(ClassEnergies { classes, total })
 }
 
 /// What every step of a walk reads.
@@ -518,7 +796,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         })
     }
 
-    /// Sijr, Srsi, Srs or Sij: its intermediates, then its walk.
+    /// Any class but Sijrs: its intermediates, then its walk.
     #[track_caller]
     fn class(
         &mut self,
@@ -528,208 +806,124 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<ClassEnergy> {
         let gpu = self.gpu;
-        let (n, nc, nv) = (self.counts.act, self.counts.core, self.counts.virt);
+        let counts = self.counts;
+        let (n, nc) = (counts.act, counts.core);
         let inputs = *self.inputs;
-        let (norm_m, h_m) = kept(class);
-        let lm = norm_m.map_or(0, |m| m.len(n));
-        let lh = h_m.len(n);
-        let (mut m_norm, mut rest) = split_at_mut(scratch, lm);
-        let (mut m_h, mut rest) = split_at_mut(&mut rest, lh);
-        // Srsi's tables are whole, beside its walk.
-        let whole = if class == Class::Srsi {
-            nv * nv * nc
-        } else {
-            0
-        };
+        let built = builds(class);
+        let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
+        let made_len: usize = lens.iter().sum();
+        let whole = whole_count(class, counts);
+        let (mut made, mut rest) = split_at_mut(scratch, made_len);
         let (mut tables_whole, mut region) = split_at_mut(&mut rest, 2 * whole);
 
-        // The intermediates.
-        let (n4, n6) = (n.pow(4), n.pow(6));
-        match class {
-            Class::Sijr => {
-                make(
-                    gpu,
-                    Intermediate::Hdm1,
-                    n,
-                    &inputs,
-                    &[],
-                    &mut m_norm,
-                    &mut region,
-                )?;
-                let hdm1 = [(Intermediate::Hdm1, part(&m_norm, 0, lm))];
-                make(
-                    gpu,
-                    Intermediate::A3,
-                    n,
-                    &inputs,
-                    &hdm1,
-                    &mut m_h,
-                    &mut region,
-                )?;
-            }
-            Class::Srsi => {
-                make(
-                    gpu,
-                    Intermediate::K27,
-                    n,
-                    &inputs,
-                    &[],
-                    &mut m_h,
-                    &mut region,
-                )?;
-            }
-            Class::Srs => {
-                make(
-                    gpu,
-                    Intermediate::Rm2,
-                    n,
-                    &inputs,
-                    &[],
-                    &mut m_norm,
-                    &mut region,
-                )?;
-                let (rm3, mut work) = split_at_mut(&mut region, n6);
-                let mut rm3 = rm3;
-                let rm2 = (Intermediate::Rm2, part(&m_norm, 0, lm));
-                make(
-                    gpu,
-                    Intermediate::Rm3,
-                    n,
-                    &inputs,
-                    &[rm2],
-                    &mut rm3,
-                    &mut work,
-                )?;
-                let built = [rm2, (Intermediate::Rm3, part(&rm3, 0, n6))];
-                make(
-                    gpu,
-                    Intermediate::A7,
-                    n,
-                    &inputs,
-                    &built,
-                    &mut m_h,
-                    &mut work,
-                )?;
-            }
-            _ => {
-                {
-                    let (mut dm2b, mut work) = split_at_mut(&mut region, n4);
-                    make(
-                        gpu,
-                        Intermediate::Dm2b,
-                        n,
-                        &inputs,
-                        &[],
-                        &mut dm2b,
-                        &mut work,
-                    )?;
-                    let built = [(Intermediate::Dm2b, part(&dm2b, 0, n4))];
-                    make(
-                        gpu,
-                        Intermediate::Hdm2,
-                        n,
-                        &inputs,
-                        &built,
-                        &mut m_norm,
-                        &mut work,
-                    )?;
-                }
-                let (mut hdm3, mut work) = split_at_mut(&mut region, n6);
-                let hdm2 = (Intermediate::Hdm2, part(&m_norm, 0, lm));
-                make(
-                    gpu,
-                    Intermediate::Hdm3,
-                    n,
-                    &inputs,
-                    &[hdm2],
-                    &mut hdm3,
-                    &mut work,
-                )?;
-                let built = [hdm2, (Intermediate::Hdm3, part(&hdm3, 0, n6))];
-                make(
-                    gpu,
-                    Intermediate::A9,
-                    n,
-                    &inputs,
-                    &built,
-                    &mut m_h,
-                    &mut work,
-                )?;
-            }
+        // The intermediates, each after those it reads.
+        let mut at = 0;
+        for (k, &which) in built.iter().enumerate() {
+            let (done, mut tail) = split_at_mut(&mut made, at);
+            let mut offset = 0;
+            let earlier: Vec<(Intermediate, Part<'_, f64>)> = built[..k]
+                .iter()
+                .zip(&lens)
+                .map(|(&b, &len)| {
+                    offset += len;
+                    (b, part(&done, offset - len, len))
+                })
+                .collect();
+            let mut out = part_mut(&mut tail, 0, lens[k]);
+            make(gpu, which, n, &inputs, &earlier, &mut out, &mut region)?;
+            at += lens[k];
         }
-        // Srsi's norm reads dm1 itself.
-        let m_norm = if class == Class::Srsi {
-            inputs.dm1
-        } else {
-            part(&m_norm, 0, lm)
+        let made = part(&made, 0, made_len);
+        let get = |which: Intermediate| -> Part<'_, f64> {
+            let at: usize = built
+                .iter()
+                .zip(&lens)
+                .take_while(|(b, _)| **b != which)
+                .map(|(_, len)| len)
+                .sum();
+            part(&made, at, which.len(n))
         };
-        let m_h = part(&m_h, 0, lh);
-        let eta = self.eta(class, m_norm, m_h, &mut region)?;
-        if class == Class::Srsi {
+        let eta = match one_function(class) {
+            Some((metric, dyall)) => self.eta(class, get(metric), get(dyall), &mut region)?,
+            None => None,
+        };
+        if whole > 0 {
             gpu.stream().zero(&mut tables_whole)?;
         }
 
-        let all = [n; 4];
-        let m_dims = &all[..h_m.rank()];
         let first = slabs(class)[0];
-        let last = slabs(class)[slabs(class).len() - 1];
-        let extent = first.shape(self.counts)[first.batch_axis()];
+        let extent = extent(class, counts);
         let mut sums = (0.0, 0.0);
         let mut amplitudes = Vec::new();
         let mut b0 = 0;
         while b0 < extent {
             let b1 = (b0 + step).min(extent);
             let nb = b1 - b0;
-            let xd = slab_dims(first, self.counts, nb);
-            let yd = slab_dims(last, self.counts, nb);
-            let (xl, yl): (usize, usize) = (xd.iter().product(), yd.iter().product());
-            let two = first != last;
-            let (mut x, mut rest) = split_at_mut(&mut region, xl);
-            let (mut y, mut rest) = split_at_mut(&mut rest, if two { yl } else { 0 });
-            let count = match class {
-                Class::Sijr => nb * nc * nc,
-                Class::Srsi => 0,
-                Class::Srs => nb * nv,
-                _ => nb * nc,
-            };
+            let dims: Vec<[usize; 4]> = slabs(class)
+                .iter()
+                .map(|&b| slab_dims(b, counts, nb))
+                .collect();
+            let lens: Vec<usize> = dims.iter().map(|d| d.iter().product()).collect();
+            let (mut x, mut rest) = split_at_mut(&mut region, lens[0]);
+            let (mut y, mut rest) = split_at_mut(&mut rest, lens.get(1).copied().unwrap_or(0));
+            let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
+            let (mut h1e_copy, mut rest) = split_at_mut(&mut rest, copy);
+            let count = table_count(class, counts, nb);
             let (mut tables_step, mut work) = split_at_mut(&mut rest, 2 * count);
-            slab(gpu, self.counts, blocks, first, b0..b1, &mut x, &mut work)?;
-            if two {
-                slab(gpu, self.counts, blocks, last, b0..b1, &mut y, &mut work)?;
+            slab(gpu, counts, blocks, first, b0..b1, &mut x, &mut work)?;
+            if let Some(&second) = slabs(class).get(1) {
+                slab(gpu, counts, blocks, second, b0..b1, &mut y, &mut work)?;
             }
-            let xs = (part(&x, 0, xl), xd.as_slice());
-            let ys = if two {
-                (part(&y, 0, yl), yd.as_slice())
-            } else {
-                xs
+            // The batch's h1e_v: Si's columns laid dense, the others' rows.
+            let h1e_v = match class {
+                Class::Si => {
+                    let from = Block::of(&[n, nc], &[0, b0], &[n, nb]);
+                    let to = Block::whole(&[n, nb]);
+                    permute(
+                        gpu,
+                        1.0,
+                        (&inputs.h1e_v_si, &from),
+                        0.0,
+                        (&mut h1e_copy, &to),
+                    )?;
+                    part(&h1e_copy, 0, copy)
+                }
+                Class::Sr => part(&inputs.h1e_v_sr, b0 * n, nb * n),
+                Class::Sir => part(&inputs.h1e_v_sir, b0 * nc, nb * nc),
+                _ => part(&h1e_copy, 0, 0),
+            };
+            let slab_parts = [part(&x, 0, lens[0]), part(&y, 0, y.len())];
+            let all = [n; 6];
+            let resolve = |src: Src| -> (Part<'_, f64>, &[usize]) {
+                match src {
+                    Slab(k) => (slab_parts[k], &dims[k][..]),
+                    H1eV => (h1e_v, &h1e_dims[..]),
+                    Made(i) => (get(i), &all[..i.rank()]),
+                    Dm1 => (inputs.dm1, &all[..2]),
+                    Dm2 => (inputs.dm2, &all[..4]),
+                    Dm3 => (inputs.dm3, &all[..6]),
+                }
             };
             // This step's norm and H tables: Srsi's rows of its whole ones.
-            let srsi = class == Class::Srsi;
-            let (norm_at, h_at) = if srsi {
-                (b0 * nv * nc, whole + b0 * nv * nc)
+            let (norm_at, h_at, mut tab) = if whole > 0 {
+                let row = b0 * counts.virt * nc;
+                (row, whole + row, part_mut(&mut tables_whole, 0, 2 * whole))
             } else {
                 gpu.stream().zero(&mut tables_step)?;
-                (0, count)
-            };
-            let mut tab = if srsi {
-                part_mut(&mut tables_whole, 0, 2 * whole)
-            } else {
-                part_mut(&mut tables_step, 0, 2 * count)
+                (0, count, part_mut(&mut tables_step, 0, 2 * count))
             };
             let (_, mut from) = split_at_mut(&mut tab, norm_at);
             // Each target is written within its table's first rows.
             let (mut t_norm, mut t_h) = split_at_mut(&mut from, h_at - norm_at);
-            for (terms, m, table) in [
-                (table_terms(class), m_norm, &mut t_norm),
-                (h_terms(class), m_h, &mut t_h),
-            ] {
-                for &(spec, alpha, second) in terms {
-                    let y = if second { ys } else { xs };
-                    quadratic(gpu, spec, xs, y, (m, m_dims), alpha, table, &mut work)?;
+            for (terms, table) in [(norm_terms(class), &mut t_norm), (h_terms(class), &mut t_h)] {
+                for &(spec, alpha, srcs) in terms {
+                    let operands: Vec<(Part<'_, f64>, &[usize])> =
+                        srcs.iter().map(|&s| resolve(s)).collect();
+                    quadratic(gpu, spec, &operands, inputs.delta, alpha, table, &mut work)?;
                 }
             }
-            if !srsi {
-                let (counts, inputs) = (self.counts, self.inputs);
+            if whole == 0 {
+                let inputs = self.inputs;
                 self.read(&part(&tables_step, 0, 2 * count), |t| {
                     let tables = t.split_at(count);
                     let at = (b0, b1);
@@ -747,15 +941,15 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
             }
             b0 = b1;
         }
-        if class == Class::Srsi {
-            let (counts, inputs) = (self.counts, self.inputs);
+        if whole > 0 {
+            let inputs = self.inputs;
             self.read(&part(&tables_whole, 0, 2 * whole), |t| {
                 let tables = t.split_at(whole);
                 finish(
                     counts,
                     inputs,
                     class,
-                    (0, nv),
+                    (0, counts.virt),
                     tables,
                     eta,
                     &mut sums,
@@ -827,8 +1021,9 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
 
 /// One read's share of a class: its tables packed into perturbers
 /// (Sijr's over `(r, j ≤ i)`, Srsi's over `(r ≤ s, i)`, each the sum of a
-/// pair, the diagonal halved), each one's Δ over the batch `[b0, b1)`, and
-/// PySCF's `_norm_to_energy` summed into `sums`, each amplitude appended.
+/// pair, the diagonal halved; Sir's `(i, r)` tables read over `(r, i)`),
+/// each one's Δ over the batch `[b0, b1)`, and PySCF's `_norm_to_energy`
+/// summed into `sums`, each amplitude appended.
 #[allow(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
@@ -878,7 +1073,8 @@ fn finish(
                 }
             }
         }
-        // One perturber an element: the pair is the element twice.
+        // One perturber an element from here: the pair is the element
+        // twice.
         Class::Srs => {
             for (r, &e_r) in ev[b0..b1].iter().enumerate() {
                 for (s, &e_s) in ev.iter().enumerate() {
@@ -887,7 +1083,7 @@ fn finish(
                 }
             }
         }
-        _ => {
+        Class::Sij => {
             for (i, &e_i) in ec[b0..b1].iter().enumerate() {
                 for (j, &e_j) in ec.iter().enumerate() {
                     let k = i * nc + j;
@@ -895,5 +1091,25 @@ fn finish(
                 }
             }
         }
+        Class::Sr => {
+            for (r, &e_r) in ev[b0..b1].iter().enumerate() {
+                add(r, r, 0.5, e_r);
+            }
+        }
+        Class::Si => {
+            for (i, &e_i) in ec[b0..b1].iter().enumerate() {
+                add(i, i, 0.5, -e_i);
+            }
+        }
+        Class::Sir => {
+            let nb = b1 - b0;
+            for (r, &e_r) in ev[b0..b1].iter().enumerate() {
+                for (i, &e_i) in ec.iter().enumerate() {
+                    let k = i * nb + r;
+                    add(k, k, 0.5, e_r - e_i);
+                }
+            }
+        }
+        Class::Sijrs => {}
     }
 }

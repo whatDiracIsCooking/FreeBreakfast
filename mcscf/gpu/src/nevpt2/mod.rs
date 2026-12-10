@@ -8,10 +8,12 @@
 //!   whole external block need exist.
 //! - **The intermediates** ([`intermediates`]): the strongly contracted
 //!   classes' RDM-only blocks, each the C++'s einsum strings lowered onto
-//!   `fb_recipes::einsum`'s pairwise contraction.
-//! - **Strongly contracted NEVPT2** ([`sc`]): a state's inputs, and the
-//!   classes Sijrs, Sijr, Srsi, Srs and Sij, each walked over its slabs in
-//!   batches and finished on the host as PySCF's `_norm_to_energy`.
+//!   `fb_recipes::einsum`'s pairwise contraction, its slice-adds permutes
+//!   into a strided block.
+//! - **Strongly contracted NEVPT2** ([`sc`]): a state's inputs, and its
+//!   eight classes and their total, each walked over its slabs in batches,
+//!   a given width or the widest its scratch holds, and finished on the
+//!   host as PySCF's `_norm_to_energy`.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
