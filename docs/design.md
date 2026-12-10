@@ -86,6 +86,14 @@ state-averaged terms, the root rotations per pair, the dynamic weights'
 W′ and W″ corrections, the steps and what each holds, the config, the
 bars, the dense prototype that checked every term, and the issue that
 builds each piece.
+[`nevpt2.md`](nevpt2.md), the SC- and PC-NEVPT2 energy under
+`[nevpt2]` over a `[casscf]` or a `[casci]`, and with `quasi_degenerate`
+the QD-NEVPT2 effective Hamiltonian, is written the same way: the
+decisions, the module and its edges, the layouts, the eight classes and
+what each reads, SC against PC, the state-specific and the
+quasi-degenerate results, the frozen core, what it holds, the config,
+what the derivative milestones read, the bars, and the issue that builds
+each piece.
 
 [`step.tmp.md`](step.tmp.md) is the step's home: what a step is, its
 design questions, the config tables as the request, the trait item by
