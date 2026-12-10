@@ -1,6 +1,6 @@
 //! The CASSCF Hessian's fixed-parameter second derivative's connection
-//! terms: the port of `cpp-final:src/hessian/df_casscf_exy.cpp` without its
-//! rotation, over the SCF's `EriManager` and no kernel of its own. At
+//! terms: the port of `cpp-final:src/hessian/df_casscf_exy.cpp`, its
+//! rotation included ([`Tenants::rotated`]), over the SCF's `EriManager` and no kernel of its own. At
 //! fixed orbital rotations and CI, the orbitals follow the symmetric
 //! connection to second order (`docs/casscf_hessian.md`, "E_xy"),
 //!
@@ -48,7 +48,7 @@
 //! | `CasscfExy::{connection_second, connection_fock, connection_twice}` | [`Connection`]'s `second` (its S^xy part the host's, at [`Connection::weight`]), `fock`, `twice` |
 //! | its one-electron, V_nn and two-electron parts | the host's, at [`Connection::density`]; [`crate::hessian_explicit`] |
 //! | `df_casscf_exy_footprint` | [`Spans`], [`least`] |
-//! | the rotation K's product rule | not ported here: L_xy's z_o part (#3106) |
+//! | `df_casscf_exy`'s `rotation` | [`Tenants::rotated`], its tenants laid out by [`Spans::with_rotation`] |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -147,6 +147,34 @@ pub struct Spans {
     w_ao: Span<f64>,
     h_raw: Span<f64>,
     h_io: Span<f64>,
+    /// [`Spans::with_rotation`]'s, when laid out.
+    rotation: Option<RotationSpans>,
+}
+
+/// [`Tenants::rotated`]'s own tenants past [`Spans::new`]'s, on gpu0: B′
+/// over every MO pair, G′, h′, the τ′ stack, Y′ (G̃ before it), the R′
+/// stack (`B′_oo` before it), the V′ stack and C̃_occ.
+struct RotationSpans {
+    b: Span<f64>,
+    g: Span<f64>,
+    h: Span<f64>,
+    tau: Span<f64>,
+    y: Span<f64>,
+    r: Span<f64>,
+    v: Span<f64>,
+    c: Span<f64>,
+}
+
+/// [`RotationSpans`] carved.
+struct Rotation<'a> {
+    b: DeviceScratch<'a, f64>,
+    g: DeviceScratch<'a, f64>,
+    h: DeviceScratch<'a, f64>,
+    tau: DeviceScratch<'a, f64>,
+    y: DeviceScratch<'a, f64>,
+    r: DeviceScratch<'a, f64>,
+    v: DeviceScratch<'a, f64>,
+    c: DeviceScratch<'a, f64>,
 }
 
 impl Spans {
@@ -207,7 +235,39 @@ impl Spans {
                     .max()
                     .unwrap_or(0),
             ),
+            rotation: None,
         }
+    }
+
+    /// These spans with [`Tenants::rotated`]'s own laid out past them, the
+    /// next tenants of the step's gpu0 device layout: B′ over every MO pair
+    /// (`n_aux n_mo²`), G′ (`n_aux n_occ²`), h′, the τ′ stack (`3 n_atom
+    /// n_mo²`), Y′ (`n_aux n_occ n_mo`), the R′ stack (`3 n_atom n_aux
+    /// n_occ²`), the V′ stack (`3 n_atom n_mo n_occ`) and C̃_occ. [`Tenants::build`]
+    /// is the same in either.
+    #[must_use]
+    pub fn with_rotation(mut self, device: &mut Layout) -> Spans {
+        let Shape {
+            n,
+            m,
+            nc,
+            a,
+            q,
+            atoms,
+            ..
+        } = self.shape;
+        let (o, n3) = (nc + a, 3 * atoms);
+        self.rotation = Some(RotationSpans {
+            b: device.span(q * m * m),
+            g: device.span(q * o * o),
+            h: device.span(m * m),
+            tau: device.span(n3 * m * m),
+            y: device.span(q * o * m),
+            r: device.span(n3 * q * o * o),
+            v: device.span(n3 * m * o),
+            c: device.span(n * o),
+        });
+        self
     }
 
     /// The tenants carved from `scratch`, once for the body:
@@ -244,6 +304,16 @@ impl Spans {
             w_ao: dev(self.w_ao),
             h_raw: scratch.pinned(GPU0, self.h_raw),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
+            rotation: self.rotation.map(|r| Rotation {
+                b: dev(r.b),
+                g: dev(r.g),
+                h: dev(r.h),
+                tau: dev(r.tau),
+                y: dev(r.y),
+                r: dev(r.r),
+                v: dev(r.v),
+                c: dev(r.c),
+            }),
         }
     }
 }
@@ -274,6 +344,7 @@ pub struct Tenants<'a> {
     h_raw: PinnedScratch<'a, f64>,
     /// The end every copy takes and gives back.
     h_io: Option<PinnedScratch<'a, f64>>,
+    rotation: Option<Rotation<'a>>,
 }
 
 /// Where [`Tenants::build`] leaves its pieces, on the host: the caller's
@@ -433,7 +504,6 @@ impl Tenants<'_> {
         clippy::too_many_arguments,
         reason = "the manager's transform, the orbitals, the functional, the first derivatives and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
     #[track_caller]
     pub fn build(
         &mut self,
@@ -445,6 +515,139 @@ impl Tenants<'_> {
         (gamma, gamma2, omega): (&[f64], &[f64], f64),
         h: Part<'_, f64>,
         (s_x, fock_x): (&[f64], &[f64]),
+        into: Connection<'_>,
+    ) -> Status {
+        self.connection(
+            manager,
+            (dims, basis),
+            held,
+            (c, n_mo),
+            (n_core, n_act),
+            (gamma, gamma2, omega),
+            h,
+            (s_x, fock_x),
+            None,
+            into,
+        )
+    }
+
+    /// The connection terms' derivative along the orbital rotation
+    /// C → C (1 + ε K) at fixed MO-basis RDMs into `into`, each piece where
+    /// [`Self::build`] leaves it (`docs/casscf_hessian.md`, "The
+    /// state-averaged Hessian": L_xy's z_o part). `kappa` is K,
+    /// antisymmetric `n_mo × n_mo` on gpu0 (column-major, C's columns), and
+    /// `fock_rotated` [`crate::derivative::Tenants::fock_rotated`]'s stack
+    /// at the same K and RDMs; every other argument is [`Self::build`]'s.
+    /// With C Cᵀ = S⁻¹ the outer index of F and F^\[x\] does not move, so,
+    /// with `C̃ = C K`:
+    ///
+    /// | Piece | Its derivative |
+    /// |---|---|
+    /// | [`Connection::second`], [`Connection::weight`] | at F_L in place of F: F at the densities `K D − D K` and K on each index of Γ, `F_L = F Kᵀ + h K D + Σ_Q,a B_Q,ap G̃_Q,aq + Σ_Q,r B_Q,rp G′_Q,rq`, `G̃_Q = K G_Q`, `G′ = B′_oo Γ`, over every column |
+    /// | [`Connection::fock`] | at `fock_rotated` in place of F^\[x\] |
+    /// | [`Connection::twice`] | E^(2) with each of B, h, τ^x and τ^y in turn its commutator, `X′ = X K − K X`: `⟨V′^x, τ^y_occ⟩ + ⟨V^x, τ′^y_occ⟩ + 4 (⟨R′^x, R^y Γ⟩ + ⟨R^x, R′^y Γ⟩)`, `V′^x = 2 Y′ᵀ G + 2 Yᵀ G′ + 2 h τ′^x_occ D + 2 h′ τ^x_occ D`, `Y′ = B′ τ^x_occ + B τ′^x_occ` |
+    /// | [`Connection::density`] | `C̃_occ D C_occᵀ + C_occ D C̃_occᵀ` |
+    ///
+    /// # Errors
+    /// [`Self::build`]'s.
+    ///
+    /// # Panics
+    /// If the spans were laid out without [`Spans::with_rotation`]. As
+    /// [`Self::build`]'s.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao)
+            && eq!(self.shape.q, dims.n_aux)
+            && eq!(self.shape.m, n_mo)
+            && eq!(self.shape.nc, n_core)
+            && eq!(self.shape.a, n_act)
+            && eq!(self.shape.atoms, basis.natoms() as usize),
+        "the tenants were laid out for these dimensions"
+    )]
+    #[debug_requires(
+        fits_i32!((dims.n_aux * n_mo).checked_mul(n_mo))
+            && fits_i32!((3 * self.shape.atoms * n_mo).checked_mul(n_mo))
+            && fits_i32!((dims.n_aux * (n_core + n_act)).checked_mul(n_core + n_act))
+            && fits_i32!(((n_core + n_act) * (n_core + n_act)).checked_mul(n_core + n_act))
+            && fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_aux n_mo², 3 n_atom n_mo², n_aux n_occ², n_occ³ and n_ao² are 32-bit extents"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo) && eq!(h.len(), dims.n_ao * dims.n_ao),
+        "C is n_ao × n_mo and h n_ao × n_ao"
+    )]
+    #[debug_requires(
+        eq!(gamma.len(), n_act * n_act) && eq!(gamma2.len(), n_act * n_act * n_act * n_act),
+        "γ is n_act² and Γ n_act⁴"
+    )]
+    #[debug_requires(
+        eq!(s_x.len(), 3 * self.shape.atoms * dims.n_ao * dims.n_ao)
+            && eq!(fock_rotated.len(), 3 * self.shape.atoms * n_mo * n_mo)
+            && eq!(kappa.len(), n_mo * n_mo),
+        "S^x is 3 n_atom n_ao², the rotated F^[x] 3 n_atom n_mo² and K n_mo²"
+    )]
+    #[debug_requires(
+        [into.second.len(), into.fock.len(), into.twice.len()]
+            .iter()
+            .all(|&len| len == 9 * self.shape.atoms * self.shape.atoms)
+            && eq!(into.density.len(), dims.n_ao * dims.n_ao)
+            && eq!(into.weight.len(), dims.n_ao * dims.n_ao),
+        "each piece is 3 n_atom × 3 n_atom, D^AO and W n_ao²"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's transform, the orbitals, the functional, the first derivatives, the rotation and where each piece goes"
+    )]
+    #[track_caller]
+    pub fn rotated(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (gamma, gamma2, omega): (&[f64], &[f64], f64),
+        h: Part<'_, f64>,
+        (s_x, fock_rotated): (&[f64], &[f64]),
+        kappa: Part<'_, f64>,
+        into: Connection<'_>,
+    ) -> Status {
+        self.connection(
+            manager,
+            (dims, basis),
+            held,
+            (c, n_mo),
+            (n_core, n_act),
+            (gamma, gamma2, omega),
+            h,
+            (s_x, fock_rotated),
+            Some(kappa),
+            into,
+        )
+    }
+
+    /// [`Self::build`] and [`Self::rotated`]: the connection terms, at
+    /// `kappa` their derivative along C → C (1 + ε K).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's transform, the orbitals, the functional, the first derivatives, the rotation and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[track_caller]
+    fn connection(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (gamma, gamma2, omega): (&[f64], &[f64], f64),
+        h: Part<'_, f64>,
+        (s_x, fock_x): (&[f64], &[f64]),
+        kappa: Option<Part<'_, f64>>,
         into: Connection<'_>,
     ) -> Status {
         let Shape {
@@ -477,8 +680,17 @@ impl Tenants<'_> {
             w_ao,
             h_raw,
             h_io,
+            rotation,
             ..
         } = self;
+        let mut rotation = kappa.map(|k| {
+            (
+                k,
+                rotation
+                    .as_mut()
+                    .expect("the spans were laid out with the rotation"),
+            )
+        });
         let (mut d_occ, mut gamma_occ) = (whole(d_occ), whole(gamma_occ));
         let (mut b_all, mut b_oo, mut g_fit) = (whole(b_all), whole(b_oo), whole(g_fit));
         let (mut h_mo, mut fock, mut neg_sym) = (whole(h_mo), whole(fock), whole(neg_sym));
@@ -557,6 +769,131 @@ impl Tenants<'_> {
             &mut fock,
             mi,
         )?;
+        if let Some((k, rot)) = rotation.as_mut() {
+            let k = &*k;
+            // B′ = B K − K B, `K B_Q` a column r of B at a time as
+            // `slab_r Kᵀ`; G′ = B′_oo Γ through R′'s room; h′ = h K − K h.
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                qi * mi,
+                mi,
+                mi,
+                1.0,
+                &b_all,
+                qi * mi,
+                k,
+                mi,
+                0.0,
+                &mut rot.b,
+                qi * mi,
+            )?;
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_T,
+                qi,
+                mi,
+                mi,
+                -1.0,
+                &b_all,
+                qi,
+                i64::from(qi * mi),
+                k,
+                mi,
+                0,
+                1.0,
+                &mut rot.b,
+                qi,
+                i64::from(qi * mi),
+                mi,
+            )?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                qi * oi,
+                oi,
+                1.0,
+                &rot.b,
+                qi * mi,
+                0.0,
+                &rot.b,
+                qi * mi,
+                &mut rot.r,
+                qi * oi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, qi, ooi, ooi, 1.0, &rot.r, qi, &gamma_occ, ooi, 0.0, &mut rot.g, qi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, mi, mi, 1.0, &h_mo, mi, k, mi, 0.0, &mut rot.h, mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, mi, mi, -1.0, k, mi, &h_mo, mi, 1.0, &mut rot.h, mi,
+            )?;
+            // F_L = F Kᵀ + h K D + Σ_Q,a B_Q,ap G̃_Q,aq + Σ_Q,r B_Q,rp G′_Q,rq,
+            // G̃_Q,aq = Σ_r K_ar G_Q,rq into Y′'s room, F_L formed in the
+            // τ products' room and then over F.
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_T,
+                qi,
+                mi,
+                oi,
+                1.0,
+                &g_fit,
+                qi,
+                i64::from(qi * oi),
+                k,
+                mi,
+                0,
+                0.0,
+                &mut rot.y,
+                qi,
+                i64::from(qi * mi),
+                oi,
+            )?;
+            let mut f_l = part_mut(&mut f_tau, 0, mm);
+            gpu.gemm(
+                OP_N, OP_T, mi, mi, mi, 1.0, &fock, mi, k, mi, 0.0, &mut f_l, mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, oi, mi, 1.0, &h_mo, mi, k, mi, 0.0, &mut h_tau, mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, oi, oi, 1.0, &h_tau, mi, &d_occ, oi, 1.0, &mut f_l, mi,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                mi,
+                oi,
+                qi * mi,
+                1.0,
+                &b_all,
+                qi * mi,
+                &rot.y,
+                qi * mi,
+                1.0,
+                &mut f_l,
+                mi,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                mi,
+                oi,
+                qi * oi,
+                1.0,
+                &b_all,
+                qi * mi,
+                &rot.g,
+                qi * oi,
+                1.0,
+                &mut f_l,
+                mi,
+            )?;
+            gpu.stream().copy_device(&mut fock, &f_l)?;
+        }
         gpu.geam(
             OP_N,
             OP_T,
@@ -579,12 +916,28 @@ impl Tenants<'_> {
         gpu.gemm(
             OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 0.0, &mut w_ao, ni,
         )?;
-        gpu.gemm(
-            OP_N, OP_N, ni, oi, oi, 1.0, &c_occ, ni, &d_occ, oi, 0.0, &mut half, ni,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, ni, ni, oi, 1.0, &half, ni, &c_occ, ni, 0.0, &mut d_ao, ni,
-        )?;
+        if let Some((k, rot)) = rotation.as_mut() {
+            // D^AO's derivative X + Xᵀ, X = C̃_occ D C_occᵀ, C̃_occ = C K[:, occ].
+            gpu.gemm(
+                OP_N, OP_N, ni, oi, mi, 1.0, &c, ni, &*k, mi, 0.0, &mut rot.c, ni,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, ni, oi, oi, 1.0, &rot.c, ni, &d_occ, oi, 0.0, &mut half, ni,
+            )?;
+            gpu.gemm(
+                OP_N, OP_T, ni, ni, oi, 1.0, &half, ni, &c_occ, ni, 0.0, &mut s_ao, ni,
+            )?;
+            gpu.geam(
+                OP_N, OP_T, ni, ni, 1.0, &s_ao, ni, 1.0, &s_ao, ni, &mut d_ao, ni,
+            )?;
+        } else {
+            gpu.gemm(
+                OP_N, OP_N, ni, oi, oi, 1.0, &c_occ, ni, &d_occ, oi, 0.0, &mut half, ni,
+            )?;
+            gpu.gemm(
+                OP_N, OP_T, ni, ni, oi, 1.0, &half, ni, &c_occ, ni, 0.0, &mut d_ao, ni,
+            )?;
+        }
         io = turn_read!(gpu.stream().download(io, &w_ao)?)?;
         into.weight.copy_from_slice(&io[..n * n]);
         io = turn_read!(gpu.stream().download(io, &d_ao)?)?;
@@ -610,6 +963,44 @@ impl Tenants<'_> {
                 ni,
                 0.0,
                 &mut part_mut(&mut tau, x * mm, mm),
+                mi,
+            )?;
+        }
+
+        // τ′ = τ K − K τ over every x.
+        if let Some((k, rot)) = rotation.as_mut() {
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                mi,
+                mi,
+                mi,
+                1.0,
+                &tau,
+                mi,
+                i64::from(mmi),
+                &*k,
+                mi,
+                0,
+                0.0,
+                &mut rot.tau,
+                mi,
+                i64::from(mmi),
+                n3i,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                mi,
+                mi * n3i,
+                mi,
+                -1.0,
+                &*k,
+                mi,
+                &tau,
+                mi,
+                1.0,
+                &mut rot.tau,
                 mi,
             )?;
         }
@@ -720,23 +1111,112 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N, OP_N, mi, oi, oi, 2.0, &h_tau, mi, &d_occ, oi, 1.0, &mut v_x, mi,
             )?;
+            if let Some((_, rot)) = rotation.as_mut() {
+                // Y′ = B′ τ^x_occ + B τ′^x_occ, R′^x its occupied rows,
+                // V′^x = 2 Y′ᵀ G + 2 Yᵀ G′ + 2 h τ′^x_occ D + 2 h′ τ^x_occ D.
+                let tau_rot = part(&rot.tau, x * mm, mm);
+                for (b, t, beta) in [
+                    (part(&rot.b, 0, q * mm), tau_x, 0.0),
+                    (part(&b_all, 0, q * mm), tau_rot, 1.0),
+                ] {
+                    gpu.gemm_strided_batched(
+                        OP_N,
+                        OP_N,
+                        qi,
+                        oi,
+                        mi,
+                        1.0,
+                        &b,
+                        qi,
+                        i64::from(qi * mi),
+                        &t,
+                        mi,
+                        0,
+                        beta,
+                        &mut rot.y,
+                        qi,
+                        i64::from(qi * oi),
+                        mi,
+                    )?;
+                }
+                gpu.stream().copy_device(
+                    &mut part_mut(&mut rot.r, x * qoo, qoo),
+                    &part(&rot.y, 0, qoo),
+                )?;
+                let mut v_rot = part_mut(&mut rot.v, x * m * o, m * o);
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    mi,
+                    oi,
+                    qi * oi,
+                    2.0,
+                    &rot.y,
+                    qi * oi,
+                    &g_fit,
+                    qi * oi,
+                    0.0,
+                    &mut v_rot,
+                    mi,
+                )?;
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    mi,
+                    oi,
+                    qi * oi,
+                    2.0,
+                    &y,
+                    qi * oi,
+                    &rot.g,
+                    qi * oi,
+                    1.0,
+                    &mut v_rot,
+                    mi,
+                )?;
+                for (left, t) in [(part(&h_mo, 0, mm), tau_rot), (part(&rot.h, 0, mm), tau_x)] {
+                    gpu.gemm(
+                        OP_N, OP_N, mi, oi, mi, 1.0, &left, mi, &t, mi, 0.0, &mut h_tau, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_N, OP_N, mi, oi, oi, 2.0, &h_tau, mi, &d_occ, oi, 1.0, &mut v_rot, mi,
+                    )?;
+                }
+            }
         }
-        // `⟨V^x, τ^y_occ⟩`, τ^y_occ the first `n_mo n_occ` of slab y.
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            n3i,
-            n3i,
-            mi * oi,
-            1.0,
-            &v,
-            mi * oi,
-            &tau,
-            mmi,
-            0.0,
-            &mut part_mut(&mut products, 2 * nn, nn),
-            n3i,
-        )?;
+        // `⟨V^x, τ^y_occ⟩`, τ^y_occ the first `n_mo n_occ` of slab y; rotated,
+        // `⟨V′^x, τ^y_occ⟩ + ⟨V^x, τ′^y_occ⟩`.
+        let (v_all, tau_all) = (n3 * m * o, n3 * mm);
+        let unrotated = (part(&v, 0, v_all), part(&tau, 0, tau_all));
+        let grams = match &rotation {
+            Some((_, rot)) => [
+                (part(&rot.v, 0, v_all), part(&tau, 0, tau_all)),
+                (part(&v, 0, v_all), part(&rot.tau, 0, tau_all)),
+            ],
+            None => [unrotated, unrotated],
+        };
+        let count = if rotation.is_some() { 2 } else { 1 };
+        for (at, (left, right)) in grams.into_iter().take(count).enumerate() {
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                n3i,
+                n3i,
+                mi * oi,
+                1.0,
+                &left,
+                mi * oi,
+                &right,
+                mmi,
+                if at == 0 { 0.0 } else { 1.0 },
+                &mut part_mut(&mut products, 2 * nn, nn),
+                n3i,
+            )?;
+        }
+        // `4 ⟨R^x, R^y Γ⟩`; rotated, `4 ⟨R′^x, R^y Γ⟩`, its transpose added below.
+        let r_left = rotation
+            .as_ref()
+            .map_or(part(&r, 0, n3 * qoo), |(_, rot)| part(&rot.r, 0, n3 * qoo));
         // `4 ⟨R^x, R^y Γ⟩`, `R^y Γ` a run of coordinates y at a time.
         for y0 in (0..n3).step_by(3 * most) {
             let width = (3 * most).min(n3 - y0);
@@ -767,7 +1247,7 @@ impl Tenants<'_> {
                 wi,
                 qooi,
                 4.0,
-                &r,
+                &r_left,
                 qooi,
                 &part(&r_gamma, 0, width * qoo),
                 qooi,
@@ -789,7 +1269,8 @@ impl Tenants<'_> {
                     let (xy, yx, at) = (x + n3 * yy, yy + n3 * x, x * n3 + yy);
                     into.second[at] = sq[xy];
                     into.fock[at] = 2.0 * (fk[xy] + fk[yx]);
-                    into.twice[at] = tw[xy] + tr[xy];
+                    into.twice[at] =
+                        tw[xy] + tr[xy] + if rotation.is_some() { tr[yx] } else { 0.0 };
                 }
             }
         }
