@@ -20,10 +20,12 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
-use fb_mcscf::zvector::BlockSpans;
-use fb_mcscf::{derivative, exy, fock, hessian, hessian_explicit};
+use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
+use fb_mcscf::{derivative, exy, fock, hessian, hessian_explicit, sa_terms};
 
+use super::root::RootSpans;
 use crate::bus::{Dims, Shared};
+use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_shell::HessianShellOutput;
@@ -66,26 +68,40 @@ pub(super) struct Tenants {
     pub(super) h_sx: Span<f64>,
     pub(super) h_hx: Span<f64>,
     pub(super) h_vx: Span<f64>,
+    /// A state average's root's own ([`RootSpans`]); none for one root.
+    pub(super) root: Option<RootSpans>,
 }
 
-/// [`Tenants`] over `space` and the strings `sets`, one root, the
-/// derivative and the connection's `R Γ` in runs of at most `most` atoms.
+/// [`Tenants`] over `space` and the strings `sets`, the derivative and the
+/// connection's `R Γ` in runs of at most `most` atoms, at the average's
+/// `weights`: one root's, or past one a state average's root's, the
+/// explicit pass's, the connection's and the derivative's rotations laid
+/// out with [`RootSpans`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
 /// [`SigmaSpans::new`]'s.
+#[allow(clippy::too_many_lines, reason = "one tenant a line")]
 pub(super) fn layout(
     dims: &Dims,
     space: &Space,
     sets: &(StringSet, StringSet),
     most: usize,
+    weights: &[f64],
 ) -> Result<Tenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let (m, n_atom) = (n, dims.n_atom);
     let orbitals = (m, nc, a);
     let dim = sets.0.count() * sets.1.count();
     let count = Pairs::new(m, nc, a)?.count();
+    let roots = weights.len();
+    let averaged = roots > 1;
     let explicit = hessian_explicit::Spans::new(&dims.eri, n_atom, orbitals, most);
+    let explicit = if averaged {
+        explicit.with_rotation()
+    } else {
+        explicit
+    };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (d0, p0) = explicit.gpu0();
     let _: Span<u8> = device.span(d0);
@@ -97,15 +113,55 @@ pub(super) fn layout(
         orbitals,
         most,
     );
+    let connection = if averaged {
+        connection.with_rotation(&mut device)
+    } else {
+        connection
+    };
     let sigma = SigmaSpans::new(&mut device, &sets.0, &sets.1)?;
     let derivative = derivative::Spans::new(
         (&mut device, &mut pinned),
         &dims.eri,
         &sigma,
         orbitals,
-        (1, most),
+        (roots, most),
     );
+    let derivative = if averaged {
+        derivative.with_rotation((&mut device, &mut pinned))
+    } else {
+        derivative
+    };
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
+    // The run's h^x and V^x, or every coordinate's at a state average.
+    let hx = 3 * if averaged { n_atom } else { most } * n * n;
+    let root = if averaged {
+        let terms = sa_terms::Spans::new(
+            (&mut device, &mut pinned),
+            &dims.eri,
+            orbitals,
+            (dim, weights),
+            most,
+        )?
+        .with_z((&mut device, &mut pinned), n_atom);
+        let theta = rotating_pairs(weights).filter(|&p| p).count();
+        let (n3, x2) = (3 * n_atom, 9 * n_atom * n_atom);
+        Some(RootSpans {
+            gamma: device.span(a * a),
+            gamma2: device.span(a4),
+            matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
+            terms,
+            h_fock: pinned.span(3 * most * m * m),
+            h_hamiltonian: pinned.span(3 * most * roots * roots),
+            h_z_o: pinned.span(count),
+            h_z_c: pinned.span(dim * roots),
+            h_z: pinned.span(count + dim * roots + theta),
+            h_transition: [a * a, a4, n3 * m * m].map(|len| pinned.span(len)),
+            h_base: [a * a, a4].map(|len| pinned.span(len)),
+            h_pieces: [x2, x2, x2, n * n, n * n].map(|len| pinned.span(len)),
+        })
+    } else {
+        None
+    };
     Ok(Tenants {
         h_eff: device.span(a * a),
         eri: device.span(a4),
@@ -125,8 +181,9 @@ pub(super) fn layout(
         h_gamma2: pinned.span(a4),
         h_m1: pinned.span(3 * q * q),
         h_sx: pinned.span(3 * n_atom * n * n),
-        h_hx: pinned.span(3 * most * n * n),
-        h_vx: pinned.span(3 * most * n * n),
+        h_hx: pinned.span(hx),
+        h_vx: pinned.span(hx),
+        root,
         sigma,
         device,
         pinned,
@@ -167,7 +224,9 @@ pub(super) fn atoms(shared: &Shared) -> usize {
 /// over the occupied orbitals ([`EriManager::jk_least`]), the derivative's
 /// at a run of one atom ([`derivative::least`]) and its J/K at the run
 /// [`atoms`] takes, the explicit pass's and cross terms'
-/// ([`hessian_explicit::least`]) and the connection's transform
+/// ([`hessian_explicit::least`]), at a state average's root the rotated
+/// pass's ([`hessian_explicit::rotated_least`], the Lagrangian gradient's
+/// `(n_occ, n_mo)` among them), and the connection's transform
 /// ([`exy::least`]). None before setup's refusals of the space or a
 /// missing aux set.
 pub(super) fn hessian_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
@@ -183,6 +242,11 @@ pub(super) fn hessian_least(shared: &Shared, gpus: usize) -> Option<(usize, usiz
         run_least(shared, aux, atoms(shared)),
         hessian_explicit::least(d, aux, (nc, a), gpus),
         exy::least(d, d.n_ao),
+        if shared.options::<CasscfStep>().nroots > 1 {
+            hessian_explicit::rotated_least(d, aux, (d.n_ao, nc, a), gpus)
+        } else {
+            (0, 0)
+        },
     ];
     Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))
 }

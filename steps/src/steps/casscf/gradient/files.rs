@@ -18,6 +18,7 @@ use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
+use crate::steps::hessian::sum::HessianStep;
 
 /// The CASSCF gradient's two-electron pass and its one-electron densities
 /// on the host (`docs/casscf_gradient.md`, "The gradient"), at the
@@ -157,14 +158,17 @@ impl CasscfResponseOutput {
     }
 
     /// z_o over the packed pairs and z_c, root r's from `r dim`, on gpu0.
-    pub(super) fn z(&self) -> (&DeviceBuf<f64>, &DeviceBuf<f64>) {
+    pub(in crate::steps::casscf) fn z(&self) -> (&DeviceBuf<f64>, &DeviceBuf<f64>) {
         (&self.z_o, &self.z_c)
     }
 }
 
-/// `[gradient] root`, 0 by default.
-pub(super) fn root(config: &Config) -> usize {
-    config.options::<GradientStep>().root.unwrap_or(0)
+/// The root whose multipliers `casscf_response` solves: `[gradient]
+/// root`, else `[hessian] root`, 0 by default.
+pub(in crate::steps::casscf) fn root(config: &Config) -> usize {
+    (config.options::<GradientStep>().root)
+        .or(config.options::<HessianStep>().root)
+        .unwrap_or(0)
 }
 
 /// `[casscf] nroots`: past one, the plan holds `casscf_response`.

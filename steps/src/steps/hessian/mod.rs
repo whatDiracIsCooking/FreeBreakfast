@@ -101,6 +101,10 @@ pub struct HessianTable {
     /// milestone moves it to `[df_hessian]` (`docs/step.tmp.md`, "A key
     /// lives with its step").
     pub cross_pair_threshold: Option<f64>,
+    /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based:
+    /// `casscf_df_hessian`'s and `casscf_response`'s at a state average
+    /// (`docs/casscf_hessian.md`, "Config"). Absent, root 0.
+    pub root: Option<usize>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,

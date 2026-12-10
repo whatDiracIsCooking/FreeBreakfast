@@ -8,32 +8,25 @@
 //! [`hessian_explicit`]: fb_mcscf::hessian_explicit
 //! [`exy`]: fb_mcscf::exy
 
-use fb_ci::rdm;
-use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
-use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::ActiveSpaceInto;
-use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
-use fb_integrals_host::v_potential_en::point_charges;
-use fb_mcscf::derivative::{self, Point, Stacks};
-use fb_mcscf::exy::{self, Connection};
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian_explicit::{self, Pieces};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::solve::resolved;
+use fb_mcscf::zvector::rotating_pairs;
+use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
-use super::tenants::{atoms, core_first, hessian_least, layout};
+use super::body;
+use super::tenants::{atoms, hessian_least, layout};
 use super::{CasscfDfHessianOutput, TERMS, hessian_files};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::gradient::{pass_store_len, space_of};
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
+use crate::steps::casscf::gradient::{pass_store_len, root, space_of};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
-use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
+use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -60,6 +53,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
         CoreHamiltonianStep,
         CasscfStep,
         HessianShellStep,
+        Option<CasscfResponseStep>,
     );
     type Request = ();
 
@@ -79,28 +73,38 @@ impl Step<MainBus> for CasscfDfHessianStep {
     }
 
     /// On the heap the pieces, W_PQ, D and W, the stacks, the store and
-    /// its partner. Its scratch on gpu0 (the `tenants` module's layout),
-    /// the explicit pass's resident scratch on every other GPU
+    /// its partner (none at a state average, whose explicit pass holds its
+    /// own). Its scratch on gpu0 (the `tenants` module's layout), the
+    /// explicit pass's resident scratch on every other GPU
     /// ([`hessian_explicit::Spans::others`]), and the files' staging; the
     /// manager's lock and every GPU's.
     ///
     /// # Errors
-    /// `Unsupported` beside `[eri] mode = "conventional"`, first, and for
-    /// a `[casscf]` of more than one root: a state average's root is not
-    /// built. `InvalidConfig` with no `[eri]`, and `[casscf]`'s refusals.
-    /// `Unsupported`: [`derivative::fits`]', [`hessian_explicit::fits`]'
-    /// and [`exy::fits`]' (a basis past the derivative kernels and a set
-    /// `[eri] mem_per_gpu` under a call's least, naming the key); the
-    /// store and its partner past the host cap.
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first, and with
+    /// `dynamic_weights_beta`: a dynamically weighted root is not built.
+    /// `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
+    /// past the last. `Unsupported`: [`derivative::fits`]',
+    /// [`hessian_explicit::fits`]', [`exy::fits`]' and at a state average
+    /// [`gradient::lagrangian_fits`]' (a basis past the derivative kernels
+    /// and a set `[eri] mem_per_gpu` under a call's least, naming the
+    /// key); the store and its partner past the host cap.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfDfHessianOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
-        let roots = shared.options::<CasscfStep>().nroots;
-        if roots != 1 {
+        let casscf = shared.options::<CasscfStep>();
+        if let Some(beta) = casscf.dynamic_weights_beta {
             return Err(Error::unsupported(format!(
-                "the {} step: [casscf] nroots = {roots}: a state average's root has no \
-                 Hessian yet, only a single root's",
+                "the {} step: [casscf] dynamic_weights_beta = {beta}: a dynamically weighted \
+                 root has no Hessian yet",
+                Self::NAME
+            )));
+        }
+        let weights = resolved(&casscf.weights, casscf.nroots, None)?;
+        let (r, root) = (weights.len(), root(&shared.config));
+        if root >= r {
+            return Err(Error::config(format!(
+                "the {} step: root {root} of [casscf] nroots = {r}",
                 Self::NAME
             )));
         }
@@ -111,9 +115,14 @@ impl Step<MainBus> for CasscfDfHessianStep {
         derivative::fits(&dims.eri, aux, (n, nc, a), limit)?;
         hessian_explicit::fits(&dims.eri, aux, (nc, a), budget.gpus(), limit)?;
         exy::fits(&dims.eri, n, limit)?;
-        let len = pass_store_len(shared, aux, nc + a, budget.gpus())?;
+        let len = if r > 1 {
+            gradient::lagrangian_fits(&dims.eri, aux, (nc + a, n), budget.gpus(), limit)?;
+            0
+        } else {
+            pass_store_len(shared, aux, nc + a, budget.gpus())?
+        };
         let most = atoms(shared);
-        let t = layout(dims, &space, &sets, most)?;
+        let t = layout(dims, &space, &sets, most, &weights)?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         let (device, pinned) = t.explicit.others();
@@ -125,14 +134,25 @@ impl Step<MainBus> for CasscfDfHessianStep {
         lock_eri_and_every_gpu(budget);
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
+        let theta = rotating_pairs(&weights).filter(|&p| p).count();
+        // One-hot, root I's pair with each other root rotates (1 against
+        // 0) and no other pair does.
+        let root_rhs = if r > 1 {
+            [n3 * count, n3 * dim * r, n3 * (r - 1)]
+        } else {
+            [0; 3]
+        };
         Ok(CasscfDfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
             densities: budget.heap(2 * n * n),
             fock: budget.heap(n3 * n * n),
             rhs_orbital: budget.heap(n3 * count),
-            rhs_ci: budget.heap(n3 * dim),
-            hamiltonian: budget.heap(n3),
+            rhs_ci: budget.heap(n3 * dim * r),
+            rhs_theta: budget.heap(n3 * theta),
+            hamiltonian: budget.heap(n3 * r * r),
+            root_rhs: root_rhs.map(|len| budget.heap(len)),
+            one_hot: budget.heap(r),
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,
@@ -140,22 +160,28 @@ impl Step<MainBus> for CasscfDfHessianStep {
         })
     }
 
-    /// At the CASSCF's canonical C and its root's CI vector: the
-    /// active-space integrals, γ and Γ ([`rdm::rdm12`]) and the Fock
-    /// matrices ([`fock::build`]), γ and Γ read to the host; M¹ and S^x
-    /// from `hessian_shell`'s store (built here past its host cap); then
-    /// [`derivative::Tenants::run`] a run of atoms at a time, h^x a run's,
-    /// into the stacks; [`hessian_explicit::Tenants::build`] at ω = 1; and
-    /// [`exy::Tenants::build`] at the stacks' F^\[x\]. Its scopes
-    /// `integrals`, `derivative`, `explicit` and `connection`.
+    /// At the CASSCF's canonical C and roots: the active-space integrals,
+    /// γ and Γ ([`rdm12`](fb_ci::rdm::rdm12)) and the Fock matrices ([`fock::build`](fb_mcscf::fock::build)) at
+    /// the average's weights and, of a state average, again at root I's
+    /// one-hot ones, root I's γ and Γ read to the host; M¹ and S^x from
+    /// `hessian_shell`'s store (built here past its host cap); then
+    /// [`derivative::Tenants::run`] a run of atoms at a time, h^x a run's
+    /// (every coordinate's at a state average), into the stacks: at the
+    /// average's weights, and of a state average again one-hot on root I,
+    /// F^\[x\] the second's. One root: [`hessian_explicit::Tenants::build`]
+    /// at ω = 1 and [`exy::Tenants::build`] at the stacks' F^\[x\]. A state
+    /// average's root, at `casscf_response`'s z in the operator's layout
+    /// ([`sa_terms`](fb_mcscf::sa_terms)): [`z_c`](fb_mcscf::sa_terms::Tenants::z_c) first, the transition
+    /// RDMs and F^\[x\]_T; [`exy::Tenants::build`] at `(γ_I + γ_T, Γ_I +
+    /// Γ_T)` and F^\[x\]_I + F^\[x\]_T; then [`z_o`](fb_mcscf::sa_terms::Tenants::z_o) with
+    /// that base, the root's one explicit pass and z_o's connection
+    /// pieces, which the connection's take in. Its scopes `integrals`,
+    /// `derivative`, `explicit` and `connection`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the solution's pieces, then the three calls"
-    )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    /// `InvalidConfig` for a state average's root with no `casscf_response`
+    /// in the plan.
     fn compute(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -163,197 +189,10 @@ impl Step<MainBus> for CasscfDfHessianStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
-        let aux = aux_basis::<Self>(shared)?;
-        let (dims, basis) = (&shared.dims, &shared.basis);
-        let (space, _) = space_of(shared)?;
-        let t = layout(dims, &space, &out.sets, out.atoms)?;
-        let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
-        let (m, n2, n_atom) = (n, n * n, dims.n_atom);
-        let dim = out.sets.0.count() * out.sets.1.count();
-        let count = Pairs::new(m, nc, a)?.count();
-        let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
-        let (eri, metric) = (view.read(EriStep), view.read(MetricStep));
-        let manager = eri.fitted()?;
-        let (h, c) = (part(h.h(), 0, n2), part(casscf.c(), 0, n * m));
-        let roots = part(casscf.vectors(), 0, dim);
-
-        let integrals = scope!(info, "integrals");
-        let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
-        let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-        let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
-        let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
-        let mut into = ActiveSpaceInto {
-            h_eff: part_mut(&mut h_eff, 0, a * a),
-            eri: part_mut(&mut eri_act, 0, a.pow(4)),
-            ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
-            papa: part_mut(&mut papa, 0, m * m * a * a),
-        };
-        let mut slab = scratch.pinned(GPU0, t.h_slab);
-        let e_core = manager.active_space(
-            &dims.eri,
-            basis,
-            held,
-            (h, c, m),
-            (nc, a),
-            shared.e_nuc,
-            (&mut t.active_space.carve(scratch), &mut slab),
-            &mut into,
-        )?;
-        let (mut gamma, mut gamma2) = (
-            scratch.device(GPU0, t.gamma),
-            scratch.device(GPU0, t.gamma2),
-        );
-        let weights = [1.0];
-        rdm::rdm12(
-            held.gpu(GPU0),
-            sets,
-            CiLayout::Full,
-            &weights,
-            &roots,
-            &mut gamma,
-            &mut gamma2,
-            &mut scratch.device(GPU0, t.rdm),
-        )?;
-        let [inactive, active, generalized, g_packed] =
-            t.matrices.map(|span| scratch.device(GPU0, span));
-        let (mut inactive, mut active, mut generalized, mut g_packed) =
-            (inactive, active, generalized, g_packed);
-        let mut matrices = Matrices {
-            inactive: part_mut(&mut inactive, 0, m * m),
-            active: part_mut(&mut active, 0, m * m),
-            generalized: part_mut(&mut generalized, 0, m * m),
-            gradient: part_mut(&mut g_packed, 0, count),
-        };
-        fock::build(
-            manager,
-            (&dims.eri, basis),
-            held,
-            (h, c, m),
-            (nc, a),
-            (e_core, &into),
-            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-            (
-                &mut scratch.device(GPU0, t.fock),
-                scratch.pinned(GPU0, t.h_energy),
-            ),
-            &mut matrices,
-        )?;
-        let on = held.gpu(GPU0).stream();
-        let reads = on
-            .download(scratch.pinned(GPU0, t.h_gamma), &gamma)?
-            .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &gamma2)?)?;
-        let (h_gamma, h_gamma2) = turn_read!(reads)?;
-        // M¹ and every coordinate's S^x: hessian_shell's store, or built
-        // here past its host cap, where it holds M¹ alone.
-        let store = view.read(HessianShellStep);
-        let layout = store.layout();
-        let charges = (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule));
-        let pool = shared.host_pool();
-        let (mut h_m1, mut h_sx) = (scratch.pinned(GPU0, t.h_m1), scratch.pinned(GPU0, t.h_sx));
-        pool.install(|| {
-            metric_first_gather(aux, store.metric_first(), &mut h_m1);
-            match &charges {
-                Some(_) => overlap_derivative_into(basis, 0..n_atom, &mut h_sx),
-                None => layout.gather_invariant(store.overlap_first(), 0..n_atom, &mut h_sx),
-            }
-        });
-        let mut m1 = scratch.device(GPU0, t.m1);
-        drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
-        drop(integrals);
-
-        let walk = scope!(info, "derivative");
-        let point = Point {
-            c,
-            h,
-            fock: &matrices,
-            integrals: (
-                part(&into.ppaa, 0, m * m * a * a),
-                part(&into.papa, 0, m * m * a * a),
-            ),
-            rdms: (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-            roots,
-            weights: &weights,
-        };
-        let (mut h_hx, mut h_vx) = (scratch.pinned(GPU0, t.h_hx), scratch.pinned(GPU0, t.h_vx));
-        let mut sigma = t.sigma.carve(scratch, GPU0);
-        let mut run = t.derivative.carve(scratch);
-        for first in (0..n_atom).step_by(out.atoms) {
-            let atoms = first..(first + out.atoms).min(n_atom);
-            let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
-            let (hx, vx) = (&mut h_hx[..(x1 - x0) * n2], &mut h_vx[..(x1 - x0) * n2]);
-            pool.install(|| core_first(shared, (&store, charges.as_deref()), &atoms, (hx, vx)));
-            run.run(
-                manager,
-                (&dims.eri, (basis, aux)),
-                held,
-                (&mut sigma, sets),
-                atoms,
-                (&h_sx[x0 * n2..x1 * n2], hx),
-                part(&m1, 0, 3 * q * q),
-                &point,
-                &mut Stacks {
-                    fock: &mut out.fock[x0 * m * m..x1 * m * m],
-                    rhs_orbital: &mut out.rhs_orbital[x0 * count..x1 * count],
-                    rhs_ci: &mut out.rhs_ci[x0 * dim..x1 * dim],
-                    rhs_theta: &mut [],
-                    hamiltonian: &mut out.hamiltonian[x0..x1],
-                },
-            )?;
-        }
-        drop(walk);
-
-        let explicit = scope!(info, "explicit");
-        let x2 = 9 * n_atom * n_atom;
-        let mut terms = out.terms.chunks_exact_mut(x2);
-        let mut piece = || terms.next().unwrap_or_default();
-        let (three_center, cross_coulomb, cross_exchange, cross_active) =
-            (piece(), piece(), piece(), piece());
-        let rdms = (&h_gamma[..], &h_gamma2[..], 1.0);
-        t.explicit.carve(scratch).build(
-            manager,
-            (&dims.eri, (basis, aux)),
-            held,
-            (c, m),
-            (nc, a),
-            rdms,
-            (
-                part(&metric.gpus()[GPU0], 0, q * q),
-                part(&m1, 0, 3 * q * q),
-            ),
-            (&mut out.store, &mut out.partner),
-            Pieces {
-                three_center,
-                cross_coulomb,
-                cross_exchange,
-                cross_active,
-                w: &mut out.w_pq,
-            },
-        )?;
-        drop(explicit);
-
-        let _connection = scope!(info, "connection");
-        let (density, weight) = out.densities.split_at_mut(n2);
-        let (second, fock_term, twice) = (piece(), piece(), piece());
-        t.connection.carve(scratch).build(
-            manager,
-            (&dims.eri, basis),
-            held,
-            (c, m),
-            (nc, a),
-            rdms,
-            h,
-            (&h_sx, &out.fock),
-            Connection {
-                second,
-                fock: fock_term,
-                twice,
-                density,
-                weight,
-            },
-        )
+        body::compute(out, view, held, scratch)
     }
 
+    /// The files, and the root's one-hot weights from the config.
     fn load(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,
@@ -361,6 +200,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        set_one_hot(out, view.shared());
         files::load(out, view, held, streams, scratch)
     }
 
@@ -373,6 +213,19 @@ impl Step<MainBus> for CasscfDfHessianStep {
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
+}
+
+/// Root I's one-hot weights into `out`: `[hessian] root`'s (or
+/// `[gradient] root`'s, whichever `casscf_response` solved), 1 alone for
+/// one root.
+pub(super) fn set_one_hot(out: &mut CasscfDfHessianOutput, shared: &Shared) {
+    let at = if out.one_hot.len() > 1 {
+        root(&shared.config)
+    } else {
+        0
+    };
+    out.one_hot.fill(0.0);
+    out.one_hot[at] = 1.0;
 }
 
 /// The module doc's "Its files", and the run's width and the pieces'

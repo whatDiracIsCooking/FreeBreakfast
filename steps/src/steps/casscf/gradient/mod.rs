@@ -29,6 +29,7 @@ pub mod response;
 pub mod sum;
 mod tenants;
 
+pub(in crate::steps::casscf) use files::root;
 pub(in crate::steps::casscf) use tenants::{pass_store_len, space_of};
 
 /// The five terms by name, in the order

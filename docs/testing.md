@@ -1180,6 +1180,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/casscf_dw_gradient_device.rs`), the same at β = 10, beside its
   u = 0 control; `examples.rs`' `casscf_dw_nac_example` is its fast
   representative.
+- `fb-steps`' `every_state_averages_root_matches_the_fixture`
+  (`tests/casscf_hessian_device.rs`), `casscf_df_hessian` at the other
+  roots of the stretched water's (0.7, 0.3) and (0.5, 0.3, 0.2) averages;
+  `a_state_averages_root_matches_the_fixture`, one root of each, is its
+  fast representative.
 - `fb-steps`' `formaldehyde_hessian_along_the_direction_matches_pyscfs_difference`
   (`tests/casscf_hessian_device.rs`), `[casscf]` with `[hessian]` over
   H₂CO CAS(4,3) cc-pVDZ from `casscf_hessian_directional.json`'s

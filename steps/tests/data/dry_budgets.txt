@@ -273,7 +273,7 @@ memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 casscf                     4.78 KiB            -        344 B
-casscf_df_hessian                 -            -   259.68 KiB
+casscf_df_hessian                 -            -   259.69 KiB
 casscf_hessian                    -            -     2.60 KiB
 casscf_hessian_response            -            -    12.52 KiB
 core_hamiltonian           4.50 KiB            -            -
