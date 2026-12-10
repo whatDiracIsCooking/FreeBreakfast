@@ -1,5 +1,6 @@
-//! `fb_ci::sigma::SigmaSpans` with no device: what `new` refuses, and the
-//! sizes it lays out in its caller's `mem_budget`.
+//! `fb_ci::sigma::SigmaSpans` with no device: what `new` refuses, the
+//! sizes it and `restricted` lay out in their caller's `mem_budget`, and
+//! the symmetric layout refused over a space of several blocks.
 
 #![allow(
     clippy::disallowed_macros,
@@ -7,7 +8,7 @@
 )]
 
 use fb_ci::sigma::{Layout, SigmaSpans};
-use fb_ci::strings::StringSet;
+use fb_ci::strings::{Space, StringSet};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Layout as Scratch;
 
@@ -47,4 +48,48 @@ fn the_sizes_are_the_layouts() {
     assert_eq!(sigma.scratch_len(Layout::Full), 400 * 22 + 400 * 21);
     assert_eq!(sigma.scratch_len(Layout::Symmetric), 210 * 22 + 210 * 21);
     assert_eq!(sigma.staging_len(), 21 * 22 + 6 + 2 * 36);
+}
+
+/// Over a restricted space the dimension is the space's and G and D run
+/// over the extended space's rows: (3, 3) in 6 orbitals, RAS1 and RAS3 of
+/// two, at one hole and one electron, 60 determinants of the 400 and 236
+/// extended rows; the table is the CAS's. A space of one block over two
+/// one-class sets, a CAS through `restricted`, is `new`'s.
+#[test]
+fn restricted_sizes_are_the_spaces() {
+    let set = StringSet::restricted(6, 3, 2, 2, 2, 2).unwrap();
+    let space = Space::new(&set, &set, 1, 1).unwrap();
+    let extended = Space::new(&set, &set, 2, 2).unwrap();
+    let (dim, rows) = (space.dimension(), extended.dimension());
+    let mut device = Scratch::new();
+    let sigma = SigmaSpans::restricted(&mut device, &set, &set, (&space, &extended)).unwrap();
+    assert_eq!(device.bytes(), sigma.staging_len() * size_of::<f64>());
+    assert_eq!(sigma.staging_len(), 21 * 22 + 6 + 2 * 36);
+    assert_eq!(sigma.dim(Layout::Full), dim);
+    assert_eq!(sigma.scratch_len(Layout::Full), rows * 22 + rows * 21);
+    assert_eq!((dim, rows), (60, 236));
+
+    let cas = StringSet::new(6, 3).unwrap();
+    let one = Space::new(&cas, &cas, 0, 0).unwrap();
+    let through = SigmaSpans::restricted(&mut Scratch::new(), &cas, &cas, (&one, &one)).unwrap();
+    let plain = SigmaSpans::new(&mut Scratch::new(), &cas, &cas).unwrap();
+    for layout in [Layout::Full, Layout::Symmetric] {
+        assert_eq!(through.dim(layout), plain.dim(layout));
+        assert_eq!(through.scratch_len(layout), plain.scratch_len(layout));
+    }
+}
+
+/// `Layout::Symmetric` over a space of more than one block is a caller's
+/// error, a debug contract: the rule's check (docs/rules.md, "RASCI and
+/// RASSCF").
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "the symmetric layout is not over a space of more than one block")]
+fn the_symmetric_layout_over_several_blocks_is_refused() {
+    let set = StringSet::restricted(6, 3, 2, 2, 2, 2).unwrap();
+    let space = Space::new(&set, &set, 1, 1).unwrap();
+    let extended = Space::new(&set, &set, 2, 2).unwrap();
+    let sigma =
+        SigmaSpans::restricted(&mut Scratch::new(), &set, &set, (&space, &extended)).unwrap();
+    let _ = sigma.dim(Layout::Symmetric);
 }

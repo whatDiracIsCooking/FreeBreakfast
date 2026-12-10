@@ -44,6 +44,20 @@
 //! it stands. A link to a determinant below the triangle reads its mirror.
 //! [`pack`] and [`unpack`] move a block between the two layouts.
 //!
+//! **Over a restricted space** (`docs/rasscf.md`, "The space";
+//! [`SigmaSpans::restricted`]) a vector is the concatenation of the
+//! space's class-pair blocks ([`Space`]), and the first gather runs over
+//! the rows of the **extended space**, one more hole in RAS1 and one more
+//! electron in RAS3: every K with `⟨K|E_vw|c⟩ ≠ 0` for c in the space is
+//! one of them, so the sum through K is complete. G is over the extended
+//! rows, and the second gather writes σ over the space's own. A row's
+//! determinant is found by a search over its space's block firsts, and a
+//! target's element through the class-pair lookup, a target outside the
+//! space it reads skipped: the tables are the α set's device copy's
+//! ([`DeviceStringSet::upload_space`]). A space of one block over two
+//! one-class sets, a CAS, takes the plain path and its numbers, and
+//! [`Layout::Symmetric`] over any other is a caller's error.
+//!
 //! **diag(H)** is Slater–Condon's diagonal rule over each determinant's
 //! occupied spin orbitals, α ascending then β ascending, `i < j`:
 //! `E_core + Σ_i h_ii + Σ_{i<j} [(ii|jj) − δ_{σ_i σ_j} (ij|ji)]`, summed in
@@ -82,7 +96,7 @@ use fb_core_gpu::device::{
 
 use crate::launch::sigma::{self as launch, pairs};
 pub use crate::launch::sigma::{pack, unpack};
-use crate::strings::{DeviceStringSet, StringSet};
+use crate::strings::{DeviceStringSet, MAX_CLASSES, Space, StringSet};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
@@ -114,17 +128,36 @@ pub struct SigmaSpans {
     n: usize,
     /// Each set's strings and its lists' words, α then β.
     shape: [(usize, usize); 2],
+    /// The dimensions of a restricted space and of its extended space;
+    /// `None` for the plain layout.
+    space: Option<[usize; 2]>,
 }
 
 impl SigmaSpans {
-    /// A sigma over the strings of `alpha` and `beta`, its integrals'
-    /// table the next tenant of `device`.
+    /// A sigma over every determinant of `alpha`'s and `beta`'s strings,
+    /// a CAS, its integrals' table the next tenant of `device`.
     ///
     /// # Errors
     /// `InvalidConfig` for two sets over different orbital counts, or over
     /// none, or for more determinants than an `int32_t` counts, which the
     /// kernels and the gemm index with.
+    #[debug_requires(
+        eq!(alpha.classes().len(), 1) && eq!(beta.classes().len(), 1),
+        "a CAS's one-class sets; a restricted space's sigma is SigmaSpans::restricted"
+    )]
     pub fn new(device: &mut Scratch, alpha: &StringSet, beta: &StringSet) -> Result<SigmaSpans> {
+        SigmaSpans::over(device, alpha, beta, None)
+    }
+
+    /// [`new`](SigmaSpans::new)'s checks and table over a space of
+    /// `dimensions`, the space's and the extended space's, or the plain
+    /// layout's every determinant, whose count the check bounds.
+    fn over(
+        device: &mut Scratch,
+        alpha: &StringSet,
+        beta: &StringSet,
+        dimensions: Option<[usize; 2]>,
+    ) -> Result<SigmaSpans> {
         let n = alpha.n_orbitals();
         if beta.n_orbitals() != n {
             return Err(Error::config(format!(
@@ -135,7 +168,7 @@ impl SigmaSpans {
         if n == 0 {
             return Err(Error::config("ci sigma: the strings span no orbitals"));
         }
-        if alpha.count() as u64 * beta.count() as u64 > i32::MAX as u64 {
+        if dimensions.is_none() && alpha.count() as u64 * beta.count() as u64 > i32::MAX as u64 {
             return Err(Error::config(format!(
                 "ci sigma: {} x {} determinants is more than an int32_t counts",
                 alpha.count(),
@@ -147,7 +180,61 @@ impl SigmaSpans {
             table: device.span(table_len(n)),
             n,
             shape,
+            space: dimensions,
         })
+    }
+
+    /// A sigma over `space`, a restricted space of `alpha`'s and `beta`'s
+    /// strings, and `extended`, its extended space over the same sets
+    /// (`docs/rasscf.md`, "The space"), its integrals' table the next
+    /// tenant of `device`. A space of one block over two one-class sets is
+    /// [`new`](SigmaSpans::new)'s.
+    ///
+    /// ```
+    /// use fb_ci::sigma::{Layout, SigmaSpans};
+    /// use fb_ci::strings::{Space, StringSet};
+    /// use fb_core_gpu::budget::Layout as Scratch;
+    ///
+    /// let set = StringSet::restricted(6, 2, 2, 2, 2, 2).unwrap();
+    /// let space = Space::new(&set, &set, 1, 1).unwrap();
+    /// let extended = Space::new(&set, &set, 2, 2).unwrap();
+    /// let sigma = SigmaSpans::restricted(&mut Scratch::new(), &set, &set, (&space, &extended))
+    ///     .unwrap();
+    /// assert_eq!(sigma.dim(Layout::Full), 17);
+    /// // G over the 93 extended rows, D for every one of them.
+    /// assert_eq!(sigma.scratch_len(Layout::Full), 93 * 22 + 93 * 21);
+    /// ```
+    ///
+    /// # Errors
+    /// [`new`](SigmaSpans::new)'s, and `InvalidConfig` for a set of more
+    /// classes than the one byte a string the device tables name.
+    #[debug_requires(
+        space.classes() == (alpha.classes(), beta.classes())
+            && extended.classes() == (alpha.classes(), beta.classes()),
+        "the space and its extended space are over these sets"
+    )]
+    #[debug_requires(
+        le!(space.dimension(), extended.dimension()),
+        "the extended space holds the space"
+    )]
+    pub fn restricted(
+        device: &mut Scratch,
+        alpha: &StringSet,
+        beta: &StringSet,
+        (space, extended): (&Space, &Space),
+    ) -> Result<SigmaSpans> {
+        for set in [alpha, beta] {
+            if set.classes().len() > MAX_CLASSES {
+                return Err(Error::config(format!(
+                    "ci sigma: {} classes of strings, past the {MAX_CLASSES} a byte names",
+                    set.classes().len()
+                )));
+            }
+        }
+        let cas = alpha.classes().len() == 1 && beta.classes().len() == 1;
+        let dimensions = (!(cas && space.blocks().len() == 1))
+            .then(|| [space.dimension(), extended.dimension()]);
+        SigmaSpans::over(device, alpha, beta, dimensions)
     }
 
     /// The doubles of the staging [`Sigma::set_integrals`] takes.
@@ -157,18 +244,28 @@ impl SigmaSpans {
     }
 
     /// The operator's dimension: every determinant, or for
-    /// [`Layout::Symmetric`] the triangle's.
+    /// [`Layout::Symmetric`] the triangle's; over a restricted space, the
+    /// space's.
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
+    )]
     #[must_use]
     pub fn dim(&self, layout: Layout) -> usize {
-        dim(self.shape, layout)
+        rows(self.shape, self.space, layout)[0]
     }
 
     /// The doubles of step scratch [`Sigma::apply`] and [`Sigma::rdm1`]
-    /// take in `layout`: G for one vector's rows, `dim (P + 1)`, and D for
-    /// one chunk of them, at most 64 MiB.
+    /// take in `layout`: G for one vector's rows, `dim (P + 1)`, or over a
+    /// restricted space the extended space's rows, and D for one chunk of
+    /// them, at most 64 MiB.
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
+    )]
     #[must_use]
     pub fn scratch_len(&self, layout: Layout) -> usize {
-        scratch_len(self.n, self.shape, layout)
+        scratch_doubles(self.n, rows(self.shape, self.space, layout)[1])
     }
 
     /// The sigma, its table carved from `scratch` on GPU `gpu` and not yet
@@ -182,6 +279,7 @@ impl SigmaSpans {
             table: scratch.device(gpu, self.table),
             n: self.n,
             shape: self.shape,
+            space: self.space,
             e_core: 0.0,
             ready: false,
         }
@@ -194,24 +292,26 @@ fn table_len(n: usize) -> usize {
     p * (p + 1) + n * (1 + 2 * n)
 }
 
-/// The dimension of a vector over sets of `shape` in `layout`.
-fn dim(shape: [(usize, usize); 2], layout: Layout) -> usize {
+/// The rows of a vector over sets of `shape` in `layout`, and the rows G
+/// and D run over: the plain layout's every determinant or triangle twice,
+/// or a restricted space's dimension and its extended space's.
+fn rows(shape: [(usize, usize); 2], space: Option<[usize; 2]>, layout: Layout) -> [usize; 2] {
     let [(m, _), (m_b, _)] = shape;
-    match layout {
-        Layout::Full => m * m_b,
-        Layout::Symmetric => m * (m + 1) / 2,
-    }
+    space.unwrap_or(match layout {
+        Layout::Full => [m * m_b; 2],
+        Layout::Symmetric => [m * (m + 1) / 2; 2],
+    })
 }
 
-/// The determinants of one chunk of D.
-fn chunk(n: usize, shape: [(usize, usize); 2], layout: Layout) -> usize {
+/// The rows of one chunk of D, over `rows` of them.
+fn chunk(n: usize, rows: usize) -> usize {
     let per_row = size_of::<f64>() * pairs(n);
-    (CHUNK_BYTES / per_row).clamp(1, dim(shape, layout).max(1))
+    (CHUNK_BYTES / per_row).clamp(1, rows.max(1))
 }
 
-/// [`SigmaSpans::scratch_len`]'s doubles.
-fn scratch_len(n: usize, shape: [(usize, usize); 2], layout: Layout) -> usize {
-    dim(shape, layout) * (pairs(n) + 1) + chunk(n, shape, layout) * pairs(n)
+/// [`SigmaSpans::scratch_len`]'s doubles: G and a chunk of D over `rows`.
+fn scratch_doubles(n: usize, rows: usize) -> usize {
+    rows * (pairs(n) + 1) + chunk(n, rows) * pairs(n)
 }
 
 /// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
@@ -225,6 +325,8 @@ pub struct Sigma<'a> {
     n: usize,
     /// Each set's strings and its lists' words, α then β.
     shape: [(usize, usize); 2],
+    /// [`SigmaSpans`]'s.
+    space: Option<[usize; 2]>,
     e_core: f64,
     /// Whether [`Sigma::set_integrals`] has enqueued integrals.
     ready: bool,
@@ -238,22 +340,32 @@ impl Sigma<'_> {
     }
 
     /// The operator's dimension: every determinant, or for
-    /// [`Layout::Symmetric`] the triangle's.
+    /// [`Layout::Symmetric`] the triangle's; over a restricted space, the
+    /// space's.
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
+    )]
     #[must_use]
     pub fn dim(&self, layout: Layout) -> usize {
-        dim(self.shape, layout)
-    }
-
-    /// The determinants of one chunk of D.
-    fn chunk(&self, layout: Layout) -> usize {
-        chunk(self.n, self.shape, layout)
+        rows(self.shape, self.space, layout)[0]
     }
 
     /// [`SigmaSpans::scratch_len`]: the doubles of step scratch
     /// [`Sigma::apply`] and [`Sigma::rdm1`] take in `layout`.
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
+    )]
     #[must_use]
     pub fn scratch_len(&self, layout: Layout) -> usize {
-        scratch_len(self.n, self.shape, layout)
+        scratch_doubles(self.n, rows(self.shape, self.space, layout)[1])
+    }
+
+    /// Which of the α copy's spaces a launch's rows and read vector are
+    /// over, `(rows, read)`, or `None` for the plain layout.
+    fn over(&self, rows: usize, read: usize) -> Option<(usize, usize)> {
+        self.space.map(|_| (rows, read))
     }
 
     /// Enqueue on `stream` the upload of an H over these strings, written
@@ -319,7 +431,9 @@ impl Sigma<'_> {
     /// library's [`fb_ci_gather_d`](crate::fb_ci_gather_d), the gemm and
     /// [`fb_ci_sigma_from_g`](crate::fb_ci_sigma_from_g). Over one
     /// set for both spins, [`Layout::Symmetric`] takes and gives vectors
-    /// symmetric under the swap of the two strings, packed.
+    /// symmetric under the swap of the two strings, packed. Over a
+    /// restricted space, D and G run over the extended space's rows and σ
+    /// over the space's, the tables `alpha`'s.
     ///
     /// # Errors
     /// The failure of an enqueue, a launch or the gemm.
@@ -331,8 +445,16 @@ impl Sigma<'_> {
         "the sets this sigma was made for"
     )]
     #[debug_requires(
+        self.space.is_none() || alpha.dimensions() == self.space,
+        "alpha carries the tables of this sigma's space"
+    )]
+    #[debug_requires(
         layout == Layout::Full || self.shape[0] == self.shape[1],
         "the symmetric layout is over one set for both spins"
+    )]
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
     )]
     #[debug_requires(
         eq!(x.len() % self.dim(layout), 0) && eq!(y.len(), x.len()),
@@ -355,15 +477,17 @@ impl Sigma<'_> {
     ) -> Status {
         let symmetric = layout == Layout::Symmetric;
         let (n, p) = (self.n, pairs(self.n));
-        let rows = self.dim(layout);
-        let chunk = self.chunk(layout);
+        // The vector's rows, and G's and D's: the extended space's over a
+        // restricted one, else the same.
+        let [rows, extended] = rows(self.shape, self.space, layout);
+        let chunk = chunk(n, extended);
         let contraction = part(&self.table, 0, p * (p + 1));
-        let (mut g, mut d) = split_at_mut(scratch, rows * (p + 1));
+        let (mut g, mut d) = split_at_mut(scratch, extended * (p + 1));
         for j in 0..x.len() / rows {
             let xj = part(x, j * rows, rows);
             let mut yj = part_mut(y, j * rows, rows);
-            for begin in (0..rows).step_by(chunk) {
-                let count = chunk.min(rows - begin);
+            for begin in (0..extended).step_by(chunk) {
+                let count = chunk.min(extended - begin);
                 let mut dc = part_mut(&mut d, 0, count * p);
                 gpu.stream().zero(&mut dc)?;
                 launch::gather_d(
@@ -371,14 +495,15 @@ impl Sigma<'_> {
                     n,
                     (alpha, beta),
                     symmetric,
+                    self.over(1, 0),
                     (begin, count),
                     false,
                     &xj,
                     &mut dc,
                 )?;
                 // G's rows [begin, begin + count) of every column, at
-                // leading dimension `rows`.
-                let mut gc = part_mut(&mut g, begin, rows * p + count);
+                // leading dimension `extended`.
+                let mut gc = part_mut(&mut g, begin, extended * p + count);
                 gpu.gemm(
                     OP_N,
                     OP_N,
@@ -392,7 +517,7 @@ impl Sigma<'_> {
                     p as i32,
                     0.0,
                     &mut gc,
-                    rows as i32,
+                    extended as i32,
                 )?;
             }
             launch::sigma_from_g(
@@ -400,6 +525,7 @@ impl Sigma<'_> {
                 n,
                 (alpha, beta),
                 symmetric,
+                self.over(0, 1),
                 self.e_core,
                 &xj,
                 &g,
@@ -409,8 +535,9 @@ impl Sigma<'_> {
         Ok(())
     }
 
-    /// diag(H) into `diagonal`, every determinant's in the full layout, by
-    /// the module's rule and in its order, on `gpu`'s stream: the library's
+    /// diag(H) into `diagonal`, every determinant's in the full layout, or
+    /// the space's over a restricted one, by the module's rule and in its
+    /// order, on `gpu`'s stream: the library's
     /// [`fb_ci_diagonal`](crate::fb_ci_diagonal).
     ///
     /// # Errors
@@ -422,6 +549,10 @@ impl Sigma<'_> {
             && eq!((beta.strings().len(), beta.replacements().len()), self.shape[1]),
         "the sets this sigma was made for"
     )]
+    #[debug_requires(
+        self.space.is_none() || alpha.dimensions() == self.space,
+        "alpha carries the tables of this sigma's space"
+    )]
     pub fn diagonal(
         &self,
         gpu: &GpuResources,
@@ -431,7 +562,16 @@ impl Sigma<'_> {
     ) -> Status {
         let p = pairs(self.n);
         let terms = part(&self.table, p * (p + 1), self.n * (1 + 2 * self.n));
-        launch::diagonal(gpu, self.n, (alpha, beta), self.e_core, &terms, diagonal)
+        let over = self.over(0, 0).map(|(rows, _)| rows);
+        launch::diagonal(
+            gpu,
+            self.n,
+            (alpha, beta),
+            over,
+            self.e_core,
+            &terms,
+            diagonal,
+        )
     }
 
     /// The spin-summed 1-RDM `γ_tu = ⟨c|E_tu|c⟩` of the one vector `c`, of
@@ -441,7 +581,9 @@ impl Sigma<'_> {
     /// and [`fb_ci_unpack_rdm1`](crate::fb_ci_unpack_rdm1). Needs no
     /// integrals. In [`Layout::Symmetric`] the gather walks the triangle's
     /// rows alone, each off-diagonal one scaled by √2, which with the packed
-    /// c's own √2 gives each the weight of itself and its mirror.
+    /// c's own √2 gives each the weight of itself and its mirror. Over a
+    /// restricted space the gather walks the space's rows, since γ reads D
+    /// there alone.
     ///
     /// # Errors
     /// The failure of an enqueue, a launch or a gemv.
@@ -452,8 +594,16 @@ impl Sigma<'_> {
         "the sets this sigma was made for"
     )]
     #[debug_requires(
+        self.space.is_none() || alpha.dimensions() == self.space,
+        "alpha carries the tables of this sigma's space"
+    )]
+    #[debug_requires(
         layout == Layout::Full || self.shape[0] == self.shape[1],
         "the symmetric layout is over one set for both spins"
+    )]
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
     )]
     #[debug_requires(eq!(c.len(), self.dim(layout)), "c is one vector")]
     #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds D")]
@@ -473,8 +623,8 @@ impl Sigma<'_> {
     ) -> Status {
         let symmetric = layout == Layout::Symmetric;
         let (n, p) = (self.n, pairs(self.n));
-        let rows = self.dim(layout);
-        let chunk = self.chunk(layout);
+        let [rows, extended] = rows(self.shape, self.space, layout);
+        let chunk = chunk(n, extended);
         // The packed sums, then D for one chunk.
         let (mut packed, mut d) = split_at_mut(scratch, p);
         // The first chunk's gemv overwrites the sums, every later one adds.
@@ -487,6 +637,7 @@ impl Sigma<'_> {
                 n,
                 (alpha, beta),
                 symmetric,
+                self.over(0, 0),
                 (begin, count),
                 true,
                 c,
