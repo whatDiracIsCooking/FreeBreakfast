@@ -196,7 +196,7 @@ pub(super) fn sizes(class: Class, counts: &Counts) -> (usize, usize) {
 }
 
 /// The columns of a class's S₁, `d × n1` row-major: 0 with none.
-fn n1(class: Class, n: usize) -> usize {
+pub(super) fn n1(class: Class, n: usize) -> usize {
     match class {
         Class::Sr | Class::Si => n,
         Class::Sir => 1,
@@ -309,7 +309,7 @@ pub(super) fn shares(class: Class) -> usize {
 }
 
 /// The C++'s string contracting a batch's `h1e_v` with t1 into `y`.
-fn one_body(class: Class) -> Option<&'static str> {
+pub(super) fn one_body(class: Class) -> Option<&'static str> {
     match class {
         Class::Sr => Some("ia,ak->ik"),
         Class::Si => Some("ai,ak->ik"),
@@ -320,7 +320,7 @@ fn one_body(class: Class) -> Option<&'static str> {
 
 /// A batch's `h1e_v`'s extents at a batch of `nb`, and the doubles of
 /// Si's dense copy of its columns.
-fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
+pub(super) fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
     match class {
         Class::Sr => ([nb, c.act], 0),
         Class::Si => ([c.act, nb], c.act * nb),
@@ -364,7 +364,7 @@ pub(super) fn t_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
 }
 
 /// t1's extents, row-major `n1 × m`: Sir's a vector.
-fn t1_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
+pub(super) fn t1_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
     if class == Class::Sir {
         [m].to_vec()
     } else {
@@ -376,11 +376,11 @@ fn t1_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
 const SRS_METRIC: &str = "pqba->pqab";
 /// Sr's and Si's metric over their three-index RDM, and S₁ over their
 /// two-index one.
-const S3_METRIC: &str = "rpqbac->pqrabc";
-const S3_ONE_BODY: &str = "rpqa->pqra";
+pub(super) const S3_METRIC: &str = "rpqbac->pqrabc";
+pub(super) const S3_ONE_BODY: &str = "rpqa->pqra";
 /// Sir's `S₂₂`'s three rows, each its scale, over (δ, dm1), dm2 and
 /// (δ, dm1).
-const SIR_S22: [(&str, f64); 3] = [
+pub(super) const SIR_S22: [(&str, f64); 3] = [
     ("pa,qb->pqab", 2.0),
     ("qbap->pqab", -1.0),
     ("ab,qp->pqab", 1.0),
@@ -894,7 +894,7 @@ where
     /// An eigensolve's values `src` read back with its flag `info`, a
     /// failed one `Numerical` naming the class and `what` it solved.
     #[track_caller]
-    fn eigen(
+    pub(super) fn eigen(
         &mut self,
         class: Class,
         what: &str,
@@ -1240,7 +1240,7 @@ where
         reason = "the class, its matrices and its tenants"
     )]
     #[track_caller]
-    fn regroup<'m>(
+    pub(super) fn regroup<'m>(
         &self,
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
@@ -1401,7 +1401,7 @@ where
     /// `a = V diag(w) Vᵀ` in place at order `order`, its work checked
     /// against the solver's query first.
     #[track_caller]
-    fn eigensolve(
+    pub(super) fn eigensolve(
         &self,
         class: Class,
         order: usize,

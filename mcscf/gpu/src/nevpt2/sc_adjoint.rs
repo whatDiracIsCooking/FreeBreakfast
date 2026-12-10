@@ -1466,7 +1466,7 @@ fn letter_dims(letters: &[u8], ins: &[Vec<u8>], dims: &[&[usize]]) -> Vec<usize>
     reason = "the term, its operand, the bars and the scratch"
 )]
 #[track_caller]
-fn einsum_adjoint(
+pub(super) fn einsum_adjoint(
     gpu: &GpuResources,
     spec: &str,
     operands: &[(Part<'_, f64>, &[usize])],
@@ -1537,7 +1537,12 @@ fn einsum_adjoint(
 }
 
 /// The doubles of scratch [`einsum_adjoint`] takes for operand `k`'s bar.
-fn einsum_adjoint_scratch(spec: &str, dims: &[&[usize]], k: usize, out: &[usize]) -> Result<usize> {
+pub(super) fn einsum_adjoint_scratch(
+    spec: &str,
+    dims: &[&[usize]],
+    k: usize,
+    out: &[usize],
+) -> Result<usize> {
     let sw = swap(spec, k)?;
     let ops: Vec<&[usize]> = std::iter::once(out)
         .chain(
