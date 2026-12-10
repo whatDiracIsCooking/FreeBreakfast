@@ -2,7 +2,9 @@
 //! and `t1`: every dressed slab and F̃ against the host's dense dressing,
 //! `t1 = 0` against the store's blocks unpacked, the narrowest batch on
 //! two logical GPUs of one card against the widest one-GPU run, and
-//! `B̃_vv` written into a device copy against the host slab.
+//! `B̃_vv` written into a device copy against the host slab; and the
+//! first-order dress along a singles vector against the dressing's
+//! central difference and the host's dense commutator.
 
 #![allow(
     clippy::disallowed_methods,
@@ -186,16 +188,18 @@ fn slabs(rows: &[Vec<f64>]) -> [Vec<f64>; 4] {
 /// each share on its own thread: the four slabs and F̃. Every buffer
 /// starts as NaN, so an element no task writes reads NaN.
 fn run(grant: usize, n_gpus: usize, p: &Problem, t1: &[f64]) -> ([Vec<f64>; 4], Vec<f64>, usize) {
-    run_into(grant, n_gpus, p, t1, false)
+    run_into(grant, n_gpus, p, (t1, None), false)
 }
 
 /// [`run`], with `B̃_vv` written into a device copy on each GPU when
-/// `on_device`, and the slab read back from GPU 0's copy.
+/// `on_device`, and the slab read back from GPU 0's copy; along `r1`, the
+/// first-order dress instead, its three slabs (`ov` left NaN) and F̃ˣ
+/// over the one-GPU F̃ at `t1`.
 fn run_into(
     grant: usize,
     n_gpus: usize,
     p: &Problem,
-    t1: &[f64],
+    (t1, along): (&[f64], Option<&[f64]>),
     on_device: bool,
 ) -> ([Vec<f64>; 4], Vec<f64>, usize) {
     let phase = DressPhase::new(N_AUX, ORBITALS, grant).unwrap();
@@ -213,6 +217,12 @@ fn run_into(
     {
         let [oo, vo, ov, vv, shares] = &mut host[..] else {
             unreachable!()
+        };
+        // The first-order dress reads and writes no ov.
+        let ov = if along.is_some() {
+            &mut ov[..0]
+        } else {
+            &mut ov[..]
         };
         let out = Mutex::new(Dressed {
             oo,
@@ -250,17 +260,31 @@ fn run_into(
                 None => (None, None),
             };
             let len = lens[3];
-            phase.run_share(
-                (k, n_gpus),
-                &held,
-                &ring,
-                staging,
-                store,
-                t1,
-                &mut scratch,
-                out,
-                d.as_mut().map(|d| part_mut(d, 0, len)),
-            )?;
+            let vv = d.as_mut().map(|d| part_mut(d, 0, len));
+            match along {
+                None => phase.run_share(
+                    (k, n_gpus),
+                    &held,
+                    &ring,
+                    staging,
+                    store,
+                    t1,
+                    &mut scratch,
+                    out,
+                    vv,
+                )?,
+                Some(r1) => phase.run_first_order_share(
+                    (k, n_gpus),
+                    &held,
+                    &ring,
+                    staging,
+                    store,
+                    (t1, r1),
+                    &mut scratch,
+                    out,
+                    vv,
+                )?,
+            };
             match (d, down) {
                 (Some(d), Some(down)) => {
                     Ok(Some(held.stream().download(down, &d)?.sync()?.to_vec()))
@@ -278,7 +302,13 @@ fn run_into(
     }
     let n = ORBITALS.0 + ORBITALS.1 + ORBITALS.2;
     let mut fock = vec![f64::NAN; n * n];
-    phase.fock(&p.eps, t1, &host[4], &mut fock);
+    match along {
+        None => phase.fock(&p.eps, t1, &host[4], &mut fock),
+        Some(r1) => {
+            let (_, dressed, _) = run(usize::MAX, 1, p, t1);
+            phase.first_order_fock(&dressed, r1, &host[4], &mut fock);
+        }
+    }
     let [oo, vo, ov, vv, _] = <[Vec<f64>; 5]>::try_from(host).unwrap();
     ([oo, vo, ov, vv], fock, phase.width())
 }
@@ -424,7 +454,7 @@ fn b_vv_on_the_device_is_the_host_slab() {
     let p = problem();
     for grant in [usize::MAX, DressPhase::least_bytes(N_AUX, ORBITALS)] {
         let (host, host_fock, _) = run(grant, 1, &p, &p.t1);
-        let (device, device_fock, width) = run_into(grant, 1, &p, &p.t1, true);
+        let (device, device_fock, width) = run_into(grant, 1, &p, (&p.t1, None), true);
         for (name, (a, b)) in ["oo", "vo", "ov", "vv"]
             .iter()
             .zip(device.iter().zip(&host))
@@ -436,4 +466,142 @@ fn b_vv_on_the_device_is_the_host_slab() {
         }
         assert!(device_fock == host_fock, "F̃ at batches of {width}");
     }
+}
+
+/// A singles vector at a tenth of B's scale, another seed than `t1`'s.
+fn singles_vector() -> Vec<f64> {
+    let (_, o, v) = ORBITALS;
+    seeded(o * v, 13).iter().map(|x| 0.1 * x).collect()
+}
+
+/// `‖a − b‖ / ‖b‖` over every element.
+fn relative(a: &[f64], b: &[f64]) -> f64 {
+    let diff: f64 = a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum();
+    let norm: f64 = b.iter().map(|y| y * y).sum();
+    (diff / norm).sqrt()
+}
+
+/// `docs/rules.md`, "EOM-CCSD": the first-order blocks are
+/// `[dress(t1 + h x) − dress(t1 − h x)] / 2h` at h = 1, within 1e-10
+/// relative in each slab's 2-norm (`docs/eom_ccsd.md`, "The bars"). The
+/// dressing is quadratic in t1, so the difference is exact but for
+/// rounding: each dressed element carries `n_mo ε` of B's scale, which
+/// the difference keeps, against a first-order block of a tenth of it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_first_order_blocks_are_the_dressings_central_difference() {
+    let p = problem();
+    let r1 = singles_vector();
+    let plus: Vec<f64> = p.t1.iter().zip(&r1).map(|(t, r)| t + r).collect();
+    let minus: Vec<f64> = p.t1.iter().zip(&r1).map(|(t, r)| t - r).collect();
+    let (up, _, _) = run(usize::MAX, 1, &p, &plus);
+    let (down, _, _) = run(usize::MAX, 1, &p, &minus);
+    let (got, _, _) = run_into(usize::MAX, 1, &p, (&p.t1, Some(&r1)), false);
+    for (slab, name) in [(0, "oo"), (1, "vo"), (3, "vv")] {
+        let want: Vec<f64> = up[slab]
+            .iter()
+            .zip(&down[slab])
+            .map(|(a, b)| (a - b) / 2.0)
+            .collect();
+        let err = relative(&got[slab], &want);
+        eprintln!("{name}: {err:e} relative");
+        assert!(err <= 1e-10, "B̃ˣ_{name}: {err:e} against 1e-10");
+    }
+    assert!(got[2].iter().all(|x| x.is_nan()), "ov was written");
+}
+
+/// `x`, `n_mo × n_mo`, whose one block is `x_ai = R_i^a`.
+fn singles(r1: &[f64]) -> Vec<f64> {
+    let mut x = one_and(r1, 1.0);
+    let n = x.len().isqrt();
+    for p in 0..n {
+        x[p * n + p] = 0.0;
+    }
+    x
+}
+
+/// The first-order dress, at the narrowest batch dealt over two logical
+/// GPUs of one card and at the widest on one GPU with `B̃ˣ_vv` written into
+/// a device copy, each against the host's
+/// dense `B̃ˣ_Q = B̃_Q x − x B̃_Q` and `F̃ˣ = [F̃, x] + Σ_Q (2 J̃ˣ_Q B̃_Q −
+/// B̃_Q x B̃_Q)` (`docs/eom_ccsd.md`, "The first-order dress"). Each slab
+/// element is a sum of at most `n_mo` products of a dressed element and an
+/// element of R, the dressed one already `n_mo ε` of B's scale from the
+/// host's: the bar is `2 n_mo² ε max|B̃| max|R|`. Each F̃ˣ element sums
+/// `3 n_aux n_act n_vir` products of two dressed elements and one of R,
+/// rounded in any order within `(n_aux + n_act n_vir + n_mo) ε` of that
+/// sum's magnitude bound, beside the commutator's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_first_order_dress_matches_the_hosts_commutator() {
+    let p = problem();
+    let r1 = singles_vector();
+    let least = DressPhase::least_bytes(N_AUX, ORBITALS);
+    for (grant, n_gpus, on_device) in [(least, 2, false), (usize::MAX, 1, true)] {
+        let (got, fock, width) = run_into(grant, n_gpus, &p, (&p.t1, Some(&r1)), on_device);
+        eprintln!("batches of {width} on {n_gpus} GPU(s), B̃ˣ_vv on the device: {on_device}");
+        check_first_order(&p, &r1, &got, &fock);
+    }
+}
+
+/// One run's first-order slabs and F̃ˣ against the host's, at the bars of
+/// [`the_first_order_dress_matches_the_hosts_commutator`].
+fn check_first_order(p: &Problem, r1: &[f64], got: &[Vec<f64>; 4], got_fock: &[f64]) {
+    let (f, o, v) = ORBITALS;
+    let n = f + o + v;
+    let x = singles(r1);
+    let dressed: Vec<Vec<f64>> = p.dense.iter().map(|b| similar(b, &p.t1)).collect();
+    let first: Vec<Vec<f64>> = dressed
+        .iter()
+        .map(|b| {
+            let (bx, xb) = (mul(b, &x, n), mul(&x, b, n));
+            bx.iter().zip(&xb).map(|(a, c)| a - c).collect()
+        })
+        .collect();
+    let want = slabs(&first);
+    let big = dressed.iter().map(|b| largest(b)).fold(0.0, f64::max);
+    let r_big = largest(r1);
+    let bar = 2.0 * (n * n) as f64 * f64::EPSILON * big * r_big;
+    for (slab, name) in [(0, "oo"), (1, "vo"), (3, "vv")] {
+        let err = got[slab]
+            .iter()
+            .zip(&want[slab])
+            .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+        eprintln!("{name}: {err:e} against {bar:e}");
+        assert!(err <= bar, "B̃ˣ_{name}: {err:e} against the bar {bar:e}");
+    }
+    // F̃ˣ on the host: [F̃, x] at the host's F̃, then the Fock build of x
+    // over the dressed rows.
+    let (_, fock) = reference(p);
+    let mut want_fock: Vec<f64> = mul(&fock, &x, n)
+        .iter()
+        .zip(mul(&x, &fock, n))
+        .map(|(a, c)| a - c)
+        .collect();
+    for (b, bt) in p.dense.iter().zip(&dressed) {
+        let jx: f64 = (0..o)
+            .flat_map(|k| (0..v).map(move |c| (k, c)))
+            .map(|(k, c)| b[(f + k) * n + f + o + c] * r1[c + v * k])
+            .sum();
+        let xb = mul(&mul(bt, &x, n), bt, n);
+        for (y, (d, e)) in want_fock.iter_mut().zip(bt.iter().zip(&xb)) {
+            *y += 2.0 * jx * d - e;
+        }
+    }
+    let commutator = 2.0 * (n * n) as f64 * f64::EPSILON * largest(&fock) * r_big * n as f64;
+    let bar = (N_AUX + o * v + n) as f64
+        * f64::EPSILON
+        * 3.0
+        * (N_AUX * o * v) as f64
+        * big
+        * big
+        * r_big
+        + commutator
+        + fock_bar(p) * r_big * n as f64;
+    let err = got_fock
+        .iter()
+        .zip(&want_fock)
+        .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+    eprintln!("F̃ˣ: {err:e} against {bar:e}");
+    assert!(err <= bar, "F̃ˣ: {err:e} against the bar {bar:e}");
 }
