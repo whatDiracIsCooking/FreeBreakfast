@@ -9,8 +9,10 @@
 //!   at their line.
 //! - Both `[casscf]` and `[casci]`, and neither, `InvalidConfig` naming
 //!   the two tables; a `[casci]` reference, naming #3500.
-//! - `quasi_degenerate = true`, naming #3284; a `frozen_core` other than
-//!   `false`, naming #3499; N_α ≠ N_β, `Unsupported` naming #3285.
+//! - `quasi_degenerate = true`, naming #3284; N_α ≠ N_β, `Unsupported`
+//!   naming #3285.
+//! - `frozen_core` resolved to a count the run reports, and a count past
+//!   the `[casscf]` core refused, `true` resolving past it among them.
 
 mod common;
 
@@ -114,25 +116,50 @@ fn both_references_neither_and_a_casci_are_refused_naming_the_tables() {
     }
 }
 
-/// `quasi_degenerate` and a frozen core are refused until their issues
-/// build them, naming the key and the issue; `frozen_core = false` is
-/// the default and runs.
+/// `quasi_degenerate` is refused until #3284 builds it, naming the key
+/// and the issue.
 #[test]
-fn quasi_degenerate_and_a_frozen_core_are_refused_naming_their_issues() {
-    for (keys, names) in [
-        ("quasi_degenerate = true\n", ["quasi_degenerate", "#3284"]),
-        ("frozen_core = true\n", ["frozen_core = true", "#3499"]),
-        ("frozen_core = 1\n", ["frozen_core = 1", "#3499"]),
-    ] {
-        let tables = format!("{CASSCF}[nevpt2]\n{keys}");
-        let error = refused(keys, dry("", FITTED, &tables));
-        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        for name in names {
-            assert!(error.message.contains(name), "{name}: {error}");
-        }
+fn quasi_degenerate_is_refused_naming_its_issue() {
+    let keys = "quasi_degenerate = true\n";
+    let error = refused(keys, dry("", FITTED, &format!("{CASSCF}[nevpt2]\n{keys}")));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    for name in ["quasi_degenerate", "#3284"] {
+        assert!(error.message.contains(name), "{name}: {error}");
     }
-    let tables = format!("{CASSCF}[nevpt2]\nfrozen_core = false\n");
-    dry("", FITTED, &tables).unwrap();
+}
+
+/// `frozen_core` resolves once to a count the run reports, `true` the
+/// chemical core (water's 1s), `false` none and a count itself.
+#[test]
+fn frozen_core_resolves_to_a_count_the_run_reports() {
+    for (keys, frozen) in [
+        ("", 0),
+        ("frozen_core = false\n", 0),
+        ("frozen_core = true\n", 1),
+        ("frozen_core = 2\n", 2),
+        ("frozen_core = 3\n", 3),
+    ] {
+        let run = dry("", FITTED, &format!("{CASSCF}[nevpt2]\n{keys}")).unwrap();
+        assert_eq!(run.plan.output(Nevpt2Step).frozen_core(), frozen, "{keys}");
+    }
+}
+
+/// A count past the `[casscf]` core, and `true` resolving past it (every
+/// orbital of water's ten electrons active, the 1s among them), are
+/// refused at setup, `InvalidConfig` naming `[nevpt2] frozen_core`.
+#[test]
+fn a_frozen_core_past_the_core_is_refused_naming_the_key() {
+    let past = "[casscf]\nncas = 6\nnelecas = 10\n";
+    for (casscf, keys) in [
+        (CASSCF, "frozen_core = 4\n"),
+        (past, "frozen_core = true\n"),
+        (past, "frozen_core = 1\n"),
+    ] {
+        let error = refused(keys, dry("", FITTED, &format!("{casscf}[nevpt2]\n{keys}")));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(error.message.contains("[nevpt2] frozen_core"), "{error}");
+        assert!(error.message.contains("config:"), "at its line: {error}");
+    }
 }
 
 /// An open shell is refused, `Unsupported`, naming the issue that lifts

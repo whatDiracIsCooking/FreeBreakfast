@@ -69,6 +69,8 @@ pub struct Nevpt2Step;
 /// run.
 pub struct Nevpt2Output {
     contraction: Contraction,
+    /// The frozen core orbitals, `[nevpt2] frozen_core` resolved.
+    frozen: usize,
     /// Root r's reference energy, the CASSCF's.
     references: HeapSlab<f64>,
     /// Root r's correlation energy, the eight classes' sum.
@@ -87,6 +89,13 @@ impl Nevpt2Output {
     #[must_use]
     pub fn contraction(&self) -> Contraction {
         self.contraction
+    }
+
+    /// The frozen core orbitals, `[nevpt2] frozen_core` resolved to a
+    /// count: the chemical core's for `true`.
+    #[must_use]
+    pub fn frozen_core(&self) -> usize {
+        self.frozen
     }
 
     /// Each root's total energy, hartree: the reference's plus its
@@ -166,7 +175,11 @@ fn layout(
         &mut device,
         &mut pinned,
         &shared.dims.eri,
-        (space.n_core, space.n_act),
+        (
+            shared.options::<Nevpt2Step>().frozen(&shared.dims),
+            space.n_core,
+            space.n_act,
+        ),
         (sets.0.count() * sets.1.count(), roots),
         contraction == Contraction::Pc,
         lwork,
@@ -200,9 +213,10 @@ impl Step<MainBus> for Nevpt2Step {
         if let (Ok((space, _)), Some(_)) = (space(shared), &shared.aux) {
             let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
             let (n, nc, a) = (d.n_ao, space.n_core, space.n_act);
+            let frozen = shared.options::<Self>().frozen(&shared.dims);
             let counts = Counts {
                 aux: d.n_aux,
-                core: nc,
+                core: nc.saturating_sub(frozen),
                 act: a,
                 virt: n - nc - a,
             };
@@ -251,6 +265,7 @@ impl Step<MainBus> for Nevpt2Step {
         let r = shared.options::<CasscfStep>().nroots;
         let out = Nevpt2Output {
             contraction: options.contraction,
+            frozen: options.frozen(&shared.dims),
             references: budget.heap(r),
             correlation: budget.heap(r),
             classes: budget.heap(8 * r),
