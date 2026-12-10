@@ -11,7 +11,8 @@ workspace = true
 
 [features]
 # For a dependent's tests alone, which its dev-dependency turns on (fb-steps'):
-# the step-end sync's negative control (`flow::controls::skip_step_end_sync`),
+# the step-end sync's negative control (`flow::controls`, and the stream
+# capture its hold is, `device::Stream::capture`),
 # the fault seam (`device::fault`, a named GPU call made to fail, which this
 # crate's own tests have through cfg(test)) and the budget's live bytes
 # (`budget::live_bytes`, read by the leak cases, counted under cfg(test)

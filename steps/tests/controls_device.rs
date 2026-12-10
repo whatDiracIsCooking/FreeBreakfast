@@ -7,21 +7,25 @@
 //! The case: water's DF-RHF, NaN-filled. Every host step (the overlap, the
 //! core Hamiltonian, the guess, the metric) uploads its pinned staging on
 //! its own stream and drops the copies' `Pending`, since the staging is a
-//! tenant of the step's lease and the step-end sync covers the copies. The control's delay puts some 75 ms of device copies
-//! ahead of those uploads on that stream, so the order is fixed by
-//! construction, not by a race:
+//! tenant of the step's lease and the step-end sync covers the copies. The
+//! control's hold keeps each host step's enqueues on its first stream back
+//! from the device until a point the wrapper picks, so the order is fixed
+//! by a dependency, not by a race:
 //!
 //! - With the sync skipped, the wrapper refills the step's host scratch
 //!   with NaN as it releases, as the next holder of those bytes would, and
-//!   the delayed copies then carry NaN. A reader finds each host step's
-//!   output either NaN, once the copy has landed, or as it was allocated,
-//!   which in this binary's first run (its only case, and the first device
-//!   work of its process) has never held that output. The run fails.
-//! - With the sync kept, the copies have run before the step ends, so the
-//!   delay changes nothing: the run gives water's energy to 1e-9 Eh
+//!   only then puts the held copies on the device, so they carry NaN
+//!   whatever the host's or the card's load. A reader finds each host
+//!   step's output either NaN, once the copy has landed, or as it was
+//!   allocated, which in this binary's first run (its only case, and the
+//!   first device work of its process) has never held that output. The
+//!   run fails.
+//! - With the sync kept, the held work goes to the device before the sync,
+//!   so the hold changes nothing: the run gives water's energy to 1e-9 Eh
 //!   (`chain_device.rs`'s bar).
 //!
-//! The control asserts the failure.
+//! The control asserts the failure. No step of the chain writes, since a
+//! write waits on its stream, which a hold refuses.
 
 mod common;
 
@@ -40,11 +44,11 @@ fn config() -> fb_steps::Config {
 }
 
 /// Without the step-end sync, a failed run; with it, under the same
-/// delay, water's energy.
+/// hold, water's energy.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skipping_the_step_end_sync_fails_under_the_nan_fill() {
-    controls::delay_host_steps(&[0]);
+    controls::hold_host_steps(&[0]);
     controls::skip_step_end_sync(true);
     let skipped = run(config(), Backing::Real);
     controls::skip_step_end_sync(false);
@@ -54,7 +58,7 @@ fn skipping_the_step_end_sync_fails_under_the_nan_fill() {
     });
     println!("without the step-end sync: {skipped:?}");
     let restored = run(config(), Backing::Real);
-    controls::delay_host_steps(&[]);
+    controls::hold_host_steps(&[]);
     assert!(
         !matches!(skipped, Ok((true, e)) if (e - WATER).abs() < ENERGY_BAR),
         "the run is right without the step-end sync"

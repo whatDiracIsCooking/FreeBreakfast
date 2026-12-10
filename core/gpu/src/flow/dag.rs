@@ -112,6 +112,16 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     let mut first = ledger.lease(S::NAME);
     let placement = S::placement(bus.shared());
     let mut held = acquire(bus, S::NAME, placement, streams, &mut first)?;
+    // The step-end sync's control: a host step's enqueues held back from
+    // the device, when a test set the hold.
+    #[cfg(feature = "test-support")]
+    let hold = match crate::flow::controls::hold(streams, held.taken()) {
+        Ok(hold) => hold,
+        Err(e) => {
+            let _ = release(streams, held);
+            return Err(e);
+        }
+    };
     let mut output = slot.output.write().unwrap_or_else(PoisonError::into_inner);
     let output = output
         .as_mut()
@@ -152,19 +162,33 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // device work, whether the body failed or not.
     let start = Instant::now();
     let (locks, held_at) = (held.taken().to_vec(), held.held_at);
+    // The held work goes to the device before the sync when there is one,
+    // so the hold changes nothing; without it, only after the release.
+    #[cfg(feature = "test-support")]
+    let (hold, launched) = if crate::flow::controls::skipping() {
+        (Some(hold), Ok(()))
+    } else {
+        (None, hold.launch())
+    };
     let (left, released) = release(streams, held);
     // The control with the sync skipped, in NaN mode: the step's host
     // scratch refilled at once, as the next holder of those bytes would
-    // fill it, while its copies may still be queued behind the delay.
+    // fill it, and only then the held copies that read it put on the
+    // device.
     #[cfg(feature = "test-support")]
-    if crate::flow::controls::skipping() && ledger.nan_fill() {
-        lease
-            .get_or_insert_with(|| ledger.lease(S::NAME))
-            .fill_host();
-    }
+    let launched = {
+        if crate::flow::controls::skipping() && ledger.nan_fill() {
+            lease
+                .get_or_insert_with(|| ledger.lease(S::NAME))
+                .fill_host();
+        }
+        hold.map_or(launched, crate::flow::controls::Hold::launch)
+    };
     drop(lease);
     ran?;
     left?;
+    #[cfg(feature = "test-support")]
+    launched?;
     if let Some(largest) = largest {
         return Err(Error::config(format!(
             "step '{}' made one allocation of {} on the plain heap in its body or its write, \
