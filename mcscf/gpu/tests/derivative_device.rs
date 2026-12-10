@@ -21,6 +21,18 @@
 //!   weighted sum is E_SA's, z summing to zero at a stationary average),
 //!   within 1e-9 hartree/bohr. H̃^x is the Hamiltonian at I^x, whose
 //!   one-index transform by τ^x = −½ S^x is the connection's −Σ F S^x.
+//! - **A field** (`Tenants::field`) at `h2o_631g_sa3_unequal`'s weights,
+//!   the three components of `h^F = Cᵀ r_c C` about the origin: its
+//!   `rhs_orbital`, `rhs_ci` and `rhs_theta` against the central
+//!   difference in the field (±1e-4 a.u.) of the orbital gradient
+//!   (`fock::build`), the CI residual `2 w_r Q H c_r` and the Θ rows
+//!   `2 (w_r − w_s) H_rs` at h + F r_c and fixed parameters, each within
+//!   1e-10 of the array's largest element (the energy is linear in the
+//!   field at fixed parameters, so the difference is exact to rounding);
+//!   its H̃^F's diagonal against minus each root's electronic dipole from
+//!   its own 1-RDM, and its off-diagonal against minus the pair's
+//!   transition dipole from its symmetrized 1-TDM (`rdm::trans_rdm12`),
+//!   both in the AO basis, within 1e-12 e bohr.
 //! - **Two runs are one**: at `h2o_631g_sa3_unequal`'s weights, the runs
 //!   {0} and {1, 2} against one run of every atom, every stack within
 //!   1e-12 of its largest element: the same sums, but for the passes'
@@ -47,7 +59,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -56,6 +68,7 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
+use fb_integrals_host::r_moment::moment_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::{self, Point, Spans, Stacks};
 use fb_mcscf::fock::{self, Matrices};
@@ -81,6 +94,15 @@ const CASES: [&str; 5] = [
     "h2o_631g_sa3_unequal",
 ];
 const SPLIT: &str = "h2o_631g_sa3_unequal";
+/// The case the field is taken at, and its step, a.u.
+const FIELD: &str = "h2o_631g_sa3_unequal";
+const FIELD_STEP: f64 = 1e-4;
+/// The field's right-hand sides against their difference in the field,
+/// relative to each array's largest element: the energy is linear in the
+/// field at fixed parameters, so the difference is exact to rounding.
+const FIELD_BAR: f64 = 1e-10;
+/// H̃^F against the dipoles from the 1-RDMs and 1-TDMs, e bohr.
+const DIPOLE_BAR: f64 = 1e-12;
 /// The ring of the manager's passes.
 const RING: usize = 2;
 
@@ -326,13 +348,26 @@ struct Got {
     hamiltonian: Vec<f64>,
 }
 
-/// Per case: at its weights, at each root's one-hot weights, and at its
-/// weights over two runs (the split case alone).
+/// The field's: `Tenants::field`'s stacks over the three components, the
+/// central difference in the field of the orbital gradient, the CI
+/// residual and the Θ rows at fixed parameters (in `fd`'s `rhs_*`), each
+/// root's 1-RDM γ_r and each pair r < s's symmetrized 1-TDM.
+struct FieldGot {
+    field: Got,
+    fd: Got,
+    gammas: Vec<Vec<f64>>,
+    transitions: Vec<((usize, usize), Vec<f64>)>,
+}
+
+/// Per case: at its weights, at each root's one-hot weights, at its
+/// weights over two runs (the split case alone), and the field's (the
+/// field's case alone).
 #[derive(Default)]
 struct CaseGot {
     average: Got,
     one_hot: Vec<Got>,
     split: Option<Got>,
+    field: Option<FieldGot>,
 }
 
 struct ProbeOutput {
@@ -348,6 +383,8 @@ struct ProbeOutput {
     fock_scratch: DeviceBuf<f64>,
     roots: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
+    products: DeviceBuf<f64>,
+    sigma_scratch: DeviceBuf<f64>,
     m1: DeviceBuf<f64>,
     layouts: Vec<Option<Spans>>,
     tables: Option<common::Tables>,
@@ -375,6 +412,77 @@ fn upload(
         .stream()
         .upload(&mut part_mut(device, 0, host.len()), staging)?
         .sync()
+}
+
+/// `len` elements of `device` read back, and the staging.
+fn download(
+    held: &mut Held<'_>,
+    device: &impl DeviceSlice<f64>,
+    len: usize,
+    staging: PinnedBuf<f64>,
+) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
+    let staging = held
+        .gpu(0)
+        .stream()
+        .download(staging, &part(device, 0, len))?
+        .sync()?;
+    Ok((staging[..len].to_vec(), staging))
+}
+
+/// The dipole integrals r_c about the origin, `3 n_ao²` in the tree's AO
+/// order, and h^F = Cᵀ r_c C at the orbitals `c`, `3 n_mo²`.
+fn dipoles(s: &Shared, c: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let n = s.dims.n_ao;
+    let m = s.reference.n_mo;
+    let mut r = vec![0.0; 3 * n * n];
+    moment_into(&s.basis, [0.0; 3], 1, &mut r);
+    let mut h1 = vec![0.0; 3 * m * m];
+    for k in 0..3 {
+        let rk = &r[k * n * n..][..n * n];
+        for q in 0..m {
+            for p in 0..m {
+                let mut sum = 0.0;
+                for nu in 0..n {
+                    let rc: f64 = (0..n).map(|mu| c[mu + n * p] * rk[mu + n * nu]).sum();
+                    sum += rc * c[nu + n * q];
+                }
+                h1[k * m * m + p + m * q] = sum;
+            }
+        }
+    }
+    (r, h1)
+}
+
+/// The CI rows `2 w_r (H c_r − Σ_s c_s ⟨c_s|H|c_r⟩)` and the Θ rows
+/// `2 (w_r − w_s) ½ (H_rs + H_sr)` of the rotating pairs, from the roots
+/// `c` and `hc = H c`, `dim × n_roots` each.
+fn residual(
+    c: &[f64],
+    hc: &[f64],
+    weights: &[f64],
+    (dim, nr): (usize, usize),
+) -> (Vec<f64>, Vec<f64>) {
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let ham: Vec<f64> = (0..nr * nr)
+        .map(|at| {
+            let (s, r) = (at % nr, at / nr);
+            dot(&c[s * dim..][..dim], &hc[r * dim..][..dim])
+        })
+        .collect();
+    let mut ci = vec![0.0; dim * nr];
+    for r in 0..nr {
+        for i in 0..dim {
+            let projected: f64 = (0..nr).map(|s| c[i + dim * s] * ham[s + nr * r]).sum();
+            ci[i + dim * r] = 2.0 * weights[r] * (hc[i + dim * r] - projected);
+        }
+    }
+    let theta = (0..nr)
+        .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
+        .zip(rotating_pairs(weights))
+        .filter_map(|(pair, rotates)| rotates.then_some(pair))
+        .map(|(r, s)| (weights[r] - weights[s]) * (ham[r + nr * s] + ham[s + nr * r]))
+        .collect();
+    (ci, theta)
 }
 
 /// The first derivatives of S and of `T + V` over the atoms `atoms`.
@@ -454,6 +562,8 @@ impl Step<Run> for Probe {
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
             roots: budget.device(0, dim * most),
             rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            products: budget.device(0, dim * most),
+            sigma_scratch: budget.device(0, sizing.scratch_len(CiLayout::Full)),
             m1: budget.device(0, 3 * q * q),
             layouts,
             tables: Some(tables),
@@ -619,6 +729,213 @@ impl Step<Run> for Probe {
                         _ => got.one_hot.push(g),
                     }
                 }
+            }
+            if case.name == FIELD {
+                let sets = (&tables.sets.0, &tables.sets.1);
+                let (r_ao, h1) = dipoles(s, &case.c);
+                let weights = &case.weights;
+                let roots = part(&out.roots, 0, dim * nroots);
+                let n_theta = rotating_pairs(weights).filter(|&p| p).count();
+                rdm::rdm12(
+                    held.gpu(0),
+                    sets,
+                    CiLayout::Full,
+                    weights,
+                    &roots,
+                    &mut part_mut(&mut out.gamma, 0, a * a),
+                    &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+                    &mut out.rdm_scratch,
+                )?;
+                let per = [m * m, count, dim * nroots, n_theta, nroots * nroots];
+                let [mut fock_f, mut orb, mut ci, mut theta, mut ham] =
+                    per.map(|p| vec![f64::NAN; 3 * p]);
+                {
+                    let [inactive, active, generalized, gradient] = &mut out.matrices;
+                    let matrices = Matrices {
+                        inactive: part_mut(inactive, 0, m * m),
+                        active: part_mut(active, 0, m * m),
+                        generalized: part_mut(generalized, 0, m * m),
+                        gradient: part_mut(gradient, 0, count),
+                    };
+                    let point = Point {
+                        c: part(&out.c, 0, n * m),
+                        h: part(&out.h, 0, n * n),
+                        fock: &matrices,
+                        integrals: (
+                            part(&into.ppaa, 0, m * m * a * a),
+                            part(&into.papa, 0, m * m * a * a),
+                        ),
+                        rdms: (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+                        roots,
+                        weights,
+                    };
+                    tenants.field(
+                        held.gpu(0),
+                        (&mut tables.response, sets),
+                        &h1,
+                        &point,
+                        &mut Stacks {
+                            fock: &mut fock_f,
+                            rhs_orbital: &mut orb,
+                            rhs_ci: &mut ci,
+                            rhs_theta: &mut theta,
+                            hamiltonian: &mut ham,
+                        },
+                    )?;
+                }
+                let field = Got {
+                    fock: fock_f,
+                    rhs_orbital: orb,
+                    rhs_ci: ci,
+                    rhs_theta: theta,
+                    hamiltonian: ham,
+                };
+                // The central difference in the field at fixed parameters:
+                // h + F r_c, its active space, Fock and one sigma.
+                let mut fd = Got {
+                    rhs_orbital: vec![0.0; 3 * count],
+                    rhs_ci: vec![0.0; 3 * dim * nroots],
+                    rhs_theta: vec![0.0; 3 * n_theta],
+                    ..Got::default()
+                };
+                let host_roots = case.ci.clone();
+                for component in 0..3 {
+                    for sign in [1.0, -1.0] {
+                        let shifted: Vec<f64> = (s.h.iter())
+                            .zip(&r_ao[component * n * n..][..n * n])
+                            .map(|(h, r)| h + sign * FIELD_STEP * r)
+                            .collect();
+                        staging = upload(held, &shifted, &mut out.h, staging)?;
+                        let e_shift = manager.active_space(
+                            &s.dims,
+                            &s.basis,
+                            held,
+                            (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                            (r.n_core, a),
+                            s.e_nuc,
+                            (&mut tables.work, &mut out.slab),
+                            &mut into,
+                        )?;
+                        let [inactive, active, generalized, gradient] = &mut out.matrices;
+                        let mut matrices = Matrices {
+                            inactive: part_mut(inactive, 0, m * m),
+                            active: part_mut(active, 0, m * m),
+                            generalized: part_mut(generalized, 0, m * m),
+                            gradient: part_mut(gradient, 0, count),
+                        };
+                        let (_, back) = fock::build(
+                            manager,
+                            (&s.dims, &s.basis),
+                            held,
+                            (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                            (r.n_core, a),
+                            (e_shift, &into),
+                            (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+                            (&mut out.fock_scratch, staging),
+                            &mut matrices,
+                        )?;
+                        let (g, back) = download(held, &matrices.gradient, count, back)?;
+                        let (h_eff, back) = download(held, &into.h_eff, a * a, back)?;
+                        let (eri, back) = download(held, &into.eri, a.pow(4), back)?;
+                        // No E_core in H: Q projects a constant off exactly,
+                        // and it is off every pair's element, so it would only
+                        // add its rounding, ~|E| ε / h, to the difference.
+                        let back = tables
+                            .sigma
+                            .set_integrals(held.gpu(0).stream(), 0.0, &h_eff, &eri, back)?
+                            .sync()?;
+                        tables.sigma.apply(
+                            held.gpu(0),
+                            &tables.sets.0,
+                            &tables.sets.1,
+                            CiLayout::Full,
+                            &roots,
+                            &mut part_mut(&mut out.products, 0, dim * nroots),
+                            &mut out.sigma_scratch,
+                        )?;
+                        let (hc, back) = download(held, &out.products, dim * nroots, back)?;
+                        staging = back;
+                        let (ci_rows, theta_rows) =
+                            residual(&host_roots, &hc, weights, (dim, nroots));
+                        let scale = sign / (2.0 * FIELD_STEP);
+                        for (to, v) in fd.rhs_orbital[component * count..][..count]
+                            .iter_mut()
+                            .zip(&g)
+                        {
+                            *to += scale * v;
+                        }
+                        for (to, v) in fd.rhs_ci[component * dim * nroots..][..dim * nroots]
+                            .iter_mut()
+                            .zip(&ci_rows)
+                        {
+                            *to += scale * v;
+                        }
+                        for (to, v) in fd.rhs_theta[component * n_theta..][..n_theta]
+                            .iter_mut()
+                            .zip(&theta_rows)
+                        {
+                            *to += scale * v;
+                        }
+                    }
+                }
+                staging = upload(held, &s.h, &mut out.h, staging)?;
+                manager.active_space(
+                    &s.dims,
+                    &s.basis,
+                    held,
+                    (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                    (r.n_core, a),
+                    s.e_nuc,
+                    (&mut tables.work, &mut out.slab),
+                    &mut into,
+                )?;
+                // Each root's 1-RDM and each pair's symmetrized 1-TDM.
+                let mut gammas = Vec::new();
+                for root in 0..nroots {
+                    let one: Vec<f64> = (0..nroots)
+                        .map(|j| f64::from(u8::from(j == root)))
+                        .collect();
+                    rdm::rdm12(
+                        held.gpu(0),
+                        sets,
+                        CiLayout::Full,
+                        &one,
+                        &roots,
+                        &mut part_mut(&mut out.gamma, 0, a * a),
+                        &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+                        &mut out.rdm_scratch,
+                    )?;
+                    let (gamma, back) = download(held, &out.gamma, a * a, staging)?;
+                    staging = back;
+                    gammas.push(gamma);
+                }
+                let mut transitions = Vec::new();
+                for low in 0..nroots {
+                    for high in low + 1..nroots {
+                        rdm::trans_rdm12(
+                            held.gpu(0),
+                            sets,
+                            CiLayout::Full,
+                            &part(&out.roots, low * dim, dim),
+                            &part(&out.roots, high * dim, dim),
+                            &mut part_mut(&mut out.gamma, 0, a * a),
+                            &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+                            &mut out.rdm_scratch,
+                        )?;
+                        let (gamma, back) = download(held, &out.gamma, a * a, staging)?;
+                        staging = back;
+                        let symmetric: Vec<f64> = (0..a * a)
+                            .map(|at| 0.5 * (gamma[at] + gamma[at / a + a * (at % a)]))
+                            .collect();
+                        transitions.push(((low, high), symmetric));
+                    }
+                }
+                got.field = Some(FieldGot {
+                    field,
+                    fd,
+                    gammas,
+                    transitions,
+                });
             }
             if nroots == 1 {
                 got.one_hot.push(got.average.clone());
@@ -895,6 +1212,60 @@ fn the_derivatives_are_the_fixtures() {
                     FIXTURE_BAR,
                 );
             }
+        }
+        // The field: its right-hand sides against their difference in the
+        // field, H̃^F against the dipoles from the RDMs.
+        if let Some(f) = &got.field {
+            for (what, mine, want) in [
+                ("rhs_orbital", &f.field.rhs_orbital, &f.fd.rhs_orbital),
+                ("rhs_ci", &f.field.rhs_ci, &f.fd.rhs_ci),
+                ("rhs_theta", &f.field.rhs_theta, &f.fd.rhs_theta),
+            ] {
+                check(&format!("{name} field {what}"), mine, want, FIELD_BAR);
+            }
+            let n_ao = s.dims.n_ao;
+            let (r_ao, _) = dipoles(s, &case.c);
+            // Σ_μν D_μν (r_c)_μν for D = C_core (2 1) C_coreᵀ (core, when
+            // `core`) + C_act γ C_actᵀ: minus the electrons' dipole.
+            let minus_dipole = |gamma: &[f64], core: bool, k: usize| -> f64 {
+                let rk = &r_ao[k * n_ao * n_ao..][..n_ao * n_ao];
+                let mut d = vec![0.0; n_ao * n_ao];
+                for nu in 0..n_ao {
+                    for mu in 0..n_ao {
+                        let col = |p: usize, at: usize| case.c[at + n_ao * p];
+                        let mut sum = 0.0;
+                        if core {
+                            sum += (0..nc).map(|i| 2.0 * col(i, mu) * col(i, nu)).sum::<f64>();
+                        }
+                        for u in 0..a {
+                            for t in 0..a {
+                                sum += col(nc + t, mu) * gamma[t + a * u] * col(nc + u, nu);
+                            }
+                        }
+                        d[mu + n_ao * nu] = sum;
+                    }
+                }
+                d.iter().zip(rk).map(|(x, y)| x * y).sum()
+            };
+            let mut gap = 0.0_f64;
+            for k in 0..3 {
+                let ham = &f.field.hamiltonian[k * nr * nr..][..nr * nr];
+                for (root, gamma) in f.gammas.iter().enumerate() {
+                    gap = gap.max((ham[root * (nr + 1)] - minus_dipole(gamma, true, k)).abs());
+                }
+                for ((low, high), gamma) in &f.transitions {
+                    let want = minus_dipole(gamma, false, k);
+                    gap = gap.max((ham[low + nr * high] - want).abs());
+                    gap = gap.max((ham[high + nr * low] - want).abs());
+                }
+            }
+            println!(
+                "{name} field hamiltonian against the dipoles: {gap:.2e} (bar {DIPOLE_BAR:.0e})"
+            );
+            assert!(
+                gap <= DIPOLE_BAR,
+                "{name}: H̃^F is off the dipoles by {gap:e}"
+            );
         }
         // Two runs against one.
         if let Some(split) = &got.split {

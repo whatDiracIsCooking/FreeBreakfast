@@ -45,6 +45,13 @@
 //! `(n_mo, n_mo)`; its least is that call's, at
 //! [`EriManager::transform_derivative_least`], not [`least`]'s.
 //!
+//! **A field is a perturbation too.** [`Tenants::field`] takes one-electron
+//! perturbations in the MO basis, a field component's `h^F = Cᵀ r_c C`
+//! (`docs/casscf_hessian.md`, "The dipole derivative"), and writes the
+//! same [`Stacks`] by the same host assembly at F^I = h^F, F^A = A = 0,
+//! τ = 0 and no two-electron part: no manager pass and no derivative
+//! integral, one sigma a perturbation.
+//!
 //! **A run at a time.** [`Tenants::run`] takes the run's atoms, at most the
 //! [`Spans`]' `atoms`, and writes that run's coordinates into the caller's
 //! [`Stacks`]: every device block is the run's, written again by the next.
@@ -645,24 +652,9 @@ impl Zero<'_> {
         self.gamma2[t + self.a * (u + self.a * (v + self.a * w))]
     }
 
-    /// The generalized Fock's columns from F^I, F^A and A into `out`: core
-    /// `2 (F^I + F^A)`, active `F^I γ + A`, virtual 0.
-    fn assemble(&self, (fi, fa, act): (&[f64], &[f64], &[f64]), out: &mut [f64]) {
-        let (m, nc, a) = (self.m, self.nc, self.a);
-        out.fill(0.0);
-        for i in 0..nc {
-            for p in 0..m {
-                out[p + m * i] = 2.0 * (fi[p + m * i] + fa[p + m * i]);
-            }
-        }
-        for t in 0..a {
-            for p in 0..m {
-                let sum: f64 = (0..a)
-                    .map(|u| fi[p + m * (nc + u)] * self.gamma[u + a * t])
-                    .sum();
-                out[p + m * (nc + t)] = sum + act[p + m * t];
-            }
-        }
+    /// [`assemble`] at these orbitals and γ.
+    fn assemble(&self, parts: (&[f64], &[f64], &[f64]), out: &mut [f64]) {
+        assemble((self.m, self.nc, self.a), self.gamma, parts, out);
     }
 
     /// `Ã = A^x + τ Q + Σ_avw (pa|vw) R1_avw,t + 2 Σ_uaw (pu|aw) R2_uaw,t`
@@ -750,6 +742,128 @@ fn one_index(m: usize, tau: &[f64], y: &[f64], x: &[f64], out: &mut [f64]) {
             out[p + m * q] = x[p + m * q] + sum;
         }
     }
+}
+
+/// The generalized Fock's columns from F^I, F^A and A into `out`, at
+/// `(n_mo, n_core, n_act)` orbitals and the 1-RDM γ: core
+/// `2 (F^I + F^A)`, active `F^I γ + A`, virtual 0.
+fn assemble(
+    (m, nc, a): (usize, usize, usize),
+    gamma: &[f64],
+    (fi, fa, act): (&[f64], &[f64], &[f64]),
+    out: &mut [f64],
+) {
+    out.fill(0.0);
+    for i in 0..nc {
+        for p in 0..m {
+            out[p + m * i] = 2.0 * (fi[p + m * i] + fa[p + m * i]);
+        }
+    }
+    for t in 0..a {
+        for p in 0..m {
+            let sum: f64 = (0..a)
+                .map(|u| fi[p + m * (nc + u)] * gamma[u + a * t])
+                .sum();
+            out[p + m * (nc + t)] = sum + act[p + m * t];
+        }
+    }
+}
+
+/// One perturbation's rows of the [`Stacks`] past F^\[x\]: its packed
+/// orbital pairs, CI rows, Θ rows and H̃, `n_roots²`.
+struct Rows<'r> {
+    orbital: &'r mut [f64],
+    ci: &'r mut [f64],
+    theta: &'r mut [f64],
+    hamiltonian: &'r mut [f64],
+}
+
+/// One perturbation's right-hand sides and H̃ from its F̃, h̃, F̃^I and
+/// (tu|vw)~ (`n_mo²`, `n_mo²`, `n_mo²` and `n_act⁴`, the last 8-fold
+/// symmetrized), the module's table: the orbital rows `2 (F̃ − F̃ᵀ)`, then
+/// H̃'s E_core `Σ_i (h̃_ii + F̃^I_ii)`, h_eff the active block of F̃^I and
+/// (tu|vw)~ handed to `sigma`, one sigma of the roots on gpu0, and the CI,
+/// Θ and H̃ rows from it. `roots` is the roots' host copy; `h_eff`
+/// `n_act²` of host work. [`Tenants::run`]'s coordinates and
+/// [`Tenants::field`]'s components alike.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sigma and its tenants, the point, the perturbation's integrals and its rows"
+)]
+fn respond(
+    gpu: &GpuResources,
+    (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (products, sigma_scratch): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    (h_io, h_products): (
+        &mut Option<PinnedScratch<'_, f64>>,
+        &mut Option<PinnedScratch<'_, f64>>,
+    ),
+    (point, roots): (&Point<'_>, &[f64]),
+    (pairs, (m, nc, a)): (&Pairs, (usize, usize, usize)),
+    (f_t, h_t, fi_t, eri_t): (&[f64], &[f64], &[f64], &[f64]),
+    h_eff: &mut [f64],
+    out: Rows<'_>,
+) -> Status {
+    let nr = point.weights.len();
+    let dim = point.roots.len() / nr;
+    for q in 0..m {
+        for p in q + 1..m {
+            if let Some(at) = pairs.position(p, q) {
+                out.orbital[at] = 2.0 * (f_t[p + m * q] - f_t[q + m * p]);
+            }
+        }
+    }
+    // H̃: E_core, h_eff and (tu|vw)~, row-major for the sigma.
+    let e_core: f64 = (0..nc).map(|i| h_t[i + m * i] + fi_t[i + m * i]).sum();
+    for t in 0..a {
+        for u in 0..a {
+            h_eff[t * a + u] = 0.5 * (fi_t[nc + t + m * (nc + u)] + fi_t[nc + u + m * (nc + t)]);
+        }
+    }
+    let io = crate::home(h_io, "sigma's");
+    let pending = sigma.set_integrals(gpu.stream(), e_core, &h_eff[..a * a], eri_t, io)?;
+    *h_io = Some(turn_read!(pending)?);
+    sigma.apply(
+        gpu,
+        sets.0,
+        sets.1,
+        CiLayout::Full,
+        &point.roots,
+        &mut part_mut(products, 0, dim * nr),
+        sigma_scratch,
+    )?;
+    read(gpu, h_products, products, dim * nr)?;
+    let hc = host(h_products);
+    // c_s · H̃ c_r at (s, r), the projection's, then symmetrized in place
+    // once the CI rows are formed.
+    let ham = out.hamiltonian;
+    for r in 0..nr {
+        for s in 0..nr {
+            ham[s + nr * r] = (0..dim).map(|i| roots[i + dim * s] * hc[i + dim * r]).sum();
+        }
+    }
+    for r in 0..nr {
+        let scale = 2.0 * point.weights[r];
+        for i in 0..dim {
+            let projected: f64 = (0..nr).map(|s| roots[i + dim * s] * ham[s + nr * r]).sum();
+            out.ci[i + dim * r] = scale * (hc[i + dim * r] - projected);
+        }
+    }
+    for r in 0..nr {
+        for s in r + 1..nr {
+            let mean = 0.5 * (ham[r + nr * s] + ham[s + nr * r]);
+            ham[r + nr * s] = mean;
+            ham[s + nr * r] = mean;
+        }
+    }
+    let rotating = (0..nr)
+        .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
+        .zip(rotating_pairs(point.weights))
+        .filter_map(|(pair, rotates)| rotates.then_some(pair));
+    for (value, (r, s)) in out.theta.iter_mut().zip(rotating) {
+        *value = 2.0 * (point.weights[r] - point.weights[s]) * ham[r + nr * s];
+    }
+    Ok(())
 }
 
 impl Tenants<'_> {
@@ -953,13 +1067,7 @@ impl Tenants<'_> {
         let w = 3 * atoms.len();
         let pairs = Pairs::new(m, nc, a)?;
         let count = pairs.count();
-        let rotating = || {
-            (0..nr)
-                .flat_map(move |r| (r + 1..nr).map(move |s| (r, s)))
-                .zip(rotating_pairs(point.weights))
-                .filter_map(|(pair, rotates)| rotates.then_some(pair))
-        };
-        let n_theta = rotating().count();
+        let n_theta = rotating_pairs(point.weights).filter(|&p| p).count();
         let (ni, mi, ai, qi) = (n as i32, m as i32, a as i32, q as i32);
         let (a2i, qai, wmi) = (a2 as i32, (q * a) as i32, (w * m2) as i32);
         let c = point.c;
@@ -1307,65 +1415,147 @@ impl Tenants<'_> {
             }
             z.active((tau_x, ax_x, qm), (r1, r2), act);
             z.assemble((fi_t, fa_t, act), f_t);
-            let orbital = &mut out.rhs_orbital[x * count..(x + 1) * count];
-            for q in 0..m {
-                for p in q + 1..m {
-                    if let Some(at) = pairs.position(p, q) {
-                        orbital[at] = 2.0 * (f_t[p + m * q] - f_t[q + m * p]);
-                    }
-                }
-            }
-            // H̃^x: E_core, h_eff and (tu|vw)~, row-major for the sigma.
-            let e_core: f64 = (0..nc).map(|i| h_t[i + m * i] + fi_t[i + m * i]).sum();
-            for t in 0..a {
-                for u in 0..a {
-                    h_eff[t * a + u] =
-                        0.5 * (fi_t[nc + t + m * (nc + u)] + fi_t[nc + u + m * (nc + t)]);
-                }
-            }
             z.eri(tau_x, &d_eri[x * a4..(x + 1) * a4], eri_sum, eri_t);
-            let io = crate::home(h_io, "sigma's");
-            let pending = sigma.set_integrals(gpu.stream(), e_core, h_eff, eri_t, io)?;
-            *h_io = Some(turn_read!(pending)?);
-            sigma.apply(
+            respond(
                 gpu,
-                sets.0,
-                sets.1,
-                CiLayout::Full,
-                &point.roots,
-                &mut part_mut(products, 0, dim * nr),
-                sigma_scratch,
+                (&mut *sigma, sets),
+                (&mut *products, &mut *sigma_scratch),
+                (&mut *h_io, &mut *h_products),
+                (point, roots),
+                (&pairs, (m, nc, a)),
+                (f_t, h_t, fi_t, eri_t),
+                h_eff,
+                Rows {
+                    orbital: &mut out.rhs_orbital[x * count..(x + 1) * count],
+                    ci: &mut out.rhs_ci[x * dim * nr..(x + 1) * dim * nr],
+                    theta: &mut out.rhs_theta[x * n_theta..(x + 1) * n_theta],
+                    hamiltonian: &mut out.hamiltonian[x * nr * nr..(x + 1) * nr * nr],
+                },
             )?;
-            read(gpu, h_products, products, dim * nr)?;
-            let hc = host(h_products);
-            // c_s · H̃ c_r at (s, r), the projection's, then symmetrized
-            // in place once the CI rows are formed.
-            let ham = &mut out.hamiltonian[x * nr * nr..(x + 1) * nr * nr];
-            for r in 0..nr {
-                for s in 0..nr {
-                    ham[s + nr * r] = (0..dim).map(|i| roots[i + dim * s] * hc[i + dim * r]).sum();
-                }
-            }
-            let ci = &mut out.rhs_ci[x * dim * nr..(x + 1) * dim * nr];
-            for r in 0..nr {
-                let scale = 2.0 * point.weights[r];
-                for i in 0..dim {
-                    let projected: f64 =
-                        (0..nr).map(|s| roots[i + dim * s] * ham[s + nr * r]).sum();
-                    ci[i + dim * r] = scale * (hc[i + dim * r] - projected);
-                }
-            }
-            for r in 0..nr {
-                for s in r + 1..nr {
-                    let mean = 0.5 * (ham[r + nr * s] + ham[s + nr * r]);
-                    ham[r + nr * s] = mean;
-                    ham[s + nr * r] = mean;
-                }
-            }
-            let theta = &mut out.rhs_theta[x * n_theta..(x + 1) * n_theta];
-            for (value, (r, s)) in theta.iter_mut().zip(rotating()) {
-                *value = 2.0 * (point.weights[r] - point.weights[s]) * ham[r + nr * s];
-            }
+        }
+        Ok(())
+    }
+
+    /// F^\[F\] and the right-hand sides (the module's table) for one-electron
+    /// perturbations at `point`, into `out`: `h1` is each perturbation's
+    /// `h^F` in the MO basis, `n_mo²` a perturbation (`(p, q)` at
+    /// `p + n_mo q`, symmetric), `k = h1.len() / n_mo²` of them in order, and
+    /// `out` holds `k` of each block, the perturbation's index in place of
+    /// a coordinate's. For a field component c, `h^F = −Cᵀ μ_c C = Cᵀ r_c C`
+    /// (`docs/casscf_hessian.md`, "The dipole derivative"), the caller's
+    /// transform of the dipole integrals.
+    ///
+    /// The perturbation is [`Self::run`]'s at the integrals `(h^F, 0)` with
+    /// no connection: F^I = F̃^I = h̃ = h^F, F^A = A = 0, τ = 0 and
+    /// (tu|vw)~ = 0, so F^\[F\] = F̃ (core columns `2 h^F`, active `h^F γ`),
+    /// and the orbital, CI and Θ rows and H̃^F come from the same host
+    /// assembly as a coordinate's, so the CP block solve takes them
+    /// unchanged. H̃^F's diagonal is each root's E_r^(F) = Σ γ_r h^F plus
+    /// its core's `2 Σ_i h^F_ii`, minus its electrons' dipole for a field;
+    /// its off-diagonal is the pair's coupling at h^F, minus their
+    /// transition dipole. No manager pass, no derivative integral: two
+    /// reads of the point, then one sigma a perturbation on gpu0's stream.
+    ///
+    /// # Errors
+    /// An enqueue's and a read's failure.
+    ///
+    /// # Panics
+    /// If a host end is not home: an earlier read failed.
+    #[debug_requires(
+        le!(1, self.shape.a) && le!(self.shape.nc + self.shape.a, self.shape.m),
+        "n_act at least 1, the core and the active space within the n_mo orbitals"
+    )]
+    #[debug_requires(
+        le!(self.shape.m * self.shape.m, h1.len())
+            && eq!(h1.len() % (self.shape.m * self.shape.m), 0),
+        "h1 is one n_mo² block a perturbation, at least one"
+    )]
+    #[debug_requires(
+        eq!(point.weights.len(), self.shape.roots)
+            && eq!(point.roots.len(), self.shape.dim * self.shape.roots),
+        "the roots and weights are the spans' count"
+    )]
+    #[debug_requires(
+        eq!(out.fock.len(), h1.len())
+            && eq!(
+                out.rhs_ci.len() * self.shape.m * self.shape.m,
+                h1.len() * self.shape.dim * self.shape.roots
+            )
+            && eq!(
+                out.hamiltonian.len() * self.shape.m * self.shape.m,
+                h1.len() * self.shape.roots * self.shape.roots
+            ),
+        "the stacks are the perturbations'"
+    )]
+    #[debug_requires(
+        eq!(
+            out.rhs_orbital.len() * self.shape.m * self.shape.m,
+            h1.len()
+                * (self.shape.nc * (self.shape.m - self.shape.nc)
+                    + self.shape.a * (self.shape.m - self.shape.nc - self.shape.a))
+        ) && eq!(
+            out.rhs_theta.len() * self.shape.m * self.shape.m,
+            h1.len() * rotating_pairs(point.weights).filter(|&p| p).count()
+        ),
+        "the orbital and Θ stacks are the perturbations' of the pairs and rotating pairs"
+    )]
+    #[track_caller]
+    pub fn field(
+        &mut self,
+        gpu: &GpuResources,
+        (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+        h1: &[f64],
+        point: &Point<'_>,
+        out: &mut Stacks<'_>,
+    ) -> Status {
+        let sh = self.shape;
+        let (m, nc, a, dim, nr) = (sh.m, sh.nc, sh.a, sh.dim, sh.roots);
+        let (m2, a2, a4) = (m * m, a * a, a.pow(4));
+        let pairs = Pairs::new(m, nc, a)?;
+        let count = pairs.count();
+        let n_theta = rotating_pairs(point.weights).filter(|&p| p).count();
+        let Tenants {
+            products,
+            sigma_scratch,
+            h_zero,
+            h_io,
+            h_products,
+            h_work,
+            ..
+        } = self;
+        let (gamma, roots) = (point.rdms.0, point.roots);
+        read(gpu, &mut h_zero[6], &gamma, a2)?;
+        read(gpu, &mut h_zero[8], &roots, dim * nr)?;
+        let (g1, roots) = (host(&h_zero[6]), host(&h_zero[8]));
+        // The A^F, F^A and (tu|vw)^F that are zero, and h_eff's work.
+        let (zero, rest) = h_work.split_at_mut(m2.max(a4));
+        let h_eff = &mut rest[..a2];
+        zero.fill(0.0);
+        for x in 0..h1.len() / m2 {
+            let h_f = &h1[x * m2..(x + 1) * m2];
+            let fock = &mut out.fock[x * m2..(x + 1) * m2];
+            assemble(
+                (m, nc, a),
+                &g1[..a2],
+                (h_f, &zero[..m2], &zero[..m * a]),
+                fock,
+            );
+            respond(
+                gpu,
+                (&mut *sigma, sets),
+                (&mut *products, &mut *sigma_scratch),
+                (&mut *h_io, &mut *h_products),
+                (point, roots),
+                (&pairs, (m, nc, a)),
+                (fock, h_f, h_f, &zero[..a4]),
+                h_eff,
+                Rows {
+                    orbital: &mut out.rhs_orbital[x * count..(x + 1) * count],
+                    ci: &mut out.rhs_ci[x * dim * nr..(x + 1) * dim * nr],
+                    theta: &mut out.rhs_theta[x * n_theta..(x + 1) * n_theta],
+                    hamiltonian: &mut out.hamiltonian[x * nr * nr..(x + 1) * nr * nr],
+                },
+            )?;
         }
         Ok(())
     }
