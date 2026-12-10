@@ -11,13 +11,12 @@ use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
-use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
 
-use super::tenants::atoms;
+use super::tenants::{atoms, layout_weights};
+use super::woodbury;
 use crate::bus::{Dims, Shared};
-use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::{Space, StringSpans};
@@ -31,7 +30,8 @@ use crate::steps::selection::{Space, StringSpans};
 /// active-space call's scratch; pinned, the strings' staging, the
 /// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s
 /// host ends, the sigma's staging and H's host (its diagonal at its
-/// head), then theirs; at a state average's root, [`SaSpans`] past them.
+/// head), then theirs; at a state average's root, [`SaSpans`] past them,
+/// and with dynamic weights the Woodbury step's ([`woodbury::Spans`]).
 pub(super) struct CpTenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -58,6 +58,8 @@ pub(super) struct CpTenants {
     pub(super) block: BlockSpans,
     /// A state average's root's own; none for one root.
     pub(super) root: Option<SaSpans>,
+    /// The Woodbury step's, with dynamic weights; none at fixed.
+    pub(super) dynamic: Option<woodbury::Spans>,
 }
 
 /// A state average's root's tenants past [`CpTenants`]' own
@@ -97,7 +99,8 @@ pub(super) struct SaSpans {
 
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past
-/// one root [`SaSpans`], its walk in runs of at most `most` atoms.
+/// one root [`SaSpans`], its walk in runs of at most `most` atoms, and
+/// with `dynamic` weights [`woodbury::Spans`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -107,7 +110,7 @@ pub(super) fn cp_layout(
     dims: &Dims,
     space: &Space,
     sets: &(StringSet, StringSet),
-    weights: &[f64],
+    (weights, dynamic): (&[f64], bool),
     (k, most): (usize, usize),
 ) -> Result<CpTenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
@@ -140,6 +143,8 @@ pub(super) fn cp_layout(
         (roots, k),
     );
     let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
+    let dynamic = dynamic
+        .then(|| woodbury::Spans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
     let root = if roots > 1 {
         let (n3, orbitals) = (3 * dims.n_atom, (m, nc, a));
         let theta = rotating_pairs(weights).filter(|&p| p).count();
@@ -217,14 +222,8 @@ pub(super) fn cp_layout(
         response,
         block,
         root,
+        dynamic,
     })
-}
-
-/// `[casscf]`'s weights, `[1.0]` for one root; None before setup's
-/// refusals of them.
-pub(super) fn weights_of(shared: &Shared) -> Option<Vec<f64>> {
-    let casscf = shared.options::<CasscfStep>();
-    resolved(&casscf.weights, casscf.nroots, None).ok()
 }
 
 /// The CP columns a batch of the block solve takes: the widest, from one
@@ -235,15 +234,16 @@ pub(super) fn weights_of(shared: &Shared) -> Option<Vec<f64>> {
 /// the space or the weights.
 pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
     let (space, sets) = space_of(shared).ok()?;
-    let weights = weights_of(shared)?;
+    let (weights, dynamic) = layout_weights(shared).ok()?;
     let dims = &shared.dims;
     let most = atoms(shared);
     let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
     let widths: Vec<usize> = (1..=3 * dims.n_atom).collect();
     let bytes = |k| {
-        cp_layout(dims, &space, &sets, &weights, (k, most)).map_or((usize::MAX, usize::MAX), |t| {
-            (t.device.bytes(), t.pinned.bytes())
-        })
+        cp_layout(dims, &space, &sets, (&weights, dynamic), (k, most))
+            .map_or((usize::MAX, usize::MAX), |t| {
+                (t.device.bytes(), t.pinned.bytes())
+            })
     };
     Some(fb_core_gpu::budget::widest(&widths, (limit, limit), bytes).unwrap_or(1))
 }

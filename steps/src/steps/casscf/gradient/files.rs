@@ -101,7 +101,10 @@ impl CasscfDfGradientOutput {
 /// multipliers, Σ_s v_s of the roots' at their own g_r, v on the heap and
 /// a report a root, of a coupling u and the last solve's at g^(IJ) +
 /// Σ_s u_s g_s and its report past the roots' (`docs/casscf_gradient.md`,
-/// "Dynamic weights").
+/// "Dynamic weights"); with dynamic weights also every root's own
+/// multipliers z_r = −Y_r and orbital gradient g_r on the heap, which the
+/// Hessian's Woodbury step reads (`docs/casscf_hessian.md`, "Dynamic
+/// weights").
 pub struct CasscfResponseOutput {
     pub(super) z_o: DeviceBuf<f64>,
     pub(super) z_c: DeviceBuf<f64>,
@@ -114,6 +117,9 @@ pub struct CasscfResponseOutput {
     pub(super) mix: HeapSlab<f64>,
     /// A root's one-hot weights, its RDMs'.
     pub(super) one_hot: HeapSlab<f64>,
+    /// With dynamic weights every root's z_o, z_c, Θ and g_r
+    /// ([`CasscfResponseOutput::roots`]); empty at fixed weights.
+    pub(super) roots: [HeapSlab<f64>; 4],
     pub(super) sets: (StringSet, StringSet),
 }
 
@@ -155,6 +161,17 @@ impl CasscfResponseOutput {
     pub(in crate::steps::casscf) fn report(&self) -> (f64, usize) {
         let residual = self.residuals.iter().fold(f64::NAN, |l, r| l.max(*r));
         (residual, self.products.iter().sum())
+    }
+
+    /// With dynamic weights every root's own Z-vector z_r = −Y_r = −A⁻¹ g_r
+    /// and orbital gradient g_r, as the solves left them: z_o, the packed
+    /// pairs a root (root r's from `r n_pairs`); z_c, `nroots · dim` a
+    /// root (root r's from `r nroots dim`, each root's CI rows in it from
+    /// `s dim`); Θ, every pair r < s a root in (r, s) order; and g_r over
+    /// the pairs, a root after another. Each empty at fixed weights.
+    #[must_use]
+    pub fn roots(&self) -> [&[f64]; 4] {
+        self.roots.each_ref().map(|slab| &slab[..])
     }
 
     /// z_o over the packed pairs and z_c, root r's from `r dim`, on gpu0.
@@ -218,6 +235,14 @@ const RECORD: &str = "casscf_response.json";
 const Z_ORBITAL: &str = "casscf_z_orbital.npy";
 /// z_c's file, `dim × nroots`.
 const Z_CI: &str = "casscf_z_ci.npy";
+/// With dynamic weights every root's z_o, z_c, Θ and g_r: the files'
+/// names, in [`CasscfResponseOutput::roots`]' order.
+const ROOTS: [&str; 4] = [
+    "casscf_roots_z_orbital.npy",
+    "casscf_roots_z_ci.npy",
+    "casscf_roots_z_theta.npy",
+    "casscf_roots_gradient.npy",
+];
 
 /// `casscf_response.json`'s fields, every one a load's.
 #[derive(Serialize, Deserialize)]
@@ -229,8 +254,8 @@ struct Record {
 }
 
 /// `casscf_response`'s files: `casscf_response.json`,
-/// `casscf_z_orbital.npy` and `casscf_z_ci.npy`
-/// ([`response`](super::response)'s "Its files").
+/// `casscf_z_orbital.npy` and `casscf_z_ci.npy`, and with dynamic weights
+/// [`ROOTS`] ([`response`](super::response)'s "Its files").
 pub(super) fn response_files(config: &Config, dims: &Dims) -> Vec<File<CasscfResponseOutput>> {
     let table = config.options::<CasscfStep>();
     let space = table.space(config, dims).ok();
@@ -240,7 +265,17 @@ pub(super) fn response_files(config: &Config, dims: &Dims) -> Vec<File<CasscfRes
         let strings = |k| StringSet::new(s.n_act, k).map_or(0, |set| set.count());
         (pairs, strings(na) * strings(nb))
     });
-    Vec::from([
+    let r = table.nroots;
+    let pairs = r * r.saturating_sub(1) / 2;
+    let shapes: [&[usize]; 4] = [&[count, r], &[dim, r, r], &[pairs, r], &[count, r]];
+    let arrays: [HostArray<CasscfResponseOutput>; 4] = [
+        (|o| &o.roots[0], |o| &mut o.roots[0]),
+        (|o| &o.roots[1], |o| &mut o.roots[1]),
+        (|o| &o.roots[2], |o| &mut o.roots[2]),
+        (|o| &o.roots[3], |o| &mut o.roots[3]),
+    ];
+    let dynamic = table.dynamic_weights_beta.is_some();
+    let mut files = Vec::from([
         File::<CasscfResponseOutput>::record(
             RECORD,
             |out, _| {
@@ -279,11 +314,17 @@ pub(super) fn response_files(config: &Config, dims: &Dims) -> Vec<File<CasscfRes
         ),
         File::device(
             Z_CI,
-            Vec::from([dim, table.nroots]),
+            Vec::from([dim, r]),
             |out| std::slice::from_ref(&out.z_c),
             |out| std::slice::from_mut(&mut out.z_c),
         ),
-    ])
+    ]);
+    if dynamic {
+        for ((name, shape), of) in ROOTS.into_iter().zip(shapes).zip(arrays) {
+            files.push(File::host(name, Vec::from(shape), false, of));
+        }
+    }
+    files
 }
 
 /// `casscf_response`'s line: the root or the coupling's pair, H̃'s

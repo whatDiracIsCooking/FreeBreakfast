@@ -1,8 +1,9 @@
-//! `casscf_df_hessian` at a dynamically weighted root on a card (tier 4,
-//! `docs/casscf_hessian.md`, "Dynamic weights", "The bars"): `fb-mcscf`'s
-//! `dw_casscf_hessian.json`, the skew H₂CO CAS(4,3), two singlets, cc-pVDZ
-//! over cc-pVDZ-JKFIT, through a plan built by hand ending at
-//! `casscf_df_hessian`, `casscf_response` beside it and `[gradient] root`
+//! `casscf_df_hessian` and `casscf_hessian_response` at a dynamically
+//! weighted root on a card (tier 4, `docs/casscf_hessian.md`, "Dynamic
+//! weights", "The bars"): `fb-mcscf`'s `dw_casscf_hessian.json`, the skew
+//! H₂CO CAS(4,3), two singlets, cc-pVDZ over cc-pVDZ-JKFIT, through a plan
+//! built by hand ending at `casscf_df_hessian` (root 0's at
+//! `casscf_hessian_response`), `casscf_response` beside it and `[gradient] root`
 //! the root (setup refuses `dynamic_weights_beta` beside `[hessian]` until
 //! #3111), the CASSCF started from `dw_casscf_derivatives.json`'s orbitals
 //! and CI through `[casscf] start = "input"`.
@@ -19,6 +20,20 @@
 //! the Z-vector's 1e-10 is under it. The case holds every root's one-hot
 //! walk, E_s^(x) and the W′ term together. The roots' energies against the
 //! file's at 1e-8 first, the weights' bar.
+//!
+//! **λ^x by Woodbury, one run a β** (root 0's: λ does not depend on the
+//! root). Each root's total derivative through the CP columns,
+//! dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x, the 2n+1 chain's gradient against
+//! the Z-vector's, against the file's `gradient[s]` within the same
+//! [`LOOP_BAR`]: λ's error at the default `response_tolerance` is under it
+//! ("The bound on the response tolerance"). This is the first caller of
+//! the block solve's `Dynamic` path. **The control**: the same at λ₀^x, the
+//! fixed-weight solve at the converged weights, whose g_s·λ₀^x is
+//! (1 + M W′) Gᵀλ^x by Woodbury's own identity (Gᵀλ = b, (1 + M W′) b =
+//! Gᵀλ₀, M = −Gᵀ Z_o over `casscf_response`'s roots), misses by more than
+//! ten times the bar at β = 10. The columns' unreduced residuals, with
+//! `G W′ Gᵀ λ_o`, are printed, not gated: the Woodbury correction is
+//! outside the bound the block solve's stops hold (#3403).
 //!
 //! Each β is a slow case, which returns at once under
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases"). Not gated
@@ -37,10 +52,12 @@ use std::sync::Arc;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_core_gpu::flow::{Bus, Dag, Executor};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_steps::{
-    CasscfDfHessianStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep, EriStep,
-    GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config,
+    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
+    OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -143,6 +160,9 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         .add(HessianShellStep)
         .add(CasscfResponseStep)
         .add(CasscfDfHessianStep);
+    if root == 0 {
+        dag.add(CasscfHessianResponseStep);
+    }
     let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
     // The run's record, which makes the output directory, is `run`'s.
     std::fs::create_dir_all(&output).unwrap();
@@ -204,6 +224,68 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         miss <= LOOP_BAR,
         "beta {beta} root {root}: the gradient through z"
     );
+    if root == 0 {
+        each_root_through_lambda(&plan, &case, beta);
+    }
+}
+
+/// At `beta`, every root's dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x of the
+/// plan's CP columns against the file's `gradient[s]`, and the control at
+/// λ₀ (the module doc's).
+fn each_root_through_lambda(plan: &Plan<MainBus>, case: &serde_json::Value, beta: f64) {
+    let (casscf, response) = (plan.output(CasscfStep), plan.output(CasscfResponseStep));
+    let (cp, stacks) = (
+        plan.output(CasscfHessianResponseStep),
+        plan.output(CasscfDfHessianStep),
+    );
+    let energies = casscf.energies();
+    let nr = energies.len();
+    let n3 = 3 * plan.bus().shared().dims.n_atom;
+    println!(
+        "beta {beta}: the CP columns' unreduced residuals, G W′ Gᵀ λ_o in, largest {:.2e} \
+         (not gated, #3403), products {}, ρ = {:.3e}",
+        cp.residuals().iter().fold(0.0_f64, |l, r| l.max(*r)),
+        cp.products().iter().sum::<usize>(),
+        cp.rho()
+    );
+    // M = GᵀY = −Gᵀ Z_o, W′ at the converged energies, column-major.
+    let [z_o, _, _, g] = response.roots();
+    let count = g.len() / nr;
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let m: Vec<f64> = (0..nr * nr)
+        .map(|at| {
+            let (row, col) = (at % nr, at / nr);
+            -dot(&g[row * count..][..count], &z_o[col * count..][..count])
+        })
+        .collect();
+    let w_prime = DynamicWeights::new(beta).unwrap().jacobian(energies);
+    let g_lambda = cp.g_lambda();
+    assert_eq!(g_lambda.len(), nr * n3, "g_s·λ^x a root and coordinate");
+    let (mut miss, mut control) = (0.0_f64, 0.0_f64);
+    for x in 0..n3 {
+        let b = &g_lambda[x * nr..(x + 1) * nr];
+        let wb: Vec<f64> = (0..nr)
+            .map(|q| (0..nr).map(|t| w_prime[q + nr * t] * b[t]).sum())
+            .collect();
+        for s in 0..nr {
+            let want = rows(&case["gradient"][s])[x];
+            let e = stacks.energy_x()[s + nr * x];
+            let b0 = b[s] + (0..nr).map(|q| m[s + nr * q] * wb[q]).sum::<f64>();
+            miss = miss.max((e + b[s] - want).abs());
+            control = control.max((e + b0 - want).abs());
+        }
+    }
+    println!(
+        "beta {beta}: every root's dE_s/dx through λ off {miss:.2e} (bar {LOOP_BAR:.0e}); \
+         through λ₀ off {control:.2e}"
+    );
+    assert!(miss <= LOOP_BAR, "beta {beta}: the gradients through λ");
+    if beta >= 10.0 {
+        assert!(
+            control > 10.0 * LOOP_BAR,
+            "beta {beta}: the control at λ₀ meets the reference within ten bars"
+        );
+    }
 }
 
 /// β = 3: each root's gradient through z against the reference's. Slow.

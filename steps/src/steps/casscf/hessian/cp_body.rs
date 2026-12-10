@@ -24,6 +24,7 @@ use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
 use super::sa_response::Columns;
 use super::tenants::atoms;
+use super::woodbury;
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
@@ -55,11 +56,12 @@ pub(super) fn compute(
     let averaged = r > 1;
     let single = [1.0];
     let weights: &[f64] = if averaged { casscf.weights() } else { &single };
+    let dynamic = shared.options::<CasscfStep>().dynamic_weights()?;
     let mut t = cp_layout(
         dims,
         &space,
         &out.sets,
-        weights,
+        (weights, dynamic.is_some()),
         (out.columns, atoms(shared)),
     )?;
     let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
@@ -124,6 +126,16 @@ pub(super) fn compute(
     let mut responding = t.response.carve(scratch);
     let mut sa = t.root.take().map(|spans| spans.carve(scratch));
     let mut block = t.block.carve(scratch);
+    let z = view.read_optional(CasscfResponseStep);
+    // With dynamic weights the roots' g_r and z_r up for Woodbury's term.
+    let woodbury = match (t.dynamic.take(), dynamic, &z) {
+        (Some(spans), Some(weights), Some(z)) => Some(spans.carve(scratch, held, z, weights)?),
+        _ => None,
+    };
+    let woodbury = woodbury
+        .as_ref()
+        .zip(z.as_ref())
+        .map(|(tenants, z)| tenants.dynamic(casscf.energies(), z.roots()[2]));
     let (rhs_orbital, rhs_ci, rhs_theta) =
         (stacks.rhs_orbital(), stacks.rhs_ci(), stacks.rhs_theta());
     drop(point);
@@ -200,7 +212,7 @@ pub(super) fn compute(
                 (rhs_orbital, rhs_ci, rhs_theta),
                 &host[..count],
                 tolerance,
-                None,
+                woodbury.as_ref(),
                 &mut Lambda {
                     orbital: &mut out.lambda_orbital,
                     ci: &mut out.lambda_ci,
@@ -210,6 +222,10 @@ pub(super) fn compute(
                 },
             )?;
             root_rotation::mixing(weights, &out.lambda_theta)?;
+            if let Some(z) = &z {
+                let g = z.roots()[3];
+                woodbury::g_lambda(g, &out.lambda_orbital, count, &mut out.g_lambda);
+            }
         } else if let Some(sa) = &mut sa {
             let mut relaxed = relaxed.at_weights(one_hot);
             let lambda = (
@@ -245,7 +261,7 @@ pub(super) fn compute(
 
     // A state average's root: L_xλ Λ and Λᵀ T(·, Λ, z) over the operator
     // at casscf_response's z.
-    let z = view.read_optional(CasscfResponseStep).ok_or_else(|| {
+    let z = z.ok_or_else(|| {
         Error::config(format!(
             "the {} step: a state average's root reads casscf_response's z, which the \
              plan does not hold",

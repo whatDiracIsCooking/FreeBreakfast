@@ -104,8 +104,9 @@ fn same_gradient(what: &str, ran: &Run, loaded: &Run) {
 /// `casscf_response` written, then loaded beside the CASSCF it solved
 /// at: its rotations, residuals, products and mix bitwise, the loading
 /// run saying it loaded the two alone, and the gradient the sum reads
-/// within the bar; then its record, of no mix, refused at
-/// `dynamic_weights_beta`, the CASSCF loaded beside it. By hand, not
+/// within the bar; then its files, of no mix and no roots' z_r and g_r,
+/// refused at `dynamic_weights_beta`, the CASSCF loaded beside it: the
+/// first the load misses is the roots' z_o. By hand, not
 /// through `common::round_trip`, which loads its step alone: z_c and z_o
 /// are in the CASSCF's CI phases and orbitals, which a second CASSCF need
 /// not share, so a response loads only with the CASSCF it was solved at,
@@ -160,7 +161,7 @@ fn waters_casscf_response_round_trips_through_its_files() {
             Some(&ran_at),
         ),
         Backing::Real,
-        "casscf_response.json",
+        "casscf_roots_z_orbital.npy",
     );
 }
 
