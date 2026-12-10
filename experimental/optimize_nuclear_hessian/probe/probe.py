@@ -557,16 +557,72 @@ def solve(system: System, inner: Inner, baseline: bool, b, tolerance):
     return per
 
 
+TRIANGLE_ROWS = {
+    "2: exact operator in fp32": "2 on the fp32 triangle",
+    "4: operator 1 preconditioning operator 2's inner": (
+        "4 over 2 on the fp32 triangle"
+    ),
+}
+
+
+def on_the_triangle(molecule: dict) -> None:
+    """Operator 2's rows recounted with their inner product on the explicit
+    fp32 triangle (#3027's product, `(n_vir n_occ)²` a column), as operator
+    3's is on its kept blocks: the same solves, so the same sweeps, product
+    counts and residuals; only the fp32 inner product's multiply-adds
+    change, and the triangle's build is counted as operator 3's blocks' is,
+    in fp64 once a run, `2 n_aux n_vir²` a pair over every unordered pair
+    plus Coulomb's `n_aux n (n + 1) / 2`. Post-processing of a written
+    `probe.json` (`--recount`); no solve is run."""
+    nv, no, naux = molecule["nvir"], molecule["nocc"], molecule["naux"]
+    n, k = nv * no, molecule["coordinates"]
+    store = naux * (nv * nv * no + 3 * nv * no * no)
+    pairs = no * (no + 1) // 2
+    build = (2 * naux * nv * nv * pairs + naux * n * (n + 1) // 2) / k / 1e9
+    rows = molecule["rows"]
+    for key, name in TRIANGLE_ROWS.items():
+        row = dict(rows[key])
+        inner = row["inner_fp32_per_coordinate"]
+        row["gflop_fp32_per_coordinate"] += inner * (n * n - store) / 1e9
+        row["gflop_fp64_per_coordinate"] += build
+        row["wall_s"] = None
+        for ratio in RATIOS:
+            row[f"gflop_fp64_equivalent_at_{ratio}"] = (
+                row["gflop_fp64_per_coordinate"]
+                + row["gflop_fp32_per_coordinate"] / ratio
+            )
+        row.update(
+            {
+                "pairs_kept": pairs,
+                "pairs": pairs,
+                "kept_bytes": 4 * n * (n + 1) // 2,
+                "triangle_bytes": 4 * n * (n + 1) // 2,
+            }
+        )
+        rows[name] = row
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--molecules", nargs="+", default=list(MOLECULES))
     parser.add_argument("--out", default=str(HERE / "probe.json"))
+    parser.add_argument(
+        "--recount",
+        action="store_true",
+        help="add the triangle's recount to `--out`'s rows and run nothing",
+    )
     parser.add_argument(
         "--cache",
         help="a directory for PySCF's DF Fock derivative `h1ao` a molecule,"
         " read when present, else computed and written there",
     )
     args = parser.parse_args()
+    if args.recount:
+        out = json.loads(pathlib.Path(args.out).read_text())
+        for molecule in out.values():
+            on_the_triangle(molecule)
+        pathlib.Path(args.out).write_text(json.dumps(out, indent=1) + "\n")
+        return
 
     cache = pathlib.Path(args.cache) if args.cache else None
     out = {}
@@ -632,6 +688,7 @@ def main() -> None:
             },
             "rows": rows,
         }
+        on_the_triangle(out[name])
         del system
     pathlib.Path(args.out).write_text(json.dumps(out, indent=1) + "\n")
 

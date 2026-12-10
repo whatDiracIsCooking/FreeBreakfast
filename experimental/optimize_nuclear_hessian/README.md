@@ -99,7 +99,10 @@ coordinates alone, as the issue's system is.
 host at 8 threads under a loaded box, 5014 s of it PySCF's DF `make_h1`
 for gly5's right-hand sides, which took 603 s in #3188's run; the
 localization and the exchange turned 113 s; every solve under 32 s). #3188's
-rows are rerun by it unchanged and match #3188's table. A row's counts are
+rows are rerun by it unchanged and match #3188's table. The `make_h1`
+figure is the box's load, not the script's: `--cache DIR` keeps it, and a
+rerun reads it. The two "on the fp32 triangle" rows are no solve:
+`--recount` derives them from operator 2's and operator 4's rows (below). A row's counts are
 a coordinate's share; flops are Gflop, the page's multiply-adds. The pairs
 are the unordered occupied pairs `i ≤ j`; the bytes are the kept exchange
 blocks (`n_vir²` a pair, `n_vir (n_vir + 1) / 2` a diagonal one) against
@@ -120,6 +123,8 @@ the whole triangle's, `n (n + 1) / 2`, in the row's precision.
 | benzene | 3: exchange kept for nearby pairs (τ 3.2e-06, fp32) | 36 | 3 | 4.00 | 0.00 | 13.94 | 0.742 | 0.0847 | 0.784 | 0.743 | 6.75e-08 | 231 of 231 | 7.6 MB of 7.6 MB |
 | benzene | 4: operator 1 preconditioning operator 2's inner | 36 | 3 | 4.00 | 0.00 | 11.33 | 0.699 | 1.95 | 1.67 | 0.729 | 2.95e-08 | — | — |
 | benzene | 4: operator 1 preconditioning operator 3's inner (τ 1.0e-04, fp32) | 36 | 3 | 4.00 | 0.00 | 11.33 | 0.76 | 0.0936 | 0.807 | 0.762 | 2.95e-08 | 231 of 231 | 7.6 MB of 7.6 MB |
+| benzene | 2 on the fp32 triangle | 36 | 3 | 4.00 | 0.00 | 13.94 | 0.772 | 0.0532 | 0.798 | 0.772 | 6.75e-08 | 231 of 231 | 7.6 MB of 7.6 MB |
+| benzene | 4 over 2 on the fp32 triangle | 36 | 3 | 4.00 | 0.00 | 11.33 | 0.79 | 0.0679 | 0.824 | 0.791 | 2.95e-08 | 231 of 231 | 7.6 MB of 7.6 MB |
 | gly5 | baseline at 1e-10 (reproduction) | 114 | 21 | 21.33 | 0.00 | 0.00 | 512 | 0 | 512 | 512 | 9.97e-11 | — | — |
 | gly5 | baseline, the dipole's columns too (reproduction) | 117 | 16 | 12.70 | 0.00 | 0.00 | 305 | 0 | 305 | 305 | 9.90e-07 | — | — |
 | gly5 | baseline | 114 | 12 | 12.61 | 0.00 | 0.00 | 302 | 0 | 302 | 302 | 9.90e-07 | — | — |
@@ -133,34 +138,63 @@ the whole triangle's, `n (n + 1) / 2`, in the row's precision.
 | gly5 | 3: exchange kept for nearby pairs (τ 3.2e-06, fp32) | 114 | 3 | 4.00 | 0.00 | 14.60 | 105 | 9.04 | 109 | 105 | 1.85e-07 | 2985 of 3240 | 1.05 GB of 1.14 GB |
 | gly5 | 4: operator 1 preconditioning operator 2's inner | 114 | 3 | 4.00 | 0.00 | 11.46 | 96.7 | 276 | 235 | 101 | 1.22e-07 | — | — |
 | gly5 | 4: operator 1 preconditioning operator 3's inner (τ 1.0e-04, fp32) | 114 | 3 | 4.00 | 0.00 | 11.46 | 103 | 6.34 | 106 | 103 | 1.22e-07 | 2118 of 3240 | 0.74 GB of 1.14 GB |
+| gly5 | 2 on the fp32 triangle | 114 | 3 | 4.00 | 0.00 | 14.60 | 110 | 8.35 | 114 | 110 | 1.85e-07 | 3240 of 3240 | 1.14 GB of 1.14 GB |
+| gly5 | 4 over 2 on the fp32 triangle | 114 | 3 | 4.00 | 0.00 | 11.46 | 111 | 7.57 | 115 | 111 | 1.22e-07 | 3240 of 3240 | 1.14 GB of 1.14 GB |
 
 Sizes: benzene 114 AOs, 558 aux, 21 occupied, 93 virtual; gly5 379, 1861,
 80, 299. Every row's largest true residual, by the exact fp64 operator, is
 at or under 1e-6.
 
+**Operator 2 on the fp32 triangle.** Operator 2's inner product could run
+on the explicit fp32 triangle, #3027's product, as operator 3's runs on its
+kept blocks. The rows "2 on the fp32 triangle" and "4 over 2 on the fp32
+triangle" are operator 2's and operator 4-over-2's solves recounted that
+way (`--recount`, from the counts in `probe.json`): the same sweeps,
+product counts and residuals, the fp32 inner product `(n_vir n_occ)²` a
+column in place of the store product, and the triangle's build counted as
+operator 3's blocks' is, in fp64 once a run, `2 n_aux n_vir²` a pair over
+every pair plus Coulomb's `n_aux n (n + 1) / 2`.
+
 What the rows say: operator 1 cuts the exact products a coordinate from
 12.6 to 9.9 on gly5 (10.8 to 9.8 on benzene), 0.79 of the baseline's fp64
-flops; operator 2 needs 4.0, three outer sweeps and the closing product,
-but its 14.6 fp32 inner products a coordinate put it at 0.90 of the
-baseline at ratio 2 and 0.34 at ratio 64. Operator 3 converges as operator
-2 does at every τ (the same 3 sweeps and 14.6 inner products on gly5; on
-benzene every pair is past 1e-4, so its rows are operator 2's operator),
-but its inner product is the kept blocks', 0.47 to 0.62 Gflop a column
-on gly5 against the store product's 24.0: its fp64 rows are 0.36 to 0.38
-of the baseline at either ratio, and in fp32 the exchange's bytes halve.
-Under operator 4 the inner products fall from 14.6 to 11.5 a coordinate,
-which pays on operator 2 (271 to 235 at ratio 2) and not on operator 3,
-whose inner products are already cheaper than the Woodbury applications
-that replace them (105.5 to 106.1).
+flops. Operator 2 needs 4.0, three outer sweeps and the closing product;
+its 14.6 fp32 inner products a coordinate put it at 0.90 of the baseline
+at ratio 2 and 0.34 at ratio 64 on the store, and at 0.38 at ratio 2 on
+the triangle (114.2). Operator 3 converges as operator 2 does at every τ
+(the same 3 sweeps and 14.6 inner products on gly5; on benzene every pair
+is past 1e-4, so its rows are operator 2's operator), its inner product
+0.47 to 0.62 Gflop a column on gly5 against the triangle's 0.57 and the
+store product's 24.0. Under operator 4 the inner products fall from 14.6
+to 11.5 a coordinate, which pays on operator 2 on the store (271 to 235 at
+ratio 2) and not where the inner product is already cheaper than the
+Woodbury applications that replace it (operator 3, 105.5 to 106.1; the
+triangle, 114.2 to 115.1).
 
-**The decision: #3190 builds operator 3 at τ = 1e-4 in fp32**, the
-exchange kept for the Pipek-Mezey pairs whose fitted pair norm is at or
-past 1e-4, Coulomb whole, its inner solve the baseline's PCG with the
-diagonal preconditioner in fp32 to 1e-2 of the outer residual, under the
-outer flexible PCG on the exact fp64 operator. It has the least
-fp64-equivalent flops at ratio 2 on gly5, 105.5 Gflop a coordinate (0.35
-of the baseline's 302), ahead of operator 4 over it (106.1) and operator 3
-at τ = 1e-5 in fp32 (108.3); it keeps 2118 of 3240 pairs, 0.74 GB of the
-fp32 triangle's 1.14 GB. At ratio 64 operator 4 over operator 2 leads,
-101.0 against operator 2's 101.4 and operator 3's 102.3: recorded as
-card-specific (the RTX 3080), and within 1 % of the decision's row there.
+**The decision, on equal footing: #3190 builds operator 3 at τ = 1e-4 in
+fp32**, the exchange kept for the Pipek-Mezey pairs whose fitted pair norm
+is at or past 1e-4, Coulomb whole from the store, its inner solve the
+baseline's PCG with the diagonal preconditioner in fp32 to 1e-2 of the
+outer residual, under the outer flexible PCG on the exact fp64 operator.
+It has the least fp64-equivalent flops at ratio 2 on gly5, 105.5 Gflop a
+coordinate (0.35 of the baseline's 302), ahead of operator 4 over it
+(106.1), operator 3 at τ = 1e-5 in fp32 (108.3) and operator 2 on the fp32
+triangle (114.2). It beats the triangle by 8.7 Gflop a coordinate, about
+half of it screening's saving on the triangle: the 1122 pairs it drops
+are 3.3 Gflop of the build and 1.5 of the inner products (at ratio 2),
+and 0.40 GB of the triangle's 1.14 GB. The rest, 4.0, is Coulomb read
+from the store each product rather than built into the triangle (4.7 of
+build against 0.7 of products). At ratio 64 operator 4 over operator 2 on
+the store leads, 101.0 against operator 2's 101.4 and operator 3's 102.3:
+recorded as card-specific (the RTX 3080), within 1 % of the decision's row
+there.
+
+**What each candidate holds on the device, #3190's input** (beside the MO
+store the tree already holds, whose `(ai|Q)` block Coulomb and Woodbury
+read):
+
+| Candidate | Held at gly5 | Grows as | gly10 (155 occupied, 579 virtual, 3606 aux) |
+|---|---|---|---|
+| 3 at τ = 1e-4, fp32 (the decision) | 0.74 GB kept blocks | `n_vir²` a kept pair: the triangle's `N⁴` while every pair is kept, toward `N³` once the kept pairs grow as the chain's length | at most 7.5 GB: the 16.1 GB triangle times the 46.3 % `docs/hessian.md` counts kept at 1e-5, and 1e-4 keeps fewer |
+| 2 on the fp32 triangle | 1.14 GB | `(n_vir n_occ)²`, `N⁴` | 16.1 GB |
+| 2 on the store | nothing new | the store's, `N³` | nothing new |
+| 4 over any of them | + the `n_aux²` Woodbury factor, 14 MB | `N²` | 52 MB |
