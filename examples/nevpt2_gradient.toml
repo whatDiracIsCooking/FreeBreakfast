@@ -1,11 +1,13 @@
-# The single-state SC-NEVPT2 Lagrangian of water in cc-pVDZ over its
+# The SC-NEVPT2 nuclear gradient of water in cc-pVDZ over its one-root
 # DF-CASSCF, CAS(4,4) over the two lone pairs and the two O-H antibonding
-# orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT: the response half of
-# the NEVPT2 gradient, whose derivative pass and gradient.json #3530 adds.
-# Writes the SCF's and the CASSCF's files, as casscf.toml does, then
-# nevpt2_response.json (E_corr, the Z-vector's residual, z^c's
-# diagnostics and the symmetry gate's six blocks) and the multipliers and
-# the extra MO adjoint as .npy, beside budget.txt and timing.json.
+# orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT. Writes the SCF's and the
+# CASSCF's files, as casscf.toml does; nevpt2_response.json (E_corr, the
+# Z-vector's residual, z^c's diagnostics and the symmetry gate's six
+# blocks) and the multipliers and the extra MO adjoint as .npy; and
+# gradient.json and gradient.npy (n_atom x 3, hartree/bohr), the record
+# holding the contraction, e_casscf, e_corr and the response's
+# diagnostics beside the CASSCF gradient's; beside budget.txt and
+# timing.json.
 
 [molecule]
 xyz = "water.xyz"      # Angstrom, relative to this file
@@ -27,6 +29,6 @@ contraction = "sc"
 
 [gradient]             # the NEVPT2 gradient's response; root other than 0 is refused here
 
-[nevpt2_response]      # load: read its files from the input; write: them, on by default
+[nevpt2_response]      # load: read its files from the input; write: them, off by default
 load = false
 write = true

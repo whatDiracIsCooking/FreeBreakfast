@@ -2,9 +2,11 @@
 //! `docs/nevpt2_gradient.md`, "Steps", "Config"): the plan and the
 //! config's refusals, each an `Error` value from setup.
 //!
-//! - Water's one-root CAS(4,4) plans `casscf` and `nevpt2_response`, and
-//!   neither the `nevpt2` energy step nor `casscf_response`, at either
-//!   contraction, and budgets dry.
+//! - Water's one-root CAS(4,4) plans `casscf`, `nevpt2_response`,
+//!   `casscf_df_gradient` and `casscf_gradient`, and neither the `nevpt2`
+//!   energy step nor `casscf_response`, at either contraction, and budgets
+//!   dry; `[eri] mem_per_gpu` under the widened pass's least is refused,
+//!   naming the key, where the CASSCF's own gradient fits.
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
 //!   reference, `quasi_degenerate = true` (#3330), a `[casscf]` of two
 //!   roots, `[gradient] root` other than 0, and a `frozen_core` (#3531).
@@ -17,9 +19,14 @@ use fb_steps::{Config, Run, run};
 
 /// Water in cc-pVDZ with `tables` after `[eri]`.
 fn dry(tables: &str) -> Result<Run> {
+    dry_eri("", tables)
+}
+
+/// [`dry`] with `eri` among `[eri]`'s keys.
+fn dry_eri(eri: &str, tables: &str) -> Result<Run> {
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{eri}{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry(""))?;
     config.output = None;
@@ -37,20 +44,28 @@ fn refused(what: &str, result: Result<Run>) -> Error {
 
 const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
 
-/// The plan: `casscf`, then `nevpt2_response`, `[gradient]`'s target, and
-/// no `nevpt2` or `casscf_response`.
+/// The plan: `casscf`, then `nevpt2_response`, `casscf_df_gradient` and
+/// `casscf_gradient`, `[gradient]`'s target, and no `nevpt2`,
+/// `casscf_response` or DF-RHF `gradient`.
 #[test]
-fn the_gradient_beside_nevpt2_plans_nevpt2_response_alone() {
+fn the_gradient_beside_nevpt2_plans_nevpt2_response_and_the_derivative_pass() {
     for contraction in ["sc", "pc"] {
         let tables = format!("{CASSCF}[nevpt2]\ncontraction = \"{contraction}\"\n[gradient]\n");
         let run = dry(&tables).unwrap();
         let steps: Vec<&str> = (run.plan.edges().into_iter())
             .map(|(name, _)| name)
             .collect();
-        for step in ["scf", "eri", "casscf", "nevpt2_response"] {
+        for step in [
+            "scf",
+            "eri",
+            "casscf",
+            "nevpt2_response",
+            "casscf_df_gradient",
+            "casscf_gradient",
+        ] {
             assert!(steps.contains(&step), "{step}: {steps:?}");
         }
-        for step in ["nevpt2", "casscf_response", "gradient", "casscf_gradient"] {
+        for step in ["nevpt2", "casscf_response", "gradient"] {
             assert!(!steps.contains(&step), "{step}: {steps:?}");
         }
     }
@@ -93,4 +108,42 @@ fn each_refusal_names_its_key() {
             assert!(error.message.contains(name), "{name}: {error}");
         }
     }
+}
+
+/// `[eri] mem_per_gpu` under the derivative pass's least with the extra
+/// adjoint, its store over every orbital pair, is refused at the budget,
+/// before the SCF runs, naming the key; the same bytes plan the CASSCF's
+/// own gradient, whose store is over the occupied orbitals alone.
+#[test]
+fn a_mem_per_gpu_under_the_widened_pass_is_refused_naming_the_key() {
+    use fb_integrals::df_eri::EriDims;
+    let molecule = fb_io::xyz::parse_xyz(
+        &std::fs::read_to_string(common::geometry("h2o.xyz")).unwrap(),
+        0,
+        1,
+    )
+    .unwrap();
+    let place =
+        |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
+    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (o, m) = (5, dims.n_ao);
+    let widened = fb_mcscf::gradient::adjoint_least(&dims, &aux, (o, m), 1).0;
+    let plain = fb_mcscf::gradient::least(&dims, &aux, o, 1).0;
+    println!("the pass's least: {plain} bytes over the occupied store, {widened} over every pair");
+    assert!(widened > plain, "the widened store takes more");
+    let limit = widened - 1;
+    let eri = format!("mem_per_gpu = {limit}\n");
+    let tables = format!("{CASSCF}[nevpt2]\n[gradient]\n");
+    let error = refused("the widened pass", dry_eri(&eri, &tables));
+    assert!(error.message.contains("[eri] mem_per_gpu"), "{error}");
+    assert!(
+        matches!(
+            error.kind,
+            ErrorKind::InvalidConfig | ErrorKind::Unsupported
+        ),
+        "{error}"
+    );
+    dry_eri(&eri, &format!("{CASSCF}[gradient]\n")).unwrap();
 }

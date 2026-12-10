@@ -104,6 +104,9 @@ pub(super) struct Tenants {
     pub(super) h_mo: Span<f64>,
     pub(super) b_mo: Span<f64>,
     pub(super) walk_info: Span<i32>,
+    /// The sums' h̄, Λ and X, `n_mo²`, `n_aux n_mo²` and `n_mo²`, until they
+    /// come down into the `Output`.
+    pub(super) adjoint: [Span<f64>; 3],
     pub(super) lagrangian: lagrangian::Spans,
     pub(super) h_slab: Span<f64>,
     pub(super) h_energy: Span<f64>,
@@ -116,6 +119,9 @@ pub(super) struct Tenants {
     /// B over every orbital, the transform's host end.
     pub(super) h_b: Span<f64>,
     pub(super) h_walk_info: Span<i32>,
+    /// Z and z, the Lagrangian's on the host, on their way up.
+    pub(super) h_zo: Span<f64>,
+    pub(super) h_zc: Span<f64>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
@@ -167,6 +173,7 @@ pub(super) fn layout(
     let work = pc_lwork(&f.counts, pc, &mut lwork)?;
     let walk = walk(&f.counts, pc, work)?;
     let walk_info = device.span(1);
+    let adjoint = [m * m, q * m * m, m * m].map(|len| device.span(len));
     let lagrangian = lagrangian::Spans::new(
         &mut device,
         &mut pinned,
@@ -193,6 +200,7 @@ pub(super) fn layout(
         h_mo,
         b_mo,
         walk_info,
+        adjoint,
         lagrangian,
         h_slab: pinned.span(q * a * m),
         h_energy: pinned.span(2),
@@ -203,6 +211,8 @@ pub(super) fn layout(
         h_g: pinned.span(count),
         h_b: pinned.span(q * m * m),
         h_walk_info: pinned.span(1),
+        h_zo: pinned.span(count),
+        h_zc: pinned.span(dim),
         sigmas,
         device,
         pinned,

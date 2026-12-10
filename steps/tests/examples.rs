@@ -888,12 +888,13 @@ fn qd_nevpt2_examples() {
     }
 }
 
-/// The NEVPT2 gradient's example, its response half: its SCF energy at
-/// the DF-RHF's bar and `nevpt2_response.json`: SC, the Z-vector's
-/// residual under `[casscf] response_tolerance`'s default 1e-10, the
-/// gate's six blocks under 1e-8, and the classes' sum its E_corr (1e-12,
-/// the reassociation). The values are `nevpt2_gradient_device.rs`'s to
-/// check.
+/// The NEVPT2 gradient's example: its SCF energy at the DF-RHF's bar;
+/// `nevpt2_response.json`: SC, the Z-vector's residual under `[casscf]
+/// response_tolerance`'s default 1e-10, the gate's six blocks under 1e-8,
+/// and the classes' sum its E_corr (1e-12, the reassociation); and
+/// `gradient.json`, its energy E_CASSCF + E_corr and the response's record,
+/// `gradient.npy` summing to zero over the atoms within 1e-8. The values
+/// are `nevpt2_gradient_device.rs`'s to check.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_gradient_example() {
@@ -914,6 +915,26 @@ fn nevpt2_gradient_example() {
     assert!((sum - number(&json["e_corr"])).abs() <= 1e-12, "{text}");
     for file in ["nevpt2_z_orbital.npy", "nevpt2_adjoint_lambda.npy"] {
         assert!(dir.join(file).is_file(), "{file}");
+    }
+    // gradient.json: the NEVPT2 energy and the response's record beside
+    // the CASSCF gradient's, gradient.npy its total, summing to zero over
+    // the atoms within the translation bar, 1e-8.
+    let text = std::fs::read_to_string(dir.join("gradient.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).expect("gradient.json");
+    println!("gradient.json: {text}");
+    assert_eq!(record["contraction"], "sc", "{text}");
+    let energy = number(&record["e_casscf"]) + number(&record["e_corr"]);
+    assert!(
+        (number(&record["energy"]) - energy).abs() <= 1e-12,
+        "{text}"
+    );
+    assert_eq!(number(&record["e_corr"]), number(&json["e_corr"]), "{text}");
+    assert_eq!(record["asymmetry"], json["asymmetry"], "{text}");
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    for axis in 0..3 {
+        let sum: f64 = (0..3).map(|atom| g.data[atom + 3 * axis]).sum();
+        assert!(sum.abs() <= 1e-8, "axis {axis}: {sum:e}");
     }
 }
 

@@ -10,14 +10,17 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapSlab, PinnedScratch};
+use fb_core_gpu::device::part;
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
 use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
 use crate::bus::{Config, Dims, Shared};
-use crate::files::{File, HostArray};
+use crate::files::File;
 use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::options::{Contraction, name};
@@ -30,17 +33,19 @@ pub(super) const RECORD: &str = "nevpt2_response.json";
 /// gpu0 for the derivative pass, and the diagnostics.
 pub struct Nevpt2ResponseOutput {
     pub(super) contraction: Contraction,
-    /// Z over the packed pairs, unweighted in `gen_g_hop`'s coordinates.
-    pub(super) z_o: HeapSlab<f64>,
-    /// z in the root's full layout.
-    pub(super) z_c: HeapSlab<f64>,
+    /// Z over the packed pairs, unweighted in `gen_g_hop`'s coordinates,
+    /// on gpu0, as the derivative pass reads it.
+    pub(super) z_o: DeviceBuf<f64>,
+    /// z in the root's full layout, on gpu0.
+    pub(super) z_c: DeviceBuf<f64>,
     /// z^c, `n_mo × n_mo` column-major, symmetric.
     pub(super) zc: HeapSlab<f64>,
     /// h̄, `n_mo²`; Λ, `n_aux n_mo²` in B's `[p][q][Q]`; X, `n_mo²`
-    /// column-major: E_corr + Φ's.
-    pub(super) h_bar: DeviceBuf<f64>,
-    pub(super) lambda: DeviceBuf<f64>,
-    pub(super) x: DeviceBuf<f64>,
+    /// column-major: E_corr + Φ's, on the host, the derivative pass's
+    /// extra MO adjoint.
+    pub(super) h_bar: HeapSlab<f64>,
+    pub(super) lambda: HeapSlab<f64>,
+    pub(super) x: HeapSlab<f64>,
     /// Each class's energy, [`Class::ALL`]'s order.
     pub(super) classes: HeapSlab<f64>,
     /// PC's dropped counts, 0 under SC.
@@ -107,10 +112,40 @@ impl Nevpt2ResponseOutput {
         (self.report.max_zc, self.report.min_inactive_gap)
     }
 
-    /// Z over the packed pairs, and z in the root's full layout.
+    /// Z over the packed pairs, and z in the root's full layout, on gpu0.
     #[must_use]
-    pub fn multipliers(&self) -> (&[f64], &[f64]) {
+    pub fn multipliers(&self) -> (&DeviceBuf<f64>, &DeviceBuf<f64>) {
         (&self.z_o, &self.z_c)
+    }
+
+    /// The extra MO adjoint (h̄, Λ, X) the derivative pass reads
+    /// (`fb_mcscf::gradient::MoAdjoint`'s layouts).
+    #[must_use]
+    pub fn adjoint(&self) -> fb_mcscf::gradient::MoAdjoint<'_> {
+        fb_mcscf::gradient::MoAdjoint {
+            h_bar: &self.h_bar,
+            lambda: &self.lambda,
+            x: &self.x,
+        }
+    }
+
+    /// The contraction's and the run's scalars `gradient.json` records:
+    /// `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap` and the gate's
+    /// six blocks, and PC's dropped counts (empty under SC).
+    pub(crate) fn report(&self) -> (f64, f64, f64, f64, [f64; 6], Vec<u64>) {
+        let r = &self.report;
+        let dropped = match self.contraction {
+            Contraction::Pc => self.dropped.to_vec(),
+            Contraction::Sc => Vec::new(),
+        };
+        (
+            r.e_casscf,
+            r.e_corr,
+            r.max_zc,
+            r.min_inactive_gap,
+            r.asymmetry,
+            dropped,
+        )
     }
 }
 
@@ -185,33 +220,76 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
         let set = |k: usize| StringSet::new(s.n_act, k).map_or(0, |set| set.count());
         set(s.electrons.0) * set(s.electrons.1)
     });
-    let z_o: HostArray<Nevpt2ResponseOutput> = (|out| &out.z_o, |out| &mut out.z_o);
-    let z_c: HostArray<Nevpt2ResponseOutput> = (|out| &out.z_c, |out| &mut out.z_c);
-    let zc: HostArray<Nevpt2ResponseOutput> = (|out| &out.zc, |out| &mut out.zc);
     Vec::from([
         File::record(RECORD, record, set_record),
-        File::host("nevpt2_z_orbital.npy", Vec::from([count]), false, z_o),
-        File::host("nevpt2_z_ci.npy", Vec::from([dim]), false, z_c),
-        File::host("nevpt2_inactive.npy", Vec::from([m, m]), false, zc),
         File::device(
+            "nevpt2_z_orbital.npy",
+            Vec::from([count]),
+            |out| std::slice::from_ref(&out.z_o),
+            |out| std::slice::from_mut(&mut out.z_o),
+        ),
+        File::device(
+            "nevpt2_z_ci.npy",
+            Vec::from([dim]),
+            |out| std::slice::from_ref(&out.z_c),
+            |out| std::slice::from_mut(&mut out.z_c),
+        ),
+        File::host(
+            "nevpt2_inactive.npy",
+            Vec::from([m, m]),
+            false,
+            (|out| &out.zc, |out| &mut out.zc),
+        ),
+        File::host(
             "nevpt2_adjoint_h.npy",
             Vec::from([m, m]),
-            |out| std::slice::from_ref(&out.h_bar),
-            |out| std::slice::from_mut(&mut out.h_bar),
+            false,
+            (|out| &out.h_bar, |out| &mut out.h_bar),
         ),
-        File::device(
+        File::host(
             "nevpt2_adjoint_lambda.npy",
             Vec::from([q, m, m]),
-            |out| std::slice::from_ref(&out.lambda),
-            |out| std::slice::from_mut(&mut out.lambda),
+            false,
+            (|out| &out.lambda, |out| &mut out.lambda),
         ),
-        File::device(
+        File::host(
             "nevpt2_adjoint_x.npy",
             Vec::from([m, m]),
-            |out| std::slice::from_ref(&out.x),
-            |out| std::slice::from_mut(&mut out.x),
+            false,
+            (|out| &out.x, |out| &mut out.x),
         ),
     ])
+}
+
+/// The Lagrangian's Z and z up into `out` from their host ends, and the
+/// sums' h̄, Λ and X down into it through `end`, each read waited on.
+///
+/// # Errors
+/// A copy's or a read's failure.
+pub(super) fn keep(
+    out: &mut Nevpt2ResponseOutput,
+    held: &mut Held<'_>,
+    adjoint: [&DeviceScratch<'_, f64>; 3],
+    (z_o, z_c, mut end): (
+        PinnedScratch<'_, f64>,
+        PinnedScratch<'_, f64>,
+        PinnedScratch<'_, f64>,
+    ),
+) -> Status {
+    let on = held.gpu(crate::steps::GPU0).stream();
+    // Dropped: each host end is a tenant of the lease, and what reads
+    // the copy is on the same stream or past the step-end sync.
+    drop(on.upload(&mut out.z_o, z_o)?);
+    drop(on.upload(&mut out.z_c, z_c)?);
+    for (from, to) in adjoint
+        .into_iter()
+        .zip([&mut out.h_bar, &mut out.lambda, &mut out.x])
+    {
+        let len = to.len();
+        end = turn_read!(on.download(end, &part(from, 0, len))?)?;
+        to.copy_from_slice(&end[..len]);
+    }
+    Ok(())
 }
 
 /// `got`, the Lagrangian's answer, into `out`'s class energies and

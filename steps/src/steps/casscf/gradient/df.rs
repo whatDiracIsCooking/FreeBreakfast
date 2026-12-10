@@ -43,12 +43,13 @@ use super::coupling::pair;
 pub use super::files::CasscfDfGradientOutput;
 use super::files::{df_files, root, roots};
 use super::response::CasscfResponseStep;
-use super::tenants::{df_least, layout, pass_store_len, space_of};
+use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
 /// The `casscf_df_gradient` step: all-GPU under the manager's lock and
-/// every GPU's, reading the manager, H and the CASSCF's solution, and of a
-/// state average `casscf_response`'s multipliers, an optional read it asks
-/// for beside a `[casscf]` of more than one root.
+/// every GPU's, reading the manager, H and the CASSCF's solution, and the
+/// multipliers of `casscf_response` or `nevpt2_response`, each an optional
+/// read it asks for.
 #[derive(Clone, Copy)]
 pub struct CasscfDfGradientStep;
 
@@ -60,6 +61,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
         CoreHamiltonianStep,
         CasscfStep,
         Option<CasscfResponseStep>,
+        Option<Nevpt2ResponseStep>,
     );
     type Request = ();
 
@@ -105,7 +107,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
             pass_store_len(shared, aux, o, budget.gpus())?,
         );
         let coupling = pair(&shared.config).is_some();
-        let t = layout(dims, &space, &sets, (r, coupling))?;
+        let t = layout(dims, &space, &sets, (r, coupling, extra(shared)))?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         let (device, pinned) = t.body.others();
@@ -134,7 +136,9 @@ impl Step<MainBus> for CasscfDfGradientStep {
     /// read back; of a state average's root,
     /// [`gradient::Tenants::lagrangian`] at its one-hot mix (with dynamic
     /// weights `casscf_response`'s v) and `casscf_response`'s multipliers in
-    /// [`gradient::build`]'s place. Its scopes `integrals` and `pass`.
+    /// [`gradient::build`]'s place; beside `[nevpt2]`,
+    /// [`gradient::Tenants::with_adjoint`] at `nevpt2_response`'s
+    /// multipliers and extra MO adjoint. Its scopes `integrals` and `pass`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
@@ -154,16 +158,14 @@ impl Step<MainBus> for CasscfDfGradientStep {
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let (space, _) = space_of(shared)?;
-        let r = out.mix.len();
-        let pair = pair(&shared.config);
-        let t = layout(dims, &space, &out.sets, (r, pair.is_some()))?;
+        let (r, pair) = (out.mix.len(), pair(&shared.config));
+        let t = layout(dims, &space, &out.sets, (r, pair.is_some(), extra(shared)))?;
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let m = n;
         let dim = out.sets.0.count() * out.sets.1.count();
-        let root = root(&shared.config);
-        let count = Pairs::new(m, nc, a)?.count();
+        let (root, count) = (root(&shared.config), Pairs::new(m, nc, a)?.count());
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
-        let eri = view.read(EriStep);
+        let (eri, nevpt2) = (view.read(EriStep), view.read_optional(Nevpt2ResponseStep));
         let manager = eri.fitted()?;
         let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
 
@@ -240,16 +242,14 @@ impl Step<MainBus> for CasscfDfGradientStep {
             None if pair.is_none() => out.mix[root] = 1.0,
             None => (),
         }
-        // One root's γ and Γ on the host, which its store is built from.
-        let gammas = match response {
-            Some(_) => None,
-            None => {
-                let on = held.gpu(GPU0).stream();
-                let reads = on
-                    .download(scratch.pinned(GPU0, t.h_gamma), &gamma)?
-                    .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &gamma2)?)?;
-                Some(turn_read!(reads)?)
-            }
+        let gammas = if response.is_some() || nevpt2.is_some() {
+            None
+        } else {
+            let on = held.gpu(GPU0).stream();
+            let reads = on
+                .download(scratch.pinned(GPU0, t.h_gamma), &gamma)?
+                .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &gamma2)?)?;
+            Some(turn_read!(reads)?)
         };
         drop(integrals);
         let pass = scope!(info, "pass");
@@ -259,15 +259,15 @@ impl Step<MainBus> for CasscfDfGradientStep {
             exchange: None,
         };
         let (mut d, mut w) = (scratch.device(GPU0, t.d), scratch.device(GPU0, t.w));
+        let fock = (
+            part(&inactive, 0, m * m),
+            part(&into.ppaa, 0, m * m * a * a),
+            part(&into.papa, 0, m * m * a * a),
+        );
+        let solution = (sets, part(casscf.vectors(), 0, r * dim), casscf.weights());
         if let Some(response) = &response {
             let ((z_o, z_c), mut body) = (response.z(), t.body.carve(scratch)?);
-            let solution = (sets, part(casscf.vectors(), 0, r * dim), casscf.weights());
             let z = (part(z_o, 0, count), part(z_c, 0, r * dim), response.theta());
-            let fock = (
-                part(&inactive, 0, m * m),
-                part(&into.ppaa, 0, m * m * a * a),
-                part(&into.papa, 0, m * m * a * a),
-            );
             match pair {
                 None => body.lagrangian(
                     manager,
@@ -298,6 +298,23 @@ impl Step<MainBus> for CasscfDfGradientStep {
                     into_pass,
                 ),
             }?;
+        } else if let Some(nevpt2) = &nevpt2 {
+            let ((z_o, z_c), mut body) = (nevpt2.multipliers(), t.body.carve(scratch)?);
+            body.with_adjoint(
+                manager,
+                (&dims.eri, (&shared.basis, aux)),
+                held,
+                (c, m),
+                (nc, a),
+                solution,
+                (&out.mix, None),
+                (part(z_o, 0, count), part(z_c, 0, dim), &[]),
+                fock,
+                &nevpt2.adjoint(),
+                (&mut out.store[..], &mut out.partner[..]),
+                (&mut d, &mut w),
+                into_pass,
+            )?;
         } else if let Some((h_gamma, h_gamma2)) = gammas {
             gradient::build(
                 manager,
@@ -335,8 +352,7 @@ impl Step<MainBus> for CasscfDfGradientStep {
                 &mut scratch.device(GPU0, csf),
                 &mut d,
             )?;
-            let read = gpu.stream().download(h_d, &d)?;
-            let h_csf = turn_read!(read)?;
+            let h_csf = turn_read!(gpu.stream().download(h_d, &d)?)?;
             out.csf_matrix.copy_from_slice(&h_csf);
         }
         Ok(())
@@ -368,9 +384,9 @@ impl Step<MainBus> for CasscfDfGradientStep {
 impl Entry for CasscfDfGradientStep {
     type Options = crate::StepTable;
 
-    /// `casscf_response`'s multipliers beside a `[casscf]` of more roots.
+    /// The step whose multipliers the pass takes, `casscf_response` or `nevpt2_response`.
     fn requests(shared: &Shared) -> Vec<&'static str> {
-        Vec::from_iter((roots(shared) > 1).then_some(CasscfResponseStep::NAME))
+        Vec::from_iter(multipliers(shared))
     }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfGradientOutput>> {

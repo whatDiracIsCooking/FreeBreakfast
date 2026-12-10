@@ -32,7 +32,7 @@ use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, OP_N, OP_T, aux_basis, lock_eri_and_every_gpu};
 pub use files::Nevpt2ResponseOutput;
 use files::{Report, files, report};
 pub use options::Nevpt2ResponseTable;
@@ -146,12 +146,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let dim = sets.0.count() * sets.1.count();
         Ok(Nevpt2ResponseOutput {
             contraction,
-            z_o: budget.heap(count),
-            z_c: budget.heap(dim),
+            z_o: budget.device(GPU0, count),
+            z_c: budget.device(GPU0, dim),
             zc: budget.heap(n * n),
-            h_bar: budget.device(GPU0, n * n),
-            lambda: budget.device(GPU0, q * n * n),
-            x: budget.device(GPU0, n * n),
+            h_bar: budget.heap(n * n),
+            lambda: budget.heap(q * n * n),
+            x: budget.heap(n * n),
             classes: budget.heap(8),
             dropped: budget.heap(8),
             report: Report::default(),
@@ -211,9 +211,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         }
         let mut h_b = scratch.pinned(GPU0, t.h_b);
         manager.transform(&dims.eri, &shared.basis, held, (c, m), (c, m), &mut h_b[..])?;
-        // Dropped: its host end is a tenant of the lease, and what reads B
-        // is on the same stream.
-        drop(held.gpu(GPU0).stream().upload(&mut b_mo, h_b)?);
+        let h_b = turn_read!(held.gpu(GPU0).stream().upload(&mut b_mo, h_b)?)?;
 
         let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
@@ -320,15 +318,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
         let mut dropped = [0u64; 8];
         let counts = f.counts;
-        let Nevpt2ResponseOutput {
-            z_o,
-            z_c,
-            zc,
-            h_bar,
-            lambda,
-            x,
-            ..
-        } = out;
+        let [mut h_bar, mut lambda, mut x] = t.adjoint.map(dev);
+        let (mut h_zo, mut h_zc) = (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
         let got = lagrange.lagrangian(
             manager,
             (&dims.eri, &shared.basis),
@@ -350,9 +341,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 &diagonal[..count],
                 tolerance,
             ),
-            (h_bar, lambda, x),
-            (&mut zc[..], &mut z_o[..], &mut z_c[..]),
+            (&mut h_bar, &mut lambda, &mut x),
+            (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
         )?;
+        files::keep(out, held, [&h_bar, &lambda, &x], (h_zo, h_zc, h_b))?;
         drop(solve);
         files::set(out, &got, casscf.energies()[0], dropped);
         for line in report(out) {
@@ -386,7 +378,6 @@ impl Step<MainBus> for Nevpt2ResponseStep {
 /// `files` module's).
 impl Entry for Nevpt2ResponseStep {
     type Options = Nevpt2ResponseTable;
-    const KIND: StepKind = StepKind::Property;
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
         files(config, dims)

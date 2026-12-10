@@ -30,6 +30,7 @@ use crate::files::{self, File, HostArray, read_back};
 use crate::registry::Table;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::{FILE, RECORD, record, terms};
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, StepKind, aux_basis};
 
 /// The `casscf_gradient` step: a host step with no lock.
@@ -63,6 +64,26 @@ pub struct CasscfGradientOutput {
     beta: Option<f64>,
     mix: HeapSlab<f64>,
     residuals: HeapSlab<f64>,
+    /// Beside `[nevpt2]`, the NEVPT2 gradient's record: `nevpt2_response`'s
+    /// scalars, which `gradient.json` holds beside the CASSCF's.
+    nevpt2: Option<Nevpt2Record>,
+}
+
+/// What `gradient.json` holds of the NEVPT2 gradient beside `[nevpt2]`
+/// (`docs/nevpt2_gradient.md`, "Config"): its `contraction`, the CASSCF's
+/// root energy `e_casscf` and `e_corr` (their sum is the record's
+/// `energy`), z^c's `max_zc` and `min_inactive_gap`, the gate's six
+/// `asymmetry` blocks and PC's `dropped` counts.
+#[derive(Clone, Debug, Default, serde::Serialize, Deserialize)]
+struct Nevpt2Record {
+    contraction: String,
+    e_casscf: f64,
+    e_corr: f64,
+    max_zc: f64,
+    min_inactive_gap: f64,
+    asymmetry: [f64; 6],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dropped: Vec<u64>,
 }
 
 impl CasscfGradientOutput {
@@ -119,12 +140,19 @@ struct GradientRecord {
     mix: Vec<f64>,
     #[serde(default)]
     response_residuals: Vec<f64>,
+    #[serde(default, flatten)]
+    nevpt2: Option<Nevpt2Record>,
 }
 
 impl Step<MainBus> for CasscfGradientStep {
     const NAME: &'static str = "casscf_gradient";
     type Output = CasscfGradientOutput;
-    type Reads = (CasscfStep, Option<CasscfResponseStep>, CasscfDfGradientStep);
+    type Reads = (
+        CasscfStep,
+        Option<CasscfResponseStep>,
+        CasscfDfGradientStep,
+        Option<Nevpt2ResponseStep>,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CasscfGradientOutput> {
@@ -160,6 +188,7 @@ impl Step<MainBus> for CasscfGradientStep {
             beta,
             mix: budget.heap(dynamic),
             residuals: budget.heap(dynamic),
+            nevpt2: None,
         })
     }
 
@@ -219,6 +248,19 @@ impl Step<MainBus> for CasscfGradientStep {
             }
         }
         out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
+        if let Some(nevpt2) = view.read_optional(Nevpt2ResponseStep) {
+            let (e_casscf, e_corr, max_zc, min_inactive_gap, asymmetry, dropped) = nevpt2.report();
+            out.energy = e_casscf + e_corr;
+            out.nevpt2 = Some(Nevpt2Record {
+                contraction: format!("{:?}", nevpt2.contraction()).to_lowercase(),
+                e_casscf,
+                e_corr,
+                max_zc,
+                min_inactive_gap,
+                asymmetry,
+                dropped,
+            });
+        }
         out.gradient_norm = casscf.gradient_norm();
         out.weights.copy_from_slice(casscf.weights());
         let response = view.read_optional(CasscfResponseStep);
@@ -270,6 +312,12 @@ impl Entry for CasscfGradientStep {
                         record["response_residual"] = residual.into();
                         record["response_products"] = products.into();
                     }
+                    if let Some(nevpt2) = &out.nevpt2 {
+                        let fields = serde_json::to_value(nevpt2).expect("plain numbers");
+                        for (key, value) in fields.as_object().into_iter().flatten() {
+                            record[key] = value.clone();
+                        }
+                    }
                     if let Some(beta) = out.beta {
                         record["dynamic_weights_beta"] = beta.into();
                         record["mix"] = out.mix.to_vec().into();
@@ -307,6 +355,7 @@ impl Entry for CasscfGradientStep {
                     (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
                     out.weights.copy_from_slice(&r.weights);
                     out.response = r.response_residual.zip(r.response_products);
+                    out.nevpt2 = r.nevpt2;
                     Ok(())
                 },
             ),

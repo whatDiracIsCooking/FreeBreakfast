@@ -30,8 +30,13 @@ mod common;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, run};
+use fb_steps::{CasscfGradientStep, CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, run};
 
+/// A gradient component's bar against the Richardson references,
+/// hartree/bohr (the module's "The bars").
+const GRADIENT_BAR: f64 = 1e-6;
+/// A gradient's sum over the atoms, translation invariance.
+const TRANSLATION_BAR: f64 = 1e-8;
 /// The gate's bar.
 const GATE: f64 = 1e-8;
 /// E_corr against the energy step's, hartree.
@@ -101,6 +106,85 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
     }
 }
 
+/// Case `name` of `fb-mcscf`'s `nevpt2_gradient.json`, its fragment run
+/// with `[gradient]` at `contraction`: `casscf_gradient`'s total against
+/// the case's Richardson value of the contraction's energy, every
+/// component at [`GRADIENT_BAR`], and its sum over atoms at
+/// [`TRANSLATION_BAR`].
+// FULL CHAIN: the cases' geometries have no committed run directory, and
+// the CASSCF they read is the gradient's reference, which none holds.
+fn reaches_the_richardson_values(name: &str, contraction: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let want: Vec<f64> = (case["gradients"][contraction]["richardson"]
+        .as_array()
+        .unwrap())
+    .iter()
+    .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+    .collect();
+    let dir = common::data("nevpt2_gradient");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let text = format!("{text}contraction = \"{contraction}\"\n[gradient]\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = None;
+    let ran = run(config, Backing::Real).expect("the gradient's run");
+    let got = ran.plan.output(CasscfGradientStep).total().to_vec();
+    assert_eq!(got.len(), want.len(), "{name}: an atom's three components");
+    let mut worst = (0.0_f64, 0);
+    for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+        let miss = (g - w).abs();
+        println!(
+            "{name} {contraction} [{}][{}]: {g:.10} against {w:.10}, |d| {miss:.1e}",
+            k / 3,
+            k % 3
+        );
+        if miss > worst.0 {
+            worst = (miss, k);
+        }
+    }
+    let bar = &case["gradients"][contraction]["error_bar"];
+    println!(
+        "{name} {contraction}: worst |d| {:.2e} at {}, the reference's error bar {bar}",
+        worst.0, worst.1
+    );
+    assert!(
+        worst.0 <= GRADIENT_BAR,
+        "{name} {contraction}: |d| = {:e} at component {}",
+        worst.0,
+        worst.1
+    );
+    for axis in 0..3 {
+        let sum: f64 = got.iter().skip(axis).step_by(3).sum();
+        assert!(
+            sum.abs() <= TRANSLATION_BAR,
+            "{name} {contraction}: axis {axis} sums to {sum:e}"
+        );
+    }
+}
+
+/// Skewed water's SC and PC gradients.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_sc_and_pc_gradients_are_the_richardson_values() {
+    for contraction in ["sc", "pc"] {
+        reaches_the_richardson_values("h2o_skew_ccpvdz", contraction);
+    }
+}
+
+/// Formaldehyde's SC and PC gradients, CAS(6,6) at its C₂ᵥ geometry.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
+    for contraction in ["sc", "pc"] {
+        reaches_the_richardson_values("h2co_ccpvdz", contraction);
+    }
+}
+
 /// `nevpt2_response`'s files through [`common::round_trip`] on water's
 /// CAS(4,4), SC: the loading run's class energies and diagnostics the
 /// writing run's, bitwise, read from its record.
@@ -131,5 +215,6 @@ fn nevpt2_response_files_round_trip() {
     assert_eq!(a.class_energies(), b.class_energies());
     assert_eq!(a.correlation_energy(), b.correlation_energy());
     assert_eq!(a.asymmetry(), b.asymmetry());
-    assert_eq!(a.multipliers(), b.multipliers());
+    assert_eq!(a.adjoint().h_bar, b.adjoint().h_bar);
+    assert_eq!(a.adjoint().lambda, b.adjoint().lambda);
 }
