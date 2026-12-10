@@ -271,9 +271,11 @@ CPHF at 1e-6 over the MO store's product) with `[scf.response] write`.
 `build.rs` gives the binary an rpath to WarpWraps' C ABI directory and to
 each `<build>/<module>/kernels` (a dependency's rpath reaches its own
 targets alone); `FB_RUST_BUILD_DIR` points it at another CMake build than
-`build-cuda`. Options: `--product store|triangle|both` (both),
+`build-cuda`. Options: `--product store|triangle|both` (both) or a comma list of `store`,
+`triangle` and `inner` (the inner-outer solve, "Inner-outer" below),
 `--tolerance` (1e-6), `--max-iterations` (100), `--fp32`,
-`--coordinates-only` (no dipole columns), `--check` (each product applied
+`--coordinates-only` (no dipole columns), `--tau` (1e-4, the inner-outer's
+pair threshold), `--check` (each product applied
 to the step's own U, `orbital_response.npy`, against B: `‖M U − B‖` at the
 step's tolerance says the harness's operator is the step's), `--basis`,
 `--aux`; `HARNESS_MEM_PER_GPU` sets the manager's `[eri] mem_per_gpu`,
@@ -309,3 +311,120 @@ on gly5, against `2 τ / λ_min` = 4.2e-6 (λ_min 0.472 and 0.476 hartree).
 On gly5 the triangle's solve is 23× faster than the store's, and its
 build plus solve (26.5 s) 7.6× faster, at 2.29 GB of host heap for the
 triangle; this is the baseline #3190's operator is timed against.
+
+## Inner-outer
+
+#3190 builds the probe's decision on the device, in the harness: operator
+3 at τ = 1e-4 in fp32 as the inner operator, under the outer flexible PCG
+on the MO store's exact fp64 product (`--product inner`). Two modules,
+the harness's solver and products untouched:
+
+- `src/kept.rs`, the operator. `localize` is a host Pipek-Mezey over
+  Mulliken populations (Jacobi two-by-two rotations, PySCF `lo.PM`'s
+  objective at exponent 2); `build` turns the MO store's `(ij|Q)` by U on
+  the device, takes each occupied pair's fitted norm `‖(ij|Q)‖` over Q,
+  keeps the unordered pairs at or past τ, and forms their blocks
+  `K_ij[a, b] = (ab|ij) + (aj|bi)` in the localized orbitals in fp64 (one
+  gemm `(ab|Q) · (ij|Q)` a batch of 64 pairs, then `V_j V_iᵀ` a pair over
+  `(ai|Q) U`), cast to fp32, `n_vir²` a pair. `KeptExchange` is the
+  harness's `Operator`: `(ε_a − ε_i) x + 4 B (Bᵀ x) − [Σ kept K_ij (x U)_j] Uᵀ`,
+  Coulomb from an fp32 copy of the store's `(ai|Q)` block each product,
+  the exchange one sgemm an ordered kept pair over every column at once,
+  the turns a strided-batched sgemm, the diagonal in fp64.
+- `src/outer.rs`, #3188's loops as the probe runs them: the outer flexible
+  PCG from U = 0, Polak-Ribière β, a column dropped once its recurrence
+  `‖r‖` is at or under 1e-6, one closing exact product over every column;
+  its preconditioner the inner PCG from zero, Fletcher-Reeves β, the
+  floored `(ε_a − ε_i)⁻¹`, a column stopped at 1e-2 of its outer
+  residual's norm. Counted as the probe counts: an exact product-column
+  for every active column of every outer sweep and for the closing
+  product, an inner fp32 product-column for every active inner column.
+
+**Operator 3 is the probe's.** At τ = 0, every pair kept, it is the exact
+operator in fp32: `‖Ã b − M b‖ / ‖M b‖` on B's first four columns is
+5.3e-8 to 1.6e-7 against the MO store's fp64 product. At τ = 1e-4 it is
+1.1e-5 to 2.1e-5, the screening's. It keeps 2125 of 3240 pairs where the
+probe's PySCF localization kept 2118 (Pipek-Mezey has more than one
+maximum; the Jacobi sweeps converge in 7 sweeps, 0.4 s on the host).
+
+**The row**, one run on 2026-12-10 on the RTX 3080 (CUDA, one card, held
+by `devtools/lib.sh`'s `with_gpu_card cuda`, no other process on it before
+or after), gly5 (379 AOs, 1861 aux, 80 occupied, 299 virtual), the 114
+nuclear coordinates alone (`--coordinates-only`, the probe's system), at
+1e-6; the card's gemm rates at `n_ao` 379, fp64 219 GFLOP/s and fp32 6898
+GFLOP/s (ratio 31.5). The two baseline rows are the same run's, over the
+same 114 columns (the "Harness" table's rows also solve the dipole's
+three). Flops are the probe's multiply-adds a coordinate, Gflop:
+operator 3's fp64 holds its blocks' build, `2 n_aux n_vir²` a kept pair,
+once. The predicted times are the whole solve's flops at the card's fp64
+rate, `2 (F_fp64 + F_fp32 / R) / rate_fp64`, at R = 2 (A100, H100, GH200)
+and 64 (this card's class).
+
+| Row | Outer sweeps | Exact fp64 product-columns a coordinate | Inner fp32 product-columns a coordinate | fp64 Gflop | fp32 Gflop | Largest true residual | `cphf` (s) | Build (s) | Predicted at 2 (s) | Predicted at 64 (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| baseline, MO store (`mo_rotation_product`) | 12 | 12.61 | 0.00 | 302.4 | 0 | 9.90e-7 | 191.5 | 5.0 (store) | 315.2 | 315.2 |
+| baseline, triangle (`orbital_hessian_product`) | 12 | 12.61 | 0.00 | 7.2 | 0 | 9.90e-7 | 5.86 | 18.0 (triangle) | 7.5 | 7.5 |
+| inner-outer, operator 3 at τ = 1e-4 in fp32 | 3 | 4.00 | 14.60 | 102.2 | 6.80 | 1.85e-7 | 62.2 | 7.2 (kept blocks) + 0.3 (localization) | 110.0 | 106.6 |
+| the probe's row for it (host, #3339) | 3 | 4.00 | 14.60 | 102 | 6.78 | 1.85e-7 | — | — | (106 Gflop) | (102 Gflop) |
+
+The acceptance: every column's true residual by the exact fp64 product is
+at or under 1e-6 (the largest 1.85e-7, the probe's); U agrees with the MO
+store baseline's to 1.10e-6 in the largest column, against `2 τ / λ_min` =
+4.20e-6 (λ_min = 0.476 hartree); and the exact fp64 product-columns a
+coordinate are the probe's, 4.00 against 4.00 (3 outer sweeps and the
+closing product), as are the inner's 14.60 (17 inner sweeps over the three
+preconditioner calls).
+
+**What it says on this card.** The inner-outer cuts the exact products a
+coordinate from 12.6 to 4.0, and with them the solve on the MO store from
+191.5 s to 62.2 s (3.1×): 456 exact store product-columns at the store
+product's measured 0.13 s a column are 60.7 s of it, the 1663 inner fp32
+product-columns about 1.5 s. It is still 10.6× slower than the triangle's
+solve (5.86 s) and 2.6× slower than the triangle's build and solve (23.9
+s), since its exact product is the store's, 24 Gflop a column against the
+triangle's 0.57 (fp64), and the store product is what the fp64 flops
+count: 102 of its 109 Gflop a coordinate. Slower than the triangle
+baseline on the 3080 is the finding, by the flop counts: at ratio 2 or 64
+the predicted 107 to 110 s against the triangle's 7.5 s. Where the triangle
+fits (2.29 GB fp64 at gly5, 32 GB at gly10), the triangle wins; the
+inner-outer is the store's answer where it does not, holding 0.75 GB of
+kept fp32 blocks, which grow as `n_vir²` a kept pair, against the
+triangle's `(n_vir n_occ)²`. Its exact product on the triangle would be
+the obvious combination (4.00 × 0.57 Gflop fp64 and 14.6 × 0.47 Gflop
+fp32 a coordinate, plus the triangle's build), not built here.
+
+**Device memory.** The harness's default cap is the card less the 4 GiB
+margin, 4.8 GiB on the 3080; the inner-outer's step holds 3.3 GiB with
+the manager's 1.05 GiB: `(ab|Q)` as fp64 squares (1.33 GB, staged for the
+build alone, and the room `(ai|Q)` and the oo turn's intermediate are
+staged in before it), the kept blocks at the all-pairs bound (1.16 GB,
+the pair count is known only after the localization), `(ai|Q) U` in
+fp64 and `(ai|Q)` in fp32.
+
+**Landing it would need, from the crates** (none built here):
+
+- A Pipek-Mezey call outside the step: `fb_steps`' localization step
+  drives `fb-localization-sys`' sweeps, and no crate exposes `C_o ↦ U`
+  for a caller's orbitals and overlap; the harness's host Jacobi copy is
+  the stopgap.
+- An `EriManager` call that builds the kept blocks from the MO store on
+  the device (the store is host-side and packed; here `(ab|Q)` is
+  unpacked to fp64 squares and uploaded whole for the build), with its
+  `_least` and lengths for the plan, and the pair norms and kept list it
+  returns; and the fp32 copy of `(ai|Q)` (or `mo_rotation_product`'s fp32
+  path restricted to Coulomb) for the product.
+- A budget tenant for the kept blocks in `hessian_response`, planned at
+  the all-pairs bound or by a plan made after the localization, and the
+  config key for τ beside `cross_pair_threshold`.
+- `fb_recipes::pcg` with a flexible outer (Polak-Ribière β) and a
+  pluggable preconditioner that is itself a lockstep PCG with per-column
+  relative stops, counting both levels.
+- The exact product on the triangle where it fits, the combination the
+  table above points at.
+
+**Built and run** as "Harness" says, then:
+
+```bash
+./target/release/harness .run/gly5 ../../tests/data/gly5.xyz \
+    --product store,triangle,inner --coordinates-only
+```

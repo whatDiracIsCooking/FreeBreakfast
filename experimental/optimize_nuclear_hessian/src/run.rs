@@ -22,7 +22,9 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
+use crate::kept::{self, Buffers, Kept, KeptExchange};
 use crate::operator::{MoStore, Operator, Triangle};
+use crate::outer;
 use crate::pcg::{self, Counts, Vectors};
 
 const GPU0: usize = 0;
@@ -40,6 +42,9 @@ pub enum Product {
     MoStore,
     /// `EriManager::orbital_hessian_product` over the explicit triangle.
     Triangle,
+    /// The inner-outer solve (#3190): the outer flexible PCG on the MO
+    /// store's fp64 product, preconditioned by operator 3's fp32 PCG.
+    InnerOuter,
 }
 
 impl Product {
@@ -47,6 +52,7 @@ impl Product {
         match self {
             Product::MoStore => "MO store (mo_rotation_product)",
             Product::Triangle => "triangle (orbital_hessian_product)",
+            Product::InnerOuter => "inner-outer (operator 3, fp32 inner)",
         }
     }
 }
@@ -67,6 +73,10 @@ pub struct Input {
     pub u_step: Option<Vec<f64>>,
     /// `(tolerance, max_iterations, fp32)`.
     pub stop: (f64, usize, bool),
+    /// The Pipek-Mezey turn `U` (`o × o`, `C_o U` localized) and the
+    /// pair threshold τ, for the inner-outer solve.
+    pub u_loc: Vec<f64>,
+    pub tau: f64,
 }
 
 /// One solve's row.
@@ -79,6 +89,8 @@ pub struct Row {
     pub seconds: f64,
     /// U, as the right-hand sides are laid out.
     pub u: Vec<f64>,
+    /// The inner-outer solve's own counts.
+    pub inner: Option<outer::Counts>,
 }
 
 /// What the run measured.
@@ -89,6 +101,11 @@ pub struct Measured {
     pub rates: (f64, f64),
     /// The MO store's and the triangle's builds, seconds.
     pub builds: (f64, Option<f64>),
+    /// The kept blocks' build, for the inner-outer solve.
+    pub kept: Option<Kept>,
+    /// Operator 3's product against the exact one on B's first columns:
+    /// each `‖Ã b − M b‖ / ‖M b‖`.
+    pub inner_error: Vec<f64>,
 }
 
 struct Shared {
@@ -260,6 +277,9 @@ struct Cphf {
     c32: DeviceBuf<f32>,
     h_g32: Option<PinnedBuf<f32>>,
     h_wait: Option<PinnedBuf<f64>>,
+    /// The inner-outer solve's buffers.
+    kept: Option<Buffers>,
+    io: Option<outer::Vectors>,
     measured: Option<Measured>,
 }
 
@@ -292,6 +312,49 @@ impl Step<Run> for CphfStep {
             0
         };
         lock_eri_and_every_gpu(budget);
+        let (kept, io) = if s.input.products.contains(&Product::InnerOuter) {
+            let l = Buffers::lens(o, v, s.dims.n_aux, k);
+            let d = |len: usize| budget.device::<f64>(GPU0, len);
+            let f = |len: usize| budget.device::<f32>(GPU0, len);
+            (
+                Some(Buffers {
+                    u64: d(l[0]),
+                    u32: f(l[1]),
+                    oo: d(l[2]),
+                    vo_loc: d(l[3]),
+                    vo32: f(l[4]),
+                    vv: d(l[5]),
+                    pair_rows: d(l[6]),
+                    batch: d(l[7]),
+                    blocks: f(l[8]),
+                    x32: f(l[9]),
+                    xl32: f(l[10]),
+                    yl32: f(l[11]),
+                    y32: f(l[12]),
+                    t32: f(l[13]),
+                    staging: Some(budget.pinned(GPU0, Buffers::staging_len(o, v))),
+                }),
+                Some(outer::Vectors {
+                    r: d(vok),
+                    p: d(vok),
+                    r_old: d(vok),
+                    gathered: d(vok),
+                    product: d(vok),
+                    second: d(vok),
+                    z: d(vok),
+                    ri: d(vok),
+                    pi: d(vok),
+                    qi: d(vok),
+                    gi: d(vok),
+                    scalars: d(2 * k),
+                    one: d(1),
+                    h: Some(budget.pinned(GPU0, 2 * k)),
+                    h_one: Some(budget.pinned(GPU0, 1)),
+                }),
+            )
+        } else {
+            (None, None)
+        };
         let out = Cphf {
             c: budget.device(GPU0, n * n),
             h_c: Some(budget.pinned(GPU0, n * n)),
@@ -321,6 +384,8 @@ impl Step<Run> for CphfStep {
             c32: budget.device(GPU0, n * n),
             h_g32: Some(budget.pinned(GPU0, n * n)),
             h_wait: Some(budget.pinned(GPU0, 1)),
+            kept,
+            io,
             measured: None,
         };
         Ok(out)
@@ -347,6 +412,11 @@ impl Step<Run> for CphfStep {
             out.c32.len() < n * n,
             out.vv.is_empty(),
             s.input.products.contains(&Product::Triangle) && out.triangle.is_empty(),
+            out.kept.as_ref().is_some_and(|b| {
+                let l = Buffers::lens(o, v, s.dims.n_aux, k);
+                b.vv.len() < l[5] || b.blocks.len() < l[8] || b.t32.len() < l[13]
+            }),
+            out.io.as_ref().is_some_and(|v| v.gi.len() < vok),
         ];
         if short.iter().any(|&b| b) {
             return Err(Error::allocation(
@@ -387,7 +457,115 @@ impl Step<Run> for CphfStep {
         let mut triangle_seconds = None;
 
         let mut rows = Vec::new();
+        let (mut kept_info, mut inner_error) = (None, Vec::new());
         for &product in &s.input.products {
+            if product == Product::InnerOuter {
+                let q = s.dims.n_aux;
+                let Cphf {
+                    diagonal,
+                    b,
+                    x,
+                    vectors,
+                    oo,
+                    vo: vo_block,
+                    vv,
+                    h_b,
+                    kept: buffers,
+                    io,
+                    ..
+                } = &mut *out;
+                let buffers = buffers.as_mut().expect("asked, so made");
+                let io = io.as_mut().expect("asked, so made");
+                let info = kept::build(
+                    held,
+                    (o, v, q),
+                    (&oo[..], &vo_block[..], &vv[..]),
+                    &s.input.u_loc,
+                    s.input.tau,
+                    buffers,
+                )?;
+                let mut exact = MoStore {
+                    manager,
+                    orbitals: (o, v, q),
+                    blocks: (oo, vo_block, vv),
+                    gap: part(&*diagonal, 0, vo),
+                };
+                let mut inner = KeptExchange {
+                    orbitals: (o, v, q),
+                    pairs: &info.pairs,
+                    gap: part(&*diagonal, 0, vo),
+                    b: buffers,
+                };
+                // Operator 3 against M on B's first columns: the
+                // screening's and fp32's error, and each product's first
+                // call, untimed.
+                let c = k.min(4);
+                let cvo = c * vo;
+                exact.apply(
+                    held,
+                    &part(&*b, 0, cvo),
+                    c,
+                    false,
+                    &mut part_mut(&mut vectors.product, 0, cvo),
+                )?;
+                inner.apply(
+                    held,
+                    &part(&*b, 0, cvo),
+                    c,
+                    true,
+                    &mut part_mut(&mut io.product, 0, cvo),
+                )?;
+                let host = h_b.take().expect("home");
+                let host = turn_read!(
+                    held.gpu(GPU0)
+                        .stream()
+                        .download(host, &part(&vectors.product, 0, cvo))?
+                )?;
+                let m_b = host[..cvo].to_vec();
+                let host = turn_read!(
+                    held.gpu(GPU0)
+                        .stream()
+                        .download(host, &part(&io.product, 0, cvo))?
+                )?;
+                for j in 0..c {
+                    let (e, a) = (&m_b[j * vo..][..vo], &host[j * vo..][..vo]);
+                    let d: f64 = e.iter().zip(a).map(|(x, y)| (x - y) * (x - y)).sum();
+                    let nrm: f64 = e.iter().map(|x| x * x).sum();
+                    inner_error.push((d / nrm).sqrt());
+                }
+                *h_b = Some(host);
+                let t = Instant::now();
+                let c = outer::solve(
+                    held,
+                    io,
+                    (vo, k),
+                    (&part(&*b, 0, vok), &part(&*diagonal, vo, vo)),
+                    x,
+                    (s.input.stop.0, s.input.stop.1),
+                    &mut exact,
+                    &mut inner,
+                )?;
+                let seconds = t.elapsed().as_secs_f64();
+                let host = h_b.take().expect("home");
+                let host = turn_read!(held.gpu(GPU0).stream().download(host, &part(&*x, 0, vok))?)?;
+                let u = host[..vok].to_vec();
+                *h_b = Some(host);
+                rows.push(Row {
+                    product,
+                    counts: Counts {
+                        sweeps: c.outer_sweeps,
+                        fp32_sweeps: 0,
+                        fp64_columns: c.exact_columns,
+                        fp32_columns: c.inner_columns,
+                        residuals: c.residuals.clone(),
+                    },
+                    seconds,
+                    u,
+                    inner: Some(c),
+                });
+                kept_info = Some(info);
+                continue;
+            }
             if product == Product::Triangle && triangle_seconds.is_none() {
                 let t = Instant::now();
                 manager.orbital_hessian(
@@ -415,6 +593,7 @@ impl Step<Run> for CphfStep {
             let mut store_op;
             let mut triangle_op;
             let op: &mut dyn Operator = match product {
+                Product::InnerOuter => unreachable!("solved above"),
                 Product::MoStore => {
                     store_op = MoStore {
                         manager,
@@ -511,12 +690,15 @@ impl Step<Run> for CphfStep {
                 counts,
                 seconds,
                 u,
+                inner: None,
             });
         }
         out.measured = Some(Measured {
             rows,
             rates,
             builds: (store_seconds, triangle_seconds),
+            kept: kept_info,
+            inner_error,
         });
         Ok(())
     }
