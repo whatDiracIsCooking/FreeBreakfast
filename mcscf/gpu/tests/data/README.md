@@ -34,6 +34,9 @@ names a file's generator and its command, run from the checkout root.
 | `nevpt2_gradient/nevpt2_gradient.json` | The single-state SC- and PC-NEVPT2 gradient's tests (#3327): skew H₂O CAS(4,4) and H₂CO CAS(6,6) in cc-pVDZ, the numerical gradients of PySCF's DF SC-NEVPT2 and block2's PC-NEVPT2 total energies and of the DF-CASSCF's, each re-converged at every displaced geometry, Richardson values with error bars ("`nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/nevpt2_gradient/nevpt2_gradient.json`, written by `cpp-final:tools/emit/nevpt2_gradient_reference.py` (PySCF and block2; not ported, the data is frozen) |
 | `qd_nevpt2_gradient/<case>.json`, `qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json` | The SC- and PC-QD-NEVPT2 gradient's tests (#3330): central differences of this tree's own QD-NEVPT2 energies, every H_eff eigenstate, and of each DF-SA-CASSCF root's, along three seeded directions (every Cartesian component on two cases), Richardson values with error bars that carry the energies' noise; and the single-state cross-check against `nevpt2_gradient.json` ("`qd_nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_gradient/`, written by `cpp-final:tools/qd_nevpt2_gradient/` (`free-breakfast-qd-nevpt2-gradient`, C++ on a GPU; not ported, the data is frozen) |
 | `qd_nevpt2_gradient/qd_nevpt2_frozen_core.json` | The frozen-core QD-NEVPT2 gradient's case (#3330): SC- and PC-QD-NEVPT2 with the lowest SA-canonical core orbitals frozen on `qd_nevpt2/`'s `h2co_ccpvdz_sa2` and `h2co_skew_ccpvdz_sa3`, per class the diagonal couplings, H_eff, its eigenvalues and eigenvectors ("`qd_nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2/qd_nevpt2_frozen_core.json`, written by `cpp-final:tools/emit/qd_nevpt2_reference.py --frozen-core` (PySCF's class functions over the sliced integrals, block2's `frozen`; #3272 ported that generator without this mode) |
+| `nevpt2_hessian/{h2co_skew_sto3g,nh3_cs_sto3g,h2co_neardeg_sto3g,hcn_sto3g}.json` | The one-root SC and PC Hessian's tests (#3363, #3365): semi-numerical Hessians of PySCF's DF SC-NEVPT2, block2's PC-NEVPT2 and the DF-CASSCF energies, re-converged at every point, each element with its recorded bar; `tests/nevpt2_hessian_references.rs` reads each through `tests/common/nevpt2_hessian.rs` ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/nevpt2_hessian/`, written by `cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py` (PySCF and block2; not ported, the data is frozen) |
+| `nevpt2_hessian/{h2co_skew_ccpvdz_sa3,h2co_skew_ccpvdz_sa3_weighted,h2co_skew_ccpvdz_sa3_w424,h4_631g_sa2,nh3_c3v_631g_sa2_degenerate}.json` | The fixed-weight QD state Hessian's tests (#3368, #3370): semi-numerical Hessians of the C++ tree's analytic SC- and PC-QD-NEVPT2 gradients, every state and pair at fixed W, each element with its recorded bar ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_hessian/`, written by `cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py` over the C++ driver `cpp-final:tools/qd_nevpt2_hessian/` (on a GPU; not ported, the data is frozen) |
+| `nevpt2_hessian/{nh3_c3v_631g,nh3_near_631g,nh3_split_631g,ch4_td_631g,ch4_split_631g,hexatriene_sto3g,qd_nh3_c3v_631g_sa2,qd_nh3_near_631g_sa2}.json` | The degenerate-pair PC Hessian's tests (#3367, #3369, #3370): the C++ tree's numerical `[hessian]` over its analytic PC (and PC-QD state) gradient at degenerate, near-degenerate and clustered inactive orbitals, each element with its recorded bar ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/pc_nevpt2_degenerate/`, written by `cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py` (the C++ `free-breakfast` binary on a GPU; not ported, the data is frozen) |
 
 The PySCF generators read the tree's own `data/basis` and `data/aux_basis`
 JSON. `tests/pytest/test_casscf_gradient_reference.py` holds the gradient's
@@ -67,8 +70,10 @@ under 1e-7 e; and (slow) reruns it: energies 1e-9 hartree, each dipole
 their schema and their error bars, their shared cases' reference energies
 to `nevpt2/`'s and `qd_nevpt2/`'s at 1e-7 hartree, and each case's config
 fragment under `fb-steps`' `tests/data/nevpt2_gradient/` to its geometry,
-basis, space and weights; `doc_check/tests/fd_references.rs` lists each
-file with its generator at the tag.
+basis, space and weights, and the carried `nevpt2_hessian/` files to
+their pinned bytes, layouts, ladders and bars ("`nevpt2_hessian/`" below);
+`doc_check/tests/fd_references.rs` lists each file with its generator at
+the tag.
 
 ## `casscf_gradient.json`
 
@@ -859,3 +864,126 @@ eigenvalues, SC and PC) against `qd_nevpt2/`'s at 1e-7 hartree, the energy
 goldens' own bar, the cross-check's against `nevpt2_gradient.json`'s, and
 the frozen-core cases' CASSCF energies against `qd_nevpt2/`'s; and each
 config fragment to its case.
+
+## `nevpt2_hessian/`
+
+The NEVPT2 Hessian's fixed-weight references (`docs/nevpt2_hessian.md`,
+"The bars"), carried unedited from three directories at the tag:
+`cpp-final:test/gtest/data/nevpt2_hessian/`, the fixed-weight state
+Hessians of `cpp-final:test/gtest/data/qd_nevpt2_hessian/` and
+`cpp-final:test/gtest/data/pc_nevpt2_degenerate/`. Their generators,
+`cpp-final:tools/nevpt2_hessian/` and the C++ driver
+`cpp-final:tools/qd_nevpt2_hessian/`, are not ported: the data is frozen.
+No other program has an NEVPT2 Hessian, so each is semi-numerical: a
+fourth-order central stencil at steps h, h/2 and h/4 over a gradient, every
+displaced point re-converged through a continuity guard. **An analytic
+Hessian is held to each element's `bar`**, the larger of its two elements'
+column bars, |D(h/2) − D(h/4)| or the measured noise floor where that is
+larger; `h2co_neardeg_sto3g` and the degenerate-pair cases at twice it
+(`docs/nevpt2_hessian.md`, "The bars"). Every case's fitting set is
+`data/aux_basis/cc-pVDZ-JKFIT.json`, all-electron, closed-shell, over the
+tree's own basis JSON (the recorded SHA-256s are the tree's files').
+
+The C++ tree's MECI, crossing and C2v coupling files beside them
+(`ethylene_*`, `h2nb_*`), its weight search (`qd_weight_search.json`) and
+`h4_631g_sa2`'s PySCF reference point (`h4_631g_sa2.pyscf.json`) are not
+carried: the crossing and seam forms are out of the milestone's scope, and
+no Rust test reads the other two.
+
+### The one-root ladders
+
+Written by `cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py` (#803 there):
+the stencil over the fourth-order central gradient (step δ) of
+re-converged PySCF energies, SC by `mrpt.NEVPT` and PC by block2's
+`WickICNEVPT2` at the C++ step's cut. All STO-3G, one state, `frozen_core`
+0. Every judged ratio lies in (12.8, 19.2); an element below its noise
+floor (2.6e-8 to 6.2e-8) takes the floor as its bar.
+
+| case | kind | CAS, `active` | h, δ (bohr) | inactive gaps (core, virtual) | schemes, blocks defined | bar, max (hartree/bohr²) |
+|---|---|---|---|---|---|---|
+| `h2co_skew_sto3g` | skew H₂CO (C1) | (4,4), 6–9 | 0.03, 5e-3 | 0.140, 0.341 | CASSCF, SC, PC; every block | 2.0e-7, 1.8e-7, 1.8e-7 |
+| `nh3_cs_sto3g` | NH₃ (Cs), symmetry-adapted coordinates (7 A′, 5 A″) | (2,2), 3 and 5 | 0.03, 5e-3 | 0.285, 0.289 | CASSCF, PC every block; SC the A′ block alone (`may_fail`; its A″ × A″ pairs [7,8], [8,10], [8,11] fail bilinearity, `failing_pairs`) | 5.5e-8, 5.7e-6 (the failed block), 5.5e-8 |
+| `h2co_neardeg_sto3g` | H₂CO with a near-degenerate virtual pair, not stationary | (4,4), 6–9 | 0.04, 5e-3 | 0.185, **6.0e-3** | CASSCF, PC; every block (no SC: not invariant to the pair's rotation) | 1.2e-7, 1.9e-7 |
+| `hcn_sto3g` | linear HCN (C∞v), coordinates A1, B1, B2; PC's Sir metric has two null modes by symmetry | (4,4), 5–8 | 0.03, 5e-3 | 0.253, 0.758 | CASSCF, SC, PC; every block | 2.1e-7, 2.1e-7, 2.1e-7 |
+
+`nh3_cs_sto3g`'s `active` [3, 5] is the case's state: from the RHF's
+frontier [4, 5] this tree's CASSCF leaves the mirror and lands 4.75 mEh
+higher. Keys (per case): `atoms` (bohr), `ncore`, `ncas`, `nelecas`,
+`active`, `weights`, `energies`, `e_corr`, `classes`, `inactive_gaps`,
+`steps`, `coordinates` (`labels`, `irreps`, `vectors`, row j the Cartesian
+vector of coordinate j; a Cartesian Hessian is Qᵀ H Q), `may_fail`, and per
+scheme (`casscf`, `sc`, `pc`, absent or null where not laddered)
+`gradient`, `hessian` (the finest rung, symmetrized, in the coordinates),
+`bar`, `ladder`, `ratios`, `column_bar`, `asymmetry`, `noise`, `points`,
+`bilinearity`, `failing_pairs`, `asymmetric_pairs`, `failed_blocks`.
+
+### The QD ladders
+
+Written by `cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py` over the
+driver `cpp-final:tools/qd_nevpt2_hessian/` (#953 there): the stencil over
+the C++ tree's analytic QD gradient G(W), at W = u_K u_Kᵀ for each state
+(`states`) and W^P + W^Q for each pair (`pairs`), the states tracked by
+their H_eff eigenvectors. cc-pVDZ or 6-31G, Cartesian coordinates, every
+block defined. Every element settled inside its floor, so every bar is its
+floor; each pair is its two states' sum within the three bars.
+
+| case | system, weights | CAS | scheme, h (bohr) | inactive gaps (core, virtual) | quantities | bar, max (hartree/bohr²) |
+|---|---|---|---|---|---|---|
+| `h2co_skew_ccpvdz_sa3` | skew H₂CO cc-pVDZ, 1/3 each | (4,3) | SC 3.125e-4; PC 2.5e-3 | 0.072, 7.6e-3 | states 0–2, pairs (0,1), (0,2), (1,2), both schemes | SC 5.0e-7, PC 6.4e-8 |
+| `h2co_skew_ccpvdz_sa3_weighted` | the same, 0.4/0.4/0.2 | (4,3) | PC 2.5e-3 | 2.6e-3, 3.6e-3 | states 0–2 and every pair, PC alone (SC does not settle) | 1.4e-7 |
+| `h2co_skew_ccpvdz_sa3_w424` | the same, 0.4/0.2/0.4 | (4,3) | SC 3.125e-4 | 0.084, 6.5e-3 | states 0–2 and every pair, SC alone (SC's unequal-weight case) | 3.5e-7 |
+| `h4_631g_sa2` | two twisted H₂ 6-31G, 1/2 each | (2,2) | SC 3.125e-4; PC 5e-3 | —, 0.084 | states 0, 1, pair (0,1), both schemes | SC 7.0e-8, PC 4.4e-9 |
+| `nh3_c3v_631g_sa2_degenerate` | C3v NH₃ 6-31G, 1/2 each, virtual e pairs degenerate at f^SA | (8,7), 1–7 | PC 2.5e-3, `pc_floor` 1e-10 | —, 6.5e-14 | the pair (0,1) and the seam (0,1) at its `w`, no state; PC | 1.2e-7, 8.2e-8 |
+
+`nh3_c3v_631g_sa2_degenerate`'s pair and seam are the crossing forms,
+outside the milestone; its state Hessians at the floor are
+`qd_nh3_c3v_631g_sa2`'s, below. Keys: `atoms` (`[symbol, bohr]`), `ncas`,
+`nelecas`, `active` (null for the RHF's frontier), `weights`, `schemes`,
+`pairs`, `pc_floor` (where not the round-off cut), `reference` (the
+CASSCF energies, H_eff, its eigenvalues and eigenvectors per scheme),
+`steps` per scheme, `stencil`, `coordinates` (the identity), `tolerances`,
+`guard`, and per scheme `states` (`state`), `pairs` (`pair`) and `seams`
+(`seam`, `w`, `roots`, `sign`), each with `gradient`, `hessian`, `bar`,
+`ladder`, `ratios`, `column_bar`, `asymmetry`, `noise`, `points`.
+
+### The degenerate-pair ladders
+
+Written by `cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py`
+(#1268, #1277, #1314 there): the C++ tree's own numerical `[hessian]`
+through its `free-breakfast` binary, the ladder at h = 1e-3, 5e-4, 2.5e-4
+bohr (the step's default) of the analytic PC gradient, or the PC-QD
+state's tracked by its eigenvector, at `pc_floor` 1e-10, Cartesian
+coordinates. Every ladder settled; every bar is the measured noise floor.
+The analytic Hessian takes these pairs through their off-diagonal f in
+turned bases; the ladder differences gradients that never see that
+construction.
+
+| case | system | CAS, `active` | pairs under 1e-6 Eh | schemes, blocks defined | bar (hartree/bohr²) |
+|---|---|---|---|---|---|
+| `nh3_c3v_631g` | C3v NH₃ 6-31G | (8,7), 1–7 | virtual e (10, 9), (12, 11), 3e-14 | PC, every block | 4.1e-7 |
+| `nh3_near_631g` | the same, H1 moved 2e-6 bohr along x | (8,7), 1–7 | the same, 7.4e-8 | PC, every block | 3.2e-7 |
+| `nh3_split_631g` | the same, H1 moved 3e-5 bohr along x | (8,7), 1–7 | none: 1.1e-6 and 2.9e-6, inside PC's 1e-4 Eh reach | PC, every block | 3.1e-7 |
+| `ch4_td_631g` | Td CH₄ 6-31G | (8,8), 1–8 | two virtual t2 triples, clusters, 1e-12 | PC, every block | 4.1e-7 |
+| `ch4_split_631g` | the same, H1 moved 1e-3 bohr | (8,8), 1–8 | none: a triple inside the reach, the pair (10, 9) at 9.2e-6 | PC, every block | 1.6e-7 |
+| `hexatriene_sto3g` | all-trans C₆H₈ STO-3G (C2h) | (6,6), 19–24 | the terminal 1s (5, 4), 4.6e-7 | PC, every block | 1.2e-7 |
+| `qd_nh3_c3v_631g_sa2` | `nh3_c3v_631g` SA-2, 1/2 each, PC-QD state 1 | (8,7), 1–7 | virtual e (9, 8), (11, 10) at f^SA, 1e-11 | PC-QD state 1, every block | 4.1e-7 |
+| `qd_nh3_near_631g_sa2` | the same, H1 moved 2e-6 bohr along x | (8,7), 1–7 | the same, 2.3e-7 | PC-QD state 1, every block | 4.1e-7 |
+
+Keys: `name`, `atoms` (`symbol`, `coord` in bohr), `charge`, `basis` and
+`aux_basis` (`name`), `ncas`, `nelecas`, `active`, `pc_floor`, and `pc`:
+`hessian` (the finest rung's, symmetrized), `bar`, `noise`, `unsettled`
+(empty), `asymmetry`; a `qd_` case adds `nroots`, `weights`, `state` and
+`qd` (the step's tracking report). `provenance` has the C++ commit, the
+date and the config the binary ran.
+
+`tests/common/nevpt2_hessian.rs` reads all three layouts into one `Case`
+(its geometry, space, weights, coordinates, and each scheme's Hessians by
+quantity, each with its bar), and `tests/nevpt2_hessian_references.rs`
+reads every case against this section's tables.
+`tests/pytest/test_nevpt2_gradient_reference.py` holds each file to its
+pinned SHA-256, its layout, its Hessians to the symmetrized finest rung and
+its bars to the larger column bar and at least the floor, every bar under
+1e-6 (`nh3_cs_sto3g`'s failed SC block under 1e-5), each QD pair to its
+states' sum within the three bars, the recorded basis hashes to the tree's
+files, and each case to its row here; `doc_check/tests/fd_references.rs`
+lists each file with its generator at the tag.

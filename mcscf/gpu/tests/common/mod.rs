@@ -1,6 +1,7 @@
 //! What `fb-mcscf`'s tests share: the finite-difference references
-//! ([`fd`]), the host's κ, rotation and corrected gradient a difference
-//! of the orbital gradient is taken over, PySCF's AO order
+//! ([`fd`]), the NEVPT2 Hessian's carried references
+//! ([`nevpt2_hessian`]), the host's κ, rotation and corrected gradient a
+//! difference of the orbital gradient is taken over, PySCF's AO order
 //! ([`pyscf_rows`]), a CI covector's singlet part ([`singlet`]), and a
 //! step's device tables ([`Tables`]).
 
@@ -18,6 +19,7 @@ use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::orbital_pairs::Pairs;
 
 pub mod fd;
+pub mod nevpt2_hessian;
 
 /// A test step's device tables on gpu0, laid out in its scratch: the two
 /// sets' copies, H₀'s and the response's sigma tables, and

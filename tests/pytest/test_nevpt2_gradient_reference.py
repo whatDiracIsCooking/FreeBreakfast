@@ -1,12 +1,15 @@
 """mcscf/gpu/tests/data/nevpt2_gradient/ and qd_nevpt2_gradient/, the NEVPT2
-gradient references carried from the C++ tree (#3308): each file held to its
-pinned bytes (the data is frozen, its generators not ported), its schema and
-its error bars; each shared case's reference energies to the energy goldens'
-(nevpt2/, qd_nevpt2/) at 1e-7 hartree, their own bar, so the functional
-differenced is the one the Rust energy computes; each file to
-doc_check/tests/fd_references.rs's list of carried references; and each
-case's config fragment under steps/tests/data/nevpt2_gradient/ to its
-geometry, basis, space and weights. The standard library alone.
+gradient references carried from the C++ tree (#3308), and nevpt2_hessian/,
+the NEVPT2 Hessian's (#3342): each file held to its pinned bytes (the data is
+frozen, its generators not ported), its schema and its error bars; each
+shared case's reference energies to the energy goldens' (nevpt2/,
+qd_nevpt2/) at 1e-7 hartree, their own bar, so the functional differenced is
+the one the Rust energy computes; each file to
+doc_check/tests/fd_references.rs's list of carried references; each
+gradient case's config fragment under steps/tests/data/nevpt2_gradient/ to
+its geometry, basis, space and weights; and each Hessian to its own ladder
+and bars, and each case to its row in the data README. The standard library
+alone.
 """
 
 from __future__ import annotations
@@ -24,9 +27,11 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
 SS = DATA / "nevpt2_gradient"
 QD = DATA / "qd_nevpt2_gradient"
+HESSIAN = DATA / "nevpt2_hessian"
 QD_ENERGY = DATA / "qd_nevpt2"
 FRAGMENTS = ROOT / "steps" / "tests" / "data" / "nevpt2_gradient"
 FD_REFERENCES = ROOT / "doc_check" / "tests" / "fd_references.rs"
+DATA_README = DATA / "README.md"
 
 # The carried bytes, `cpp-final`'s, by their SHA-256's first 64 bits. A
 # change to any is a regeneration this tree cannot do: the generators are
@@ -43,6 +48,23 @@ SHA256 = {
     "qd_nevpt2_gradient/h8_sto3g_sa3.json": "f3635de4edfc0edd",
     "qd_nevpt2_gradient/qd_nevpt2_frozen_core.json": "1ad2f6edf28a9ea1",
     "qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json": "08e13a446bedf613",
+    "nevpt2_hessian/ch4_split_631g.json": "3f055e1a78666b2c",
+    "nevpt2_hessian/ch4_td_631g.json": "92ebe0d59b7350e0",
+    "nevpt2_hessian/h2co_neardeg_sto3g.json": "cd8c05d3c0fef3b7",
+    "nevpt2_hessian/h2co_skew_ccpvdz_sa3.json": "83dcf401844eb6d7",
+    "nevpt2_hessian/h2co_skew_ccpvdz_sa3_w424.json": "517c8b910cf09821",
+    "nevpt2_hessian/h2co_skew_ccpvdz_sa3_weighted.json": "421825eb1ca18aff",
+    "nevpt2_hessian/h2co_skew_sto3g.json": "9fbb11fcdc30a6f4",
+    "nevpt2_hessian/h4_631g_sa2.json": "1e733c4fa2ef9fcd",
+    "nevpt2_hessian/hcn_sto3g.json": "7d46f41da553d5fe",
+    "nevpt2_hessian/hexatriene_sto3g.json": "dab2d75a7cf38d96",
+    "nevpt2_hessian/nh3_c3v_631g.json": "a6a1c294de6440a0",
+    "nevpt2_hessian/nh3_c3v_631g_sa2_degenerate.json": "5c6557e587e6a006",
+    "nevpt2_hessian/nh3_cs_sto3g.json": "56f58fa2c0f7e4c1",
+    "nevpt2_hessian/nh3_near_631g.json": "e257843477c2502b",
+    "nevpt2_hessian/nh3_split_631g.json": "397b3aafdac22e97",
+    "nevpt2_hessian/qd_nh3_c3v_631g_sa2.json": "c0249ad8f1af92eb",
+    "nevpt2_hessian/qd_nh3_near_631g_sa2.json": "65f4dd58f03fc7c4",
 }
 SS_CASES = ["h2o_skew_ccpvdz", "h2co_ccpvdz"]
 QD_CASES = [
@@ -81,6 +103,39 @@ RICHARDSON = 1e-13
 GEOMETRY = 1e-10
 BOHR_PER_ANGSTROM = 1.0 / 0.529177210903
 AUX_BASIS = "cc-pvdz-jkfit"
+
+# The Hessian's carried cases (#3342), by the generator that wrote each at
+# the tag: the one-root ladders over PySCF's re-converged energies, the QD
+# ladders over the C++ tree's analytic QD gradient, and the degenerate-pair
+# ladders over its analytic PC (and PC-QD) gradient.
+SS_HESSIAN = ["h2co_skew_sto3g", "nh3_cs_sto3g", "h2co_neardeg_sto3g", "hcn_sto3g"]
+QD_HESSIAN = [
+    "h2co_skew_ccpvdz_sa3",
+    "h2co_skew_ccpvdz_sa3_weighted",
+    "h2co_skew_ccpvdz_sa3_w424",
+    "nh3_c3v_631g_sa2_degenerate",
+    "h4_631g_sa2",
+]
+DEGENERATE_HESSIAN = [
+    "nh3_c3v_631g",
+    "nh3_near_631g",
+    "nh3_split_631g",
+    "ch4_td_631g",
+    "ch4_split_631g",
+    "hexatriene_sto3g",
+    "qd_nh3_c3v_631g_sa2",
+    "qd_nh3_near_631g_sa2",
+]
+HESSIAN_GENERATORS = {
+    tuple(SS_HESSIAN): "nevpt2_hessian.py",
+    tuple(QD_HESSIAN): "qd_nevpt2_hessian.py",
+    tuple(DEGENERATE_HESSIAN): "degenerate_pair_ladder.py",
+}
+HESSIAN_CASES = [*SS_HESSIAN, *QD_HESSIAN, *DEGENERATE_HESSIAN]
+# Every recorded bar is under this, hartree/bohr² (the largest, 5.0e-7, SC
+# state 1 of h2co_skew_ccpvdz_sa3), but nh3_cs_sto3g's SC, whose A'' block
+# failed and is recorded, not a Hessian.
+HESSIAN_BAR = 1e-6
 
 
 def load(relative: str) -> dict:
@@ -127,7 +182,10 @@ def coords(atoms: list) -> list[tuple[str, list[float]]]:
 
 def test_the_carried_files_are_the_tags_bytes():
     found = {
-        str(p.relative_to(DATA)) for d in (SS, QD) for p in d.iterdir() if p.is_file()
+        str(p.relative_to(DATA))
+        for d in (SS, QD, HESSIAN)
+        for p in d.iterdir()
+        if p.is_file()
     }
     assert found == set(SHA256)
     for name, digest in SHA256.items():
@@ -156,6 +214,11 @@ def test_fd_references_lists_each_file_with_its_generator():
             listed[f"qd_nevpt2_gradient/{name}.json"]
             == "cpp-final:tools/qd_nevpt2_gradient"
         )
+    for family, generator in HESSIAN_GENERATORS.items():
+        for name in family:
+            assert listed[f"nevpt2_hessian/{name}.json"] == (
+                f"cpp-final:tools/nevpt2_hessian/{generator}"
+            )
 
 
 def flat(rows: list) -> list:
@@ -354,3 +417,105 @@ def test_every_fragment_is_a_case():
     assert {p.name for p in FRAGMENTS.iterdir()} == {
         f"{n}.{x}" for n in names for x in ("toml", "xyz")
     }
+
+
+def hessian_quantities(doc: dict):
+    """(label, entry) for each Hessian a carried case records."""
+    for scheme in ("casscf", "sc", "pc"):
+        entry = doc.get(scheme)
+        if not isinstance(entry, dict):
+            continue
+        if "hessian" in entry:
+            yield scheme, entry
+            continue
+        for kind in ("states", "pairs", "seams"):
+            for e in entry.get(kind, []):
+                yield f"{scheme} {kind} {e.get(kind[:-1])}", e
+
+
+def square(rows: list, k: int) -> list[list[float]]:
+    assert len(rows) == k
+    assert all(len(r) == k for r in rows)
+    return rows
+
+
+@pytest.mark.parametrize("name", HESSIAN_CASES)
+def test_each_hessian_case(name):
+    doc = load(f"nevpt2_hessian/{name}.json")
+    assert doc["name"] == name
+    assert doc["aux_basis"]["name"] == "cc-pVDZ-JKFIT"
+    # Where a ladder recorded its basis files' hashes, they are the tree's.
+    for basis in (doc["basis"], doc["aux_basis"]):
+        if "sha256" in basis:
+            digest = hashlib.sha256((ROOT / basis["file"]).read_bytes()).hexdigest()
+            assert digest == basis["sha256"], (name, basis["file"])
+    k = 3 * len(coords(doc["atoms"]))
+    if doc.get("active") is not None:
+        assert len(doc["active"]) == doc["ncas"]
+    assert abs(sum(doc.get("weights", [1.0])) - 1.0) < 1e-12
+    vectors = doc.get("coordinates", {}).get("vectors")
+    if vectors is not None:
+        square(vectors, k)
+        for i in range(k):
+            for j in range(k):
+                dot = sum(a * b for a, b in zip(vectors[i], vectors[j], strict=True))
+                assert abs(dot - (i == j)) < 1e-10, (name, i, j)
+    if name in DEGENERATE_HESSIAN or name.endswith("_degenerate"):
+        assert doc["pc_floor"] == 1e-10
+    quantities = list(hessian_quantities(doc))
+    assert quantities, name
+    for label, e in quantities:
+        h, bar = square(e["hessian"], k), square(e["bar"], k)
+        floor = e["noise"]["floor"]
+        failed = name == "nh3_cs_sto3g" and label == "sc"
+        assert max(map(max, bar)) < (1e-5 if failed else HESSIAN_BAR), (name, label)
+        for i in range(k):
+            for j in range(k):
+                # Symmetrized, and every bar at least the noise floor.
+                assert h[i][j] == h[j][i], (name, label, i, j)
+                assert bar[i][j] >= floor * (1 - 1e-12), (name, label, i, j)
+        if "ladder" in e:
+            # The finest rung, symmetrized; each bar the larger of its two
+            # elements' column bars.
+            finest, column = e["ladder"][-1], e["column_bar"]
+            for i in range(k):
+                for j in range(k):
+                    sym = (finest[i][j] + finest[j][i]) / 2
+                    assert abs(h[i][j] - sym) <= 1e-15 * max(1.0, abs(sym))
+                    assert bar[i][j] == max(column[i][j], column[j][i])
+
+
+@pytest.mark.parametrize(
+    "name", [n for n in QD_HESSIAN if not n.endswith("_degenerate")]
+)
+def test_a_qd_pairs_hessian_is_its_two_states_sum(name):
+    """G is linear in W: the pair's W^P + W^Q differences to the sum of its
+    states' within the three bars."""
+    doc = load(f"nevpt2_hessian/{name}.json")
+    for scheme in doc["schemes"]:
+        states = {s["state"]: s for s in doc[scheme]["states"]}
+        for pair in doc[scheme]["pairs"]:
+            a, b = (states[i] for i in pair["pair"])
+            k = len(pair["hessian"])
+            for i in range(k):
+                for j in range(k):
+                    sum_ab = a["hessian"][i][j] + b["hessian"][i][j]
+                    allowed = pair["bar"][i][j] + a["bar"][i][j] + b["bar"][i][j]
+                    assert abs(pair["hessian"][i][j] - sum_ab) < allowed, (
+                        name,
+                        scheme,
+                        pair["pair"],
+                        i,
+                        j,
+                    )
+
+
+def test_each_hessian_case_has_its_readme_row():
+    text = DATA_README.read_text()
+    start = text.index("## `nevpt2_hessian/`")
+    end = text.find("\n## ", start + 1)
+    section = text[start : end if end > 0 else None]
+    for name in HESSIAN_CASES:
+        assert f"| `{name}` |" in section, name
+    for generator in HESSIAN_GENERATORS.values():
+        assert f"`cpp-final:tools/nevpt2_hessian/{generator}`" in section, generator
