@@ -3,9 +3,7 @@
  * bindings (docs/gpu_layer.md, "From bridge to C ABI"). */
 #pragma once
 
-#include "denominators/denominators.h"
 #include "dress/dress.h"
-#include "permute/permute.h"
 #include "unpack/unpack.h"
 
 #include <stdint.h>
@@ -19,7 +17,7 @@ extern "C" {
 /// The version of this header's ABI. Bump it with any change to a
 /// declaration here or in a header this one includes, so that fb-cc
 /// refuses a library built from another version of them.
-#define FB_CC_ABI_VERSION ((uint32_t)2)
+#define FB_CC_ABI_VERSION ((uint32_t)3)
 
 /// FB_CC_ABI_VERSION as this library was compiled. A plain host function:
 /// it calls no runtime and needs no device.

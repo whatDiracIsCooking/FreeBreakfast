@@ -570,6 +570,7 @@ fn cards<'l>(
 fn two_gpus() -> (Ledger, [std::sync::Mutex<GpuResources>; 2]) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let devices = [0, 0];
     let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
     let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);

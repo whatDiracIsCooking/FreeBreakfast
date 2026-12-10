@@ -1,4 +1,4 @@
-//! The pairwise contraction the coupled-cluster equations are written in,
+//! The pairwise contraction a tensor method's equations are written in,
 //! spelled as numpy's einsum spells it ([`contract`]), and the scratch it
 //! takes ([`contract_bytes`]): each operand laid out for one gemm by the
 //! permute, the gemm, and its product added into the target in the
@@ -15,7 +15,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, split_at_mut,
 };
 
-use crate::{Block, permute};
+use super::{Block, permute};
 
 /// How one contraction runs: its gemm's three extents, each operand's
 /// block in the order the gemm reads it, and the target's in the

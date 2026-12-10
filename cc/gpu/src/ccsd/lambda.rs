@@ -21,9 +21,9 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
     split_at_mut,
 };
+use fb_recipes::einsum::{Block, contract, permute};
 
 use super::residual::{Spec, scratch};
-use crate::{Block, contract, permute};
 
 /// The Λ phase of a closed-shell DF-CCSD gradient on one GPU, cut from the
 /// device bytes its caller grants beside the amplitudes' resident tensors:

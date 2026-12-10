@@ -1,7 +1,7 @@
-// The coupled-cluster amplitudes' division by their orbital-energy
-// denominators, the Jacobi step's, and their launch wrappers
+// Amplitudes' division by their orbital-energy denominators, a
+// perturbative or Jacobi step's, and their launch wrappers
 // (denominators.h). Ported from the CCSD prototype's
-// experimental/ccsd/ccsd.cu, its parallel_for functors turned into kernels
+// experimental/ccsd/ccsd.cu by way of the coupled-cluster library, its parallel_for functors turned into kernels
 // of one thread an amplitude at kFourWarps, and its one array of every
 // orbital's energy into the active occupied and the virtual ones apart, so
 // a frozen core is a pointer past it. One source for both backends -- nvcc
@@ -26,7 +26,7 @@
 
 #include <runtime.h>
 
-namespace free_breakfast::cc::device {
+namespace free_breakfast::device {
 
 namespace {
 
@@ -74,34 +74,34 @@ int64_t blocks_for(const int64_t n) {
 
 } // namespace
 
-} // namespace free_breakfast::cc::device
+} // namespace free_breakfast::device
 
-extern "C" fb_launch_status fb_cc_divide_t1(const wwr_stream stream, const int32_t n_occ,
-                                            const int32_t n_vir, const double *const eps_occ,
-                                            const double *const eps_vir, double *const t1) {
+extern "C" fb_launch_status fb_recipes_divide_t1(const wwr_stream stream, const int32_t n_occ,
+                                                 const int32_t n_vir, const double *const eps_occ,
+                                                 const double *const eps_vir, double *const t1) {
   using namespace free_breakfast;
   if (n_occ < 1 || n_vir < 1 || eps_occ == nullptr || eps_vir == nullptr || t1 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // Two positive int32_t: the product fits.
   const int64_t n = int64_t{n_occ} * int64_t{n_vir};
-  const int64_t blocks = cc::device::blocks_for(n);
+  const int64_t blocks = device::blocks_for(n);
   if (blocks == 0) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
-  cc::device::divide_t1_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0,
-                                 static_cast<wwr::wwrStream_t>(stream)>>>(int64_t{n_vir}, n,
-                                                                          eps_occ, eps_vir, t1);
+  device::divide_t1_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0,
+                             static_cast<wwr::wwrStream_t>(stream)>>>(int64_t{n_vir}, n, eps_occ,
+                                                                      eps_vir, t1);
   // The launch just enqueued, as a status: the C ABI's own
   // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
   // positive range.
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status fb_cc_divide_t2(const wwr_stream stream, const int32_t n_occ,
-                                            const int32_t n_vir, const double *const eps_occ,
-                                            const double *const eps_vir, double *const t2) {
+extern "C" fb_launch_status fb_recipes_divide_t2(const wwr_stream stream, const int32_t n_occ,
+                                                 const int32_t n_vir, const double *const eps_occ,
+                                                 const double *const eps_vir, double *const t2) {
   using namespace free_breakfast;
   if (n_occ < 1 || n_vir < 1 || eps_occ == nullptr || eps_vir == nullptr || t2 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -109,12 +109,12 @@ extern "C" fb_launch_status fb_cc_divide_t2(const wwr_stream stream, const int32
   // (n_occ n_vir)^2 < 2^62: no overflow.
   const int64_t pair = int64_t{n_occ} * int64_t{n_vir};
   const int64_t n = pair * pair;
-  const int64_t blocks = cc::device::blocks_for(n);
+  const int64_t blocks = device::blocks_for(n);
   if (blocks == 0) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  cc::device::divide_t2_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0,
-                                 static_cast<wwr::wwrStream_t>(stream)>>>(
+  device::divide_t2_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0,
+                             static_cast<wwr::wwrStream_t>(stream)>>>(
       int64_t{n_occ}, int64_t{n_vir}, n, eps_occ, eps_vir, t2);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

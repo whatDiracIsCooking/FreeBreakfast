@@ -7,11 +7,13 @@
 #include "axpy/axpy.h"
 #include "cast/cast.h"
 #include "cholesky/cholesky.h"
+#include "denominators/denominators.h"
 #include "diis/diis_solve.h"
 #include "diis/ediis_solve.h"
 #include "jacobi/jacobi.h"
 #include "orient/orient.h"
 #include "orthogonalize/inverse_sqrt.h"
+#include "permute/permute.h"
 #include "symmetrize/symmetrize.h"
 #include "trsm/trsm.h"
 
@@ -26,7 +28,7 @@ extern "C" {
 /// The version of this header's ABI. Bump it with any change to a
 /// declaration here or in a header this one includes, so that fb-recipes
 /// refuses a library built from another version of them.
-#define FB_RECIPES_ABI_VERSION ((uint32_t)17)
+#define FB_RECIPES_ABI_VERSION ((uint32_t)18)
 
 /// FB_RECIPES_ABI_VERSION as this library was compiled. A plain host
 /// function: it calls no runtime and needs no device.

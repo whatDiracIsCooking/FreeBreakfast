@@ -7,10 +7,10 @@
 use contracts::requires;
 use fb_core::{eq, le};
 
-use crate::FB_CC_PERMUTE_MAX_RANK;
+use crate::FB_RECIPES_PERMUTE_MAX_RANK;
 
 /// The highest rank a [`Block`] has, the permute's.
-const MAX_RANK: usize = FB_CC_PERMUTE_MAX_RANK as usize;
+const MAX_RANK: usize = FB_RECIPES_PERMUTE_MAX_RANK as usize;
 
 /// The elements of a tensor of rank at most four in a slice of device
 /// memory, laid out row-major in it or in a larger tensor it is a block
@@ -21,7 +21,7 @@ const MAX_RANK: usize = FB_CC_PERMUTE_MAX_RANK as usize;
 /// element: a block may be written.
 ///
 /// ```
-/// use fb_cc::Block;
+/// use fb_recipes::einsum::Block;
 ///
 /// // Rows 2 and 3 of a 5 × 4 matrix, then its transpose.
 /// let rows = Block::of(&[5, 4], &[2, 0], &[2, 4]);
@@ -110,19 +110,22 @@ impl Block {
         })
     }
 
-    /// The strides along the axes, slowest first.
-    pub(crate) fn strides(&self) -> &[usize] {
+    /// The strides along the axes, slowest first, in elements of the
+    /// slice: what a launch over the block passes its kernel.
+    #[must_use]
+    pub fn strides(&self) -> &[usize] {
         &self.strides[..self.rank]
     }
 
-    /// The first element's offset in the slice.
-    pub(crate) fn offset(&self) -> usize {
+    /// The first element's offset in the slice, in elements.
+    #[must_use]
+    pub fn offset(&self) -> usize {
         self.offset
     }
 
     /// Whether the elements are dense and row-major in this axis order,
     /// from [`Block::offset`]: a gemm's operand as it lies.
-    pub(crate) fn dense(&self) -> bool {
+    pub(super) fn dense(&self) -> bool {
         let mut stride = 1;
         for k in (0..self.rank).rev() {
             if self.dims[k] > 1 && self.strides[k] != stride {

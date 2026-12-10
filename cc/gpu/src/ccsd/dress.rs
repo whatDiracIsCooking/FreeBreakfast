@@ -19,7 +19,9 @@ use fb_core_gpu::device::{
     part, part_mut, split_at_mut,
 };
 
-use crate::{Block, contract, dress, permute, unpack};
+use fb_recipes::einsum::{Block, contract, permute};
+
+use crate::{dress, unpack};
 
 /// The dress phase of a closed-shell DF-CCSD turn on one GPU, cut from the
 /// device bytes its caller grants: the batch width, in aux rows.

@@ -1,26 +1,11 @@
 //! The coupled-cluster methods on the GPU, one module a method, and the
-//! two operations their equations are written in:
-//! `libfb_cc_kernels.so`'s C ABI as raw FFI (`docs/gpu_layer.md`,
-//! "Layering"), the library's load check, the safe launches of its
-//! kernels on a GPU's guard, and the contraction over them.
+//! kernels only they launch: `libfb_cc_kernels.so`'s C ABI as raw FFI
+//! (`docs/gpu_layer.md`, "Layering"), the library's load check, and the
+//! safe launches of its kernels on a GPU's guard. The equations are
+//! written in `fb_recipes::einsum`'s pairwise contraction and permute-add,
+//! and the Jacobi step divides by `fb_recipes`' `divide_t1` and
+//! `divide_t2`: hoisted from here, so NEVPT2 shares them.
 //!
-//! - **The permute-add** ([`permute`]): `out = alpha · input + beta · out`
-//!   element by element over two [`Block`]s of one shape, each a dense
-//!   row-major tensor of rank at most four, a block of a larger one, or
-//!   either with its axes in another order ([`Block::permuted`]). It is how
-//!   an operand is laid out for a gemm, how a product is added into a
-//!   target in another index order, and how a tensor is assembled from its
-//!   occupied and virtual blocks.
-//! - **The contraction** ([`contract`]): `out = alpha · Σ a·b + beta · out`
-//!   for a pairwise contraction spelled as numpy's einsum spells it,
-//!   `"kcld,ilcd->ki"`: each operand laid out `[M, K]` and `[K, N]` by the
-//!   permute unless it already lies so, one gemm, and the product added
-//!   into the target in the target's order, by the gemm itself when that
-//!   order is the product's. Its scratch is the caller's, sized by
-//!   [`contract_bytes`] at budgeting.
-//! - **The denominators** ([`divide_t1`], [`divide_t2`]): the Jacobi step's
-//!   division of the new amplitudes by `ε_i − ε_a` and
-//!   `ε_i + ε_j − ε_a − ε_b`, over the active orbitals' energies.
 //! - **The unpack** ([`unpack`]): packed lower triangles of symmetric
 //!   matrices, the MO store's `(ij|Q)` and `(ab|Q)` rows, into both
 //!   triangles of a block, so the store crosses the link packed.
@@ -42,28 +27,23 @@
 //! (`docs/testing.md`, "Selection: the workspace graph is the selection
 //! graph"). `bindings` and `launch` are the two modules that hold `unsafe`
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints");
-//! `block` and `contraction` forbid it. One crate for the family: a later
+//! `ccsd` forbids it. One crate for the family: a later
 //! coupled-cluster method is a further module of it, not a crate.
 //!
-//! The kernel library has no C++ ancestor: it is the CCSD prototype's,
-//! `experimental/ccsd/ccsd.cu`, and the contraction its `Gpu::einsum` and
-//! `Gpu::add_permuted` (`experimental/ccsd/src/gpu.rs`), over the
-//! workspace's guard and budget in place of the prototype's own stream,
-//! handle and stream-ordered allocations.
+//! The kernel library has no C++ ancestor: it is written for this tree,
+//! beside the CCSD prototype's `experimental/ccsd/ccsd.cu`, whose permute
+//! and denominators, and its `Gpu::einsum` and `Gpu::add_permuted`
+//! (`experimental/ccsd/src/gpu.rs`), are `fb-recipes`' now.
 
 #![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;
-mod block;
 pub mod ccsd;
-mod contraction;
 mod launch;
 
 pub use bindings::*;
-pub use block::Block;
-pub use contraction::{contract, contract_bytes};
-pub use launch::{divide_t1, divide_t2, dress, permute, unpack};
+pub use launch::{dress, unpack};
 
 use fb_kernel_abi::Backend;
 
