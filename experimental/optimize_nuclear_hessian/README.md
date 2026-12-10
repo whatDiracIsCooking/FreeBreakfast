@@ -272,7 +272,10 @@ CPHF at 1e-6 over the MO store's product) with `[scf.response] write`.
 each `<build>/<module>/kernels` (a dependency's rpath reaches its own
 targets alone); `FB_RUST_BUILD_DIR` points it at another CMake build than
 `build-cuda`. Options: `--product store|triangle|both` (both) or a comma list of `store`,
-`triangle` and `inner` (the inner-outer solve, "Inner-outer" below),
+`triangle`, `inner` (the inner-outer solve, "Inner-outer" below) and
+`fp32` (the fp32 triangle, "fp32 triangle" below), `--save-u FILE` (the
+first row's U, raw fp64) and `--against-u FILE` (every row's U against
+it, at `2 τ / λ_min`),
 `--tolerance` (1e-6), `--max-iterations` (100), `--fp32`,
 `--coordinates-only` (no dipole columns), `--tau` (1e-4, the inner-outer's
 pair threshold), `--check` (each product applied
@@ -427,4 +430,124 @@ fp64 and `(ai|Q)` in fp32.
 ```bash
 ./target/release/harness .run/gly5 ../../tests/data/gly5.xyz \
     --product store,triangle,inner --coordinates-only
+```
+
+## fp32 triangle
+
+#3191 holds the explicit orbital Hessian's triangle in fp32 on the host,
+#3027's triangle half, for the early sweeps, with the finish in fp64 from
+the MO store's product (`--product fp32`, `src/fp32_triangle.rs`):
+
+- **The build** is `EriManager::orbital_hessian`'s, copied onto gpu0
+  over the safe BLAS wrappers: a row batch's rectangle (256 MiB) built in
+  fp64 over the store's blocks, an aux batch of 64 rows at a time, by the
+  manager's three products (`4 (ai|bj)`, `−(ab|ij)`, `−(aj|bi)`). Each
+  batch comes down through a 16 MiB pinned host end, a run of rows at a
+  time, and each row is cast into its packed place in an `f32` heap slab,
+  `n (n + 1) / 2` floats at `n = n_vir n_occ`. The manager's build and
+  product take an `f64` store alone, so the harness has its own copies.
+- **The pass** is a pass over that slab: a row batch's rows staged into
+  one of two 8 MiB pinned rectangles (the upper part of its diagonal
+  block zero, its diagonal halved), uploaded, and two sgemms,
+  `y[rows] += Rᵀ x[..end]` and `y[..end] += R x[rows]`, each batch's `f32`
+  sum folded into the fp64 `y` by the recipes' mixed axpy. The diagonal's
+  term is fp64. Against the MO store's fp64 product on B's first four
+  columns it is within 1.5e-8 to 2.3e-8, relative.
+- **The solve** is the harness's PCG, the recipe's fp32 phase turn for
+  turn. `Split` hands it the fp32 triangle's product while it asks for
+  fp32, and the MO store's fp64 product for the restart, the last sweeps
+  and the true residuals. The fp32 phase ends at `1e-7 ‖b‖` or the
+  tolerance.
+
+**The rows**, one run each on 2026-12-10 on the RTX 3080 (CUDA, one card,
+held by `with_gpu_card cuda`, no other process on it before or after).
+The input is gly5 (379 AOs, 1861 aux, 80 occupied, 299 virtual), the 114
+coordinates alone (`--coordinates-only`, as "Inner-outer"), at 1e-6. The
+baselines ran in one process (`--product triangle,store --save-u`) and
+the fp32 row in its own (`--product fp32 --against-u`), so its resident
+peak never saw the fp64 triangle. Its run's gemm rates at `n_ao` 379 are
+fp64 224 GFLOP/s and fp32 7023 GFLOP/s; the baselines' run had 224 and
+6860. Flops are the products' multiply-adds a coordinate, Gflop: a store
+product `n_aux (n_vir² n_occ + 3 n_vir n_occ²)` a column, a triangle
+product `(n_vir n_occ)²` in its precision. The builds are apart: the
+triangle's `1.5 n_aux (n_vir n_occ)²`, 1597 Gflop fp64 once (14.0 a
+coordinate), the same for both triangles. The predicted time is the
+solve's flops at the card's fp64 rate, `2 (F_fp64 + F_fp32 / R) /
+rate_fp64`, at R = 2 and 64.
+
+| Row | Triangle host bytes | Build (s) | Sweeps (fp32, fp64) | Exact fp64 product-columns a coordinate | fp32 product-columns a coordinate | fp64 Gflop | fp32 Gflop | Largest true residual | `cphf` (s) | Predicted at 2 (s) | Predicted at 64 (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline, triangle in fp64 (`orbital_hessian_product`) | 2.289 GB | 18.8 | 12 (0, 12) | 12.61 | 0.00 | 7.2 | 0 | 9.90e-7 | 6.16 | 7.4 | 7.4 |
+| baseline, MO store (`mo_rotation_product`) | — | 2.8 (store) | 12 (0, 12) | 12.61 | 0.00 | 302.4 | 0 | 9.90e-7 | 191.4 | 308.2 | 308.2 |
+| fp32 triangle, MO store finish | 1.144 GB | 15.2 | 12 (12, 0) + restart | 2.00 | 11.61 | 48.0 | 6.64 | 9.90e-7 | 32.6 | 52.2 | 48.9 |
+
+Every sweep ran in fp32: each column's fp32 recurrence reached 1e-6
+before `1e-7 ‖b‖`. The restart's fp64 product then found every true
+residual at or under the tolerance, so no fp64 sweep followed. The two
+exact product-columns a coordinate are the restart's and the closing
+true residuals'.
+
+**Acceptance.**
+
+- **Residuals and U.** The largest true residual by the store's fp64
+  product is 9.90e-7, at or under 1e-6. U agrees with the fp64
+  triangle's to 2.02e-8 in the largest column, against `2 τ / λ_min` =
+  4.20e-6 (λ_min = 0.476 hartree).
+- **Host resident peak.** The peak (`VmHWM` of `/proc/self/status`, read
+  after the solve, and at the step's start, after the MO store and after
+  the build) is 3.309 GB. The bar, the fp64 triangle's 2.289 GB plus the
+  MO store's 1.072 GB, is 3.361 GB.
+- **Measured from the process, read with care.** The process also holds
+  the manager's host copy of AO B, 1.0 GiB (the `eri` step's heap), which
+  the bar's sum leaves out. Under the bar it stands in for most of the
+  fp32/fp64 difference, 1.145 GB.
+- **The first run missed the bar.** With 256 MiB of pinned rectangle and
+  2 × 64 MiB of pass staging, the peak was 3.677 GB. The staging was
+  shrunk to 16 MiB and 2 × 8 MiB, at no cost in time (build 15.4 to 15.2
+  s, `cphf` 32.5 to 32.6 s).
+- **The firmer evidence** that the fp64 triangle was never held: the
+  baselines' process, the same apart from its fp64 triangle and with no
+  fp32 staging, peaks at 4.401 GB, 1.09 GB above the fp32 row's. The
+  fp32 row's own resident set grows by 0.07 GB from the step's start to
+  the end of its solve; the budget's slabs are resident from its plan.
+
+**Against the plain fp64 triangle**, which beat everything where it fits
+("Inner-outer"):
+
+- **Host bytes.** The fp32 triangle halves them on any card, 1.144 GB
+  against 2.289 GB at gly5, and 16 GB against 32 GB at gly10.
+- **Time.** On the 3080 it is 5.3× slower to solve (32.6 s against
+  6.16 s), and 1.9× slower build and solve together (47.8 s against
+  25.0 s).
+- **Where the time goes.** Its own sweeps are cheap: 1324 fp32
+  product-columns, about 2 s. The finish is the cost: two fp64
+  product-columns a coordinate on the MO store, 228 store products at
+  about 0.13 s each, 30 s. That is the store's 24 Gflop a column against
+  the triangle's 0.57, the same finding as the inner-outer's. The
+  flops say the same at any rate ratio: 48 Gflop fp64 a coordinate
+  against the triangle's 7.2.
+- **The verdict for #3192.** Where the fp64 triangle fits, it wins on
+  time. The fp32 triangle is the answer where only half of it fits, and
+  its cost there is the fp64 finish. A finish that never reads the MO
+  store would remove it. There is no fp64 copy of the triangle to read,
+  so it would need an exact product cheaper than the store's: the DF
+  J/K pass in the AO basis is one candidate, unmeasured.
+
+**What landing it would need from the crates** (none built here):
+
+- An `f32` store for `EriManager::orbital_hessian` to land into, or a
+  row-batch callback, so a caller can cast as rows come down.
+- `EriManager::orbital_hessian_product` over an `f32` store. Its fp32
+  form today streams an `f64` store and casts at staging.
+- `hessian_response`'s budget sizing the triangle at 4 bytes an
+  element, and an `[scf.response]` key choosing it.
+- The fp64 finish's product kept apart from the fp32 sweeps' in
+  `fb_recipes::pcg`. It takes one operator for both today, and `Split`
+  is the harness's stand-in.
+
+```bash
+./target/release/harness .run/gly5 ../../tests/data/gly5.xyz \
+    --product triangle,store --coordinates-only --save-u tri-u.bin
+./target/release/harness .run/gly5 ../../tests/data/gly5.xyz \
+    --product fp32 --coordinates-only --against-u tri-u.bin
 ```

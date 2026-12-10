@@ -19,6 +19,7 @@
 //! the inner-outer solve (#3190, `kept` and `outer`), with `--tau T`
 //! (1e-4) its pair threshold. Every row's U is held to the first row's.
 
+mod fp32_triangle;
 mod kept;
 mod operator;
 mod outer;
@@ -44,6 +45,8 @@ struct Args {
     dipole: bool,
     check: bool,
     tau: f64,
+    save_u: Option<PathBuf>,
+    against_u: Option<PathBuf>,
 }
 
 fn args() -> Result<Args> {
@@ -65,6 +68,8 @@ fn args() -> Result<Args> {
         dipole: true,
         check: false,
         tau: 1e-4,
+        save_u: None,
+        against_u: None,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} takes a value"));
@@ -81,6 +86,7 @@ fn args() -> Result<Args> {
                             "store" => Ok(Product::MoStore),
                             "triangle" => Ok(Product::Triangle),
                             "inner" => Ok(Product::InnerOuter),
+                            "fp32" => Ok(Product::Fp32Triangle),
                             other => Err(format!(
                                 "--product {other}: store, triangle, inner (a comma list) or both"
                             )),
@@ -95,6 +101,8 @@ fn args() -> Result<Args> {
             "--fp32" => a.fp32 = true,
             "--coordinates-only" => a.dipole = false,
             "--check" => a.check = true,
+            "--save-u" => a.save_u = Some(value()?.into()),
+            "--against-u" => a.against_u = Some(value()?.into()),
             "--tau" => a.tau = value()?.parse().map_err(|e| format!("{e}"))?,
             other => return Err(format!("unknown {other}; {usage}")),
         }
@@ -278,6 +286,32 @@ fn real_main() -> Result<()> {
             println!("operator 3 against M on B's column {j}: ‖Ã b − M b‖ / ‖M b‖ = {e:.2e}");
         }
     }
+    if let Some((seconds, bytes)) = measured.fp32_build {
+        let n = vo * (vo + 1) / 2;
+        println!(
+            "fp32 triangle: {:.3} GB on the host (the fp64 triangle's {:.3} GB, the MO store's \
+             {:.3} GB); build {seconds:.2} s, {:.1} Gflop fp64 (1.5 n_aux (n_vir n_occ)²)",
+            bytes as f64 / 1e9,
+            8.0 * n as f64 / 1e9,
+            8.0 * (aux_n * (o * (o + 1) / 2 + v * o + v * (v + 1) / 2)) as f64 / 1e9,
+            1.5 * (aux_n * vo * vo) as f64 / 1e9
+        );
+        if measured.kept.is_none() {
+            for (j, e) in measured.inner_error.iter().enumerate() {
+                println!(
+                    "fp32 triangle against the MO store's fp64 product on B's column {j}: \
+                     relative {e:.2e}"
+                );
+            }
+        }
+    }
+    for (at, (hwm, rss)) in &measured.snapshots {
+        println!(
+            "resident at {at}: peak {:.3} GB (VmHWM), now {:.3} GB (VmRSS)",
+            *hwm as f64 * 1024.0 / 1e9,
+            *rss as f64 * 1024.0 / 1e9
+        );
+    }
     // Flops, the probe's multiply-adds: a store product
     // n_aux (n_vir² n_occ + 3 n_vir n_occ²) a column, the triangle's
     // (n_vir n_occ)², operator 3's `KeptExchange::flops` and its blocks'
@@ -292,6 +326,10 @@ fn real_main() -> Result<()> {
                 let t = (vo * vo) as f64;
                 (c.fp64_columns as f64 * t, c.fp32_columns as f64 * t)
             }
+            Product::Fp32Triangle => (
+                c.fp64_columns as f64 * store,
+                c.fp32_columns as f64 * (vo * vo) as f64,
+            ),
             Product::InnerOuter => {
                 let kept = measured.kept.as_ref().expect("built");
                 let build = (2 * q * v * v * kept.pairs.len()) as f64;
@@ -328,6 +366,15 @@ fn real_main() -> Result<()> {
             row.seconds,
             at(2.0),
             at(64.0),
+        );
+        println!(
+            "  {}: {} sweeps, {} of them fp32; host resident peak after the solve {:.3} GB \
+             (VmHWM), now {:.3} GB (VmRSS)",
+            row.product.label(),
+            c.sweeps,
+            c.fp32_sweeps,
+            row.resident.0 as f64 * 1024.0 / 1e9,
+            row.resident.1 as f64 * 1024.0 / 1e9,
         );
         if let Some(io) = &row.inner {
             println!(
@@ -378,6 +425,51 @@ fn real_main() -> Result<()> {
                  {bound:.2e} (λ_min = {gap_min:.4} hartree, the smallest ε_a − ε_i): {}",
                 second.product.label(),
                 first.product.label(),
+                if diff <= bound { "within" } else { "PAST" }
+            );
+            ok &= diff <= bound;
+        }
+    }
+    let bound = 2.0 * a.tolerance / gap_min;
+    if let Some(path) = &a.save_u
+        && let Some(row) = measured.rows.first()
+    {
+        let bytes: Vec<u8> = row.u.iter().flat_map(|x| x.to_le_bytes()).collect();
+        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("U of {} saved to {}", row.product.label(), path.display());
+    }
+    if let Some(path) = &a.against_u {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let other: Vec<f64> = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
+            .collect();
+        if other.len() != k * vo {
+            return Err(format!(
+                "{}: {} values, not {}",
+                path.display(),
+                other.len(),
+                k * vo
+            ));
+        }
+        for row in &measured.rows {
+            let diff = (0..k)
+                .map(|j| {
+                    let (p, q) = (&other[j * vo..][..vo], &row.u[j * vo..][..vo]);
+                    p.iter()
+                        .zip(q)
+                        .map(|(x, y)| (x - y) * (x - y))
+                        .sum::<f64>()
+                        .sqrt()
+                })
+                .fold(0.0_f64, f64::max);
+            println!(
+                "U: {} against {}: largest column difference {diff:.2e}, bound 2 τ / λ_min = \
+                 {bound:.2e}: {}",
+                row.product.label(),
+                path.display(),
                 if diff <= bound { "within" } else { "PAST" }
             );
             ok &= diff <= bound;
