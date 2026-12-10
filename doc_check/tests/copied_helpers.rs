@@ -87,22 +87,8 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "is_negligible",
-        &[
-            "integrals/host/src/s_overlap.rs",
-            "integrals/host/src/t_kinetic.rs",
-        ],
-    ),
-    (
         "order",
         &["core/gpu/src/device/gpu.rs", "recipes/gpu/src/launch.rs"],
-    ),
-    (
-        "pair_is_negligible",
-        &[
-            "integrals/host/src/s_overlap.rs",
-            "integrals/host/src/t_kinetic.rs",
-        ],
     ),
     (
         "run",

@@ -62,10 +62,16 @@
 //! `exp(-mu |A - B|²)`, and the Coulomb integral of what is left is at most
 //! `2 pi / p` per unit charge, wherever the nuclei are. So a pair is left
 //! zero when `mu |A - B|²` is at least `40 + 4 (la + lb)` plus the log of
-//! `sum |Z| * 2 pi / p * |c_a c_b|` (see `is_negligible`): the overlap's
-//! bound, raised by the largest the Coulomb factor can make it. The test is
-//! per pair of shells, at the smallest exponents, and again per primitive
-//! pair inside a pair that is kept.
+//! `sum |Z| * 2 pi / p * |c_a c_b|`: the shared screen
+//! (`shells::is_negligible`) at order `la + lb` and that scale, the
+//! overlap's bound raised by the largest the Coulomb factor and the
+//! coefficients can make the pair above its overlap's `exp(-mu R²)`. The
+//! test is per pair of shells, at the smallest exponents
+//! (`coulomb_scale`), where it holds for every pair of their primitives
+//! since a larger exponent raises `mu` and `p` both, and again per
+//! primitive pair inside a pair that is kept. The margin `4 (la + lb)` is
+//! the overlap's, for the polynomial the momenta put in front of
+//! `exp(-mu R²)`; `negligible_pairs_are_below_1e_15` checks through i.
 //!
 //! [`potential_en_via_cartesian`] is the textbook route, kept to check and
 //! time against: Obara-Saika per nucleus, then the horizontal recurrence and
@@ -76,7 +82,8 @@ use std::f64::consts::PI;
 use crate::boys::{MAX_ORDER, boys};
 use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
-    Center, ShellData, centers, l_max, mu_min, norm2, per_center, sub, tail_bound, via_cartesian,
+    Center, ShellData, centers, is_negligible, l_max, norm2, pair_is_negligible, per_center, sub,
+    via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
@@ -106,32 +113,18 @@ pub fn point_charges(molecule: &fb_basis::molecule::Molecule) -> Vec<PointCharge
         .collect()
 }
 
-/// Whether a pair of Gaussians of total momentum `order`, `r2` apart
-/// squared, is negligible: `mu r²` at least `40 + 4 order + ln(max(1,
-/// scale))`, `scale = sum |Z| * 2 pi / p * |c_a c_b|` the most the Coulomb
-/// factor and the coefficients can raise the pair above its overlap's
-/// `exp(-mu r²)`.
-///
-/// Taken at a shell pair's smallest exponents, it holds for every pair of
-/// its primitives: a larger exponent raises `mu` and `p` both. The margin
-/// `4 order` is the overlap's, for the polynomial the momenta put in front
-/// of `exp(-mu r²)`; `negligible_pairs_are_below_1e_15` checks through i.
-pub(crate) fn is_negligible(mu: f64, r2: f64, order: usize, scale: f64) -> bool {
-    mu * r2 >= tail_bound(order) + scale.max(1.0).ln()
-}
-
 /// A primitive's weight: its coefficient as given, so that
 /// [`ShellData::max_weight`] is the largest `|c|`.
 fn weight(_: f64, c: f64, _: i32) -> f64 {
     c
 }
 
-/// Whether a pair of shells is negligible: `is_negligible` at their
-/// smallest exponents and largest coefficients.
-fn pair_is_negligible(a: &ShellData, b: &ShellData, r2: f64, charge_sum: f64) -> bool {
+/// The screen's `scale` for a pair of shells, `sum |Z| * 2 pi / p *
+/// |c_a c_b|` at their smallest exponents and largest coefficients, which
+/// holds for every pair of their primitives: a larger exponent raises `p`.
+fn coulomb_scale(a: &ShellData, b: &ShellData, charge_sum: f64) -> f64 {
     let p = a.min_exponent + b.min_exponent;
-    let scale = charge_sum * 2.0 * PI / p * a.max_weight * b.max_weight;
-    is_negligible(mu_min(a, b), r2, a.l + b.l, scale)
+    charge_sum * 2.0 * PI / p * a.max_weight * b.max_weight
 }
 
 /// `sum |Z|` over `charges`.
@@ -272,7 +265,7 @@ fn center_pair(
     // Which primitive pairs the kept shell pairs ask for, and to what order.
     for (sa, sb) in shell_pairs(centers, ca, cb) {
         let (a, b) = (&data[sa], &data[sb]);
-        if pair_is_negligible(a, b, r2, charge_sum) {
+        if pair_is_negligible(a, b, r2, a.l + b.l, coulomb_scale(a, b, charge_sum)) {
             continue;
         }
         let order = a.l + b.l;
@@ -457,7 +450,7 @@ pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64
         || Scratch::new(l_max),
         |scratch, (ca, cb), a, b, r| {
             let r2 = norm2(r);
-            if pair_is_negligible(a, b, r2, charge_sum) {
+            if pair_is_negligible(a, b, r2, a.l + b.l, coulomb_scale(a, b, charge_sum)) {
                 return None;
             }
             if scratch.built_for != Some((ca, cb)) {
@@ -621,7 +614,7 @@ mod tests {
     fn negligible_pairs(basis: &BasisSet, charges: &[PointCharge]) -> (usize, usize) {
         let charge_sum = charge_sum(charges);
         count_pairs(&ShellData::all(basis, weight), |a, b, r2| {
-            pair_is_negligible(a, b, r2, charge_sum)
+            pair_is_negligible(a, b, r2, a.l + b.l, coulomb_scale(a, b, charge_sum))
         })
     }
 
@@ -766,7 +759,7 @@ mod tests {
             let (mut near, mut far) = (0.0, 1e3);
             for _ in 0..200 {
                 let mid = 0.5 * (near + far);
-                if pair_is_negligible(a, b, mid * mid, charge_sum) {
+                if pair_is_negligible(a, b, mid * mid, a.l + b.l, coulomb_scale(a, b, charge_sum)) {
                     far = mid;
                 } else {
                     near = mid;

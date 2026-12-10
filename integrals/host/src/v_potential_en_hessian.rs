@@ -66,8 +66,8 @@ use fb_core::{eq, le, lt};
 use crate::boys::MAX_ORDER;
 use crate::gradients::{GradientShell, by_center, cartesian_block, gradient_shells, per_atom};
 use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
-use crate::shells::{l_max, norm2, sub};
-use crate::v_potential_en::{PointCharge, charge_sum, is_negligible};
+use crate::shells::{is_negligible, l_max, norm2, sub};
+use crate::v_potential_en::{PointCharge, charge_sum};
 
 /// What an axis's expansion becomes under the derivatives that fall on
 /// it: none, the bra's, the ket's, the bra's twice, one of each, the

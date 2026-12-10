@@ -8,11 +8,13 @@
 //! factors S and T's direct routes share: Hobson's weight ([`hobson`]),
 //! the primitive pair's s overlap ([`ss_overlap`]) and its derivatives per
 //! axis ([`gaussian_derivatives`]), with the bound past which a Gaussian
-//! tail is dropped, every integral's ([`tail_bound`]).
+//! tail is dropped, every integral's ([`tail_bound`]), and the one screen
+//! S, T, V and the plane waves test a primitive pair and a pair of shells
+//! with ([`is_negligible`], [`pair_is_negligible`]).
 //!
-//! Each integral keeps its own block, its own screening and its own
-//! scratch; the drivers take the block as a closure and build one scratch
-//! per rayon job (`for_each_init`), never per pair.
+//! Each integral keeps its own block, its screen's order and scale, and
+//! its own scratch; the drivers take the block as a closure and build one
+//! scratch per rayon job (`for_each_init`), never per pair.
 
 use std::f64::consts::PI;
 
@@ -37,6 +39,36 @@ pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// (V's raised by its Coulomb factor); each module says why it holds there.
 pub(crate) fn tail_bound(order: usize) -> f64 {
     40.0 + 4.0 * order as f64
+}
+
+/// Whether a primitive pair, `r2` apart squared, is negligible: `mu r²` at
+/// least [`tail_bound`]`(order) + ln(max(scale, 1))`. `order` is the degree
+/// of the polynomial in `sqrt(mu) R` the integral puts in front of
+/// `exp(-mu R²)` (`la + lb` for S, V and the plane waves, `la + lb + 2` for
+/// T), and `scale` the most anything else can raise the pair above that
+/// product, 1 where nothing does (V's Coulomb factor and coefficients).
+/// Each caller's module says why the bound holds there.
+///
+/// At `scale` 1 the bound is `tail_bound(order)` exactly: `ln(1)` is `+0`,
+/// and adding it changes no double (`scale_one_is_the_tail_bound`).
+pub(crate) fn is_negligible(mu: f64, r2: f64, order: usize, scale: f64) -> bool {
+    mu * r2 >= tail_bound(order) + scale.max(1.0).ln()
+}
+
+/// Whether every primitive pair of two shells `r2` apart squared is
+/// negligible: [`is_negligible`] at their smallest `mu` ([`mu_min`]), which
+/// holds for every pair of their primitives, since a larger exponent
+/// raises `mu`. `order` and `scale` are as there; a `scale` that falls as an
+/// exponent rises (V's `1 / p`) is taken at the shells' smallest exponents
+/// and largest weights.
+pub(crate) fn pair_is_negligible(
+    a: &ShellData,
+    b: &ShellData,
+    r2: f64,
+    order: usize,
+    scale: f64,
+) -> bool {
+    is_negligible(mu_min(a, b), r2, order, scale)
 }
 
 /// A primitive's weight `c / (2a)^l`: its coefficient with Hobson's
@@ -433,8 +465,26 @@ pub(crate) fn assert_within(got: &[f64], want: &[f64], bar: f64, label: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{l_max, two_shells};
+    use super::{is_negligible, l_max, tail_bound, two_shells};
     use fb_basis::BasisSet;
+
+    /// At `scale` 1, or below it, the screen is `mu r² >= tail_bound(order)`
+    /// to the last bit, the test S, T and the plane waves made before they
+    /// shared V's: `ln(1)` is `+0`, the bound plus it is the bound, and at
+    /// the bound and one double either side the answer is the same.
+    #[test]
+    fn scale_one_is_the_tail_bound() {
+        assert_eq!(1.0_f64.ln().to_bits(), 0.0_f64.to_bits());
+        for order in 0..=14 {
+            let bound = tail_bound(order);
+            assert_eq!((bound + 1.0_f64.ln()).to_bits(), bound.to_bits());
+            for x in [bound.next_down(), bound, bound.next_up()] {
+                for scale in [1.0, 0.5, 0.0] {
+                    assert_eq!(is_negligible(x, 1.0, order, scale), x >= bound);
+                }
+            }
+        }
+    }
 
     /// Catches an `l_max` that is not the highest momentum, which only the
     /// Boys-order contracts read: the prune of #2309 took the trip case

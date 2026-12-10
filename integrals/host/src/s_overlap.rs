@@ -47,40 +47,26 @@
 //! **Negligible pairs.** The overlap of a primitive pair falls as
 //! `exp(-mu R²)`, so a primitive pair with
 //! `mu |A - B|² >= 40 + 4 (la + lb)` is skipped, and a pair of shells past
-//! it for its smallest `mu` is left zero (see `is_negligible`). The test
-//! is per pair, since a tight pair is negligible at a distance a diffuse
-//! one is not; the primitive test is the one that pays, since between
-//! atoms the tight primitives of a shell pair that is kept are mostly past
-//! it.
+//! it for its smallest `mu` is left zero: the shared screen
+//! (`shells::is_negligible`) at order `la + lb` and scale 1. The test is
+//! per pair, since a tight pair is negligible at a distance a diffuse one
+//! is not; the primitive test is the one that pays, since between atoms
+//! the tight primitives of a shell pair that is kept are mostly past it.
+//! A primitive pair of the block is at most a polynomial of degree
+//! `la + lb` in `sqrt(mu) R` times `exp(-mu R²)`, with primitive-normalized
+//! factors below one; at this bound `exp(-x)` is 4e-18 at order 0 and
+//! outruns the polynomial at every higher one, and past it the term falls
+//! with `mu` (`negligible_pairs_are_below_1e_15` checks through i, diffuse
+//! and tight; `skipped_primitive_pairs_change_nothing` checks a kept pair
+//! whose tight primitives are skipped).
 
 use crate::shells::{
-    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, mu_min, norm2, obara_saika,
-    per_center, ss_overlap, tail_bound, via_cartesian,
+    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, is_negligible, norm2,
+    obara_saika, pair_is_negligible, per_center, ss_overlap, via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
 use fb_core::primitives::lower_index;
-
-/// Whether a primitive pair of total momentum `order`, `r2` apart squared,
-/// is negligible: `mu r²` at least `40 + 4 order`. Given a pair of shells'
-/// smallest `mu`, whether every pair of its primitives is.
-///
-/// A primitive pair of the block is at most a polynomial of degree
-/// `order` in `sqrt(mu) R` times `exp(-mu R²)`, with primitive-normalized
-/// factors below one; at this bound `exp(-x)` is 4e-18 at order 0 and
-/// outruns the polynomial at every higher one, and past it the term falls
-/// with `mu` (`negligible_pairs_are_below_1e_15` checks through i, diffuse
-/// and tight; `skipped_primitive_pairs_change_nothing` checks a kept pair
-/// whose tight primitives are skipped).
-pub(crate) fn is_negligible(mu: f64, r2: f64, order: usize) -> bool {
-    mu * r2 >= tail_bound(order)
-}
-
-/// Whether every primitive pair of two shells `r2` apart squared is
-/// negligible: [`is_negligible`] at their smallest `mu`.
-fn pair_is_negligible(a: &ShellData, b: &ShellData, r2: f64) -> bool {
-    is_negligible(mu_min(a, b), r2, a.l + b.l)
-}
 
 /// What a block is built in: a few hundred doubles at i, one per rayon job.
 struct Scratch {
@@ -128,7 +114,7 @@ fn block(
             for &(bx, wb) in &b.primitives {
                 let p = ax + bx;
                 let mu = ax * bx / p;
-                if is_negligible(mu, r2, 0) {
+                if is_negligible(mu, r2, 0, 1.0) {
                     continue;
                 }
                 sum += ss_overlap(wa * wb, p, mu, r2);
@@ -143,7 +129,7 @@ fn block(
         for &(bx, wb) in &b.primitives {
             let p = ax + bx;
             let mu = ax * bx / p;
-            if is_negligible(mu, r2, order) {
+            if is_negligible(mu, r2, order, 1.0) {
                 continue;
             }
             gaussian_derivatives(mu, r, order, h);
@@ -203,7 +189,7 @@ pub fn overlap_into(basis: &BasisSet, s: &mut [f64]) {
         s,
         || Scratch::new(l_max),
         |scratch, _, a, b, r| {
-            if pair_is_negligible(a, b, norm2(r)) {
+            if pair_is_negligible(a, b, norm2(r), a.l + b.l, 1.0) {
                 return None;
             }
             block(a, &views[a.l], b, &views[b.l], r, scratch);
@@ -255,13 +241,15 @@ pub fn overlap_via_cartesian(basis: &BasisSet) -> Vec<f64> {
 mod tests {
     use super::*;
     use crate::shells::{
-        assert_within, count_pairs, cross_block, max_abs, place, through_i, two_shells,
+        assert_within, count_pairs, cross_block, max_abs, place, tail_bound, through_i, two_shells,
     };
 
     /// How many of `basis`'s shell pairs `A >= B` [`overlap`] leaves zero as
     /// negligible, and how many pairs there are.
     fn negligible_pairs(basis: &BasisSet) -> (usize, usize) {
-        count_pairs(&ShellData::all(basis, hobson), pair_is_negligible)
+        count_pairs(&ShellData::all(basis, hobson), |a, b, r2| {
+            pair_is_negligible(a, b, r2, a.l + b.l, 1.0)
+        })
     }
 
     /// Two normalized s primitives: `<a|b> = (4 a b / p²)^(3/4)
@@ -301,7 +289,7 @@ mod tests {
     fn skipped_primitive_pairs_change_nothing() {
         let r = [0.96, -1.2, 1.28];
         let r2: f64 = r.iter().map(|x| x * x).sum();
-        assert!(is_negligible(450.0, r2, 12) && !is_negligible(0.15, r2, 0));
+        assert!(is_negligible(450.0, r2, 12, 1.0) && !is_negligible(0.15, r2, 0, 1.0));
         for (la, lb) in through_i() {
             let basis = two_shells(
                 (lb, &[900.0, 0.3], &[0.2, 0.8]),
