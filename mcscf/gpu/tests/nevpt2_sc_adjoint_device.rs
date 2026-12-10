@@ -1,30 +1,50 @@
-//! `fb_mcscf::nevpt2::sc_adjoint`'s reverse of Sijrs, Sijr, Srsi, Srs and
-//! Sij on GPU 0 (tier 4), from `nevpt2/`'s golden inputs
-//! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`") on N₂ cc-pVDZ CAS(4,4)
-//! and CAS(8,8), the cases that carry their 3-RDMs:
+//! `fb_mcscf::nevpt2::sc_adjoint`'s reverse on GPU 0 (tier 4), from
+//! `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
+//! "`nevpt2/`") on N₂ cc-pVDZ, the three cases that carry their 3-RDMs:
 //!
-//! - **Each class's bars against the five-point difference of its
-//!   energy** along two random directions, each moving every field of
-//!   `EnergyInputs` but δ and every element of B in the MO basis (the
-//!   blocks the slabs read, B_vc as B_cv's corner): ⟨bars, direction⟩ +
-//!   ⟨Λ, direction of B⟩ against the committed difference
+//! - **The whole call's bars against the five-point difference of the SC
+//!   correlation energy** along two random directions, each moving every
+//!   field of `EnergyInputs` but δ and every element of B in the MO basis
+//!   (the blocks the slabs read, B_vc as B_cv's corner): ⟨bars, direction⟩
+//!   plus ⟨Λ, direction of B⟩ against the committed difference
 //!   (`tests/data/nevpt2_sc_adjoint_device_fd.json`, the generator below)
-//!   within 1e-7 of the largest of its terms, the field-by-field products:
-//!   the difference's truncation `h⁴ E⁽⁵⁾ / 30` and its rounding `~ ε |E| /
-//!   h`. Along a direction of unit norm on each field the truncation is
-//!   largest on CAS(4,4)'s Sij, whose small-norm perturbers make `E⁽⁵⁾`
-//!   large: measured 1.6e-9 at h = 1e-3, falling as h⁴, so the step is
-//!   2.5e-4, where it is about 6e-12 and the rounding about 1e-13, both
-//!   far under the bar. CAS(4,4) is run twice more with dm1
-//!   scaled to two active electrons (Srs) and to two active holes (Sij),
-//!   so each one-function class's η is differentiated; an adjoint check
-//!   does not need the scaled state to be physical. The class energy at
-//!   the undisplaced inputs is the guard, within 1e-12 of the stored one.
-//! - **Each class in batches of three against itself whole**: every bar
-//!   within 1e-13 of the largest bar, the same sums reassociated by a
-//!   gemm's blocking alone; and the returned norm and energy against
-//!   `class_energy`'s within 1e-13, its amplitudes within 1e-10 (the
-//!   forward's batched bars, `nevpt2_sc_device.rs`).
+//!   within 1e-7 of the largest of its terms, the field-by-field products.
+//!   On CAS(8,8) over the DF-RHF orbitals, CAS(4,4) over them, and CAS(4,4)
+//!   over the DF-CASSCF's with its lowest core orbital frozen: Λ over every
+//!   orbital, the frozen one before the correlated frame, and the frozen
+//!   column out of `h1e_v_si`, `h1e_v_sir` and the core energies. Its
+//!   energies are `class_energies`' within 1e-13, the one code path forward,
+//!   and the summed energy at the undisplaced inputs is the guard, within
+//!   1e-12 of the stored one.
+//! - **The two CAS(4,4) are mixed.** At their golden points Sr and Sir have
+//!   perturbers in the metric's null space (D2h's π active space: a slab
+//!   row the RDMs annihilate, N_k ~ 1e-8 by rounding), where `E_k = −N_k² /
+//!   (Δ_k N_k + H_k)` is not differentiable: a random direction gives N_k and
+//!   H_k each a first-order part, and the difference sees `−a² / (Δ a + b)`
+//!   where the bars see nothing. So their correlated core and their virtual
+//!   orbitals are each mixed by a fixed random rotation (B's indices, the
+//!   `h1e_v`'s rows and columns; the orbital energies kept), which gives
+//!   every perturber a slab row the metric does not annihilate. An adjoint
+//!   check does not need the point to be a canonical one.
+//! - **The step and the bar.** The bar is the difference's truncation `h⁴
+//!   E⁽⁵⁾ / 30` and its rounding `~ ε |E| / h`. The truncation is largest on
+//!   the mixed DF-CASSCF CAS(4,4), whose Sr keeps a perturber of small norm:
+//!   measured 3.6e-3 at h = 1e-3, 1.0e-5 at 2.5e-4 and 3.1e-8 at 6.25e-5,
+//!   falling as h⁴, so the step is 3.90625e-6, where it is about 1e-12 there.
+//!   The rounding grows as 1/h, largest on CAS(8,8): 1.9e-10 at this step
+//!   against a bar of 2e-9.
+//! - **Each of Sijrs, Sijr, Srsi, Srs and Sij alone** the same way on
+//!   CAS(4,4) and CAS(8,8) at their golden points, and Sr, Si and Sir on
+//!   CAS(8,8). CAS(4,4) is run twice more with dm1 scaled to two active
+//!   electrons (Srs) and to two active holes (Sij), so each one-function
+//!   class's η is differentiated; an adjoint check does not need the scaled
+//!   state to be physical.
+//! - **Each of the eight classes in batches of three against itself
+//!   whole**: every bar within 1e-13 of the largest bar, the same sums
+//!   reassociated by a gemm's blocking alone; and the returned norm and
+//!   energy against `class_energy`'s within 1e-13, its amplitudes within
+//!   1e-10 (the forward's batched bars, `nevpt2_sc_device.rs`). CAS(4,4)'s Si
+//!   has no perturber past the guard, and so no bar.
 
 #![allow(
     clippy::disallowed_methods,
@@ -42,17 +62,25 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
-use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergy, EnergyInputs, class_energy, scratch};
-use fb_mcscf::nevpt2::sc_adjoint::{EnergyBars, adjoint_scratch, class_energy_adjoint};
+use fb_mcscf::nevpt2::sc::{
+    Batch, Class, ClassEnergy, EnergyInputs, class_energies, class_energies_scratch, class_energy,
+    scratch,
+};
+use fb_mcscf::nevpt2::sc_adjoint::{
+    EnergyBars, adjoint_scratch, class_energies_adjoint, class_energies_adjoint_scratch,
+    class_energy_adjoint,
+};
 
 const TEST: &str = "nevpt2_sc_adjoint_device";
 /// The step, the data's seed (none) and the directions' the reference was
 /// taken at.
 const TAKEN: fd::Taken = fd::Taken {
-    h: 2.5e-4,
+    h: 3.90625e-6,
     seed: 0,
     directions: [33_141, 33_142],
 };
+/// The seeds of a mixed variant's core and virtual rotations.
+const MIXED_SEEDS: [u64; 2] = [777, 778];
 /// ⟨bars, direction⟩ against the difference, relative to the largest term.
 const DIFFERENCE: f64 = 1e-7;
 /// The class energy at the undisplaced inputs against the stored one.
@@ -62,7 +90,10 @@ const GUARD: f64 = 1e-12;
 const BATCHED: f64 = 1e-13;
 const AMPLITUDES: f64 = 1e-10;
 
-/// The classes built here.
+/// The classes each checked alone against its own difference on both
+/// cases; Sr, Si and Sir on CAS(8,8) alone, since CAS(4,4)'s golden point
+/// is not differentiable in them (the module's "The two CAS(4,4) are
+/// mixed").
 const CLASSES: [Class; 5] = [
     Class::Sijrs,
     Class::Sijr,
@@ -71,11 +102,16 @@ const CLASSES: [Class; 5] = [
     Class::Sij,
 ];
 
-/// A variant: its key, its golden case, dm1's scale, and its classes.
+/// A variant: its key, its golden case, dm1's scale, whether its
+/// correlated core and its virtual orbitals are mixed (the module's "The
+/// two CAS(4,4) are mixed"), its core orbitals frozen (the lowest), and
+/// its classes checked alone.
 struct Variant {
     key: &'static str,
     case: &'static str,
     dm1: f64,
+    mixed: bool,
+    frozen: usize,
     classes: &'static [Class],
 }
 
@@ -84,19 +120,25 @@ const VARIANTS: [Variant; 4] = [
         key: "cas44",
         case: "n2_ccpvdz_cas44_df",
         dm1: 1.0,
+        mixed: false,
+        frozen: 0,
         classes: &CLASSES,
     },
     Variant {
         key: "cas88",
         case: "n2_ccpvdz_cas88_df",
         dm1: 1.0,
-        classes: &CLASSES,
+        mixed: false,
+        frozen: 0,
+        classes: &Class::ALL,
     },
     // dm1's trace 2: Srs is a one-function class.
     Variant {
         key: "cas44_two_electrons",
         case: "n2_ccpvdz_cas44_df",
         dm1: 0.5,
+        mixed: false,
+        frozen: 0,
         classes: &[Class::Srs],
     },
     // dm1's trace 6 of 8: Sij is.
@@ -104,7 +146,39 @@ const VARIANTS: [Variant; 4] = [
         key: "cas44_two_holes",
         case: "n2_ccpvdz_cas44_df",
         dm1: 1.5,
+        mixed: false,
+        frozen: 0,
         classes: &[Class::Sij],
+    },
+];
+
+/// The variants the whole call is checked on: CAS(4,4) over the DF-RHF
+/// orbitals, CAS(8,8), and CAS(4,4) over the DF-CASSCF's with its lowest
+/// core orbital frozen, each CAS(4,4) off its symmetric point.
+const WHOLE: [Variant; 3] = [
+    Variant {
+        key: "cas44_mixed",
+        case: "n2_ccpvdz_cas44_df",
+        dm1: 1.0,
+        mixed: true,
+        frozen: 0,
+        classes: &[],
+    },
+    Variant {
+        key: "cas88",
+        case: "n2_ccpvdz_cas88_df",
+        dm1: 1.0,
+        mixed: false,
+        frozen: 0,
+        classes: &[],
+    },
+    Variant {
+        key: "cas44_casscf_frozen_mixed",
+        case: "n2_ccpvdz_cas44_casscf_df",
+        dm1: 1.0,
+        mixed: true,
+        frozen: 1,
+        classes: &[],
     },
 ];
 
@@ -220,9 +294,10 @@ fn load(v: &Variant) -> (Counts, Point) {
     let dir = case_dir(v.case);
     let (aa_shape, _) = must(&dir, "B_aa");
     let (cv_shape, _) = must(&dir, "B_cv");
+    let f = v.frozen;
     let counts = Counts {
         aux: aa_shape[0],
-        core: cv_shape[1],
+        core: cv_shape[1] - f,
         act: aa_shape[1],
         virt: cv_shape[2],
     };
@@ -230,9 +305,18 @@ fn load(v: &Variant) -> (Counts, Point) {
     for x in &mut fields[5] {
         *x *= v.dm1;
     }
-    // B over every orbital: the golden blocks at their corners, the rest
-    // (no class reads it) zero.
-    let (nc, n, nv, q) = (counts.core, counts.act, counts.virt, counts.aux);
+
+    // The frozen core's columns out of h1e_v_si, h1e_v_sir and e_core.
+    for k in [3, 4, 10] {
+        let nc = cv_shape[1];
+        fields[k] = fields[k]
+            .chunks(nc)
+            .flat_map(|row| row[f..].iter().copied())
+            .collect();
+    }
+    // B over every orbital, the frozen core first: the golden blocks at
+    // their corners, the rest (no class reads it) zero.
+    let (nc, n, nv, q) = (counts.core + f, counts.act, counts.virt, counts.aux);
     let n_mo = nc + n + nv;
     let mut b = vec![0.0; n_mo * n_mo * q];
     for (name, x0, y0) in [
@@ -251,7 +335,102 @@ fn load(v: &Variant) -> (Counts, Point) {
             }
         }
     }
-    (counts, Point { fields, b })
+    let mut at = Point { fields, b };
+    if v.mixed {
+        mix(&mut at, &counts, f);
+    }
+    (counts, at)
+}
+
+/// A random orthogonal `n × n` matrix, row-major: `seed`'s rows by
+/// Gram–Schmidt.
+fn rotation(seed: u64, n: usize) -> Vec<f64> {
+    let mut u = fd::direction(seed, n * n);
+    for i in 0..n {
+        for j in 0..i {
+            let dot: f64 = (0..n).map(|k| u[i * n + k] * u[j * n + k]).sum();
+            for k in 0..n {
+                u[i * n + k] -= dot * u[j * n + k];
+            }
+        }
+        let norm = (0..n).map(|k| u[i * n + k].powi(2)).sum::<f64>().sqrt();
+        for k in 0..n {
+            u[i * n + k] /= norm;
+        }
+    }
+    u
+}
+
+/// `p` with its correlated core and its virtual orbitals each mixed by a
+/// fixed random rotation (the module's "The two CAS(4,4) are mixed"): B's core and
+/// virtual indices, `h1e_v_sr`'s rows, `h1e_v_si`'s columns and
+/// `h1e_v_sir`'s both; the orbital energies kept.
+fn mix(p: &mut Point, c: &Counts, frozen: usize) {
+    let (nc, n, nv, q) = (c.core, c.act, c.virt, c.aux);
+    let n_mo = frozen + nc + n + nv;
+    let (uc, uv) = (rotation(MIXED_SEEDS[0], nc), rotation(MIXED_SEEDS[1], nv));
+    // The whole rotation, the identity on the frozen and active orbitals.
+    let mut u = vec![0.0; n_mo * n_mo];
+    for k in 0..n_mo {
+        u[k * n_mo + k] = 1.0;
+    }
+    for (at, m, r) in [(frozen, nc, &uc), (frozen + nc + n, nv, &uv)] {
+        for x in 0..m {
+            for y in 0..m {
+                u[(at + x) * n_mo + at + y] = r[x * m + y];
+            }
+        }
+    }
+    // B'[p][q] = Σ u[p][p'] u[q][q'] B[p'][q'], one index at a time.
+    let once = |b: &[f64], first: bool| -> Vec<f64> {
+        let mut out = vec![0.0; b.len()];
+        for x in 0..n_mo {
+            for y in 0..n_mo {
+                for z in 0..n_mo {
+                    let (w, from) = if first {
+                        (u[x * n_mo + z], (z * n_mo + y) * q)
+                    } else {
+                        (u[y * n_mo + z], (x * n_mo + z) * q)
+                    };
+                    if w != 0.0 {
+                        let to = (x * n_mo + y) * q;
+                        for l in 0..q {
+                            out[to + l] += w * b[from + l];
+                        }
+                    }
+                }
+            }
+        }
+        out
+    };
+    p.b = once(&once(&p.b, true), false);
+    // A matrix `rows × cols` with its rows and/or columns rotated.
+    let turn =
+        |a: &[f64], (rows, cols): (usize, usize), left: Option<&[f64]>, right: Option<&[f64]>| {
+            let mut out = a.to_vec();
+            if let Some(l) = left {
+                out = (0..rows * cols)
+                    .map(|k| {
+                        (0..rows)
+                            .map(|z| l[(k / cols) * rows + z] * out[z * cols + k % cols])
+                            .sum()
+                    })
+                    .collect();
+            }
+            if let Some(r) = right {
+                out = (0..rows * cols)
+                    .map(|k| {
+                        (0..cols)
+                            .map(|z| r[(k % cols) * cols + z] * out[(k / cols) * cols + z])
+                            .sum()
+                    })
+                    .collect();
+            }
+            out
+        };
+    p.fields[2] = turn(&p.fields[2], (nv, n), Some(&uv), None);
+    p.fields[3] = turn(&p.fields[3], (n, nc), None, Some(&uc));
+    p.fields[4] = turn(&p.fields[4], (nv, nc), Some(&uv), Some(&uc));
 }
 
 /// The direction of `seed`: each field and B a unit vector of its own.
@@ -268,15 +447,14 @@ fn direction(seed: u64, at: &Point) -> Point {
 }
 
 /// `full`'s corner `[x0, x0 + nx) × [y0, y0 + ny)`, `[x][y][Q]`, or its
-/// swap `[y][x][Q]`.
+/// swap `[y][x][Q]`, over `n_mo` orbitals.
 fn corner(
     full: &[f64],
-    c: &Counts,
+    (c, n_mo): (&Counts, usize),
     (x0, nx): (usize, usize),
     (y0, ny): (usize, usize),
     swap: bool,
 ) -> Vec<f64> {
-    let n_mo = c.core + c.act + c.virt;
     let q = c.aux;
     let mut out = Vec::with_capacity(nx * ny * q);
     let (outer, inner) = if swap { (ny, nx) } else { (nx, ny) };
@@ -300,15 +478,18 @@ struct OnCard {
 }
 
 impl OnCard {
-    fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
+    /// `p` on the card, `frozen` core orbitals before `c`'s frame.
+    fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, frozen: usize, p: &Point) -> OnCard {
         let (nc, n, nv) = (c.core, c.act, c.virt);
+        let (f, a, v) = (frozen, frozen + nc, frozen + nc + n);
+        let on = (c, v + nv);
         let up = |v: &[f64]| upload(budget, stream, v);
         let blocks = MoBlocks {
-            aa: up(&corner(&p.b, c, (nc, n), (nc, n), false)),
-            ca: up(&corner(&p.b, c, (0, nc), (nc, n), false)),
-            va: up(&corner(&p.b, c, (nc + n, nv), (nc, n), false)),
-            cv: up(&corner(&p.b, c, (0, nc), (nc + n, nv), false)),
-            vc: up(&corner(&p.b, c, (0, nc), (nc + n, nv), true)),
+            aa: up(&corner(&p.b, on, (a, n), (a, n), false)),
+            ca: up(&corner(&p.b, on, (f, nc), (a, n), false)),
+            va: up(&corner(&p.b, on, (v, nv), (a, n), false)),
+            cv: up(&corner(&p.b, on, (f, nc), (v, nv), false)),
+            vc: up(&corner(&p.b, on, (f, nc), (v, nv), true)),
         };
         let identity: Vec<f64> = (0..n * n)
             .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
@@ -344,43 +525,58 @@ impl OnCard {
     }
 }
 
-/// `class_energy` at `p`, whole.
+/// `class_energy` of `class` at `p`, whole, or of each class by
+/// `class_energies` when `class` is none.
 fn energy(
     budget: &Budget<'_>,
     gpu: &GpuResources,
-    c: &Counts,
-    class: Class,
+    (c, frozen): (&Counts, usize),
+    class: Option<Class>,
     p: &Point,
-) -> ClassEnergy {
-    let card = OnCard::new(budget, gpu.stream(), c, p);
-    let (dev, pinned) = scratch(class, c, Batch::Width(0)).unwrap();
+) -> Vec<ClassEnergy> {
+    let card = OnCard::new(budget, gpu.stream(), c, frozen, p);
+    let (dev, pinned) = match class {
+        Some(class) => scratch(class, c, Batch::Width(0)),
+        None => class_energies_scratch(c, Batch::Width(0)),
+    }
+    .unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-    class_energy(
-        gpu,
-        class,
-        c,
-        &card.blocks,
-        &card.inputs(p),
-        Batch::Width(0),
-        &mut host,
-        &mut work,
-    )
-    .unwrap()
+    let (inputs, batch) = (card.inputs(p), Batch::Width(0));
+    match class {
+        Some(class) => vec![
+            class_energy(
+                gpu,
+                class,
+                c,
+                &card.blocks,
+                &inputs,
+                batch,
+                &mut host,
+                &mut work,
+            )
+            .unwrap(),
+        ],
+        None => class_energies(gpu, c, &card.blocks, &inputs, batch, &mut host, &mut work)
+            .unwrap()
+            .classes
+            .to_vec(),
+    }
 }
 
-/// The reverse at `p` at `batch`: the forward's answer, and the bars,
-/// each field's in `FIELDS`' order, then Λ.
+/// The reverse of `class` at `p` at `batch`, or the whole call's when
+/// `class` is none: the forward's answer, a class each, and the bars,
+/// each field's in `FIELDS`' order, then Λ over every orbital.
 fn adjoint(
     budget: &Budget<'_>,
     gpu: &GpuResources,
-    c: &Counts,
-    class: Class,
+    (c, frozen): (&Counts, usize),
+    class: Option<Class>,
     p: &Point,
     batch: Batch,
-) -> (ClassEnergy, Vec<Vec<f64>>) {
+) -> (Vec<ClassEnergy>, Vec<Vec<f64>>) {
     let stream = gpu.stream();
-    let card = OnCard::new(budget, stream, c, p);
+    let card = OnCard::new(budget, stream, c, frozen, p);
     let lens: Vec<usize> = p.fields[..10].iter().map(Vec::len).collect();
     let mut bufs: Vec<DeviceBuf<f64>> = lens
         .iter()
@@ -389,7 +585,11 @@ fn adjoint(
     let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
     let mut e_core = vec![0.0; c.core];
     let mut e_virt = vec![0.0; c.virt];
-    let (dev, pinned) = adjoint_scratch(class, c, batch).unwrap();
+    let (dev, pinned) = match class {
+        Some(class) => adjoint_scratch(class, c, batch),
+        None => class_energies_adjoint_scratch(c, batch),
+    }
+    .unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let got = {
@@ -411,19 +611,22 @@ fn adjoint(
             e_virt: &mut e_virt,
         };
         let len = p.b.len();
-        class_energy_adjoint(
-            gpu,
-            class,
-            c,
-            &card.blocks,
-            &card.inputs(p),
-            batch,
-            &mut bars,
-            (&mut part_mut(&mut lambda, 0, len), 0),
-            &mut host,
-            &mut work,
-        )
-        .unwrap()
+        let lambda = (&mut part_mut(&mut lambda, 0, len), frozen);
+        let (inputs, blocks) = (card.inputs(p), &card.blocks);
+        match class {
+            Some(class) => vec![
+                class_energy_adjoint(
+                    gpu, class, c, blocks, &inputs, batch, &mut bars, lambda, &mut host, &mut work,
+                )
+                .unwrap(),
+            ],
+            None => class_energies_adjoint(
+                gpu, c, blocks, &inputs, batch, &mut bars, lambda, &mut host, &mut work,
+            )
+            .unwrap()
+            .classes
+            .to_vec(),
+        }
     };
     let mut out: Vec<Vec<f64>> = bufs
         .iter()
@@ -434,6 +637,11 @@ fn adjoint(
     out.push(e_virt);
     out.push(download(budget, stream, &lambda, p.b.len()));
     (got, out)
+}
+
+/// The summed energy of `classes`.
+fn total(classes: &[ClassEnergy]) -> f64 {
+    classes.iter().map(|c| c.energy).sum()
 }
 
 /// The products ⟨bar, direction⟩, field by field, then B's.
@@ -448,8 +656,60 @@ fn terms(bars: &[Vec<f64>], d: &Point) -> Vec<f64> {
     out
 }
 
-fn key(v: &Variant, class: Class) -> String {
-    format!("{}/{class:?}", v.key)
+/// A reference's key: the variant's and the class's, `all` the whole
+/// call's.
+fn key(v: &Variant, class: Option<Class>) -> String {
+    match class {
+        Some(class) => format!("{}/{class:?}", v.key),
+        None => format!("{}/all", v.key),
+    }
+}
+
+/// `bars`' ⟨bars, d⟩ along each of `TAKEN`'s directions against
+/// `reference`'s difference, within `DIFFERENCE` of the largest term.
+fn check(what: &str, bars: &[Vec<f64>], at: &Point, reference: &fd::Case) {
+    for (u, &seed) in TAKEN.directions.iter().enumerate() {
+        let t = terms(bars, &direction(seed, at));
+        let sum: f64 = t.iter().sum();
+        let largest = t.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let diff = reference.difference[u][0];
+        let off = (sum - diff).abs();
+        eprintln!(
+            "{what} direction {u}: ⟨bars, d⟩ {sum:.12e}, difference {diff:.12e}, off {off:.1e} \
+             of the largest term {largest:.1e}"
+        );
+        assert!(
+            off <= DIFFERENCE * largest,
+            "{what} along direction {u} is {off:e} off the difference, past {DIFFERENCE:e} of \
+             {largest:e}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_whole_calls_bars_match_the_difference_of_the_energy() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for v in &WHOLE {
+        let (c, at) = load(v);
+        let frame = (&c, v.frozen);
+        let reference = fd::read(TEST, &TAKEN, &key(v, None));
+        let (got, bars) = adjoint(&budget, &gpu, frame, None, &at, Batch::Width(0));
+        let forward = energy(&budget, &gpu, frame, None, &at);
+        for (class, (g, f)) in Class::ALL.iter().zip(got.iter().zip(&forward)) {
+            let (dn, de) = (g.norm - f.norm, g.energy - f.energy);
+            assert!(
+                dn.abs() <= BATCHED && de.abs() <= BATCHED && g.amplitudes == f.amplitudes,
+                "{} {class:?}: the whole call gives {dn:e}, {de:e} off class_energies'",
+                v.key
+            );
+        }
+        fd::guard(TEST, &reference, &[total(&got)], GUARD);
+        check(&format!("{} whole", v.key), &bars, &at, &reference);
+    }
 }
 
 #[test]
@@ -463,31 +723,15 @@ fn each_classs_bars_match_the_difference_of_its_energy() {
     for v in &VARIANTS {
         let (c, at) = load(v);
         for &class in v.classes {
-            let reference = fd::read(TEST, &TAKEN, &key(v, class));
-            let (got, bars) = adjoint(&budget, &gpu, &c, class, &at, Batch::Width(0));
-            fd::guard(TEST, &reference, &[got.energy], GUARD);
-            for (u, &seed) in TAKEN.directions.iter().enumerate() {
-                let t = terms(&bars, &direction(seed, &at));
-                let sum: f64 = t.iter().sum();
-                let largest = t.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                let diff = reference.difference[u][0];
-                let off = (sum - diff).abs();
-                eprintln!(
-                    "{} {class:?} direction {u}: ⟨bars, d⟩ {sum:.12e}, difference {diff:.12e}, \
-                     off {off:.1e} of the largest term {largest:.1e}",
-                    v.key
-                );
-                assert!(
-                    off <= DIFFERENCE * largest,
-                    "{} {class:?} along direction {u} is {off:e} off the difference, past \
-                     {DIFFERENCE:e} of {largest:e}",
-                    v.key
-                );
-                seen += 1;
-            }
+            let reference = fd::read(TEST, &TAKEN, &key(v, Some(class)));
+            let frame = (&c, v.frozen);
+            let (got, bars) = adjoint(&budget, &gpu, frame, Some(class), &at, Batch::Width(0));
+            fd::guard(TEST, &reference, &[total(&got)], GUARD);
+            check(&format!("{} {class:?}", v.key), &bars, &at, &reference);
+            seen += 1;
         }
     }
-    assert_eq!(seen, 2 * (2 * CLASSES.len() + 2));
+    assert_eq!(seen, CLASSES.len() + Class::ALL.len() + 2);
 }
 
 #[test]
@@ -499,11 +743,13 @@ fn each_class_in_batches_of_three_is_itself_whole() {
     let gpu = gpu.lock().unwrap();
     for v in &VARIANTS[..2] {
         let (c, at) = load(v);
-        for &class in v.classes {
-            let forward = energy(&budget, &gpu, &c, class, &at);
-            let (whole, wb) = adjoint(&budget, &gpu, &c, class, &at, Batch::Width(0));
-            let (three, tb) = adjoint(&budget, &gpu, &c, class, &at, Batch::Width(3));
-            for got in [&whole, &three] {
+        let frame = (&c, v.frozen);
+        for class in Class::ALL {
+            let one = Some(class);
+            let forward = &energy(&budget, &gpu, frame, one, &at)[0];
+            let (whole, wb) = adjoint(&budget, &gpu, frame, one, &at, Batch::Width(0));
+            let (three, tb) = adjoint(&budget, &gpu, frame, one, &at, Batch::Width(3));
+            for got in [&whole[0], &three[0]] {
                 let (dn, de) = (got.norm - forward.norm, got.energy - forward.energy);
                 assert!(
                     dn.abs() < BATCHED && de.abs() < BATCHED,
@@ -532,7 +778,9 @@ fn each_class_in_batches_of_three_is_itself_whole() {
                 "{} {class:?} in threes: bars {worst:.1e} off whole, of the largest {largest:.1e}",
                 v.key
             );
-            assert!(largest > 0.0, "{} {class:?} has no bar", v.key);
+            // CAS(4,4)'s Si has no perturber past the guard.
+            let none = forward.amplitudes.iter().all(|&a| a == 0.0);
+            assert!(largest > 0.0 || none, "{} {class:?} has no bar", v.key);
             assert!(
                 worst <= BATCHED * largest,
                 "{} {class:?}'s bars in batches of three are {worst:e} off whole",
@@ -542,8 +790,9 @@ fn each_class_in_batches_of_three_is_itself_whole() {
     }
 }
 
-/// The five-point differences of each variant's class energies along
-/// `TAKEN`'s directions, and each energy, its guard (`docs/testing.md`,
+/// The five-point differences of each variant's class energies, and of
+/// each `WHOLE` variant's summed energy, along `TAKEN`'s directions, and
+/// each energy, its guard (`docs/testing.md`,
 /// "Finite-difference references are generated, not recomputed").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -558,10 +807,14 @@ fn writes_the_difference_references() {
     let gpu = gpu.lock().unwrap();
     let h = TAKEN.h;
     let mut cases = BTreeMap::new();
-    for v in &VARIANTS {
+    let jobs = VARIANTS
+        .iter()
+        .flat_map(|v| v.classes.iter().map(move |&class| (v, Some(class))))
+        .chain(WHOLE.iter().map(|v| (v, None)));
+    for (v, class) in jobs {
         let (c, at) = load(v);
-        for &class in v.classes {
-            let e = |p: &Point| energy(&budget, &gpu, &c, class, p).energy;
+        {
+            let e = |p: &Point| total(&energy(&budget, &gpu, (&c, v.frozen), class, p));
             let difference = TAKEN
                 .directions
                 .iter()
