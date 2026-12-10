@@ -1989,6 +1989,13 @@ its command, provenance, generator case or guard, and a stencil outside a
 generator case, its step named anything; each exemption, and each
 division of that shape that is no difference (a Jacobi rotation's angle),
 carries its reason in the scan's list.
+References carried from the retired C++ tree, whole-calculation
+differences whose generators are not ported and whose data is frozen, are
+read as point 3 says and listed in the same file's `CARRIED`, each with its
+generator cited at `cpp-final`; `every_carried_reference_names_its_generator`
+fails a listed file that is
+not there, a generator not cited at the tag or not named by its crate's
+`tests/data/README.md`, and a `.json` beside them the list does not hold.
 
 ### Determinism and placements
 
