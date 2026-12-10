@@ -678,3 +678,61 @@ def _append_line(
         ).stdout.strip()
         _git(worktree, "update-ref", "-m", message, f"refs/heads/{BRANCH}", sha, old)
     return sha, target
+
+
+# The README's coverage badge (docs/testing.md, "Coverage"): shields.io's
+# endpoint badge reads BADGE_FILE on BADGE_BRANCH through
+# raw.githubusercontent.com. The branch is an orphan of one commit, replaced
+# by each night's, so it never grows; `metrics` itself stays on this box.
+BADGE_BRANCH = "badges"
+BADGE_FILE = "coverage.json"
+# shields.io's colours, by line coverage; the first bar met wins.
+BADGE_COLOURS = ((95.0, "brightgreen"), (90.0, "green"), (80.0, "yellow"))
+
+
+def coverage_badge(record: dict) -> dict:
+    """A coverage record's total as a shields.io endpoint badge."""
+    lines = record["lines"]
+    pct = 100.0 * lines["covered"] / lines["count"] if lines["count"] else 0.0
+    colour = next((c for bar, c in BADGE_COLOURS if pct >= bar), "red")
+    return {
+        "schemaVersion": 1,
+        "label": "coverage",
+        "message": f"{pct:.1f}%",
+        "color": colour,
+    }
+
+
+def publish_badge(record: dict, repo: Path, remote: str = "origin") -> str:
+    """Force-push `record`'s badge (coverage_badge) to BADGE_BRANCH on
+    `remote` as a parentless commit holding BADGE_FILE alone, built with
+    plumbing, so no worktree, index or ref of `repo` changes. The commit's
+    SHA."""
+    body = json.dumps(coverage_badge(record), separators=(",", ":")) + "\n"
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=body,
+        env=_git_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if blob.returncode != 0:
+        raise MetricsError(f"git hash-object: {blob.stderr.strip()}")
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "mktree"],
+        input=f"100644 blob {blob.stdout.strip()}\t{BADGE_FILE}\n",
+        env=_git_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tree.returncode != 0:
+        raise MetricsError(f"git mktree: {tree.stderr.strip()}")
+    message = (
+        f"badges: coverage {coverage_badge(record)['message']}"
+        f" at {record['commit'][:12]}"
+    )
+    sha = _git(repo, "commit-tree", tree.stdout.strip(), "-m", message).stdout.strip()
+    _git(repo, "push", "--force", "--quiet", remote, f"{sha}:refs/heads/{BADGE_BRANCH}")
+    return sha

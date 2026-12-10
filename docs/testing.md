@@ -915,7 +915,9 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   `metrics` branch, else one tracking `origin/metrics`, else a new orphan.
   `git worktree add` writes under the common git directory and into the new
   worktree, and never into `main`'s tree or index.
-- **The branch is local to this box.** Nothing pushes it yet.
+- **The branch is local to this box.** Nothing pushes it. The one thing
+  a night pushes is the README's coverage badge, on a branch of its own
+  ("Coverage", under "Redundancy").
 - **`host` is the machine, not the hostname** (`host_name` in `metrics.py`):
   `METRICS_HOST` in `devtools/config.sh` when set, else the board's vendor and
   name from `/sys/class/dmi/id` (`board_vendor`, `board_name`; else
@@ -1714,6 +1716,14 @@ its cargo half.
   (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
   night's), and the run rewrites it, with the lines below left out, as
   `<log>.coverage/coverage.lcov`, which the table is read from.
+- **The README's badge** is the last night's total. Once its record is
+  written, the nightly force-pushes `metrics.py`'s `publish_badge`: one
+  parentless commit holding `coverage.json`, a shields.io endpoint badge
+  (the percentage, coloured green from 95%, yellow from 80%, else red), to
+  the orphan branch `badges` on `origin`, which shields.io reads through
+  raw.githubusercontent.com. Each night's replaces the last, so the branch
+  never grows. It is cosmetic: a push that fails is a log line, and the
+  night goes on. A by-hand `test.py coverage` publishes nothing.
 - **What it prints:** each test binary's counts, every case that did not
   run with its reason (as tier 4 lists them), the lines the line
   exclusions left out per crate, and the per-crate table, covered over

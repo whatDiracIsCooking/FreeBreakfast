@@ -264,6 +264,11 @@ class _Metrics:
     def append_coverage(self, record: dict, *_a):
         return "c" * 40, Path("coverage/2026-12.jsonl")
 
+    BADGE_BRANCH = "badges"
+
+    def publish_badge(self, record: dict, *_a) -> str:
+        return "b" * 40
+
 
 def _night(
     monkeypatch: pytest.MonkeyPatch,

@@ -533,3 +533,46 @@ def test_an_unrelated_directory_is_refused(repo: Path) -> None:
     (wt / "notes.txt").write_text("mine\n")
     with pytest.raises(metrics.MetricsError, match="is not the metrics worktree"):
         metrics.append(_record(), repo, wt)
+
+
+# --- the coverage badge -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("covered", "message", "colour"),
+    [
+        (980, "98.0%", "brightgreen"),
+        (900, "90.0%", "green"),
+        (850, "85.0%", "yellow"),
+        (500, "50.0%", "red"),
+    ],
+)
+def test_coverage_badge_is_the_total_coloured_by_its_bar(
+    covered: int, message: str, colour: str
+) -> None:
+    badge = metrics.coverage_badge({"lines": {"count": 1000, "covered": covered}})
+    assert badge == {
+        "schemaVersion": 1,
+        "label": "coverage",
+        "message": message,
+        "color": colour,
+    }
+
+
+def test_publish_badge_replaces_one_orphan_commit_and_touches_nothing_on_main(
+    repo: Path, tmp_path: Path
+) -> None:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
+    before = _main_state(repo)
+    record = {"commit": _SHA, "lines": {"count": 1000, "covered": 980}}
+    metrics.publish_badge(record, repo)
+    record["lines"]["covered"] = 970
+    sha = metrics.publish_badge(record, repo)
+    assert _main_state(repo) == before
+    assert _git(remote, "rev-parse", "badges").strip() == sha
+    assert _git(remote, "rev-list", "--count", "badges").strip() == "1"
+    assert _git(remote, "ls-tree", "--name-only", "badges").split() == ["coverage.json"]
+    body = json.loads(_git(remote, "show", "badges:coverage.json"))
+    assert body["message"] == "97.0%"
