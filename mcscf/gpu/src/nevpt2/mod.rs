@@ -43,6 +43,10 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
+//! - **The inactive multipliers** ([`zc`]): z^c, one division a core or
+//!   virtual pair from A and ε under the degenerate-pair rule, and
+//!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
+//!   the gradient.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
@@ -59,3 +63,4 @@ pub mod sc;
 pub mod sc_adjoint;
 pub mod sc_hvp;
 pub mod tangent;
+pub mod zc;
