@@ -20,7 +20,8 @@ use crate::steps::eri::EriStep;
 /// molecule whose N_α and N_β differ, `Unsupported` naming its line and
 /// #3285, which lifts it; both `[casscf]` and `[casci]`, or neither,
 /// naming the two tables; a `[casci]` reference, naming #3500, which
-/// builds it; `quasi_degenerate = true`, naming #3284, which builds it;
+/// builds it; `quasi_degenerate = true` beside `[casci]`, naming both,
+/// or over fewer than two `[casscf]` roots;
 /// a `frozen_core` past the `[casscf]` core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
@@ -52,7 +53,9 @@ pub struct Nevpt2Table {
     /// `"pc"`.
     pub contraction: Contraction,
     /// The QD-NEVPT2 effective Hamiltonian of the reference's roots
-    /// together. Default false; true is refused until #3284 builds it.
+    /// together, over a `[casscf]` of two roots or more, in place of the
+    /// state-specific result (`docs/nevpt2.md`, "QD-NEVPT2"). Default
+    /// false.
     pub quasi_degenerate: bool,
     /// The lowest core orbitals left uncorrelated, spelled as `[mp2]
     /// frozen_core` is: `true` the chemical core, held as `None`; `false`,
@@ -132,6 +135,12 @@ impl Table for Nevpt2Table {
             )));
         }
         let refused = |why: &str| Err(Error::config(format!("{at}: [nevpt2] {why}")));
+        if self.quasi_degenerate && config.written::<CasciStep>() {
+            return refused(
+                "quasi_degenerate = true beside [casci]: QD needs a [casscf], whose \
+                 state-averaged Fock its shared orbitals are canonical over",
+            );
+        }
         match (
             config.written::<CasscfStep>(),
             config.written::<CasciStep>(),
@@ -149,8 +158,12 @@ impl Table for Nevpt2Table {
             }
             (true, false) => (),
         }
-        if self.quasi_degenerate {
-            return refused("quasi_degenerate = true is not built yet (#3284)");
+        let roots = config.options::<CasscfStep>().nroots;
+        if self.quasi_degenerate && roots < 2 {
+            return refused(&format!(
+                "quasi_degenerate = true over [casscf] nroots = {roots}: QD couples two roots or \
+                 more"
+            ));
         }
         let space = config.options::<CasscfStep>().space(config, dims)?;
         let frozen = self.frozen(dims);
@@ -200,6 +213,17 @@ struct Record {
     contraction: Contraction,
     frozen_core: usize,
     roots: Vec<RootRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quasi_degenerate: Option<QdRecord>,
+}
+
+/// QD's part of `nevpt2.json`: H_eff by rows, its eigenvalues ascending
+/// and its eigenvectors, each a list over the roots.
+#[derive(Serialize, Deserialize)]
+struct QdRecord {
+    effective_hamiltonian: Vec<Vec<f64>>,
+    energies: Vec<f64>,
+    vectors: Vec<Vec<f64>>,
 }
 
 /// A class's name, PySCF's.
@@ -225,10 +249,17 @@ pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
                 .collect(),
         })
         .collect();
+    let n = out.references.len();
+    let rows = |m: &[f64]| m.chunks(n.max(1)).map(<[f64]>::to_vec).collect();
     let record = Record {
         contraction: out.contraction,
         frozen_core: out.frozen,
         roots,
+        quasi_degenerate: out.qd.as_ref().map(|q| QdRecord {
+            effective_hamiltonian: rows(&q.heff),
+            energies: q.eigenvalues.to_vec(),
+            vectors: rows(&q.eigenvectors),
+        }),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -241,7 +272,17 @@ pub(super) fn set_record(out: &mut Nevpt2Output, _: &Shared, value: serde_json::
     let roots = out.references.len();
     let shaped = r.roots.iter().all(|root| root.classes.len() == 8);
     let same = (r.contraction, r.frozen_core) == (out.contraction, out.frozen);
-    if !same || r.roots.len() != roots || !shaped {
+    let qd_shaped = match (&r.quasi_degenerate, &out.qd) {
+        (None, None) => true,
+        (Some(q), Some(_)) => {
+            q.energies.len() == roots
+                && (q.effective_hamiltonian.iter().chain(&q.vectors)).all(|row| row.len() == roots)
+                && q.effective_hamiltonian.len() == roots
+                && q.vectors.len() == roots
+        }
+        _ => false,
+    };
+    if !same || r.roots.len() != roots || !shaped || !qd_shaped {
         return Err(Error::config(format!(
             "[nevpt2] load = true: '{RECORD}' is the {:?} record of {} roots at {} frozen, not \
              the config's {:?} of {roots} at {}",
@@ -251,6 +292,12 @@ pub(super) fn set_record(out: &mut Nevpt2Output, _: &Shared, value: serde_json::
             out.contraction,
             out.frozen
         )));
+    }
+    if let (Some(q), Some(into)) = (&r.quasi_degenerate, out.qd.as_mut()) {
+        let flat = |m: &[Vec<f64>]| m.iter().flatten().copied().collect::<Vec<f64>>();
+        into.heff.copy_from_slice(&flat(&q.effective_hamiltonian));
+        into.eigenvectors.copy_from_slice(&flat(&q.vectors));
+        into.eigenvalues.copy_from_slice(&q.energies);
     }
     for (k, root) in r.roots.iter().enumerate() {
         out.references[k] = root.reference_energy;
@@ -272,8 +319,13 @@ pub(super) fn report(out: &Nevpt2Output) -> Vec<String> {
     let mut lines = Vec::new();
     for r in 0..out.references.len() {
         lines.push(format!(
-            "nevpt2: {what} root {r}: E = {:.10} Eh, E_corr = {:.10} Eh over the reference's \
+            "nevpt2: {what} root {r}{}: E = {:.10} Eh, E_corr = {:.10} Eh over the reference's \
              {:.10}, {} core orbitals frozen",
+            if out.qd.is_some() {
+                " (the QD diagonal)"
+            } else {
+                ""
+            },
             out.references[r] + out.correlation[r],
             out.correlation[r],
             out.references[r],
@@ -302,6 +354,19 @@ pub(super) fn report(out: &Nevpt2Output) -> Vec<String> {
             "nevpt2: root {r}'s classes: {}",
             classes.join(", ")
         ));
+    }
+    if let Some(q) = &out.qd {
+        let n = out.references.len();
+        for k in 0..n {
+            let v: Vec<String> = (q.eigenvectors[k * n..(k + 1) * n].iter())
+                .map(|x| format!("{x:.6}"))
+                .collect();
+            lines.push(format!(
+                "nevpt2: {what}-QD state {k}: E = {:.10} Eh, over the roots [{}]",
+                q.eigenvalues[k],
+                v.join(", ")
+            ));
+        }
     }
     lines
 }

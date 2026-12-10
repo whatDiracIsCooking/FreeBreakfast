@@ -57,7 +57,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 33] = [
+const EXAMPLES: [&str; 35] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -91,6 +91,8 @@ const EXAMPLES: [&str; 33] = [
     "casscf_sa_hessian.toml",
     "casscf_dw_hessian.toml",
     "nevpt2.toml",
+    "qd_nevpt2.toml",
+    "qd_nevpt2_dw.toml",
 ];
 
 /// `examples/<file>`.
@@ -786,6 +788,67 @@ fn nevpt2_example() {
         (number(&root["energy"]) - reference - correlation).abs() <= 1e-12,
         "{text}"
     );
+}
+
+/// The QD-NEVPT2 examples, fixed and dynamic weights: each SCF energy at
+/// the DF-RHF's bar, and `nevpt2.json`'s effective Hamiltonian over the two
+/// roots: symmetric exactly (it is ½ (C + Cᵀ) plus the diagonal), its
+/// eigenvalues ascending and their sum its trace (1e-12, the
+/// eigensolve's rounding), its eigenvectors unit columns (1e-12), each
+/// with its largest-magnitude component positive; the roots' diagonal
+/// classes beside it, their sum each root's correlation energy (1e-12).
+/// The values are `nevpt2_qd_device.rs`'s to check.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_examples() {
+    for (file, contraction, frozen) in [("qd_nevpt2.toml", "sc", 1), ("qd_nevpt2_dw.toml", "pc", 0)]
+    {
+        let dir = ran(&format!("example_{file}"), file);
+        energy_at_bar(&dir, WATER_ENERGY);
+        let text = std::fs::read_to_string(dir.join("nevpt2.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2.json parses");
+        println!("{file}: nevpt2.json: {text}");
+        assert_eq!(json["contraction"], contraction, "{text}");
+        assert_eq!(json["frozen_core"], frozen, "{text}");
+        let number = |v: &serde_json::Value| v.as_f64().unwrap();
+        let rows = |key: &str| -> Vec<Vec<f64>> {
+            (json["quasi_degenerate"][key].as_array().unwrap().iter())
+                .map(|r| r.as_array().unwrap().iter().map(number).collect())
+                .collect()
+        };
+        let (h, vectors) = (rows("effective_hamiltonian"), rows("vectors"));
+        let energies: Vec<f64> = (json["quasi_degenerate"]["energies"].as_array().unwrap())
+            .iter()
+            .map(number)
+            .collect();
+        assert_eq!(
+            (h.len(), energies.len(), vectors.len()),
+            (2, 2, 2),
+            "{text}"
+        );
+        assert_eq!(h[0][1], h[1][0], "{text}");
+        assert!(energies[0] <= energies[1], "{text}");
+        let trace = h[0][0] + h[1][1];
+        assert!((energies[0] + energies[1] - trace).abs() <= 1e-12, "{text}");
+        for v in &vectors {
+            let norm: f64 = v.iter().map(|x| x * x).sum();
+            assert!((norm - 1.0).abs() <= 1e-12, "{text}");
+            let largest = v
+                .iter()
+                .copied()
+                .fold(0.0_f64, |l, x| if x.abs() > l.abs() { x } else { l });
+            assert!(largest > 0.0, "{text}");
+        }
+        for root in json["roots"].as_array().unwrap() {
+            let sum: f64 = (root["classes"].as_array().unwrap().iter())
+                .map(|c| number(&c["energy"]))
+                .sum();
+            assert!(
+                (sum - number(&root["correlation_energy"])).abs() <= 1e-12,
+                "{text}"
+            );
+        }
+    }
 }
 
 /// The CASSCF gradient's example writes both its files: `gradient.npy`,
