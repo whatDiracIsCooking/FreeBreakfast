@@ -12,13 +12,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
 use super::body;
-use super::tenants::{atoms, hessian_least, layout};
-use super::{CasscfDfHessianOutput, TERMS, hessian_files};
+use super::hessian_files::hessian_files;
+use super::tenants::{atoms, hessian_least, layout, layout_weights};
+use super::{CasscfDfHessianOutput, TERMS};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -80,9 +80,9 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// manager's lock and every GPU's.
     ///
     /// # Errors
-    /// `Unsupported` beside `[eri] mode = "conventional"`, first, and with
-    /// `dynamic_weights_beta`: a dynamically weighted root is not built.
-    /// `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first; with
+    /// `dynamic_weights_beta` every root's stacks past the host cap, naming
+    /// the walk a root at a time (#3300). `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
     /// past the last. `Unsupported`: [`derivative::fits`]',
     /// [`hessian_explicit::fits`]', [`exy::fits`]' and at a state average
     /// [`gradient::lagrangian_fits`]' (a basis past the derivative kernels
@@ -92,15 +92,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
-        let casscf = shared.options::<CasscfStep>();
-        if let Some(beta) = casscf.dynamic_weights_beta {
-            return Err(Error::unsupported(format!(
-                "the {} step: [casscf] dynamic_weights_beta = {beta}: a dynamically weighted \
-                 root has no Hessian yet",
-                Self::NAME
-            )));
-        }
-        let weights = resolved(&casscf.weights, casscf.nroots, None)?;
+        let (weights, dynamic) = layout_weights(shared)?;
         let (r, root) = (weights.len(), root(&shared.config));
         if root >= r {
             return Err(Error::config(format!(
@@ -122,7 +114,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             pass_store_len(shared, aux, nc + a, budget.gpus())?
         };
         let most = atoms(shared);
-        let t = layout(dims, &space, &sets, most, &weights)?;
+        let t = layout(dims, &space, &sets, most, (&weights, dynamic))?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         let (device, pinned) = t.explicit.others();
@@ -136,12 +128,28 @@ impl Step<MainBus> for CasscfDfHessianStep {
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
         // One-hot, root I's pair with each other root rotates (1 against
-        // 0) and no other pair does.
-        let root_rhs = if r > 1 {
-            [n3 * count, n3 * dim * r, n3 * (r - 1)]
-        } else {
-            [0; 3]
+        // 0) and no other pair does; at the mix v, with dynamic weights,
+        // every pair.
+        let root_rhs = match (r > 1, dynamic) {
+            (false, _) => [0; 3],
+            (true, false) => [n3 * count, n3 * dim * r, n3 * (r - 1)],
+            (true, true) => [n3 * count, n3 * dim * r, n3 * theta],
         };
+        let roots = if dynamic {
+            [n * n, count, dim * r, r - 1].map(|len| r * n3 * len)
+        } else {
+            [0; 4]
+        };
+        let stacks = roots.iter().sum::<usize>() + r * n3;
+        if dynamic && stacks.saturating_mul(size_of::<f64>()) as u64 > shared.host_cap {
+            return Err(Error::unsupported(format!(
+                "the {} step: with [casscf] dynamic_weights_beta every root's derivative \
+                 stacks, {stacks} doubles, pass the host cap's {} bytes; the walk a root at \
+                 a time is #3300",
+                Self::NAME,
+                shared.host_cap
+            )));
+        }
         Ok(CasscfDfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
@@ -153,6 +161,8 @@ impl Step<MainBus> for CasscfDfHessianStep {
             hamiltonian: budget.heap(n3 * r * r),
             root_rhs: root_rhs.map(|len| budget.heap(len)),
             one_hot: budget.heap(r),
+            roots: roots.map(|len| budget.heap(len)),
+            energy_x: budget.heap(if dynamic { r * n3 } else { 0 }),
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,
@@ -175,13 +185,19 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// RDMs and F^\[x\]_T; [`exy::Tenants::build`] at `(γ_I + γ_T, Γ_I +
     /// Γ_T)` and F^\[x\]_I + F^\[x\]_T; then [`z_o`](fb_mcscf::sa_terms::Tenants::z_o) with
     /// that base, the root's one explicit pass and z_o's connection
-    /// pieces, which the connection's take in. Its scopes `integrals`,
+    /// pieces, which the connection's take in. With dynamic weights
+    /// (`docs/casscf_hessian.md`, "Dynamic weights") no run at the
+    /// average's weights: a run one-hot on every root into its own stacks,
+    /// the average's right-hand sides their weighted sum plus the W′ term
+    /// and E_s^(x), F^\[x\] and root I's own the mix v's, and the passes at
+    /// the mix's γ and Γ (the `dynamic` module's). Its scopes `integrals`,
     /// `derivative`, `explicit` and `connection`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
     /// `InvalidConfig` for a state average's root with no `casscf_response`
-    /// in the plan.
+    /// in the plan; with dynamic weights `Unsupported` where two converged
+    /// weights agree (#3299).
     fn compute(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,

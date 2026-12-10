@@ -17,10 +17,11 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, fock, hessian_explicit, sa_terms};
 
-use super::root::RootSpans;
+use super::root::{PointSpans, RootSpans};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
@@ -71,9 +72,10 @@ pub(super) struct Tenants {
 
 /// [`Tenants`] over `space` and the strings `sets`, the derivative and the
 /// connection's `R Γ` in runs of at most `most` atoms, at the average's
-/// `weights`: one root's, or past one a state average's root's, the
-/// explicit pass's, the connection's and the derivative's rotations laid
-/// out with [`RootSpans`].
+/// `weights` ([`layout_weights`]'): one root's, or past one a state
+/// average's root's, the explicit pass's, the connection's and the
+/// derivative's rotations laid out with [`RootSpans`], one set of
+/// [`PointSpans`] at fixed weights and with `dynamic` weights one a root.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -84,7 +86,7 @@ pub(super) fn layout(
     space: &Space,
     sets: &(StringSet, StringSet),
     most: usize,
-    weights: &[f64],
+    (weights, dynamic): (&[f64], bool),
 ) -> Result<Tenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let (m, n_atom) = (n, dims.n_atom);
@@ -142,11 +144,20 @@ pub(super) fn layout(
         .with_z((&mut device, &mut pinned), n_atom);
         let theta = rotating_pairs(weights).filter(|&p| p).count();
         let (n3, x2) = (3 * n_atom, 9 * n_atom * n_atom);
-        Some(RootSpans {
+        let sets = if dynamic { roots } else { 1 };
+        let point = |device: &mut Layout| PointSpans {
             gamma: device.span(a * a),
             gamma2: device.span(a4),
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
+        };
+        let gradients = if dynamic { roots * count } else { 0 };
+        Some(RootSpans {
+            points: (0..sets).map(|_| point(&mut device)).collect(),
             terms,
+            gradients: device.span(gradients),
+            h_weights: pinned.span(sets * roots),
+            h_gradients: pinned.span(gradients),
+            h_rdms: [a * a, a4].map(|len| pinned.span(if dynamic { len } else { 0 })),
             h_fock: pinned.span(3 * most * m * m),
             h_hamiltonian: pinned.span(3 * most * roots * roots),
             h_z_o: pinned.span(count),
@@ -188,6 +199,24 @@ pub(super) fn layout(
         connection,
         derivative,
     })
+}
+
+/// The weights [`layout`] is laid out at, from `[casscf]`'s: the resolved
+/// fixed ones, or with `dynamic_weights_beta` distinct ones, `2 (r + 1) /
+/// (R (R + 1))` for root r, at which every pair rotates as it does at the
+/// converged dynamic weights, which `mem_budget` does not know.
+///
+/// # Errors
+/// [`resolved`]'s.
+pub(super) fn layout_weights(shared: &Shared) -> Result<(Vec<f64>, bool)> {
+    let casscf = shared.options::<CasscfStep>();
+    let Some(_) = casscf.dynamic_weights_beta else {
+        return Ok((resolved(&casscf.weights, casscf.nroots, None)?, false));
+    };
+    let r = casscf.nroots;
+    #[allow(clippy::cast_precision_loss, reason = "a root count")]
+    let weight = |s: usize| (2 * (s + 1)) as f64 / (r * (r + 1)) as f64;
+    Ok(((0..r).map(weight).collect(), true))
 }
 
 /// The derivative J/K's least of the ERI buffer at a run of `s` atoms:

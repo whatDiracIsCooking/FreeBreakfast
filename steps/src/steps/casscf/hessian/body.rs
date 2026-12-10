@@ -12,7 +12,7 @@ use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_mcscf::derivative::{Point, Stacks};
+use fb_mcscf::derivative::Point;
 use fb_mcscf::exy::Connection;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::Pieces;
@@ -20,7 +20,10 @@ use fb_mcscf::orbital_pairs::Pairs;
 
 use super::CasscfDfHessianOutput;
 use super::df::{CasscfDfHessianStep, set_one_hot};
-use super::tenants::{core_first, layout};
+use super::dynamic;
+use super::root::matrices as matrices_of;
+use super::tenants::{core_first, layout, layout_weights};
+use super::walk::{Targets, Which};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
@@ -52,7 +55,8 @@ pub(super) fn compute(
     let averaged = r > 1;
     let single = [1.0];
     let weights: &[f64] = if averaged { casscf.weights() } else { &single };
-    let t = layout(dims, &space, &out.sets, out.atoms, weights)?;
+    let (laid, dynamic) = layout_weights(shared)?;
+    let t = layout(dims, &space, &out.sets, out.atoms, (&laid, dynamic))?;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let (m, n2, n_atom) = (n, n * n, dims.n_atom);
     let (m2, a2, a4) = (m * m, a * a, a.pow(4));
@@ -62,26 +66,21 @@ pub(super) fn compute(
     let manager = eri.fitted()?;
     let (h, c) = (part(h.h(), 0, n2), part(casscf.c(), 0, n * m));
     let roots = part(casscf.vectors(), 0, dim * r);
-    let CasscfDfHessianOutput {
-        terms,
-        w_pq,
-        densities,
-        fock: fock_x,
-        rhs_orbital,
-        rhs_ci,
-        rhs_theta,
-        hamiltonian,
-        root_rhs,
-        one_hot,
-        store: h_store,
-        partner: h_partner,
-        atoms: most,
-        sets: string_sets,
-    } = out;
-    let most = *most;
+    let most = out.atoms;
+    // A state average's root reads casscf_response's z, and with dynamic
+    // weights its mix v first.
+    let response = view.read_optional(CasscfResponseStep);
+    if averaged && response.is_none() {
+        return Err(Error::config(format!(
+            "the {} step: a state average's root reads casscf_response's z, which the \
+             plan does not hold",
+            CasscfDfHessianStep::NAME
+        )));
+    }
+    let mix = response.as_ref().filter(|_| dynamic).map(|r| r.mix());
 
     let integrals = scope!(info, "integrals");
-    let strings = (t.strings).carve(held.gpu(GPU0).stream(), string_sets, scratch)?;
+    let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
     let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
     let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
     let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
@@ -139,54 +138,45 @@ pub(super) fn compute(
         (&mut fock_scratch, h_energy),
         &mut matrices,
     )?;
-    // Root I's own at its one-hot weights, a state average's.
-    let (mut r_rdms, mut r_matrices, mut rt) = match t.root.map(|s| s.carve(scratch)) {
-        Some((rdms, matrices, rest)) => (Some(rdms), Some(matrices), Some(rest)),
-        None => (None, None, None),
+    // A state average's sets: root I's one-hot weights, or with dynamic
+    // weights every root's.
+    let (mut sets_t, mut rt) = match t.root.map(|s| s.carve(scratch)) {
+        Some((points, rest)) => (points, Some(rest)),
+        None => (Vec::new(), None),
     };
-    let root_matrices = match (&mut r_rdms, &mut r_matrices) {
-        (Some(rd), Some([inactive, active, generalized, gradient])) => {
-            rdm::rdm12(
-                held.gpu(GPU0),
-                sets,
-                CiLayout::Full,
-                &one_hot[..],
-                &roots,
-                &mut rd.gamma,
-                &mut rd.gamma2,
-                &mut rdm_scratch,
-            )?;
-            let mut matrices = Matrices {
-                inactive: part_mut(inactive, 0, m2),
-                active: part_mut(active, 0, m2),
-                generalized: part_mut(generalized, 0, m2),
-                gradient: part_mut(gradient, 0, count),
-            };
-            fock::build(
-                manager,
-                (&dims.eri, basis),
-                held,
-                (h, c, m),
-                (nc, a),
-                (e_core, &into),
-                (part(&rd.gamma, 0, a2), part(&rd.gamma2, 0, a4)),
-                (&mut fock_scratch, h_energy),
-                &mut matrices,
-            )?;
-            Some(matrices)
-        }
-        _ => None,
-    };
-    // The root's γ and Γ on the host: one root's, or root I's.
+    if let Some(rt) = &mut rt {
+        let _ = rt.points(
+            manager,
+            (&dims.eri, basis),
+            held,
+            (h, c, (nc, a), count),
+            (e_core, &into),
+            (sets, &roots),
+            (&out.one_hot[..], mix),
+            (&mut rdm_scratch, &mut fock_scratch, h_energy),
+            &mut sets_t,
+        )?;
+    }
+    // The root's γ and Γ on the host: one root's, root I's, or with
+    // dynamic weights the mix's, summed from every root's.
     let on = held.gpu(GPU0).stream();
-    let (from, from2) = match &r_rdms {
-        Some(rd) => (part(&rd.gamma, 0, a2), part(&rd.gamma2, 0, a4)),
+    let (from, from2) = match sets_t.last() {
+        Some(p) => (part(&p.gamma, 0, a2), part(&p.gamma2, 0, a4)),
         None => (part(&gamma, 0, a2), part(&gamma2, 0, a4)),
     };
     let reads = on
         .download(scratch.pinned(GPU0, t.h_gamma), &from)?
         .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &from2)?)?;
-    let (h_gamma, h_gamma2) = turn_read!(reads)?;
+    let (mut h_gamma, mut h_gamma2) = turn_read!(reads)?;
+    if let (Some(rt), Some(v)) = (&mut rt, mix) {
+        dynamic::mix_rdms(
+            &mut rt.h_rdms,
+            held,
+            &sets_t,
+            v,
+            (&mut h_gamma, &mut h_gamma2),
+        )?;
+    }
     // M¹ and every coordinate's S^x: hessian_shell's store, or built
     // here past its host cap, where it holds M¹ alone.
     let store = view.read(HessianShellStep);
@@ -229,22 +219,41 @@ pub(super) fn compute(
         roots,
         weights,
     };
-    let point_root = match (&r_rdms, &root_matrices) {
-        (Some(rd), Some(fock)) => Some(Point {
-            c,
-            h,
-            fock,
-            integrals,
-            rdms: (part(&rd.gamma, 0, a2), part(&rd.gamma2, 0, a4)),
-            roots,
-            weights: &one_hot[..],
-        }),
-        _ => None,
+    // Each run's point and where it writes (the `walk` module's).
+    let (set_weights, run_scratch): (&[f64], (&mut [f64], &mut [f64])) = match &mut rt {
+        Some(rt) => (
+            &rt.h_weights[..],
+            (&mut rt.h_fock[..], &mut rt.h_hamiltonian[..]),
+        ),
+        None => (&[], (&mut [], &mut [])),
     };
-    let theta = rhs_theta.len() / (3 * n_atom);
-    let root_theta = root_rhs[2].len() / (3 * n_atom);
+    let sets_m: Vec<_> = (sets_t.iter_mut())
+        .map(|p| {
+            (
+                matrices_of(&mut p.matrices, (m, count)),
+                &p.gamma,
+                &p.gamma2,
+            )
+        })
+        .collect();
+    let one_hot = |k: usize| Point {
+        c,
+        h,
+        fock: &sets_m[k].0,
+        integrals,
+        rdms: (part(sets_m[k].1, 0, a2), part(sets_m[k].2, 0, a4)),
+        roots,
+        weights: &set_weights[k * r..(k + 1) * r],
+    };
+    let hot: Vec<Point> = (0..sets_m.len()).map(one_hot).collect();
+    let runs: Vec<(Which, &Point)> = match (averaged, dynamic) {
+        (false, _) => Vec::from([(Which::Single, &point)]),
+        (true, false) => Vec::from([(Which::Average, &point), (Which::Root, &hot[0])]),
+        (true, true) => (0..r).map(|s| (Which::OneHot(s), &hot[s])).collect(),
+    };
     let mut sigma = t.sigma.carve(scratch, GPU0);
     let mut run = t.derivative.carve(scratch);
+    let mut targets = Targets::new(out, run_scratch, 3 * n_atom);
     for first in (0..n_atom).step_by(most) {
         let atoms = first..(first + most).min(n_atom);
         let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
@@ -256,53 +265,34 @@ pub(super) fn compute(
             pool.install(|| core_first(shared, (&store, charges.as_deref()), &atoms, (hx, vx)));
             &h_hx[..w * n2]
         };
-        let ao = (&h_sx[x0 * n2..x1 * n2], hx);
-        // The average's: the CP right-hand sides; one root's F^[x].
-        let average_fock = match &mut rt {
-            Some(rt) => &mut rt.h_fock[..w * m2],
-            None => &mut fock_x[x0 * m2..x1 * m2],
-        };
-        run.run(
-            manager,
-            (&dims.eri, (basis, aux)),
-            held,
-            (&mut sigma, sets),
-            atoms.clone(),
-            ao,
-            part(&m1, 0, 3 * q * q),
-            &point,
-            &mut Stacks {
-                fock: average_fock,
-                rhs_orbital: &mut rhs_orbital[x0 * count..x1 * count],
-                rhs_ci: &mut rhs_ci[x0 * dim * r..x1 * dim * r],
-                rhs_theta: &mut rhs_theta[x0 * theta..x1 * theta],
-                hamiltonian: &mut hamiltonian[x0 * r * r..x1 * r * r],
-            },
-        )?;
-        // Root I's at its one-hot weights: F^[x]_I and its own.
-        if let (Some(rt), Some(point_root)) = (&mut rt, &point_root) {
-            let [orbital, ci, theta_rows] = &mut *root_rhs;
+        for (which, at) in &runs {
             run.run(
                 manager,
                 (&dims.eri, (basis, aux)),
                 held,
                 (&mut sigma, sets),
-                atoms,
-                ao,
+                atoms.clone(),
+                (&h_sx[x0 * n2..x1 * n2], hx),
                 part(&m1, 0, 3 * q * q),
-                point_root,
-                &mut Stacks {
-                    fock: &mut fock_x[x0 * m2..x1 * m2],
-                    rhs_orbital: &mut orbital[x0 * count..x1 * count],
-                    rhs_ci: &mut ci[x0 * dim * r..x1 * dim * r],
-                    rhs_theta: &mut theta_rows[x0 * root_theta..x1 * root_theta],
-                    hamiltonian: &mut rt.h_hamiltonian[..w * r * r],
-                },
+                at,
+                &mut targets.stacks(*which, &(x0..x1), (m2, r * r)),
             )?;
         }
     }
     drop(walk);
-
+    if let (Some(rt), Some(v)) = (&rt, mix) {
+        let g = rt.h_gradients.as_deref().unwrap_or_default();
+        dynamic::combine(out, shared, (casscf.weights(), v, casscf.energies()), g)?;
+    }
+    let CasscfDfHessianOutput {
+        terms,
+        w_pq,
+        densities,
+        fock: fock_x,
+        store: h_store,
+        partner: h_partner,
+        ..
+    } = out;
     let x2 = 9 * n_atom * n_atom;
     let mut chunks = terms.chunks_exact_mut(x2);
     let mut piece = || chunks.next().unwrap_or_default();
@@ -360,13 +350,9 @@ pub(super) fn compute(
     // A state average's root: z in the operator's layout, then z_c's
     // transition densities, the connection at root I's and z_c's, and
     // z_o's pass with them as its base.
-    let response = view.read_optional(CasscfResponseStep).ok_or_else(|| {
-        Error::config(format!(
-            "the {} step: a state average's root reads casscf_response's z, which the \
-             plan does not hold",
-            CasscfDfHessianStep::NAME
-        ))
-    })?;
+    let Some(response) = &response else {
+        return Ok(());
+    };
     rt.passes(
         manager,
         (&dims.eri, (basis, aux)),
@@ -375,7 +361,7 @@ pub(super) fn compute(
         (&h_sx, &h_hx, fit),
         &point,
         (e_core, &into),
-        (&response, (count, dim, r), (nc, a)),
+        (response, (count, dim, r), (nc, a)),
         (&h_gamma, &h_gamma2, fock_x),
         (&mut explicit, &mut connection),
         (
