@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Check `docs/casscf_hessian.md`'s equations before they are built.
 
-Writes nothing. The DF-CASSCF nuclear Hessian of one root, assembled term
-by term as the page gives it, against a Richardson central difference
-(h = 1e-3 and 2e-3 bohr, fourth order) of this script's own analytic
-relaxed gradient, re-solved at every displaced geometry.
+Writes nothing but with `--fixture` (below). The DF-CASSCF nuclear
+Hessian of one root, assembled term by term as the page gives it, against
+a Richardson central difference (h = 1e-3 and 2e-3 bohr, fourth order) of
+this script's own analytic relaxed gradient, re-solved at every displaced
+geometry.
 
 The energy, the parameters and the integrals are
 `cpp-final:tools/emit/casscf_hessian_reference.py`'s (the C++ tree's
@@ -63,11 +64,21 @@ same terms); STO-3G keeps the whole run near ten minutes.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_hessian_prototype.py
+
+With `--fixture` it checks nothing past the analytic assembly and writes
+`mcscf/gpu/tests/data/dw_casscf_hessian_corrections.json` (FIXTURE): the
+dynamic cases' per-root scalars and the W' and W'' terms they assemble to,
+which fb-mcscf's `dynamic_hessian` is held to (the same arithmetic), in
+about ten seconds:
+
+    OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
+        tools/emit/casscf_hessian_prototype.py --fixture
 """
 
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import sys
 import time
@@ -99,6 +110,12 @@ FORMALDEHYDE_SKEW = [
     ("H", (-0.31, -1.81, -1.02)),
 ]
 AUX = "../aux_basis/cc-pVDZ-JKFIT.json"
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "mcscf/gpu/tests/data/dw_casscf_hessian_corrections.json"
+FIXTURE_COMMAND = (
+    "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
+    "tools/emit/casscf_hessian_prototype.py --fixture"
+)
 
 WATER = {"atoms": WATER_STRETCHED, "basis": "6-31g.json", "ncas": 4, "nelecas": (2, 2)}
 H2CO = {
@@ -1330,7 +1347,10 @@ def solve_case(case):
     return geom, model, solver, ref
 
 
-def case_run(case):
+def case_run(case, fixture=None):
+    """Assemble and check `case`; with a `fixture` list, a dynamic case's
+    per-root scalars and correction terms are appended to it and nothing
+    past the assembly is checked."""
     t0 = time.time()
     geom, model, solver, ref = solve_case(case)
     n, nroots = geom.n, model.nroots
@@ -1486,9 +1506,97 @@ def case_run(case):
             f"  root {root}: analytic in {time.time() - t1:.0f} s, u {np.round(u, 6)}"
         )
         results[root] = (hess, elim, fixed if solver.beta else None)
+        if fixture is not None and solver.beta is not None:
+            fixture.append(
+                fixture_record(
+                    case,
+                    (energies, w, root, u),
+                    (w1, w2, av, e1, zgx, lg, lhz),
+                    (lxy_fixed_free(w1, w2, av, e1, zgx), fixed),
+                )
+            )
+    if fixture is not None:
+        print(f"  {case['name']} assembled in {time.time() - t0:.0f} s", flush=True)
+        return ok
     ok &= check_roots(solver, ref, a, results)
     print(f"  {case['name']} done in {time.time() - t0:.0f} s", flush=True)
     return ok
+
+
+def lxy_fixed_free(w1, w2, av, e1, zgx):
+    """L_xy's W' and W'' terms alone, as case_run adds them."""
+    wp = np.einsum("rs,sx,ry->xy", w1, e1, zgx) + np.einsum("rs,sy,rx->xy", w1, e1, zgx)
+    return wp, np.einsum("rst,r,sx,ty->xy", w2, av, e1, e1)
+
+
+def fixture_record(case, point, per_root, assembled):
+    """One root's fixture: the per-root scalars the corrections take, the
+    right-hand side's coefficients and the W' and W'' terms of the Hessian,
+    each L_xy's, (L_xl lambda) + its transpose's and lambda^T L_ll lambda's
+    as case_run adds them, summed."""
+    energies, w, root, u = point
+    w1, w2, av, e1, zgx, lg, lhz = per_root
+    (lxy_wp, lxy_wpp), fixed = assembled
+    # (L_xl lambda) from L_xl's W' and W'' parts, as case_run's einsums.
+    mixed_wp = np.einsum("rs,sx,yr->xy", w1, e1, lhz) + np.einsum(
+        "rs,rx,ys->xy", w1, zgx, lg
+    )
+    mixed_wpp = np.einsum("rst,r,sx,yt->xy", w2, av, e1, lg)
+    lll_wp = np.einsum("rs,xs,yr->xy", w1, lg, lhz) + np.einsum(
+        "rs,ys,xr->xy", w1, lg, lhz
+    )
+    lll_wpp = np.einsum("rst,r,xs,yt->xy", w2, av, lg, lg)
+    w_prime = lxy_wp + mixed_wp + mixed_wp.T + lll_wp
+    w_double_prime = lxy_wpp + mixed_wpp + mixed_wpp.T + lll_wpp
+
+    def rows(a):
+        return np.asarray(a).tolist()
+
+    return {
+        "name": case["name"],
+        "beta": case["beta"],
+        "root": int(root),
+        "energies": rows(energies),
+        "weights": rows(w),
+        "jacobian": rows(w1),
+        "second_derivative": rows(w2),
+        "u": rows(u),
+        "energy_x": rows(e1),
+        "z_g": rows(av),
+        "z_g_x": rows(zgx),
+        "g_lambda": rows(lg.T),
+        "z_h_lambda": rows(lhz.T),
+        "rhs": rows(w1 @ e1),
+        "w_prime": rows(w_prime),
+        "w_double_prime": rows(w_double_prime),
+        "fixed": rows(fixed),
+    }
+
+
+def write_fixture():
+    """The dynamic cases' fixture (FIXTURE), assembled and not checked."""
+    records = []
+    for case in CASES:
+        if "beta" in case:
+            case_run(case, records)
+    doc = {
+        "description": "Per-root inputs of the dynamically weighted Hessian's "
+        "W' and W'' corrections and the terms the dense prototype assembles "
+        "from them: the skew H2CO SA-2 CAS(4,3), STO-3G over cc-pVDZ-JKFIT, "
+        "root 0 at sech^2 weights, beta 3 and 10 per hartree. Perturbations "
+        "x are the 3 n_atom coordinates then the three field components. "
+        "Arrays [r][x] per root, [x][y] per pair of perturbations, "
+        "jacobian [r][s] = dw_r/dE_s, second_derivative [r][s][t]. Hartree, "
+        "bohr, atomic units of field.",
+        "provenance": {
+            "pyscf": __import__("pyscf").__version__,
+            "numpy": np.__version__,
+            "command": FIXTURE_COMMAND,
+        },
+        "cases": records,
+    }
+    FIXTURE.write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {FIXTURE.relative_to(ROOT)}")
 
 
 def fixed_weight_hessian(ref, model, wd, gx, e2, a, root, n):
@@ -1622,6 +1730,10 @@ def main():
     lib.num_threads(1)
     t0 = time.time()
     names = sys.argv[1:]
+    if names == ["--fixture"]:
+        write_fixture()
+        print(f"wall {time.time() - t0:.0f} s")
+        return
     ok = True
     for case in CASES:
         if names and case["name"] not in names:

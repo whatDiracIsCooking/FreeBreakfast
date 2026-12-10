@@ -16,7 +16,8 @@
 //! over that Hessian, the Z-vector, and the Hessian's CP columns in one
 //! block solve ([`zvector`]), and with dynamic weights
 //! every root's and the correction their response adds to a functional's
-//! mix ([`dynamic_response`]), and a state average's parameter third
+//! mix ([`dynamic_response`]), and the W′ and W″ terms they add to a
+//! root's Hessian, host arithmetic ([`dynamic_hessian`]), and a state average's parameter third
 //! derivative along a fixed z as an action ([`third_derivative`]), and the
 //! eliminated pairs of its roots, their couplings and each root's term
 //! ([`root_rotation`]). The
@@ -40,6 +41,7 @@
 
 pub mod casci;
 pub mod derivative;
+pub mod dynamic_hessian;
 pub mod dynamic_response;
 pub mod dynamic_weights;
 pub mod exy;

@@ -227,7 +227,11 @@ emit/casscf_hessian_prototype.py
                   weights with rotating and eliminated pairs, dynamic
                   weights) over PySCF's derivative integrals against a
                   Richardson difference of its own analytic gradient.
-                  Exits non-zero past a bar. Needs PySCF.
+                  Exits non-zero past a bar. With --fixture, checks
+                  nothing past the assembly and writes
+                  mcscf/gpu/tests/data/dw_casscf_hessian_corrections.json,
+                  the dynamic cases' per-root scalars and W' and W''
+                  terms. Needs PySCF.
 emit/accd_reference.py
                   Write stamps/tests/data/accd_selection.json: the retired
                   Python tool's uncontracted acCD pivots for C/cc-pVTZ and
