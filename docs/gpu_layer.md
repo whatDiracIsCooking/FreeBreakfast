@@ -111,7 +111,7 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 18, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 19, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
@@ -124,7 +124,9 @@ library, then as the Jacobi eigensolve joined, then as the DIIS solve came
 back with the EDIIS solve and blend, its library folded in, then as the
 columns' sign convention joined, then as the permute-add and the
 amplitudes' two divisions came from the coupled-cluster library,
-`fb_recipes_permute`, `fb_recipes_divide_t1` and `fb_recipes_divide_t2`;
+`fb_recipes_permute`, `fb_recipes_divide_t1` and `fb_recipes_divide_t2`,
+then as the nonsymmetric eigensolve and its workspace query joined,
+`fb_hessenberg_qr` and `fb_hessenberg_qr_workspace_bytes`;
 `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
 `FB_MP2_ABI_VERSION` is 3, the pair energies' launcher,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
@@ -596,7 +598,8 @@ takes four `n_rec`-long arrays. The sizes are correct and unenforced, which is
 the footprint problem the programming model names, one level down.
 
 **Every forked launcher that takes scratch gets a query,
-`fb_<launcher>_workspace_bytes(dims)`.** None forked so far takes scratch.
+`fb_<launcher>_workspace_bytes(dims)`.** None forked so far takes scratch;
+the first launcher with a query is the workspace's own `fb_hessenberg_qr`.
 The query is a plain host function in the same header, pure in its
 dimensions, and it returns the bytes of one buffer the wrapper partitions
 internally, with each piece aligned as the kernel
@@ -1232,10 +1235,12 @@ load-time setting of rocBLAS's hipBLASLt routing, queried by
 `libfb_recipes_kernels.so` (the inverse square root, the
 triangle mirror, the Cholesky diagonal tile, the
 triangular solve's diagonal block, the Jacobi eigensolve of a small
-symmetric matrix, the sign convention of its columns, the precision
+symmetric matrix, the nonsymmetric eigensolve and its workspace query,
+the sign convention of its columns, the precision
 casts and the mixed-precision axpy:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
+`fb_hessenberg_qr`, `fb_hessenberg_qr_workspace_bytes`,
 `fb_orient_columns`, `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
 `fb_cast_f16_f64` and `fb_axpy_f32_f64`, the bordered DIIS solve and
 the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`, and the
