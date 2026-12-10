@@ -198,3 +198,114 @@ read):
 | 2 on the fp32 triangle | 1.14 GB | `(n_vir n_occ)²`, `N⁴` | 16.1 GB |
 | 2 on the store | nothing new | the store's, `N³` | nothing new |
 | 4 over any of them | + the `n_aux²` Woodbury factor, 14 MB | `N²` | 52 MB |
+
+## Harness
+
+The crate here (#3189, `Cargo.toml`, `build.rs`, `src/`) is the device
+harness every prototype of the milestone is timed in: the DF-RHF Hessian's
+CPHF alone, on one GPU, with today's products, on the tree's own crates
+(`fb-core-gpu`, `fb-integrals`, `fb-integrals-host`, `fb-scf`, `fb-io`,
+`fb-basis`; none of them changed). It is a cargo package outside the
+workspace, built by hand.
+
+**What it runs.** `harness RUN_DIR XYZ` reads a `free-breakfast` run's
+files: the SCF's `orbitals.npy` and `orbital_energies.npy` (the files
+`[scf] load` reads) and `hessian_response`'s `cphf_right_hand_side.npy`,
+the step's own B, every nuclear coordinate's column (`[scf.response]
+write = true`). It forms the dipole's three columns as the step does,
+`M_c,vo = C_vᵀ μ_c C_o` about the origin, on the host. It then runs a bus
+of two steps on the tree's flow (`src/run.rs`): `eri`, the manager and B
+built from the host metric at the binary's `[eri]` defaults (screen
+1e-12, ring 2, `mem_per_gpu` unset), and `cphf`, which builds the MO store
+(`EriManager::mo_store`, as the `mo_store` step does), the explicit
+triangle where asked (`EriManager::orbital_hessian`), times the card's
+gemms, and solves every column at once with each product asked.
+
+- **The seam** (`src/operator.rs`): an operator is one trait,
+  `apply(held, input, m, fp32, output)`, `output = M input` over `m`
+  columns in the precision asked. Today's two are `MoStore`
+  (`EriManager::mo_rotation_product`, `hessian_response`'s default) and
+  `Triangle` (`EriManager::orbital_hessian_product`, `[scf.response]
+  explicit_orbital_hessian`). A prototype adds its own beside them.
+- **The solver** (`src/pcg.rs`): a copy of `fb_recipes`' lockstep PCG's
+  recurrence (`recipes/gpu/src/pcg.rs`), turn for turn on gpu0: from
+  `U = 0`, the preconditioner `fb_scf::gaps`' floored `(ε_a − ε_i)⁻¹`,
+  Fletcher-Reeves β, a column stopping once its recurrence residual is at
+  or under the tolerance, the fp32 phase and its fp64 restart under
+  `--fp32` (`[eri] fp32_copy`'s), and one closing fp64 product for the
+  true residuals. It is copied rather than called so that #3190 can
+  replace the loop, and so that it counts the product-columns.
+- **What it reports**, a row a product: the sweeps; the fp64 and the fp32
+  product-columns a column (every active column of every sweep, the
+  restart's and the closing true residuals', as the probe counts them);
+  the largest true residual `‖M U − B‖`; and the `cphf` time, from the
+  solve's first enqueue to the true residuals' read, the MO store's and
+  the triangle's builds apart. Beside them, the card's fp64 and fp32 gemm
+  rates, `C = A A` at `n_ao × n_ao`, the mean of ten calls after one
+  untimed, so a time reads on another card; the step's own sweeps from
+  `hessian_response.json`; and, with both products, their U's largest
+  column difference against `2 τ / λ_min`, `λ_min` the smallest
+  `ε_a − ε_i` (two solves stopped at one residual differ by at most that).
+  It exits 1 when a largest true residual is above the tolerance or the U
+  difference is past the bound.
+
+All the columns run as one block. `hessian_response` solves a batch of
+atoms at a time, the dipole's columns in the last, and reports the most
+sweeps a batch took; at fp64 each column's recurrence reads no other
+column's, so the most over one block is the same count.
+
+**Build and run** (CUDA; the CMake build first, from the repository
+root, then the run that writes the files, then the harness):
+
+```bash
+cmake --preset cuda && cmake --build build-cuda
+cargo build --release --locked -p fb-steps
+cd experimental/optimize_nuclear_hessian
+../../target/release/free-breakfast gly5.toml          # writes .run/gly5
+cargo build --release
+./target/release/harness .run/gly5 ../../tests/data/gly5.xyz
+```
+
+`benzene.toml` and `gly5.toml` are the two runs: the binary's defaults (the
+CPHF at 1e-6 over the MO store's product) with `[scf.response] write`.
+`build.rs` gives the binary an rpath to WarpWraps' C ABI directory and to
+each `<build>/<module>/kernels` (a dependency's rpath reaches its own
+targets alone); `FB_RUST_BUILD_DIR` points it at another CMake build than
+`build-cuda`. Options: `--product store|triangle|both` (both),
+`--tolerance` (1e-6), `--max-iterations` (100), `--fp32`,
+`--coordinates-only` (no dipole columns), `--check` (each product applied
+to the step's own U, `orbital_response.npy`, against B: `‖M U − B‖` at the
+step's tolerance says the harness's operator is the step's), `--basis`,
+`--aux`; `HARNESS_MEM_PER_GPU` sets the manager's `[eri] mem_per_gpu`,
+unset as the binary's default. `orbitals.npy` holds C with the AO index
+slowest, `[μ][p]`; the harness turns it column-major, as the manager
+takes it.
+
+**The baseline rows**, one run each on the RTX 3080 (CUDA, one card, held
+by `devtools/lib.sh`'s `with_gpu_card cuda`, no other process on it before
+or after), at the binary's defaults: tolerance 1e-6, fp32 sweeps off
+(`[eri] fp32_copy` is off by default), every nuclear coordinate's column
+and the dipole's three, as `hessian_response` solves them. The card's
+gemm rates at the run's `n_ao`: benzene (114) fp64 21 GFLOP/s, fp32 448
+GFLOP/s, latency-bound at that size; gly5 (379) fp64 217 GFLOP/s, fp32
+7037 GFLOP/s. A product-column count is a column's share of every
+product-column the solve asked, the closing true residuals' among them.
+
+| Molecule | Product | Columns | Sweeps (`hessian_response`'s) | fp64 product-columns a column | fp32 product-columns a column | Largest true residual | `cphf` (s) | Build (s) |
+|---|---|---|---|---|---|---|---|---|
+| benzene | MO store (`mo_rotation_product`) | 39 | 12 (12) | 10.72 | 0.00 | 9.06e-7 | 1.44 | 0.03 |
+| benzene | triangle (`orbital_hessian_product`) | 39 | 12 (12) | 10.72 | 0.00 | 9.06e-7 | 0.06 | 0.09 |
+| gly5 | MO store (`mo_rotation_product`) | 117 | 16 (16) | 12.70 | 0.00 | 9.90e-7 | 200.3 | 1.82 |
+| gly5 | triangle (`orbital_hessian_product`) | 117 | 16 (16) | 12.70 | 0.00 | 9.90e-7 | 8.64 | 17.8 |
+
+The build is the MO store's (`EriManager::mo_store`) for its row, and the
+triangle's (`EriManager::orbital_hessian`, over the store) for its; B's
+build is in neither. The sweeps and product-columns are the probe's
+"baseline, the dipole's columns too" rows' (12 and 10.72 on benzene, 16
+and 12.70 on gly5), and their largest true residuals too. The issue's 18
+on benzene is `docs/hessian.md`'s figure at the old 1e-10 tolerance
+("Probe"). The two products' U agree to 1.2e-14 on benzene and 2.4e-14
+on gly5, against `2 τ / λ_min` = 4.2e-6 (λ_min 0.472 and 0.476 hartree).
+On gly5 the triangle's solve is 23× faster than the store's, and its
+build plus solve (26.5 s) 7.6× faster, at 2.29 GB of host heap for the
+triangle; this is the baseline #3190's operator is timed against.

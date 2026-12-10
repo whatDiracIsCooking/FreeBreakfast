@@ -1,0 +1,22 @@
+# The run that feeds the harness on benzene: the closed-shell DF-RHF Hessian in
+# cc-pVDZ over cc-pVDZ-JKFIT at the binary's defaults (the CPHF at 1e-6 by
+# the MO store's product), writing the SCF's files and hessian_response's:
+# orbitals.npy, orbital_energies.npy, cphf_right_hand_side.npy and
+# hessian_response.json, whose sweeps the harness's baseline must equal.
+output = ".run/benzene"  # relative to this file; refused if it exists
+
+[molecule]
+xyz = "../../tests/data/benzene.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]
+
+[scf.response]
+write = true
+
+[hessian]
