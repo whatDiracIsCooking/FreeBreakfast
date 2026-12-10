@@ -15,7 +15,7 @@ use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
 
 use super::tenants::{atoms, layout_weights};
-use super::woodbury;
+use super::{mix, woodbury};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
@@ -31,7 +31,8 @@ use crate::steps::selection::{Space, StringSpans};
 /// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s
 /// host ends, the sigma's staging and H's host (its diagonal at its
 /// head), then theirs; at a state average's root, [`SaSpans`] past them,
-/// and with dynamic weights the Woodbury step's ([`woodbury::Spans`]).
+/// and with dynamic weights the Woodbury step's ([`woodbury::Spans`]) and
+/// the mix's ([`mix::Spans`]).
 pub(super) struct CpTenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -60,6 +61,8 @@ pub(super) struct CpTenants {
     pub(super) root: Option<SaSpans>,
     /// The Woodbury step's, with dynamic weights; none at fixed.
     pub(super) dynamic: Option<woodbury::Spans>,
+    /// The mix's, with dynamic weights; none at fixed.
+    pub(super) mix: Option<mix::Spans>,
 }
 
 /// A state average's root's tenants past [`CpTenants`]' own
@@ -100,7 +103,7 @@ pub(super) struct SaSpans {
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past
 /// one root [`SaSpans`], its walk in runs of at most `most` atoms, and
-/// with `dynamic` weights [`woodbury::Spans`].
+/// with `dynamic` weights [`woodbury::Spans`] and [`mix::Spans`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -143,6 +146,14 @@ pub(super) fn cp_layout(
         (roots, k),
     );
     let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
+    let mix = dynamic.then(|| {
+        let pairs = rotating_pairs(weights).filter(|&p| p).count();
+        mix::Spans::new(
+            &mut pinned,
+            (count, roots * dim, pairs),
+            (3 * dims.n_atom, roots),
+        )
+    });
     let dynamic = dynamic
         .then(|| woodbury::Spans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
     let root = if roots > 1 {
@@ -223,6 +234,7 @@ pub(super) fn cp_layout(
         block,
         root,
         dynamic,
+        mix,
     })
 }
 

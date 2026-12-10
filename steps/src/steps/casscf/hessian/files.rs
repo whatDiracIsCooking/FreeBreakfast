@@ -10,6 +10,7 @@ use fb_core_gpu::budget::HeapSlab;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::mix::DYNAMIC_TERMS;
 use super::sa_response::RESPONSE_TERMS;
 use super::sum::CasscfHessianStep;
 use crate::bus::{Dims, Shared};
@@ -55,8 +56,8 @@ pub struct CasscfHessianResponseOutput {
 
 impl CasscfHessianResponseOutput {
     /// The response, `3 n_atom × 3 n_atom` at `x · 3 n_atom + y`: `E_xλ
-    /// λ^y` of one root, the four [`Self::terms`] summed of a state
-    /// average's, `lxlambda_lambda` with its transpose.
+    /// λ^y` of one root, the [`Self::terms`] summed of a state average's,
+    /// `lxlambda_lambda` with its transpose.
     #[must_use]
     pub fn response(&self) -> &[f64] {
         &self.response
@@ -66,10 +67,15 @@ impl CasscfHessianResponseOutput {
     /// [`Self::response`]: `lxlambda_lambda`, L_xλ λ^y; `root_hessian`,
     /// λ^x · ∇²E_I λ^y; `third`, λ^x · T(·, λ^y, z); `rotation`, the
     /// eliminated pairs' 2 ℋ^x_Is ℋ^y_Is / (E_I − E_s), zero when no pair
-    /// holding root I has equal weights. None for one root.
+    /// holding root I has equal weights. With dynamic weights the first
+    /// three are at the mix v = e_I + u and the dynamic z, `root_hessian`
+    /// λ^x · Σ_s v_s ∇²E_s λ^y and `rotation` zero (every pair rotates),
+    /// and two more follow: `dynamic_first`, H′, the W′ cross terms, and
+    /// `dynamic_second`, H″, the W″ term
+    /// ([`fb_mcscf::dynamic_hessian::corrections`]). None for one root.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.response.len().max(1);
-        RESPONSE_TERMS.into_iter().zip(self.terms.chunks_exact(len))
+        (RESPONSE_TERMS.into_iter().chain(DYNAMIC_TERMS)).zip(self.terms.chunks_exact(len))
     }
 
     /// λ_o, the packed pairs a column; λ_c, `dim × nroots` a column; and

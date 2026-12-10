@@ -39,6 +39,7 @@ pub mod df;
 mod dynamic;
 mod files;
 mod hessian_files;
+mod mix;
 pub mod response;
 mod root;
 mod sa_response;

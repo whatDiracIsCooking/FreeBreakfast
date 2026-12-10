@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::files::CasscfHessianResponseOutput;
+use super::mix::DYNAMIC_TERMS;
 use super::response::CasscfHessianResponseStep;
 use super::sa_response::RESPONSE_TERMS;
 use super::{CasscfDfHessianOutput, TERMS};
@@ -278,6 +279,7 @@ pub(super) fn response_files(
         let lambda_theta: HostArray<CasscfHessianResponseOutput> =
             (|o| &o.lambda_theta, |o| &mut o.lambda_theta);
         let terms: HostArray<CasscfHessianResponseOutput> = (|o| &o.terms, |o| &mut o.terms);
+        let named = RESPONSE_TERMS.len() + if dynamic { DYNAMIC_TERMS.len() } else { 0 };
         files.extend([
             File::host(
                 "casscf_lambda_theta.npy",
@@ -287,7 +289,7 @@ pub(super) fn response_files(
             ),
             File::host(
                 "casscf_response_terms.npy",
-                Vec::from([RESPONSE_TERMS.len(), n3, n3]),
+                Vec::from([named, n3, n3]),
                 true,
                 terms,
             ),

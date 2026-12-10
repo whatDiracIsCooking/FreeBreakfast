@@ -5,7 +5,9 @@
 //! and the response, `E_xλ λ^y` of one root, and of a state average's root
 //! `L_xλ Λ + (L_xλ Λ)ᵀ + Λᵀ ∇²E_I Λ + Λᵀ T(·, Λ, z) + ΔH_I` with its four
 //! terms by name (the `sa_response` module's), ΔH_I the pairs of equal
-//! weights' ("Root rotations").
+//! weights' ("Root rotations"); with dynamic weights those at the mix v
+//! and the dynamic z plus H′ and H″, two terms more (the `mix` module's,
+//! "Dynamic weights").
 //!
 //! **Its files** (the parent module's "Its files"), off by default:
 //! `casscf_hessian_response.json`, `rho` (the probe column's Rayleigh
@@ -16,7 +18,8 @@
 //! `casscf_lambda_ci.npy`, λ_c, `dim × nroots × 3 n_atom`, each Fortran;
 //! at a state average also `casscf_lambda_theta.npy`, Θ, the rotating
 //! pairs × `3 n_atom`, Fortran, and `casscf_response_terms.npy`, the four
-//! terms, `4 × 3 n_atom × 3 n_atom` in C order; with dynamic weights
+//! terms, `4 × 3 n_atom × 3 n_atom` in C order, six with dynamic weights;
+//! with dynamic weights
 //! (every pair rotating) also `casscf_g_lambda.npy`, each root's g_s·λ^x,
 //! `nroots × 3 n_atom`, Fortran. A load
 //! needs `[casscf] load` from the same run, refused when the step is
@@ -36,6 +39,7 @@ use super::cp_body;
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianResponseOutput;
 use super::hessian_files::response_files;
+use super::mix::DYNAMIC_TERMS;
 use super::sa_response::RESPONSE_TERMS;
 use super::tenants::{atoms, layout_weights};
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -97,8 +101,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// λ (Θ's among it), the response, a state average's four terms,
-    /// with dynamic weights each root's g_s·λ^x, and the reports on the
+    /// λ (Θ's among it), the response, a state average's four terms (six
+    /// with dynamic weights), with dynamic weights each root's g_s·λ^x, and the reports on the
     /// heap. Its scratch on gpu0 (the `cp` module's
     /// layout at its batch of columns, a state average's root's past it),
     /// the files' staging, the manager's lock and every GPU's.
@@ -153,7 +157,11 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         let count = Pairs::new(dims.n_ao, space.n_core, space.n_act)?.count();
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
-        let terms = if r > 1 { RESPONSE_TERMS.len() } else { 0 };
+        let terms = match (r > 1, dynamic) {
+            (true, true) => RESPONSE_TERMS.len() + DYNAMIC_TERMS.len(),
+            (true, false) => RESPONSE_TERMS.len(),
+            (false, _) => 0,
+        };
         Ok(CasscfHessianResponseOutput {
             lambda_orbital: budget.heap(n3 * count),
             lambda_ci: budget.heap(n3 * dim * r),
@@ -187,10 +195,13 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// λ_o; the response their sum, L_xλ Λ with its transpose. With dynamic
     /// weights the block solve's operator is `A + G W′ Gᵀ`, by Woodbury over
     /// `casscf_response`'s roots' g_r and z_r (the `woodbury` module's), and
-    /// each root's g_s·λ^x is formed; the terms are as at fixed weights, at
-    /// the converged ones. Its scopes `hessian`, `solve`, `response`, and at
-    /// a state average `root_hessian`, `integrals`, `third`, `lxl` and
-    /// `rotation`.
+    /// each root's g_s·λ^x is formed; the terms are at the mix v and the
+    /// dynamic z, L_xλ over the mix's right-hand sides and root I's Hessian
+    /// Σ_s v_s ∇²E_s, a one-hot pass a root over Λ and z, and H′ and H″
+    /// join them ([`fb_mcscf::dynamic_hessian::corrections`]). Its scopes
+    /// `hessian`, `solve`, `response`, and at a state average
+    /// `root_hessian`, `integrals`, `third`, `lxl` and `rotation`, with
+    /// dynamic weights `corrections`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', and
