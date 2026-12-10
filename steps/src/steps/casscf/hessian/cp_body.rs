@@ -1,0 +1,305 @@
+//! `casscf_hessian_response`'s body, its step's `compute`: in a module of
+//! its own beside the step, which would pass its length's cap with it.
+
+use fb_ci::rdm;
+use fb_ci::sigma::Layout as CiLayout;
+use fb_core::error_handling::{Error, Status};
+use fb_core_gpu::budget::Lease;
+use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::flow::{Held, Step, View};
+use fb_core_gpu::{scope, turn_read};
+use fb_integrals::df_eri::ActiveSpaceInto;
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::hessian::Hessian;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::sa_terms::Rhs;
+use fb_mcscf::zvector::{Lambda, response_tolerance_for};
+
+use super::cp::cp_layout;
+use super::df::CasscfDfHessianStep;
+use super::files::CasscfHessianResponseOutput;
+use super::response::CasscfHessianResponseStep;
+use super::sa_response::Columns;
+use super::tenants::atoms;
+use crate::bus::MainBus;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
+use crate::steps::casscf::gradient::space_of;
+use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::eri::EriStep;
+use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::{GPU0, aux_basis};
+
+/// The step's `compute` (its doc).
+#[allow(
+    clippy::too_many_lines,
+    reason = "the point's pieces, the solve, then a state average's root's terms"
+)]
+#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+pub(super) fn compute(
+    out: &mut CasscfHessianResponseOutput,
+    view: &View<'_, MainBus, CasscfHessianResponseStep>,
+    held: &mut Held<'_>,
+    scratch: &Lease<'_>,
+) -> Status {
+    let shared = view.shared();
+    let dims = &shared.dims;
+    let (space, _) = space_of(shared)?;
+    let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
+    let (eri, stacks) = (view.read(EriStep), view.read(CasscfDfHessianStep));
+    let one_hot = stacks.one_hot();
+    let r = one_hot.len();
+    let averaged = r > 1;
+    let single = [1.0];
+    let weights: &[f64] = if averaged { casscf.weights() } else { &single };
+    let mut t = cp_layout(
+        dims,
+        &space,
+        &out.sets,
+        weights,
+        (out.columns, atoms(shared)),
+    )?;
+    let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
+    let m = n;
+    let dim = out.sets.0.count() * out.sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let manager = eri.fitted()?;
+    let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
+    let vectors = part(casscf.vectors(), 0, dim * r);
+    let tolerance = shared.options::<CasscfStep>().response_tolerance;
+    let n3 = out.products.len();
+
+    let point = scope!(info, "hessian");
+    let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
+    let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+    let (mut sigma, mut response) = (
+        t.sigmas.0.carve(scratch, GPU0),
+        t.sigmas.1.carve(scratch, GPU0),
+    );
+    let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
+    let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
+    let mut into = ActiveSpaceInto {
+        h_eff: part_mut(&mut h_eff, 0, a * a),
+        eri: part_mut(&mut eri_act, 0, a.pow(4)),
+        ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
+        papa: part_mut(&mut papa, 0, m * m * a * a),
+    };
+    let mut slab = scratch.pinned(GPU0, t.h_slab);
+    let e_core = manager.active_space(
+        &dims.eri,
+        &shared.basis,
+        held,
+        (h, c, m),
+        (nc, a),
+        shared.e_nuc,
+        (&mut t.active_space.carve(scratch), &mut slab),
+        &mut into,
+    )?;
+    // H₀ into the sigma: (tu|vw) column-major is its row-major order,
+    // by its 8-fold symmetry, and h_eff is symmetric.
+    let on = held.gpu(GPU0).stream();
+    let reads = on
+        .download(scratch.pinned(GPU0, t.h_h_eff), &into.h_eff)?
+        .join(on.download(scratch.pinned(GPU0, t.h_eri), &into.eri)?)?;
+    let (h_h_eff, h_eri) = turn_read!(reads)?;
+    let staging = scratch.pinned(GPU0, t.h_sigma);
+    drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
+
+    let (mut gamma, mut gamma2) = (
+        scratch.device(GPU0, t.gamma),
+        scratch.device(GPU0, t.gamma2),
+    );
+    let [inactive, active, generalized, g_packed] =
+        t.matrices.map(|span| scratch.device(GPU0, span));
+    let (mut inactive, mut active, mut generalized, mut g_packed) =
+        (inactive, active, generalized, g_packed);
+    let mut rdm_scratch = scratch.device(GPU0, t.rdm);
+    let mut fock_scratch = scratch.device(GPU0, t.fock);
+    let mut h_energy = scratch.pinned(GPU0, t.h_energy);
+    let mut h_hessian = scratch.pinned(GPU0, t.h_hessian);
+    let mut store = scratch.device(GPU0, t.store);
+    let mut responding = t.response.carve(scratch);
+    let mut sa = t.root.take().map(|spans| spans.carve(scratch));
+    let mut block = t.block.carve(scratch);
+    let (rhs_orbital, rhs_ci, rhs_theta) =
+        (stacks.rhs_orbital(), stacks.rhs_ci(), stacks.rhs_theta());
+    drop(point);
+
+    // The average's point and the solve; at a state average's root then
+    // root I's RDMs and Fock, and its own parameter Hessian over Λ.
+    let x2 = out.response.len();
+    for (index, at) in [weights, one_hot].into_iter().enumerate() {
+        let solving = index == 0;
+        if !(solving || averaged) {
+            break;
+        }
+        let pass = if solving {
+            scope!(info, "solve")
+        } else {
+            scope!(info, "root_hessian")
+        };
+        rdm::rdm12(
+            held.gpu(GPU0),
+            strings,
+            CiLayout::Full,
+            at,
+            &vectors,
+            &mut gamma,
+            &mut gamma2,
+            &mut rdm_scratch,
+        )?;
+        let mut matrices = Matrices {
+            inactive: part_mut(&mut inactive, 0, m * m),
+            active: part_mut(&mut active, 0, m * m),
+            generalized: part_mut(&mut generalized, 0, m * m),
+            gradient: part_mut(&mut g_packed, 0, count),
+        };
+        (_, h_energy) = fock::build(
+            manager,
+            (&dims.eri, &shared.basis),
+            held,
+            (h, c, m),
+            (nc, a),
+            (e_core, &into),
+            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+            (&mut fock_scratch, h_energy),
+            &mut matrices,
+        )?;
+        let (hessian, host) = Hessian::new(
+            manager,
+            (&dims.eri, &shared.basis),
+            held,
+            (h, c, m),
+            (nc, a),
+            &into,
+            (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+            &matrices,
+            (&mut store, h_hessian),
+        )?;
+        let mut relaxed = RelaxedHessian::new(
+            hessian,
+            held,
+            (&sigma, &mut response),
+            strings,
+            (casscf.energies(), weights, part(&vectors, 0, dim * r)),
+            (
+                part(&matrices.inactive, 0, m * m),
+                part(&into.ppaa, 0, m * m * a * a),
+                part(&into.papa, 0, m * m * a * a),
+            ),
+            &mut responding,
+        )?
+        .response_tolerance(response_tolerance_for(tolerance));
+        if solving {
+            out.rho = block.solve(
+                held,
+                &mut relaxed,
+                (rhs_orbital, rhs_ci, rhs_theta),
+                &host[..count],
+                tolerance,
+                None,
+                &mut Lambda {
+                    orbital: &mut out.lambda_orbital,
+                    ci: &mut out.lambda_ci,
+                    theta: &mut out.lambda_theta,
+                    products: &mut out.products,
+                    residuals: &mut out.residuals,
+                },
+            )?;
+        } else if let Some(sa) = &mut sa {
+            let mut relaxed = relaxed.at_weights(one_hot);
+            let lambda = (
+                &out.lambda_orbital[..],
+                &out.lambda_ci[..],
+                &out.lambda_theta[..],
+            );
+            let columns = columns(lambda, (count, dim * r), n3);
+            sa.root_hessian(
+                held,
+                &mut relaxed,
+                (&columns, out.columns),
+                (weights, one_hot),
+                &mut out.terms[x2..2 * x2],
+            )?;
+        }
+        h_hessian = host;
+        drop(pass);
+    }
+
+    let Some(sa) = &mut sa else {
+        let _response = scope!("response");
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
+        for (at, e) in out.response.iter_mut().enumerate() {
+            let (x, y) = (at / n3, at % n3);
+            *e = dot(
+                &rhs_orbital[x * count..][..count],
+                &out.lambda_orbital[y * count..][..count],
+            ) + dot(&rhs_ci[x * dim..][..dim], &out.lambda_ci[y * dim..][..dim]);
+        }
+        return Ok(());
+    };
+
+    // A state average's root: L_xλ Λ and Λᵀ T(·, Λ, z) over the operator
+    // at casscf_response's z.
+    let z = view.read_optional(CasscfResponseStep).ok_or_else(|| {
+        Error::config(format!(
+            "the {} step: a state average's root reads casscf_response's z, which the \
+             plan does not hold",
+            CasscfHessianResponseStep::NAME
+        ))
+    })?;
+    let [orbital, ci, theta] = stacks.root_rhs();
+    let rhs = Rhs {
+        orbital,
+        ci,
+        theta,
+        weights: one_hot,
+    };
+    let aux = aux_basis::<CasscfHessianResponseStep>(shared)?;
+    let lambda = (
+        &out.lambda_orbital[..],
+        &out.lambda_ci[..],
+        &out.lambda_theta[..],
+    );
+    let columns = columns(lambda, (count, dim * r), n3);
+    let (lxl, rest) = out.terms.split_at_mut(x2);
+    sa.operator_terms(
+        manager,
+        (shared, (&dims.eri, (&shared.basis, aux))),
+        held,
+        (&view.read(HessianShellStep), &z),
+        (c, h, strings, part(&vectors, 0, dim * r), weights),
+        (&columns, out.columns),
+        &rhs,
+        (lxl, &mut rest[x2..]),
+    )?;
+    // The response: L_xλ Λ, its transpose, root I's and the third's.
+    let (lxl, root, third) = (
+        &out.terms[..x2],
+        &out.terms[x2..2 * x2],
+        &out.terms[2 * x2..],
+    );
+    for (at, e) in out.response.iter_mut().enumerate() {
+        let (x, y) = (at / n3, at % n3);
+        *e = lxl[at] + lxl[y * n3 + x] + root[at] + third[at];
+    }
+    Ok(())
+}
+
+/// Λ's `(λ_o, λ_c, Θ)` over `n3` columns, `(count, R L)` its orbital and
+/// CI parts' lengths a column.
+fn columns<'s>(
+    (orbital, ci, theta): (&'s [f64], &'s [f64], &'s [f64]),
+    (count, rows): (usize, usize),
+    n3: usize,
+) -> Columns<'s> {
+    Columns {
+        orbital,
+        ci,
+        theta,
+        count,
+        rows,
+        pairs: theta.len() / n3,
+    }
+}
