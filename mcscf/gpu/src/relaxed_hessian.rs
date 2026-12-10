@@ -33,7 +33,12 @@
 //!    tolerance of 1e-8 is the C++ tree's stop, 1e-8 of `‖P b_r‖` or
 //!    1e-12 of `‖b_r‖`, whichever is larger; a `P b_r` at or under 1e-12
 //!    of `‖b_r‖` is the rounding of b's part along the roots, and its
-//!    response is zero. The other roots' part is exact,
+//!    response is zero. While the block solve solves its columns
+//!    (`crate::zvector`, "The block solve") the stop is also at most its
+//!    room for the CI rows over `√R₊ ‖x‖`, R₊ the roots of weight: the
+//!    rows `P (H′(x) c_r + (H₀ − E_r) ‖x‖ δ_r)` are then off by at most
+//!    that room over every root, whatever the column's size, and a
+//!    `P b_r` already within the stop takes no solve. The other roots' part is exact,
 //!    `−(c_s · b_r) / (E_s − E_r) c_s`, left out for a gap under 1e-8
 //!    hartree: it is what makes H̃ the Hessian of `Σ_r w_r E_r` at unequal
 //!    weights, and it cancels at equal ones. A root of weight 0 takes no
@@ -356,6 +361,11 @@ pub struct RelaxedHessian<'a, 't> {
     at: &'a [f64],
     /// The CI response's stop ([`RelaxedHessian::response_tolerance`]).
     tolerance: f64,
+    /// The most a column's CI rows may be left off by its response,
+    /// absolute and over every root of weight, at the column's own size:
+    /// the block solve's room while it solves its columns
+    /// (`crate::zvector`, "The block solve"), unbounded otherwise.
+    pub(crate) bound: f64,
     /// The tenants, borrowed for the point and kept by the caller across
     /// points (a loop's macro iterations): F^I, ppaa and papa on their
     /// host ends, which [`RelaxedHessian::new`] reads them into.
@@ -443,6 +453,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             weights,
             at: weights,
             tolerance: TOLERANCE,
+            bound: f64::INFINITY,
             t,
         })
     }
@@ -924,7 +935,9 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         let (li, ri) = (l as i32, r as i32);
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
-        let tolerance = self.tolerance;
+        let (tolerance, bound) = (self.tolerance, self.bound);
+        // The roots that take a solve, whose CI rows share the bound.
+        let solving = self.at.iter().filter(|w| **w > 0.0).count() as f64;
         let Responding {
             c,
             b,
@@ -1076,11 +1089,19 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             .zero(&mut part_mut(delta, 0, l * vectors))?;
         for root in (0..r).filter(|&root| self.at[root] > 0.0) {
             let e_r = self.energies[root];
+            // The stop on P b̂'s rows, b̂ the column's unit direction's:
+            // `tolerance` of them, no tighter than rounding, and at most
+            // the root's share of the bound over the column's norm. The
+            // right-hand side is scaled so `tolerance` on it is that stop;
+            // one already within it takes no solve.
             let scale = |j: usize| {
                 let (whole, off) = (whole[j * r + root].sqrt(), off[j * r + root].sqrt());
-                match off <= ROUNDOFF * whole {
+                let stop = (tolerance * off)
+                    .max(ROUNDOFF * whole)
+                    .min(bound / (solving.sqrt() * norms[j]));
+                match off <= stop {
                     true => 0.0,
-                    false => 1.0 / off.max(ROUNDOFF / tolerance * whole),
+                    false => tolerance / stop,
                 }
             };
             if (0..k).any(|j| scale(j) > 0.0) {

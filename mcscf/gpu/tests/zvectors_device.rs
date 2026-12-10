@@ -20,6 +20,14 @@
 //!   singlet-space λ leaves out), every unreduced residual under 1e-8, and
 //!   the probe's ρ above 1e-3 (`cpp-final` measured 4.9e-3 at least,
 //!   against a bar near 1e-6).
+//! - **A large column** (#3462): three equal weights' right-hand sides
+//!   scaled thirty times, λ against the fixture's thirty times at the
+//!   same bars, and every unreduced residual under the tolerance itself:
+//!   the inner CI responses' error grows with the column unless H̃'s
+//!   products bound it at the column's size (`docs/casscf_hessian.md`,
+//!   "The bound on the response tolerance"). Thirty times puts λ_o's
+//!   largest at 12, a field column's size (#3443's 13.5); unbounded, the
+//!   first column's residual was 1.34e-10.
 //! - **The Θ rows at (0.5, 0.3, 0.2) by hand**: `Θ_sr = −(t_sr + c_s ·
 //!   H′(λ_o) c_r) / (E_s − E_r)`, t the fixture's `rhs_theta` over
 //!   `2 (w_r − w_s)`, the coupling from one coupled product at (λ_o, 0,
@@ -109,6 +117,8 @@ const CASES: [&str; 5] = [
 ];
 /// The case whose Θ is eliminated by hand.
 const BY_HAND: &str = "h2o_631g_sa3_unequal";
+/// The case whose columns are scaled, and by how much.
+const SCALED: (&str, f64) = ("h2o_631g_sa3", 30.0);
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -175,6 +185,8 @@ struct Case {
     ci: Option<Vec<f64>>,
     rhs: (Vec<f64>, Vec<f64>, Vec<f64>),
     want: Want,
+    /// Every unreduced residual's bar.
+    residual_bar: f64,
 }
 
 /// One molecule's cases.
@@ -257,9 +269,36 @@ fn water() -> Reference {
                     theta: theta("lambda_theta"),
                 },
                 weights,
+                residual_bar: RESIDUAL_BAR,
             }
         })
         .collect();
+    // The large columns: SCALED's.
+    let (name, scale) = SCALED;
+    let scaled_from = cases.iter().find(|c| c.name == name).expect("the case");
+    let times = |x: &Vec<f64>| x.iter().map(|v| scale * v).collect::<Vec<f64>>();
+    let Want::Fixture { orbital, ci, theta } = &scaled_from.want else {
+        unreachable!("a fixture case")
+    };
+    let scaled = Case {
+        name: format!("{name} ×{scale}"),
+        weights: scaled_from.weights.clone(),
+        energies: scaled_from.energies.clone(),
+        c: scaled_from.c.clone(),
+        ci: scaled_from.ci.clone(),
+        rhs: (
+            times(&scaled_from.rhs.0),
+            times(&scaled_from.rhs.1),
+            times(&scaled_from.rhs.2),
+        ),
+        want: Want::Fixture {
+            orbital: times(orbital),
+            ci: times(ci),
+            theta: theta.as_ref().map(times),
+        },
+        residual_bar: TOLERANCE,
+    };
+    cases.push(scaled);
     // The equal-weight pair's second root alone, at its orbitals, with the
     // first column of its orbital right-hand side.
     let pair = &cases[1];
@@ -276,6 +315,7 @@ fn water() -> Reference {
             Vec::new(),
         ),
         want: Want::Refused,
+        residual_bar: RESIDUAL_BAR,
     };
     cases.push(excited);
     Reference {
@@ -326,6 +366,7 @@ fn family() -> Reference {
                 Vec::new(),
             ),
             want: Want::Refused,
+            residual_bar: RESIDUAL_BAR,
         }],
     }
 }
@@ -1053,7 +1094,10 @@ fn check_all(plan: &Plan<Run>) {
         );
         assert!(got.rho > RHO_FLOOR, "{name}: ρ {:e}", got.rho);
         for (x, residual) in got.residuals.iter().enumerate() {
-            assert!(*residual < RESIDUAL_BAR, "{name} column {x}: {residual:e}");
+            assert!(
+                *residual < case.residual_bar,
+                "{name} column {x}: {residual:e}"
+            );
         }
         check(
             &format!("{name} λ_o"),

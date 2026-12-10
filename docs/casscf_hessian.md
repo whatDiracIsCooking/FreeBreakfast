@@ -317,13 +317,28 @@ H̃'s product), e_w the CI rows' own solve's (w's), e_δ the inner CI
 responses' left in λ_c = δ + w, and r_Θ the rotation rows', exact up to
 rounding (Θ is read off δ's part along the roots). Two solves each
 stopped at τ would let ‖r‖ reach √2 τ, and at a state average's root the
-CI rows' share sits near τ. Each stops at τ/2, so ‖r‖ ≤ τ while ‖e_δ‖ ≤ (√3 − 1) τ / 2, about 0.37 τ. e_δ is not
-bounded by τ beforehand: the inner solves stop on a unit right-hand side
-at `response_tolerance_for(τ)`, so it scales with the column. That room
-is what the device tests' gate on every column's unreduced residual
-checks, at one root and at a state average's. The same stops serve one
-root. With dynamic weights, the Woodbury correction is outside this
-bound.
+CI rows' share sits near τ. Each stops at τ/2, so ‖r‖ ≤ τ while
+‖e_δ‖ ≤ ε = (√3 − 1) τ / 2, about 0.37 τ:
+τ²/4 + (τ/2 + ε)² = τ².
+
+**e_δ is held to ε by construction, at the column's own size.** H̃'s
+product takes a column x along its unit direction x̂ and scales back by
+‖x‖, so root r's inner solve, stopped at `response_tolerance_for(τ)` of
+its right-hand side P b̂_r, b̂_r = H′(x̂) c_r, leaves the column's CI rows
+off by ‖x‖ times that stop: it grows with the column, and a column of
+norm 13.5 (a field's, #3443) spent more than the room. While the block
+solve solves its columns, each root's stop is therefore also at most
+ε / (√R₊ ‖x‖), R₊ the roots of weight, its right-hand side scaled so the
+solve's one tolerance is that stop. Then each root's rows are off by at
+most ε / √R₊ and ‖e_δ‖ ≤ ε whatever ‖x‖; the last product is at λ_o
+itself, and its δ is λ_c's. A column small enough keeps the relative
+stop, and the cost is inner sweeps on the large ones, not products of
+H̃. What is outside the construction is what is outside the stops of
+every `pcg` here: the recurrence's drift from the true residual, at
+rounding. The device tests' gate on every column's unreduced residual,
+at one root, at a state average's and on columns scaled thirty times,
+checks it. The same stops serve one root. With dynamic weights, the
+Woodbury correction is outside this bound.
 
 ### The dipole derivative
 

@@ -81,7 +81,10 @@
 //!    column, each column's products counted; λ_c and Θ off the last
 //!    product's δ per column ([`RelaxedHessian::delta`]). The halves are
 //!    what hold the unreduced residual, which adds the two in quadrature,
-//!    under `tolerance` at fixed weights (`UNREDUCED_SHARE`).
+//!    under `tolerance` at fixed weights (`UNREDUCED_SHARE`), with the
+//!    room they leave the inner CI responses' error, (√3 − 1) / 2 of
+//!    `tolerance`, the bound H̃'s products hold it to during this solve at
+//!    each column's own size (`INNER_SHARE`).
 //! 4. **Dynamic weights** ([`Dynamic`]): the operator is `A + G W′ Gᵀ`
 //!    and λ by Woodbury from the fixed-weight λ₀ above and the roots'
 //!    z_r = −Y_r = −A⁻¹ g_r the caller has: `(1 + M W′) β = Gᵀ λ₀`,
@@ -90,9 +93,9 @@
 //! 5. **The unreduced equations**, one coupled product at λ a batch (plus
 //!    `G W′ Gᵀ λ_o` with dynamic weights): each column's residual over
 //!    every row, the solve's coordinates, back in [`Lambda`]; above 1e-6
-//!    it is a `Divergence` naming the column. H̃'s inner CI solves stop
-//!    only to their tolerance, and their products' rows are what nothing
-//!    else checks.
+//!    it is a `Divergence` naming the column: an inner CI solve can stop
+//!    on a direction `H₀ − E_r` is not positive along, and the rows are
+//!    what nothing else checks.
 //!
 //! The CI rows' solve takes the coupled product at x_o = 0, whose orbital
 //! rows are H's product of zero, one J/K pass a sweep that the CI rows do
@@ -422,6 +425,11 @@ const UNREDUCED_CEILING: f64 = 1e-6;
 /// 0.37 t (`docs/casscf_hessian.md`, "The bound on the response
 /// tolerance").
 const UNREDUCED_SHARE: f64 = 0.5;
+/// That room for e_δ, `(√3 − 1) / 2` of t: H̃'s products bound each
+/// column's inner CI responses' error by it, at the column's own size,
+/// while the columns solve (`RelaxedHessian`'s bound), so it holds by
+/// construction for a column of any norm.
+const INNER_SHARE: f64 = 0.366_025_403_784_438_6;
 /// The probe's Rayleigh quotient at or under this share of max diag(H)
 /// calls H̃ singular: each product's CI response leaves H̃ known to about
 /// 1e-8 of ‖H‖ ≥ max diag(H) (`cpp-final:src/hessian`, "A
@@ -617,8 +625,10 @@ impl BlockTenants<'_> {
     /// built at, each positive, laid out for at least the layout's `k`
     /// columns, with `diagonal` H's diagonal over the pairs; each column's
     /// CI rows' solve and H̃'s to half `tolerance` on their true residuals,
-    /// so that at fixed weights its unreduced residual is under
-    /// `tolerance`, then checked on the unreduced equations. `rhs` is the
+    /// and H̃'s inner CI responses meanwhile to the room that leaves them,
+    /// (√3 − 1) / 2 of `tolerance` at the column's own size, so that at
+    /// fixed weights its unreduced residual is under `tolerance` for a
+    /// column of any norm, then checked on the unreduced equations. `rhs` is the
     /// energy's rows, as [`derivative::Stacks`](crate::derivative::Stacks)
     /// holds them, a column after another: over the pairs (`count`), each
     /// root's CI rows `2 w_r Q H^x c_r` off every root in the full layout
@@ -877,7 +887,9 @@ impl BlockTenants<'_> {
                 ni,
             )?;
 
-            // λ_o: H̃ λ_o = −b̃, each column's products counted.
+            // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
+            // products bounding e_δ meanwhile (the last one's δ is λ_c's).
+            relaxed.bound = INNER_SHARE * tolerance;
             let products = &mut into.products[start..start + kb];
             products.fill(0);
             let mut counted = |held: &mut Held<'_>,
@@ -891,7 +903,7 @@ impl BlockTenants<'_> {
                 }
                 relaxed.apply(held, block, input, output, fp32)
             };
-            solver.solve(
+            let solved = solver.solve(
                 held,
                 "the CP-CASSCF's columns",
                 (&part(minus, 0, nk), &*inverse),
@@ -899,7 +911,9 @@ impl BlockTenants<'_> {
                 (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
                 &mut residuals[..kb],
                 &mut counted,
-            )?;
+            );
+            relaxed.bound = f64::INFINITY;
+            solved?;
 
             // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:
             // the last product was at λ_o, every column.
