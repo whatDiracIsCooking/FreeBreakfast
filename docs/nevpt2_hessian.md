@@ -49,8 +49,9 @@ energy's and the gradient's modules do. The Hessian adds:
 
 - **`tangent`** (#3344, #3348): the builders' forward tangent along
   (ḣ, Ḃ, {ċ_r}) and, over a state average, a weight direction ẇ.
-- **`sc_hvp`** (#3345, #3349), **`pc_hvp`** (#3350, #3353) and **`qd_hvp`**
-  (#3354, #3357): the class walks' and the pair walks' second-order halves.
+- **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
+  #3353) and **`qd_hvp`** (#3354, #3357): the class walks' and the pair
+  walks' second-order halves.
 - **`hessian_product`** (#3355, #3358, #3359, #3362): the tangent of the
   adjoint at fixed z^c, one body for SC, PC and their QD forms.
 - **`hessian_tangents`** (#3351, #3356, #3364): the parameter responses
@@ -879,7 +880,9 @@ memory beside the budget's charge, all on CUDA on one card.
 | The fixed-weight references, carried | #3342 |
 | The dynamically weighted references | #3343 |
 | The builders' tangent | #3344 |
-| SC's second order: the slab classes and the empty perturbers | #3345 |
+| SC's second order: the fixed-multiplier product of Sijr, Srsi, Srs and Sij | #3345 |
+| SC's second order: Sijrs's product | #3457 |
+| SC's second order: the empty perturbers over every class, and the walk's per-direction report | #3458 |
 | `adjoint_xy`, the DF second derivative at an MO adjoint | #3346 |
 | The z terms at a caller's multipliers, one root included | #3347 |
 | The builders' tangent over a state average, with a weight tangent | #3348 |

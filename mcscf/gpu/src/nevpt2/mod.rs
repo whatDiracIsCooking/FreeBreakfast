@@ -39,6 +39,10 @@
 //!   and f's inactive blocks at a point and their forward tangent along
 //!   directions of (h, B, c), each term by its product rule and the RDMs
 //!   exactly, for the Hessian.
+//! - **Strongly contracted NEVPT2's second order** ([`sc_hvp`]): a class
+//!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
+//!   along a direction of its inputs, forward over the reverse pass at
+//!   fixed multipliers, for the Hessian.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
@@ -53,4 +57,5 @@ pub mod qd;
 pub mod qd_adjoint;
 pub mod sc;
 pub mod sc_adjoint;
+pub mod sc_hvp;
 pub mod tangent;
