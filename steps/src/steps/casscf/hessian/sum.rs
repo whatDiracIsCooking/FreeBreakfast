@@ -13,11 +13,12 @@
 //! `root`, `weights` (with dynamic weights the converged ones), of a
 //! state average `z` (`casscf_response`'s `products`, all of them, and
 //! largest true `residual`) and with dynamic weights
-//! `dynamic_weights_beta` and `mix` (v), and of one root
-//! `dipole_derivative` (`3 n_atom` rows of three, e), a load reads,
-//! refusing another root, count of roots, β or count of rows (a state
-//! average's root writes none yet, its `notice` naming the issues that
-//! add it), and
+//! `dynamic_weights_beta` and `mix` (v), and of one root and of a state
+//! average's root at distinct fixed weights `dipole_derivative` (`3
+//! n_atom` rows of three, e), a load reads, refusing another root, count
+//! of roots, β or count of rows (at a pair of equal weights or with
+//! dynamic weights none yet, its `notice` naming the issues that add
+//! it), and
 //! whose `cp` (the CP columns' `products`, all of them, largest unreduced
 //! `residual` and the probe's `rho`), `frequencies` and `terms` are a
 //! report's: a loaded step runs the harmonic analysis again on the total
@@ -68,7 +69,8 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// sum's asymmetry `max |H − Hᵀ|`, keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
 /// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does, with
-/// no intensities. Of one root it forms the dipole derivative
+/// no intensities. Of one root and of a state average's root at distinct
+/// fixed weights it forms the dipole derivative
 /// ([`CasscfHessianOutput::dipole_derivative`]); a load reads it. No
 /// nuclear gradient is formed, so the frequencies are written whether or
 /// not the geometry is stationary.
@@ -142,7 +144,8 @@ impl Step<MainBus> for CasscfHessianStep {
             energy: f64::NAN,
             gradient_norm: f64::NAN,
             cp: (0, f64::NAN, f64::NAN),
-            dipole_derivative: budget.heap(fields(roots) * x),
+            dipole_derivative: budget.heap(fields(&shared.config) * x),
+            field: fields(&shared.config) > 0,
         })
     }
 
@@ -321,10 +324,12 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
     Ok(())
 }
 
-/// Of one root the dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]):
-/// the dipole integrals' derivative at `casscf_df_hessian`'s D^AO on the
-/// host pool, its field connection, `casscf_hessian_response`'s field and
-/// the nuclei's charges; nothing past one root.
+/// The dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]),
+/// wherever the field runs ([`super::fields`]): the dipole integrals'
+/// derivative at `casscf_df_hessian`'s D^AO on the host pool (at a state
+/// average the Lagrangian's relaxed D, so with z's part in), its field
+/// connection, `casscf_hessian_response`'s field block and the nuclei's
+/// charges; nothing where the field runs no column.
 fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) {
     if out.dipole_derivative.is_empty() {
         return;

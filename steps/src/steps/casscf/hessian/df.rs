@@ -129,12 +129,14 @@ impl Step<MainBus> for CasscfDfHessianStep {
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
         let theta = rotating_pairs(&weights).filter(|&p| p).count();
+        // The field's three columns last in each stack where it runs.
+        let nx = stack_columns(&shared.config, dims.n_atom);
         // One-hot, root I's pair with each other root rotates (1 against
         // 0) and no other pair does; at the mix v, with dynamic weights,
         // every pair.
         let root_rhs = match (r > 1, dynamic) {
             (false, _) => [0; 3],
-            (true, false) => [n3 * count, n3 * dim * r, n3 * (r - 1)],
+            (true, false) => [nx * count, nx * dim * r, nx * (r - 1)],
             (true, true) => [n3 * count, n3 * dim * r, n3 * theta],
         };
         // With dynamic weights every root's stacks where the cap holds
@@ -151,8 +153,6 @@ impl Step<MainBus> for CasscfDfHessianStep {
             (true, false) => one.map(|len| r * len),
             (true, true) => one,
         };
-        // Of one root the field's three columns last in each stack.
-        let nx = stack_columns(dims.n_atom, r);
         let out = CasscfDfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
@@ -168,7 +168,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             walked,
             energy_x: budget.heap(if dynamic { r * n3 } else { 0 }),
             z_g_x: budget.heap(if dynamic { r * n3 } else { 0 }),
-            field_connection: budget.heap(fields(r) * n3),
+            field_connection: budget.heap(fields(&shared.config) * n3),
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,

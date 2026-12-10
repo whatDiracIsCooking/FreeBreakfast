@@ -27,7 +27,8 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use super::CasscfDfHessianOutput;
 use super::files::CasscfHessianResponseOutput;
-use super::sa_response::{Columns, RESPONSE_TERMS};
+use super::sa_field::Columns;
+use super::sa_response::RESPONSE_TERMS;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 

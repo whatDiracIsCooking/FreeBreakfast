@@ -23,7 +23,11 @@
 //!   `dynamic_weights_beta`; at one root `dynamic_weights_beta` changes
 //!   nothing, and no `casscf_response` is planned. Two converged dynamic
 //!   weights that agree are refused by `casscf_df_hessian`, not at setup:
-//!   the weights are the run's.
+//!   the weights are the run's. The field's columns, and the dipole
+//!   derivative, are charged at distinct weights alone; at (0.5, 0.5),
+//!   (0.4, 0.4, 0.2) and `dynamic_weights_beta` none, `hessian.json`'s
+//!   notice naming #3301 or #3117 (`docs/casscf_hessian.md`, "The dipole
+//!   derivative").
 //! - Refused, each naming what it found: `[hessian]`'s `load` and `write`,
 //!   `InvalidConfig` naming `[casscf_hessian]`; a `[hessian] root` past
 //!   the last root, other than `[gradient] root` beside it, or beside
@@ -37,9 +41,9 @@ use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    CasscfDfHessianStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep, EriStep,
-    GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
-    plan,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
+    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus,
+    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep, plan,
 };
 
 /// Water's CAS(4,4) at `[eri]`'s further keys `eri` and `[casscf]`'s
@@ -258,6 +262,18 @@ fn hessian_beside_casscf_plans_the_three_steps() {
         println!("{weights}: {names:?}");
         for step in ["casscf_response", "casscf_hessian"] {
             assert!(names.contains(&step), "{step} is planned: {names:?}");
+        }
+        // The field's columns run, and are charged, at distinct weights
+        // alone; elsewhere `hessian.json`'s notice names the issue.
+        let (notice, columns) = (
+            plan.output(CasscfHessianStep).notice(),
+            plan.output(CasscfHessianResponseStep).columns(),
+        );
+        println!("{weights}: CP batches of {columns}, notice {notice:?}");
+        match weights {
+            "[0.7, 0.3]" => assert!(columns == 12 && notice.is_none()),
+            "beta" => assert!(columns == 9 && notice.is_some_and(|n| n.contains("#3117"))),
+            _ => assert!(columns == 9 && notice.is_some_and(|n| n.contains("#3301"))),
         }
     }
 }

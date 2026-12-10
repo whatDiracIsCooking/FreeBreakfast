@@ -14,11 +14,6 @@ use crate::registry::Entry;
 use crate::steps::hessian::rows;
 use crate::steps::hessian_response::DIPOLE;
 
-/// `hessian.json`'s `notice` of a state average's root, which writes no
-/// dipole derivative yet.
-const NOTICE: &str = "a state average's root writes no dipole_derivative yet: at distinct \
-                      weights it is #3443, at equal ones #3301 and with dynamic_weights_beta #3117";
-
 /// `hessian.json`'s name.
 const TOTAL_RECORD: &str = "hessian.json";
 /// The Hessian's file, `3 n_atom × 3 n_atom`.
@@ -120,10 +115,9 @@ fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
     if let Some((residual, products)) = out.z {
         record["z"] = json!({ "products": products, "residual": residual });
     }
-    if out.dipole_derivative.is_empty() {
-        record["notice"] = NOTICE.into();
-    } else {
-        record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE);
+    match out.notice() {
+        Some(notice) => record["notice"] = notice.into(),
+        None => record["dipole_derivative"] = rows(&out.dipole_derivative, DIPOLE),
     }
     if out.terms.is_some() {
         record["terms"] = out

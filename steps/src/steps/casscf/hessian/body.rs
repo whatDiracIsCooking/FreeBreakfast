@@ -255,7 +255,7 @@ pub(super) fn compute(
     };
     let mut sigma = t.sigma.carve(scratch, GPU0);
     let mut run = t.derivative.carve(scratch);
-    let mut targets = Targets::new(out, run_scratch, stack_columns(n_atom, r));
+    let mut targets = Targets::new(out, run_scratch, stack_columns(&shared.config, n_atom));
     for first in (0..n_atom).step_by(most) {
         let atoms = first..(first + most).min(n_atom);
         let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
@@ -287,9 +287,12 @@ pub(super) fn compute(
         }
     }
     drop(walk);
-    // Of one root the field's columns, last in each stack, and connection.
-    let (on, to) = ((&mut run, &mut sigma, sets, &point), (t.field, targets));
-    field::stacks(shared, (held, scratch), to, on, &h_sx, (&c, n, m))?;
+    // The field's columns and of one root its connection (`field`'s).
+    let mut field = t.field.map(|spans| spans.carve(scratch));
+    if let Some(field) = &mut field {
+        let on = (&mut run, &mut sigma, sets, &runs[..]);
+        field.stacks(shared, held, &mut targets, on, &h_sx, (&c, n, m))?;
+    }
     if let (Some(rt), Some(_)) = (&rt, mix) {
         let g = rt.h_gradients.as_deref().unwrap_or_default();
         dynamic::combine(out, shared, (r, casscf.energies()), g)?;
@@ -390,5 +393,8 @@ pub(super) fn compute(
                 w: &mut w_pq[..],
             },
         ),
-    )
+    )?;
+    // A state average's field connection, at the passes' relaxed D.
+    let relaxed = |mut f: field::Field<'_>| f.relaxed(shared, held, out, &h_sx, (&c, n, m));
+    field.map_or(Ok(()), relaxed)
 }

@@ -84,6 +84,20 @@
 //!   element's recorded error estimate plus 1e-7 e, its sum over the
 //!   atoms per axis under 1e-7 e; its round trip with the steps'. H₂CO's
 //!   state-specific case checks the same against `h2co_ccpvdz`, slow.
+//! - **The dipole derivative of a state average's root at distinct fixed
+//!   weights**, on the state averages' runs above: every stack and Λ
+//!   carries the field's three columns last, the coordinates' ahead of
+//!   them checked as above, λ^F's unreduced residuals under the response
+//!   tolerance with the rest; at (0.5, 0.3, 0.2) every root's relaxed
+//!   dipole Σ_A Z_A R_Ac − Σ D r_c at `casscf_df_hessian`'s D against
+//!   `casscf_dipole_relaxed.json`'s `h2o_631g_sa3_unequal` within twice
+//!   its error estimate plus 1e-7 e, which shows E_xF takes the
+//!   Lagrangian's relaxed D, and the dipole derivative against
+//!   `casscf_dipole_derivative.json`'s within twice each element's
+//!   estimate plus 1e-7 e, its sum over the atoms per axis under 1e-7 e,
+//!   the field block the sum of its four terms by name. Root 2 is the
+//!   fast tier's, roots 0 and 1 slow. At equal weights no column of the
+//!   field runs and `hessian.json` writes none.
 //! - **H₂CO's H·d**, slow: CAS(4,3) from the file's orbitals and CI,
 //!   state-specific and both roots of SA-2 (an equal pair), against the
 //!   committed difference of PySCF's gradient within twice its recorded
@@ -488,7 +502,7 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
     println!("frequencies {:?} cm⁻¹", hessian.frequencies());
     let df = plan.output(CasscfDfHessianStep);
     field_matches_its_definitions(plan, &first, (&df, &response));
-    dipole_derivative_matches(CASE, hessian.dipole_derivative());
+    dipole_derivative_matches(CASE, 0, hessian.dipole_derivative());
     drop((response, hessian, df));
     let wrote = hessian_arrays(plan);
     drop(run);
@@ -638,7 +652,7 @@ fn formaldehyde_along_the_direction(name: &str, root: usize) {
     );
     assert!(off <= bar, "H·d is off by {off:e}");
     if weights.len() == 1 {
-        dipole_derivative_matches(name, hessian.dipole_derivative());
+        dipole_derivative_matches(name, root, hessian.dipole_derivative());
     }
     let response = run.plan.output(CasscfHessianResponseStep);
     let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
@@ -659,15 +673,22 @@ const DIPOLE_SUM_BAR: f64 = 1e-7;
 /// alone between them.
 const FIELD_FOCK_BAR: f64 = 1e-12;
 
-/// `casscf_dipole_derivative.json`'s case `name`'s root 0, state-specific.
-fn dipole_reference(name: &str) -> serde_json::Value {
-    let text = std::fs::read_to_string(mcscf_data("casscf_dipole_derivative.json")).unwrap();
+/// `file`'s case `name`, `casscf_dipole_derivative.json` or
+/// `casscf_dipole_relaxed.json`, if it holds one.
+fn dipole_case(file: &str, name: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(mcscf_data(file)).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let case = (json["cases"].as_array().unwrap().iter())
+    (json["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
-        .expect("the case");
-    assert_eq!(case["weights"], serde_json::json!([1.0]));
-    case["roots"][0].clone()
+        .cloned()
+}
+
+/// `casscf_dipole_derivative.json`'s case `name`'s root `root`.
+fn dipole_reference(name: &str, root: usize) -> serde_json::Value {
+    let case = dipole_case("casscf_dipole_derivative.json", name).expect("the case");
+    let at = case["roots"][root].clone();
+    assert_eq!(at["root"], root, "the case's roots in order");
+    at
 }
 
 /// The rows of `value`, flattened.
@@ -681,8 +702,8 @@ fn flat_rows(value: &serde_json::Value) -> Vec<f64> {
 /// element against the reference within twice its error estimate plus
 /// 1e-7 e, and the sum over the atoms per axis, the molecule neutral,
 /// under 1e-7 e.
-fn dipole_derivative_matches(name: &str, got: &[f64]) {
-    let want = dipole_reference(name);
+fn dipole_derivative_matches(name: &str, root: usize, got: &[f64]) {
+    let want = dipole_reference(name, root);
     let (reference, estimate) = (
         flat_rows(&want["dipole_derivative"]),
         flat_rows(&want["error_estimate"]),
@@ -693,7 +714,7 @@ fn dipole_derivative_matches(name: &str, got: &[f64]) {
         let (off, bar) = ((g - w).abs(), 2.0 * e + DIPOLE_BAR);
         assert!(
             off <= bar,
-            "{name}: dμ element {at} off by {off:e}, bar {bar:e}"
+            "{name} root {root}: dμ element {at} off by {off:e}, bar {bar:e}"
         );
         if off > worst.0 {
             worst = (off, bar);
@@ -704,13 +725,45 @@ fn dipole_derivative_matches(name: &str, got: &[f64]) {
         .map(|kc| (0..atoms).map(|a| got[9 * a + kc]).sum::<f64>().abs())
         .fold(0.0_f64, f64::max);
     println!(
-        "{name}: dμ/dx off by {:.3e} at most (its bar {:.3e}), max |dμ| {:.4e}; sum over atoms \
-         {sum:.2e} e",
+        "{name} root {root}: dμ/dx off by {:.3e} at most (its bar {:.3e}), max |dμ| {:.4e}; sum \
+         over atoms {sum:.2e} e",
         worst.0,
         worst.1,
         largest(&reference)
     );
-    assert!(sum < DIPOLE_SUM_BAR, "{name}: the sum over atoms {sum:e}");
+    assert!(
+        sum < DIPOLE_SUM_BAR,
+        "{name} root {root}: the sum over atoms {sum:e}"
+    );
+}
+
+/// The relaxed dipole Σ_A Z_A R_Ac − Σ D r_c of case `name`'s root
+/// `root` at `d`, `casscf_df_hessian`'s D^AO, against
+/// `casscf_dipole_relaxed.json`'s within twice its estimate plus 1e-7 e:
+/// that E_xF takes the relaxed density.
+fn relaxed_dipole_matches(plan: &Plan<MainBus>, (name, root): (&str, usize), d: &[f64]) {
+    let shared = plan.bus().shared();
+    let n2 = shared.dims.n_ao * shared.dims.n_ao;
+    let mut r = vec![0.0; 3 * n2];
+    fb_integrals_host::r_moment::moment_into(&shared.basis, [0.0; 3], 1, &mut r);
+    let case = dipole_case("casscf_dipole_relaxed.json", name).expect("the case");
+    let nuclear: Vec<f64> = (case["nuclear"].as_array().unwrap().iter())
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    let at = &case["roots"][root];
+    assert_eq!(at["root"], root, "the case's roots in order");
+    for k in 0..3 {
+        let electrons: f64 = d.iter().zip(&r[k * n2..][..n2]).map(|(d, r)| d * r).sum();
+        let mu = nuclear[k] - electrons;
+        let want = at["dipole"][k].as_f64().unwrap();
+        let bar = 2.0 * at["error_estimate"][k].as_f64().unwrap() + DIPOLE_BAR;
+        println!("{name} root {root}: μ_{k} at D {mu:.12} against {want:.12} (bar {bar:.2e})");
+        assert!(
+            (mu - want).abs() <= bar,
+            "{name} root {root}: μ_{k} at D off by {:e}",
+            mu - want
+        );
+    }
 }
 
 /// `op(a) op(b)` of two `n × n` column-major matrices, `t` a transpose.
@@ -794,27 +847,7 @@ fn field_matches_its_definitions(
     );
 
     // The relaxed dipole at the D E_xF takes.
-    let text = std::fs::read_to_string(mcscf_data("casscf_dipole_relaxed.json")).unwrap();
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let case = (json["cases"].as_array().unwrap().iter())
-        .find(|c| c["name"] == CASE)
-        .expect("the case");
-    let nuclear: Vec<f64> = (case["nuclear"].as_array().unwrap().iter())
-        .map(|x| x.as_f64().unwrap())
-        .collect();
-    let root = &case["roots"][0];
-    for k in 0..3 {
-        let electrons: f64 = d.iter().zip(&r[k * n2..][..n2]).map(|(d, r)| d * r).sum();
-        let mu = nuclear[k] - electrons;
-        let want = root["dipole"][k].as_f64().unwrap();
-        let bar = 2.0 * root["error_estimate"][k].as_f64().unwrap() + DIPOLE_BAR;
-        println!("μ_{k} at D: {mu:.12} against {want:.12} (bar {bar:.2e})");
-        assert!(
-            (mu - want).abs() <= bar,
-            "μ_{k} at D off by {:e}",
-            mu - want
-        );
-    }
+    relaxed_dipole_matches(plan, (CASE, 0), d);
 
     // λ^F's residuals and the two slots.
     let residuals = response.residuals();
@@ -1162,8 +1195,10 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     let root_theta = (fixture_optional(arrays, "root_rhs_theta"))
         .map(|f| ("root_rhs_theta", root_theta, thetas(&f, &one_hot)));
     let mut worst = Vec::new();
+    // The coordinates' columns, ahead of the field's where it runs.
+    let head = |got: &[f64], want: &[f64]| gap(&got[..want.len().min(got.len())], want);
     for (what, got, want) in checks.iter().chain(&root_theta) {
-        let (off, top) = (gap(got, want), largest(want));
+        let (off, top) = (head(got, want), largest(want));
         println!(
             "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {RHS_BAR:.0e} relative)"
         );
@@ -1193,7 +1228,7 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         ),
     ];
     for (what, got, want) in &lambdas {
-        let (off, top) = (gap(got, want), largest(want));
+        let (off, top) = (head(got, want), largest(want));
         println!(
             "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {LAMBDA_BAR:.0e} relative)"
         );
@@ -1206,6 +1241,11 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     for (x, r) in response.residuals().iter().enumerate() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
+    // The field's three columns last at distinct weights, none at equal.
+    let distinct = rotating_pairs(&weights).all(|p| p);
+    let fields = if distinct { 3 } else { 0 };
+    assert_eq!(response.residuals().len(), n3 + fields, "the CP columns");
+    assert_eq!(out.fock().len(), (n3 + fields) * m * m, "F^[x]'s columns");
     let mut terms = Vec::new();
     // `rot` is zero where no pair holding the root has equal weights.
     let fixture = ["lxl_lambda", "root_hessian_lambda", "third", "rot"];
@@ -1290,6 +1330,28 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     }
     assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
     assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
+    // The dipole derivative at distinct weights, none at equal ones.
+    let response = plan.output(CasscfHessianResponseStep);
+    let named: Vec<&str> = response.field_terms().map(|(n, _)| n).collect();
+    if distinct {
+        assert_eq!(
+            named,
+            ["lxlambda_lambda", "lambda_lxf", "root_hessian", "third"],
+            "the field's terms by name"
+        );
+        let sum: Vec<f64> = (0..n3 * 3)
+            .map(|at| response.field_terms().map(|(_, t)| t[at]).sum())
+            .collect();
+        assert_eq!(gap(&sum, response.field()), 0.0, "the field block's terms");
+        if dipole_case("casscf_dipole_derivative.json", name).is_some() {
+            let d = plan.output(CasscfDfHessianStep).d().to_vec();
+            relaxed_dipole_matches(plan, (name, root), &d);
+            dipole_derivative_matches(name, root, hessian.dipole_derivative());
+        }
+    } else {
+        assert!(named.is_empty() && response.field().is_empty());
+        assert!(hessian.dipole_derivative().is_empty() && hessian.notice().is_some());
+    }
     // The control: at three equal weights the total less the eliminated
     // pairs' term misses the difference by construction.
     if name == "h2o_631g_sa3" {
