@@ -34,8 +34,9 @@
 //! **Negligible pairs.** `|<a| exp(i s·r) |b>|` is at most `<|a||b|>`, a
 //! polynomial of degree `la + lb` in `sqrt(mu) R` times `exp(-mu R²)`, as
 //! the overlap's block is, so a primitive pair with `mu |A - B|²` at least
-//! the overlap's bound, `40 + 4 (la + lb)`, is skipped
-//! (`negligible_pairs_are_below_1e_15` checks through i at every `s`).
+//! the overlap's bound, `40 + 4 (la + lb)`, is skipped by the overlap's own
+//! test, `s_overlap`'s `is_negligible` (`negligible_pairs_are_below_1e_15`
+//! checks through i at every `s`).
 //!
 //! **The layout and the threads.** The output is `[s][cos | sin][packed
 //! triangle]`: for `s` number `i`, the cos part's lower triangle at `2 i
@@ -55,7 +56,8 @@ use fb_core::primitives::{lower_index, split_rows};
 use rayon::prelude::*;
 
 use crate::hermite::hermite_expansion;
-use crate::shells::{ShellData, centers, norm2, sub, tail_bound, via_cartesian};
+use crate::s_overlap::is_negligible;
+use crate::shells::{ShellData, centers, norm2, sub, via_cartesian};
 
 /// A complex number as its real and imaginary parts.
 type Complex = [f64; 2];
@@ -133,7 +135,7 @@ impl Scratch {
                 let p = ax + bx;
                 let mu = ax * bx / p;
                 // The module's "Negligible pairs".
-                if mu * r2 >= tail_bound(la + lb) {
+                if is_negligible(mu, r2, la + lb) {
                     continue;
                 }
                 let centre: [f64; 3] =
@@ -437,7 +439,7 @@ fn cartesian_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::{assert_within, cross_block, max_abs, through_i, two_shells};
+    use crate::shells::{assert_within, cross_block, max_abs, tail_bound, through_i, two_shells};
 
     /// The scattering vectors the ladder takes, bohr⁻¹: zero, small and
     /// large, each off every axis.
@@ -466,7 +468,7 @@ mod tests {
         }
     }
 
-    /// Just past the module's "Negligible pairs" bound, where what it drops is largest,
+    /// Just past `is_negligible`'s bound, where what it drops is largest,
     /// the unscreened route's whole cross block of every pair of momenta
     /// through i is under 1e-15 at every `s`, which the screened route
     /// leaves zero: diffuse exponents, and tight ones.

@@ -72,7 +72,7 @@ use fb_core::primitives::lower_index;
 /// with `mu` (`negligible_pairs_are_below_1e_15` checks through i, diffuse
 /// and tight; `skipped_primitive_pairs_change_nothing` checks a kept pair
 /// whose tight primitives are skipped).
-fn is_negligible(mu: f64, r2: f64, order: usize) -> bool {
+pub(crate) fn is_negligible(mu: f64, r2: f64, order: usize) -> bool {
     mu * r2 >= tail_bound(order)
 }
 
