@@ -55,8 +55,9 @@ edges"). The gradient adds:
   backwards at H̄ = W.
 - **`integrals`' adjoints** (#3312): h2e's, each slab's and the MO
   blocks', each adding onto Λ.
-- **`adjoint`** (#3323): the functional E(h, B, c), its builders and their
-  reverse pass, the orbital source term; **`qd_adjoint`** (#3328), E[W]'s.
+- **`adjoint`** (#3323, #3432, #3433): the functional E(h, B, c) and its
+  builders (#3323), their reverse pass (#3432), the orbital source term
+  (#3433); **`qd_adjoint`** (#3328), E[W]'s.
 - **`zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
 - **`lagrangian`** (#3326, #3329, #3331): the Lagrangians, their
   Z-vectors and the symmetry gate, at fixed and dynamic weights.
@@ -667,7 +668,7 @@ coupling, with the peak device memory against each footprint: filled by
 | ζ and t, and a symmetric combination of transition functionals | #3320 |
 | PC's reverse: Sir, Sr, Si, the floor and the kept span's rotation | #3321 |
 | The combination Σ T_MN d_MN with a caller's D^X | #3322 |
-| E(h, B, c), the builders backwards, the frozen core | #3323 |
+| E(h, B, c), the builders backwards, the orbital source term, the frozen core | #3323, #3432, #3433 |
 | SC-QD's couplings backwards | #3324 |
 | PC-QD's couplings backwards | #3325 |
 | The single-state Lagrangian, its Z-vector and gate | #3326 |

@@ -12,8 +12,8 @@
 //! manager's B, and a probe carries B and h to the orbitals on the host
 //! (B read back whole by `EriManager::b_whole`), solves the CASCI's
 //! ground state there by `fb_ci`'s solver, and runs the builders, the
-//! energy and its adjoint all-electron and with the lowest core orbital
-//! frozen.
+//! energy, its adjoint and the orbital source term all-electron and with
+//! the lowest core orbital frozen.
 //!
 //! - **Each builder's output against the host's** from the same h_MO and
 //!   B_MO by `docs/nevpt2_gradient.md`'s formulas (F^I's four blocks, ε
@@ -50,6 +50,18 @@
 //!   ε the builders' within 1e-12 of the largest.
 //! - **h̄ and every Λ_L symmetric exactly**: they are symmetrized last, so a
 //!   reader of X sees no antisymmetric part the directions do not move.
+//! - **`orbital_source`'s X against the five-point difference of
+//!   `sc_energy` along the orbitals**, C → C (1 + θ) for a random θ over
+//!   every block (`theta`), h = Cᵀ h_AO C and B = Cᵀ B_AO C rebuilt on the
+//!   host from the moved C and the manager's B, c held: Σ θ_xy X_xy against
+//!   the committed difference (`orbitals/frozen*`, the same generator and
+//!   step), within 1e-7 of the larger of its two terms, ⟨θ, 2 h h̄⟩ and
+//!   ⟨θ, 2 Cᵀ D⟩, all-electron and frozen; A is X − Xᵀ.
+//! - **A's active block against the gauge identity**: an active rotation
+//!   of C with c rotated to match leaves E unchanged, so
+//!   `A_tu = ⟨y|E_tu|c⟩ − ⟨y|E_ut|c⟩` (`fb_ci::rdm::trans_rdm1(y, c)`),
+//!   within 1e-9 of A's largest element: both sides are the same sums of
+//!   exact adjoints, the identity exact in arithmetic.
 
 #![allow(
     clippy::disallowed_macros,
@@ -80,7 +92,7 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use std::collections::BTreeMap;
 
-use fb_mcscf::nevpt2::adjoint::{Functional, builders, sc_adjoint, sc_energy};
+use fb_mcscf::nevpt2::adjoint::{Functional, builders, orbital_source, sc_adjoint, sc_energy};
 use fb_mcscf::nevpt2::integrals::{
     Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
 };
@@ -118,6 +130,8 @@ const TAKEN: fd::Taken = fd::Taken {
 /// ⟨adjoints, direction⟩ against the difference, relative to the largest
 /// term.
 const DIFFERENCE: f64 = 1e-7;
+/// A's active block against the gauge identity, of A's largest element.
+const GAUGE: f64 = 1e-9;
 /// The class energies at the undisplaced point against the stored ones,
 /// hartree.
 const GUARD: f64 = 1e-11;
@@ -154,6 +168,31 @@ fn direction(seed: u64, m: usize, q: usize, dim: usize) -> Direction {
 /// A reference's key: the frozen orbitals'.
 fn key(frozen: usize) -> String {
     format!("energy/frozen{frozen}")
+}
+
+/// The orbitals' reference's key: the frozen orbitals'.
+fn orbitals_key(frozen: usize) -> String {
+    format!("orbitals/frozen{frozen}")
+}
+
+/// The direction θ of the orbitals, `n_mo²` column-major over every block,
+/// `θ_xy` at `x + m y`: C → C (1 + θ) moves column y by `Σ_x θ_xy` column x.
+fn theta(m: usize) -> Vec<f64> {
+    fd::direction(TAKEN.directions[0] * 100 + 3, m * m)
+}
+
+/// `c` moved to `C (1 + x θ)`, `n_ao × m` column-major.
+fn rotated(c: &[f64], n: usize, m: usize, theta: &[f64], x: f64) -> Vec<f64> {
+    let mut out = c.to_vec();
+    for y in 0..m {
+        for xx in 0..m {
+            let w = x * theta[xx + m * y];
+            for mu in 0..n {
+                out[mu + n * y] += w * c[mu + n * xx];
+            }
+        }
+    }
+    out
 }
 
 /// The eight class energies.
@@ -442,6 +481,11 @@ struct Adjoint {
     h_bar: Vec<f64>,
     lambda: Vec<f64>,
     y: Vec<f64>,
+    /// `orbital_source`'s X and A, column-major.
+    x: Vec<f64>,
+    a: Vec<f64>,
+    /// `⟨y|E_tu|c⟩`, `trans_rdm1`'s, `[t][u]`.
+    transition: Vec<f64>,
 }
 
 /// `sc_energy` at the undisplaced point and at `TAKEN`'s stencil, by
@@ -450,6 +494,9 @@ struct Stencil {
     frozen: usize,
     value: Vec<f64>,
     energies: Vec<[f64; 4]>,
+    /// The same along θ of the orbitals, at h and B rebuilt from the
+    /// moved C.
+    orbitals: [f64; 4],
 }
 
 /// The probe's buffers on gpu0, and what it read back.
@@ -466,6 +513,9 @@ struct ProbeOutput {
     h_bar: DeviceBuf<f64>,
     lambda: DeviceBuf<f64>,
     y: DeviceBuf<f64>,
+    x: DeviceBuf<f64>,
+    a: DeviceBuf<f64>,
+    transition: DeviceBuf<f64>,
     /// The displaced h_MO, B_MO and vector of the stencil.
     moved: (DeviceBuf<f64>, DeviceBuf<f64>, DeviceBuf<f64>),
     scratch: DeviceBuf<f64>,
@@ -526,10 +576,10 @@ fn upload(
     Ok(())
 }
 
-/// B over every orbital on the host from B's packed rows `b`, `[p][q][Q]`.
-fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference) -> Vec<f64> {
-    let (n, q, n_col, m) = (dims.n_ao, dims.n_aux, dims.n_col, r.n_mo);
-    let c = &r.c;
+/// B over the orbitals `c` (`n_ao × m`) on the host from B's packed rows
+/// `b`, `[p][q][Q]`.
+fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], m: usize) -> Vec<f64> {
+    let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
         pair[col] = (mu as usize, nu as usize)
@@ -557,9 +607,8 @@ fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference) -> Vec<
     bmo
 }
 
-/// `Cᵀ h C`, `[p][q]`.
-fn host_h_mo(n: usize, r: &Reference) -> Vec<f64> {
-    let (c, m) = (&r.c, r.n_mo);
+/// `Cᵀ h C` over the orbitals `c` (`n_ao × m`), `[p][q]`.
+fn host_h_mo(n: usize, r: &Reference, c: &[f64], m: usize) -> Vec<f64> {
     let mut out = vec![0.0; m * m];
     for p in 0..m {
         for qq in 0..m {
@@ -623,7 +672,9 @@ impl Step<Run> for Probe {
     fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
         let (device, pinned) =
             mo_blocks_least(&s.dims, &functional(&s.dims, &s.reference, 0).counts);
-        on.bytes(EriS, device, pinned);
+        let m = s.reference.n_mo;
+        let (ld, lp) = EriManager::lambda_least(&s.dims, (m, m));
+        on.bytes(EriS, device.max(ld), pinned.max(lp));
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
@@ -657,7 +708,11 @@ impl Step<Run> for Probe {
             let (d, p) = f.sc_energy_scratch(dim, Batch::Width(0))?;
             let (ad, ap) = f.adjoint_scratch(dim)?;
             let (wd, wp) = class_energies_adjoint_scratch(&f.counts, Batch::Width(0))?;
-            need = (need.0.max(d).max(ad).max(wd), need.1.max(p).max(ap).max(wp));
+            let (sd, sp) = f.source_scratch(n);
+            need = (
+                need.0.max(d).max(ad).max(wd).max(sd),
+                need.1.max(p).max(ap).max(wp).max(sp),
+            );
             arrays = arrays.max(f.arrays_len());
         }
         let staging = [n * m, m * m * q, sizing.staging_len(), a.pow(4), need.1]
@@ -681,6 +736,9 @@ impl Step<Run> for Probe {
             h_bar: dev(m * m),
             lambda: dev(m * m * q),
             y: dev(dim),
+            x: dev(m * m),
+            a: dev(m * m),
+            transition: dev(a * a),
             moved: (dev(m * m), dev(m * m * q), dev(dim)),
             scratch: dev(need.0),
             blocks: MoBlocks {
@@ -730,9 +788,9 @@ impl Step<Run> for Probe {
         out.strings = Some(strings);
 
         // The integrals at the orbitals, on the host and up.
-        let (b, _) = manager.b_whole()?;
-        out.host_b = host_b_mo(&s.dims, &s.basis, &b, r);
-        out.host_h = host_h_mo(n, r);
+        let (b_rows, _) = manager.b_whole()?;
+        out.host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &r.c, m);
+        out.host_h = host_h_mo(n, r, &r.c, m);
         upload(held, &r.c, &mut out.c, &mut out.staging)?;
         upload(held, &out.host_h, &mut out.h_mo, &mut out.staging)?;
         upload(held, &out.host_b, &mut out.b_mo, &mut out.staging)?;
@@ -946,6 +1004,33 @@ impl Step<Run> for Probe {
                 &mut out.staging,
                 &mut out.scratch,
             )?;
+            orbital_source(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                &f,
+                part(&out.c, 0, n * m),
+                (
+                    part(&out.h_mo, 0, m2),
+                    part(&out.h_bar, 0, m2),
+                    part(&out.lambda, 0, bq),
+                ),
+                (
+                    &mut part_mut(&mut out.x, 0, m2),
+                    &mut part_mut(&mut out.a, 0, m2),
+                ),
+                &mut out.staging,
+                &mut out.scratch,
+            )?;
+            rdm::trans_rdm1(
+                held.gpu(0),
+                sets,
+                CiLayout::Full,
+                &part(&out.y, 0, dim),
+                &part(&out.vector, 0, dim),
+                &mut part_mut(&mut out.transition, 0, a * a),
+                &mut out.rdm_scratch,
+            )?;
             out.adjoints.push(Adjoint {
                 frozen,
                 energies,
@@ -953,11 +1038,19 @@ impl Step<Run> for Probe {
                 h_bar: download(held, &out.h_bar, m2, &mut out.staging)?,
                 lambda: download(held, &out.lambda, bq, &mut out.staging)?,
                 y: download(held, &out.y, dim, &mut out.staging)?,
+                x: download(held, &out.x, m2, &mut out.staging)?,
+                a: download(held, &out.a, m2, &mut out.staging)?,
+                transition: download(held, &out.transition, a * a, &mut out.staging)?,
             });
             let Some(step) = s.step else {
                 continue;
             };
-            let mut at = |held: &mut Held<'_>, d: Option<(&Direction, f64)>| -> Result<Vec<f64>> {
+            // At a direction of (h, B, c), or at the integrals of moved
+            // orbitals, `(h_MO, B_MO)`, with c held.
+            let mut at = |held: &mut Held<'_>,
+                          d: Option<(&Direction, f64)>,
+                          integrals: Option<(&[f64], &[f64])>|
+             -> Result<Vec<f64>> {
                 let moved = |base: &[f64], by: Option<&[f64]>, x: f64| -> Vec<f64> {
                     match by {
                         None => base.to_vec(),
@@ -965,19 +1058,16 @@ impl Step<Run> for Probe {
                     }
                 };
                 let x = d.map_or(0.0, |d| d.1);
+                let (h, b) = match integrals {
+                    Some((h, b)) => (h.to_vec(), b.to_vec()),
+                    None => (
+                        moved(&out.host_h, d.map(|d| &d.0.h[..]), x),
+                        moved(&out.host_b, d.map(|d| &d.0.b[..]), x),
+                    ),
+                };
                 let (mh, mb, mc) = &mut out.moved;
-                upload(
-                    held,
-                    &moved(&out.host_h, d.map(|d| &d.0.h[..]), x),
-                    mh,
-                    &mut out.staging,
-                )?;
-                upload(
-                    held,
-                    &moved(&out.host_b, d.map(|d| &d.0.b[..]), x),
-                    mb,
-                    &mut out.staging,
-                )?;
+                upload(held, &h, mh, &mut out.staging)?;
+                upload(held, &b, mb, &mut out.staging)?;
                 upload(
                     held,
                     &moved(&host_c, d.map(|d| &d.0.c[..]), x),
@@ -997,20 +1087,31 @@ impl Step<Run> for Probe {
                 )?;
                 Ok(classes(&e))
             };
-            let value = at(held, None)?;
+            let value = at(held, None, None)?;
             let mut energies = Vec::new();
             for &seed in &TAKEN.directions {
                 let d = direction(seed, m, q, dim);
                 let mut e = [0.0; 4];
                 for (slot, x) in e.iter_mut().zip([-2.0, -1.0, 1.0, 2.0]) {
-                    *slot = at(held, Some((&d, x * step)))?.iter().sum();
+                    *slot = at(held, Some((&d, x * step)), None)?.iter().sum();
                 }
                 energies.push(e);
+            }
+            let th = theta(m);
+            let mut orbitals = [0.0; 4];
+            for (slot, x) in orbitals.iter_mut().zip([-2.0, -1.0, 1.0, 2.0]) {
+                let c = rotated(&r.c, n, m, &th, x * step);
+                let (h, b) = (
+                    host_h_mo(n, r, &c, m),
+                    host_b_mo(&s.dims, &s.basis, &b_rows, &c, m),
+                );
+                *slot = at(held, None, Some((&h, &b)))?.iter().sum();
             }
             out.stencils.push(Stencil {
                 frozen,
                 value,
                 energies,
+                orbitals,
             });
         }
         Ok(())
@@ -1306,6 +1407,97 @@ fn the_adjoints_match_the_difference_of_sc_energy_with_and_without_a_frozen_core
     }
 }
 
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_orbital_source_matches_the_difference_along_the_orbitals_with_and_without_a_frozen_core() {
+    let plan = run(None);
+    let s = &plan.bus().shared;
+    let r = &s.reference;
+    let probe = plan.output(Probe);
+    let m = r.n_mo;
+    let th = theta(m);
+    assert_eq!(probe.adjoints.len(), FROZEN.len());
+    for adj in &probe.adjoints {
+        let fr = adj.frozen;
+        let reference = fd::read(TEST, &TAKEN, &orbitals_key(fr));
+        let moved = fd::guard(TEST, &reference, &classes(&adj.energies), GUARD);
+        println!("frozen {fr}: the class energies moved by {moved:.1e} since the reference");
+        // X's h part, 2 h h̄, column-major, from the host's h and h̄.
+        let x_h: Vec<f64> = (0..m * m)
+            .map(|k| {
+                let (x, y) = (k % m, k / m);
+                2.0 * (0..m)
+                    .map(|z| probe.host_h[x * m + z] * adj.h_bar[z * m + y])
+                    .sum::<f64>()
+            })
+            .collect();
+        let along_h: f64 = th.iter().zip(&x_h).map(|(t, x)| t * x).sum();
+        let along: f64 = th.iter().zip(&adj.x).map(|(t, x)| t * x).sum();
+        let terms = [along_h, along - along_h];
+        let largest = terms.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+        let diff = reference.difference[0][0];
+        let off = (along - diff).abs();
+        println!(
+            "frozen {fr}: ⟨θ, 2 h h̄⟩ {:.6e}, ⟨θ, 2 Cᵀ D⟩ {:.6e}; sum {along:.12e}, difference \
+             {diff:.12e}, off {off:.1e} of the largest term {largest:.1e}",
+            terms[0], terms[1]
+        );
+        assert!(largest > 0.0, "frozen {fr}: no source term");
+        assert!(
+            off <= DIFFERENCE * largest,
+            "frozen {fr} along θ: {off:e} off the difference, past {DIFFERENCE:e} of {largest:e}"
+        );
+        // A is X − Xᵀ.
+        for k in 0..m * m {
+            let (x, y) = (k % m, k / m);
+            assert_eq!(
+                adj.a[k].to_bits(),
+                (adj.x[k] - adj.x[y + m * x]).to_bits(),
+                "frozen {fr}: A at ({x}, {y})"
+            );
+        }
+    }
+}
+
+/// An active rotation of C with c rotated to match leaves E unchanged:
+/// along C → C (1 + κ), κ antisymmetric over the active orbitals, c moves
+/// by `−Σ_tu κ_tu E_tu c`, so `Σ_tu κ_tu X_tu = Σ_tu κ_tu ⟨y|E_tu|c⟩` for
+/// every such κ, that is `A_tu = T_tu − T_ut` with `T = ⟨y|E|c⟩`
+/// (`trans_rdm1(y, c)`): ⟨κ_aa, A⟩ cancels y's share.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_active_block_of_a_is_the_gauge_identity_with_and_without_a_frozen_core() {
+    let plan = run(None);
+    let r = &plan.bus().shared.reference;
+    let probe = plan.output(Probe);
+    let (m, n_act, a0) = (r.n_mo, r.n_act, r.n_core);
+    for adj in &probe.adjoints {
+        let fr = adj.frozen;
+        let scale = adj.a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let t = &adj.transition;
+        let mut off = 0.0_f64;
+        let mut active = 0.0_f64;
+        for tt in 0..n_act {
+            for u in 0..n_act {
+                let got = adj.a[(a0 + tt) + m * (a0 + u)];
+                let want = t[tt * n_act + u] - t[u * n_act + tt];
+                off = off.max((got - want).abs());
+                active = active.max(got.abs());
+            }
+        }
+        println!(
+            "frozen {fr}: A's active block {active:.3e} off the gauge identity by {off:.1e}, \
+             A's scale {scale:.3e}"
+        );
+        assert!(scale > 1e-3, "frozen {fr}: A is empty");
+        assert!(
+            off <= GAUGE * scale,
+            "frozen {fr}: A's active block is {off:e} off the gauge identity, past {GAUGE:e} \
+             of {scale:e}"
+        );
+    }
+}
+
 /// The five-point differences of `sc_energy`'s total along `TAKEN`'s
 /// directions of (h, B, c), all-electron and frozen, and the class
 /// energies at the undisplaced point, their guard (`docs/testing.md`,
@@ -1318,6 +1510,9 @@ fn the_adjoints_match_the_difference_of_sc_energy_with_and_without_a_frozen_core
 /// 6.9e-11 was measured, the rounding's floor: 1.2e-10 at 9.765625e-7.
 /// Against the largest term, about 0.3, both are 2e-10, under the bar of
 /// 1e-7 by a factor of 400. All-electron and frozen agree to 1e-12.
+/// Along θ of the orbitals, at the same step, the difference was measured
+/// 2.2e-12 off `orbital_source`'s Σ θ X (2.6e-12 frozen), 3e-10 of its
+/// larger term, about 8e-3.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn writes_the_difference_references() {
@@ -1340,6 +1535,14 @@ fn writes_the_difference_references() {
             fd::Case {
                 value: st.value.clone(),
                 difference,
+            },
+        );
+        let f = st.orbitals;
+        cases.insert(
+            orbitals_key(st.frozen),
+            fd::Case {
+                value: st.value.clone(),
+                difference: vec![vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)]],
             },
         );
     }
