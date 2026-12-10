@@ -4,8 +4,9 @@
 //! `cpp-final:src/nevpt2/gradient/builders.cppm`'s forward half and its
 //! README's "The functional" and "The frozen core". [`builders`] builds
 //! every array the class walks read from `(h, B, c)`, and [`sc_energy`]
-//! runs them through [`class_energies`]. The reverse pass that reads the
-//! arrays they keep is #3432's.
+//! runs them through [`class_energies`]; [`sc_adjoint`] runs them
+//! backwards from a class walk's bars onto h̄, Λ, y and ε (the module's
+//! "The reverse pass").
 //!
 //! # The functional
 //!
@@ -82,11 +83,50 @@
 //! | `sc_energy` | [`sc_energy`] |
 //! | `shared_arrays_footprint` | [`Functional::builders_scratch`], [`Functional::sc_energy_scratch`] |
 //! | B_mo from AO B and C inside the call | the caller's B_MO, `[p][q][Q]` over every orbital |
+//! | `builders_adjoint`, `energy_bars` | [`sc_adjoint`], the walk passed in, its bars the caller's `bars` in `arrays`' layout |
+//! | `LambdaBars`, the walk's Λ in its frame and one geam | none: the walk adds at the whole Λ's corner itself |
+//! | `builders_adjoint_footprint` | [`Functional::adjoint_scratch`], beside the walk's |
+//!
+//! # The reverse pass
+//!
+//! [`sc_adjoint`] builds the arrays, runs the class walk it is given
+//! backwards onto [`EnergyBars`] and Λ, and then each builder backwards,
+//! the last first (`docs/nevpt2_gradient.md`, "The reverse pass and the
+//! orbital source term"). Every bar lies in a run of the caller's `bars`,
+//! `arrays`' own layout, so a builder's bar is the run of its output:
+//!
+//! 1. **The frame backwards.** The walk's bars on `h1e_v_si` and
+//!    `h1e_v_sir` are added at the correlated columns of the whole core's,
+//!    its bars on e_core and e_virt go up at their offsets of ε's, the
+//!    frozen columns' and elements' zero.
+//! 2. **The table backwards**, the last build first, so a bar is whole
+//!    before its own terms run: each term's operand bars by the einsum's
+//!    adjoint (`super::sc_adjoint`, "The einsum's adjoint": the output and
+//!    the operand swapping roles, a trace scattered onto its diagonal
+//!    through δ, a batched dot by its pieces), each scaled as forward; then
+//!    the output's bar onto h̄ at the block or the diagonal it started
+//!    from. dm1 and dm2 fold into dm3 here, by the traces' adjoints.
+//! 3. **B_cc's diagonal's bar** onto B_cc's, on its diagonal.
+//! 4. **`fb_ci::rdm::rdm3_adjoint`** of dm3's, f3ca's and f3ac's bars onto
+//!    y, raw and unprojected, and onto (tu|vw)'s bar; that bar permuted back
+//!    onto h2e's, and [`h2e_adjoint`] onto Λ.
+//! 5. **The builders' blocks onto Λ** by [`mo_blocks_adjoint`] over the
+//!    whole core, frozen 0: B_aa, B_ca, B_va and B_cv at their corners,
+//!    **B_cc's bar whole** at the core–core corner, and B_vv's diagonal's.
+//!    The walk's blocks went onto Λ in the walk, at the frame's corners.
+//! 6. **h̄ and each Λ_L symmetrized**, `(X + Xᵀ) / 2` through a copy in the
+//!    scratch, exactly symmetric.
+//!
+//! **The frozen core backwards** is the split by reader run in reverse:
+//! the walk reads the correlated frame and adds its Λ at the whole Λ's
+//! corner `(n_f, n_f)` (its `(lambda, frozen)`), its bars at the
+//! correlated offsets of the builders'; the builders' bars are over the
+//! whole core.
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{rdm3, rdm3_scratch_len};
+use fb_ci::rdm::{rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
@@ -97,9 +137,12 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, MoBlocks, h2e, h2e_scratch};
+use super::integrals::{Counts, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint};
 use super::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
 use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
+use super::sc_adjoint::{
+    EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
+};
 
 /// The functional's shape: the class walk's counts, the frozen core in
 /// front of them, and the active electrons.
@@ -184,6 +227,58 @@ impl Functional {
         let (bd, bp) = self.builders_scratch(n_det)?;
         let (cd, cp) = class_energies_scratch(&self.counts, batch)?;
         Ok((bd.max(cd), bp.max(cp)))
+    }
+
+    /// The `(device, pinned)` doubles of scratch [`sc_adjoint`] takes over
+    /// a CI vector of `n_det` determinants beside its walk's, which reuses
+    /// the one scratch in turn: the most of [`Self::builders_scratch`]'s,
+    /// each term's adjoint's, `rdm3_adjoint`'s at a tile of every
+    /// determinant, h2e's adjoint's, and Λ's copy, `n_aux n_mo²`, for its
+    /// symmetrization; and the host end's, the forward's, which holds ε's
+    /// bars going up.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let f = Functional {
+    ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+    ///     frozen: 1,
+    ///     electrons: 4,
+    /// };
+    /// let (device, _) = f.adjoint_scratch(36).unwrap();
+    /// assert!(device >= f.builders_scratch(36).unwrap().0);
+    /// assert!(device >= 10 * f.n_mo() * f.n_mo());
+    /// ```
+    ///
+    /// # Errors
+    /// `InvalidConfig` for an einsum or its adjoint the lowering refuses at
+    /// these counts.
+    pub fn adjoint_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
+        let s = Shape::of(self);
+        let (forward, pinned) = self.builders_scratch(n_det)?;
+        let m = s.m();
+        let mut device = forward
+            .max(rdm3_adjoint_scratch_len(s.a, n_det.max(1), true))
+            .max(h2e_scratch(s.a))
+            .max(s.q * m * m)
+            .max(m * m);
+        for build in BUILDS {
+            for term in build.terms {
+                let dims: Vec<Dims> = term.ops.iter().map(|&f| s.dims(f)).collect();
+                let dims: Vec<&[usize]> = dims.iter().map(Dims::s).collect();
+                for k in 0..dims.len() {
+                    let need = match term.batched {
+                        true => term_adjoint_scratch(term.spec, &dims)?,
+                        false => {
+                            einsum_adjoint_scratch(term.spec, &dims, k, s.dims(build.out).s())?
+                        }
+                    };
+                    device = device.max(need);
+                }
+            }
+        }
+        Ok((device, pinned))
     }
 }
 
@@ -321,7 +416,7 @@ const fn trace(spec: &'static str, of: &'static [Field], delta: Field, per_elect
 use Field as F;
 
 /// The builders after the RDMs, in the order they run (the module's
-/// table); #3432 runs them backwards, the last first.
+/// table); [`sc_adjoint`] runs them backwards, the last first.
 const BUILDS: &[Build] = &[
     Build {
         out: F::Dm2,
@@ -929,4 +1024,427 @@ pub fn sc_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         host,
         scratch,
     )
+}
+
+/// The run `read` of `runs` to read and the run `write` to add onto, two
+/// different runs.
+fn read_write<'r, 'a>(
+    runs: &'r mut [PartMut<'a, f64>],
+    read: Field,
+    write: Field,
+) -> Result<(Part<'r, f64>, &'r mut PartMut<'a, f64>)> {
+    let (r, w) = (read as usize, write as usize);
+    if r == w {
+        return Err(Error::config(format!(
+            "nevpt2 builders backwards: {read:?} is a bar onto itself"
+        )));
+    }
+    let (lo, hi) = runs.split_at_mut(r.max(w));
+    let (low, high) = (&mut lo[r.min(w)], &mut hi[0]);
+    Ok(match r < w {
+        true => (part(&*low, 0, low.len()), high),
+        false => (part(&*high, 0, high.len()), low),
+    })
+}
+
+/// The whole of `run`, reborrowed.
+fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
+    let len = run.len();
+    part_mut(run, 0, len)
+}
+
+/// `x = (x + xᵀ) / 2` over its first two axes, `x` `[n][n][rest]`, through
+/// `copy`'s head: exactly symmetric, each pair the same two products
+/// summed.
+fn symmetrize(
+    gpu: &GpuResources,
+    x: &mut impl DeviceSliceMut<f64>,
+    (n, rest): (usize, usize),
+    copy: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let len = n * n * rest;
+    let mut tmp = part_mut(copy, 0, len);
+    gpu.stream().copy_device(&mut tmp, &part(x, 0, len))?;
+    let from = Block::whole(&[n, n, rest]).permuted(&[1, 0, 2]);
+    permute(
+        gpu,
+        0.5,
+        (&tmp, &from),
+        0.5,
+        (&mut part_mut(x, 0, len), &Block::whole(&[n, n, rest])),
+    )
+}
+
+/// The SC-NEVPT2 correlation energy E(h, B, c) and its adjoints (the
+/// module's "The reverse pass"): [`builders`] into `arrays`, then `walk`,
+/// the class walk backwards, over the [`Built`] arrays onto the bars it is
+/// handed (zeroed, the walk's frame, each [`EnergyBars`] field a run of
+/// `bars`) and onto Λ at the frame's corner (`(lambda, frozen)`), with the
+/// host end and the scratch; then the builders backwards into `bars`,
+/// [`Functional::arrays_len`] doubles in `arrays`' layout. It writes, each
+/// overwritten, `h_bar` = h̄ = ∂E/∂h_MO, `n_mo²` row-major, and `lambda` =
+/// Λ = ∂E/∂B, `n_aux n_mo²` in B_MO's layout, both symmetrized (each Λ_L
+/// over its orbital pair), and `y` = ∂E/∂c, the vector's length, raw and
+/// unprojected; it returns the walk's energies and ε over every orbital
+/// ([`Built::epsilon`]). `scratch` holds the more of
+/// [`Functional::adjoint_scratch`]'s doubles and the walk's, and the host
+/// end the more of their pinned ones.
+///
+/// SC's walk is [`class_energies_adjoint`](super::sc_adjoint::class_energies_adjoint):
+///
+/// ```no_run
+/// # use fb_core::error_handling::Result;
+/// # use fb_core_gpu::budget::PinnedBuf;
+/// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
+/// # use fb_ci::strings::DeviceStringSet;
+/// # use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint};
+/// # use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies};
+/// # use fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint;
+/// # #[allow(clippy::too_many_arguments)]
+/// # fn run(
+/// #     gpu: &GpuResources,
+/// #     f: &Functional,
+/// #     integrals: (Part<'_, f64>, Part<'_, f64>),
+/// #     strings: (&DeviceStringSet, &DeviceStringSet),
+/// #     vector: Part<'_, f64>,
+/// #     buffers: (PartMut<'_, f64>, PartMut<'_, f64>),
+/// #     out: (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
+/// #     host: &mut Option<PinnedBuf<f64>>,
+/// #     scratch: &mut PartMut<'_, f64>,
+/// # ) -> Result<(ClassEnergies, Vec<f64>)> {
+/// let (mut arrays, mut bars) = buffers;
+/// let (mut h_bar, mut lambda, mut y) = out;
+/// sc_adjoint(
+///     gpu,
+///     f,
+///     integrals,
+///     strings,
+///     &vector,
+///     |built, energy_bars, lambda, host, scratch| {
+///         let (blocks, inputs) = (built.blocks(), built.inputs());
+///         class_energies_adjoint(
+///             gpu, &f.counts, &blocks, &inputs, Batch::Budget, energy_bars, lambda, host,
+///             scratch,
+///         )
+///     },
+///     (&mut arrays, &mut bars),
+///     (&mut h_bar, &mut lambda, &mut y),
+///     host,
+///     scratch,
+/// )
+/// # }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
+/// host end under [`Functional::adjoint_scratch`]'s at one determinant or
+/// an einsum or its adjoint the lowering refuses; [`builders`]', the
+/// walk's, `rdm3_adjoint`'s, and a permute's, a gemm's or a copy's failure.
+///
+/// # Panics
+/// [`builders`]'.
+#[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
+#[debug_requires(
+    eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "Λ is n_aux n_mo²"
+)]
+#[debug_requires(eq!(y.len(), vector.len()), "y is the vector's length")]
+#[debug_requires(le!(f.arrays_len(), bars.len()), "bars holds every array's bar")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders', the walk, the bars and the three adjoints"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the forward, the walk, the frame, the table, the RDMs, the blocks and the symmetrization, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+pub fn sc_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    integrals: (Part<'_, f64>, Part<'_, f64>),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vector: &impl DeviceSlice<f64>,
+    walk: impl FnOnce(
+        &Built<'_>,
+        &mut EnergyBars<'_>,
+        (&mut PartMut<'_, f64>, usize),
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<ClassEnergies>,
+    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (h_bar, lambda, y): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(ClassEnergies, Vec<f64>)> {
+    let s = Shape::of(f);
+    let (need, pinned) = f.adjoint_scratch(1)?;
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < need || room < pinned {
+        return Err(Error::config(format!(
+            "nevpt2 builders backwards: the scratch is {} doubles and the host end {room}, under \
+             the {need} and {pinned} a tile of one determinant takes",
+            scratch.len()
+        )));
+    }
+    let (m, q, cw) = (s.m(), s.q, s.cw);
+    let total = f.arrays_len();
+    let stream = gpu.stream();
+    stream.zero(h_bar)?;
+    stream.zero(lambda)?;
+    let mut bars = part_mut(bars, 0, total);
+    stream.zero(&mut bars)?;
+    let mut lens = s.lens().into_iter();
+    let mut rest = part_mut(&mut bars, 0, total);
+    cut!(rest, lens;
+        aa, ca, va, cv, vc, cc, ccd, vvd, delta_a, delta_c, h2e_out, eri, dm3, f3ca,
+        f3ac, dm2, dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir);
+    let mut runs = [
+        aa, ca, va, cv, vc, cc, ccd, vvd, delta_a, delta_c, h2e_out, eri, dm3, f3ca, f3ac, dm2,
+        dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
+    ];
+
+    // The forward, and the walk backwards onto the frame's bars.
+    let built = builders(gpu, f, integrals, strings, vector, arrays, host, scratch)?;
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the orbital energies' bars, a double an orbital"
+    )]
+    let (mut e_core, mut e_virt) = (vec![0.0; s.c], vec![0.0; s.v]);
+    let energies = {
+        // The runs from h2e's on, in `Field`'s order.
+        let [
+            ..,
+            h2e_b,
+            _,
+            dm3_b,
+            f3ca_b,
+            f3ac_b,
+            dm2_b,
+            dm1_b,
+            _,
+            _,
+            h1e_b,
+            sr_b,
+            _,
+            _,
+            _,
+            _,
+            si_b,
+            sir_b,
+        ] = &mut runs;
+        let mut energy_bars = EnergyBars {
+            h1e: whole(h1e_b),
+            h2e: whole(h2e_b),
+            h1e_v_sr: whole(sr_b),
+            h1e_v_si: whole(si_b),
+            h1e_v_sir: whole(sir_b),
+            dm1: whole(dm1_b),
+            dm2: whole(dm2_b),
+            dm3: whole(dm3_b),
+            f3ca: whole(f3ca_b),
+            f3ac: whole(f3ac_b),
+            e_core: &mut e_core,
+            e_virt: &mut e_virt,
+        };
+        let mut lambda = part_mut(lambda, 0, m * m * q);
+        let mut work = part_mut(scratch, 0, scratch.len());
+        walk(
+            &built,
+            &mut energy_bars,
+            (&mut lambda, f.frozen),
+            host,
+            &mut work,
+        )?
+    };
+
+    // 1. The frame backwards: the walk's h1e_v columns and ε's elements at
+    // the correlated offsets of the whole core's.
+    for (field, whole, rows) in [(F::Si, F::SiW, s.a), (F::Sir, F::SirW, s.v)] {
+        let (bar, to) = read_write(&mut runs, field, whole)?;
+        let at = Block::of(&[rows, cw], &[0, s.f], &[rows, s.c]);
+        permute(
+            gpu,
+            1.0,
+            (&bar, &Block::whole(&[rows, s.c])),
+            1.0,
+            (to, &at),
+        )?;
+    }
+    let frozen = std::iter::repeat_n(0.0, s.f);
+    put(gpu, host, &mut runs[F::EpsC as usize], frozen.chain(e_core))?;
+    put(gpu, host, &mut runs[F::EpsV as usize], e_virt.into_iter())?;
+
+    // 2. The table backwards, the last build first: each term's operands'
+    // bars, then the output's bar onto h̄ where it started.
+    let per_electron = 1.0 / f.electrons as f64;
+    let delta_a = built.get(F::DeltaA);
+    for build in BUILDS.iter().rev() {
+        let out_dims = s.dims(build.out);
+        for t in build.terms {
+            let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
+            let operands: Vec<(Part<'_, f64>, &[usize])> = t
+                .ops
+                .iter()
+                .zip(&dims)
+                .map(|(&o, d)| (built.get(o), d.s()))
+                .collect();
+            let scale = match t.per_electron {
+                true => t.scale * per_electron,
+                false => t.scale,
+            };
+            let delta = t.delta.map_or(delta_a, |d| built.get(d));
+            for (k, &op) in t.ops.iter().enumerate() {
+                let (out_bar, to) = read_write(&mut runs, build.out, op)?;
+                match t.batched {
+                    true => term_adjoint(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        k,
+                        to,
+                        (out_bar, delta),
+                        scale,
+                        scratch,
+                    )?,
+                    false => einsum_adjoint(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        k,
+                        to,
+                        (out_bar, out_dims.s()),
+                        delta,
+                        scale,
+                        scratch,
+                    )?,
+                }
+            }
+        }
+        let bar = &runs[build.out as usize];
+        let bar = part(bar, 0, bar.len());
+        match build.from {
+            From::Zero => {}
+            From::H(rows, cols) => {
+                let ((r0, nr), (k0, nk)) = (s.space(rows), s.space(cols));
+                let at = Block::of(&[m, m], &[r0, k0], &[nr, nk]);
+                permute(
+                    gpu,
+                    1.0,
+                    (&bar, &Block::whole(&[nr, nk])),
+                    1.0,
+                    (h_bar, &at),
+                )?;
+            }
+            From::Diagonal(space) => {
+                let (p0, n) = s.space(space);
+                let at = Block::of(&[m, m + 1], &[p0, 0], &[n, 1]);
+                permute(gpu, 1.0, (&bar, &Block::whole(&[n, 1])), 1.0, (h_bar, &at))?;
+            }
+        }
+    }
+
+    // 3. B_cc's diagonal's bar onto B_cc's diagonal.
+    {
+        let (bar, to) = read_write(&mut runs, F::Ccd, F::Cc)?;
+        let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
+        permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
+    }
+
+    // 4. The RDMs' bars onto y and (tu|vw)'s, that onto h2e's, and h2e's
+    // onto Λ.
+    {
+        let [
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            h2e_b,
+            eri_b,
+            dm3_b,
+            f3ca_b,
+            f3ac_b,
+            ..,
+        ] = &mut runs;
+        let f3 = (
+            part(&*f3ca_b, 0, f3ca_b.len()),
+            part(&*f3ac_b, 0, f3ac_b.len()),
+        );
+        rdm3_adjoint(
+            gpu,
+            strings,
+            vector,
+            &built.get(F::Eri),
+            &part(&*dm3_b, 0, dm3_b.len()),
+            Some(f3),
+            y,
+            eri_b,
+            scratch,
+        )?;
+        let from = Block::whole(&[s.a; 4]).permuted(&[0, 2, 1, 3]);
+        permute(
+            gpu,
+            1.0,
+            (&part(&*eri_b, 0, eri_b.len()), &from),
+            1.0,
+            (h2e_b, &Block::whole(&[s.a; 4])),
+        )?;
+        let mut lambda = part_mut(lambda, 0, m * m * q);
+        h2e_adjoint(
+            gpu,
+            &f.counts,
+            &built.blocks(),
+            &part(&*h2e_b, 0, h2e_b.len()),
+            (&mut lambda, f.frozen),
+            scratch,
+        )?;
+    }
+
+    // 5. The builders' blocks onto Λ over the whole core.
+    {
+        let whole_core = Counts {
+            core: cw,
+            ..f.counts
+        };
+        let read = |field: Field| {
+            let r = &runs[field as usize];
+            part(r, 0, r.len())
+        };
+        let block_bars = MoBlocks {
+            aa: read(F::Aa),
+            ca: read(F::Ca),
+            va: read(F::Va),
+            cv: read(F::Cv),
+            vc: part(&runs[F::Vc as usize], 0, 0),
+        };
+        let mut lambda = part_mut(lambda, 0, m * m * q);
+        mo_blocks_adjoint(
+            gpu,
+            &whole_core,
+            &block_bars,
+            &read(F::Cc),
+            &read(F::Vvd),
+            (&mut lambda, 0),
+        )?;
+    }
+
+    // 6. h̄ and each Λ_L symmetrized.
+    symmetrize(gpu, h_bar, (m, 1), scratch)?;
+    symmetrize(gpu, lambda, (m, q), scratch)?;
+    let epsilon = built.epsilon;
+    Ok((energies, epsilon))
 }

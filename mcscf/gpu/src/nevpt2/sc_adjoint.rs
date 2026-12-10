@@ -1648,7 +1648,7 @@ fn term_plan(spec: &str, dims: &[&[usize]]) -> Result<TermPlan> {
 
 /// The doubles of scratch [`term_adjoint`] takes for any operand of
 /// `spec`.
-fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
+pub(super) fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
     let plan = term_plan(spec, dims)?;
     let tv = &plan.tv[..];
     let x_dims = [dims[plan.x], plan.m.map_or(dims[plan.x], |k| dims[k])];
@@ -1684,7 +1684,7 @@ fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
     reason = "the term, its operand, the bars and the scratch"
 )]
 #[track_caller]
-fn term_adjoint(
+pub(super) fn term_adjoint(
     gpu: &GpuResources,
     spec: &str,
     operands: &[(Part<'_, f64>, &[usize])],
