@@ -43,6 +43,28 @@
 //! its largest element: the two differ by terms z does not touch. Every
 //! root's energy is held to the file's at 1e-8 first, the canonical
 //! orbitals' energies and the natural occupations at 1e-6, its guards.
+//!
+//! **The combinations of couplings** (`*_combination_is_the_pairs_couplings`,
+//! the same plan with them; [`nac`]'s "A combination of couplings"), each
+//! its pair coefficients ([`nac::pair_coefficients`]), its right-hand side
+//! (the fold [`gradient::Tenants::pair_rdms`], [`fock::build`] and
+//! [`nac::transition_gradient`] there, or [`nac::density_gradient`] of a
+//! D^X at T = 0), one Z-vector at 1e-10, the functional
+//! [`gradient::Tenants::combination`] and the basis motion
+//! [`nac::motion_matrix`], against this tree's pairs above:
+//!
+//! - every ordered pair as T = ½ (e_I e_Jᵀ − e_J e_Iᵀ): the right-hand side
+//!   times E_J − E_I against g^(IJ) to 1e-12 of its largest, the basis
+//!   motion against d^CSF_IJ and d against d_IJ = h_IJ / (E_J − E_I) +
+//!   d^CSF_IJ to 1e-8 hartree/bohr (two solves' tolerances);
+//! - a random antisymmetric T against Σ T_MN d_MN to 1e-7;
+//! - D^X = γ^IJ of the first pair (`trans_rdm1`, the active block): no
+//!   rotation row, so a zero right-hand side and multipliers, and d[D^X]
+//!   against d^CSF_IJ to 1e-8;
+//! - D^X = g^(IJ) / (E_J − E_I) in the lower blocks: the right-hand side
+//!   is that g, and D^X's orbital response (the functional at its solve,
+//!   P = 0) against the pair's, (h_IJ less its transition terms) / (E_J −
+//!   E_I), to 1e-8.
 
 #![allow(
     clippy::disallowed_macros,
@@ -68,7 +90,7 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -103,6 +125,18 @@ const SELF_BAR: f64 = 1e-10;
 /// occupations.
 const ENERGY_BAR: f64 = 1e-8;
 const ORBITAL_BAR: f64 = 1e-6;
+/// A combination at one pair against the pair's coupling, and a random T
+/// against Σ T_MN d_MN, hartree/bohr: two solves' tolerances, each pair's
+/// at its gap-scaled tolerance and divided by its gap (the combination's
+/// right-hand side is already over the gaps, solved at [`TOLERANCE`]).
+const PAIR_COMBINATION_BAR: f64 = 1e-8;
+const RANDOM_COMBINATION_BAR: f64 = 1e-7;
+/// d[D^X] at a transition density against the pair's d^CSF, and D^X's
+/// orbital response against the pair's over its gap, hartree/bohr.
+const DENSITY_BAR: f64 = 1e-8;
+/// The combination's right-hand side times the gap against g^(IJ), of the
+/// latter's largest element: one fold of the same RDMs.
+const RHS_BAR: f64 = 1e-12;
 /// The CI's relative residual and Davidson iterations.
 const CI_TOLERANCE: f64 = 1e-13;
 const CI_ITERATIONS: usize = 200;
@@ -282,6 +316,8 @@ struct Shared {
     beta: StringSet,
     /// syevd's work, the largest over the CASSCF's orders.
     lwork: usize,
+    /// Whether the probe also builds the combinations of couplings.
+    combination: bool,
 }
 
 struct Run {
@@ -441,6 +477,38 @@ struct Got {
     /// Per z (zero, then arbitrary) and root: the root's Lagrangian and the
     /// core-off call at its own RDMs.
     selves: Vec<(Evaluated, Evaluated)>,
+    /// The combinations of couplings, in [`Combined`]'s order.
+    combinations: Vec<GotCombination>,
+}
+
+/// Which combination: T one pair of the file's (its index), a random
+/// antisymmetric T, or T = 0 with D^X the first pair's transition density
+/// (the active block) or its g^(IJ) over its gap in the lower blocks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Combined {
+    Pair(usize),
+    Random,
+    Active,
+    Lower,
+}
+
+/// What the probe read back for one combination.
+struct GotCombination {
+    which: Combined,
+    /// T and its pair coefficients P, `n_roots²` column-major.
+    t: Vec<f64>,
+    p: Vec<f64>,
+    /// The Z-vector's right-hand side over the packed pairs.
+    rhs: Vec<f64>,
+    /// The Z-vector's slot and Θ, its residual and tolerance (none for the
+    /// active block's D^X, whose right-hand side is zero).
+    slot: usize,
+    theta: Vec<f64>,
+    residual: f64,
+    /// The functional at P with the multipliers, and the basis-motion
+    /// matrix `C (Mᵀ − M) Cᵀ`.
+    evaluated: Evaluated,
+    motion: Vec<f64>,
 }
 
 /// The probe's device buffers on gpu0, its scratch's layouts, and what it
@@ -464,6 +532,9 @@ struct ProbeOutput {
     tables: Option<common::Tables>,
     fock_scratch: DeviceBuf<f64>,
     csf_scratch: DeviceBuf<f64>,
+    /// A caller's D^X, `n_mo²`, and [`nac::density_gradient`]'s scratch.
+    d_x: DeviceBuf<f64>,
+    dx_scratch: DeviceBuf<f64>,
     store: DeviceBuf<f64>,
     roots: DeviceBuf<f64>,
     start: DeviceBuf<f64>,
@@ -592,9 +663,20 @@ fn ci_dim(s: &Shared) -> usize {
 }
 
 /// The ordered pairs and the Z-vector slots: one a pair, then the zero z
-/// and the arbitrary one.
+/// and the arbitrary one, then one a combination ([`combination_slot`]).
 fn slots(r: &Reference) -> usize {
-    r.couplings.len() + 2
+    2 * r.couplings.len() + 5
+}
+
+/// A combination's Z-vector slot, after the pairs' and the two fixed z.
+fn combination_slot(r: &Reference, which: Combined) -> usize {
+    let k = r.couplings.len();
+    match which {
+        Combined::Pair(at) => k + 2 + at,
+        Combined::Random => 2 * k + 2,
+        Combined::Lower => 2 * k + 3,
+        Combined::Active => 2 * k + 4,
+    }
 }
 
 impl ProbeOutput {
@@ -702,8 +784,14 @@ impl ProbeOutput {
     }
 }
 
-/// One Lagrangian call's functional: the mix and the pair.
-type Functional<'f> = (&'f [f64], Option<(usize, usize)>);
+/// One Lagrangian call's functional: a root's mix, a pair beside its u, or
+/// a combination's pair coefficients beside its u.
+#[derive(Clone, Copy)]
+enum Functional<'f> {
+    Mix(&'f [f64]),
+    Pair(&'f [f64], (usize, usize)),
+    Combination(&'f [f64], &'f [f64]),
+}
 
 impl Step<Run> for Probe {
     const NAME: &'static str = "probe";
@@ -807,7 +895,9 @@ impl Step<Run> for Probe {
             z_o: budget.device(0, count * slots),
             z_c: budget.device(0, dim * nroots * slots),
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
-            csf_scratch: budget.device(0, nac::scratch_len(n, a, dim)),
+            csf_scratch: budget.device(0, nac::motion_scratch_len(n, m, a, dim)),
+            d_x: budget.device(0, m * m),
+            dx_scratch: budget.device(0, count),
             store: budget.device(0, store_len(n, m, r.n_core, a)),
             roots: budget.device(0, dim * nroots),
             start: budget.device(0, dim * nroots),
@@ -976,6 +1066,128 @@ impl Step<Run> for Probe {
             });
         }
 
+        // The combinations' right-hand sides and basis-motion matrices.
+        let mut combinations = Vec::new();
+        if s.combination {
+            let zero_slot = r.couplings.len();
+            let gpu = held.gpu(0);
+            gpu.stream()
+                .zero(&mut part_mut(&mut out.gradients, zero_slot * count, count))?;
+            let mut list: Vec<(Combined, Vec<f64>)> = (r.couplings.iter().enumerate())
+                .map(|(k, coupling)| {
+                    let mut tm = vec![0.0; nroots * nroots];
+                    tm[coupling.bra + nroots * coupling.ket] = 0.5;
+                    tm[coupling.ket + nroots * coupling.bra] = -0.5;
+                    (Combined::Pair(k), tm)
+                })
+                .collect();
+            let draws = arbitrary(nroots * nroots, 4);
+            let random: Vec<f64> = (0..nroots * nroots)
+                .map(|at| {
+                    let (row, col) = (at % nroots, at / nroots);
+                    draws[at] - draws[col + nroots * row]
+                })
+                .collect();
+            list.push((Combined::Random, random));
+            list.push((Combined::Active, vec![0.0; nroots * nroots]));
+            list.push((Combined::Lower, vec![0.0; nroots * nroots]));
+            for (which, tm) in list {
+                let slot = combination_slot(r, which);
+                let mut p = vec![0.0; nroots * nroots];
+                nac::pair_coefficients(&tm, &got.energies, &mut p)?;
+                // D^X on the host, n_mo × n_mo column-major: the first
+                // pair's γ^IJ in the active block, or its g^(IJ) over its gap
+                // in the lower blocks.
+                let first = &got.pairs[0];
+                let d_x: Option<Vec<f64>> = match which {
+                    Combined::Pair(_) | Combined::Random => None,
+                    Combined::Active => Some(
+                        (0..m * m)
+                            .map(|at| {
+                                let (x, y) = (at % m, at / m);
+                                let active = |o: usize| (nc..nc + a).contains(&o);
+                                match active(x) && active(y) {
+                                    true => first.trans_1[(x - nc) * a + (y - nc)],
+                                    false => 0.0,
+                                }
+                            })
+                            .collect(),
+                    ),
+                    Combined::Lower => Some(
+                        (0..m * m)
+                            .map(|at| match pairs.position(at % m, at / m) {
+                                Some(k) => first.g[k] / first.gap,
+                                None => 0.0,
+                            })
+                            .collect(),
+                    ),
+                };
+                match &d_x {
+                    // Σ P_rs g^(rs): the fold, the Fock there and g^(IJ)'s
+                    // form.
+                    None => {
+                        lagrange.pair_rdms(
+                            held,
+                            ((&t.sets.0, &t.sets.1), part(&out.roots, 0, block)),
+                            &p,
+                            (
+                                &mut part_mut(&mut out.gamma, 0, a * a),
+                                &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+                            ),
+                        )?;
+                        staging = out.fock(s, manager, held, true, e_core, staging)?;
+                        nac::transition_gradient(
+                            held.gpu(0),
+                            (m, nc),
+                            &part(&out.pair_matrices[0], 0, m * m),
+                            &part(&out.pair_matrices[3], 0, count),
+                            &mut part_mut(&mut out.gradients, slot * count, count),
+                        )?;
+                    }
+                    // T = 0: D^X's alone, beside the zero slot's zeros.
+                    Some(d_x) => {
+                        staging = upload_at(held, d_x, &mut out.d_x, 0, staging)?;
+                        let (zeros, mut rest) = split_at_mut(&mut out.gradients, slot * count);
+                        nac::density_gradient(
+                            held.gpu(0),
+                            (m, nc, a),
+                            &part(&out.d_x, 0, m * m),
+                            &part(&zeros, zero_slot * count, count),
+                            &mut out.dx_scratch,
+                            &mut part_mut(&mut rest, 0, count),
+                        )?;
+                    }
+                }
+                nac::motion_matrix(
+                    held.gpu(0),
+                    (&t.sets.0, &t.sets.1),
+                    (&part(&out.roots, 0, block), &tm),
+                    d_x.as_ref().map(|_| part(&out.d_x, 0, m * m)),
+                    (&part(&out.c, 0, n * m), n, (nc, a)),
+                    &mut out.csf_scratch,
+                    &mut part_mut(&mut out.d, 0, n * n),
+                )?;
+                let (rhs, motion);
+                (rhs, staging) = download_at(held, &out.gradients, (slot * count, count), staging)?;
+                (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                combinations.push(GotCombination {
+                    which,
+                    t: tm,
+                    p,
+                    rhs,
+                    // D^X in the active block has no rotation rows: zero z.
+                    slot: match which {
+                        Combined::Active => zero_slot,
+                        _ => slot,
+                    },
+                    theta: vec![0.0; nroots * (nroots - 1) / 2],
+                    residual: 0.0,
+                    evaluated: Evaluated::empty(),
+                    motion,
+                });
+            }
+        }
+
         // H̃ at the averaged RDMs, the weighted RDMs again first; each
         // pair's Z-vector at g^(IJ).
         let mut responding = layouts.response.carve(lease);
@@ -1049,6 +1261,22 @@ impl Step<Run> for Probe {
                 pair.residual = solved.residual;
                 thetas.push(theta);
             }
+            // Each combination's one Z-vector, at the caller's tolerance.
+            for combined in (combinations.iter_mut()).filter(|c| c.which != Combined::Active) {
+                let slot = combined.slot;
+                let solved = tenants.solve(
+                    held,
+                    &mut relaxed,
+                    (&part(&out.gradients, slot * count, count), &diagonal),
+                    TOLERANCE,
+                    (
+                        &mut part_mut(&mut out.z_o, slot * count, count),
+                        &mut part_mut(&mut out.z_c, slot * block, block),
+                    ),
+                    &mut combined.theta,
+                )?;
+                combined.residual = solved.residual;
+            }
         }
         // The zero z, and an arbitrary one.
         let (zero, any) = (r.couplings.len(), r.couplings.len() + 1);
@@ -1078,13 +1306,18 @@ impl Step<Run> for Probe {
         // One Lagrangian at `functional` and the multipliers of `slot`.
         let mut evaluate = |held: &mut Held<'_>,
                             staging: PinnedBuf<f64>,
-                            (mix, pair): Functional<'_>,
+                            functional: Functional<'_>,
                             (slot, theta): (usize, &[f64])|
          -> Result<(Evaluated, PinnedBuf<f64>)> {
             let mut three_center = vec![f64::NAN; 3 * n_atom];
             let mut w_pq = vec![f64::NAN; q * q];
-            match pair {
-                None => lagrange.lagrangian(
+            let mix = match functional {
+                Functional::Mix(mix)
+                | Functional::Pair(mix, _)
+                | Functional::Combination(_, mix) => mix,
+            };
+            match functional {
+                Functional::Mix(mix) => lagrange.lagrangian(
                     manager,
                     (&s.dims, (&s.basis, &s.aux)),
                     held,
@@ -1114,7 +1347,7 @@ impl Step<Run> for Probe {
                         exchange: None,
                     },
                 ),
-                Some(pair) => lagrange.coupling(
+                Functional::Pair(mix, pair) => lagrange.coupling(
                     manager,
                     (&s.dims, (&s.basis, &s.aux)),
                     held,
@@ -1126,6 +1359,36 @@ impl Step<Run> for Probe {
                         &r.weights,
                     ),
                     (pair, mix),
+                    (
+                        part(&out.z_o, slot * count, count),
+                        part(&out.z_c, slot * block, block),
+                        theta,
+                    ),
+                    (
+                        part(&out.matrices[0], 0, m * m),
+                        part(&out.ppaa, 0, m * m * a * a),
+                        part(&out.papa, 0, m * m * a * a),
+                    ),
+                    (&mut out.lagrange_store, &mut out.partner),
+                    (&mut out.d, &mut out.w),
+                    GradientInto {
+                        three_center: &mut three_center,
+                        w: &mut w_pq,
+                        exchange: None,
+                    },
+                ),
+                Functional::Combination(pairs, mix) => lagrange.combination(
+                    manager,
+                    (&s.dims, (&s.basis, &s.aux)),
+                    held,
+                    (part(&out.c, 0, n * m), m),
+                    (nc, a),
+                    (
+                        (&t.sets.0, &t.sets.1),
+                        part(&out.roots, 0, block),
+                        &r.weights,
+                    ),
+                    (pairs, mix),
                     (
                         part(&out.z_o, slot * count, count),
                         part(&out.z_c, slot * block, block),
@@ -1160,7 +1423,7 @@ impl Step<Run> for Probe {
         // Each pair's Lagrangian, bare and at its Z-vector.
         let none = vec![0.0; nroots];
         for (k, coupling) in r.couplings.iter().enumerate() {
-            let functional = (&none[..], Some((coupling.bra, coupling.ket)));
+            let functional = Functional::Pair(&none, (coupling.bra, coupling.ket));
             let (bare, relaxed);
             (bare, staging) = evaluate(held, staging, functional, (zero, &zero_theta))?;
             (relaxed, staging) = evaluate(held, staging, functional, (k, &thetas[k]))?;
@@ -1174,12 +1437,24 @@ impl Step<Run> for Probe {
                     .map(|s| f64::from(u8::from(s == root)))
                     .collect();
                 let (whole, core_off);
-                (whole, staging) = evaluate(held, staging, (&one_hot, None), (slot, theta))?;
-                (core_off, staging) =
-                    evaluate(held, staging, (&none, Some((root, root))), (slot, theta))?;
+                (whole, staging) =
+                    evaluate(held, staging, Functional::Mix(&one_hot), (slot, theta))?;
+                (core_off, staging) = evaluate(
+                    held,
+                    staging,
+                    Functional::Pair(&none, (root, root)),
+                    (slot, theta),
+                )?;
                 got.selves.push((whole, core_off));
             }
         }
+        // Each combination at its pair coefficients and its multipliers.
+        for combined in &mut combinations {
+            let functional = Functional::Combination(&combined.p, &none);
+            (combined.evaluated, staging) =
+                evaluate(held, staging, functional, (combined.slot, &combined.theta))?;
+        }
+        got.combinations = combinations;
         out.staging = Some(staging);
         out.got = got;
         Ok(())
@@ -1216,8 +1491,9 @@ impl Evaluated {
     }
 }
 
-/// The plan over `reference` on gpu0, budgeted and run.
-fn run(reference: Reference) -> Plan<Run> {
+/// The plan over `reference` on gpu0, budgeted and run, with the
+/// combinations of couplings when `combination`.
+fn run(reference: Reference, combination: bool) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
@@ -1278,6 +1554,7 @@ fn run(reference: Reference) -> Plan<Run> {
             alpha,
             beta,
             lwork,
+            combination,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -1473,12 +1750,144 @@ fn check(plan: &Plan<Run>) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_coupling_densities_match_pyscf() {
-    check(&run(formaldehyde()));
+    check(&run(formaldehyde(), false));
 }
 
 /// The skew H₂CO SA-3: all six ordered pairs against PySCF's DF couplings.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_coupling_densities_match_pyscf() {
-    check(&run(skew()));
+    check(&run(skew(), false));
+}
+
+/// d^CSF's ½ G[·] of an AO matrix, `n_atom × 3`.
+fn half_gradient(s: &Shared, matrix: &[f64]) -> Vec<f64> {
+    fb_integrals_host::s_overlap_gradient::overlap_half_gradient(&s.basis, matrix)
+        .iter()
+        .map(|g| 0.5 * g)
+        .collect()
+}
+
+/// The combinations' checks (the module's last list), against this tree's
+/// own pairs: d_IJ = h_IJ / (E_J − E_I) + d^CSF_IJ from [`check`]'s
+/// quantities.
+fn check_combination(plan: &Plan<Run>) {
+    let s = &plan.bus().shared;
+    let r = &s.reference;
+    let got = &plan.output(Probe).got;
+    let name = &r.name;
+    let nroots = r.weights.len();
+    // This tree's d_IJ, its d^CSF and the response part of h_IJ / gap.
+    let pairs: Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> = (got.pairs.iter())
+        .map(|pair| {
+            let csf = half_gradient(s, &pair.csf_matrix);
+            let (relaxed, bare) = (total(s, &pair.relaxed), total(s, &pair.bare));
+            let d = (relaxed.iter().zip(&csf))
+                .map(|(h, c)| h / pair.gap + c)
+                .collect();
+            let response = (relaxed.iter().zip(&bare))
+                .map(|(h, b)| (h - b) / pair.gap)
+                .collect();
+            (d, csf, response)
+        })
+        .collect();
+    assert_eq!(got.combinations.len(), r.couplings.len() + 3);
+    for combined in &got.combinations {
+        let label = format!("{name} {:?}", combined.which);
+        let motion = half_gradient(s, &combined.motion);
+        let response = total(s, &combined.evaluated);
+        let d: Vec<f64> = (response.iter().zip(&motion)).map(|(x, y)| x + y).collect();
+        if combined.which != Combined::Active {
+            println!(
+                "{label}: Z-vector residual {:.2e} at {TOLERANCE:.0e}",
+                combined.residual
+            );
+            assert!(combined.residual <= TOLERANCE, "{label}: the residual");
+        }
+        match combined.which {
+            Combined::Pair(k) => {
+                let pair = &got.pairs[k];
+                let scaled: Vec<f64> = combined.rhs.iter().map(|x| x * pair.gap).collect();
+                let missed = off(&scaled, &pair.g);
+                println!(
+                    "{label}: right-hand side times the gap off g^(IJ) {missed:.2e} (max {:.2e})",
+                    largest(&pair.g)
+                );
+                assert!(
+                    missed <= RHS_BAR * largest(&pair.g),
+                    "{label}: the right-hand side"
+                );
+                let missed = off(&motion, &pairs[k].1);
+                println!("{label}: basis motion off d^CSF {missed:.2e}");
+                assert!(missed <= DENSITY_BAR, "{label}: the CSF term");
+                let missed = off(&d, &pairs[k].0);
+                let file = off(&d, &r.couplings[k].total);
+                println!(
+                    "{label}: off the pair's d_IJ {missed:.2e} (max {:.2e}; off PySCF's total {file:.2e} \
+                     up to the phases)",
+                    largest(&pairs[k].0)
+                );
+                assert!(missed <= PAIR_COMBINATION_BAR, "{label}: d_IJ");
+            }
+            Combined::Random => {
+                let mut want = vec![0.0; d.len()];
+                for (coupling, (d_ij, _, _)) in r.couplings.iter().zip(&pairs) {
+                    let t = combined.t[coupling.bra + nroots * coupling.ket];
+                    for (w, x) in want.iter_mut().zip(d_ij) {
+                        *w += t * x;
+                    }
+                }
+                let missed = off(&d, &want);
+                println!(
+                    "{label}: off Σ T_MN d_MN {missed:.2e} (max {:.2e})",
+                    largest(&want)
+                );
+                assert!(missed <= RANDOM_COMBINATION_BAR, "{label}: Σ T_MN d_MN");
+            }
+            Combined::Active => {
+                assert!(combined.p.iter().all(|x| *x == 0.0), "{label}: P");
+                assert!(
+                    combined.rhs.iter().all(|x| *x == 0.0),
+                    "{label}: the active block has no rotation rows"
+                );
+                let missed = off(&d, &pairs[0].1);
+                println!(
+                    "{label}: d[γ^IJ] off d^CSF_IJ {missed:.2e} (max {:.2e})",
+                    largest(&pairs[0].1)
+                );
+                assert!(missed <= DENSITY_BAR, "{label}: d[γ^IJ]");
+            }
+            Combined::Lower => {
+                let first = &got.pairs[0];
+                let want: Vec<f64> = first.g.iter().map(|x| x / first.gap).collect();
+                let missed = off(&combined.rhs, &want);
+                println!("{label}: right-hand side off g^(IJ) / gap {missed:.2e}");
+                assert!(
+                    missed <= RHS_BAR * largest(&want),
+                    "{label}: the right-hand side"
+                );
+                let missed = off(&response, &pairs[0].2);
+                println!(
+                    "{label}: D^X's response off the pair's over its gap {missed:.2e} (max {:.2e})",
+                    largest(&pairs[0].2)
+                );
+                assert!(missed <= DENSITY_BAR, "{label}: D^X's response");
+            }
+        }
+    }
+}
+
+/// H₂CO SA-2: each ordered pair as a combination against the pair's
+/// coupling, a random T against Σ T_MN d_MN, and a caller's D^X.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sa2_combination_is_the_pairs_couplings() {
+    check_combination(&run(formaldehyde(), true));
+}
+
+/// The skew H₂CO SA-3: as the SA-2's, T over three roots.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn skew_formaldehyde_sa3_combination_is_the_pairs_couplings() {
+    check_combination(&run(skew(), true));
 }

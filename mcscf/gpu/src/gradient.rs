@@ -89,7 +89,9 @@
 //! root-pair multipliers ζ ([`Tenants::root_pairs`],
 //! `docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian") ride
 //! in it beside the state's mix; [`Tenants::pair_rdms`] leaves the same
-//! fold on the device for its orbital gradient ζ·g.
+//! fold on the device for its orbital gradient ζ·g. A combination of
+//! couplings' numerators ([`crate::nac`]) is the same fold at ω = 0,
+//! [`Tenants::combination`], with no extra adjoint and the occupied store.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -916,6 +918,17 @@ fn omega_of(v: &[f64], n_roots: usize) -> Result<f64> {
     )))
 }
 
+/// A coupling's correction u: `n_roots` coefficients summing to 0 within
+/// 1e-12, else refused.
+fn zero_sum(u: &[f64], n_roots: usize) -> Status {
+    if omega_of(u, n_roots)? > 0.5 {
+        return Err(Error::config(format!(
+            "mcscf gradient: a coupling's correction u {u:?} sums to 1, not to 0"
+        )));
+    }
+    Ok(())
+}
+
 impl Tenants<'_> {
     /// D and W on gpu0, then the widened store, its partner T^w, the four
     /// pairs and one derivative-integral pass into `into`, for the
@@ -1129,11 +1142,7 @@ impl Tenants<'_> {
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
-        if omega_of(u, weights.len())? > 0.5 {
-            return Err(Error::config(format!(
-                "mcscf gradient: a coupling's correction u {u:?} sums to 1, not to 0"
-            )));
-        }
+        zero_sum(u, weights.len())?;
         self.functional(
             manager,
             (dims, bases),
@@ -1142,6 +1151,115 @@ impl Tenants<'_> {
             (n_core, n_act),
             (sets, roots, weights),
             (u, Combination::One(bra, ket)),
+            (z_o, z_c, theta),
+            (inactive, ppaa, papa),
+            None,
+            (store, partner),
+            (d, w),
+            into,
+        )
+    }
+
+    /// [`Self::coupling`] at a symmetric combination of pairs, the
+    /// numerators of a combination of couplings `Σ_MN T_MN d_MN` as one
+    /// functional ([`crate::nac`], "A combination of couplings";
+    /// `docs/nevpt2_gradient.md`, "The coupling"): the core-off functional
+    /// (ω = 0) at `Σ_rs P_rs (γ^(rs), Γ^(rs))` plus `Σ_s u_s (γ_s, Γ_s)`, P
+    /// the matrix `pairs` ([`crate::nac::pair_coefficients`]' of T, `P_rs`
+    /// at `r + n_roots s`), u as for [`Self::coupling`], with z_c's
+    /// transition RDMs and the orbital response at the state average. The
+    /// multipliers are the combination's one solve, at the right-hand side
+    /// Σ P_rs g^(rs) ([`Self::pair_rdms`] at P, [`crate::fock::build`] and
+    /// [`crate::nac::transition_gradient`]) plus a caller's density's
+    /// ([`crate::nac::density_gradient`]) plus `Σ_s u_s g_s`, or the
+    /// caller's. At the one-hot P at (I, J) it is [`Self::coupling`]'s pair;
+    /// at a zero P, D^X's orbital response alone. Every other argument is as
+    /// for [`Self::coupling`].
+    ///
+    /// # Errors
+    /// As [`Self::coupling`]'s.
+    ///
+    /// # Panics
+    /// As [`Self::lagrangian`]'s.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_ao² is a 32-bit extent"
+    )]
+    #[debug_requires(
+        eq!(self.shape, (dims.n_ao, n_mo, n_act, dims.n_aux))
+            && eq!(self.roots.0, n_core)
+            && le!(weights.len(), self.roots.1)
+            && eq!(roots.len(), weights.len() * self.roots.2),
+        "the tenants were laid out for these dimensions, these roots' length and at least as many"
+    )]
+    #[debug_requires(
+        eq!(pairs.len(), weights.len() * weights.len()),
+        "the pairs' coefficients are a matrix over the roots"
+    )]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[debug_requires(
+        fits_i32!(Some(roots.len()))
+            && eq!(z_c.len(), roots.len())
+            && eq!(theta.len(), weights.len() * weights.len().saturating_sub(1) / 2),
+        "the roots and z_c are a vector a root, Θ one rotation a pair of them"
+    )]
+    #[debug_requires(
+        eq!(z_o.len(), n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act)),
+        "z_o is over the packed pairs"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo)
+            && eq!(inactive.len(), n_mo * n_mo)
+            && eq!(ppaa.len(), n_mo * n_mo * n_act * n_act)
+            && eq!(papa.len(), ppaa.len()),
+        "C is n_ao × n_mo, F^I n_mo² and ppaa and papa n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(store.len(), dims.n_aux * (n_core + n_act) * n_mo) && eq!(partner.len(), store.len()),
+        "the store and its partner are n_aux × n_occ × n_mo"
+    )]
+    #[debug_requires(
+        eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
+        "D and W are n_ao × n_ao"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the solution, the pairs, their multipliers and where each piece goes"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn combination(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (sets, roots, weights): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        (pairs, u): (&[f64], &[f64]),
+        (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (store, partner): (&mut [f64], &mut [f64]),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        into: GradientInto<'_>,
+    ) -> Status {
+        zero_sum(u, weights.len())?;
+        self.functional(
+            manager,
+            (dims, bases),
+            held,
+            (c, n_mo),
+            (n_core, n_act),
+            (sets, roots, weights),
+            (u, Combination::Matrix(pairs)),
             (z_o, z_c, theta),
             (inactive, ppaa, papa),
             None,
@@ -1428,9 +1546,10 @@ impl Tenants<'_> {
         Ok(())
     }
 
-    /// The body of [`Self::lagrangian`], [`Self::coupling`] and
-    /// [`Self::with_adjoint`]: the functional at the mix's RDMs, plus the
-    /// pair's symmetrized transition RDMs when there is one, plus the extra
+    /// The body of [`Self::lagrangian`], [`Self::coupling`],
+    /// [`Self::combination`] and [`Self::with_adjoint`]: the functional at
+    /// the mix's RDMs, plus the pairs' symmetrized transition RDMs when there
+    /// are any, plus the extra
     /// adjoint's terms when there is one.
     #[allow(
         clippy::too_many_arguments,
