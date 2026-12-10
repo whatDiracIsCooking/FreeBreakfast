@@ -1,24 +1,20 @@
 //! The `Output`s of `casscf_hessian_response` and `casscf_hessian`, their
-//! accessors and their file lists (each step module's "Its files"), which
-//! their `Entry::files` return, in a module of their own beside the steps,
-//! which would pass their length's cap with them.
+//! accessors and `casscf_hessian`'s file list (its module's "Its files"),
+//! which its `Entry::files` returns, in a module of their own beside the
+//! steps, which would pass their length's cap with them;
+//! `casscf_hessian_response`'s list is `hessian_files`'.
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::HeapSlab;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::solve::resolved;
-use fb_mcscf::zvector::rotating_pairs;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::response::CasscfHessianResponseStep;
 use super::sa_response::RESPONSE_TERMS;
 use super::sum::CasscfHessianStep;
-use crate::bus::{Config, Dims, Shared};
+use crate::bus::{Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
-use crate::steps::casscf::CasscfStep;
 use crate::steps::hessian::rows;
 
 /// The CP-CASSCF columns of one root (`docs/casscf_hessian.md`, "The
@@ -38,7 +34,9 @@ use crate::steps::hessian::rows;
 /// E_xλ λ^y, of a state average's root its four terms (`terms`, each
 /// laid out as the response) summed, L_xλ Λ twice, once transposed. Each
 /// column's products of H̃ and unreduced residual, and the probe column's
-/// Rayleigh quotient ρ ≥ λ_min(H̃).
+/// Rayleigh quotient ρ ≥ λ_min(H̃). With dynamic weights (`docs/casscf_hessian.md`,
+/// "Dynamic weights") λ^x solves `(A + G W′ Gᵀ) λ^x = −∂_x F` by Woodbury,
+/// and each root's g_s·λ^x is kept.
 pub struct CasscfHessianResponseOutput {
     pub(super) lambda_orbital: HeapSlab<f64>,
     pub(super) lambda_ci: HeapSlab<f64>,
@@ -47,6 +45,8 @@ pub struct CasscfHessianResponseOutput {
     pub(super) terms: HeapSlab<f64>,
     pub(super) products: HeapSlab<usize>,
     pub(super) residuals: HeapSlab<f64>,
+    /// With dynamic weights g_s·λ^x at `s + nroots x`; empty at fixed.
+    pub(super) g_lambda: HeapSlab<f64>,
     pub(super) rho: f64,
     /// The columns a batch of the solve takes.
     pub(super) columns: usize,
@@ -91,6 +91,14 @@ impl CasscfHessianResponseOutput {
         &self.residuals
     }
 
+    /// With dynamic weights each root's g_s·λ^x at `s + nroots x`, g_s its
+    /// orbital gradient (`casscf_response`'s): the parameters' part of
+    /// dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x. Empty at fixed weights.
+    #[must_use]
+    pub fn g_lambda(&self) -> &[f64] {
+        &self.g_lambda
+    }
+
     /// The probe column's Rayleigh quotient, a bound above H̃'s least
     /// eigenvalue.
     #[must_use]
@@ -104,107 +112,6 @@ impl CasscfHessianResponseOutput {
     pub fn columns(&self) -> usize {
         self.columns
     }
-}
-
-/// The fields of `casscf_hessian_response.json` a load reads.
-#[derive(Deserialize)]
-struct Record {
-    rho: f64,
-    products: Vec<usize>,
-    residuals: Vec<f64>,
-}
-
-/// The record's name.
-const RECORD: &str = "casscf_hessian_response.json";
-
-/// `casscf_hessian_response`'s files (its module's "Its files"), none
-/// where `[casscf]` names no space, which setup refuses first.
-pub(super) fn response_files(
-    config: &Config,
-    dims: &Dims,
-) -> Vec<File<CasscfHessianResponseOutput>> {
-    let n3 = 3 * dims.n_atom;
-    let casscf = config.options::<CasscfStep>();
-    let Ok(space) = casscf.space(config, dims) else {
-        return Vec::new();
-    };
-    let r = casscf.nroots;
-    let (na, nb) = space.electrons;
-    let dim: usize = [na, nb]
-        .map(|e| StringSet::new(space.n_act, e).map_or(0, |s| s.count()))
-        .iter()
-        .product();
-    let count = Pairs::new(dims.n_ao, space.n_core, space.n_act).map_or(0, |p| p.count());
-    let response: HostArray<CasscfHessianResponseOutput> = (|o| &o.response, |o| &mut o.response);
-    let orbital: HostArray<CasscfHessianResponseOutput> =
-        (|o| &o.lambda_orbital, |o| &mut o.lambda_orbital);
-    let ci: HostArray<CasscfHessianResponseOutput> = (|o| &o.lambda_ci, |o| &mut o.lambda_ci);
-    let mut files = Vec::from([
-        File::<CasscfHessianResponseOutput>::record(
-            RECORD,
-            |out, _| {
-                json!({
-                    "rho": out.rho,
-                    "products": out.products.to_vec(),
-                    "residuals": out.residuals.to_vec(),
-                })
-            },
-            |out, _, record| {
-                let r: Record = read_back::<CasscfHessianResponseStep, _>(RECORD, record)?;
-                if r.products.len() != out.products.len()
-                    || r.residuals.len() != out.residuals.len()
-                {
-                    return Err(Error::config(format!(
-                        "[{}] load = true: '{RECORD}' holds {} columns, not 3 n_atom = {}",
-                        CasscfHessianResponseStep::TABLE,
-                        r.products.len(),
-                        out.products.len()
-                    )));
-                }
-                out.rho = r.rho;
-                out.products.copy_from_slice(&r.products);
-                out.residuals.copy_from_slice(&r.residuals);
-                Ok(())
-            },
-        ),
-        File::host(
-            "casscf_response_hessian.npy",
-            Vec::from([n3, n3]),
-            true,
-            response,
-        ),
-        File::host(
-            "casscf_lambda_orbital.npy",
-            Vec::from([count, n3]),
-            false,
-            orbital,
-        ),
-        File::host("casscf_lambda_ci.npy", Vec::from([dim, r, n3]), false, ci),
-    ]);
-    if r > 1 {
-        let Ok(weights) = resolved(&casscf.weights, r, None) else {
-            return files;
-        };
-        let theta = rotating_pairs(&weights).filter(|&p| p).count();
-        let lambda_theta: HostArray<CasscfHessianResponseOutput> =
-            (|o| &o.lambda_theta, |o| &mut o.lambda_theta);
-        let terms: HostArray<CasscfHessianResponseOutput> = (|o| &o.terms, |o| &mut o.terms);
-        files.extend([
-            File::host(
-                "casscf_lambda_theta.npy",
-                Vec::from([theta, n3]),
-                false,
-                lambda_theta,
-            ),
-            File::host(
-                "casscf_response_terms.npy",
-                Vec::from([RESPONSE_TERMS.len(), n3, n3]),
-                true,
-                terms,
-            ),
-        ]);
-    }
-    files
 }
 
 /// One root's three parts by name, in the order

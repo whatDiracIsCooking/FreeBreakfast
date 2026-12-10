@@ -15,8 +15,9 @@
 //! (H̃'s, each solve's), `theta` (Θ, a rotation a pair of roots) and `mix`
 //! (v, of a coupling u, empty at fixed weights),
 //! which a load reads; `casscf_z_orbital.npy`, z_o over the packed pairs;
-//! and `casscf_z_ci.npy`, z_c, `dim × nroots`, root r the column r. A
-//! load needs `[casscf] load` from the same run, refused when the step is
+//! and `casscf_z_ci.npy`, z_c, `dim × nroots`, root r the column r; with
+//! dynamic weights every root's z_r and g_r, `casscf_roots_*.npy`
+//! (`files`' `ROOTS`). A load needs `[casscf] load` from the same run, refused when the step is
 //! budgeted without it: the multipliers are in that run's CI phases and
 //! orbitals, which another CASSCF need not share.
 
@@ -80,7 +81,8 @@ impl Step<MainBus> for CasscfResponseStep {
         on.bytes(EriStep, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }
 
-    /// On gpu0 z_o and z_c; Θ, v and the reports on the heap. Its scratch
+    /// On gpu0 z_o and z_c; Θ, v, the reports, every root's z_r and g_r
+    /// on the heap. Its scratch
     /// on gpu0 (the `tenants` module's layout: the strings, the two sigmas'
     /// tables, [`EriManager::active_space`]'s and, with dynamic weights,
     /// every root's z), the files' staging, the manager's lock and every
@@ -129,6 +131,8 @@ impl Step<MainBus> for CasscfResponseStep {
             products: budget.heap(solves),
             mix: budget.heap(if dynamic { r } else { 0 }),
             one_hot: budget.heap(r),
+            roots: [count, dim * r, r.saturating_sub(1) * r / 2, count]
+                .map(|len| budget.heap(if dynamic { len * r } else { 0 })),
             sets,
         })
     }
@@ -171,6 +175,7 @@ impl Step<MainBus> for CasscfResponseStep {
             products,
             mix,
             one_hot,
+            roots: kept,
             sets,
         } = out;
         let (roots, pair) = (one_hot.len(), pair(&shared.config));
@@ -347,7 +352,11 @@ impl Step<MainBus> for CasscfResponseStep {
             &mut relaxed,
             (rhs, tolerance),
             (casscf.energies(), root),
-            ((into.0, into.1, theta), mix),
+            (
+                (into.0, into.1, theta),
+                mix,
+                kept.each_mut().map(|k| &mut k[..]),
+            ),
             (residuals, products),
         )?;
         drop(solve);

@@ -16,7 +16,9 @@
 //! `casscf_lambda_ci.npy`, λ_c, `dim × nroots × 3 n_atom`, each Fortran;
 //! at a state average also `casscf_lambda_theta.npy`, Θ, the rotating
 //! pairs × `3 n_atom`, Fortran, and `casscf_response_terms.npy`, the four
-//! terms, `4 × 3 n_atom × 3 n_atom` in C order. A load
+//! terms, `4 × 3 n_atom × 3 n_atom` in C order; with dynamic weights
+//! (every pair rotating) also `casscf_g_lambda.npy`, each root's g_s·λ^x,
+//! `nroots × 3 n_atom`, Fortran. A load
 //! needs `[casscf] load` from the same run, refused when the step is
 //! budgeted without it: λ is in that run's CI phases and orbitals, which
 //! another CASSCF need not share.
@@ -27,16 +29,15 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
-use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::cp::{cp_columns, cp_layout};
 use super::cp_body;
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianResponseOutput;
-use super::files::response_files;
+use super::hessian_files::response_files;
 use super::sa_response::RESPONSE_TERMS;
-use super::tenants::atoms;
+use super::tenants::{atoms, layout_weights};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -96,15 +97,15 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// λ (Θ's among it), the response, a state average's four terms and
-    /// the reports on the heap. Its scratch on gpu0 (the `cp` module's
+    /// λ (Θ's among it), the response, a state average's four terms,
+    /// with dynamic weights each root's g_s·λ^x, and the reports on the
+    /// heap. Its scratch on gpu0 (the `cp` module's
     /// layout at its batch of columns, a state average's root's past it),
     /// the files' staging, the manager's lock and every GPU's.
     ///
     /// # Errors
     /// `InvalidConfig` for a load beside a `[casscf]` that does not load;
-    /// `Unsupported` beside `[eri] mode = "conventional"` and with
-    /// `dynamic_weights_beta`: a dynamically weighted root is not built.
+    /// `Unsupported` beside `[eri] mode = "conventional"`.
     /// `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
     /// past the last. At a state average, `Unsupported`:
     /// [`sa_terms::fits`]' (a basis past the derivative kernels and a set
@@ -123,15 +124,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
-        let casscf = shared.options::<CasscfStep>();
-        if let Some(beta) = casscf.dynamic_weights_beta {
-            return Err(Error::unsupported(format!(
-                "the {} step: [casscf] dynamic_weights_beta = {beta}: a dynamically weighted \
-                 root has no Hessian yet",
-                Self::NAME
-            )));
-        }
-        let weights = resolved(&casscf.weights, casscf.nroots, None)?;
+        let (weights, dynamic) = layout_weights(shared)?;
         let (r, root) = (weights.len(), root(&shared.config));
         if root >= r {
             return Err(Error::config(format!(
@@ -145,7 +138,13 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             sa_terms::fits(&dims.eri, aux, dims.n_ao, limit)?;
         }
         let columns = cp_columns(shared).unwrap_or(1);
-        let t = cp_layout(dims, &space, &sets, &weights, (columns, atoms(shared)))?;
+        let t = cp_layout(
+            dims,
+            &space,
+            &sets,
+            (&weights, dynamic),
+            (columns, atoms(shared)),
+        )?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);
@@ -163,6 +162,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             terms: budget.heap(terms * n3 * n3),
             products: budget.heap(n3),
             residuals: budget.heap(n3),
+            g_lambda: budget.heap(if dynamic { r * n3 } else { 0 }),
             rho: f64::NAN,
             columns,
             sets,
@@ -184,9 +184,13 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// [`lxl`](fb_mcscf::sa_terms::Tenants::lxl) over it with root I's
     /// one-hot stacks; the pairs of equal weights' term
     /// ([`root_rotation::Tenants::run`]) from `casscf_df_hessian`'s H̃^x and
-    /// λ_o; the response their sum, L_xλ Λ with its transpose. Its scopes
-    /// `hessian`, `solve`, `response`, and at a state average
-    /// `root_hessian`, `integrals`, `third`, `lxl` and `rotation`.
+    /// λ_o; the response their sum, L_xλ Λ with its transpose. With dynamic
+    /// weights the block solve's operator is `A + G W′ Gᵀ`, by Woodbury over
+    /// `casscf_response`'s roots' g_r and z_r (the `woodbury` module's), and
+    /// each root's g_s·λ^x is formed; the terms are as at fixed weights, at
+    /// the converged ones. Its scopes `hessian`, `solve`, `response`, and at
+    /// a state average `root_hessian`, `integrals`, `third`, `lxl` and
+    /// `rotation`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', and
@@ -194,7 +198,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// `MaxIterationsExceeded`, passed up with their messages. At a state
     /// average `Numerical`, naming the pair and the coordinate, for a
     /// rotating pair's Θ of λ or an equal pair's mixing past 10 per bohr,
-    /// and for an equal pair under 1e-8 hartree apart.
+    /// and for an equal pair under 1e-8 hartree apart; with dynamic weights
+    /// `Numerical` naming β for a singular `1 + M W′`.
     /// `InvalidConfig` for a state average's root with no `casscf_response`
     /// in the plan.
     ///

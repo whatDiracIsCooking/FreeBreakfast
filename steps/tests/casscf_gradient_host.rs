@@ -180,9 +180,14 @@ fn a_response_load_without_the_casscfs_is_refused_naming_both_keys() {
     let (n, a, roots, pairs, dim) = (24, 4, 2, 131, 36);
     let input = common::fresh_output("casscf_gradient_host_response_load");
     std::fs::create_dir(&input).unwrap();
-    let files: [(&str, &[usize]); 6] = [
+    // With dynamic weights every root's z_r and g_r besides.
+    let files: [(&str, &[usize]); 10] = [
         ("casscf_z_orbital.npy", &[pairs]),
         ("casscf_z_ci.npy", &[dim, roots]),
+        ("casscf_roots_z_orbital.npy", &[pairs, roots]),
+        ("casscf_roots_z_ci.npy", &[dim, roots, roots]),
+        ("casscf_roots_z_theta.npy", &[1, roots]),
+        ("casscf_roots_gradient.npy", &[pairs, roots]),
         ("casscf_orbitals.npy", &[n, n]),
         ("casscf_orbital_energies.npy", &[n]),
         ("casscf_ci.npy", &[dim, roots]),

@@ -27,7 +27,8 @@ pub(super) enum Solves {
     Dynamic(Spans),
 }
 
-/// Where a solve's multipliers go: z_o, z_c and Θ, and v.
+/// Where a solve's multipliers go: z_o, z_c and Θ, v, and with dynamic
+/// weights every root's z_o, z_c, Θ and g_r kept on the host.
 type Into<'a, 'b> = (
     (
         &'a mut PartMut<'b, f64>,
@@ -35,6 +36,7 @@ type Into<'a, 'b> = (
         &'a mut [f64],
     ),
     &'a mut [f64],
+    [&'a mut [f64]; 4],
 );
 
 impl Solves {
@@ -72,7 +74,7 @@ impl Solves {
                 reports,
             ),
             Solves::One(spans) => {
-                let ((z_o, z_c, theta), _) = into;
+                let ((z_o, z_c, theta), _, _) = into;
                 let solved = (spans.carve(scratch)).solve(
                     held,
                     relaxed,
@@ -91,14 +93,16 @@ impl Solves {
 /// The dynamic weights' tenants of `casscf_response`'s scratch past H̃'s:
 /// [`dynamic_response::Spans`]' (the Z-vector's and the dots'), then the
 /// roots' z_o, `n_pairs` a root, and z_c, `nroots · dim` a root, on gpu0
-/// and their Θ, a rotation a pair of roots a root, pinned; of a coupling
-/// [`Coupling`]'s past them.
+/// and their Θ, a rotation a pair of roots a root, and the reads of z_o,
+/// z_c and G to the `Output`'s, pinned; of a coupling [`Coupling`]'s past
+/// them.
 pub(super) struct Spans {
     spans: dynamic_response::Spans,
     weights: DynamicWeights,
     z_o: Span<f64>,
     z_c: Span<f64>,
     h_theta: Span<f64>,
+    h_roots: Span<f64>,
     coupling: Option<Box<Coupling>>,
 }
 
@@ -128,6 +132,7 @@ impl Spans {
             z_o: device.span(count * roots),
             z_c: device.span(block * roots),
             h_theta: pinned.span(roots * roots * roots.saturating_sub(1) / 2),
+            h_roots: pinned.span(count.max(block) * roots),
             coupling: coupling.then(|| {
                 Box::new(Coupling {
                     zvector: zvector::Spans::new(device, pinned, count, roots),
@@ -145,14 +150,17 @@ impl Spans {
     /// `diagonal`), each to `tolerance`; u at the weights' W′ at `energies`
     /// for b = g_I; `v` = e_I + u; and the mix's z_o, z_c and Θ into
     /// `into`'s, each root's true residual and products into `reports`'.
-    /// Of a coupling, b = g^(IJ), the column past the roots', `v` = u, and
+    /// Every root's z_o, z_c, Θ and g_r are read into `kept`'s, as
+    /// [`CasscfResponseOutput::roots`](super::files::CasscfResponseOutput::roots)
+    /// lays them out. Of a coupling, b = g^(IJ), the column past the
+    /// roots', `v` = u, and
     /// the multipliers one more solve's at g^(IJ) + Σ_s u_s g_s, its
     /// report past the roots'.
     ///
     /// # Errors
     /// [`dynamic_response::Tenants::solve`]'s, `correction`'s (`Numerical`
-    /// naming β for a singular system) and `mix`'s; of a coupling an
-    /// enqueue's or the upload's failure, and the last solve's.
+    /// naming β for a singular system), the reads' and `mix`'s; of a
+    /// coupling an enqueue's or the upload's failure, and the last solve's.
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, the weights, the root and the three results"
@@ -165,7 +173,7 @@ impl Spans {
         (gradients, diagonal): (&Part<'_, f64>, &[f64]),
         tolerance: f64,
         (energies, root): (&[f64], usize),
-        (into, v): Into<'_, '_>,
+        (into, v, kept): Into<'_, '_>,
         reports: (&mut [f64], &mut [usize]),
     ) -> Status {
         let roots = v.len();
@@ -187,6 +195,18 @@ impl Spans {
         for (r, solved) in solved.iter().enumerate() {
             (reports.0[r], reports.1[r]) = (solved.residual, solved.products);
         }
+        let [k_o, k_c, k_theta, k_g] = kept;
+        let mut host = scratch.pinned(GPU0, self.h_roots);
+        let reads = [
+            (k_o, part(&z_o, 0, z_o.len())),
+            (k_c, part(&z_c, 0, z_c.len())),
+            (k_g, part(gradients, 0, count * roots)),
+        ];
+        for (to, from) in reads {
+            host = turn_read!(held.gpu(GPU0).stream().download(host, &from)?)?;
+            to.copy_from_slice(&host[..to.len()]);
+        }
+        k_theta.copy_from_slice(&theta[..]);
         let b = if self.coupling.is_some() { roots } else { root };
         let u = tenants.correction(
             held,
