@@ -10,7 +10,9 @@
 //! diagonal kernels and the guard's BLAS (`docs/gpu_layer.md`, "The
 //! runtime"). Beside them, [`davidson`]: the block Davidson on gpu0, the
 //! lowest eigenpairs of a symmetric operator known only as the caller's
-//! function, written from the safe wrappers alone; [`harmonic`], the
+//! function, and the lowest real ones of a nonsymmetric operator by its
+//! projected problem on [`hessenberg_qr`], written from the safe wrappers
+//! alone; [`harmonic`], the
 //! harmonic analysis of a Cartesian Hessian on gpu0, written from them
 //! too; [`pcg`], the lockstep preconditioned conjugate gradient on gpu0
 //! over a block of right-hand sides, likewise; and [`LinearOperator`],
