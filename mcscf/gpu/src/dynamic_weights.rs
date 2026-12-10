@@ -63,7 +63,7 @@ impl DynamicWeights {
     #[debug_requires(le!(1, energies.len()), "a root")]
     #[must_use]
     pub fn weights(self, energies: &[f64]) -> Vec<f64> {
-        let (s, _, sum) = self.sech2(energies);
+        let (s, _, _, sum) = self.sech2(energies);
         s.into_iter().map(|x| x / sum).collect()
     }
 
@@ -92,8 +92,8 @@ impl DynamicWeights {
     #[must_use]
     pub fn jacobian(self, energies: &[f64]) -> Vec<f64> {
         let n = energies.len();
-        let (s, d, sum) = self.sech2(energies);
-        let lowest = (0..n).fold(0, |l, r| if energies[r] < energies[l] { r } else { l });
+        let (s, d, _, sum) = self.sech2(energies);
+        let lowest = lowest(energies);
         (0..n * n)
             .map(|at| {
                 let (r, column) = (at % n, at / n);
@@ -108,23 +108,83 @@ impl DynamicWeights {
             .collect()
     }
 
-    /// s_r, d_r = ∂s_r/∂x_r = −2 s_r tanh(x_r) and Σ s at `energies`.
-    fn sech2(self, energies: &[f64]) -> (Vec<f64>, Vec<f64>, f64) {
+    /// W″, the weights' Hessian at `energies`, hartree:
+    /// W″_rst = ∂²w_r/∂E_s∂E_t at `r + R s + R² t`, R roots, in Eh⁻².
+    /// With s′_ks = ∂s_k/∂E_s, s″_kst = β² d′_k P_ks P_kt (d′_k =
+    /// ∂²s_k/∂x_k² = 4 s_k tanh²(x_k) − 2 s_k², P_ks = δ_ks − δ_s0), their
+    /// sums S′_s and S″_st over k, and W′ of [`DynamicWeights::jacobian`],
+    ///
+    /// ```text
+    /// W″_rst = (s″_rst − w_r S″_st − W′_rs S′_t − W′_rt S′_s) / Σ_k s_k
+    /// ```
+    ///
+    /// symmetric in s and t. Its sums over r (the weights sum to 1) and over
+    /// s (they depend on the differences) are 0, to rounding; a tie for the
+    /// least energy is one-sided, as W′'s.
+    ///
+    /// ```
+    /// use fb_mcscf::dynamic_weights::DynamicWeights;
+    /// let w = DynamicWeights::new(3.0).unwrap().hessian(&[-1.2, -1.0]);
+    /// // W″_r11 at r + 2 + 4 and W″_r01 at r + 4: each sums to 0 over r.
+    /// assert!((w[6] + w[7]).abs() < 1e-15 && (w[4] + w[5]).abs() < 1e-15);
+    /// assert!((w[4 + 1] - w[2 + 1]).abs() < 1e-15);
+    /// ```
+    #[debug_requires(le!(1, energies.len()), "a root")]
+    #[must_use]
+    pub fn hessian(self, energies: &[f64]) -> Vec<f64> {
+        let n = energies.len();
+        let (s, d, dd, sum) = self.sech2(energies);
+        let lowest = lowest(energies);
+        let w1 = self.jacobian(energies);
+        let p =
+            |k: usize, at: usize| f64::from(u8::from(k == at)) - f64::from(u8::from(at == lowest));
+        let b2 = self.beta * self.beta;
+        let first: Vec<f64> = (0..n)
+            .map(|at| (0..n).map(|k| self.beta * d[k] * p(k, at)).sum())
+            .collect();
+        let second = |at: usize, bt: usize| -> f64 {
+            (0..n).map(|k| b2 * dd[k] * p(k, at) * p(k, bt)).sum()
+        };
+        (0..n * n * n)
+            .map(|index| {
+                let (r, at, t) = (index % n, index / n % n, index / (n * n));
+                let own = b2 * dd[r] * p(r, at) * p(r, t);
+                (own - s[r] / sum * second(at, t)
+                    - w1[r + n * at] * first[t]
+                    - w1[r + n * t] * first[at])
+                    / sum
+            })
+            .collect()
+    }
+
+    /// s_r, d_r = ∂s_r/∂x_r = −2 s_r tanh(x_r), d′_r = ∂²s_r/∂x_r² =
+    /// 4 s_r tanh²(x_r) − 2 s_r² and Σ s at `energies`.
+    fn sech2(self, energies: &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
         let e0 = energies.iter().copied().fold(f64::INFINITY, f64::min);
         // sech²(x) = 4 t / (1 + t)² and tanh(x) = (1 − t) / (1 + t),
         // t = e^{−2x}, x ≥ 0: no overflow, and E_0's own term is 1, so the
         // sum is at least 1.
-        let (s, d): (Vec<f64>, Vec<f64>) = energies
+        let (s, tanh): (Vec<f64>, Vec<f64>) = energies
             .iter()
             .map(|e| {
                 let t = (-2.0 * self.beta * (e - e0)).exp();
-                let s = 4.0 * t / ((1.0 + t) * (1.0 + t));
-                (s, -2.0 * s * (1.0 - t) / (1.0 + t))
+                (4.0 * t / ((1.0 + t) * (1.0 + t)), (1.0 - t) / (1.0 + t))
             })
             .unzip();
+        let d = s.iter().zip(&tanh).map(|(s, t)| -2.0 * s * t).collect();
+        let dd = s
+            .iter()
+            .zip(&tanh)
+            .map(|(s, t)| 4.0 * s * t * t - 2.0 * s * s)
+            .collect();
         let sum = s.iter().sum();
-        (s, d, sum)
+        (s, d, dd, sum)
     }
+}
+
+/// The least of `energies`, the first of a tie.
+fn lowest(energies: &[f64]) -> usize {
+    (0..energies.len()).fold(0, |l, r| if energies[r] < energies[l] { r } else { l })
 }
 
 #[cfg(test)]
@@ -214,6 +274,64 @@ mod tests {
                     let row: f64 = (0..n).map(|s| w[k + n * s]).sum();
                     let column: f64 = (0..n).map(|r| w[r + n * k]).sum();
                     assert!(row.abs() <= 1e-14 && column.abs() <= 1e-14, "{w:?}");
+                }
+            }
+        }
+    }
+
+    /// W′ at `energies` and β with E_t moved by `h`.
+    fn moved_jacobian(dw: DynamicWeights, energies: &[f64], t: usize, h: f64) -> Vec<f64> {
+        let mut e = energies.to_vec();
+        e[t] += h;
+        dw.jacobian(&e)
+    }
+
+    /// W″ against the central difference of W′ at a step of 5e-6 Eh, to
+    /// 1e-8: the difference's h² W⁗ / 6 truncation, which grows as β⁴, is
+    /// at most 5.6e-9 here (β = 10, three roots; it is 2.3e-8 at 1e-5 Eh,
+    /// and quarters as h halves), and its rounding, W′ ~ β times 1e-16 over
+    /// h, 2e-10. At β = 3 and 10, two and three roots, the least not always
+    /// first; symmetric in s and t to 1e-12 (W″ ~ β², tens, summed in two
+    /// orders); and its sums over r and over s 0 at 1e-13.
+    #[test]
+    fn hessian_matches_the_central_difference_of_the_jacobian() {
+        let h = 5e-6;
+        for beta in [3.0, 10.0] {
+            let dw = DynamicWeights::new(beta).unwrap();
+            for energies in [
+                &[-1.2, -1.0][..],
+                &[-1.0, -1.2],
+                &[-1.2, -1.0, -0.9],
+                &[-1.0, -0.95, -1.2],
+            ] {
+                let n = energies.len();
+                let w = dw.hessian(energies);
+                for t in 0..n {
+                    let plus = moved_jacobian(dw, energies, t, h);
+                    let minus = moved_jacobian(dw, energies, t, -h);
+                    for at in 0..n {
+                        for r in 0..n {
+                            let fd = (plus[r + n * at] - minus[r + n * at]) / (2.0 * h);
+                            let got = w[r + n * at + n * n * t];
+                            let missed = (got - fd).abs();
+                            assert!(
+                                missed <= 1e-8,
+                                "β {beta} {energies:?} ({r}, {at}, {t}): {missed:e}"
+                            );
+                            let mirror = (got - w[r + n * t + n * n * at]).abs();
+                            assert!(mirror <= 1e-12, "not symmetric in s, t: {mirror:e}");
+                        }
+                    }
+                }
+                for k in 0..n {
+                    for t in 0..n {
+                        let over_r: f64 = (0..n).map(|r| w[r + n * k + n * n * t]).sum();
+                        let over_s: f64 = (0..n).map(|at| w[k + n * at + n * n * t]).sum();
+                        assert!(
+                            over_r.abs() <= 1e-13 && over_s.abs() <= 1e-13,
+                            "β {beta} {energies:?}: {over_r:e} {over_s:e}"
+                        );
+                    }
                 }
             }
         }

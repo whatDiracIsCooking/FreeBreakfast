@@ -1961,11 +1961,11 @@ decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,
 a 12-orbital model energy at four rotations in milliseconds (#2643),
-the dynamic weights' Jacobian in `fb-mcscf`, the sech² weights' closed
-form at a few energies in microseconds (#3086), and the rotated F^[x]
-and connection terms in `fb-mcscf` (`rotation_device.rs`), a parameter
-difference at C exp(±ε K) at one geometry, seconds on the water fixture
-(#3106).
+the dynamic weights' Jacobian and Hessian in `fb-mcscf`, the sech²
+weights' closed form at a few energies in microseconds (#3086, #3102),
+and the rotated F^[x] and connection terms in `fb-mcscf`
+(`rotation_device.rs`), a parameter difference at C exp(±ε K) at one
+geometry, seconds on the water fixture (#3106).
 `doc_check/tests/fd_references.rs` fails a committed reference without
 its command, provenance, generator case or guard, and a stencil outside a
 generator case, its step named anything; each exemption, and each
