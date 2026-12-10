@@ -6,8 +6,9 @@
 //! sum and the frequencies. `[casscf]` with `[hessian]` plans the three
 //! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's steps,
 //! and beside a `[casscf]` of more than one root `casscf_response` before
-//! them; `dynamic_weights_beta` is refused at setup, `Unsupported` naming
-//! the key, until a dynamically weighted root is built (#3111).
+//! them; with `dynamic_weights_beta` the same chain, its dynamic work in
+//! each step (`docs/casscf_hessian.md`, "Dynamic weights"), and at one root
+//! the key changes nothing.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one declared
 //! list, written from its `Output` at the step's end when it writes and
@@ -53,7 +54,6 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::HeapSlab;
 
 use crate::bus::Config;
-use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian::HessianTable;
@@ -63,9 +63,7 @@ use crate::steps::hessian::HessianTable;
 /// files being `[casscf_hessian]`'s, and its `cross_pair_threshold`,
 /// `Unsupported`, the DF-RHF's cross terms' screen; a `root` past the last
 /// root, or other than a `[gradient] root` beside it, `InvalidConfig` at
-/// `[hessian]`'s line, since `casscf_response` solves one root's z; and at
-/// `[casscf]`'s line, `Unsupported` naming the key, `dynamic_weights_beta`
-/// (#3111): that root has no Hessian yet.
+/// `[hessian]`'s line, since `casscf_response` solves one root's z.
 ///
 /// # Errors
 /// Those refusals.
@@ -97,14 +95,30 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
              solves one root's z, so the two are one root"
         )));
     }
-    let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-    if let Some(beta) = casscf.dynamic_weights_beta {
-        return Err(Error::unsupported(format!(
-            "{line}: [casscf] dynamic_weights_beta = {beta} beside [hessian]: a dynamically \
-             weighted root has no Hessian yet"
-        )));
-    }
     Ok(())
+}
+
+/// The dynamically weighted Hessian's control, for the crate's own tests
+/// alone (feature `test-support`): set, the chain runs with its
+/// corrections off, W′ = W″ = 0, the fixed-weight Hessian at the converged
+/// weights: `casscf_response`'s u zero, so v = e_I and z root I's own;
+/// `casscf_df_hessian`'s average's right-hand sides without the W′ term;
+/// `casscf_hessian_response`'s CP solve without the Woodbury step and
+/// `dynamic_first` and `dynamic_second` zero. It misses the reference by
+/// more than ten times its bar, which shows the corrections are what the
+/// case tests (`docs/casscf_hessian.md`, "The bars"). Without the feature
+/// it does not exist and the corrections are always on.
+#[cfg(feature = "test-support")]
+pub static DYNAMIC_CORRECTIONS_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `DYNAMIC_CORRECTIONS_OFF` is set; false in every build without
+/// the feature.
+pub(crate) fn corrections_off() -> bool {
+    #[cfg(feature = "test-support")]
+    return DYNAMIC_CORRECTIONS_OFF.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "test-support"))]
+    false
 }
 
 /// The pieces by name, in [`CasscfDfHessianOutput::terms`]' order: the

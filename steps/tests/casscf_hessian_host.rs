@@ -10,16 +10,18 @@
 //!   `Unsupported` naming the key, before the SCF runs: the step demands
 //!   its calls' least of the `eri` step.
 //! - A state average's root at (0.7, 0.3), the chain with
-//!   `casscf_response`, budgets; with `dynamic_weights_beta` it is refused
-//!   `Unsupported` naming the key: a dynamically weighted root has no
-//!   Hessian yet.
+//!   `casscf_response`, budgets, and so does a dynamically weighted one,
+//!   whose every root's stacks past the host cap are refused naming the
+//!   walk a root at a time (#3300).
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
 //!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
 //!   state average `casscf_response` too, at distinct weights, at two
-//!   equal ones and at a pair of equal weights beside a third.
-//! - Refused, each naming what it found: at setup, beside `[hessian]`, a
-//!   `[casscf]` with `dynamic_weights_beta`, `Unsupported` naming the
-//!   key; `[hessian]`'s `load` and `write`,
+//!   equal ones, at a pair of equal weights beside a third and at
+//!   `dynamic_weights_beta`; at one root `dynamic_weights_beta` changes
+//!   nothing, and no `casscf_response` is planned. Two converged dynamic
+//!   weights that agree are refused by `casscf_df_hessian`, not at setup:
+//!   the weights are the run's.
+//! - Refused, each naming what it found: `[hessian]`'s `load` and `write`,
 //!   `InvalidConfig` naming `[casscf_hessian]`; a `[hessian] root` past
 //!   the last root, other than `[gradient] root` beside it, or beside
 //!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key.
@@ -192,9 +194,18 @@ fn hessian_beside_casscf_plans_the_three_steps() {
     ] {
         assert!(!names.contains(&step), "{step} is not: {names:?}");
     }
-    for weights in ["[0.7, 0.3]", "[0.5, 0.5]", "[0.4, 0.4, 0.2]"] {
+    let one = planned("dynamic_weights_beta = 3.0\n", "").expect("the plan");
+    let names: Vec<&str> = one.edges().into_iter().map(|(n, _)| n).collect();
+    assert!(
+        names.contains(&"casscf_hessian") && !names.contains(&"casscf_response"),
+        "one root at dynamic_weights_beta: {names:?}"
+    );
+    for weights in ["[0.7, 0.3]", "[0.5, 0.5]", "[0.4, 0.4, 0.2]", "beta"] {
         let nroots = weights.matches(',').count() + 1;
-        let casscf = format!("nroots = {nroots}\nweights = {weights}\n");
+        let casscf = match weights {
+            "beta" => "nroots = 2\ndynamic_weights_beta = 3.0\n".to_owned(),
+            _ => format!("nroots = {nroots}\nweights = {weights}\n"),
+        };
         let plan = planned(&casscf, "root = 1\n").expect("the plan");
         let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
         println!("{weights}: {names:?}");
@@ -210,11 +221,6 @@ fn the_refusals_beside_hessian_name_what_they_found() {
     let distinct = "nroots = 2\nweights = [0.7, 0.3]\n";
     let sa = format!("[casscf]\nncas = 4\nnelecas = 4\n{distinct}");
     for (tables, kind, names) in [
-        (
-            planned_text("nroots = 2\ndynamic_weights_beta = 3.0\n", ""),
-            ErrorKind::Unsupported,
-            "[casscf] dynamic_weights_beta = 3",
-        ),
         (
             planned_text("", "write = true\n"),
             ErrorKind::InvalidConfig,

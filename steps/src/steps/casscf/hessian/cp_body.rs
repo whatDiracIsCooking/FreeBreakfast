@@ -22,7 +22,7 @@ use super::cp::cp_layout;
 use super::df::CasscfDfHessianStep;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
-use super::sa_response::Columns;
+use super::sa_response::{Columns, RESPONSE_TERMS};
 use super::tenants::atoms;
 use super::woodbury;
 use crate::bus::MainBus;
@@ -56,7 +56,7 @@ pub(super) fn compute(
     let averaged = r > 1;
     let single = [1.0];
     let weights: &[f64] = if averaged { casscf.weights() } else { &single };
-    let dynamic = shared.options::<CasscfStep>().dynamic_weights()?;
+    let dynamic = (shared.options::<CasscfStep>().dynamic_weights()?).filter(|_| averaged);
     let mut t = cp_layout(
         dims,
         &space,
@@ -221,7 +221,7 @@ pub(super) fn compute(
                 (rhs_orbital, rhs_ci, rhs_theta),
                 &host[..count],
                 tolerance,
-                woodbury.as_ref(),
+                woodbury.as_ref().filter(|_| !super::corrections_off()),
                 &mut Lambda {
                     orbital: &mut out.lambda_orbital,
                     ci: &mut out.lambda_ci,
@@ -362,8 +362,13 @@ pub(super) fn compute(
     )?;
     rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
     // With dynamic weights H′ and H″ (the `mix` module's).
+    // None in the control with the corrections off: their terms zero.
     if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
-        mix.corrections((beta, casscf.energies()), &z, &stacks, out);
+        if super::corrections_off() {
+            out.terms[RESPONSE_TERMS.len() * x2..].fill(0.0);
+        } else {
+            mix.corrections((beta, casscf.energies()), &z, &stacks, out);
+        }
     }
     // The response: L_xλ Λ, its transpose, and every other term.
     for (at, e) in out.response.iter_mut().enumerate() {

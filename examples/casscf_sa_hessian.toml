@@ -19,7 +19,7 @@ name = "cc-pvdz"
 [eri]                  # required: the Hessian reads the SCF's fitted ERI, with no aux set of its own
 aux_basis = "cc-pvdz-jkfit"
 
-[casscf]               # the run's method: distinct weights; two alike, or dynamic_weights_beta, are refused under [hessian] for now
+[casscf]               # the run's method: distinct weights here; two alike take the eliminated pairs' term, and casscf_dw_hessian.toml is dynamic_weights_beta's
 ncas = 4               # the default active orbitals: casscf_sa_gradient.toml's [2, 3, 5, 6] reach a saddle of the averaged energy, which the CP solve refuses
 nelecas = 4
 nroots = 2

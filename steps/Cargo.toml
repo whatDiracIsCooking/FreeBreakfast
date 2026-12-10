@@ -8,6 +8,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The dynamically weighted CASSCF Hessian's control with its corrections
+# off (`casscf::hessian::DYNAMIC_CORRECTIONS_OFF`), for the crate's own
+# device cases alone (`casscf_dw_hessian_device.rs`).
+test-support = []
+
 [dependencies]
 contracts.workspace = true
 # The setup's geometry and bases, read and placed on the host.
@@ -79,3 +85,6 @@ harness = false
 fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The negative control of the event before the fit (`src/steps/eri.rs`).
 fb-integrals = { workspace = true, features = ["test-support"] }
+# The dynamically weighted CASSCF Hessian's control with its corrections
+# off (`casscf_dw_hessian_device.rs`).
+fb-steps = { workspace = true, features = ["test-support"] }

@@ -199,7 +199,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// device work. An enqueue's, a copy's or a read's failure, and the
     /// manager calls'. `InvalidConfig` for a state average's root with no
     /// `casscf_response` in the plan; with dynamic weights `Unsupported`
-    /// where two converged weights agree (#3111).
+    /// where two converged weights agree, by design.
     fn compute(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,

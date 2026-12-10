@@ -1,0 +1,38 @@
+# The analytic nuclear Hessian of one root of water's dynamically weighted
+# DF-CASSCF in cc-pVDZ: CAS(4,4) about the frontier orbitals, the two
+# lowest singlets, each root's weight sech^2(beta (E_r - E_0)) normalized
+# and set from the roots' energies, over the DF-RHF's own fit in
+# cc-pVDZ-JKFIT, and its harmonic frequencies. The weights move with the
+# energies, so casscf_response solves one Z-vector a root and the mix
+# v = e_I + u; the CP columns solve by Woodbury from those roots', every
+# fixed-weight term runs at v, and the W' and W'' corrections join them
+# (docs/casscf_hessian.md, "Dynamic weights"). Writes the SCF's files and
+# casscf.toml's, then hessian.npy (3 n_atom x 3 n_atom, hartree/bohr^2,
+# symmetric, the xyz file's atom order) and hessian.json (with the root, the
+# converged weights, beta, v, its energy, the CASSCF's |g|, the Z-vectors'
+# and the CP columns' records), beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file; RHF or ROHF orbitals
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: the Hessian reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method; at one root dynamic_weights_beta changes nothing
+ncas = 4               # the default active orbitals, as casscf_sa_hessian.toml's
+nelecas = 4
+nroots = 2
+dynamic_weights_beta = 3.0   # inverse hartree; refused beside weights
+conv_tol_grad = 1e-8   # the Hessian is first order in |g| and in the weights' 1e-8
+response_tolerance = 1e-10  # each Z-vector's and every CP column's bound, the default
+
+[hessian]              # requests the CASSCF's Hessian: the chain to the CASSCF, casscf_response, then its three steps
+root = 0               # 0-based, default 0
+terms = true           # default false: hessian.json holds exy, lxlambda_lambda, root_hessian, third, rotation, dynamic_first and dynamic_second too
+
+[casscf_hessian]       # load: read hessian.npy and hessian.json from the input; write: them, on by default
+load = false
+write = true

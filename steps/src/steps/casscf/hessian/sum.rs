@@ -9,8 +9,11 @@
 //! Fortran order is its rows', and `hessian.json`, as the DF-RHF
 //! Hessian's (`docs/hessian.md`, "What a run writes"), whose `asymmetry`,
 //! `sum_rule`, `energy` (the root's), `gradient_norm` (the CASSCF's ‖g‖),
-//! `root`, `weights` and, of a state average, `z` (`casscf_response`'s
-//! `products`, all of them, and largest true `residual`) a load reads, and
+//! `root`, `weights` (with dynamic weights the converged ones), of a
+//! state average `z` (`casscf_response`'s `products`, all of them, and
+//! largest true `residual`) and with dynamic weights
+//! `dynamic_weights_beta` and `mix` (v) a load reads, refusing another
+//! root, count of roots or β, and
 //! whose `cp` (the CP columns' `products`, all of them, largest unreduced
 //! `residual` and the probe's `rho`), `frequencies` and `terms` are a
 //! report's: a loaded step runs the harmonic analysis again on the total
@@ -28,7 +31,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianOutput;
-use super::files::{SA_TERMS, TERMS, total_files};
+use super::files::{DW_TERMS, SA_TERMS, TERMS, total_files};
 use super::response::CasscfHessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -99,8 +102,14 @@ impl Step<MainBus> for CasscfHessianStep {
             )));
         }
         let x = 3 * shared.dims.n_atom;
-        let roots = shared.options::<CasscfStep>().nroots;
-        let names: &[&str] = if roots > 1 { &SA_TERMS } else { &TERMS };
+        let casscf = shared.options::<CasscfStep>();
+        let roots = casscf.nroots;
+        let beta = casscf.dynamic_weights_beta.filter(|_| roots > 1);
+        let names: &[&str] = match (roots > 1, beta.is_some()) {
+            (false, _) => &TERMS,
+            (true, false) => &SA_TERMS,
+            (true, true) => &DW_TERMS,
+        };
         let lwork = shared.syevd_lwork(budget, x)?;
         let (device, pinned, _) = harmonic_layout(&shared.dims, lwork);
         budget.scratch(GPU0, Kind::Device, device.bytes());
@@ -112,6 +121,8 @@ impl Step<MainBus> for CasscfHessianStep {
             names,
             root: root(&shared.config),
             weights: budget.heap(roots),
+            beta,
+            mix: budget.heap(if beta.is_some() { roots } else { 0 }),
             z: None,
             frequencies: budget.heap(x),
             modes: 0,
@@ -141,7 +152,11 @@ impl Step<MainBus> for CasscfHessianStep {
         out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
         out.gradient_norm = casscf.gradient_norm();
         out.weights.copy_from_slice(casscf.weights());
-        out.z = view.read_optional(CasscfResponseStep).map(|z| z.report());
+        let z = view.read_optional(CasscfResponseStep);
+        if let Some(z) = z.as_ref().filter(|_| out.beta.is_some()) {
+            out.mix.copy_from_slice(z.mix());
+        }
+        out.z = z.map(|z| z.report());
         analyse(out, view, held, scratch)
     }
 

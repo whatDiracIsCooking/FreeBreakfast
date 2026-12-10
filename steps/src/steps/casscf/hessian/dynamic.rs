@@ -62,10 +62,10 @@ fn weighted_theta(into: &mut [f64], stacks: &[f64], c: &[f64], n3: usize) {
 /// roots' `energies`, into `out`.
 ///
 /// # Errors
-/// `Unsupported` where two converged weights agree: every pair rotates at
-/// dynamic weights, and the fixed weights' eliminated term (#3299) is
-/// root I's at e_I, not the mix v's with the W′ and W″ corrections, which
-/// the dynamic chain's last piece decides (#3111).
+/// `Unsupported` where two converged weights agree, by design: every pair
+/// rotates at dynamic weights, and the fixed weights' eliminated term
+/// (#3299) is root I's at e_I, not the mix v's with the W′ and W″
+/// corrections, for which no derivation exists.
 pub(super) fn combine(
     out: &mut CasscfDfHessianOutput,
     shared: &Shared,
@@ -79,7 +79,8 @@ pub(super) fn combine(
     {
         return Err(Error::unsupported(format!(
             "the {} step: the converged dynamic weights {weights:?} weigh roots {p} and {q} \
-             alike, a pair whose dynamically weighted Hessian term is not built yet (#3111)",
+             alike: an eliminated pair at dynamic weights has no derived Hessian term, \
+             and is refused by design",
             CasscfDfHessianStep::NAME
         )));
     }
@@ -103,7 +104,11 @@ pub(super) fn combine(
     weighted(root_orbital, orbital, v);
     weighted(root_ci, ci, v);
     weighted_theta(root_theta, theta, v, n3);
-    // Σ_rs W′_rs E_s^(x) g_r on the average's orbital rows.
+    // Σ_rs W′_rs E_s^(x) g_r on the average's orbital rows; none in the
+    // control with the corrections off.
+    if super::corrections_off() {
+        return Ok(());
+    }
     let coefficients = right_hand_side(dw, energies, &out.energy_x);
     for x in 0..n3 {
         let rows = &mut out.rhs_orbital[x * count..(x + 1) * count];

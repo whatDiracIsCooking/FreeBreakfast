@@ -1,11 +1,12 @@
 //! The CASSCF Hessian's steps at a dynamically weighted root on a card
 //! (tier 4, `docs/casscf_hessian.md`, "Dynamic weights", "The bars"):
 //! `fb-mcscf`'s `dw_casscf_hessian.json`, the skew H₂CO CAS(4,3), two
-//! singlets, cc-pVDZ over cc-pVDZ-JKFIT, through a plan built by hand
-//! ending at `casscf_hessian`, `casscf_response` beside it and `[gradient]
-//! root` the root (setup refuses `dynamic_weights_beta` beside `[hessian]`
-//! until #3111), the CASSCF started from `dw_casscf_derivatives.json`'s
-//! orbitals and CI through `[casscf] start = "input"`.
+//! singlets, cc-pVDZ over cc-pVDZ-JKFIT, from the config through
+//! [`fb_steps::run`] with `[hessian] root = I, terms = true` beside a
+//! `[casscf]` with `dynamic_weights_beta`, the plan's own chain to
+//! `casscf_hessian` with `casscf_response` in it, the CASSCF started from
+//! `dw_casscf_derivatives.json`'s orbitals and CI through `[casscf] start
+//! = "input"`.
 //!
 //! **The bar, by analysis, one run a root and β.** At β = 3 and β = 10,
 //! each root I's dynamically weighted gradient through z,
@@ -44,6 +45,15 @@
 //! symmetrizing under 1e-8 and its sum rule under 1e-7, the fixed-weight
 //! cases' bars. Not gated apart: H′, H″ and the terms at the mix, which
 //! the total holds; their sizes, and H·d without H′ and H″, are printed.
+//! `hessian.json`'s record: `terms` names the seven parts, β and the mix v
+//! are `casscf_response`'s, and a load of root 0's files at β = 3 reads
+//! them back, and refuses the record once it says another β.
+//!
+//! **The control, at β = 10** (`fb_steps::DYNAMIC_CORRECTIONS_OFF`): the
+//! same run with the corrections off, W′ = W″ = 0, the fixed-weight
+//! Hessian at the converged weights (its CP solve without the Woodbury
+//! step, e_I in place of v), misses the reference by more than ten times
+//! the bar for at least one root and direction.
 //!
 //! Each β is a slow case, which returns at once under
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
@@ -57,16 +67,16 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
+use std::sync::atomic::Ordering;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
-use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+use fb_core_gpu::flow::{Bus, Plan};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_steps::{
     CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
-    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus,
-    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, MainBus,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -125,13 +135,14 @@ fn start(beta: f64) -> PathBuf {
     input
 }
 
-/// At `beta`, root `root` through the chain to `casscf_hessian`, built by
-/// hand: its gradient through z against the file's, element by element,
-/// then its Hessian along the file's directions.
+/// At `beta`, root `root`'s config: `[hessian] root = I, terms = true`
+/// beside the dynamically weighted `[casscf]`, `casscf_response`'s files
+/// written to `output`, and with `files` the Hessian's steps' too; with
+/// `load` the CASSCF loaded from `output` in place of the start.
 // FULL CHAIN: the file's geometry has no committed run directory, and the
 // CASSCF's start is the file's orbitals and CI.
-fn root_matches_the_reference(beta: f64, root: usize) {
-    let (file, case) = case_of("dw_casscf_hessian.json", beta);
+fn config_of(beta: f64, root: usize, output: &Path, (files, load): (bool, bool)) -> Config {
+    let (file, _) = case_of("dw_casscf_hessian.json", beta);
     let reference = serde_json::json!({
         "name": file["name"],
         "atoms": file["atoms"],
@@ -141,9 +152,14 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         "aux_basis": "cc-pvdz-jkfit",
     });
     let mut config: Config = common::reference_config(&reference, "casscf_dw_hessian_");
+    let begin = if load {
+        "load = true"
+    } else {
+        "start = \"input\""
+    };
     let casscf = format!(
         "ncas = {}\nnelecas = {}\nnroots = 2\ndynamic_weights_beta = {beta:?}\n\
-         start = \"input\"\nconv_tol = 1e-12\nconv_tol_grad = {CONV_TOL_GRAD:e}\n",
+         {begin}\nconv_tol = 1e-12\nconv_tol_grad = {CONV_TOL_GRAD:e}\n",
         file["ncas"], file["nelecas"]
     );
     config.set_table("casscf", &casscf).unwrap();
@@ -154,37 +170,42 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         )
         .unwrap();
     config
-        .set_table("gradient", &format!("root = {root}\n"))
+        .set_table("hessian", &format!("root = {root}\nterms = true\n"))
         .unwrap();
-    config
-        .set_table("casscf_response", "write = true\n")
-        .unwrap();
-    let output = common::fresh_output(&format!("casscf_dw_hessian_{beta}_{root}"));
+    if !load {
+        config
+            .set_table("casscf_response", "write = true\n")
+            .unwrap();
+    }
+    if files {
+        for table in ["casscf_df_hessian", "casscf_hessian_response"] {
+            config.set_table(table, "write = true\n").unwrap();
+        }
+    }
     config.input = Some(start(beta));
-    config.output = Some(output.clone());
+    config.output = Some(output.to_path_buf());
+    config
+}
 
+/// At `beta`, root `root` from the config through `run`: its gradient
+/// through z against the file's, element by element, then its Hessian
+/// along the file's directions; root 0's at β = 3 then its files' round
+/// trip.
+// FULL CHAIN: the file's geometry has no committed run directory, and the
+// CASSCF's start is the file's orbitals and CI.
+fn root_matches_the_reference(beta: f64, root: usize) {
+    let (_, case) = case_of("dw_casscf_hessian.json", beta);
+    let output = common::fresh_output(&format!("casscf_dw_hessian_{beta}_{root}"));
+    let round_trip = beta == 3.0 && root == 0;
     let _card = common::hold_the_card();
-    let executor = Executor::new(config.resources.host_task_threads);
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(CasscfStep)
-        .add(HessianShellStep)
-        .add(CasscfResponseStep)
-        .add(CasscfDfHessianStep)
-        .add(CasscfHessianResponseStep)
-        .add(CasscfHessianStep);
-    let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
-    // The run's record, which makes the output directory, is `run`'s.
-    std::fs::create_dir_all(&output).unwrap();
-    let plan = dag.build(bus).expect("the plan");
-    plan.budget(&executor).expect("the plan budgets");
-    plan.execute(&executor).expect("the steps run");
+    let run = fb_steps::run(
+        config_of(beta, root, &output, (round_trip, false)),
+        Backing::Real,
+    )
+    .expect("the run");
+    let plan = &run.plan;
+    let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+    assert!(names.contains(&"casscf_response"), "planned: {names:?}");
 
     let casscf = plan.output(CasscfStep);
     for (r, e) in casscf.energies().iter().enumerate() {
@@ -241,9 +262,82 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         "beta {beta} root {root}: the gradient through z"
     );
     if root == 0 {
-        each_root_through_lambda(&plan, &case, beta);
+        each_root_through_lambda(plan, &case, beta);
     }
-    hessian_along_the_directions(&plan, &case, (beta, root));
+    hessian_along_the_directions(plan, &case, (beta, root));
+    let hessian = plan.output(CasscfHessianStep);
+    let (dw_beta, mix) = hessian.dynamic().expect("a dynamically weighted record");
+    assert_eq!(
+        (dw_beta, mix),
+        (beta, response.mix()),
+        "hessian.json's β and v"
+    );
+    let parts: Vec<&str> = hessian.terms().map(|(name, _)| name).collect();
+    assert_eq!(
+        parts,
+        [
+            "exy",
+            "lxlambda_lambda",
+            "root_hessian",
+            "third",
+            "rotation",
+            "dynamic_first",
+            "dynamic_second"
+        ],
+        "hessian.json's terms"
+    );
+    let wrote = (hessian.total().to_vec(), mix.to_vec());
+    drop((hessian, response, casscf, out));
+    drop(run);
+    if round_trip {
+        loads_and_refuses_another_beta(&output, wrote);
+    }
+}
+
+/// Root 0's files at β = 3 loaded: the total and v as written; then the
+/// record edited to another β, refused.
+fn loads_and_refuses_another_beta(output: &Path, (total, mix): (Vec<f64>, Vec<f64>)) {
+    let loading = || {
+        let mut config = config_of(3.0, 0, output, (false, true));
+        config.set_table("hessian", "root = 0\n").unwrap();
+        for table in [
+            "casscf_response",
+            "casscf_df_hessian",
+            "casscf_hessian_response",
+            "casscf_hessian",
+        ] {
+            config.set_table(table, "load = true\n").unwrap();
+        }
+        config.input = Some(output.to_path_buf());
+        config.output = None;
+        fb_steps::run(config, Backing::Real)
+    };
+    let run = loading().expect("the loading run");
+    let hessian = run.plan.output(CasscfHessianStep);
+    assert!(run.loaded("casscf_hessian"), "casscf_hessian loaded");
+    let same = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+    assert!(same(hessian.total(), &total), "the loaded total");
+    assert_eq!(
+        hessian.dynamic().map(|(b, v)| (b, same(v, &mix))),
+        Some((3.0, true))
+    );
+    drop(hessian);
+    drop(run);
+    let path = output.join("hessian.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    record["dynamic_weights_beta"] = 10.0.into();
+    std::fs::write(&path, record.to_string()).unwrap();
+    let Err(refused) = loading() else {
+        panic!("a record of another β is loaded");
+    };
+    println!("another β: {refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("dynamic_weights_beta = Some(10.0)"),
+        "{refused}"
+    );
 }
 
 /// At `beta`, root `root`'s Hessian along each of the file's directions
@@ -381,8 +475,59 @@ fn skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient() {
     root_matches_the_reference(3.0, 1);
 }
 
+/// Sets [`DYNAMIC_CORRECTIONS_OFF`] while it lives, and clears it when
+/// dropped, a panic's unwinding among them.
+struct CorrectionsOff;
+
+impl CorrectionsOff {
+    fn set() -> CorrectionsOff {
+        DYNAMIC_CORRECTIONS_OFF.store(true, Ordering::Relaxed);
+        CorrectionsOff
+    }
+}
+
+impl Drop for CorrectionsOff {
+    fn drop(&mut self) {
+        DYNAMIC_CORRECTIONS_OFF.store(false, Ordering::Relaxed);
+    }
+}
+
+/// At `beta`, root `root`'s run with the corrections off (the module
+/// doc's control): its H_I·d's largest miss of the reference over the
+/// file's directions, in units of each direction's bar.
+fn control_misses(beta: f64, root: usize) -> f64 {
+    let (_, case) = case_of("dw_casscf_hessian.json", beta);
+    let output = common::fresh_output(&format!("casscf_dw_hessian_control_{beta}_{root}"));
+    let _card = common::hold_the_card();
+    let _off = CorrectionsOff::set();
+    let run = fb_steps::run(
+        config_of(beta, root, &output, (false, false)),
+        Backing::Real,
+    )
+    .expect("the control's run");
+    let hessian = run.plan.output(CasscfHessianStep);
+    let h = hessian.total();
+    let n3 = 3 * run.plan.bus().shared().dims.n_atom;
+    let mut worst = 0.0_f64;
+    for direction in case["directions"].as_array().unwrap() {
+        let d = rows(&direction["direction"]);
+        let want_root = &direction["roots"][root];
+        let want = rows(&want_root["hessian_direction"]);
+        let bar = 2.0 * want_root["error_estimate"].as_f64().unwrap() + DIRECTIONAL_BAR;
+        let off = (0..n3)
+            .map(|x| ((0..n3).map(|y| h[x * n3 + y] * d[y]).sum::<f64>() - want[x]).abs())
+            .fold(0.0_f64, f64::max);
+        println!(
+            "beta {beta} root {root}: with the corrections off H·d off {off:.3e}, {:.1} bars",
+            off / bar
+        );
+        worst = worst.max(off / bar);
+    }
+    worst
+}
+
 /// β = 10: each root's gradient through z and Hessian against the
-/// reference's. Slow.
+/// reference's, and the control with the corrections off. Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient() {
@@ -392,4 +537,10 @@ fn skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient() {
     }
     root_matches_the_reference(10.0, 0);
     root_matches_the_reference(10.0, 1);
+    let worst = control_misses(10.0, 0).max(control_misses(10.0, 1));
+    assert!(
+        worst > 10.0,
+        "beta 10: the control with the corrections off meets the reference within \
+         {worst:.1} bars"
+    );
 }
