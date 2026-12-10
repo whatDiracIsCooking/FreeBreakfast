@@ -6,7 +6,8 @@
 //! every array the class walks read from `(h, B, c)`, and [`sc_energy`]
 //! runs them through [`class_energies`]; [`sc_adjoint`] runs them
 //! backwards from a class walk's bars onto h̄, Λ, y and ε (the module's
-//! "The reverse pass").
+//! "The reverse pass"), and [`orbital_source`] carries h̄ and Λ onto the
+//! orbitals, X and A (the module's "The orbital source term").
 //!
 //! # The functional
 //!
@@ -86,6 +87,7 @@
 //! | `builders_adjoint`, `energy_bars` | [`sc_adjoint`], the walk passed in, its bars the caller's `bars` in `arrays`' layout |
 //! | `LambdaBars`, the walk's Λ in its frame and one geam | none: the walk adds at the whole Λ's corner itself |
 //! | `builders_adjoint_footprint` | [`Functional::adjoint_scratch`], beside the walk's |
+//! | `builders_adjoint`'s `x_source` and `a_source`, Λ̃ and D on gpu0 | [`orbital_source`], after the reverse pass, through `EriManager::lambda` |
 //!
 //! # The reverse pass
 //!
@@ -122,10 +124,31 @@
 //! corner `(n_f, n_f)` (its `(lambda, frozen)`), its bars at the
 //! correlated offsets of the builders'; the builders' bars are over the
 //! whole core.
+//!
+//! # The orbital source term
+//!
+//! Along C → C (1 + θ), h = Cᵀ h_AO C and B^L = Cᵀ B^L_AO C moving with C
+//! and c held, a functional of (h, B) with symmetric adjoints moves by
+//! Σ θ_xy X_xy (`docs/nevpt2_gradient.md`, "The reverse pass and the
+//! orbital source term"; `nevpt2.tex` eqs. `X`, `Xao`):
+//!
+//! ```text
+//! X = 2 h h̄ + 2 Σ_L B^L Λ_L = 2 Cᵀ D + 2 h h̄,   D_μy = Σ_L Σ_ν B^L_AO,μν (C Λ_L)_νy
+//! A = X − Xᵀ
+//! ```
+//!
+//! [`orbital_source`] forms D by the AO half-transform, which never forms
+//! B over every orbital pair: `EriManager::lambda` with Λ, brought to the
+//! host, as its slab over every orbital twice and C as its factor, gives D
+//! (`n_ao × n_mo`, Λ̃_L = C Λ_L inside the manager's pass); D goes up and
+//! two gemms finish X, and a copy and a transposed permute A. Λ is the
+//! whole frame's with a frozen core, so X and A are over every orbital, the
+//! frozen ones' rows and columns included.
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
+use fb_basis::BasisSet;
 use fb_ci::rdm::{rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -134,7 +157,9 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
 };
+use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{Counts, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint};
@@ -143,6 +168,7 @@ use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energi
 use super::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
 };
+use crate::{OP_N, OP_T};
 
 /// The functional's shape: the class walk's counts, the frozen core in
 /// front of them, and the active electrons.
@@ -279,6 +305,29 @@ impl Functional {
             }
         }
         Ok((device, pinned))
+    }
+
+    /// The `(device, pinned)` doubles of scratch [`orbital_source`] takes
+    /// over `n_ao` AO functions: D on gpu0, `n_ao n_mo`; and its host end,
+    /// Λ on its way down beside D on its way up, `n_aux n_mo² + n_ao n_mo`.
+    /// The manager's pass takes its own, made at
+    /// `EriManager::lambda_least(dims, (n_mo, n_mo))`.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let f = Functional {
+    ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+    ///     frozen: 1,
+    ///     electrons: 4,
+    /// };
+    /// assert_eq!(f.source_scratch(14), (14 * 12, 10 * 12 * 12 + 14 * 12));
+    /// ```
+    #[must_use]
+    pub fn source_scratch(&self, n_ao: usize) -> (usize, usize) {
+        let m = self.n_mo();
+        (n_ao * m, self.counts.aux * m * m + n_ao * m)
     }
 }
 
@@ -1447,4 +1496,110 @@ pub fn sc_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     symmetrize(gpu, lambda, (m, q), scratch)?;
     let epsilon = built.epsilon;
     Ok((energies, epsilon))
+}
+
+/// The orbital source term of a functional of (h, B) whose adjoints h̄ and
+/// Λ are symmetric (the module's "The orbital source term"): `x` = X =
+/// 2 Cᵀ D + 2 h h̄ and `a` = A = X − Xᵀ, each `n_mo²` column-major on
+/// gpu0, X_xy at `x + n_mo y`, so the functional moves by Σ θ_xy X_xy along
+/// C → C (1 + θ), as `fb_mcscf::gradient::MoAdjoint` takes it. `c` is the
+/// orbitals, `n_ao × n_mo` column-major on gpu0, every orbital the
+/// functional reads, a frozen core's included; `h_mo` is `Cᵀ h_AO C`,
+/// `h_bar` h̄ (`n_mo²`) and `lambda` Λ (`n_aux n_mo²` in B_MO's layout),
+/// all on gpu0, as [`sc_adjoint`] leaves them. D is `EriManager::lambda`'s,
+/// Λ brought down through the host end as its slab over every orbital
+/// twice, against C; `scratch` and the host end hold
+/// [`Functional::source_scratch`]'s doubles. The manager is the one B_MO
+/// was transformed from, made at a least holding
+/// `EriManager::lambda_least(dims, (n_mo, n_mo))`; it takes no lock: the
+/// manager's and the GPUs' come in `held`, as for `EriManager::lambda`.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a `scratch` or a host
+/// end under [`Functional::source_scratch`]'s or an extent past the BLAS's
+/// 32-bit dispatch; `EriManager::lambda`'s; a copy's, a gemm's or a
+/// permute's failure.
+///
+/// # Panics
+/// `EriManager::lambda`'s: the manager's state held elsewhere. If the host
+/// end is not home: an earlier read failed and took it.
+#[debug_requires(eq!(f.counts.aux, dims.n_aux), "the counts are the manager's")]
+#[debug_requires(eq!(c.len(), dims.n_ao * f.n_mo()), "C is n_ao × n_mo")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(h_bar.len(), f.n_mo() * f.n_mo()),
+    "h and h̄ are n_mo²"
+)]
+#[debug_requires(
+    eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "Λ is n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(x.len(), f.n_mo() * f.n_mo()) && eq!(a.len(), f.n_mo() * f.n_mo()),
+    "X and A are n_mo²"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager's call, the functional, its adjoints and the two outputs"
+)]
+#[track_caller]
+pub fn orbital_source<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    f: &Functional,
+    c: Part<'_, f64>,
+    (h_mo, h_bar, lambda): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (x, a): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (n, m, q) = (dims.n_ao, f.n_mo(), f.counts.aux);
+    let (need, pinned) = f.source_scratch(n);
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < need || room < pinned {
+        return Err(Error::config(format!(
+            "nevpt2 orbital source: the scratch is {} doubles and the host end {room}, under the \
+             {need} and {pinned} it takes",
+            scratch.len()
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 orbital source: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (ni, mi) = (blas("n_ao", n)?, blas("n_mo", m)?);
+    let (len, nm) = (q * m * m, n * m);
+
+    // Λ down: it is the manager's slab as it lies, (Q, r, l) at
+    // Q + n_aux (r + n_mo l), every orbital back-transformed and free.
+    let end = crate::home(host, "nevpt2 orbital source's");
+    let mut end = turn_read!(held.gpu(0).stream().download(end, &lambda)?)?;
+    {
+        let (slab, d) = end.split_at_mut(len);
+        manager.lambda(dims, basis, held, (&*slab, m), (c, m), &mut d[..nm])?;
+    }
+    // D to the end's head, and up.
+    end.copy_within(len..len + nm, 0);
+    let gpu = held.gpu(0);
+    let mut d = part_mut(scratch, 0, nm);
+    *host = Some(turn_read!(gpu.stream().upload(&mut d, end)?)?);
+
+    // X = 2 Cᵀ D + 2 h h̄, h and h̄ symmetric, so either major.
+    gpu.gemm(OP_T, OP_N, mi, mi, ni, 2.0, &c, ni, &d, ni, 0.0, x, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, mi, 2.0, &h_mo, mi, &h_bar, mi, 1.0, x, mi,
+    )?;
+    // A = X − Xᵀ.
+    gpu.stream().copy_device(a, &part(x, 0, m * m))?;
+    let transposed = Block::whole(&[m, m]).permuted(&[1, 0]);
+    permute(
+        gpu,
+        -1.0,
+        (&part(x, 0, m * m), &transposed),
+        1.0,
+        (a, &Block::whole(&[m, m])),
+    )
 }
