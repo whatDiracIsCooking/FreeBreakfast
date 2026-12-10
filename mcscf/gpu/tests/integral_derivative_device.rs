@@ -70,7 +70,7 @@ use fb_mcscf::third_derivative::{Spans, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 mod common;
-use common::pyscf_rows;
+use common::{pyscf_rows, singlet};
 
 /// L_xλ λ^y against `lxl_lambda`, hartree/bohr² absolute.
 const BAR: f64 = 1e-7;
@@ -706,45 +706,6 @@ fn run() -> Plan<Run> {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-/// `S² x` over the full layout's determinants, `I_α n_β + I_β`:
-/// `S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`, at `S_z = 0`.
-fn spin_square(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
-    let nb = beta.count();
-    let mut y: Vec<f64> = x.iter().map(|v| beta.n_electrons() as f64 * v).collect();
-    for ia in 0..alpha.count() {
-        for ra in alpha.replacements(ia) {
-            for ib in 0..nb {
-                let value = x[ia * nb + ib];
-                for rb in beta.replacements(ib) {
-                    if rb.p == ra.q && rb.q == ra.p {
-                        let to = ra.target as usize * nb + rb.target as usize;
-                        y[to] -= f64::from(ra.sign) * f64::from(rb.sign) * value;
-                    }
-                }
-            }
-        }
-    }
-    y
-}
-
-/// The singlet part of every `dim` column of `x`: `(S² − 2)(S² − 6) / 12`,
-/// the projector onto S = 0 where S is 0, 1 or 2 (four electrons, S_z =
-/// 0).
-fn singlet(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
-    let dim = alpha.count() * beta.count();
-    x.chunks(dim)
-        .flat_map(|col| {
-            let s1 = spin_square(alpha, beta, col);
-            let t: Vec<f64> = s1.iter().zip(col).map(|(s, c)| s - 2.0 * c).collect();
-            let s2 = spin_square(alpha, beta, &t);
-            s2.iter()
-                .zip(&t)
-                .map(|(s, t)| (s - 6.0 * t) / 12.0)
-                .collect::<Vec<f64>>()
-        })
-        .collect()
 }
 
 /// Every check, over one run.
