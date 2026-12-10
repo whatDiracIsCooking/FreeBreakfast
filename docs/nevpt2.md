@@ -1,0 +1,498 @@
+# Rust rebuild: the NEVPT2 energy
+
+This page is the design of record for `[nevpt2]`: the strongly (SC) and
+partially (PC) contracted NEVPT2 correlation energy of every root of a
+`[casscf]` or a `[casci]` reference, state-specific, and with
+`quasi_degenerate` the SC- or PC-QD-NEVPT2 effective Hamiltonian of a
+state average's roots together, each over the density fitting of the
+SCF's `EriManager`. It is written before most of its code, as
+[`casscf.md`](casscf.md) was, from `cpp-final:src/nevpt2/density_fitting`,
+`cpp-final:src/nevpt2/rdm`, `cpp-final:src/nevpt2/energy` and
+`cpp-final:src/pipeline/nevpt2`, whose READMEs are the spec for the
+conventions, layouts and guards this page does not restate, with the
+milestone's decisions in place of the C++ tree's.
+`docs/nevpt2/nevpt2.tex` is the derivation: "The zeroth-order Hamiltonian
+and the classes", "The SC energy", "The PC energy" and "QD-NEVPT2" there
+are the equations this page names. The page keeps what spans the pieces:
+the decisions, the module and its edges, the conventions, the classes,
+SC against PC, the state-specific and the quasi-degenerate results, the
+references, what runs where, the config, what the derivative milestones
+read, the bars and the issue that builds each piece. Each piece's own spec
+is its rustdoc page ([`design.md`](design.md), "Where a design lives").
+Each rule it states has a row in [`rules.md`](rules.md), "The NEVPT2
+energy", naming its check.
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| Which crate | A module of `fb-mcscf`, `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust: it launches no kernel of its own. The 3-RDM kernels are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' (`fb_recipes::einsum`, `fb_recipes::divide_t1`) | The same link footprint, `unsafe` status and dependents as the CASSCF's orbital side it reads (its Fock, its canonicalization), so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
+| Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy"); the C++ tree's integral-direct driver was never written |
+| Where it runs | gpu0, the manager's J/K passes and orbital-block transforms aside; one GPU's walk, not split | The walks are per state over slabs of blocks of B that fit one card at the sizes this milestone runs; a split over GPUs is a later milestone ("Where it runs and what it holds") |
+| Which contraction | `contraction = "pc"`, the default, or `"sc"`: one per run | PC minimizes the same Hylleraas functional over a span that holds SC's function, so no class of it lies above SC's; one functional a run is what a derivative differentiates, and the C++ tree's both-at-once saved only PC's energy stage over shared inputs |
+| Which reference | `[casscf]` or `[casci]`, whichever the config has; both, or neither, refused when the config is read | A CASCI's orbitals leave couplings that the `h1e_v_*` blocks carry, as PySCF's NEVPT2 over a CASCI does; nothing below assumes optimized orbitals |
+| Quasi-degenerate | `quasi_degenerate = false` by default; `true` needs a `[casscf]` of two or more roots | QD's roots share orbitals canonical over the state-averaged Fock, which a CASCI does not have and one root makes the state-specific result |
+| Weights | `[casscf]`'s, fixed or dynamic, read through its converged state average alone | The QD effective Hamiltonian's orbitals are the CASSCF's own; no key here names a weight |
+| Frozen core | `frozen_core`, spelled as `[mp2]`'s ([`mp2.md`](mp2.md), "Config"), `false` (0) by default | One spelling for every correlated method ([`ccsd.md`](ccsd.md), "The decisions"); all-electron by default, as PySCF's `mrpt.NEVPT`, block2's and the C++ step's are, and every reference with it |
+| Spin | Every root has the molecule's spin, closed or open shell; the RDMs are spin-summed | The class formulas are spin-free over spin-summed RDMs, and `fb_ci::rdm`'s 3-RDMs take any N_α and N_β; a mixed-spin effective Hamiltonian is out of scope |
+| What is ported | The forward energy alone: no reverse pass, tangent or Hessian-vector product | The derivative milestones build those, over the shapes this one keeps ("What the derivative milestones read") |
+| Layouts | Row-major, the last index fastest, everywhere: B's blocks, the slabs, h2e, the RDMs and every intermediate | The tree's tensor convention (`fb_recipes::einsum::Block`'s), and the layout `EriManager::transform` leaves B in, so nothing is reordered on the way up; the C++ integrals were column-major |
+| The einsums | Each `make_*` intermediate and class table keeps the C++ subscript string, lowered privately onto `fb_recipes::einsum::contract` | A line is checked against the C++, and the C++ against the NumPy reference, by reading the two side by side; NEVPT2 is the lowering's one consumer, so it stays in the module until a second needs it |
+
+## The module and its edges
+
+`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing: every
+buffer it writes and every scratch it carves is its caller's, sized by its
+own functions from the counts alone, so a step's `mem_budget` sizes them
+before any block exists. Its modules:
+
+- **`integrals`** (#3274): the five MO blocks of B, the active h2e and the
+  ten external slabs, each slab over a batch of its batch axis.
+- **`intermediates`** (#3277, #3278): the classes' RDM-only blocks, each
+  one `Intermediate` callable on its own, and the einsum lowering.
+- **`sc`** (#3277, #3278): a state's `EnergyInputs` and the eight SC
+  classes, each walked over its slabs and finished on the host.
+- **`pc`** (#3279, #3280): the eight PC classes over the same
+  intermediates, each class's metric solved once.
+- **`qd`** (#3281, #3282): the SC and PC effective Hamiltonians' couplings
+  over pairs of states sharing orbitals.
+
+What it reads of other crates:
+
+- **`fb-ci`'s `rdm`**: `rdm12` for each root's γ and Γ, `rdm3` (#3273) for
+  one vector's dm3, f3ca and f3ac, and `trans_rdm3` (#3276) for a pair's
+  transition dm1, dm2 and dm3. `fb-ci` takes plain arrays, (tu|vw) among
+  them, and stays clear of `fb-integrals`, `fb-basis` and `fb-io`
+  ([`casscf.md`](casscf.md), "The two crates").
+- **`fb-recipes`' `einsum`** (#3270): `permute`, `contract` and `Block`,
+  hoisted from `fb-cc`, which keeps no copy; and `divide_t1`, Sijrs's
+  division.
+- **`fb-integrals`' `EriManager`**: `transform`, the MO blocks' source,
+  and the J/K pass of F^I.
+- **`fb-mcscf`'s own** Fock (`fock`) and the core and virtual
+  canonicalization over a given Fock (#3289).
+
+`fb-steps` holds `[nevpt2]` (#3283, #3284), over the reference's output
+through #3289's accessors.
+
+## Conventions and layouts
+
+**The orbital order** is the CASSCF's ([`casscf.md`](casscf.md),
+"Orbitals, pairs and conventions"): core [0, n_core), active, virtual.
+**A frozen core is a column range**: the blocks are built over the
+orbitals from the first unfrozen one on, and `Counts::core` counts the
+correlated core alone ("Frozen core").
+
+**B's blocks** are `B_aa`, `B_ca`, `B_va`, `B_cv` and `B_vc` (`B_cv` with
+its pair swapped), each `[x][y][Q]`, element (Q, x, y) at
+`Q + n_aux (y + n_y x)`: the aux index fastest, so a run of x is one
+contiguous run of rows. (pq|rs) = Σ_Q B_Q,pq B_Q,rs, the metric folded
+into B. **There is no (Q|vv) block**: no class has two virtuals in one
+charge distribution, which is what keeps the fitted variant cheap.
+
+**A slab** is its block's physicist tensor, row-major, its batch axis the
+batch's length:
+
+| Block | Physicist slab | X | Y | Batch axis |
+|---|---|---|---|---|
+| Sr | `[r,a,b,c] = (rb\|ac)` | B_va | B_aa | 0 |
+| Si | `[t,u,i,v] = (it\|uv)` | B_ca | B_aa | 2 |
+| Sijrs | `[i,a,j,b] = (ia\|jb)` | B_cv | B_cv | 0 |
+| Sijr | `[r,p,j,i] = (rj\|ip)` | B_vc | B_ca | 0 |
+| Srsi | `[x,y,i,t] = (xi\|yt)` | B_vc | B_va | 0 |
+| SrsiT | `[y,x,i,t] = (xt\|yi)` | B_va | B_vc | 1 |
+| Srs | `[r,s,t,u] = (rt\|su)` | B_va | B_va | 0 |
+| Sij | `[t,u,i,j] = (it\|ju)` | B_ca | B_ca | 2 |
+| Sir1 | `[r,t,i,u] = (ri\|tu)` | B_vc | B_aa | 0 |
+| Sir2 | `[r,u,t,i] = (rt\|iu)` | B_va | B_ca | 0 |
+
+i, j core; a, b, c, p, t, u, v active, but Sijrs's a and b, which are
+virtual; r, s, x, y virtual. The batch is
+always over the first orbital of X's pair. A slab is one gemm, C = X_b Yᵀ
+over the aux index, then one `fb_recipes::einsum::permute` into the slab
+from the caller's scratch; Sijrs's gemm writes its slab. h2e[t,u,v,w] =
+(tv|uw) is the same build over B_aa × B_aa, `n_act⁴`, the same array
+read column-major. The C++ README's slab table, with the C layout and
+the axes, is `fb_mcscf::nevpt2::integrals`' rustdoc's.
+
+**The RDMs** are PySCF's, row-major, over the active orbitals: dm1 = γ,
+dm2 = ⟨E_pq E_rs⟩ = Γ_pqrs + δ_qr γ_ps (`make_dm123`'s, from `rdm12`'s Γ,
+which is `make_rdm12`'s), dm3 `make_dm123`'s raw dm3, and f3ca and f3ac
+`_contract4pdm`'s `'NEVPTkern_cedf_aedf'` and `'NEVPTkern_aedf_ecdf'`, the
+4-RDM contracted with (tu|vw) as it is built and never held. Each is
+`n_act⁶` but dm1 and dm2. (tu|vw) is `n_act⁴` row-major chemists',
+`fb_ci::sigma`'s layout. A transition RDM is unsymmetrized,
+dm1[p, q] = ⟨I|E_pq|J⟩, dm2 and dm3 in `make_dm123(I, J)`'s order.
+
+**The one-electron blocks**: h1e is F^I's active block (PySCF's
+`h1eff[a, a]`), `h1e_v_sr` (v × a, with Σ_b (vb|ba) subtracted, PySCF's
+`einsum('mbbn->mn', h2e_v)`), `h1e_v_si` (a × c) and `h1e_v_sir` (v × c),
+each row-major, from F^I in the state's orbitals. The orbital energies
+`e_core` and `e_virt` are host slices.
+
+## The classes
+
+NEVPT2 splits Dyall's perturbation into eight classes by how many
+electrons the active space gains and from which external orbitals
+(`nevpt2.tex`, "The zeroth-order Hamiltonian and the classes"), PySCF's
+names throughout:
+
+| Class | Space | External tuple | Δ | Slabs | Reads |
+|---|---|---|---|---|---|
+| Sr | S(−1)′ | r | ε_r | Sr | dm1 to dm3, f3ca, f3ac; `h1e_v_sr` |
+| Si | S(+1)′ | i | −ε_i | Si | dm1 to dm3, f3ca, f3ac; `h1e_v_si` |
+| Sijrs | S(0) | (i, j, r, s) | ε_r + ε_s − ε_i − ε_j | Sijrs | no RDM |
+| Sijr | S(+1) | (i, j, r) | ε_r − ε_i − ε_j | Sijr | dm1, dm2 |
+| Srsi | S(−1) | (r, s, i) | ε_r + ε_s − ε_i | Srsi, SrsiT | dm1, dm2 |
+| Srs | S(−2) | (r, s) | ε_r + ε_s | Srs | dm1 to dm3 |
+| Sij | S(+2) | (i, j) | −ε_i − ε_j | Sij | dm1 to dm3 |
+| Sir | S(0)′ | (i, r) | ε_r − ε_i | Sir1, Sir2 | dm1 to dm3; `h1e_v_sir` |
+
+Each class builds its RDM-only intermediates once (`make`: hdm1, a3, k27,
+rm2, rm3, a7, hdm2, hdm3, a9, …, and Sr's a16, a17, a19, Si's a22, a23,
+a25, Sir's a12, a13), then walks its batch axis a width at a time: each
+step builds its slab and contracts it against them into its tables, one
+value a perturber, read back and finished on the host. The finish is
+elementwise, so splitting it by slab only reassociates the sums. Srsi
+fills its whole (v, v, c) tables first, since its symmetrization pairs
+(r, s) with (s, r) across slabs. The `n_act⁶` intermediates held at once
+are at most two.
+
+**The width** is the caller's, 0 the whole extent, or the widest its
+scratch holds, fitted by `fb_core_gpu::budget::widest`
+([`memory.md`](memory.md), "Adaptive widths") to the class's bytes at a
+width, read off its layout; a class none of whose widths fits, not one
+row of its batch axis, is refused.
+
+## SC and PC
+
+**SC.** Each external tuple t has one perturber, its norm N_t and Dyall
+element H_t quadratic forms of a slab row over the class's metric and
+Dyall block, and the finish is PySCF's `_norm_to_energy`:
+
+```text
+E_t = −N_t / (Δ_t + H_t / N_t)       over the perturbers with |N_t| > 1e-14
+c_t = −1 / (Δ_t + H_t / N_t)         0 where the guard drops t
+```
+
+Sijrs reads no RDM and has no guard: its slab permuted to `[j, i, a, b]`,
+θ = 2 g_iajb − g_ibja by two permutes, its norm a dot, θ divided by
+`divide_t1` over the occupied ε_j and a "virtual" ε_a + ε_b − ε_i a tuple,
+and its energy a second dot. **A one-function class**, Srs at two active
+electrons or Sij at two active holes (told by tr dm1), spans one function
+a perturber, so H_t = η N_t, and it keeps every perturber at
+c_t = −1 / (Δ_t + η), η = ⟨X, Y⟩ / ⟨Y, Y⟩ from its Dyall block X and its
+metric Y (`nevpt2.tex`, "The SC energy"), the guard only where
+⟨Y, Y⟩ ≤ 1e-14: PySCF's guard would drop a perturber whose amplitude
+passes through zero, where its QD couplings are linear in it.
+
+**PC is SC without the final contraction** (`nevpt2.tex`, "The PC
+energy"). Each SC class takes two quadratic forms of a slab row x_t over
+the same two matrices, N_t = x_tᵀ S x_t and H_t = x_tᵀ K x_t, and
+contracts them into one function; PC keeps the span:
+
+```text
+E_t = −c b_tᵀ (K + Δ_t S)⁺ b_t        b_t = S x_t + S₁ h1_t
+```
+
+S and K are the same for every tuple, so each class is **solved once**:
+S and K symmetrized, S = V σ Vᵀ, the cut, X = V_kept σ_kept^−½,
+K′ = Xᵀ K X = W λ Wᵀ, U = X W, T = S U and t1 = S₁ᵀ U. Each slab is then
+one einsum into that eigenbasis, y_t = Tᵀ x_t + t1ᵀ h1_t, finished on the
+host as E_t = −c Σ_k y_tk² / (λ_k + Δ_t). Every S and K is a `make_*` SC
+has; none is added, and SC's one-body a17, a19, a23 and a25 are not read:
+the one-body part enters through S₁ h1_t alone. Sijrs is SC's.
+
+| Class | Basis, d | S | K | S₁ | c |
+|---|---|---|---|---|---|
+| Sr | (p, q, r), n_act³ | dm3 | a16 | dm2 | 1 |
+| Si | (p, q, r), n_act³ | dm3_h | a22 | dm2_h | 1 |
+| Sijr | p, n_act | hdm1 | a3 | | 2 direct − exchange |
+| Srsi | p, n_act | dm1 | k27 | | 2 direct − exchange |
+| Srs | (p, q), n_act² | rm2 | a7 | | ½ |
+| Sij | (p, q), n_act² | hdm2 | a9 | | ½ |
+| Sir | (p, q) ⊕ (p, q), 2 n_act² | the two spin couplings' blocks | of a12, a13 | [2 dm1; −dm1] | 1 |
+
+**The cut** drops S's modes at or below **max(1e-13, 100 ε √d, `pc_floor`)**
+of its largest eigenvalue, ε = 2.2e-16 and d the class's basis size: 100
+ε √d sits at least 13 times above the largest mode round-off decides, and
+the modes above it are real and run continuously through the cut on the
+C++ tree's hard cases, carrying no energy, so there is **no gap test**.
+`pc_floor` is 0 here, with no key: a raised floor is the Hessian's
+(the conditioning floor of `cpp-final:src/nevpt2/energy`'s README).
+
+**Poles, not signs.** For an excited root a perturber may lie below it,
+so λ + Δ may be negative, and −y² / (λ + Δ) is as well defined there; a
+class is refused only at a pole. A class is a **`Numerical` error naming
+it** when S has no positive eigenvalue, or a ket meets an **intruder**, a
+mode whose amplitude |y_tk / (λ_k + Δ_t)| exceeds 1, or a **denominator
+at round-off**, |λ + Δ| at most 100 ε √d of the class's largest. Never a
+panic, and never a total without the class: **a PC refusal is the step's
+error**, since a run asks for one contraction and there is no other to
+stand in for it.
+
+## The state-specific result
+
+Per root r of the reference, `[nevpt2]` builds what the layer reads:
+
+1. **γ_r and Γ_r** of the root's own CI vector, `rdm12` at weight 1.
+2. **The root's Fock**, F = F^I + F^A(γ_r) (`fock`), and the core and the
+   virtuals canonicalized over it (#3289): R block-diagonal, the active
+   block the identity, C_r = C R, e_core and e_virt F's eigenvalues.
+   **The active orbitals are not rotated**: SC and PC are invariant to an
+   active rotation (each internal index of S and K carries one U, a
+   congruence of the pencil (K, S)), which the references check to 1e-10.
+   F^I reads no RDM and is the same for every root; its J/K pass is
+   taken once.
+3. **The one-electron blocks** from Rᵀ F^I R, as above.
+4. **The MO blocks** of B over C_r, and h2e from them.
+5. **dm2** in the ⟨E_pq E_rs⟩ convention, and **dm3, f3ca and f3ac** by
+   `rdm3` over (tu|vw).
+6. **The contraction's classes**, and root r's total energy, the
+   reference's `energies[r]` plus the correlation energy, the eight
+   classes' sum.
+
+## QD-NEVPT2
+
+With `quasi_degenerate = true` the result is the second-order effective
+Hamiltonian of the reference's n roots together (`nevpt2.tex`,
+"QD-NEVPT2"), SC's or PC's by `contraction`:
+
+1. **The orbitals are the CASSCF's own**, canonical over the
+   **state-averaged** Fock at its weights ([`casscf.md`](casscf.md),
+   "What a run writes"), its eigenvalues e_core and e_virt: one set every
+   root shares, so F^I, h1e, the `h1e_v_*` blocks, the MO blocks and h2e
+   are built once, with R = 1.
+2. **Each root's own RDMs**, dm1, dm2, dm3, f3ca and f3ac, for the
+   diagonal.
+3. **The diagonal once**: the couplings with every root's own entry and
+   no off-diagonal, which walks each root's classes once (PC: solves each
+   root's metrics once) and hands back each root's first-order function,
+   the kets: SC's amplitudes c_t, PC's U_J and its g. **Then per
+   unordered pair I < J**: the transition dm1, dm2 and dm3 of (I, J) and
+   (J, I) by `trans_rdm3`, and the couplings over those two entries
+   alone, the kets passed back, so each pair walks its transition norms
+   and nothing of a root's own.
+4. **H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI)**, E_I the CASSCF root energy and
+   C the couplings' totals, its eigenvalues ascending (the QD total
+   energies) and its eigenvectors over the roots, each signed so its
+   largest-magnitude component is positive.
+
+The couplings, as `cpp-final:src/nevpt2/energy`'s README has them:
+
+- **SC**: C_IJ of class k is −Σ_t T̄^t_IJ / (Δ_t + H^J_t / N^J_t), the
+  denominator the ket's and T̄ the mean over (I, J) and (J, I) of the
+  class's norm einsum over the pair's transition RDMs, the terms that read
+  no RDM dropped (⟨I|J⟩ = 0); at I = J it is `_norm_to_energy` itself.
+- **PC**: per class and ket J, S_J, K_J and S₁_J are J's own, cut and
+  solved once; C_IJ = −c Σ_k y_{I←J,tk} y_{J,tk} / (λ_{J,k} + Δ_t),
+  b_{I←J,t} = S^(J,I) x_t + S₁^(J,I) h1_t over the transition RDMs of
+  pair (J, I), with no mean, so C is not symmetric. A refusal names the
+  class **and the state**. Sijrs is diagonal.
+
+**The QD diagonal is not the state-specific result**: it is each root's
+NEVPT2 on the shared orbitals, where the state-specific one canonicalizes
+over the root's own Fock. With `quasi_degenerate` the per-root pass is not
+run; the diagonal is printed with the QD energies and mixing vectors.
+**Fixed and dynamic weights are one path**: `[casscf] weights` or
+`dynamic_weights_beta` reach the step only through the converged state
+average and its weights ([`casscf.md`](casscf.md), "Dynamic weights"),
+and nothing here reads β. Fewer than two roots, and `quasi_degenerate`
+over a `[casci]`, are refused when the config is read.
+
+## The two references
+
+`[nevpt2]` reads whichever of `[casscf]` and `[casci]` the config has, and
+the same things of either: C, the CI vectors, the two string sets, each
+root's energy, and the (n_core, n_act) split (#3289's accessors); the
+weights from `[casscf]` alone. Both in one config, or neither, is refused
+when the config is read, naming the two tables. A `[casci]` gives the
+state-specific SC- and PC-NEVPT2 only.
+
+**The precision follows the reference's CI.** NEVPT2 is linear in the CI
+error, where the CASSCF energy is quadratic in it, and the CI is solved to
+a residual scaled to `conv_tol_grad` ([`casscf.md`](casscf.md), "The
+loop"): a comparison below 1e-8 hartree tightens `[casscf]`'s
+`conv_tol_grad`, not `conv_tol`.
+
+## Frozen core
+
+`frozen_core` leaves the lowest n_f canonical core orbitals uncorrelated,
+state-specific and QD alike. They leave the six classes with a core
+index (Si, Sijrs, Sijr, Srsi, Sij, Sir); **Sr and Srs are unchanged**.
+
+- **The frozen orbitals stay in the core density**: F^I, Dyall's
+  Hamiltonian, h1e and every `h1e_v_*` value are the whole core's. Only
+  the slices change: the MO blocks over C's columns from n_f on, and
+  e_core, `h1e_v_si` and `h1e_v_sir` over the correlated core.
+- **Canonicalized together, then the lowest frozen**: the core is
+  canonicalized whole, over the root's Fock (the state average's for QD),
+  and its n_f lowest are frozen, so the frozen and correlated blocks of F
+  are already decoupled and the correlated core stays canonical, as
+  BAGEL and block2 freeze.
+- **`true`** is the chemical core (`fb_basis::molecule::atom::core_orbital_count`,
+  PySCF's `chemcore`), resolved once to a count, which the run reports.
+- **Refused** when the step's setup runs, before anything is allocated:
+  a count past the reference's core, `true` resolving past it among them
+  (a 1s active), `InvalidConfig` naming `[nevpt2] frozen_core`.
+
+## Open shells
+
+Every root of the reference has the molecule's spin, N_α − N_β = 2S
+([`casscf.md`](casscf.md), "The CI"), and every statement on this page
+holds over spin-summed RDMs: the class formulas are spin-free, and `rdm3`
+and `trans_rdm3` take any N_α and N_β. The C++ tree never ran an open
+shell (its step refused N_α ≠ N_β), so the open-shell references, a
+doublet and a triplet, state-specific and QD, are the only check the
+open-shell path has (#3275, #3285). A mixed-spin effective Hamiltonian is
+out of scope.
+
+## Where it runs and what it holds
+
+The MO blocks' transforms and F^I's J/K pass are the SCF manager's, over
+every GPU under the manager's lock and every GPU's
+([`programming_model.md`](programming_model.md), "The EriManager"). Every
+other piece runs on gpu0: the RDMs, the Fock's gemms, the
+canonicalization, the slabs, the intermediates, the class walks, PC's
+solves, the couplings and H_eff's eigensolve. So `[nevpt2]` is an all-GPU
+step that reaches the other GPUs through the manager alone.
+
+**One departure from [`memory.md`](memory.md), "Batched only"**: the MO
+blocks are O(N³) and held whole on gpu0, and the walks run on gpu0 alone,
+not over every GPU. The slabs, the O(N⁴) external blocks, are never held
+whole: a class walks them a batch at a time. Holding B's blocks on the
+host and dealing the walks over the GPUs is the later milestone's.
+
+What the step holds besides the manager's own, each a function of
+(n_aux, n_core, n_act, n_virt, `nroots`) declared in `mem_budget`'s
+scratch layout ([`memory.md`](memory.md), "Step scratch"):
+
+| Held on gpu0 | Size |
+|---|---|
+| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act + 2 n_core n_virt), n_core the correlated core |
+| h2e | n_act⁴ |
+| The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
+| dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |
+| `rdm3`'s scratch | 2 n_act⁴ + width (2 n_act² + n_act⁴), the widest tile it holds |
+| The intermediates | n_act⁶ at most two at once, and their n_act⁴ |
+| A class's walk | its slabs at its width (two for Sir and Srsi), the gemm's product and the tables; Srsi's whole (v, v, c) tables |
+| PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
+| With QD | every root's dm3, f3ca and f3ac (3 n n_act⁶), one pair's transition dm3s (2 n_act⁶), and PC's kets U_J, d × m_J a class and root |
+
+The host holds the amplitudes: one double a perturber for SC, tuples ×
+m_J a class and state for PC, the largest Srsi's v² c n_act and Srs's
+v² m. The walk's width is fitted to the scratch the step declares
+("The classes"), so it is a function of the step's own limit, never of
+what is left of a cap ([`memory.md`](memory.md), "Adaptive widths").
+
+## Config
+
+`[nevpt2]` follows a `[casscf]` or a `[casci]`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `contraction` | `"pc"` | `"pc"` or `"sc"`, the one contraction a run computes |
+| `quasi_degenerate` | `false` | The QD-NEVPT2 effective Hamiltonian of the reference's roots, over a `[casscf]` of two or more roots |
+| `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config"): `true` the chemical core, `false` none, a count the lowest that many core orbitals |
+
+Setup refuses, before anything is allocated: `[eri] mode =
+"conventional"`, `Unsupported` naming the key, when the config is read
+and before any SCF runs; both `[casscf]` and `[casci]`, or neither; an
+unknown `contraction`; `quasi_degenerate` beside `[casci]`, naming both
+keys, or over fewer than two roots; a `frozen_core` past the reference's
+core; and an unknown key.
+
+## What a run writes
+
+Per root the class energies, SC's norms or PC's dropped counts, and the
+total; with `quasi_degenerate` H_eff, its eigenvalues and eigenvectors and
+the diagonal; and `frozen_core` resolved. Each file and its load are
+[`step_files.md`](step_files.md)'s, added by the step's issues (#3283,
+#3284).
+
+## What the derivative milestones read
+
+No reverse pass, tangent or Hessian-vector product is ported. What the
+NEVPT2 gradient and coupling (#3307's page) will differentiate is kept in
+the shape they read:
+
+- **The energy is a function of (h, B, c)** through `EnergyInputs`: every
+  input of a class is built from the one-electron integrals, B and the CI
+  vector, with no hidden state.
+- **The orbital energies come from (h, B, γ)**, the Fock over γ, in a
+  function of their own, not read off the reference.
+- **Each `make_*` intermediate is a function callable on its own**
+  (`intermediates::make` of one `Intermediate`).
+- **Each class returns its amplitudes** with its energy, SC's c_t in the
+  C++ `ScAmplitudes`' order and PC's U_J and g.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"). The references are
+generated and committed over the tree's own basis JSON
+(`tools/emit/nevpt2_reference.py`, `tools/emit/qd_nevpt2_reference.py`,
+`mcscf/gpu/tests/data/README.md`'s `nevpt2/` and `qd_nevpt2/`), each
+guarded by a pytest that regenerates its smallest case at 1e-8: SC by
+PySCF's `mrpt.NEVPT` over `dfnevpt2`'s fitted integrals, PC by block2's
+`WickICNEVPT2` over the same, and QD by this tree's own arithmetic,
+brute-forced over every determinant on the small cases at 1e-10. Never
+the C++ tree's numbers.
+
+| What | Against | Bar | Why |
+|---|---|---|---|
+| h2e and every slab, from the golden B | the goldens' `h2e`, `h2e_v_*` and `cvcv` | 1e-10 | one gemm's rounding |
+| A slab in batches | itself whole | 1e-13 | the same sums |
+| The MO blocks over a real manager | B carried to the orbitals on the host | 1e-12 of the block's largest | two transforms' rounding |
+| dm3, f3ca, f3ac; a transition's dm1 to dm3 | PySCF's `make_dm123` and `_contract4pdm`; the QD goldens' pairs | 1e-10 an element | sums of O(1) products over the determinants |
+| `rdm3` and `trans_rdm3` tiled | one tile | 1e-13 of the largest | the same sums in another grouping |
+| Each class's norm and energy from the golden inputs | PySCF's (SC), block2's with its dropped counts (PC) | 1e-7 hartree | the goldens' own agreement with the fitted reference |
+| A class walked in batches of three | the whole walk | 1e-13 | the finish only reassociates |
+| PC with every input rotated by a random active U | unrotated, the same dropped counts | 1e-12 | a congruence of (K, S), through two eigensolves |
+| Each QD coupling and transition norm, from the golden transition RDMs | the QD goldens | 1e-10 hartree | the same arithmetic |
+| The diagonal-then-pairs couplings | the whole n × n call | 1e-10 of the pair's largest diagonal class energy | the division moves |
+| `[nevpt2]` from a config, each root's classes and total, frozen or not | the goldens | 1e-7 hartree | NEVPT2 linear in the CI's residual, at the `conv_tol_grad` each test states |
+| Sr and Srs under a frozen core | unfrozen | 1e-12 | they carry no core index |
+| QD energies; eigenvectors | the goldens | 1e-7 hartree; 1e-6 | the energies' bar over the smallest gap |
+| Open shells, per class; QD couplings | PySCF and block2; the brute force | 1e-7 hartree; 1e-10 | as closed shells |
+
+## Measured
+
+The step's wall time by stage (RDMs, MO blocks, class walks, PC solves,
+QD pairs), SC and PC, state-specific and QD, on three sizes, with the peak
+device memory against the declared scratch: filled by #3286, all on CUDA
+on one card.
+
+## Where each piece is built
+
+| Piece | Issue |
+|---|---|
+| This page | #3269 |
+| `fb_recipes::einsum`: `Block`, `permute`, `contract`, the divisions, hoisted from `fb-cc` | #3270 |
+| The SC and PC references and their guard | #3271 |
+| The QD references, fixed and dynamic weights | #3272 |
+| `fb_ci::rdm::rdm3` | #3273 |
+| `fb_mcscf::nevpt2::integrals` | #3274 |
+| The open-shell references, and the CAS(2,2) one-function case | #3275 |
+| `fb_ci::rdm::trans_rdm3` | #3276 |
+| `EnergyInputs`, the walk, Sijrs, Sijr, Srsi, Srs and Sij, the einsum lowering | #3277 |
+| Sr, Si and Sir, the `n_act⁶` intermediates, the width from the scratch | #3278 |
+| PC's solve and Sijr, Srsi, Srs and Sij | #3279 |
+| PC's Sr, Si and Sir, the cut and the refusals | #3280 |
+| SC-QD's couplings | #3281 |
+| PC-QD's couplings | #3282 |
+| `[nevpt2]`, state-specific, over `[casscf]` or `[casci]` | #3283 |
+| `[nevpt2] quasi_degenerate` | #3284 |
+| Open shells through the step | #3285 |
+| "Measured" and the crate docs | #3286 |
+| Open-shell state averages of the CASSCF | #3288 |
+| The core and virtual canonicalization over a given Fock, and the reference's accessors | #3289 |
+
+## Out of scope
+
+Multi-GPU walks and B's blocks on the host; the conventional ERI; a
+mixed-spin effective Hamiltonian; a raised PC floor and its key; and
+every derivative: the reverse passes, the nuclear gradient, the
+derivative coupling, the tangents and the Hessian-vector products, which
+the derivative milestones build over "What the derivative milestones
+read" (#3307).
