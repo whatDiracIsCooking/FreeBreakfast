@@ -655,9 +655,12 @@ devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one cr
   its own path, never the files in it), and runs tier 4 when a workspace
   path changed and nothing otherwise. The hook in `.pre-commit-config.yaml`
   is `always_run` with no `files:` filter, so the dispatch is written down
-  once, in `test.py`. A push of a whole history carries no range, and runs
-  tier 4; so does a range git cannot read under the hook (a shallow clone),
-  with a line saying so. By hand, a range it cannot read (no `origin/main`)
+  once, in `test.py`. A push of a whole history carries no range, only
+  its local ref, and changes every file of that ref's tree, which `push`
+  lists: a branch of the tree's runs tier 4, the nightly's one-file
+  `badges` branch ("Coverage") nothing, and a ref it cannot read runs
+  tier 4. So does a range git cannot read under the hook (a shallow
+  clone), with a line saying so. By hand, a range it cannot read (no `origin/main`)
   exits 2 and names the fetch that fixes it.
 - **`pr` is push's tier 4 by hand**, over `origin/main...HEAD` and the
   uncommitted tree, so an edit can be checked on the card before its
