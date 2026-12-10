@@ -157,7 +157,8 @@ result's Λ1 part; and `g2 = t̄^lad + Ŝ^Λ + P Ŝ^Λ` is the permute-add
 depend on the GPU count. On one GPU nothing of g2 crosses the link. The
 Jacobi update divides g in place, and the update comes down beside λ for
 the stopping rule's largest element and the DIIS restart's norm, the
-turn's one read. Its scopes, `timing.json`'s rows: `start`, then each
+turn's one read; on one GPU g1's upload is read with them, so a turn
+makes no host wait of its own past its phases' rings. Its scopes, `timing.json`'s rows: `start`, then each
 iteration a `turn`, holding on each GPU's thread `ladder`, `lambda`,
 `density`, on another GPU than gpu0 `download` (its rows, read), and
 `lambda1`, then on gpu0 `sum`; and an `update` on gpu0, holding
@@ -526,6 +527,21 @@ each before and after, `ccsd_lambda`'s rows from `timing.json`:
 The host's measure now reads the update itself, with no division, and
 λ's norms are the same to their twelve printed digits and the gradient
 to 8.5e-13 hartree/bohr.
+
+**Since #3264 g1's upload is read with the update's** on one GPU ("Λ").
+Naphthalene as above, one A100 (card 1, the card held alone), the release
+binary, one run each, `ccsd_lambda`'s rows from `timing.json`:
+
+| | Before | After |
+|---|---|---|
+| `ccsd_lambda`'s `run`, 20 iterations | 10.80 s | 10.82 s |
+| A turn; an update, each the mean | 495.4 ms; 37.5 ms | 497.0 ms; 37.1 ms |
+| A turn's host waits; its `sum`'s; an update's | 29; 1; 1 | 28; 0; 1 |
+
+The turn's 1.6 ms is the run's noise: its `density` stage, which the
+change does not touch, moved 1.4 ms. λ's norms are the same to their
+twelve printed digits and the gradient to 4.9e-13 hartree/bohr, the two
+processes' SCFs already apart.
 
 ## Where the code goes
 

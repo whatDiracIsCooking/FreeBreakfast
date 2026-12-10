@@ -7,8 +7,10 @@
 //! and this phase's rows summed by [`ResidualPhase::omega`], at every
 //! placement (the widest one-GPU run, blocks of one and two orbitals,
 //! `B̃_vv` streamed, two logical GPUs of one card) against the host's and
-//! against the widest run; the start `λ = t`; and a grant a byte under the
-//! least refused.
+//! against the widest run; the start `λ = t`; g formed on gpu0, the other
+//! GPU's rows placed there ([`LambdaPhase::gather_rest`]), g1 beside them
+//! and the permute-add's sum, against the host's gather and sum, exactly;
+//! and a grant a byte under the least refused.
 //!
 //! **The bar** is the issue's: `o v ε` times the product of each term's
 //! operands' largest elements, summed over the page's terms of g2
@@ -30,7 +32,7 @@ use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part_mut};
 use fb_core_gpu::flow::fan_out;
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
@@ -589,6 +591,103 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
     let bits = |y: &[f64]| y.iter().map(|y| y.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&download(&budget, 0, h.stream(), &l1)), bits(&x.t1));
     assert_eq!(bits(&download(&budget, 0, h.stream(), &l2)), bits(&x.t2));
+}
+
+/// g formed on gpu0 is the host's, bit for bit, on one GPU and dealt over
+/// two logical GPUs of one card, at the widest blocks and at blocks of
+/// one orbital and one virtual row: gpu0's rows kept in its result, every
+/// other GPU's down, up to gpu0 and copied in by task
+/// ([`LambdaPhase::gather_rest`]), g1 up into the Λ1 part, and
+/// `g2 = t̄^lad + Ŝ^Λ + P Ŝ^Λ` added there ([`ResidualPhase::sum`]),
+/// against every GPU's rows down, the host's [`LambdaPhase::gather`], g1
+/// written into the Λ1 part and [`ResidualPhase::omega`] over the same
+/// seeded `t̄^lad`. The rows are one run's either way, the placing
+/// copies, and the sum's two adds an element are the host's in its order,
+/// each exact to its rounding. The rows gpu0 is given up are NaN where
+/// its own tasks' are, and g's singles NaN on entry, so a row taken from
+/// the wrong GPU, one not written or a g1 not placed shows.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn g_formed_on_gpu0_is_the_hosts_exactly() {
+    let (q, o, v) = DIMS;
+    let (len2, ov) = (o * o * v * v, o * v);
+    let x = inputs();
+    let (ledger, gpus) = cards(2);
+    let budget = ledger.budget("test");
+    let held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
+    let resident: Vec<_> = (held.iter().enumerate())
+        .map(|(k, h)| Resident::new(&budget, k, h.stream(), &x))
+        .collect();
+    let ladder = seeded(len2, 53, 1.0);
+    let g1 = seeded(ov, 59, 1.0);
+    let residual = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
+    let widest = LambdaPhase::new(q, o, v, usize::MAX).unwrap();
+    let resident_bytes = 8 * LambdaPhase::resident_len(o, v);
+    let narrowest =
+        LambdaPhase::new(q, o, v, resident_bytes + LambdaPhase::bytes(q, o, v, 1, 1)).unwrap();
+    assert_eq!((narrowest.width(), narrowest.vir_width()), (1, 1));
+    for (phase, n) in [(widest, 1), (widest, 2), (narrowest, 1), (narrowest, 2)] {
+        let what = format!("width {}, {n} GPU(s)", phase.width());
+        // Each GPU's result on its device and read back.
+        let mut outs = Vec::new();
+        for (k, (h, r)) in held.iter().zip(&resident).take(n).enumerate() {
+            let h = &**h;
+            let mut scratch = budget.device::<f64>(k, phase.device_len());
+            let mut out = budget.device::<f64>(k, phase.out_len());
+            h.stream().fill(&mut scratch, 0xFF).unwrap();
+            h.stream().fill(&mut out, 0xFF).unwrap();
+            let staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
+            let staging = phase
+                .run_share(
+                    (k, n),
+                    h,
+                    &ForkStream::new(0),
+                    staging,
+                    &x.vv,
+                    (&r.t2, &r.u),
+                    (&r.l1, &r.l2),
+                    (&r.g, &r.oo, &r.ov, &r.vo),
+                    (&r.f_ov, &r.fp_oo, &r.fp_vv),
+                    &mut scratch,
+                    &mut out,
+                )
+                .unwrap();
+            drop(staging);
+            let read = download(&budget, k, h.stream(), &out);
+            outs.push((out, read));
+        }
+        let shares: Vec<&[f64]> = outs.iter().map(|(_, read)| &read[..]).collect();
+        let mut gathered = vec![f64::NAN; phase.out_len()];
+        phase.gather(&shares, &mut gathered);
+        gathered[len2..].copy_from_slice(&g1);
+        let mut want = vec![f64::NAN; residual.out_len()];
+        residual.omega(&ladder, &gathered, &mut want);
+
+        let gpu0 = &*held[0];
+        let nan = vec![f64::NAN; phase.out_len()];
+        let mut shares = shares;
+        shares[0] = &nan;
+        let mut rest = vec![f64::NAN; phase.out_len()];
+        phase.gather(&shares, &mut rest);
+        let rest = upload(&budget, 0, gpu0.stream(), &rest);
+        let out0 = &mut outs[0].0;
+        phase.gather_rest(gpu0, n, &rest, out0).unwrap();
+        let g1_up = upload(&budget, 0, gpu0.stream(), &g1);
+        (gpu0.stream())
+            .copy_device(&mut part_mut(out0, len2, ov), &g1_up)
+            .unwrap();
+        let mut start = ladder.clone();
+        start.resize(residual.out_len(), f64::NAN);
+        let mut g = upload(&budget, 0, gpu0.stream(), &start);
+        residual.sum(gpu0, &*out0, &mut g).unwrap();
+        let got = download(&budget, 0, gpu0.stream(), &g);
+        for (at, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert!(
+                g.to_bits() == w.to_bits() && g.is_finite(),
+                "{what}: element {at} is {g} on gpu0, {w} on the host"
+            );
+        }
+    }
 }
 
 /// A grant a byte under the least, `λ1` and `λ2` with
