@@ -2,7 +2,9 @@
 //! Davidson runs on a step's guards: the roots of `direct_spin1.json`'s
 //! cases against PySCF's `fci.direct_spin1`, singlets and triplets, a warm
 //! start from a solve's own roots, and S² on a vector against the host
-//! oracle (`oracles/`).
+//! oracle (`oracles/`); and over a restricted space (`docs/rasscf.md`,
+//! "The CI"), the roots of `ras_direct_spin1.json`'s cases against the
+//! masked `fci.direct_spin1` and S² against the oracle over the space.
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"):
 //!
@@ -19,6 +21,12 @@
 //!   iteration, the start's products alone.
 //! - S² against the oracle at 1e-12 of the largest element: the same
 //!   terms, of order one, a few tens a row, summed in another order.
+//! - over a space (`docs/rasscf.md`, "The bars"), the energies at 1e-10
+//!   hartree by the same argument, the masked reference's roots
+//!   diagonalized dense and refused above a residual of 1e-10, and each
+//!   ⟨S²⟩ at 1e-8: ⟨S²⟩ − S(S+1) is second order in the residual over the
+//!   penalty's gap of 2λ, ~1e-20, so 1e-8 leaves room for the roundoff of
+//!   a few hundred terms of order one alone.
 
 #![allow(
     clippy::disallowed_methods,
@@ -32,7 +40,7 @@ use std::sync::Arc;
 
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Roots, Solver};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf, Span,
@@ -42,6 +50,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use oracles::host_spin_square;
+use oracles::space::host_spin_square_space;
 use std::f64::consts::FRAC_1_SQRT_2;
 
 /// The solves' relative tolerance, the C++ tree's.
@@ -57,6 +66,9 @@ struct Job {
     roots: usize,
     /// For an S² job, the block in the solver's layout.
     x: Option<Vec<f64>>,
+    /// A restricted space and its extended space over the two sets, or
+    /// `None` for the CAS.
+    spaces: Option<(Space, Space)>,
 }
 
 impl Job {
@@ -114,14 +126,21 @@ struct Solved {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The upload of `set` into `copy`, synced.
+/// The upload of `set` into `copy`, with the tables of `spaces` when it is
+/// their α set, synced.
 fn upload_set(
     held: &mut Held<'_>,
     copy: &mut DeviceStringSet,
     set: &StringSet,
+    spaces: Option<&(Space, Space)>,
     staging: PinnedBuf<u64>,
 ) -> Result<PinnedBuf<u64>> {
-    copy.upload(held.gpu(0).stream(), set, staging)?.sync()
+    let stream = held.gpu(0).stream();
+    match spaces {
+        Some((space, extended)) => copy.upload_space(stream, set, (space, extended), staging),
+        None => copy.upload(stream, set, staging),
+    }?
+    .sync()
 }
 
 impl Step<Run> for Probe {
@@ -147,7 +166,12 @@ impl Step<Run> for Probe {
                 device.span(DeviceStringSet::staging_len(&job.alpha)),
                 (!one).then(|| device.span(DeviceStringSet::staging_len(&job.beta))),
             );
-            let sigma = SigmaSpans::new(&mut device, &job.alpha, &job.beta)?;
+            let sigma = match &job.spaces {
+                Some((space, extended)) => {
+                    SigmaSpans::restricted(&mut device, &job.alpha, &job.beta, (space, extended))?
+                }
+                None => SigmaSpans::new(&mut device, &job.alpha, &job.beta)?,
+            };
             let solver = Solver::new(
                 &mut device,
                 &mut pinned,
@@ -198,9 +222,9 @@ impl Step<Run> for Probe {
             );
             let mut sigma = h.sigma.take().expect("home").carve(scratch, 0);
             let mut strings = h.strings_staging.take().expect("home");
-            strings = upload_set(held, &mut sets.0, &job.alpha, strings)?;
+            strings = upload_set(held, &mut sets.0, &job.alpha, job.spaces.as_ref(), strings)?;
             if let Some(beta) = sets.1.as_mut() {
-                strings = upload_set(held, beta, &job.beta, strings)?;
+                strings = upload_set(held, beta, &job.beta, None, strings)?;
             }
             h.strings_staging = Some(strings);
             let (alpha, beta) = (&sets.0, sets.1.as_ref().unwrap_or(&sets.0));
@@ -339,6 +363,7 @@ fn job(case: &serde_json::Value, shift: usize, roots: usize) -> (Job, Vec<f64>) 
         ),
         roots,
         x: None,
+        spaces: None,
     };
     (job, want)
 }
@@ -475,6 +500,7 @@ fn s2_on_a_vector_matches_the_host_oracle() {
             integrals: (0.0, Vec::new(), Vec::new()),
             roots: 1,
             x: Some(x),
+            spaces: None,
         });
     }
     let shapes: Vec<(String, StringSet, StringSet)> = jobs
@@ -493,6 +519,188 @@ fn s2_on_a_vector_matches_the_host_oracle() {
         } else {
             want
         };
+        let top = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let off = result
+            .spin
+            .iter()
+            .zip(&want)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(off <= 1e-12 * top, "{name}: S^2 off by {off:e} of {top:e}");
+    }
+}
+
+/// The sets of a restricted space of N_α and N_β in n orbitals, RAS1 and
+/// RAS3 of `n1` and `n3`, at most `holes` holes and `electrons` electrons,
+/// built at one more of each, and the space and its extended space.
+fn restricted(
+    n: usize,
+    (na, nb): (usize, usize),
+    (n1, n3): (usize, usize),
+    (holes, electrons): (usize, usize),
+) -> (StringSet, StringSet, (Space, Space)) {
+    let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
+    let (alpha, beta) = (set(na), set(nb));
+    let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
+    let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+    (alpha, beta, (space, extended))
+}
+
+/// The cases of `ras_direct_spin1.json`, each a solve of its stored roots'
+/// count over its space and its integrals (`direct_spin1.json`'s case it
+/// names), with the roots' energies and the sector's ⟨S²⟩.
+fn ras_jobs() -> Vec<(Job, Vec<f64>, f64)> {
+    let read = |name: &str| -> serde_json::Value {
+        let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let spin1 = cases();
+    let doc = read("ras_direct_spin1.json");
+    doc["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| {
+            let int = |key: &str| case[key].as_u64().unwrap() as usize;
+            let ras: Vec<usize> = (case["ras"].as_array().unwrap().iter())
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect();
+            let (alpha, beta, spaces) = restricted(
+                int("n_orbitals"),
+                (int("n_alpha"), int("n_beta")),
+                (ras[0], ras[2]),
+                (int("max_holes"), int("max_electrons")),
+            );
+            assert_eq!(spaces.0.dimension(), int("dimension"));
+            let source = spin1
+                .iter()
+                .find(|c| c["name"] == case["integrals"])
+                .unwrap();
+            let want: Vec<f64> = (case["roots"].as_array().unwrap().iter())
+                .map(|r| r["energy"].as_f64().unwrap())
+                .collect();
+            let job = Job {
+                name: case["name"].as_str().unwrap().to_owned(),
+                alpha,
+                beta,
+                integrals: (
+                    source["e_core"].as_f64().unwrap(),
+                    values(&source["h1"]),
+                    values(&source["eri"]),
+                ),
+                roots: want.len(),
+                x: None,
+                spaces: Some(spaces),
+            };
+            (job, want, case["target_s2"].as_f64().unwrap())
+        })
+        .collect()
+}
+
+/// Over each space of `ras_direct_spin1.json` (three singlets, among them
+/// one over an empty RAS1 and one over an empty RAS3, the triplet in
+/// M_s = 1 and the doublet, N_α ≠ N_β), every stored root within 1e-10
+/// hartree of the masked `fci.direct_spin1`'s at a residual of 1e-12
+/// relative to `max |H̃_ii|`, each ⟨S²⟩ the sector's at 1e-8; and a solve
+/// from its own roots returns after one iteration at the same energies.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_restricted_roots_match_the_masked_fci() {
+    let (mut jobs, mut wants) = (Vec::new(), Vec::new());
+    for (job, want, s2) in ras_jobs() {
+        let (space, _) = job.spaces.as_ref().unwrap();
+        assert!(
+            space.blocks().len() > 1,
+            "{}: a space of one block",
+            job.name
+        );
+        jobs.push(job);
+        wants.push((want, s2));
+    }
+    assert_eq!(jobs.len(), 5, "every case of the fixture");
+    let names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
+    let results = run(jobs);
+    for ((name, (want, s2)), result) in names.iter().zip(&wants).zip(&results) {
+        let cold = result.cold.as_ref().unwrap();
+        let warm = result.warm.as_ref().unwrap();
+        println!(
+            "{name}: {} iterations cold, {} warm",
+            cold.iterations, warm.iterations
+        );
+        for (r, w) in want.iter().enumerate() {
+            for (what, roots) in [("cold", cold), ("warm", warm)] {
+                let error = (roots.energies[r] - w).abs();
+                assert!(
+                    error < 1e-10,
+                    "{name}, {what} root {r}: {} against {w}, off {error:e}",
+                    roots.energies[r]
+                );
+                let off = (roots.spin_squares[r] - s2).abs();
+                assert!(off < 1e-8, "{name}, {what} root {r}: <S^2> off by {off:e}");
+            }
+        }
+        assert_eq!(
+            warm.iterations, 1,
+            "{name}: a start from converged roots iterated"
+        );
+    }
+}
+
+/// S² of a random block of two vectors of a space within 1e-12 of the
+/// largest element of the oracle's over the space, on the five spaces of
+/// `ras_direct_spin1.json` and on larger ones: (4, 4) in 8 orbitals at one
+/// hole and one electron, (5, 3) in 9 at two of each, (5, 5) in 10 at two
+/// of each, and (6, 2) in 8 with an empty RAS3 at two holes.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn s2_over_a_space_matches_the_host_oracle() {
+    let k = 2;
+    let mut jobs: Vec<Job> = ras_jobs().into_iter().map(|(job, _, _)| job).collect();
+    for (n, sector, subspaces, limits) in [
+        (8, (4, 4), (2, 2), (1, 1)),
+        (9, (5, 3), (3, 3), (2, 2)),
+        (10, (5, 5), (3, 3), (2, 2)),
+        (8, (6, 2), (3, 0), (2, 0)),
+    ] {
+        let (alpha, beta, spaces) = restricted(n, sector, subspaces, limits);
+        jobs.push(Job {
+            name: format!("n {n}, {sector:?}, RAS1 and RAS3 {subspaces:?} at {limits:?}"),
+            alpha,
+            beta,
+            integrals: (0.0, Vec::new(), Vec::new()),
+            roots: 1,
+            x: None,
+            spaces: Some(spaces),
+        });
+    }
+    for job in &mut jobs {
+        let dim = job.spaces.as_ref().unwrap().0.dimension();
+        assert!(
+            job.spaces.as_ref().unwrap().0.blocks().len() > 1,
+            "{}: a space of one block",
+            job.name
+        );
+        let mut state = 4471 + dim as u64;
+        job.x = Some((0..dim * k).map(|_| uniform(&mut state)).collect());
+        job.roots = 1;
+    }
+    let inputs: Vec<(String, StringSet, StringSet, Space, Vec<f64>)> = jobs
+        .iter()
+        .map(|j| {
+            (
+                j.name.clone(),
+                j.alpha.clone(),
+                j.beta.clone(),
+                j.spaces.as_ref().unwrap().0.clone(),
+                j.x.clone().unwrap(),
+            )
+        })
+        .collect();
+    let results = run(jobs);
+    for ((name, alpha, beta, space, x), result) in inputs.iter().zip(&results) {
+        let want: Vec<f64> = x
+            .chunks(space.dimension())
+            .flat_map(|c| host_spin_square_space((alpha, beta, space), c))
+            .collect();
         let top = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         let off = result
             .spin

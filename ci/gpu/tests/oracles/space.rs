@@ -1,5 +1,5 @@
 //! The host references over a restricted space (`docs/rasscf.md`, "The
-//! space"): σ, diag(H) and the 1-RDM of a vector of a [`Space`] by plain
+//! space"): σ, diag(H), the 1-RDM and S² of a vector of a [`Space`] by plain
 //! loops over the determinants of its two sets, each read and written
 //! through [`Space::element`], a determinant the space does not hold read
 //! as zero and never written. Where the device gathers over the extended
@@ -135,4 +135,40 @@ pub fn host_rdm1_space(
         }
     }
     gamma
+}
+
+/// S² c over the space, `S² = S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`:
+/// the constant part, then per determinant K of the space, `−⟨J|E^β_qp
+/// E^α_pq|K⟩ c_K` scattered over each α link of K and its β partner, found
+/// by a search of K's β list, to the J the space holds. The parent
+/// module's [`host_spin_square`](super::host_spin_square) over the space's
+/// elements; S² keeps every orbital's occupation, so no J it reaches from
+/// the space lies outside it.
+pub fn host_spin_square_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    c: &[f64],
+) -> Vec<f64> {
+    let two_sz = alpha.n_electrons() as f64 - beta.n_electrons() as f64;
+    let constant = 0.25 * two_sz * (two_sz + 2.0) + beta.n_electrons() as f64;
+    let mut s2c: Vec<f64> = c.iter().map(|x| constant * x).collect();
+    for ka in 0..alpha.count() {
+        for kb in 0..beta.count() {
+            let Some(k) = space.element(ka, kb) else {
+                continue;
+            };
+            let beta_list = beta.replacements(kb);
+            for ra in alpha.replacements(ka) {
+                let Some(rb) = beta_list.iter().find(|r| r.p == ra.q && r.q == ra.p) else {
+                    continue;
+                };
+                if ra.target == u32::MAX || rb.target == u32::MAX {
+                    continue;
+                }
+                if let Some(j) = space.element(ra.target as usize, rb.target as usize) {
+                    s2c[j] -= f64::from(ra.sign) * f64::from(rb.sign) * c[k];
+                }
+            }
+        }
+    }
+    s2c
 }

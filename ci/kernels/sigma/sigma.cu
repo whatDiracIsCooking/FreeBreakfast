@@ -31,6 +31,7 @@
 #include "block_params.h"
 #include "primitives.h"
 
+#include "ci_space.h"
 #include "ci_symmetric.h"
 #include "sigma/sigma.h"
 
@@ -49,17 +50,6 @@ namespace {
 // The most orbitals a string's uint64_t spans.
 constexpr int32_t kMaxOrbitals = 64;
 
-// The most classes a set's one-byte class can name.
-constexpr int32_t kMaxClasses = 256;
-
-// The int32_t of one block of a block table: its first row, its alpha
-// class's first string and count, its beta class's first string and count.
-constexpr int32_t kBlockWords = 5;
-
-// What a vector's rows are: every determinant, the symmetric triangle, or the
-// blocks of a restricted space.
-enum class Shape { Full, Symmetric, Restricted };
-
 // One replacement, a†_p a_q |I> = sign |target>, decoded from its word
 // (fb_ci::strings::Replacement::word): target in bits 0-31, sign an int16_t
 // in bits 32-47, p in 48-55 and q in 56-63. Shifts, not a cast to a struct,
@@ -75,57 +65,6 @@ __device__ Link decode(const uint64_t word) {
   return Link{static_cast<uint32_t>(word & 0xffffffffU),
               static_cast<int32_t>(static_cast<int16_t>((word >> 32) & 0xffffU)),
               static_cast<int32_t>((word >> 48) & 0xffU), static_cast<int32_t>(word >> 56)};
-}
-
-// The determinant (a, b) of row in a space's block table: the block whose
-// first row is the last at or below row, by bisection, then alpha-major
-// within it. False, with a and b unset, when the block's counts cannot place
-// it among the n_alpha and n_beta strings.
-__device__ bool place_in_blocks(const int32_t *const blocks, const int32_t n_blocks,
-                                const int32_t row, const int32_t n_alpha, const int32_t n_beta,
-                                int32_t &a, int32_t &b) {
-  int32_t lo = 0;
-  int32_t hi = n_blocks - 1;
-  while (lo < hi) {
-    const int32_t mid = lo + ((hi - lo + 1) / 2);
-    if (blocks[static_cast<size_t>(mid) * kBlockWords] <= row) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  const int32_t *const k = blocks + (static_cast<size_t>(lo) * kBlockWords);
-  const int32_t offset = row - k[0];
-  if (offset < 0 || k[4] < 1) {
-    return false;
-  }
-  a = k[1] + (offset / k[4]);
-  b = k[3] + (offset % k[4]);
-  return a >= 0 && a < n_alpha && b >= 0 && b < n_beta;
-}
-
-// The element of determinant (a, b), each an address of its set, in the
-// space a launch reads, or -1 when the space does not hold it: its class
-// pair's block through the lookup, then alpha-major within the block.
-__device__ int64_t read_element(const fb_ci_space &space, const int32_t a, const int32_t b) {
-  // A set of one class carries no class array: every string is class 0.
-  const int32_t ca = space.alpha_classes != nullptr ? space.alpha_classes[a] : 0;
-  const int32_t cb = space.beta_classes != nullptr ? space.beta_classes[b] : 0;
-  if (ca >= space.n_classes_alpha || cb >= space.n_classes_beta) {
-    return -1;
-  }
-  const int32_t block = space.read_lookup[(static_cast<size_t>(ca) * space.n_classes_beta) + cb];
-  if (block < 0 || block >= space.n_read_pairs) {
-    return -1;
-  }
-  const int32_t *const k = space.read_pairs + (static_cast<size_t>(block) * kBlockWords);
-  const int32_t da = a - k[1];
-  const int32_t db = b - k[3];
-  if (da < 0 || da >= k[2] || db < 0 || db >= k[4]) {
-    return -1;
-  }
-  const int64_t at = int64_t{k[0]} + (int64_t{da} * k[4]) + db;
-  return at >= 0 && at < space.read_dimension ? at : -1;
 }
 
 // One row's determinant (a, b): the triangle's element in the symmetric
@@ -418,26 +357,6 @@ bool shape_ok(const bool symmetric, const int32_t n, const int32_t n_alpha, cons
 int64_t vector_rows(const bool symmetric, const int32_t n_alpha, const int32_t n_beta) {
   return symmetric ? static_cast<int64_t>(n_alpha) * (n_alpha + 1) / 2
                    : static_cast<int64_t>(n_alpha) * n_beta;
-}
-
-// A space's tables present and its counts in their ranges.
-bool space_ok(const fb_ci_space &space) {
-  return space.row_pairs != nullptr && space.read_pairs != nullptr &&
-         space.read_lookup != nullptr && space.n_classes_alpha >= 1 &&
-         space.n_classes_alpha <= kMaxClasses && space.n_classes_beta >= 1 &&
-         space.n_classes_beta <= kMaxClasses && space.n_row_pairs >= 1 && space.n_read_pairs >= 1 &&
-         space.row_dimension >= 0 && space.read_dimension >= 0;
-}
-
-// The shape of a launch over space, NULL the plain layouts, and whether its
-// arguments are ones the wrappers take.
-bool shape_of(const bool symmetric, const fb_ci_space *const space, Shape &shape) {
-  if (space == nullptr) {
-    shape = symmetric ? Shape::Symmetric : Shape::Full;
-    return true;
-  }
-  shape = Shape::Restricted;
-  return !symmetric && space_ok(*space);
 }
 
 } // namespace

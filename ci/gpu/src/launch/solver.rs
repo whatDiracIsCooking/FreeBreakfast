@@ -1,8 +1,13 @@
 //! The solver family's launches (`ci/kernels/solver/solver.h`): S² on a
 //! block and the penalized diagonal. Each kernel skips a link outside its
-//! set, the orbitals or its list, so what a launch trusts is the lengths of
+//! set, the orbitals or its list, and over a restricted space a row or a
+//! target its tables do not place, so what a launch trusts is the lengths of
 //! the slices it is handed against the counts it is given, which its
 //! contracts check.
+//!
+//! A launch with `restricted` runs over the space of the α copy's tables
+//! ([`DeviceStringSet::upload_space`]), its rows and the vector it reads
+//! both the space's own: S² maps the space into itself.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -11,25 +16,27 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
-use super::sigma::{MAX_ORBITALS, per, rows};
+use super::sigma::{MAX_ORBITALS, per, rows_over};
 use crate::strings::DeviceStringSet;
 use crate::{fb_ci_precondition, fb_ci_spin_diagonal, fb_ci_spin_square};
 
 /// `y = (accumulate ? y : 0) + scale (S² − shift) x` for the `k` vectors
-/// of `x` over `alpha` and `beta` in the layout, `constant` S²'s constant
-/// part (`fb_ci_spin_square`). Enqueue-only.
+/// of `x` over `alpha` and `beta` in the layout, or over `alpha`'s space
+/// with `restricted`, `constant` S²'s constant part (`fb_ci_spin_square`).
+/// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
-/// of different counts); a fault inside the kernel surfaces at the next
-/// sync.
+/// of different counts or over a space); a fault inside the kernel
+/// surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(rows(symmetric, alpha, beta).checked_mul(k)),
+    fits_i32!(rows_over(symmetric, alpha, beta, restricted.then_some(0)).checked_mul(k)),
     "the block's rows fit a 32-bit index"
 )]
 #[requires(
-    le!(rows(symmetric, alpha, beta) * k, x.len()) && le!(rows(symmetric, alpha, beta) * k, y.len()),
+    le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)) * k, x.len())
+        && le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)) * k, y.len()),
     "x and y hold the k vectors"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -38,7 +45,7 @@ pub(crate) fn spin_square(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    symmetric: bool,
+    (symmetric, restricted): (bool, bool),
     (constant, shift, scale): (f64, f64, f64),
     accumulate: bool,
     k: usize,
@@ -48,12 +55,17 @@ pub(crate) fn spin_square(
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
     let (links_a, strings_b, links_b) = (alpha.replacements(), beta.strings(), beta.replacements());
+    let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     // SAFETY: `x` and `y` hold the k vectors' rows over the two sets'
-    // counts (the contracts); each table holds its count's strings and
-    // lists, and the kernel skips a link outside its set, the n orbitals or
-    // its list, so no index passes those counts. `y` has no other user
-    // until the work enqueued here finishes (DeviceSliceMut's promise), so
-    // it is apart from what it reads, on the guard's live stream.
+    // counts, or over the space's dimension (the contracts); each table
+    // holds its count's strings and lists, and the kernel skips a link
+    // outside its set, the n orbitals or its list, and a row or a target
+    // the space's tables do not place within its dimension, so no index
+    // passes those counts. `tables` outlives the call, and its arrays are
+    // the two copies' live device memory. `y` has no other user until the
+    // work enqueued here finishes (DeviceSliceMut's promise), so it is
+    // apart from what it reads, on the guard's live stream.
     let launch = || unsafe {
         fb_ci_spin_square(
             gpu.stream().raw(),
@@ -66,6 +78,7 @@ pub(crate) fn spin_square(
             strings_b.as_ptr(),
             links_b.as_ptr(),
             per(beta),
+            at,
             constant,
             shift,
             scale,
@@ -79,18 +92,22 @@ pub(crate) fn spin_square(
 }
 
 /// `shifted = diagonal + scale (diag(S²) − shift)` for every row of a
-/// vector in the layout, `diagonal` the full layout's
-/// (`fb_ci_spin_diagonal`). Enqueue-only.
+/// vector in the layout, `diagonal` the full layout's, or with
+/// `restricted` both over `alpha`'s space (`fb_ci_spin_diagonal`).
+/// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
-/// of different counts); a fault inside the kernel surfaces at the next
-/// sync.
+/// of different counts or over a space); a fault inside the kernel
+/// surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
-#[requires(fits_i32!(rows(false, alpha, beta)), "the determinants fit a 32-bit index")]
 #[requires(
-    le!(rows(false, alpha, beta), diagonal.len())
-        && le!(rows(symmetric, alpha, beta), shifted.len()),
+    fits_i32!(rows_over(false, alpha, beta, restricted.then_some(0))),
+    "the determinants fit a 32-bit index"
+)]
+#[requires(
+    le!(rows_over(false, alpha, beta, restricted.then_some(0)), diagonal.len())
+        && le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)), shifted.len()),
     "diagonal holds every determinant and shifted the layout's rows"
 )]
 #[track_caller]
@@ -98,7 +115,7 @@ pub(crate) fn spin_diagonal(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    symmetric: bool,
+    (symmetric, restricted): (bool, bool),
     (constant, shift, scale): (f64, f64, f64),
     diagonal: &impl DeviceSlice<f64>,
     shifted: &mut impl DeviceSliceMut<f64>,
@@ -106,10 +123,15 @@ pub(crate) fn spin_diagonal(
     let _current = ScopedDevice::new(gpu.physical());
     let shifted = write_address(shifted);
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
-    // SAFETY: `diagonal` holds every determinant of the two sets' counts
-    // and `shifted` the layout's rows, each set's strings its count's
-    // words (the contracts); `shifted` has no other user until the work
-    // enqueued here finishes, so it is apart from what it reads.
+    let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: `diagonal` holds every determinant of the two sets' counts,
+    // or of the space, and `shifted` the layout's rows, each set's strings
+    // its count's words (the contracts), and the kernel skips a row the
+    // space's tables do not place among the strings; `tables` outlives the
+    // call, its arrays the two copies' live device memory. `shifted` has no
+    // other user until the work enqueued here finishes, so it is apart from
+    // what it reads.
     let launch = || unsafe {
         fb_ci_spin_diagonal(
             gpu.stream().raw(),
@@ -119,6 +141,7 @@ pub(crate) fn spin_diagonal(
             strings_b.len() as i32,
             strings_a.as_ptr(),
             strings_b.as_ptr(),
+            at,
             constant,
             shift,
             scale,
