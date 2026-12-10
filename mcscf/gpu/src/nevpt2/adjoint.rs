@@ -333,7 +333,7 @@ impl Functional {
 
 /// One array of the builders', in the order `arrays` lays them out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
+pub(super) enum Field {
     Aa,
     Ca,
     Va,
@@ -364,7 +364,7 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Field; 27] = [
+    pub(super) const ALL: [Field; 27] = [
         Field::Aa,
         Field::Ca,
         Field::Va,
@@ -397,7 +397,7 @@ impl Field {
 
 /// An orbital space's first absolute orbital and extent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Space {
+pub(super) enum Space {
     /// The whole core, the frozen orbitals first.
     Core,
     Act,
@@ -407,7 +407,7 @@ enum Space {
 /// What a build's output starts from: a block of h, its diagonal over
 /// one space, or zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum From {
+pub(super) enum From {
     H(Space, Space),
     Diagonal(Space),
     Zero,
@@ -417,20 +417,20 @@ enum From {
 /// `per_electron`; a batched dot (`quadratic`) when its output letter is
 /// in every operand, an einsum otherwise, whose trace contracts with
 /// `delta`.
-struct Term {
-    spec: &'static str,
-    ops: &'static [Field],
-    scale: f64,
-    per_electron: bool,
-    batched: bool,
-    delta: Option<Field>,
+pub(super) struct Term {
+    pub(super) spec: &'static str,
+    pub(super) ops: &'static [Field],
+    pub(super) scale: f64,
+    pub(super) per_electron: bool,
+    pub(super) batched: bool,
+    pub(super) delta: Option<Field>,
 }
 
 /// One build: its output, what it starts from, and its terms.
-struct Build {
-    out: Field,
-    from: From,
-    terms: &'static [Term],
+pub(super) struct Build {
+    pub(super) out: Field,
+    pub(super) from: From,
+    pub(super) terms: &'static [Term],
 }
 
 /// An einsum term.
@@ -466,7 +466,7 @@ use Field as F;
 
 /// The builders after the RDMs, in the order they run (the module's
 /// table); [`sc_adjoint`] runs them backwards, the last first.
-const BUILDS: &[Build] = &[
+pub(super) const BUILDS: &[Build] = &[
     Build {
         out: F::Dm2,
         from: From::Zero,
@@ -544,29 +544,29 @@ const BUILDS: &[Build] = &[
 
 /// An array's extents, at most six.
 #[derive(Clone, Copy, Debug)]
-struct Dims([usize; 6], usize);
+pub(super) struct Dims([usize; 6], usize);
 
 impl Dims {
-    fn s(&self) -> &[usize] {
+    pub(super) fn s(&self) -> &[usize] {
         &self.0[..self.1]
     }
 }
 
 /// The extents a [`Functional`] gives every array.
 #[derive(Clone, Copy, Debug)]
-struct Shape {
+pub(super) struct Shape {
     /// Aux functions.
-    q: usize,
+    pub(super) q: usize,
     /// Frozen, whole core, correlated core, active and virtual orbitals.
-    f: usize,
-    cw: usize,
-    c: usize,
-    a: usize,
-    v: usize,
+    pub(super) f: usize,
+    pub(super) cw: usize,
+    pub(super) c: usize,
+    pub(super) a: usize,
+    pub(super) v: usize,
 }
 
 impl Shape {
-    fn of(fun: &Functional) -> Shape {
+    pub(super) fn of(fun: &Functional) -> Shape {
         let k = &fun.counts;
         Shape {
             q: k.aux,
@@ -578,12 +578,12 @@ impl Shape {
         }
     }
 
-    fn m(&self) -> usize {
+    pub(super) fn m(&self) -> usize {
         self.cw + self.a + self.v
     }
 
     /// A space's first absolute orbital and extent.
-    fn space(&self, s: Space) -> (usize, usize) {
+    pub(super) fn space(&self, s: Space) -> (usize, usize) {
         match s {
             Space::Core => (0, self.cw),
             Space::Act => (self.cw, self.a),
@@ -591,7 +591,7 @@ impl Shape {
         }
     }
 
-    fn dims(&self, field: Field) -> Dims {
+    pub(super) fn dims(&self, field: Field) -> Dims {
         let Shape { q, cw, c, a, v, .. } = *self;
         let d = |of: &[usize]| {
             let mut out = Dims([0; 6], of.len());
@@ -622,19 +622,19 @@ impl Shape {
         }
     }
 
-    fn lens(&self) -> [usize; 27] {
+    pub(super) fn lens(&self) -> [usize; 27] {
         Field::ALL.map(|f| self.dims(f).s().iter().product())
     }
 
     /// Where `field` starts in `arrays`, and its length.
-    fn run(&self, field: Field) -> (usize, usize) {
+    pub(super) fn run(&self, field: Field) -> (usize, usize) {
         let lens = self.lens();
         let k = field as usize;
         (lens[..k].iter().sum(), lens[k])
     }
 
     /// The host end's doubles: the larger δ going up, ε coming down.
-    fn pinned(&self) -> usize {
+    pub(super) fn pinned(&self) -> usize {
         (self.a * self.a)
             .max(self.cw * self.cw)
             .max(self.cw + self.v)
@@ -644,13 +644,13 @@ impl Shape {
 /// `arrays` once [`builders`] has written them, and ε on the host: the
 /// class walk's inputs and blocks, and what the builders read beyond them.
 pub struct Built<'a> {
-    shape: Shape,
-    arrays: Part<'a, f64>,
-    epsilon: Vec<f64>,
+    pub(super) shape: Shape,
+    pub(super) arrays: Part<'a, f64>,
+    pub(super) epsilon: Vec<f64>,
 }
 
 impl Built<'_> {
-    fn get(&self, field: Field) -> Part<'_, f64> {
+    pub(super) fn get(&self, field: Field) -> Part<'_, f64> {
         let (at, len) = self.shape.run(field);
         part(&self.arrays, at, len)
     }
@@ -720,7 +720,7 @@ impl Built<'_> {
 }
 
 /// The run `out` of `runs` to write, and every other to read.
-fn split<'r, 'a>(
+pub(super) fn split<'r, 'a>(
     runs: &'r mut [PartMut<'a, f64>],
     out: Field,
 ) -> (&'r mut PartMut<'a, f64>, Others<'r, 'a>) {
@@ -731,14 +731,14 @@ fn split<'r, 'a>(
 }
 
 /// Every run but one, to read.
-struct Others<'r, 'a> {
+pub(super) struct Others<'r, 'a> {
     before: &'r [PartMut<'a, f64>],
     after: &'r [PartMut<'a, f64>],
     at: usize,
 }
 
 impl Others<'_, '_> {
-    fn get(&self, field: Field) -> Part<'_, f64> {
+    pub(super) fn get(&self, field: Field) -> Part<'_, f64> {
         let k = field as usize;
         // INVARIANT: no build reads its own output, so `k` is never `at`.
         debug_assert_ne!(k, self.at, "a build reads its own output");
@@ -768,7 +768,7 @@ fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// `src` down through the host end.
 #[track_caller]
-fn read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     src: &impl DeviceSlice<f64>,
@@ -791,6 +791,7 @@ macro_rules! cut {
         let _ = $rest.len();
     };
 }
+pub(super) use cut;
 
 /// Every array the class walks read, built from `h_mo` (`Cᵀ h C`,
 /// `n_mo²` row-major), `b_mo` (B over every orbital, `[p][q][Q]`, element

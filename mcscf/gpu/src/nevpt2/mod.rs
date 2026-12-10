@@ -32,6 +32,10 @@
 //! - **Partially contracted NEVPT2 backwards** ([`pc_adjoint`]): a
 //!   class's solve run backwards at its eigenbasis held, its bars onto
 //!   SC's block bars and through [`sc_adjoint`]'s sweep, for the gradient.
+//! - **The builders' tangent** ([`tangent`]): the functional's builders
+//!   and f's inactive blocks at a point and their forward tangent along
+//!   directions of (h, B, c), each term by its product rule and the RDMs
+//!   exactly, for the Hessian.
 //!
 //! Safe Rust, as the rest of the crate: it launches no kernel of its own.
 //! Its permute and contraction are `fb_recipes::einsum`'s, its gemms the
@@ -45,3 +49,4 @@ pub mod pc_adjoint;
 pub mod qd;
 pub mod sc;
 pub mod sc_adjoint;
+pub mod tangent;
