@@ -26,7 +26,9 @@
 //! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
 //! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
-//! `fb-steps`' `[casci]`, so the steps hold their wiring alone.
+//! `fb-steps`' `[casci]`, so the steps hold their wiring alone; and the
+//! spec of a restricted active space and its refusals ([`ras`]), whose
+//! subspaces the pairs pack across.
 //!
 //! **It knows nothing of a step of the run's graph**: it takes device
 //! slices, the dimensions of the three spaces and, for the Fock, the
@@ -56,6 +58,7 @@ pub mod hessian_explicit;
 pub mod nac;
 pub mod nevpt2;
 pub mod orbital_pairs;
+pub mod ras;
 pub mod relaxed_hessian;
 pub mod root_rotation;
 pub mod rotation;
