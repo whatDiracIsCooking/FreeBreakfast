@@ -35,12 +35,14 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::sync::OnceLock;
+
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants};
+use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
 use fb_mcscf::zvector::rotating_pairs;
 
 mod common;
@@ -87,11 +89,15 @@ struct Got {
     /// The outputs at W₁, W₂ and W₁ + W₂.
     at: [Outputs; 3],
     residuals: [f64; 3],
+    /// The gate at each QD state's W.
+    states: Vec<[f64; 6]>,
 }
 
 /// The one-root identity's results: the single-state's and the QD's.
 struct OneRoot {
     contraction: Contraction,
+    /// The gate's residues, the single state's and the QD's.
+    gates: [[f64; 6]; 2],
     single: [Vec<f64>; 6],
     qd: [Vec<f64>; 6],
 }
@@ -171,7 +177,7 @@ fn qd_at(
         &[f64],
     ),
     b: &mut Bufs,
-) -> Result<(Outputs, f64)> {
+) -> Result<Call> {
     let f = s.functional();
     let (n, m, q, dim, count) = (weights.len(), f.n_mo(), f.counts.aux, s.dim(), s.count());
     let mm = m * m;
@@ -194,7 +200,7 @@ fn qd_at(
             (sets, roots),
             (weights, energies, w),
             |gpu, qd, bars, lambda, handoff, host, scratch| {
-                water::qd_walk(
+                water::qd_walk_totals(
                     contraction,
                     gpu,
                     &f,
@@ -219,16 +225,27 @@ fn qd_at(
     };
     println!(
         "{contraction:?} at {weights:?}: ω {}, mix {:?}, ζ {zeta:?}, max |z^c| {:.3e}, Z-vector \
-         {} products at {:.3e}",
-        out.omega, out.mix, out.multipliers.max_z, out.products, out.residual
+         {} products at {:.3e}, the gate {:?}",
+        out.omega, out.mix, out.multipliers.max_z, out.products, out.residual, out.asymmetry
     );
     let [h_bar, lambda, x] = sums(held, s, b)?;
     let mut mix = out.mix.clone();
     mix.push(out.omega);
-    Ok((
-        [mix, zeta, z_o, z_c, theta, h_bar, lambda, x, inactive],
-        out.residual,
-    ))
+    Ok(Call {
+        outputs: [mix, zeta, z_o, z_c, theta, h_bar, lambda, x, inactive],
+        residual: out.residual,
+        asymmetry: out.asymmetry,
+        couplings: out.walked,
+    })
+}
+
+/// One `qd_lagrangian` call's outputs, residual, gate and the walk's
+/// couplings C_MN (`M n + N`).
+struct Call {
+    outputs: Outputs,
+    residual: f64,
+    asymmetry: [f64; 6],
+    couplings: Vec<f64>,
 }
 
 impl Step<Run<ProbeOutput, ()>> for Probe {
@@ -323,7 +340,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             for contraction in CONTRACTIONS {
                 let (mut inactive, mut z_o, mut z_c) =
                     (vec![0.0; mm], vec![0.0; count], vec![0.0; dim]);
-                {
+                let single_gate = {
                     let b = &mut *bufs;
                     let (host_info, info) = (&mut b.host_info, &mut b.info);
                     one.lagrangian(
@@ -352,11 +369,12 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                             &mut part_mut(&mut b.x, 0, mm),
                         ),
                         (&mut inactive, &mut z_o, &mut z_c),
-                    )?;
-                }
+                    )?
+                    .asymmetry
+                };
                 let [h_bar, lambda, x] = sums(held, s, bufs)?;
                 let single = [inactive, z_o, z_c, h_bar, lambda, x];
-                let (qd, _) = qd_at(
+                let call = qd_at(
                     one,
                     s,
                     manager,
@@ -367,9 +385,10 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     (&mut *p.relaxed, &p.diagonal),
                     bufs,
                 )?;
-                let [_, _, z_o, z_c, _, h_bar, lambda, x, inactive] = qd;
+                let [_, _, z_o, z_c, _, h_bar, lambda, x, inactive] = call.outputs;
                 one_root.push(OneRoot {
                     contraction,
+                    gates: [single_gate, call.asymmetry],
                     single,
                     qd: [inactive, z_o, z_c, h_bar, lambda, x],
                 });
@@ -388,8 +407,9 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 for contraction in CONTRACTIONS {
                     let mut at = Vec::new();
                     let mut residuals = [0.0; 3];
+                    let mut couplings = Vec::new();
                     for (k, w) in [&w1, &w2, &w12].into_iter().enumerate() {
-                        let (outputs, residual) = qd_at(
+                        let call = qd_at(
                             tenants,
                             s,
                             manager,
@@ -400,13 +420,49 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                             (&mut *p.relaxed, &p.diagonal),
                             bufs,
                         )?;
-                        at.push(outputs);
-                        residuals[k] = residual;
+                        at.push(call.outputs);
+                        residuals[k] = call.residual;
+                        couplings = call.couplings;
                     }
+
+                    // The state form: H_eff = E δ + ½ (C + Cᵀ), its
+                    // eigenvectors, each state's W and the gate there.
+                    let mut h_eff = vec![0.0; n * n];
+                    for i in 0..n {
+                        for j in 0..n {
+                            h_eff[i + n * j] = 0.5 * (couplings[i * n + j] + couplings[j * n + i]);
+                        }
+                        h_eff[i + n * i] += p.energies[i];
+                    }
+                    let (eigenvalues, eigenvectors) = jacobi(&h_eff, n);
+                    let mut states = Vec::new();
+                    let mut gap = 0.0;
+                    for k in 0..n {
+                        let w;
+                        (w, gap) = state(&eigenvalues, &eigenvectors, k)?;
+                        let call = qd_at(
+                            tenants,
+                            s,
+                            manager,
+                            held,
+                            ([p.c, p.h_ao, p.h_mo, p.b_mo, p.roots], p.sets),
+                            (p.weights, &p.energies, &w),
+                            contraction,
+                            (&mut *p.relaxed, &p.diagonal),
+                            bufs,
+                        )?;
+                        states.push(call.asymmetry);
+                    }
+                    println!(
+                        "{contraction:?} at {:?}: H_eff's eigenvalues {eigenvalues:?}, gap \
+                         {gap:.3e}",
+                        p.weights
+                    );
                     got.push(Got {
                         name: format!("{contraction:?} at {:?}", p.weights),
                         at: at.try_into().unwrap_or_else(|_| unreachable!()),
                         residuals,
+                        states,
                     });
                 }
                 Ok(())
@@ -434,6 +490,73 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
 }
 
+/// The eigenvalues ascending and the eigenvectors (column k at `k n`,
+/// each signed so its largest component is positive) of the symmetric
+/// `n × n` `a`, by Jacobi rotations on the host: a test's own small
+/// H_eff, as `nevpt2::state`'s step leaves it.
+fn jacobi(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut a = a.to_vec();
+    let mut v: Vec<f64> = (0..n * n)
+        .map(|k| f64::from(u8::from(k % (n + 1) == 0)))
+        .collect();
+    for _ in 0..100 {
+        let off: f64 = (0..n)
+            .flat_map(|i| (0..n).map(move |j| (i, j)))
+            .filter(|(i, j)| i != j)
+            .map(|(i, j)| a[i + n * j].powi(2))
+            .sum();
+        if off < 1e-30 {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p + n * q];
+                if apq.abs() < 1e-300 {
+                    continue;
+                }
+                let theta = 0.5 * (a[q + n * q] - a[p + n * p]) / apq;
+                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+                let t = if theta == 0.0 { 1.0 } else { t };
+                let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
+                for k in 0..n {
+                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
+                    a[k + n * p] = c * akp - s * akq;
+                    a[k + n * q] = s * akp + c * akq;
+                }
+                for k in 0..n {
+                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
+                    a[p + n * k] = c * apk - s * aqk;
+                    a[q + n * k] = s * apk + c * aqk;
+                }
+                for k in 0..n {
+                    let (vkp, vkq) = (v[k + n * p], v[k + n * q]);
+                    v[k + n * p] = c * vkp - s * vkq;
+                    v[k + n * q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| a[i + n * i].total_cmp(&a[j + n * j]));
+    let values = order.iter().map(|&i| a[i + n * i]).collect();
+    let mut vectors = Vec::with_capacity(n * n);
+    for &i in &order {
+        let col = &v[i * n..(i + 1) * n];
+        let big = col
+            .iter()
+            .fold(0.0_f64, |b, x| if x.abs() > b.abs() { *x } else { b });
+        vectors.extend(col.iter().map(|x| x * big.signum()));
+    }
+    (values, vectors)
+}
+
+/// The plan, built once for the binary: three SA solves and a one-root
+/// point are the binary's cost, and every case reads the same outputs.
+fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
+    static PLAN: OnceLock<Plan<Run<ProbeOutput, ()>>> = OnceLock::new();
+    PLAN.get_or_init(|| water::run(Probe, ()))
+}
+
 /// The largest absolute element.
 fn largest(x: &[f64]) -> f64 {
     x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
@@ -452,7 +575,7 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc() {
-    let plan = water::run(Probe, ());
+    let plan = plan();
     let got = &plan.output(Probe).got;
     assert_eq!(got.len(), 4);
     for g in got {
@@ -470,7 +593,7 @@ fn the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_outputs_are_linear_in_w_sc_and_pc() {
-    let plan = water::run(Probe, ());
+    let plan = plan();
     let got = &plan.output(Probe).got;
     assert_eq!(got.len(), 4);
     for g in got {
@@ -497,7 +620,7 @@ fn the_outputs_are_linear_in_w_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_it_is_the_single_state_lagrangian_sc_and_pc() {
-    let plan = water::run(Probe, ());
+    let plan = plan();
     let one_root = &plan.output(Probe).one_root;
     assert_eq!(one_root.len(), CONTRACTIONS.len());
     let names = ["z^c", "Z", "z", "h̄", "Λ", "X"];
@@ -514,5 +637,46 @@ fn at_one_root_it_is_the_single_state_lagrangian_sc_and_pc() {
                 o.contraction
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_gate_holds_at_every_qd_state_sc_and_pc() {
+    let got = &plan().output(Probe).got;
+    assert_eq!(got.len(), 4);
+    for g in got {
+        assert_eq!(g.states.len(), if g.name.contains("0.3") { 3 } else { 2 });
+        for (k, worst) in g.states.iter().enumerate() {
+            println!("{} state {k}: the gate's blocks {worst:?}", g.name);
+            assert!(
+                worst.iter().all(|w| *w < 1e-8),
+                "{} state {k}: a block past 1e-8: {worst:?}",
+                g.name
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_the_gate_is_the_single_states() {
+    let one_root = &plan().output(Probe).one_root;
+    assert_eq!(one_root.len(), CONTRACTIONS.len());
+    for o in one_root {
+        let [single, qd] = o.gates;
+        let off = single
+            .iter()
+            .zip(&qd)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        println!(
+            "{:?}: the gates {single:?} and {qd:?}, off by {off:.1e}",
+            o.contraction
+        );
+        assert!(
+            off <= ONE_ROOT,
+            "{:?}: the gates differ by {off:.3e}",
+            o.contraction
+        );
     }
 }

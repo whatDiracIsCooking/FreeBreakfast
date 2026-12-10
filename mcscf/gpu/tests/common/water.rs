@@ -1684,3 +1684,62 @@ pub fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)
     )?;
     Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
 }
+
+/// [`qd_walk`] returning the couplings' totals C_MN, `n²` row-major as the
+/// walk's pair inputs (`C_MN` at `M n + N`): H_eff = E δ + ½ (C + Cᵀ).
+#[allow(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
+pub fn qd_walk_totals<H>(
+    contraction: Contraction,
+    gpu: &GpuResources,
+    f: &Functional,
+    w: &[f64],
+    qd: &fb_mcscf::nevpt2::qd_adjoint::QdBuilt<'_>,
+    bars: &mut [fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>],
+    lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
+    handoff: &mut fb_mcscf::nevpt2::qd_adjoint::Handoff<'_>,
+    host: &mut Option<H>,
+    scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<Vec<f64>>
+where
+    H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
+{
+    let blocks = qd.blocks();
+    let pairs = qd.pairs();
+    Ok(match contraction {
+        Contraction::Sc => fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
+            gpu,
+            &f.counts,
+            &blocks,
+            &pairs,
+            w,
+            BATCH,
+            bars,
+            lambda,
+            &mut *handoff,
+            host,
+            scratch,
+        )?
+        .iter()
+        .map(|e| e.total)
+        .collect(),
+        Contraction::Pc => fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
+            gpu,
+            &f.counts,
+            &blocks,
+            &pairs,
+            w,
+            BATCH,
+            PC_FLOOR,
+            bars,
+            lambda,
+            &mut *handoff,
+            (host, host_info),
+            scratch,
+            info,
+        )?
+        .iter()
+        .map(|e| e.total)
+        .collect(),
+    })
+}
