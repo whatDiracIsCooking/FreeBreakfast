@@ -23,9 +23,22 @@
 //! | `make_a7`'s a7 (its rm2 and rm3 the two above) | [`Intermediate::A7`] |
 //! | `make_hdm2(dm1, dm2, delta, 1.0)`'s `dm2b`, and hdm2 | [`Intermediate::Dm2b`], [`Intermediate::Hdm2`] |
 //! | `make_hdm3`, `make_a9` | [`Intermediate::Hdm3`], [`Intermediate::A9`] |
+//! | `make_a12`, `make_a13` | [`Intermediate::A12`], [`Intermediate::A13`] |
+//! | `make_a16`, its `diag_a16` | [`Intermediate::A16`], a slice-add |
+//! | `make_a17`'s and `make_a19`'s `h1e_buf` | [`Intermediate::H1eSr`], made once |
+//! | `make_a17`, `make_a19` | [`Intermediate::A17`], [`Intermediate::A19`] |
+//! | `make_a22`, its `diag_a22a` and `diag_a22b` | [`Intermediate::A22`], two slice-adds |
+//! | `make_a23`, `make_a25` | [`Intermediate::A23`], [`Intermediate::A25`] |
+//! | `make_dm3_h`, `make_dm2_h`, Si's `make_hdm1` | [`Intermediate::Dm3H`], [`Intermediate::Dm2H`], [`Intermediate::Hdm1`] |
 //!
 //! A state's own intermediates alone: the C++'s `overlap` argument, 0 for
 //! a QD transition, is 1 here.
+//!
+//! **A slice-add** (`a16[:, i, :, :, :, i] += fdm2`, and a22's two), a
+//! diagonal no [`Block`] expresses, is one `permute` an active index into
+//! the strided block that index fixes, from fdm2, `n_act⁴` of the
+//! scratch, zeroed and summed by the C++'s rows before it; it comes where
+//! the C++ launched its `diag_*` kernel among the rows.
 //!
 //! # The einsum
 //!
@@ -94,6 +107,33 @@ pub enum Intermediate {
     /// Sij's Dyall block, over [`Intermediate::Hdm2`] and
     /// [`Intermediate::Hdm3`].
     A9,
+    /// Sir's Dyall block of its mixed terms.
+    A12,
+    /// Sir's Dyall block of its Sir2 × Sir2 term.
+    A13,
+    /// Sr's Dyall block of its slab against itself: rank 6, with one
+    /// slice-add.
+    A16,
+    /// `h1e − Σ_j h2e[m, j, j, n]`: what [`Intermediate::A17`] and
+    /// [`Intermediate::A19`] read as their one-electron part.
+    H1eSr,
+    /// Sr's Dyall block of its slab against `h1e_v`, over
+    /// [`Intermediate::H1eSr`].
+    A17,
+    /// Sr's Dyall block of `h1e_v` against itself, over
+    /// [`Intermediate::H1eSr`].
+    A19,
+    /// Si's Dyall block of its slab against itself: rank 6, with two
+    /// slice-adds.
+    A22,
+    /// Si's Dyall block of its slab against `h1e_v`.
+    A23,
+    /// Si's Dyall block of `h1e_v` against itself.
+    A25,
+    /// Si's three-index metric, `2 dm2 δ − dm3` regrouped: rank 6.
+    Dm3H,
+    /// Si's two-index metric, `2 dm1 δ − dm2` regrouped.
+    Dm2H,
 }
 
 /// What a row of an intermediate's table reads.
@@ -104,15 +144,26 @@ enum Op {
     Dm1,
     Dm2,
     Dm3,
+    F3ca,
+    F3ac,
     Delta,
     Built(Intermediate),
 }
 
-use Intermediate::{A3, A7, A9, Dm2b, Hdm1, Hdm2, Hdm3, K27, Rm2, Rm3};
-use Op::{Built, Delta, Dm1, Dm2, Dm3, H1e, H2e};
+use Intermediate::{
+    A3, A7, A9, A12, A13, A16, A17, A19, A22, A23, A25, Dm2H, Dm2b, Dm3H, H1eSr, Hdm1, Hdm2, Hdm3,
+    K27, Rm2, Rm3,
+};
+use Op::{Built, Delta, Dm1, Dm2, Dm3, F3ac, F3ca, H1e, H2e};
 
 /// One row: the C++'s subscripts, its operands and its scale.
 type Row = (&'static str, &'static [Op], f64);
+
+/// One slice-add, the C++'s `diag_*` launch: the row index it comes
+/// before, the rows summed into the zeroed `n_act⁴` fdm2, and the add, a
+/// string whose output names one letter twice (`"prab->pirabi"`:
+/// `out[p, i, r, a, b, i] += α fdm2[p, r, a, b]`), at its scale.
+type Slice = (usize, &'static [Row], &'static str, f64);
 
 impl Intermediate {
     /// Its rows, the C++'s calls in order.
@@ -181,6 +232,125 @@ impl Intermediate {
                 ("ijia,pqjb->pqab", &[H2e, Built(Hdm2)], 2.0),
                 ("ijka,pqkjbi->pqab", &[H2e, Built(Hdm3)], -1.0),
             ],
+            A12 => &[
+                ("ia,qpib->pqab", &[H1e, Dm2], 1.0),
+                ("bi,qpai->pqab", &[H1e, Dm2], -1.0),
+                ("ijka,qpjbik->pqab", &[H2e, Dm3], 1.0),
+                ("kbij,qpajki->pqab", &[H2e, Dm3], -1.0),
+                ("bjka,qpjk->pqab", &[H2e, Dm2], -1.0),
+                ("jbij,qpai->pqab", &[H2e, Dm2], 1.0),
+            ],
+            A13 => &[
+                ("ia,qbip->pqab", &[H1e, Dm2], -1.0),
+                ("pa,qb->pqab", &[H1e, Dm1], 2.0),
+                ("bi,qiap->pqab", &[H1e, Dm2], 1.0),
+                ("pa,bi,qi->pqab", &[Delta, H1e, Dm1], -2.0),
+                ("ijka,qbjpik->pqab", &[H2e, Dm3], -1.0),
+                ("kbij,qjapki->pqab", &[H2e, Dm3], 1.0),
+                ("blma,qmlp->pqab", &[H2e, Dm2], 1.0),
+                ("kpma,qbkm->pqab", &[H2e, Dm2], 2.0),
+                ("bpma,qm->pqab", &[H2e, Dm1], -2.0),
+                ("lbkl,qkap->pqab", &[H2e, Dm2], -1.0),
+                ("ap,mbkl,qlmk->pqab", &[Delta, H2e, Dm2], -2.0),
+                ("ap,lbkl,qk->pqab", &[Delta, H2e, Dm1], 2.0),
+            ],
+            A16 => &[
+                ("ib,rpqiac->pqrabc", &[H1e, Dm3], -1.0),
+                ("ia,rpqbic->pqrabc", &[H1e, Dm3], 1.0),
+                ("ci,rpqbai->pqrabc", &[H1e, Dm3], -1.0),
+                ("abcdef->beacfd", &[F3ca], -1.0),
+                ("kbia,rpqcki->pqrabc", &[H2e, Dm3], -1.0),
+                ("kbaj,rpqjkc->pqrabc", &[H2e, Dm3], -1.0),
+                ("cbij,rpqjai->pqrabc", &[H2e, Dm3], 1.0),
+                // The slice-add of `diag_a16` comes here.
+                ("abcdef->bcaedf", &[F3ac], 1.0),
+                ("abcdef->bcaedf", &[F3ca], -1.0),
+                ("jbij,rpqiac->pqrabc", &[H2e, Dm3], 1.0),
+                ("cjka,rpqbjk->pqrabc", &[H2e, Dm3], -1.0),
+                ("jcij,rpqbai->pqrabc", &[H2e, Dm3], 1.0),
+            ],
+            H1eSr => &[("mn->mn", &[H1e], 1.0), ("mjjn->mn", &[H2e], -1.0)],
+            A17 => &[
+                ("pi,cabi->abcp", &[Built(H1eSr), Dm2], -1.0),
+                ("kpij,cabjki->abcp", &[H2e, Dm3], -1.0),
+            ],
+            A19 => &[
+                ("pi,ai->ap", &[Built(H1eSr), Dm1], -1.0),
+                ("kpij,ajki->ap", &[H2e, Dm2], -1.0),
+            ],
+            A22 => &[
+                ("pb,kipjac->ijkabc", &[H1e, Dm3], -1.0),
+                ("pa,kibjpc->ijkabc", &[H1e, Dm3], -1.0),
+                ("cp,kibjap->ijkabc", &[H1e, Dm3], 1.0),
+                ("cqra,kibjqr->ijkabc", &[H2e, Dm3], 1.0),
+                ("qcpq,kibjap->ijkabc", &[H2e, Dm3], -1.0),
+                ("abcdef->bfaced", &[F3ac], -1.0),
+                // `diag_a22a`'s slice-add comes here.
+                ("pqab,kiqjpc->ijkabc", &[H2e, Dm3], -1.0),
+                ("pcrb,kiajpr->ijkabc", &[H2e, Dm3], 1.0),
+                ("cqrb,kiqjar->ijkabc", &[H2e, Dm3], 1.0),
+                ("abcdef->bdaecf", &[F3ac], -1.0),
+                ("abcdef->bdaecf", &[F3ca], 1.0),
+                ("jb,kiac->ijkabc", &[H1e, Dm2], 2.0),
+                ("pjrb,kiprac->ijkabc", &[H2e, Dm3], 2.0),
+                // And `diag_a22b`'s after the last row.
+            ],
+            A23 => &[
+                ("ip,caib->abcp", &[H1e, Dm2], -1.0),
+                ("pijk,cajbik->abcp", &[H2e, Dm3], -1.0),
+                ("bp,ca->abcp", &[H1e, Dm1], 2.0),
+                ("pibk,caik->abcp", &[H2e, Dm2], 2.0),
+            ],
+            A25 => &[
+                ("pi,ai->ap", &[H1e, Dm1], -1.0),
+                ("pijk,jaik->ap", &[H2e, Dm2], -1.0),
+                ("ap->pa", &[H1e], 2.0),
+                ("piaj,ij->ap", &[H2e, Dm1], 2.0),
+            ],
+            Dm3H => &[
+                ("abef,cd->abcdef", &[Dm2, Delta], 2.0),
+                ("abcdef->abdcef", &[Dm3], -1.0),
+            ],
+            Dm2H => &[
+                ("ab,cd->abcd", &[Dm1, Delta], 2.0),
+                ("abcd->abdc", &[Dm2], -1.0),
+            ],
+        }
+    }
+
+    /// Its slice-adds, the C++'s `diag_a16`, `diag_a22a` and `diag_a22b`
+    /// (`a16[:, i, :, :, :, i] += fdm2`, and a22's two), each a permute
+    /// into a strided block of the intermediate, one an active index.
+    fn slices(self) -> &'static [Slice] {
+        match self {
+            A16 => &[(
+                7,
+                &[("kbij,rpajki->prab", &[H2e, Dm3], 1.0)],
+                "prab->pirabi",
+                1.0,
+            )],
+            A22 => &[
+                (
+                    6,
+                    &[("pqrb,kiqcpr->ikbc", &[H2e, Dm3], 1.0)],
+                    "ikbc->ijkjbc",
+                    -1.0,
+                ),
+                (
+                    13,
+                    &[
+                        ("pa,kipc->ikac", &[H1e, Dm2], 1.0),
+                        ("cp,kiap->ikac", &[H1e, Dm2], -1.0),
+                        ("cqra,kiqr->ikac", &[H2e, Dm2], -1.0),
+                        ("qcpq,kiap->ikac", &[H2e, Dm2], 1.0),
+                        ("pqra,kiqcpr->ikac", &[H2e, Dm3], 1.0),
+                        ("rcpq,kiaqrp->ikac", &[H2e, Dm3], -1.0),
+                    ],
+                    "ikac->ijkajc",
+                    2.0,
+                ),
+            ],
+            _ => &[],
         }
     }
 
@@ -205,18 +375,37 @@ impl Intermediate {
 
     /// The doubles of scratch [`make`] takes for it beside its output and
     /// the intermediates it reads: the most any of its rows' `einsum`
-    /// takes.
+    /// takes, or a slice-add's fdm2, `n_act⁴`, and the most of its rows'.
+    ///
+    /// ```
+    /// use fb_mcscf::nevpt2::intermediates::Intermediate;
+    ///
+    /// // a16's slice-add holds its fdm2 beside its rows' scratch.
+    /// assert!(Intermediate::A16.scratch(3).unwrap() >= 3usize.pow(4));
+    /// ```
     ///
     /// # Errors
     /// A row refused by the lowering, `InvalidConfig`: none of the table's
     /// is.
     pub fn scratch(self, n_act: usize) -> Result<usize> {
-        let all = [n_act; 6];
-        self.rows().iter().try_fold(0, |most, &(spec, _, _)| {
-            let dims: Vec<&[usize]> = terms(spec)?.0.iter().map(|t| &all[..t.len()]).collect();
-            Ok(most.max(einsum_scratch(spec, &dims, &all[..self.rank()])?))
-        })
+        let most = |rows: &[Row]| rows_scratch(rows, n_act);
+        self.slices()
+            .iter()
+            .try_fold(most(self.rows())?, |m, &(_, rows, _, _)| {
+                Ok(m.max(n_act.pow(4) + most(rows)?))
+            })
     }
+}
+
+/// The most any of `rows`' `einsum` takes, each output the rank its
+/// string names.
+fn rows_scratch(rows: &[Row], n_act: usize) -> Result<usize> {
+    let all = [n_act; 6];
+    rows.iter().try_fold(0, |most, &(spec, _, _)| {
+        let (ins, out) = terms(spec)?;
+        let dims: Vec<&[usize]> = ins.iter().map(|t| &all[..t.len()]).collect();
+        Ok(most.max(einsum_scratch(spec, &dims, &all[..out.len()])?))
+    })
 }
 
 /// The intermediate `which` of the state `inputs`, `n_act` its active
@@ -243,38 +432,133 @@ pub fn make(
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let need = which.scratch(n_act)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "nevpt2 {which:?}: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
     gpu.stream().zero(out)?;
+    let rows = which.rows();
+    let n4 = n_act.pow(4);
+    for k in 0..=rows.len() {
+        for &(_, slice_rows, add, alpha) in which.slices().iter().filter(|s| s.0 == k) {
+            let (mut fdm2, mut work) = split_at_mut(scratch, n4);
+            gpu.stream().zero(&mut fdm2)?;
+            for &row in slice_rows {
+                run(gpu, which, row, n_act, inputs, built, &mut fdm2, &mut work)?;
+            }
+            diagonal(gpu, add, n_act, alpha, part(&fdm2, 0, n4), out)?;
+        }
+        if let Some(&row) = rows.get(k) {
+            run(gpu, which, row, n_act, inputs, built, out, scratch)?;
+        }
+    }
+    Ok(())
+}
+
+/// One row of `which`'s table summed into `out`, the rank its string's
+/// output names, by `einsum`.
+#[allow(clippy::too_many_arguments, reason = "make's arguments and the row")]
+#[track_caller]
+fn run(
+    gpu: &GpuResources,
+    which: Intermediate,
+    (spec, ops, alpha): Row,
+    n_act: usize,
+    inputs: &EnergyInputs<'_>,
+    built: &[(Intermediate, Part<'_, f64>)],
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
     let all = [n_act; 6];
-    for &(spec, ops, alpha) in which.rows() {
-        let parts = ops.iter().map(|&op| match op {
-            H1e => Ok(inputs.h1e),
-            H2e => Ok(inputs.h2e),
-            Dm1 => Ok(inputs.dm1),
-            Dm2 => Ok(inputs.dm2),
-            Dm3 => Ok(inputs.dm3),
-            Delta => Ok(inputs.delta),
-            Built(b) => built
-                .iter()
-                .find(|(name, _)| *name == b)
-                .map(|(_, p)| *p)
-                .ok_or_else(|| {
-                    Error::config(format!("nevpt2 {which:?}: it reads {b:?}, not given"))
-                }),
-        });
-        let (in_terms, _) = terms(spec)?;
-        let operands = parts
-            .zip(&in_terms)
-            .map(|(p, t)| p.map(|p| (p, &all[..t.len()])))
-            .collect::<Result<Vec<(Part<'_, f64>, &[usize])>>>()?;
-        einsum(
-            gpu,
-            spec,
-            &operands,
-            Some(inputs.delta),
-            alpha,
-            (&mut *out, &all[..which.rank()]),
-            &mut *scratch,
-        )?;
+    let parts = ops.iter().map(|&op| match op {
+        H1e => Ok(inputs.h1e),
+        H2e => Ok(inputs.h2e),
+        Dm1 => Ok(inputs.dm1),
+        Dm2 => Ok(inputs.dm2),
+        Dm3 => Ok(inputs.dm3),
+        F3ca => Ok(inputs.f3ca),
+        F3ac => Ok(inputs.f3ac),
+        Delta => Ok(inputs.delta),
+        Built(b) => built
+            .iter()
+            .find(|(name, _)| *name == b)
+            .map(|(_, p)| *p)
+            .ok_or_else(|| Error::config(format!("nevpt2 {which:?}: it reads {b:?}, not given"))),
+    });
+    let (in_terms, out_term) = terms(spec)?;
+    let operands = parts
+        .zip(&in_terms)
+        .map(|(p, t)| p.map(|p| (p, &all[..t.len()])))
+        .collect::<Result<Vec<(Part<'_, f64>, &[usize])>>>()?;
+    let len = n_act.pow(out_term.len() as u32);
+    einsum(
+        gpu,
+        spec,
+        &operands,
+        Some(inputs.delta),
+        alpha,
+        (&mut part_mut(out, 0, len), &all[..out_term.len()]),
+        scratch,
+    )
+}
+
+/// `out += alpha · src` onto a diagonal of `out`, every axis `n_act`
+/// long: `spec` names `src`'s letters, then `out`'s, which are `src`'s in
+/// the same order with one more letter `d` twice (`"prab->pirabi"`). For
+/// each value of `d`, one permute from `src`, whole, into the block of
+/// `out` that value fixes: each run of `out`'s letters after an
+/// occurrence of `d` is one axis, `d` folded into it as an offset.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the add's bookkeeping, a few letters a term, never an array's elements"
+)]
+#[track_caller]
+fn diagonal(
+    gpu: &GpuResources,
+    spec: &str,
+    n_act: usize,
+    alpha: f64,
+    src: Part<'_, f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let fail = || Error::config(format!("nevpt2 slice-add {spec}: not one letter twice"));
+    let (ins, to) = terms(spec)?;
+    let [from] = ins.as_slice() else {
+        return Err(fail());
+    };
+    let d: Vec<u8> = to.iter().copied().filter(|c| !from.contains(c)).collect();
+    let rest: Vec<u8> = to.iter().copied().filter(|c| from.contains(c)).collect();
+    if d.len() != 2 || d[0] != d[1] || &rest != from {
+        return Err(fail());
+    }
+    // The runs of `out`'s letters: before the first `d`, then after each.
+    let mut runs = vec![0u32];
+    for &c in &to {
+        match runs.last_mut() {
+            Some(_) if c == d[0] => runs.push(0),
+            Some(r) => *r += 1,
+            None => {}
+        }
+    }
+    let n = n_act;
+    let dims: Vec<usize> = runs.iter().map(|&r| n.pow(r)).collect();
+    let whole: Vec<usize> = runs
+        .iter()
+        .enumerate()
+        .map(|(k, &r)| n.pow(r + u32::from(k > 0)))
+        .collect();
+    let laid = Block::whole(&dims);
+    for i in 0..n {
+        let at: Vec<usize> = dims
+            .iter()
+            .enumerate()
+            .map(|(k, &e)| if k > 0 { i * e } else { 0 })
+            .collect();
+        let target = Block::of(&whole, &at, &dims);
+        permute(gpu, alpha, (&src, &laid), 1.0, (&mut *out, &target))?;
     }
     Ok(())
 }
@@ -736,14 +1020,19 @@ impl Device<'_, '_> {
     }
 }
 
-/// `out[t] += alpha Σ_{u,v} X[t,u] M[u,v] Y[t,v]` for the string
-/// `"X,Y,M->t"`, the output's letters `t` each in X and in Y, `u` X's
-/// others and `v` Y's, M's letters exactly those: a slab class's norm or H
-/// table (`"rpji,raji,pa->rji"`). `Z = X M` by `einsum` (`"X,M->tv"`),
-/// Y permuted to `tv` unless it lies so, then one strided-batched gemm of
+/// `out[t] += alpha Σ_{u,v} X[t,u] M[u,v] Y[t,v]` for a three-operand
+/// string (`"rpji,raji,pa->rji"`), or `out[t] += alpha Σ_v X[t,v] Y[t,v]`
+/// for a two-operand one (`"ri,ri->ir"`): a slab class's norm or H table.
+/// The operands come in the string's order, each its slice and extents.
+/// M is the one missing an output letter, X the first of the others and Y
+/// the second; the output's letters `t` are in X and in Y, and `v` are Y's
+/// others but a letter Y names twice, which is a trace of Y alone
+/// (`"rpqi,raai,qp->ir"`). `Z = X M` (or X alone) by `einsum`
+/// (`"X,M->tv"`), Y laid out `tv` by `einsum` too unless it lies so (a
+/// trace through `delta`, the identity), then one strided-batched gemm of
 /// `1 × 1` products over `t`, each Z's row of `t` against Y's. Every
-/// tensor dense row-major, its slice and its extents, `out` in `t`'s
-/// order; `scratch` holds `quadratic_scratch`'s doubles. Enqueue-only.
+/// tensor dense row-major, `out` in `t`'s order; `scratch` holds
+/// `quadratic_scratch`'s doubles. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a string of another
@@ -751,20 +1040,20 @@ impl Device<'_, '_> {
 /// need; the einsum's or the gemm's failure.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the three operands, the scale and the scratch"
+    reason = "the operands, the identity, the scale and the two tenants"
 )]
 #[track_caller]
 pub(super) fn quadratic(
     gpu: &GpuResources,
     spec: &str,
-    x: (Part<'_, f64>, &[usize]),
-    y: (Part<'_, f64>, &[usize]),
-    m: (Part<'_, f64>, &[usize]),
+    operands: &[(Part<'_, f64>, &[usize])],
+    delta: Part<'_, f64>,
     alpha: f64,
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let plan = Quadratic::new(spec, [x.1, y.1, m.1])?;
+    let dims: Vec<&[usize]> = operands.iter().map(|o| o.1).collect();
+    let plan = Quadratic::new(spec, &dims)?;
     if scratch.len() < plan.need {
         return Err(Error::config(format!(
             "nevpt2 {spec}: its scratch is {} doubles, under the {} it takes",
@@ -776,25 +1065,20 @@ pub(super) fn quadratic(
     if t == 0 || v == 0 {
         return Ok(());
     }
+    let [x, y] = plan.xy.map(|k| operands[k]);
     let (mut z, mut rest) = split_at_mut(scratch, t * v);
     let (mut laid, mut work) = split_at_mut(&mut rest, if plan.permute_y { t * v } else { 0 });
     gpu.stream().zero(&mut z)?;
-    einsum(
-        gpu,
-        &plan.xm,
-        &[x, m],
-        None,
-        1.0,
-        (&mut z, &plan.tv),
-        &mut work,
-    )?;
+    let pair = [x, plan.m.map_or(x, |k| operands[k])];
+    let xm = &pair[..1 + usize::from(plan.m.is_some())];
+    einsum(gpu, &plan.xm, xm, None, 1.0, (&mut z, &plan.tv), &mut work)?;
     if plan.permute_y {
         gpu.stream().zero(&mut laid)?;
         einsum(
             gpu,
             &plan.yy,
             &[y],
-            None,
+            Some(delta),
             1.0,
             (&mut laid, &plan.tv),
             &mut work,
@@ -827,18 +1111,21 @@ pub(super) fn quadratic(
     )
 }
 
-/// The doubles of scratch `quadratic` takes for `spec` over X, Y and M
-/// of these extents.
+/// The doubles of scratch `quadratic` takes for `spec` over operands of
+/// these extents, in the string's order.
 ///
 /// # Errors
 /// `InvalidConfig` for a string `quadratic` refuses.
-pub(super) fn quadratic_scratch(spec: &str, dims: [&[usize]; 3]) -> Result<usize> {
+pub(super) fn quadratic_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
     Quadratic::new(spec, dims).map(|q| q.need)
 }
 
 /// `quadratic`'s plan.
 struct Quadratic {
-    /// `"X,M->tv"` and `"Y->tv"`.
+    /// X's and Y's places among the operands, and M's.
+    xy: [usize; 2],
+    m: Option<usize>,
+    /// `"X,M->tv"` (or `"X->tv"`) and `"Y->tv"`.
     xm: String,
     yy: String,
     /// Z's extents, `t`'s then `v`'s.
@@ -854,40 +1141,58 @@ struct Quadratic {
 }
 
 impl Quadratic {
-    fn new(spec: &str, dims: [&[usize]; 3]) -> Result<Quadratic> {
+    fn new(spec: &str, dims: &[&[usize]]) -> Result<Quadratic> {
         let fail = |why: &str| Error::config(format!("nevpt2 {spec}: {why}"));
         let (ins, t) = terms(spec)?;
-        let [xl, yl, ml] = <[Vec<u8>; 3]>::try_from(ins).map_err(|_| fail("not three operands"))?;
-        if !t.iter().all(|c| xl.contains(c) && yl.contains(c)) {
-            return Err(fail("an output letter is not in X and Y"));
+        if ins.len() != dims.len() || ins.iter().zip(dims).any(|(l, d)| l.len() != d.len()) {
+            return Err(fail("its terms are not its operands' ranks"));
         }
-        let u: Vec<u8> = xl.iter().copied().filter(|c| !t.contains(c)).collect();
-        let v: Vec<u8> = yl.iter().copied().filter(|c| !t.contains(c)).collect();
-        let mut uv: Vec<u8> = u.iter().chain(&v).copied().collect();
-        let mut mm = ml.clone();
-        uv.sort_unstable();
-        mm.sort_unstable();
-        if uv != mm || xl.len() != dims[0].len() || yl.len() != dims[1].len() {
-            return Err(fail("M's letters are not X's and Y's others"));
-        }
+        let full = |l: &Vec<u8>| t.iter().all(|c| l.contains(c));
+        let (xy, m) = match ins.len() {
+            2 if full(&ins[0]) && full(&ins[1]) => ([0, 1], None),
+            3 => {
+                let m = (0..3)
+                    .find(|&k| !full(&ins[k]))
+                    .ok_or_else(|| fail("no operand is M"))?;
+                let mut xy = (0..3).filter(|&k| k != m);
+                let pair = [xy.next().unwrap_or(0), xy.next().unwrap_or(0)];
+                if !pair.iter().all(|&k| full(&ins[k])) {
+                    return Err(fail("an output letter is not in X and Y"));
+                }
+                (pair, Some(m))
+            }
+            _ => return Err(fail("not two or three operands")),
+        };
+        let (xl, yl) = (&ins[xy[0]], &ins[xy[1]]);
+        let twice = |c: &u8| yl.iter().filter(|&x| x == c).count() > 1;
+        let v: Vec<u8> = yl
+            .iter()
+            .copied()
+            .filter(|c| !t.contains(c) && !twice(c))
+            .collect();
         let ext = |c: u8| -> usize {
-            [(&xl, dims[0]), (&yl, dims[1])]
-                .iter()
+            ins.iter()
+                .zip(dims)
                 .find_map(|(l, d)| l.iter().position(|&x| x == c).map(|k| d[k]))
                 .unwrap_or(1)
         };
         let tv_letters: Vec<u8> = t.iter().chain(&v).copied().collect();
-        let tv: Vec<u8> = tv_letters.clone();
-        let tv_dims: Vec<usize> = tv.iter().map(|&c| ext(c)).collect();
+        let tv_dims: Vec<usize> = tv_letters.iter().map(|&c| ext(c)).collect();
         let nt: usize = t.iter().map(|&c| ext(c)).product();
         let nv: usize = v.iter().map(|&c| ext(c)).product();
         let s = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
-        let xm = format!("{},{}->{}", s(&xl), s(&ml), s(&tv_letters));
-        let yy = format!("{}->{}", s(&yl), s(&tv_letters));
-        let permute_y = yl != tv_letters;
-        let mut work = einsum_scratch(&xm, &[dims[0], dims[2]], &tv_dims)?;
+        let tv = s(&tv_letters);
+        let xm = match m {
+            Some(k) => format!("{},{}->{tv}", s(xl), s(&ins[k])),
+            None => format!("{}->{tv}", s(xl)),
+        };
+        let yy = format!("{}->{tv}", s(yl));
+        let permute_y = *yl != tv_letters;
+        let x_dims = [dims[xy[0]], m.map_or(dims[xy[0]], |k| dims[k])];
+        let x_dims = &x_dims[..1 + usize::from(m.is_some())];
+        let mut work = einsum_scratch(&xm, x_dims, &tv_dims)?;
         if permute_y {
-            work = work.max(einsum_scratch(&yy, &[dims[1]], &tv_dims)?);
+            work = work.max(einsum_scratch(&yy, &[dims[xy[1]]], &tv_dims)?);
         }
         let dispatch = (
             i32::try_from(nt).map_err(|_| fail("its batch is past the BLAS's 32-bit dispatch"))?,
@@ -895,6 +1200,8 @@ impl Quadratic {
                 .map_err(|_| fail("its inner extent is past the BLAS's 32-bit dispatch"))?,
         );
         Ok(Quadratic {
+            xy,
+            m,
             xm,
             yy,
             tv: tv_dims,
