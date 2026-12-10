@@ -71,6 +71,28 @@ impl Default for CasciTable {
     }
 }
 
+/// What a reader asks `[casci]` to keep past its run: its C and its CI
+/// vectors on gpu0, which `[nevpt2]` reads (`docs/casscf.md`, "The energy
+/// at fixed orbitals"). Folded by union; absent, nothing is kept.
+///
+/// ```
+/// use fb_core_gpu::flow::Request;
+/// use fb_steps::KeepReference;
+///
+/// let mut folded = KeepReference::default();
+/// folded.fold(KeepReference(true));
+/// folded.fold(KeepReference(false));
+/// assert_eq!(folded, KeepReference(true));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeepReference(pub bool);
+
+impl fb_core_gpu::flow::Request for KeepReference {
+    fn fold(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+}
+
 /// `[casci] start`: the orbitals the CASCI is over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]

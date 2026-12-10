@@ -13,16 +13,17 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
 
 /// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
-/// contracted NEVPT2 of every root of a `[casscf]`, over the SCF's fitted
+/// contracted NEVPT2 of every root of a `[casscf]` or a `[casci]`, over
+/// the SCF's fitted
 /// ERI (`docs/nevpt2.md`, "Config"), every key at its default when absent.
 /// Setup refuses, each before anything is allocated and before any SCF
 /// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key; a
 /// molecule whose N_α and N_β differ, `Unsupported` naming its line and
 /// #3285, which lifts it; both `[casscf]` and `[casci]`, or neither,
-/// naming the two tables; a `[casci]` reference, naming #3500, which
-/// builds it; `quasi_degenerate = true` beside `[casci]`, naming both,
+/// naming the two tables; `[casci] load = true`, whose files hold no CI
+/// vectors; `quasi_degenerate = true` beside `[casci]`, naming both,
 /// or over fewer than two `[casscf]` roots;
-/// a `frozen_core` past the `[casscf]` core, `true` resolving past it
+/// a `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
 /// as parsing refuses them, an unknown `contraction` and an unknown key,
@@ -60,7 +61,7 @@ pub struct Nevpt2Table {
     /// The lowest core orbitals left uncorrelated, spelled as `[mp2]
     /// frozen_core` is: `true` the chemical core, held as `None`; `false`,
     /// the default, none, `Some(0)`; an integer N, the lowest N. Anything
-    /// past the `[casscf]` core is refused.
+    /// past the reference's core is refused.
     #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
     pub frozen_core: Option<usize>,
     /// Whether the `nevpt2` step reads `nevpt2.json` from the run's input
@@ -153,26 +154,27 @@ impl Table for Nevpt2Table {
                     "needs a reference, [casscf] or [casci], and the config has neither",
                 );
             }
-            (false, true) => {
-                return refused("over a [casci] is not built yet (#3500): use a [casscf]");
-            }
-            (true, false) => (),
+            _ => (),
         }
-        let roots = config.options::<CasscfStep>().nroots;
+        if config.written::<CasciStep>() && config.options::<CasciStep>().load {
+            return refused(
+                "over [casci] load = true: casci's files hold no C or CI vectors, which it reads",
+            );
+        }
+        let (space, roots) = super::tenants::reference(config, dims)?;
         if self.quasi_degenerate && roots < 2 {
             return refused(&format!(
                 "quasi_degenerate = true over [casscf] nroots = {roots}: QD couples two roots or \
                  more"
             ));
         }
-        let space = config.options::<CasscfStep>().space(config, dims)?;
         let frozen = self.frozen(dims);
         if frozen > space.n_core {
             let spelled = self
                 .frozen_core
                 .map_or_else(|| "true".to_owned(), |n| n.to_string());
             return refused(&format!(
-                "frozen_core = {spelled} freezes {frozen} orbitals, past the [casscf] core of {}",
+                "frozen_core = {spelled} freezes {frozen} orbitals, past the reference's core of {}",
                 space.n_core
             ));
         }

@@ -1,6 +1,6 @@
 //! The `nevpt2` step's scratch on gpu0 ([`layout`]): the strings, then
 //! [`fb_mcscf::nevpt2::state::Spans`]', QD's among them with
-//! `quasi_degenerate`; and the space `[casscf]` names ([`space`]).
+//! `quasi_degenerate`; and the reference's space ([`space`]).
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
@@ -9,16 +9,35 @@ use fb_mcscf::nevpt2::state::Spans;
 
 use super::Nevpt2Step;
 use super::options::Contraction;
-use crate::bus::Shared;
+use crate::bus::{Config, Dims, Shared};
+use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::selection::{Space, StringSpans};
 
-/// The space `[casscf]` names, and its strings.
+/// The reference's space and roots: `[casci]`'s where the config writes
+/// it, else `[casscf]`'s (`docs/nevpt2.md`, "The two references").
+///
+/// # Errors
+/// [`Space::new`]'s, which setup refuses first.
+pub(super) fn reference(config: &Config, dims: &Dims) -> Result<(Space, usize)> {
+    match config.written::<CasciStep>() {
+        true => {
+            let table = config.options::<CasciStep>();
+            Ok((table.space(config, dims)?, table.nroots))
+        }
+        false => {
+            let table = config.options::<CasscfStep>();
+            Ok((table.space(config, dims)?, table.nroots))
+        }
+    }
+}
+
+/// The reference's space, and its strings.
 ///
 /// # Errors
 /// [`Space::new`]'s and [`StringSet::new`]'s, which setup refuses first.
 pub(super) fn space(shared: &Shared) -> Result<(Space, (StringSet, StringSet))> {
-    let space = (shared.options::<CasscfStep>()).space(&shared.config, &shared.dims)?;
+    let (space, _) = reference(&shared.config, &shared.dims)?;
     let (na, nb) = space.electrons;
     let sets = (
         StringSet::new(space.n_act, na)?,
@@ -50,7 +69,7 @@ pub(super) fn layout(
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (na, nb) = space.electrons;
     let strings = StringSpans::new(&mut device, &mut pinned, sets, na != nb);
-    let roots = shared.options::<CasscfStep>().nroots;
+    let (_, roots) = reference(&shared.config, &shared.dims)?;
     let body = Spans::new(
         &mut device,
         &mut pinned,

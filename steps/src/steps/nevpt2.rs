@@ -25,12 +25,13 @@ use fb_mcscf::nevpt2::state::{QdResults, Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
+use crate::steps::casci::{CasciStep, KeepReference};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
 use options::{Contraction, RECORD, record, report, set_record};
-use tenants::{layout, space};
+use tenants::{layout, reference, space};
 
 /// The state-specific NEVPT2 (`[nevpt2]`), the run's method over a
 /// `[casscf]`: `nevpt2`, an all-GPU step that reaches the other GPUs
@@ -170,7 +171,12 @@ impl Nevpt2Output {
 impl Step<MainBus> for Nevpt2Step {
     const NAME: &'static str = "nevpt2";
     type Output = Nevpt2Output;
-    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep);
+    type Reads = (
+        EriStep,
+        CoreHamiltonianStep,
+        Option<CasscfStep>,
+        Option<CasciStep>,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2Output> {
@@ -183,7 +189,8 @@ impl Step<MainBus> for Nevpt2Step {
 
     /// The largest of [`EriManager::active_space_least`] at `(n_mo,
     /// ncas)`, F^I's pass of the core, and
-    /// [`mo_blocks_least`]'s two transforms.
+    /// [`mo_blocks_least`]'s two transforms; of a `[casci]`, its C and CI
+    /// vectors kept ([`KeepReference`]).
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         if let (Ok((space, _)), Some(_)) = (space(shared), &shared.aux) {
             let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
@@ -203,6 +210,9 @@ impl Step<MainBus> for Nevpt2Step {
             let (device, pinned) =
                 (calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
             on.bytes(EriStep, device, pinned);
+        }
+        if shared.config.written::<CasciStep>() {
+            on.request(Some(CasciStep), KeepReference(true));
         }
     }
 
@@ -237,7 +247,7 @@ impl Step<MainBus> for Nevpt2Step {
             )));
         }
         let options = shared.options::<Self>();
-        let r = shared.options::<CasscfStep>().nroots;
+        let (_, r) = reference(&shared.config, &shared.dims)?;
         let out = Nevpt2Output {
             contraction: options.contraction,
             frozen: options.frozen(&shared.dims),
@@ -276,8 +286,26 @@ impl Step<MainBus> for Nevpt2Step {
     ) -> Status {
         let shared = view.shared();
         let (space, sets) = space(shared)?;
-        let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
+        let h = view.read(CoreHamiltonianStep);
+        let (casscf, casci) = (
+            view.read_optional(CasscfStep),
+            view.read_optional(CasciStep),
+        );
         let eri = view.read(EriStep);
+        let unkept = || Error::config("nevpt2: the [casci] reference kept no C or CI vectors");
+        let (c, vectors, energies) = match (&casscf, &casci) {
+            (Some(o), _) => (o.c(), o.vectors(), o.energies()),
+            (None, Some(o)) => (
+                o.c().ok_or_else(unkept)?,
+                o.vectors().ok_or_else(unkept)?,
+                o.energies(),
+            ),
+            (None, None) => {
+                return Err(Error::config(
+                    "nevpt2: neither [casscf] nor [casci] was planned",
+                ));
+            }
+        };
         let l = layout(shared, (&space, &sets), out.contraction, |k| {
             held.gpu(GPU0).syevd_lwork(k)
         })?;
@@ -288,11 +316,11 @@ impl Step<MainBus> for Nevpt2Step {
             dims: &shared.dims.eri,
             basis: &shared.basis,
             h: part(h.h(), 0, n * n),
-            c: part(casscf.c(), 0, n * n),
-            vectors: part(casscf.vectors(), 0, casscf.vectors().len()),
+            c: part(c, 0, n * n),
+            vectors: part(vectors, 0, vectors.len()),
             e_nuc: shared.e_nuc,
         };
-        out.references.copy_from_slice(casscf.energies());
+        out.references.copy_from_slice(energies);
         let mut results = Results {
             correlation: &mut out.correlation,
             classes: &mut out.classes,
@@ -309,6 +337,9 @@ impl Step<MainBus> for Nevpt2Step {
                     eigenvalues: &mut q.eigenvalues,
                     eigenvectors: &mut q.eigenvectors,
                 };
+                let casscf = casscf.as_ref().ok_or_else(|| {
+                    Error::config("nevpt2: quasi_degenerate reads a [casscf]'s weights")
+                })?;
                 let weights = (casscf.weights(), casscf.energies());
                 body.quasi_degenerate(&reference, held, sets, weights, &mut results, &mut qd)?;
             }
@@ -344,6 +375,15 @@ impl Step<MainBus> for Nevpt2Step {
 impl Entry for Nevpt2Step {
     type Options = options::Nevpt2Table;
     const KIND: StepKind = StepKind::Energy;
+
+    /// The reference the config writes, `casscf` or `casci`: an optional
+    /// read each, since a run has one.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        match shared.config.written::<CasciStep>() {
+            true => Vec::from([CasciStep::NAME]),
+            false => Vec::from([CasscfStep::NAME]),
+        }
+    }
 
     fn files(_: &Config, _: &Dims) -> Vec<File<Nevpt2Output>> {
         Vec::from([File::record(RECORD, record, set_record)])
