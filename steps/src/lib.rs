@@ -466,7 +466,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             CcsdStep::NAME => (table == GradientStep::TABLE).then(of::<CcsdGradientStep>),
             CasscfStep::NAME => of_casscf,
             CasciStep::NAME => None,
-            Nevpt2Step::NAME => (table == GradientStep::TABLE).then(of::<Nevpt2ResponseStep>),
+            Nevpt2Step::NAME => (table == GradientStep::TABLE).then(of::<CasscfGradientStep>),
             _ => scf,
         };
         let target = target.ok_or_else(|| {

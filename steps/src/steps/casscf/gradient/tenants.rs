@@ -65,7 +65,8 @@ pub(super) struct Tenants {
 
 /// [`Tenants`] over `space` and the strings `sets`, for `roots` roots:
 /// one root's functional alone, or a state average's Lagrangian, a
-/// `coupling`'s with the CSF matrix's scratch.
+/// `coupling`'s with the CSF matrix's scratch; one root's Lagrangian too
+/// where an `extra` MO adjoint joins its pass (`nevpt2_response`'s).
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals.
@@ -73,14 +74,14 @@ pub(super) fn layout(
     dims: &Dims,
     space: &Space,
     sets: &(StringSet, StringSet),
-    (roots, coupling): (usize, bool),
+    (roots, coupling, extra): (usize, bool, bool),
 ) -> Result<Tenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let m = n;
     let dim = sets.0.count() * sets.1.count();
     let count = Pairs::new(m, nc, a)?.count();
     let body = match roots {
-        1 => gradient::Spans::new(&dims.eri, dims.n_atom, (m, a)),
+        1 if !extra => gradient::Spans::new(&dims.eri, dims.n_atom, (m, a)),
         _ => gradient::Spans::lagrangian(&dims.eri, dims.n_atom, (m, nc, a), (roots, dim)),
     };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -253,7 +254,9 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
 
 /// The length of `casscf_df_gradient`'s store and of its partner, each
 /// on the heap: `n_aux × n_occ × n_occ` for one root, `n_aux × n_occ ×
-/// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`.
+/// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`, and
+/// `n_aux × n_mo × n_mo` beside an extra MO adjoint ([`extra`],
+/// [`gradient::adjoint_fits`]'s refusals).
 ///
 /// # Errors
 /// `Unsupported`: [`gradient::fits`]'s (of a state average
@@ -269,6 +272,11 @@ pub(in crate::steps::casscf) fn pass_store_len(
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let limit = shared.options::<EriStep>().mem_per_gpu;
     let k = match shared.options::<CasscfStep>().nroots {
+        _ if extra(shared) => {
+            let caps = (limit, shared.host_cap);
+            gradient::adjoint_fits(&dims.eri, aux, (o, n), gpus, caps)?;
+            return Ok(q * n * n);
+        }
         1 => {
             gradient::fits(&dims.eri, aux, o, gpus, limit)?;
             o
@@ -306,6 +314,7 @@ pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
     let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
     let o = space.n_core + space.n_act;
     let pass = match shared.options::<CasscfStep>().nroots {
+        _ if extra(shared) => gradient::adjoint_least(d, aux, (o, d.n_ao), gpus),
         1 => gradient::least(d, aux, o, gpus),
         _ => gradient::lagrangian_least(d, aux, (o, d.n_ao), gpus),
     };
@@ -315,6 +324,24 @@ pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
         pass,
     ];
     Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))
+}
+
+/// Whether `casscf_df_gradient`'s pass takes `nevpt2_response`'s extra MO
+/// adjoint: `[gradient]` beside `[nevpt2]` (`docs/nevpt2_gradient.md`,
+/// "The derivative pass"), its store then `n_aux × n_mo × n_mo`.
+pub(in crate::steps::casscf) fn extra(shared: &Shared) -> bool {
+    shared.config.written::<crate::steps::nevpt2::Nevpt2Step>()
+}
+
+/// The step whose multipliers `casscf_df_gradient`'s pass takes, an
+/// optional read it asks for: `nevpt2_response`'s beside `[nevpt2]`
+/// ([`extra`]), `casscf_response`'s of a state average, none at one root.
+pub(super) fn multipliers(shared: &Shared) -> Option<&'static str> {
+    let response = (shared.options::<CasscfStep>().nroots > 1).then_some("casscf_response");
+    match extra(shared) {
+        true => Some("nevpt2_response"),
+        false => response,
+    }
 }
 
 /// The space `[casscf]` names, and its strings.

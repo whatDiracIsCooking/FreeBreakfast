@@ -379,6 +379,7 @@ steps! {
     ccsd::gradient::CcsdGradientStep,
     casci::CasciStep,
     casscf::CasscfStep,
+    nevpt2::response::Nevpt2ResponseStep,
     casscf::gradient::response::CasscfResponseStep,
     casscf::gradient::df::CasscfDfGradientStep,
     casscf::gradient::sum::CasscfGradientStep,
@@ -387,7 +388,6 @@ steps! {
     casscf::hessian::response::CasscfHessianResponseStep,
     casscf::hessian::sum::CasscfHessianStep,
     nevpt2::Nevpt2Step,
-    nevpt2::response::Nevpt2ResponseStep,
 }
 
 /// The row of the planned step named `name` whose edges are `reads`: by
@@ -614,7 +614,7 @@ mod tests {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "mp2_gradient"
                 | "mp2_hessian" | "ccsd_gradient" | "casscf_gradient" | "casscf_nac"
-                | "casscf_hessian" | "nevpt2_response" => StepKind::Property,
+                | "casscf_hessian" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };

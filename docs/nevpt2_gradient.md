@@ -556,25 +556,33 @@ hold beside it, and **no `nevpt2` energy step is planned**: the adjoint's
 forward pass is the energy, and E_corr, H_eff and its eigenvectors are its
 own.
 
-**Built (#3327)**: `fb_steps::Nevpt2ResponseStep`, `[gradient]`'s target
-under `[nevpt2]` until #3530 appends the derivative pass. It builds the
-point as `casscf_response` does (H̃ at the root's RDMs), h over every
-orbital by two gemms and B over every orbital pair whole by one
-`EriManager::transform` of C by C, a tenant of its scratch, and runs
-`lagrangian::Tenants::lagrangian` over the contraction's class walk
-backwards, its walk scratch the whole walk's capped at 1 GiB of each
-kind and never under one row's. Its `Output` is Z, z and z^c on the host,
-h̄, Λ and X on gpu0, the class energies and the diagnostics; its files
-are `nevpt2_response.json` and the arrays ([`step_files.md`](step_files.md)).
-`[nevpt2]` is the response's options, held by the plan, and refuses with
-`[gradient]` the keys of "Config", `quasi_degenerate` naming #3330 and
-`frozen_core` naming #3531 until they land.
+**Built (#3327, #3530)**: `fb_steps::Nevpt2ResponseStep`, an
+intermediate `casscf_df_gradient` asks for beside `[nevpt2]` in
+`casscf_response`'s place. It builds the point as `casscf_response` does
+(H̃ at the root's RDMs), h over every orbital by two gemms and B over
+every orbital pair whole by one `EriManager::transform` of C by C, a
+tenant of its scratch, and runs `lagrangian::Tenants::lagrangian` over
+the contraction's class walk backwards, its walk scratch the whole walk's
+capped at 1 GiB of each kind and never under one row's. Its `Output` is Z
+and z on gpu0, z^c, h̄, Λ and X on the host (`MoAdjoint`'s layouts), the
+class energies and the diagnostics; its files, written under
+`[nevpt2_response] write`, are `nevpt2_response.json` and the arrays
+([`step_files.md`](step_files.md)). `casscf_df_gradient` then takes Z and
+z as the CASSCF's multipliers at the root's one-hot mix and the extra
+adjoint through `fb_mcscf::gradient::Tenants::with_adjoint`, its store and
+partner `n_aux × n_mo × n_mo` on the host (`adjoint_fits`, a too-small
+`[eri] mem_per_gpu` refused before the SCF), and `casscf_gradient` sums as
+it does, `gradient.json` holding the NEVPT2 energy and the response's
+record ("Config"). `[nevpt2]` is the response's options, held by the
+plan, and refuses with `[gradient]` the keys of "Config",
+`quasi_degenerate` naming #3330 and `frozen_core` naming #3531 until they
+land.
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2 | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336 |
 | `casscf_df_gradient` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces` | As the CASSCF gradient's; of a coupling each piece's | #3316, #3530, #3330, #3334 |
-| `casscf_gradient` | A host step, unchanged | The gradient, its terms | #3530 |
+| `casscf_gradient` | A host step, unchanged; beside `[nevpt2]` its record gains the response's | The gradient, its terms | #3530 |
 | `nevpt2_nac` | A host step: the one-electron, metric and CSF terms, summed by the options | The total, with `pieces` h_PQ, d^CAS, d^PT2 and csf | #3334 |
 
 ## Config
@@ -689,7 +697,7 @@ coupling, with the peak device memory against each footprint: filled by
 | The single-state Lagrangian's symmetry gate | #3507 |
 | The single-state Lagrangian's stationarity | #3508 |
 | `nevpt2_response`, one root, all-electron | #3327 |
-| `[nevpt2]` with `[gradient]`, one root: the derivative pass, `gradient.json`, the example | #3530 |
+| `[nevpt2]` with `[gradient]`, one root: the derivative pass, `gradient.json`, the Richardson check | #3530 |
 | The single-state gradient's frozen core, and its reference | #3531 |
 | E[W]'s adjoint | #3328 |
 | The QD Lagrangian in the W form | #3329 |
