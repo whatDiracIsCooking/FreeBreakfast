@@ -1190,6 +1190,11 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient`
   (`tests/casscf_dw_hessian_device.rs`), the same at β = 10;
   `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-steps`' `skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap`
+  (`tests/casscf_dw_hessian_device.rs`), β = 10's root 1 twice, all
+  resident and walked a root at a time under a cap on the derivative
+  stacks; `dynamic.rs`' `the_stacks_walk_a_root_at_a_time_past_the_cap`
+  is its fast representative.
 - `fb-steps`' `every_state_averages_root_matches_the_fixture`
   (`tests/casscf_hessian_device.rs`), `casscf_df_hessian` at the other
   roots of the stretched water's (0.7, 0.3) and (0.5, 0.3, 0.2) averages;

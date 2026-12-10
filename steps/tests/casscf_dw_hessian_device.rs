@@ -55,7 +55,15 @@
 //! step, e_I in place of v), misses the reference by more than ten times
 //! the bar for at least one root and direction.
 //!
-//! Each β is a slow case, which returns at once under
+//! **The walk a root at a time, at β = 10's root 1**
+//! (`fb_steps::DERIVATIVE_STACKS_CAP`): the run again under a cap on the
+//! derivative stacks that holds one root's stacks and the roots' scalars
+//! and not every root's (H₂CO's stacks are far under the host cap's MiB):
+//! `casscf_df_hessian` walks the roots one at a time, its record says so,
+//! and the Hessian equals the all-resident run's within [`WALKED_BAR`] of
+//! its largest element.
+//!
+//! Each β, and the walk, is a slow case, which returns at once under
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 
 #![allow(
@@ -76,7 +84,7 @@ use fb_core_gpu::flow::{Bus, Plan};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_steps::{
     CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
-    CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, MainBus,
+    CasscfStep, Config, DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, MainBus,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -95,6 +103,11 @@ const DIRECTIONAL_BAR: f64 = 1e-7;
 const ASYMMETRY_BAR: f64 = 1e-8;
 /// The sum rule, hartree/bohr².
 const SUM_RULE_BAR: f64 = 1e-7;
+/// The walked Hessian against the all-resident one, of its largest
+/// element: the two runs differ in the order of no sum the step forms,
+/// and the CASSCF, the Z-vector and the CP solve re-run to their
+/// tolerances, which leave 1e-10 and under.
+const WALKED_BAR: f64 = 1e-10;
 
 /// `fb-mcscf`'s test data.
 fn data() -> PathBuf {
@@ -542,5 +555,86 @@ fn skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient() {
         worst > 10.0,
         "beta 10: the control with the corrections off meets the reference within \
          {worst:.1} bars"
+    );
+}
+
+/// Sets [`DERIVATIVE_STACKS_CAP`] while it lives, and clears it when
+/// dropped, a panic's unwinding among them.
+struct StacksCap;
+
+impl StacksCap {
+    fn set(bytes: u64) -> StacksCap {
+        DERIVATIVE_STACKS_CAP.store(bytes, Ordering::Relaxed);
+        StacksCap
+    }
+}
+
+impl Drop for StacksCap {
+    fn drop(&mut self) {
+        DERIVATIVE_STACKS_CAP.store(0, Ordering::Relaxed);
+    }
+}
+
+/// β = 10's root 1 all-resident, then under a cap on the derivative stacks
+/// that holds one root's and the roots' scalars and not two roots': the
+/// step walks a root at a time and says so, and the Hessian equals the
+/// resident run's (the module doc's). Slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let (beta, root) = (10.0, 1);
+    let _card = common::hold_the_card();
+    let run_at = |name: &str| {
+        let output = common::fresh_output(name);
+        fb_steps::run(
+            config_of(beta, root, &output, (false, false)),
+            Backing::Real,
+        )
+        .expect("the run")
+    };
+    let run = run_at("casscf_dw_hessian_resident");
+    let out = run.plan.output(CasscfDfHessianStep);
+    assert!(!out.walked(), "every root's stacks are resident uncapped");
+    let (nr, n3) = (out.one_hot().len(), 3 * run.plan.bus().shared().dims.n_atom);
+    let stack: usize = out.roots().iter().map(|s| s.len()).sum::<usize>() / nr;
+    // One root's stacks with E_s^(x) and z·G_s^x, every root's.
+    let one = (stack + 2 * nr * n3) * size_of::<f64>();
+    let (resident, z_g_x) = (
+        run.plan.output(CasscfHessianStep).total().to_vec(),
+        out.z_g_x().to_vec(),
+    );
+    drop(out);
+    drop(run);
+    let _cap = StacksCap::set(one as u64);
+    let run = run_at("casscf_dw_hessian_walked");
+    let out = run.plan.output(CasscfDfHessianStep);
+    assert!(out.walked(), "one root's stacks under the cap: walked");
+    assert!(
+        out.roots().iter().all(|s| s.is_empty()),
+        "no root's stacks kept"
+    );
+    let report = run.report();
+    let said = report.iter().find(|l| l.starts_with("casscf_df_hessian:"));
+    println!("{said:?}");
+    assert!(
+        said.is_some_and(|l| l.contains("walked a root at a time")),
+        "the record says it walked: {report:?}"
+    );
+    let largest = common::max_abs(&resident);
+    let off =
+        |a: &[f64], b: &[f64]| (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
+    let walked = run.plan.output(CasscfHessianStep).total().to_vec();
+    let (miss, z_miss) = (off(&walked, &resident), off(out.z_g_x(), &z_g_x));
+    println!(
+        "beta {beta} root {root}: one root's stacks {one} bytes; walked against resident off \
+         {miss:.2e} of max {largest:.4e} (bar {WALKED_BAR:.0e} of it); z·G_s^x off {z_miss:.2e}"
+    );
+    assert!(
+        miss <= WALKED_BAR * largest,
+        "the walked Hessian off the resident by {miss:e}"
     );
 }

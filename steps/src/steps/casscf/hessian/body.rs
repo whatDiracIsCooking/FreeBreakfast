@@ -80,6 +80,15 @@ pub(super) fn compute(
         )));
     }
     let mix = response.as_ref().filter(|_| dynamic).map(|r| r.mix());
+    // The converged dynamic weights' refusals, before any device work.
+    if let (Some(_), Some(beta)) = (mix, shared.options::<CasscfStep>().dynamic_weights_beta) {
+        dynamic::refused(weights, beta)?;
+    }
+    // A root's fold reads the mix's z from casscf_response's roots' z_s.
+    let folds = response.as_ref().zip(mix).map(|(response, v)| {
+        let [z_o, z_c, z_theta, _] = response.roots();
+        (v, [z_o, z_c, z_theta])
+    });
 
     let integrals = scope!(info, "integrals");
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
@@ -279,12 +288,17 @@ pub(super) fn compute(
                 at,
                 &mut targets.stacks(*which, &(x0..x1), (m2, r * r)),
             )?;
+            if let (Which::OneHot(s), Some((v, z))) = (which, folds) {
+                let out = targets.out();
+                let slot = if out.walked { 0 } else { *s };
+                dynamic::fold(out, (*s, slot), &(x0..x1), (weights, v), z);
+            }
         }
     }
     drop(walk);
-    if let (Some(rt), Some(v)) = (&rt, mix) {
+    if let (Some(rt), Some(_)) = (&rt, mix) {
         let g = rt.h_gradients.as_deref().unwrap_or_default();
-        dynamic::combine(out, shared, (casscf.weights(), v, casscf.energies()), g)?;
+        dynamic::combine(out, shared, (r, casscf.energies()), g)?;
     }
     let CasscfDfHessianOutput {
         terms,
