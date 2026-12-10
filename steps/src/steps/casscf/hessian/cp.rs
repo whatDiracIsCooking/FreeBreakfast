@@ -13,7 +13,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
-use fb_mcscf::{derivative, fock, hessian, sa_terms, third_derivative};
+use fb_mcscf::{derivative, fock, hessian, root_rotation, sa_terms, third_derivative};
 
 use super::tenants::atoms;
 use crate::bus::{Dims, Shared};
@@ -64,15 +64,19 @@ pub(super) struct CpTenants {
 /// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
 /// derivative integrals' walk ([`derivative::Spans`]), the operator at z
 /// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), each in
-/// runs of at most the derivative's atoms; on gpu0 M¹, z and two blocks
-/// of `k` columns of the operator's layout, the columns in and their
-/// covectors out; pinned, M¹'s, S^x's, h^x's and V^x's host ends (every
-/// coordinate), z_o's and z_c's reads, z in the operator's layout, a
-/// block's host end and L_xλ, a column a coordinate.
+/// runs of at most the derivative's atoms, and the eliminated pairs'
+/// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
+/// of the operator's layout, the columns in and their covectors out;
+/// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
+/// z_o's and z_c's reads, z in the operator's layout, a block's host end
+/// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ^x and θ^x
+/// (`nroots²` a coordinate) and every root's term (`(3 n_atom)²` a
+/// root).
 pub(super) struct SaSpans {
     pub(super) walk: derivative::Spans,
     pub(super) op: third_derivative::Spans,
     pub(super) terms: sa_terms::Spans,
+    pub(super) rotation: root_rotation::Spans,
     pub(super) m1: Span<f64>,
     pub(super) z: Span<f64>,
     pub(super) v: Span<f64>,
@@ -86,6 +90,9 @@ pub(super) struct SaSpans {
     pub(super) h_z: Span<f64>,
     pub(super) h_io: Span<f64>,
     pub(super) h_lxl: Span<f64>,
+    pub(super) h_coupling: Span<f64>,
+    pub(super) h_theta: Span<f64>,
+    pub(super) h_term: Span<f64>,
 }
 
 /// [`CpTenants`] over `space` and the strings `sets` at the average's
@@ -158,10 +165,13 @@ pub(super) fn cp_layout(
             (dim, weights),
             most,
         )?;
+        let rotation =
+            root_rotation::Spans::new((&mut device, &mut pinned), (&sets.0, &sets.1), orbitals)?;
         Some(SaSpans {
             walk,
             op,
             terms,
+            rotation,
             m1: device.span(3 * q * q),
             z: device.span(size),
             v: device.span(k * size),
@@ -175,6 +185,9 @@ pub(super) fn cp_layout(
             h_z: pinned.span(size),
             h_io: pinned.span(k * size),
             h_lxl: pinned.span(n3 * size),
+            h_coupling: pinned.span(n3 * roots * roots),
+            h_theta: pinned.span(n3 * roots * roots),
+            h_term: pinned.span(n3 * n3 * roots),
         })
     } else {
         None

@@ -15,10 +15,11 @@
 //!   Hessian yet.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
 //!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
-//!   state average at distinct weights `casscf_response` too.
+//!   state average `casscf_response` too, at distinct weights, at two
+//!   equal ones and at a pair of equal weights beside a third.
 //! - Refused, each naming what it found: at setup, beside `[hessian]`, a
-//!   `[casscf]` with two equal weights or with `dynamic_weights_beta`,
-//!   `Unsupported` naming the key; `[hessian]`'s `load` and `write`,
+//!   `[casscf]` with `dynamic_weights_beta`, `Unsupported` naming the
+//!   key; `[hessian]`'s `load` and `write`,
 //!   `InvalidConfig` naming `[casscf_hessian]`; a `[hessian] root` past
 //!   the last root, other than `[gradient] root` beside it, or beside
 //!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key.
@@ -191,11 +192,15 @@ fn hessian_beside_casscf_plans_the_three_steps() {
     ] {
         assert!(!names.contains(&step), "{step} is not: {names:?}");
     }
-    let plan = planned("nroots = 2\nweights = [0.7, 0.3]\n", "root = 1\n").expect("the plan");
-    let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
-    println!("{names:?}");
-    for step in ["casscf_response", "casscf_hessian"] {
-        assert!(names.contains(&step), "{step} is planned: {names:?}");
+    for weights in ["[0.7, 0.3]", "[0.5, 0.5]", "[0.4, 0.4, 0.2]"] {
+        let nroots = weights.matches(',').count() + 1;
+        let casscf = format!("nroots = {nroots}\nweights = {weights}\n");
+        let plan = planned(&casscf, "root = 1\n").expect("the plan");
+        let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+        println!("{weights}: {names:?}");
+        for step in ["casscf_response", "casscf_hessian"] {
+            assert!(names.contains(&step), "{step} is planned: {names:?}");
+        }
     }
 }
 
@@ -205,16 +210,6 @@ fn the_refusals_beside_hessian_name_what_they_found() {
     let distinct = "nroots = 2\nweights = [0.7, 0.3]\n";
     let sa = format!("[casscf]\nncas = 4\nnelecas = 4\n{distinct}");
     for (tables, kind, names) in [
-        (
-            planned_text("nroots = 2\n", ""),
-            ErrorKind::Unsupported,
-            "[casscf] weights = [0.5, 0.5]",
-        ),
-        (
-            planned_text("nroots = 3\nweights = [0.4, 0.4, 0.2]\n", ""),
-            ErrorKind::Unsupported,
-            "roots 0 and 1 are weighted alike",
-        ),
         (
             planned_text("nroots = 2\ndynamic_weights_beta = 3.0\n", ""),
             ErrorKind::Unsupported,

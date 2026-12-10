@@ -6,9 +6,8 @@
 //! sum and the frequencies. `[casscf]` with `[hessian]` plans the three
 //! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's steps,
 //! and beside a `[casscf]` of more than one root `casscf_response` before
-//! them; `dynamic_weights_beta` and two weights that agree are refused at
-//! setup, `Unsupported` naming the key, until those roots are built
-//! (#3111, #3299).
+//! them; `dynamic_weights_beta` is refused at setup, `Unsupported` naming
+//! the key, until a dynamically weighted root is built (#3111).
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one declared
 //! list, written from its `Output` at the step's end when it writes and
@@ -50,8 +49,6 @@ mod walk;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::HeapSlab;
-use fb_mcscf::solve::resolved;
-use fb_mcscf::zvector::rotating_pairs;
 
 use crate::bus::Config;
 use crate::registry::Entry;
@@ -66,8 +63,7 @@ use crate::steps::hessian::HessianTable;
 /// root, or other than a `[gradient] root` beside it, `InvalidConfig` at
 /// `[hessian]`'s line, since `casscf_response` solves one root's z; and at
 /// `[casscf]`'s line, `Unsupported` naming the key, `dynamic_weights_beta`
-/// (#3111) and two weights that agree, a pair `rotating_pairs` eliminates
-/// (#3299): those roots have no Hessian yet.
+/// (#3111): that root has no Hessian yet.
 ///
 /// # Errors
 /// Those refusals.
@@ -106,21 +102,7 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
              weighted root has no Hessian yet"
         )));
     }
-    if casscf.nroots == 1 {
-        return Ok(());
-    }
-    let weights = resolved(&casscf.weights, casscf.nroots, None)?;
-    let pairs = (0..weights.len()).flat_map(|r| (r + 1..weights.len()).map(move |s| (r, s)));
-    let Some((r, s)) = pairs
-        .zip(rotating_pairs(&weights))
-        .find_map(|(pair, rotates)| (!rotates).then_some(pair))
-    else {
-        return Ok(());
-    };
-    Err(Error::unsupported(format!(
-        "{line}: [casscf] weights = {weights:?} beside [hessian]: roots {r} and {s} are \
-         weighted alike, a pair whose Hessian term is not built yet; give them distinct weights"
-    )))
+    Ok(())
 }
 
 /// The pieces by name, in [`CasscfDfHessianOutput::terms`]' order: the

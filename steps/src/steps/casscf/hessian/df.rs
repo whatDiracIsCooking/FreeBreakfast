@@ -194,10 +194,12 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// `derivative`, `explicit` and `connection`.
     ///
     /// # Errors
-    /// An enqueue's, a copy's or a read's failure, and the manager calls'.
-    /// `InvalidConfig` for a state average's root with no `casscf_response`
-    /// in the plan; with dynamic weights `Unsupported` where two converged
-    /// weights agree (#3299).
+    /// `Numerical` for a pair of equal weights under 1e-8 hartree apart
+    /// ([`root_rotation::gaps`](fb_mcscf::root_rotation::gaps)), before any
+    /// device work. An enqueue's, a copy's or a read's failure, and the
+    /// manager calls'. `InvalidConfig` for a state average's root with no
+    /// `casscf_response` in the plan; with dynamic weights `Unsupported`
+    /// where two converged weights agree (#3111).
     fn compute(
         out: &mut CasscfDfHessianOutput,
         view: &View<'_, MainBus, Self>,

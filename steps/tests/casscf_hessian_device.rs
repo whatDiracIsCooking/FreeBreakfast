@@ -60,11 +60,24 @@
 //!   1e-7 hartree/bohr², the asymmetry under 1e-8, the sum rule under 1e-7
 //!   and z's true residual under the response tolerance. One root of each
 //!   average is the fast tier's, the rest slow.
-//! - **H₂CO's H·d**, slow: the state-specific CAS(4,3) from the file's
-//!   orbitals and CI, against the committed difference of PySCF's
-//!   gradient within twice its recorded error estimate plus 1e-7, the two
-//!   codes' solves; `the_stretched_waters_hessian_matches_the_fixture` is
-//!   its fast representative.
+//! - **A pair of equal weights** (`docs/casscf_hessian.md`, "Root
+//!   rotations"): at (0.5, 0.5) and three equal weights every check above,
+//!   Θ empty, and the eliminated pairs' term, the written part
+//!   `rotation`, against the fixture's `rot` within 1e-7 hartree/bohr²,
+//!   zero at distinct weights; at three equal weights the total less that
+//!   term misses `relaxed_fd` by more than 1e-2, the control (0.48 in the
+//!   prototype). (0.4, 0.4, 0.2), whose case carries only the totals: the
+//!   total against `hessian` within 1e-7 and against `relaxed_fd` within
+//!   1e-6, the asymmetry, the sum rule and every CP column's unreduced
+//!   residual under the response tolerance. One root of each is the fast
+//!   tier's, the rest slow.
+//! - **H₂CO's H·d**, slow: CAS(4,3) from the file's orbitals and CI,
+//!   state-specific and both roots of SA-2 (an equal pair), against the
+//!   committed difference of PySCF's gradient within twice its recorded
+//!   error estimate plus 1e-7, the two codes' solves, and every CP
+//!   column's unreduced residual under the response tolerance;
+//!   `the_stretched_waters_hessian_matches_the_fixture` and the equal
+//!   pairs' water are its fast representatives.
 
 #![allow(
     clippy::disallowed_macros,
@@ -485,24 +498,44 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
 
 /// H₂CO's state-specific H·d against the committed difference (the
 /// module's list), slow.
-// FULL CHAIN: the file's geometry has no committed run directory, and the
-// CASSCF's start is the file's orbitals and CI.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_hessian_along_the_direction_matches_pyscfs_difference() {
     if fast_tests() {
         return;
     }
+    formaldehyde_along_the_direction("h2co_ccpvdz", 0);
+}
+
+/// H₂CO SA-2's both roots, an equal pair, H·d against the committed
+/// difference (the module's list), slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference() {
+    if fast_tests() {
+        return;
+    }
+    formaldehyde_along_the_direction("h2co_ccpvdz_sa2", 0);
+    formaldehyde_along_the_direction("h2co_ccpvdz_sa2", 1);
+}
+
+/// The file's case `name`'s root `root`: H·d against the committed
+/// difference within twice its error estimate plus 1e-7, the root's
+/// energy against the file's and every CP column's unreduced residual
+/// under the response tolerance.
+// FULL CHAIN: the file's geometry has no committed run directory, and the
+// CASSCF's start is the file's orbitals and CI.
+fn formaldehyde_along_the_direction(name: &str, root: usize) {
     let _card = common::hold_the_card();
     let path = mcscf_data("casscf_hessian_directional.json");
     let file: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let case = (file["cases"].as_array().unwrap().iter())
-        .find(|c| c["name"] == "h2co_ccpvdz")
-        .expect("the state-specific case");
-    let root = &case["roots"][0];
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let want_root = &case["roots"][root];
     let reference = serde_json::json!({
-        "name": "h2co_ccpvdz",
+        "name": name,
         "atoms": case["atoms"],
         "charge": 0,
         "multiplicity": 1,
@@ -512,15 +545,27 @@ fn formaldehyde_hessian_along_the_direction_matches_pyscfs_difference() {
     let mut config = common::reference_config(&reference, "casscf_hessian_");
     // The file's orbitals are in the tree's AO order, its CI α by β
     // row-major: `[casscf] start = "input"`'s two files as they are.
-    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join("casscf_hessian_h2co_start");
+    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("casscf_hessian_{name}_start"));
     std::fs::create_dir_all(&input).unwrap();
     for (key, to) in [("c", "casscf_orbitals.npy"), ("ci", "casscf_ci.npy")] {
         let a = fb_io::npy::read_npy(&mcscf_data(case["arrays"][key].as_str().unwrap())).unwrap();
         fb_io::npy::write_npy(&input.join(to), &a.shape, &a.data).unwrap();
     }
     config.input = Some(input);
+    let weights: Vec<String> = (case["weights"].as_array().unwrap().iter())
+        .map(|w| format!("{}", w.as_f64().unwrap()))
+        .collect();
+    let average = if weights.len() > 1 {
+        format!(
+            "nroots = {}\nweights = [{}]\n",
+            weights.len(),
+            weights.join(", ")
+        )
+    } else {
+        String::new()
+    };
     let casscf = format!(
-        "ncas = {}\nnelecas = {}\nstart = \"input\"\nconv_tol = 1e-12\n\
+        "ncas = {}\nnelecas = {}\n{average}start = \"input\"\nconv_tol = 1e-12\n\
          conv_tol_grad = {CONV_TOL_GRAD:e}\n",
         case["ncas"], case["nelecas"]
     );
@@ -531,11 +576,16 @@ fn formaldehyde_hessian_along_the_direction_matches_pyscfs_difference() {
             "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
         )
         .unwrap();
-    config.set_table("hessian", "").unwrap();
+    let table = if weights.len() > 1 {
+        format!("root = {root}\n")
+    } else {
+        String::new()
+    };
+    config.set_table("hessian", &table).unwrap();
     let run = fb_steps::run(config, Backing::Real).expect("the run");
     let hessian = run.plan.output(CasscfHessianStep);
     let (energy, _) = hessian.energy();
-    let want_energy = root["energy"].as_f64().unwrap();
+    let want_energy = want_root["energy"].as_f64().unwrap();
     assert!(
         (energy - want_energy).abs() < ENERGY_BAR,
         "E {energy} against the file's {want_energy}"
@@ -545,24 +595,29 @@ fn formaldehyde_hessian_along_the_direction_matches_pyscfs_difference() {
             .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
             .collect()
     };
-    let (d, want) = (flat(&case["direction"]), flat(&root["hessian_direction"]));
+    let (d, want) = (
+        flat(&case["direction"]),
+        flat(&want_root["hessian_direction"]),
+    );
     let n3 = d.len();
     let h = hessian.total();
     let hd: Vec<f64> = (0..n3)
         .map(|x| (0..n3).map(|y| h[x * n3 + y] * d[y]).sum())
         .collect();
     let off = gap(&hd, &want);
-    let estimate = root["error_estimate"].as_f64().unwrap();
+    let estimate = want_root["error_estimate"].as_f64().unwrap();
     let bar = 2.0 * estimate + DIRECTIONAL_BAR;
     println!(
-        "H·d: {off:.3e} of max {:.4e} (bar {bar:.3e}, the estimate {estimate:.1e}); \
-         asymmetry {:.2e}, sum rule {:.2e}",
+        "{name} root {root}: H·d {off:.3e} of max {:.4e} (bar {bar:.3e}, the estimate \
+         {estimate:.1e}); asymmetry {:.2e}, sum rule {:.2e}",
         largest(&want),
         hessian.asymmetry(),
         hessian.sum_rule()
     );
     assert!(off <= bar, "H·d is off by {off:e}");
     let response = run.plan.output(CasscfHessianResponseStep);
+    let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
+    println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
     for (x, r) in response.residuals().iter().enumerate() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
@@ -594,8 +649,14 @@ fn sa_case(name: &str) -> serde_json::Value {
 
 /// The fixture's `arrays[key]`.
 fn fixture_array(arrays: &serde_json::Value, key: &str) -> Vec<f64> {
-    let file = arrays[key].as_str().unwrap_or_else(|| panic!("{key}"));
-    fb_io::npy::read_npy(&mcscf_data(file)).unwrap().data
+    fixture_optional(arrays, key).unwrap_or_else(|| panic!("{key}"))
+}
+
+/// The fixture's `arrays[key]`, None where the case has none (Θ's at a
+/// pair of equal weights, `rot` at distinct ones).
+fn fixture_optional(arrays: &serde_json::Value, key: &str) -> Option<Vec<f64>> {
+    let file = arrays[key].as_str()?;
+    Some(fb_io::npy::read_npy(&mcscf_data(file)).unwrap().data)
 }
 
 /// The state average `case`'s config for its root `root`: the CASSCF from
@@ -828,7 +889,7 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         .collect();
     let fock_want = turn(&fock_fixture);
     let [root_orb, root_ci, root_theta] = out.root_rhs();
-    let checks: [(&str, &[f64], Vec<f64>); 7] = [
+    let checks: [(&str, &[f64], Vec<f64>); 6] = [
         ("fock_x", out.fock(), fock_want),
         (
             "rhs_orb",
@@ -843,7 +904,8 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         (
             "rhs_theta",
             out.rhs_theta(),
-            thetas(&fixture_array(&case["arrays"], "rhs_theta"), &weights),
+            fixture_optional(&case["arrays"], "rhs_theta")
+                .map_or_else(Vec::new, |f| thetas(&f, &weights)),
         ),
         (
             "root_rhs_orb",
@@ -855,14 +917,11 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
             root_ci,
             signed(&fixture_array(arrays, "root_rhs_ci")),
         ),
-        (
-            "root_rhs_theta",
-            root_theta,
-            thetas(&fixture_array(arrays, "root_rhs_theta"), &one_hot),
-        ),
     ];
+    let root_theta = (fixture_optional(arrays, "root_rhs_theta"))
+        .map(|f| ("root_rhs_theta", root_theta, thetas(&f, &one_hot)));
     let mut worst = Vec::new();
-    for (what, got, want) in &checks {
+    for (what, got, want) in checks.iter().chain(&root_theta) {
         let (off, top) = (gap(got, want), largest(want));
         println!(
             "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {RHS_BAR:.0e} relative)"
@@ -888,7 +947,8 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         (
             "lambda_theta",
             lambda_theta,
-            thetas(&fixture_array(&case["arrays"], "lambda_theta"), &weights),
+            fixture_optional(&case["arrays"], "lambda_theta")
+                .map_or_else(Vec::new, |f| thetas(&f, &weights)),
         ),
     ];
     for (what, got, want) in &lambdas {
@@ -906,10 +966,16 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
     let mut terms = Vec::new();
-    let fixture = ["lxl_lambda", "root_hessian_lambda", "third"];
+    // `rot` is zero where no pair holding the root has equal weights.
+    let fixture = ["lxl_lambda", "root_hessian_lambda", "third", "rot"];
+    let square_or_zero = |key: &str| -> Vec<f64> {
+        fixture_optional(arrays, key).map_or_else(
+            || vec![0.0; n3 * n3],
+            |f| (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect(),
+        )
+    };
     for ((term, got), key) in response.terms().zip(fixture) {
-        let f = fixture_array(arrays, key);
-        let want: Vec<f64> = (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect();
+        let want = square_or_zero(key);
         let off = gap(got, &want);
         println!(
             "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} hartree/bohr² \
@@ -918,7 +984,7 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
         );
         terms.push((term, off));
     }
-    assert_eq!(terms.len(), 3, "the three response terms");
+    assert_eq!(terms.len(), 4, "the four response terms");
     assert!(off <= SA_EXY_BAR, "E_xy + its z part is off by {off:e}");
     for (what, off, top, bar) in worst {
         assert!(off <= bar * top, "{what} is off by {off:e}");
@@ -956,6 +1022,7 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
             square(&fixture_array(arrays, "root_hessian_lambda")),
         ),
         ("third", square(&fixture_array(arrays, "third"))),
+        ("rotation", square_or_zero("rot")),
     ];
     let written: Vec<(&str, &[f64])> = hessian.terms().collect();
     assert_eq!(
@@ -982,6 +1049,70 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     }
     assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
     assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
+    // The control: at three equal weights the total less the eliminated
+    // pairs' term misses the difference by construction.
+    if name == "h2o_631g_sa3" {
+        let fd = square(&fixture_array(arrays, "relaxed_fd"));
+        let rotation = (hessian.terms().find(|(n, _)| *n == "rotation")).expect("the term");
+        let less: Vec<f64> = (hessian.total().iter())
+            .zip(rotation.1)
+            .map(|(t, r)| t - r)
+            .collect();
+        let off = gap(&less, &fd);
+        println!("{name} root {root}: without the rotation term {off:.3e} off `relaxed_fd`");
+        assert!(off > CONTROL_BAR, "the control misses by only {off:e}");
+    }
+}
+
+/// The total less the eliminated pairs' term against `relaxed_fd` at
+/// three equal weights: more than this, hartree/bohr² (the prototype's
+/// 5.2e-2 and 0.48).
+const CONTROL_BAR: f64 = 1e-2;
+/// A state average's total against the fixture's difference of its
+/// analytic gradient, hartree/bohr² (the fixture's bar).
+const FD_BAR: f64 = 1e-6;
+
+/// `case`'s root `root` through `plan` with `[hessian]`, the case
+/// carrying only `hessian` and `relaxed_fd` (the partly equal average):
+/// the total against both, the asymmetry, the sum rule and every CP
+/// column's unreduced residual under the response tolerance.
+// FULL CHAIN: the fixture's stretched water has no committed run directory;
+// its CASSCF starts from the fixture's orbitals and CI.
+fn sa_total_matches_the_fixture(name: &str, root: usize) {
+    let _card = common::hold_the_card();
+    let case = sa_case(name);
+    let run = fb_steps::run(sa_config(&case, root), Backing::Real).expect("the run");
+    let hessian = run.plan.output(CasscfHessianStep);
+    let n3 = 3 * run.plan.bus().shared().dims.n_atom;
+    let arrays = &case["roots"][root]["arrays"];
+    let square = |key: &str| -> Vec<f64> {
+        let f = fixture_array(arrays, key);
+        (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect()
+    };
+    let (want, fd) = (square("hessian"), square("relaxed_fd"));
+    let (off, off_fd) = (gap(hessian.total(), &want), gap(hessian.total(), &fd));
+    let rotation = (hessian.terms().find(|(n, _)| *n == "rotation")).expect("the term");
+    let (asymmetry, sum_rule) = (hessian.asymmetry(), hessian.sum_rule());
+    println!(
+        "{name} root {root}: total {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e}), against \
+         `relaxed_fd` {off_fd:.3e} (bar {FD_BAR:.0e}); the rotation term's largest {:.3e}; \
+         asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}",
+        largest(&want),
+        largest(rotation.1)
+    );
+    let response = run.plan.output(CasscfHessianResponseStep);
+    let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
+    println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
+    for (x, r) in response.residuals().iter().enumerate() {
+        assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
+    }
+    assert!(off <= TOTAL_BAR, "the total is off by {off:e}");
+    assert!(
+        off_fd <= FD_BAR,
+        "the total is off the difference by {off_fd:e}"
+    );
+    assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
+    assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
 }
 
 /// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,
@@ -991,6 +1122,31 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
 fn a_state_averages_root_matches_the_fixture() {
     sa_root_matches_the_fixture("h2o_631g_sa2_unequal", 1);
     sa_root_matches_the_fixture("h2o_631g_sa3_unequal", 2);
+}
+
+/// One root of each average with a pair of equal weights, (0.5, 0.5)'s
+/// first, three equal's second with the control and (0.4, 0.4, 0.2)'s
+/// first: the fast tier's (the module's list).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_equal_pairs_root_matches_the_fixture() {
+    sa_root_matches_the_fixture("h2o_631g_sa2", 0);
+    sa_root_matches_the_fixture("h2o_631g_sa3", 1);
+    sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 0);
+}
+
+/// The equal pairs' averages' other roots, slow.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_equal_pairs_root_matches_the_fixture() {
+    if fast_tests() {
+        return;
+    }
+    sa_root_matches_the_fixture("h2o_631g_sa2", 1);
+    sa_root_matches_the_fixture("h2o_631g_sa3", 0);
+    sa_root_matches_the_fixture("h2o_631g_sa3", 2);
+    sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 1);
+    sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 2);
 }
 
 /// The averages' other roots, slow.

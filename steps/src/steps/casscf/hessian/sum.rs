@@ -52,7 +52,7 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// part folded in) `casscf_df_hessian`'s device pieces and, on the host
 /// pool, `Σ D (T + V)^xy`, `−Σ W S^xy`, `Σ W_PQ (P|Q)^xy` and V_nn^xy at
 /// its D, W and W_PQ; the response `casscf_hessian_response`'s, E_xλ λ^y
-/// or the root's three terms summed; each `3 n_atom × 3 n_atom` at
+/// or the root's four terms summed; each `3 n_atom × 3 n_atom` at
 /// `x 3 n_atom + y`, `x = 3 A + k`, in hartree/bohr². The step sums them, takes the
 /// sum's asymmetry `max |H − Hᵀ|`, keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
@@ -84,7 +84,7 @@ impl Step<MainBus> for CasscfHessianStep {
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
     /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies, the
     /// weights and, under `[hessian] terms`, the parts (three of one root,
-    /// four of a state average's) on the heap.
+    /// five of a state average's) on the heap.
     ///
     /// # Errors
     /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
@@ -205,7 +205,7 @@ fn analyse(
 /// before the harmonic analysis. The total is E_xy and the response,
 /// `casscf_hessian_response`'s whole of a state average's root too; the
 /// parts are one root's three, or a state average's E_xy and the
-/// response's three terms by name.
+/// response's four terms by name.
 ///
 /// # Errors
 /// `InvalidConfig` with no `[eri]`.

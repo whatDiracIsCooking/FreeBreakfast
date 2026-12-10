@@ -871,7 +871,7 @@ fn casscf_hessian_example() {
 
 /// The state-averaged CASSCF Hessian's example writes both its files:
 /// `hessian.npy`, water's nine coordinates square, symmetric bitwise, and
-/// `hessian.json`, root 1 at the weights (0.7, 0.3), its four parts by
+/// `hessian.json`, root 1 at the weights (0.7, 0.3), its five parts by
 /// name summing, `lxlambda_lambda` with its transpose, to the file within
 /// half its `asymmetry` plus 1e-12 of the sum's reassociation, the
 /// Z-vector's true residual under its `response_tolerance` beside its
@@ -900,7 +900,13 @@ fn casscf_sa_hessian_example() {
     let names: BTreeSet<&str> = terms.keys().map(String::as_str).collect();
     assert_eq!(
         names,
-        BTreeSet::from(["exy", "lxlambda_lambda", "root_hessian", "third"]),
+        BTreeSet::from([
+            "exy",
+            "lxlambda_lambda",
+            "root_hessian",
+            "third",
+            "rotation"
+        ]),
         "{text}"
     );
     let mut summed = [0.0; 81];

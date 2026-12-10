@@ -3,8 +3,9 @@
 //! n_atom CP-CASSCF columns λ^x of `casscf_df_hessian`'s right-hand sides
 //! by [`fb_mcscf::zvector::BlockTenants::solve`]'s block solve on gpu0,
 //! and the response, `E_xλ λ^y` of one root, and of a state average's root
-//! `L_xλ Λ + (L_xλ Λ)ᵀ + Λᵀ ∇²E_I Λ + Λᵀ T(·, Λ, z)` with its three terms
-//! by name (the `sa_response` module's).
+//! `L_xλ Λ + (L_xλ Λ)ᵀ + Λᵀ ∇²E_I Λ + Λᵀ T(·, Λ, z) + ΔH_I` with its four
+//! terms by name (the `sa_response` module's), ΔH_I the pairs of equal
+//! weights' ("Root rotations").
 //!
 //! **Its files** (the parent module's "Its files"), off by default:
 //! `casscf_hessian_response.json`, `rho` (the probe column's Rayleigh
@@ -14,8 +15,8 @@
 //! `casscf_lambda_orbital.npy`, λ_o, the packed pairs × `3 n_atom`; and
 //! `casscf_lambda_ci.npy`, λ_c, `dim × nroots × 3 n_atom`, each Fortran;
 //! at a state average also `casscf_lambda_theta.npy`, Θ, the rotating
-//! pairs × `3 n_atom`, Fortran, and `casscf_response_terms.npy`, the three
-//! terms, `3 × 3 n_atom × 3 n_atom` in C order. A load
+//! pairs × `3 n_atom`, Fortran, and `casscf_response_terms.npy`, the four
+//! terms, `4 × 3 n_atom × 3 n_atom` in C order. A load
 //! needs `[casscf] load` from the same run, refused when the step is
 //! budgeted without it: λ is in that run's CI phases and orbitals, which
 //! another CASSCF need not share.
@@ -95,7 +96,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// λ (Θ's among it), the response, a state average's three terms and
+    /// λ (Θ's among it), the response, a state average's four terms and
     /// the reports on the heap. Its scratch on gpu0 (the `cp` module's
     /// layout at its batch of columns, a state average's root's past it),
     /// the files' staging, the manager's lock and every GPU's.
@@ -181,18 +182,24 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// operator at `casscf_response`'s z ([`ThirdDerivative::new`]), Λᵀ
     /// T(·, Λ, z) by its action and L_xλ by
     /// [`lxl`](fb_mcscf::sa_terms::Tenants::lxl) over it with root I's
-    /// one-hot stacks; the response their sum, L_xλ Λ with its transpose.
-    /// Its scopes `hessian`, `solve`, `response`, and at a state average
-    /// `root_hessian`, `integrals`, `third` and `lxl`.
+    /// one-hot stacks; the pairs of equal weights' term
+    /// ([`root_rotation::Tenants::run`]) from `casscf_df_hessian`'s H̃^x and
+    /// λ_o; the response their sum, L_xλ Λ with its transpose. Its scopes
+    /// `hessian`, `solve`, `response`, and at a state average
+    /// `root_hessian`, `integrals`, `third`, `lxl` and `rotation`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', and
     /// the block solve's: `Divergence` for a singular H̃ or a saddle,
-    /// `MaxIterationsExceeded`, passed up with their messages.
+    /// `MaxIterationsExceeded`, passed up with their messages. At a state
+    /// average `Numerical`, naming the pair and the coordinate, for a
+    /// rotating pair's Θ of λ or an equal pair's mixing past 10 per bohr,
+    /// and for an equal pair under 1e-8 hartree apart.
     /// `InvalidConfig` for a state average's root with no `casscf_response`
     /// in the plan.
     ///
     /// [`Hessian::new`]: fb_mcscf::hessian::Hessian::new
+    /// [`root_rotation::Tenants::run`]: fb_mcscf::root_rotation::Tenants::run
     /// [`RelaxedHessian::at_weights`]: fb_mcscf::relaxed_hessian::RelaxedHessian::at_weights
     /// [`ThirdDerivative::new`]: fb_mcscf::third_derivative::ThirdDerivative::new
     /// [`response_tolerance_for`]: fb_mcscf::zvector::response_tolerance_for
