@@ -1,0 +1,158 @@
+{
+ "pyscf": "2.14.0",
+ "generator": "steps/tests/data/eom_ccsd_reference.py",
+ "roots": 4,
+ "davidson_tolerance": 1e-10,
+ "inputs": {
+  "data/aux_basis/cc-pVDZ-JKFIT.json": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+  "data/basis/cc-pVDZ.json": "a3c0ea7ff628750e17f939c5ea885bcd488523b860ded2aaddd7df086f4f6da6",
+  "steps/tests/data/runs/h2co_skew_ccpvdz.xyz": "746b4590c670be37e74125cbf66c2afa2dcb8b2fda940c9fb33e558d288df4b6",
+  "steps/tests/data/runs/h2o_ccpvdz.xyz": "adbec4d9534a979759ff9b693fd20b2b6f71fd0a8373390288a3308eacaea78e"
+ },
+ "cases": [
+  {
+   "name": "h2o_ccpvdz",
+   "run": "h2o_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "O",
+     "coord": [
+      0.0,
+      0.0,
+      0.2216
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      1.4309,
+      -0.8867
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      0.0,
+      -1.4309,
+      -0.8867
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "frozen": 0,
+   "nao": 24,
+   "naux": 116,
+   "nocc": 5,
+   "nvir": 19,
+   "config": {
+    "ccsd": {
+     "frozen_core": false,
+     "amplitude_tolerance": 1e-10
+    },
+    "eom": {
+     "roots": 4,
+     "tolerance": 1e-09
+    }
+   },
+   "scf_energy": -76.02675151852942,
+   "e_corr": -0.2133964707089047,
+   "e_total": -76.24014798923832,
+   "omega": [
+    0.3006188798530812,
+    0.3759700281051913,
+    0.3977431423697174,
+    0.47479303745960105
+   ],
+   "ccsd_convergence": {
+    "cycles": 38,
+    "energy_change": 1.39288581e-12,
+    "amplitude_change": 8.57912e-11
+   },
+   "eom_converged": [
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "name": "h2co_ccpvdz_fc",
+   "run": "h2co_skew_ccpvdz",
+   "atoms": [
+    {
+     "symbol": "C",
+     "coord": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "symbol": "O",
+     "coord": [
+      0.12,
+      0.08,
+      2.31
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      1.78,
+      0.25,
+      -1.02
+     ]
+    },
+    {
+     "symbol": "H",
+     "coord": [
+      -1.69,
+      -0.37,
+      -1.18
+     ]
+    }
+   ],
+   "basis": "cc-pvdz",
+   "aux_basis": "cc-pvdz-jkfit",
+   "charge": 0,
+   "frozen": 2,
+   "nao": 38,
+   "naux": 186,
+   "nocc": 6,
+   "nvir": 30,
+   "config": {
+    "ccsd": {
+     "frozen_core": true,
+     "amplitude_tolerance": 1e-10
+    },
+    "eom": {
+     "roots": 4,
+     "tolerance": 1e-09
+    }
+   },
+   "scf_energy": -113.87173775314506,
+   "e_corr": -0.3345147928858557,
+   "e_total": -114.20625254603091,
+   "omega": [
+    0.14545642014580962,
+    0.3165608495645323,
+    0.34171074620721936,
+    0.3624802319560568
+   ],
+   "ccsd_convergence": {
+    "cycles": 65,
+    "energy_change": -1.09023901e-13,
+    "amplitude_change": 9.37996e-11
+   },
+   "eom_converged": [
+    true,
+    true,
+    true,
+    true
+   ]
+  }
+ ]
+}
