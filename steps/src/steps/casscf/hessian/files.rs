@@ -64,9 +64,8 @@ impl CasscfHessianResponseOutput {
     /// The field's response (`docs/casscf_hessian.md`, "The dipole
     /// derivative"), element `(x, c)` at `3 x + c` in e: of one root `E_xλ
     /// λ^F = G^x_o · λ^F_o + G^x_c · λ^F_c`; of a state average's root at
-    /// distinct fixed weights its [`Self::field_terms`] summed. Empty where
-    /// the field runs no column: at a pair of equal weights (#3301) and
-    /// with dynamic weights (#3117).
+    /// fixed weights its [`Self::field_terms`] summed. Empty where the
+    /// field runs no column: with dynamic weights (#3117).
     #[must_use]
     pub fn field(&self) -> &[f64] {
         &self.field
@@ -76,9 +75,11 @@ impl CasscfHessianResponseOutput {
     /// [`Self::field`], each the coordinates' term at y = F_c:
     /// `lxlambda_lambda`, L_xλ λ^F, x's own stack against λ^F;
     /// `lambda_lxf`, λ^xᵀ L_λF ([`fb_mcscf::sa_terms::Tenants::lxf`]);
-    /// `root_hessian`, λ^x · ∇²E_I λ^F; `third`, λ^x · T(·, λ^F, z). No
-    /// pair is equal where the field runs, so it has no `rotation`. None
-    /// for one root, or where [`Self::field`] is empty.
+    /// `root_hessian`, λ^x · ∇²E_I λ^F; `third`, λ^x · T(·, λ^F, z);
+    /// `rotation`, the eliminated pairs' 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s)
+    /// ([`fb_mcscf::root_rotation::term`]), zero when no pair holding root
+    /// I has equal weights. None for one root, or where [`Self::field`] is
+    /// empty.
     pub fn field_terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.field.len().max(1);
         FIELD_TERMS
@@ -145,13 +146,18 @@ impl CasscfHessianResponseOutput {
 
 /// `hessian.json`'s `notice` of a state average's root whose field runs no
 /// column yet ([`super::fields`]), which writes no dipole derivative.
-const NOTICE: &str = "a state average's root writes no dipole_derivative or intensities yet at \
-                      a pair of equal weights (#3301) or with dynamic_weights_beta (#3117)";
+const NOTICE: &str = "a state average's root writes no dipole_derivative or intensities yet \
+                      with dynamic_weights_beta (#3117)";
 
 /// A state average's field terms by name, in the order
 /// [`CasscfHessianResponseOutput::field_terms`] holds them.
-pub(super) const FIELD_TERMS: [&str; 4] =
-    ["lxlambda_lambda", "lambda_lxf", "root_hessian", "third"];
+pub(super) const FIELD_TERMS: [&str; 5] = [
+    "lxlambda_lambda",
+    "lambda_lxf",
+    "root_hessian",
+    "third",
+    "rotation",
+];
 
 /// One root's three parts by name, in the order
 /// [`CasscfHessianOutput::terms`] holds them: `hessian.json`'s `terms`
@@ -302,9 +308,9 @@ impl CasscfHessianOutput {
     /// `casscf_hessian_response`'s field block, E_xF the dipole integrals'
     /// derivative at `casscf_df_hessian`'s D^AO plus its field connection;
     /// of one root the block is E_xλ λ^F, of a state average's root at
-    /// distinct fixed weights L_xλ λ^F + λ^xᵀ L_λF + λ^xᵀ L_λλ λ^F, at
-    /// the Lagrangian's relaxed D. Empty at a pair of equal weights (#3301)
-    /// and with dynamic weights (#3117).
+    /// fixed weights L_xλ λ^F + λ^xᵀ L_λF + λ^xᵀ L_λλ λ^F and each equal
+    /// pair's 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s), at the Lagrangian's relaxed
+    /// D. Empty with dynamic weights (#3117).
     #[must_use]
     pub fn dipole_derivative(&self) -> &[f64] {
         &self.dipole_derivative

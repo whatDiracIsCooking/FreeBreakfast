@@ -22,7 +22,7 @@ use super::cp::{cp_layout, one_root};
 use super::df::CasscfDfHessianStep;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
-use super::sa_field::{Columns, split};
+use super::sa_field::{Columns, rotation_field, split};
 use super::sa_response::RESPONSE_TERMS;
 use super::tenants::atoms;
 use super::woodbury;
@@ -335,10 +335,9 @@ pub(super) fn compute(
         &rhs,
         (lxl, third, lxf),
     )?;
-    // The eliminated pairs' term (`docs/casscf_hessian.md`, "Root
-    // rotations"), every root's into the host's and root I's read out,
-    // from F^I (any weights'), ppaa, papa and the roots at the average's
-    // weights, which name the pairs; zero when none holding I is equal.
+    // The eliminated pairs' term ("Root rotations"), root I's read out,
+    // from F^I, ppaa, papa and the roots at the average's weights, which
+    // name the pairs; zero when none holding I is equal; the field's too.
     let _rotation = scope!(info, "rotation");
     let matrices = Matrices {
         inactive: part_mut(&mut inactive, 0, m * m),
@@ -376,6 +375,8 @@ pub(super) fn compute(
     )?;
     rotation.copy_from_slice(&sa.h_term[root * x2..(root + 1) * x2]);
     if let Some(squares) = &squares {
+        let at = (casscf.energies(), root, stacks.hamiltonian());
+        rotation_field(sa, held, (strings, &point), at, out)?;
         split(out, squares, (n3, nx));
     }
     // With dynamic weights H′ and H″ (the `mix` module's).

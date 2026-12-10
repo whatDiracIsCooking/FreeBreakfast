@@ -9,7 +9,9 @@
 //! E_SA is invariant to its rotation, λ^x carries no Θ for it, and root
 //! I's dependence on it is eliminated in closed form. A pair whose weights
 //! differ is a parameter, its Θ in z and λ^x, and takes nothing here. For
-//! x = 3 A + k a nuclear coordinate and each eliminated pair,
+//! x a perturbation, a nuclear coordinate 3 A + k or a field component F_c
+//! (`docs/casscf_hessian.md`, "The dipole derivative"), and each
+//! eliminated pair,
 //!
 //! ```text
 //! ℋ^x_rs = H̃^x_rs + ⟨c_r|H′(κ^x)|c_s⟩        θ^x_sr = ℋ^x_rs / (E_r − E_s)
@@ -17,7 +19,13 @@
 //! ```
 //!
 //! H̃^x_rs is [`derivative`](crate::derivative)'s `hamiltonian`, the same at
-//! any weights, and κ^x λ^x's orbital part over the packed pairs. λ^x's CI
+//! any weights (of a field's call minus the pair's transition dipole), and
+//! κ^x λ^x's orbital part over the packed pairs. [`Tenants::coupling`]
+//! forms ℋ over any stack of perturbations, [`term`] ΔH over any two, and
+//! [`Tenants::run`] both over the nuclear coordinates with θ and its
+//! refusal; the dipole derivative's ΔH_I(x, F) is [`term`] at ℋ^x and ℋ^F,
+//! the field in the second slot, and a field takes no mixing refusal: θ^F
+//! is a rate per unit field, not per bohr. λ^x's CI
 //! part is off every root, ⟨δc_r|H|c_s⟩ = E_s ⟨δc_r|c_s⟩ = 0, and its Θ for
 //! a rotating pair (r, t) moves c_r along c_t, ⟨c_t|H|c_s⟩ = 0: neither
 //! enters ℋ. **The factor 2** is the second derivative of E_I(φ) = E_I cos²
@@ -53,7 +61,7 @@
 //!
 //! | C++ (`cpp-final:src/mcscf/root_rotation`) | Rust |
 //! |---|---|
-//! | `root_rotation` | [`Tenants::run`], over [`Spans::carve`]'s tenants, every eliminated pair at any weights; unequal weights are no refusal, their pairs take nothing |
+//! | `root_rotation` | [`Tenants::run`], over [`Spans::carve`]'s tenants, every eliminated pair at any weights; unequal weights are no refusal, their pairs take nothing; [`Tenants::coupling`] and [`term`] its two halves over any perturbations, a field's among them |
 //! | `RootRotation::{coupling, theta, hessian}` | [`Rotations`]' `coupling`, `theta`, `term`, the eliminated pairs' alone |
 //! | `root_rotation_footprint` | [`Spans::new`]'s layout |
 //! | `kRootGapFloor`, `max_rotation` | fixed: 1e-8 hartree, 10 per bohr (`docs/casscf_hessian.md`, "Root rotations") |
@@ -253,60 +261,94 @@ pub fn mixing(weights: &[f64], theta: &[f64]) -> Status {
     Ok(())
 }
 
+/// The eliminated pairs' term (the module's ΔH) over two perturbation
+/// stacks into `term`: root I's ΔH_I(x, y) = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I −
+/// E_s) at `x + n_x (y + n_y I)`, x over the `n_x` columns of `left` and y
+/// over the `n_y` of `right`, each ℋ stack `(r, s)` at `r + R s + R² x` as
+/// [`Rotations::coupling`] holds it, R the `weights`' roots. The two
+/// sides are any perturbations [`Tenants::coupling`] took: two nuclear
+/// coordinates in [`Tenants::run`], or a coordinate and a field component
+/// for the dipole derivative (`docs/casscf_hessian.md`, "The dipole
+/// derivative"). Zero but for the eliminated pairs; on the host.
+///
+/// # Errors
+/// [`gaps`]', before anything is written.
+#[debug_requires(eq!(energies.len(), weights.len()), "an energy a root")]
+#[debug_requires(
+    eq!(left.len() % weights.len().pow(2), 0) && eq!(right.len() % weights.len().pow(2), 0),
+    "each side is R² a perturbation"
+)]
+#[debug_requires(
+    eq!(term.len() * weights.len().pow(3), left.len() * right.len()),
+    "the term is n_x n_y a root"
+)]
+pub fn term(
+    weights: &[f64],
+    energies: &[f64],
+    (left, right): (&[f64], &[f64]),
+    term: &mut [f64],
+) -> Status {
+    gaps(weights, energies)?;
+    let r = weights.len();
+    let (nl, nr) = (left.len() / (r * r), right.len() / (r * r));
+    term.fill(0.0);
+    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+    for ((low, high), rotates) in pairs.zip(rotating_pairs(weights)) {
+        if rotates {
+            continue;
+        }
+        for (i, s) in [(low, high), (high, low)] {
+            let scale = 2.0 / (energies[i] - energies[s]);
+            for y in 0..nr {
+                let hy = scale * right[i + r * s + r * r * y];
+                for x in 0..nl {
+                    term[x + nl * (y + nr * i)] += left[i + r * s + r * r * x] * hy;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Tenants<'_> {
-    /// ℋ, θ and ΔH (the module's equations) into `out` at `point`'s
-    /// orbitals, roots and weights, the roots' `energies` (any common
-    /// origin), H̃^x (`hamiltonian`, [`derivative`](crate::derivative)'s
-    /// `Stacks::hamiltonian` over every coordinate, `(r, s)` at
-    /// `r + R s + R² x`) and κ^x (`kappa`, λ^x's orbital part over the
-    /// packed pairs, `count` a coordinate, [`zvector`](crate::zvector)'s
-    /// `Lambda::orbital`). `sets` are the roots' string sets. Only F^I,
-    /// ppaa, papa, the roots and the weights of `point` are read. With no
-    /// eliminated pair, `out` is zeroed and nothing runs; otherwise one
-    /// [`rdm::trans_rdm12`] and one read a pair on gpu0's stream, after the
-    /// three reads of the integrals.
+    /// ℋ (the module's first equation) into `coupling` over any stack of
+    /// perturbations, `(r, s)` at `r + R s + R² x`, zero but on the
+    /// eliminated pairs: at `point`'s orbitals, roots and weights, H̃ of
+    /// each perturbation (`hamiltonian`, `(r, s)` at `r + R s + R² x`:
+    /// [`derivative`](crate::derivative)'s `Stacks::hamiltonian`, of a
+    /// nuclear coordinate's call or a field's, whose off-diagonal is minus
+    /// the pair's transition dipole) and κ (`kappa`, its response's
+    /// orbital part over the packed pairs, `count` a perturbation). `sets`
+    /// are the roots' string sets; only F^I, ppaa, papa, the roots and the
+    /// weights of `point` are read. No energy enters ℋ, so nothing here
+    /// divides by a gap or holds a mixing rate: a field's ℋ^F has no
+    /// per-bohr bound to meet. With no eliminated pair nothing runs;
+    /// otherwise the three reads of the integrals, then one
+    /// [`rdm::trans_rdm12`] and one read a pair on gpu0's stream.
     ///
     /// # Errors
-    /// `Numerical` for an eliminated pair under 1e-8 hartree apart, before
-    /// anything runs, and for a mixing rate above 10 per bohr, naming the
-    /// pair and the coordinate; an enqueue's, a launch's or a read's
-    /// failure.
+    /// An enqueue's, a launch's or a read's failure.
     ///
     /// # Panics
     /// If an earlier read through the tenants failed, which took a host
     /// end with it.
-    #[debug_requires(
-        le!(1, point.weights.len()) && eq!(energies.len(), point.weights.len()),
-        "a root, and an energy a root"
-    )]
+    #[debug_requires(le!(1, point.weights.len()), "a root")]
     #[debug_requires(
         eq!(point.roots.len(), point.weights.len() * self.shape.dim),
         "the roots are R vectors in the full layout"
     )]
     #[debug_requires(
         eq!(hamiltonian.len() * self.shape.count, kappa.len() * point.weights.len().pow(2)),
-        "H̃ and κ are over the same coordinates"
+        "H̃ and κ are over the same perturbations"
     )]
-    #[debug_requires(
-        eq!(out.coupling.len(), hamiltonian.len()) && eq!(out.theta.len(), hamiltonian.len()),
-        "the coupling and θ are R² a coordinate"
-    )]
-    #[debug_requires(
-        eq!(out.term.len() * self.shape.count.pow(2), kappa.len().pow(2) * point.weights.len()),
-        "the term is n² a root"
-    )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the refusal, the pairs' couplings, θ and the term, step by step"
-    )]
-    pub fn run(
+    #[debug_requires(eq!(coupling.len(), hamiltonian.len()), "ℋ is R² a perturbation")]
+    pub fn coupling(
         &mut self,
         held: &mut Held<'_>,
         sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
         point: &Point<'_>,
-        energies: &[f64],
         (hamiltonian, kappa): (&[f64], &[f64]),
-        out: &mut Rotations<'_>,
+        coupling: &mut [f64],
     ) -> Status {
         let Shape {
             m,
@@ -318,19 +360,13 @@ impl Tenants<'_> {
         let (a2, a4) = (a * a, a.pow(4));
         let r = point.weights.len();
         let n = kappa.len() / count;
-        out.coupling.fill(0.0);
-        out.theta.fill(0.0);
-        out.term.fill(0.0);
-        // The eliminated pairs (low, high), walked again where needed:
-        // nothing is collected on the heap.
-        let eliminated = || {
-            (0..r)
-                .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
-                .zip(rotating_pairs(point.weights))
-                .filter_map(|(pair, rotates)| (!rotates).then_some(pair))
-        };
-        gaps(point.weights, energies)?;
-        if eliminated().next().is_none() {
+        coupling.fill(0.0);
+        let mut eliminated = (0..r)
+            .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+            .zip(rotating_pairs(point.weights))
+            .filter_map(|(pair, rotates)| (!rotates).then_some(pair))
+            .peekable();
+        if eliminated.peek().is_none() {
             return Ok(());
         }
 
@@ -361,7 +397,7 @@ impl Tenants<'_> {
         let (sym, rest) = rest.split_at_mut(a4);
         let packed = &mut rest[..count];
 
-        for (low, high) in eliminated() {
+        for (low, high) in eliminated {
             {
                 let (mut g1, mut g2) = split_at_mut(&mut self.rdms, a2);
                 rdm::trans_rdm12(
@@ -387,8 +423,6 @@ impl Tenants<'_> {
                     }
                 }
             }
-            let gap = energies[low] - energies[high];
-            let (mut worst, mut at_x) = (0.0_f64, 0);
             for x in 0..n {
                 let slab = r * r * x;
                 let orbital: f64 = (packed.iter())
@@ -396,8 +430,65 @@ impl Tenants<'_> {
                     .map(|(g, k)| g * k)
                     .sum();
                 let value = hamiltonian[low + r * high + slab] + orbital;
-                out.coupling[low + r * high + slab] = value;
-                out.coupling[high + r * low + slab] = value;
+                coupling[low + r * high + slab] = value;
+                coupling[high + r * low + slab] = value;
+            }
+        }
+        Ok(())
+    }
+
+    /// ℋ, θ and ΔH (the module's equations) into `out` over nuclear
+    /// coordinates: [`Self::coupling`] at `point` over H̃^x
+    /// (`hamiltonian`) and κ^x (`kappa`, [`zvector`](crate::zvector)'s
+    /// `Lambda::orbital`), θ from it at the roots' `energies` (any common
+    /// origin), each eliminated pair's mixing rate held to 10 per bohr,
+    /// then [`term`] with ℋ^x on both sides.
+    ///
+    /// # Errors
+    /// `Numerical` for an eliminated pair under 1e-8 hartree apart, before
+    /// anything runs, and for a mixing rate above 10 per bohr, naming the
+    /// pair and the coordinate; [`Self::coupling`]'s.
+    ///
+    /// # Panics
+    /// [`Self::coupling`]'s.
+    #[debug_requires(
+        le!(1, point.weights.len()) && eq!(energies.len(), point.weights.len()),
+        "a root, and an energy a root"
+    )]
+    #[debug_requires(
+        eq!(out.coupling.len(), hamiltonian.len()) && eq!(out.theta.len(), hamiltonian.len()),
+        "the coupling and θ are R² a coordinate"
+    )]
+    #[debug_requires(
+        eq!(out.term.len() * self.shape.count.pow(2), kappa.len().pow(2) * point.weights.len()),
+        "the term is n² a root"
+    )]
+    pub fn run(
+        &mut self,
+        held: &mut Held<'_>,
+        sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        point: &Point<'_>,
+        energies: &[f64],
+        (hamiltonian, kappa): (&[f64], &[f64]),
+        out: &mut Rotations<'_>,
+    ) -> Status {
+        let r = point.weights.len();
+        let n = kappa.len() / self.shape.count;
+        out.coupling.fill(0.0);
+        out.theta.fill(0.0);
+        out.term.fill(0.0);
+        gaps(point.weights, energies)?;
+        self.coupling(held, sets, point, (hamiltonian, kappa), out.coupling)?;
+        let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+        for ((low, high), rotates) in pairs.zip(rotating_pairs(point.weights)) {
+            if rotates {
+                continue;
+            }
+            let gap = energies[low] - energies[high];
+            let (mut worst, mut at_x) = (0.0_f64, 0);
+            for x in 0..n {
+                let slab = r * r * x;
+                let value = out.coupling[low + r * high + slab];
                 // θ^x_sr = ℋ^x_rs / (E_r − E_s): at (s, r) for r = low,
                 // and its mirror.
                 out.theta[high + r * low + slab] = value / gap;
@@ -418,21 +509,13 @@ impl Tenants<'_> {
                 )));
             }
         }
-
         // ΔH_I = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I − E_s) over I's eliminated pairs.
-        for (low, high) in eliminated() {
-            for (i, s) in [(low, high), (high, low)] {
-                let scale = 2.0 / (energies[i] - energies[s]);
-                let at = |x: usize| out.coupling[i + r * s + r * r * x];
-                for y in 0..n {
-                    let hy = scale * at(y);
-                    for x in 0..n {
-                        out.term[x + n * (y + n * i)] += at(x) * hy;
-                    }
-                }
-            }
-        }
-        Ok(())
+        term(
+            point.weights,
+            energies,
+            (out.coupling, out.coupling),
+            out.term,
+        )
     }
 }
 

@@ -522,7 +522,7 @@ step                       device 0     pinned 0         heap
 casscf                     5.06 KiB            -        496 B
 casscf_df_hessian                 -            -   211.41 KiB
 casscf_hessian                    -            -     4.16 KiB
-casscf_hessian_response            -            -    23.53 KiB
+casscf_hessian_response            -            -    23.74 KiB
 casscf_response            1.59 KiB            -         40 B
 core_hamiltonian           4.50 KiB            -            -
 eri                        2.82 MiB     1.38 MiB          0 B
@@ -532,13 +532,13 @@ metric                   105.12 KiB            -            -
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.96 MiB     1.38 MiB   631.29 KiB
+outputs (sum)              2.96 MiB     1.38 MiB   631.50 KiB
 scratch (packed)          11.31 MiB     2.61 MiB            -
   plain sum               22.25 MiB     5.37 MiB            -
   lower bound             11.31 MiB     2.61 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    142.55 MiB     3.99 MiB   631.29 KiB
+total                    142.55 MiB     3.99 MiB   631.50 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
