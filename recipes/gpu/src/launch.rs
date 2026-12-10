@@ -1,9 +1,9 @@
 //! The recipes' safe calls, each on a GPU's guard and its one stream
 //! (`docs/gpu_layer.md`, "The runtime"): the recipes library's kernel
 //! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`],
-//! [`jacobi`], [`orient_columns`], [`divide_t1`], [`divide_t2`]) and
-//! the tree's blocked [`trsm`] and [`cholesky`] drivers over its diagonal
-//! kernels and the guard's BLAS. A new recipe lands here.
+//! [`jacobi`], [`hessenberg_qr`], [`orient_columns`], [`divide_t1`],
+//! [`divide_t2`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
+//! over its diagonal kernels and the guard's BLAS. A new recipe lands here.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -18,7 +18,8 @@ pub mod diis;
 pub mod einsum;
 
 use crate::{
-    FB_CHOLESKY_TILE, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE, fb_axpy_f32_f64, fb_cholesky_diagonal,
+    FB_CHOLESKY_TILE, FB_HESSENBERG_QR_MAX_ORDER, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE,
+    fb_axpy_f32_f64, fb_cholesky_diagonal, fb_hessenberg_qr, fb_hessenberg_qr_workspace_bytes,
     fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns, fb_recipes_divide_t1,
     fb_recipes_divide_t2, fb_trsm_diagonal_f64,
 };
@@ -278,6 +279,109 @@ pub fn jacobi(
     let launch =
         || unsafe { fb_jacobi(gpu.stream().raw(), n, a.as_ptr(), lda, values, vectors, ldv) };
     launch_status("fb_jacobi", launch)
+}
+
+/// The bytes of [`hessenberg_qr`]'s workspace at order `m`: the recipes'
+/// [`fb_hessenberg_qr_workspace_bytes`], three m × m matrices of doubles,
+/// each rounded up to [`FB_DEVICE_ALIGNMENT`](crate::FB_DEVICE_ALIGNMENT).
+/// Pure in `m`, so a `mem_budget` asks it with no device; 0 for an `m`
+/// outside 1 to [`FB_HESSENBERG_QR_MAX_ORDER`].
+pub fn hessenberg_qr_workspace_bytes(m: i32) -> usize {
+    // SAFETY: a plain host function of its argument: it reads no memory
+    // and calls no runtime.
+    unsafe { fb_hessenberg_qr_workspace_bytes(m) }
+}
+
+/// The `k` eigenpairs of least real part of a small real nonsymmetric
+/// matrix on `gpu`'s stream, so a nonsymmetric Davidson's projected
+/// problem need not be read to the host: the recipes'
+/// [`fb_hessenberg_qr`], EISPACK's Householder reduction to Hessenberg
+/// form and real double-shift QR with the Schur vectors accumulated, then
+/// the selected eigenvectors by back-substitution, in one block. `a` is
+/// m × m at `lda`, read and not written.
+///
+/// The eigenvalues are ordered by real part, a complex pair adjacent with
+/// its positive imaginary part first, and `values` takes the first `k`:
+/// their real parts in `values[..k]`, their imaginary parts in
+/// `values[k..2k]`. Column c of `vectors`, m × k at `ldv`, is the c-th
+/// one's right eigenvector, of unit 2-norm; a complex pair `θ ± iη` has
+/// at its two columns the real and imaginary parts `u` and `v` of the
+/// eigenvector `u + iv` of `θ + iη`, scaled together to
+/// `‖u‖² + ‖v‖² = 1`, and a pair cut by `k` keeps `u` alone. Rows of
+/// `vectors` past m are neither read nor written.
+///
+/// `unconverged` takes 0, or 1 when the QR ran past `30 max(10, m)`
+/// iterations or `a` holds a NaN or an Inf, when nothing written is an
+/// eigenpair. A converged run is backward stable: each pair's residual
+/// `‖A y − θ y‖` is a small multiple of `m ε ‖A‖_F`. `workspace` holds
+/// [`hessenberg_qr_workspace_bytes`]`(m)` bytes, aligned to
+/// [`FB_DEVICE_ALIGNMENT`](crate::FB_DEVICE_ALIGNMENT), what it holds
+/// after of no meaning. Enqueue-only: nothing is read back.
+///
+/// # Errors
+/// The launch's failure; the launcher's refusal of a `workspace` not
+/// aligned to [`FB_DEVICE_ALIGNMENT`](crate::FB_DEVICE_ALIGNMENT), before
+/// anything is enqueued. A fault inside the kernel surfaces at the next
+/// sync.
+#[allow(clippy::too_many_arguments, reason = "the C ABI's signature")]
+#[requires(
+    le!(1, k) && le!(k, m) && le!(m, FB_HESSENBERG_QR_MAX_ORDER),
+    "k is 1 to m, and m at most FB_HESSENBERG_QR_MAX_ORDER"
+)]
+#[requires(le!(m, lda) && le!(m, ldv), "the leading dimensions are at least m")]
+#[requires(
+    le!(extent(m, m, lda), a.len() as u64),
+    "a holds the m × m matrix at lda"
+)]
+#[requires(le!(2 * k as i64, values.len() as i64), "values holds 2k doubles")]
+#[requires(
+    le!(extent(m, k, ldv), vectors.len() as u64),
+    "vectors holds the m × k block at ldv"
+)]
+#[requires(le!(1, unconverged.len()), "unconverged holds the flag")]
+#[requires(
+    le!(hessenberg_qr_workspace_bytes(m), size_of::<f64>() * workspace.len()),
+    "workspace holds hessenberg_qr_workspace_bytes(m)"
+)]
+#[track_caller]
+pub fn hessenberg_qr(
+    gpu: &GpuResources,
+    m: i32,
+    a: &impl DeviceSlice<f64>,
+    lda: i32,
+    k: i32,
+    values: &mut impl DeviceSliceMut<f64>,
+    vectors: &mut impl DeviceSliceMut<f64>,
+    ldv: i32,
+    unconverged: &mut impl DeviceSliceMut<i32>,
+    workspace: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let bytes = size_of::<f64>() * workspace.len();
+    let (values, vectors) = (write_address(values), write_address(vectors));
+    let (unconverged, workspace) = (write_address(unconverged), write_address(workspace));
+    // SAFETY: `a` holds the m × m matrix at lda, `values` 2k doubles,
+    // `vectors` the m × k block at ldv, `unconverged` one int and
+    // `workspace` `bytes`, at least the query's, m within the kernel's
+    // order (the contracts); each written buffer has no other user until
+    // the work enqueued here finishes (DeviceSliceMut's promise), so the
+    // five are apart, on the guard's live stream.
+    let launch = || unsafe {
+        fb_hessenberg_qr(
+            gpu.stream().raw(),
+            m,
+            a.as_ptr(),
+            lda,
+            k,
+            values,
+            vectors,
+            ldv,
+            unconverged,
+            workspace.cast(),
+            bytes,
+        )
+    };
+    launch_status("fb_hessenberg_qr", launch)
 }
 
 /// The sign convention of a block of eigenvectors, or of anything defined
