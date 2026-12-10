@@ -138,7 +138,7 @@ pub enum Intermediate {
 
 /// What a row of an intermediate's table reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Op {
+pub(super) enum Op {
     H1e,
     H2e,
     Dm1,
@@ -157,17 +157,17 @@ use Intermediate::{
 use Op::{Built, Delta, Dm1, Dm2, Dm3, F3ac, F3ca, H1e, H2e};
 
 /// One row: the C++'s subscripts, its operands and its scale.
-type Row = (&'static str, &'static [Op], f64);
+pub(super) type Row = (&'static str, &'static [Op], f64);
 
 /// One slice-add, the C++'s `diag_*` launch: the row index it comes
 /// before, the rows summed into the zeroed `n_act⁴` fdm2, and the add, a
 /// string whose output names one letter twice (`"prab->pirabi"`:
 /// `out[p, i, r, a, b, i] += α fdm2[p, r, a, b]`), at its scale.
-type Slice = (usize, &'static [Row], &'static str, f64);
+pub(super) type Slice = (usize, &'static [Row], &'static str, f64);
 
 impl Intermediate {
     /// Its rows, the C++'s calls in order.
-    fn rows(self) -> &'static [Row] {
+    pub(super) fn rows(self) -> &'static [Row] {
         match self {
             Hdm1 => &[("ij->ij", &[Delta], 2.0), ("ji->ij", &[Dm1], -1.0)],
             A3 => &[
@@ -321,7 +321,7 @@ impl Intermediate {
     /// Its slice-adds, the C++'s `diag_a16`, `diag_a22a` and `diag_a22b`
     /// (`a16[:, i, :, :, :, i] += fdm2`, and a22's two), each a permute
     /// into a strided block of the intermediate, one an active index.
-    fn slices(self) -> &'static [Slice] {
+    pub(super) fn slices(self) -> &'static [Slice] {
         match self {
             A16 => &[(
                 7,
@@ -564,7 +564,7 @@ fn diagonal(
 }
 
 /// The input terms and the output term of `spec`, `"ab,bc->ac"`.
-fn terms(spec: &str) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
+pub(super) fn terms(spec: &str) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
     let fail = |why: &str| Error::config(format!("einsum {spec}: {why}"));
     let (ins, out) = spec.split_once("->").ok_or_else(|| fail("no `->`"))?;
     let ins: Vec<Vec<u8>> = ins.split(',').map(|t| t.bytes().collect()).collect();

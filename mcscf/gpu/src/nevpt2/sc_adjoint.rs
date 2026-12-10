@@ -1,0 +1,1610 @@
+//! Strongly contracted NEVPT2 of one state run backwards, class by class:
+//! the port of the first half of `class_energies_adjoint`
+//! (`cpp-final:src/nevpt2/energy/reverse.cpp`, to `reverse_sij`; the
+//! energy README's "The SC reverse pass" and "The sweep"), for the
+//! gradient (`docs/nevpt2_gradient.md`, "The module and its edges"). One
+//! class's reverse is [`class_energy_adjoint`], over the scratch
+//! [`adjoint_scratch`] sizes; it adds the class energy's raw partial
+//! derivatives onto [`EnergyBars`], a bar a field of [`EnergyInputs`], and
+//! onto Λ = ∂E/∂B through each slab's adjoint
+//! ([`slab_adjoint`]).
+//!
+//! # The einsum's adjoint
+//!
+//! **No derivative is written by hand but the finish's and Sijrs's.** A
+//! term `out += α spec(A_0, …, A_m)` is linear in each operand, so the bar
+//! on `A_k` for a bar `ō` on `out` is the same einsum with the output and
+//! `A_k` swapping roles: `Ā_k += α spec'(ō, A_j≠k)`, `spec'` the string
+//! with `out`'s letters first and `A_k`'s as the output, run by the same
+//! lowering onto `fb_recipes::einsum` the forward's are
+//! ([`super::intermediates`], "The einsum"). A letter `A_k` names twice
+//! and no other term reads is a trace: its bar is the contraction over the
+//! letters the others read, scattered onto the diagonal by an outer
+//! product with δ, the second occurrence a fresh letter. A letter `A_k`
+//! names once and nothing else reads would be a broadcast, and a letter
+//! `A_k` names twice that another term reads is not lowered: both are
+//! refused as `InvalidConfig`; no term of the tables is either. δ takes no
+//! bar.
+//!
+//! **A table term** `"rpji,raji,pa->rji"` (`out[t] += α Σ X[t,u] M[u,v]
+//! Y[t,v]`, the forward's `quadratic`) has its batch index `t` in all
+//! three operands, which the lowering does not take, so its adjoint is
+//! written over its pieces with the table's bar `p`: `Z = X M` laid `tv`
+//! by the einsum, then `Ȳ += α p ⊙ Z`, and with `Y_p = α p ⊙ Y` laid
+//! `tv`, `X̄ += Y_p Mᵀ` and `M̄ += Xᵀ Y_p`, each an einsum, the row scaling
+//! one strided-batched gemm of `1 × 1` by `1 × v` products over `t`. A
+//! trace in Y (Sir's `raai`) is refused here.
+//!
+//! # The walk backwards
+//!
+//! A class builds its intermediates as the forward does, then walks its
+//! batch axis: each step builds its slabs and its tables, reads them back,
+//! and runs **the finish backwards** on the host, PySCF's
+//! `_norm_to_energy` and its derivatives (Park Eqs. 36–38): with `T = −1 /
+//! (Δ + H/N)`, `∂E/∂N = 2T + ΔT²`, `∂E/∂H = T²` and `∂E/∂Δ = N T²`,
+//! spread onto the table entries a perturber packs (its pair's two, each
+//! at its scale) as the multipliers `p` and `q`, and `∂E/∂Δ` onto the
+//! orbital energies Δ reads, `+` a virtual's and `−` a core's. A
+//! perturber the guard drops takes none. The multipliers go up, every
+//! norm term's adjoint is taken against `p` and every H term's against
+//! `q`, onto the slab bars, the RDMs' bars and the intermediates' bars,
+//! and each slab bar onto Λ. Srsi, whose finish pairs rows of different
+//! slabs, walks twice: its whole tables first, its finish once, then the
+//! slabs again against the multipliers' rows.
+//!
+//! **A one-function class** (Srs at two active electrons, Sij at two
+//! active holes; [`super::sc`], "The walk") has `c_k = −1 / (Δ_k + η)`:
+//! `∂E/∂N_k = c_k`, nothing on H, and `N_k c_k²` on Δ_k and summed into
+//! η̄, which goes onto η = ⟨X, Y⟩ / ⟨Y, Y⟩'s blocks after the walk, `X̄ =
+//! η̄ Y / S` and `Ȳ = η̄ (X − 2η Y) / S`, S = ⟨Y, Y⟩, Srs's Y read back
+//! through its permute.
+//!
+//! **The intermediates backwards** last, the last built first: each row of
+//! each one's table ([`super::intermediates`]) taken against its bar by
+//! the einsum's adjoint onto `h1e`'s, `h2e`'s, the RDMs' and the
+//! intermediates' it reads, so a bar is whole before its own rows run.
+//! This is the C++'s `sweep_metrics` and, for these classes, its
+//! `sweep_dyall`: the intermediates' tables are the sweep's terms.
+//!
+//! **Sijrs** (`sijrs_adjoint_kernel`'s): `E = Σ g θ / D` is quadratic in
+//! `g` with a symmetric kernel, so `ḡ = 2 θ / D`, permuted back to the
+//! slab's layout; and `∂E/∂D = −g θ / D²` summed onto the four orbital
+//! energies of D = ε_i + ε_j − ε_a − ε_b by gemms against ones, the
+//! product `g ⊙ θ / D²` by `divide_t1` a second time and a strided-batched
+//! gemm of `1 × 1` products.
+//!
+//! | C++ (`free_breakfast::nevpt2`) | Here |
+//! |---|---|
+//! | `EnergyBars` | [`EnergyBars`], each field added onto; the orbital energies' on the host; δ takes none |
+//! | `einsum_adjoint` | the private einsum adjoint over `super::intermediates`' lowering, and its table terms' form |
+//! | `reverse_sijrs`, `sijrs_adjoint_kernel` | [`class_energy_adjoint`] of [`Class::Sijrs`]: permutes, `divide_t1`, gemms |
+//! | `reverse_sijr`, `reverse_srsi`, `reverse_srs`, `reverse_sij` at one state | [`class_energy_adjoint`] of the class |
+//! | the own walk's finish (P, Q, R), `single_function_eta_bars` | the private host finish backwards |
+//! | `slab_bar_onto_lambda` | [`slab_adjoint`] per slab |
+//! | `sweep_metrics`, and `sweep_dyall`'s a3, k27, a7, rm3, a9, hdm3 | the intermediates' tables backwards |
+//! | `add_orbital_energy_bars` | [`EnergyBars::e_core`], [`EnergyBars::e_virt`] added on the host |
+//!
+//! Sr, Si and Sir (their slice-adds, Y's trace and `h1e_v`'s bars) are
+//! refused as `Unsupported` until their reverse is built (#3318), and the
+//! class's Eq. 40 share, which no consumer reads, is not formed.
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_core::eq;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::widest;
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
+};
+use fb_core_gpu::turn_read;
+use fb_recipes::divide_t1;
+use fb_recipes::einsum::{Block, permute};
+
+use super::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
+use super::intermediates::{
+    Intermediate, Op, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
+};
+use super::sc::{
+    Batch, Class, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Src, builds, extent, h_terms,
+    norm_terms, one_function, slab_dims, slabs, src_dims, table_count, walked, whole_count,
+};
+use crate::{OP_N, OP_T};
+
+/// The bars on one state's [`EnergyInputs`], each the field's layout and
+/// length, every one **added onto**: the caller zeroes them, and a class's
+/// reverse adds its energy's raw partial derivatives at fixed everything
+/// else. δ, an identity, takes none.
+pub struct EnergyBars<'a> {
+    /// On the active `h1eff`, `n_act²`.
+    pub h1e: PartMut<'a, f64>,
+    /// On `h2e`, `n_act⁴`.
+    pub h2e: PartMut<'a, f64>,
+    /// On `h1e_v_sr`, `n_virt × n_act`.
+    pub h1e_v_sr: PartMut<'a, f64>,
+    /// On `h1e_v_si`, `n_act × n_core`.
+    pub h1e_v_si: PartMut<'a, f64>,
+    /// On `h1e_v_sir`, `n_virt × n_core`.
+    pub h1e_v_sir: PartMut<'a, f64>,
+    /// On dm1, `n_act²`.
+    pub dm1: PartMut<'a, f64>,
+    /// On dm2, `n_act⁴`.
+    pub dm2: PartMut<'a, f64>,
+    /// On dm3, `n_act⁶`.
+    pub dm3: PartMut<'a, f64>,
+    /// On f3ca, `n_act⁶`.
+    pub f3ca: PartMut<'a, f64>,
+    /// On f3ac, `n_act⁶`.
+    pub f3ac: PartMut<'a, f64>,
+    /// On the correlated core orbital energies, `n_core`, host.
+    pub e_core: &'a mut [f64],
+    /// On the virtual orbital energies, `n_virt`, host.
+    pub e_virt: &'a mut [f64],
+}
+
+/// A class's reverse walk: its step and its scratch.
+struct Plan {
+    step: usize,
+    device: usize,
+    pinned: usize,
+}
+
+/// Whether the class's reverse is built here.
+fn built_here(class: Class) -> bool {
+    !matches!(class, Class::Sr | Class::Si | Class::Sir)
+}
+
+/// The `(device, pinned)` doubles of scratch [`class_energy_adjoint`]
+/// takes for `class` over `counts` at `batch` ([`Batch::Budget`]'s least,
+/// a batch of one): the class's intermediates and their bars, then the
+/// larger of their builds' and their reverse's scratch, and the walk's
+/// (its slabs and their bars, its tables and multipliers, its
+/// contractions and their adjoints); pinned, its tables and what the
+/// one-function test reads.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::{Batch, Class};
+/// use fb_mcscf::nevpt2::sc_adjoint::adjoint_scratch;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (whole, _) = adjoint_scratch(Class::Sij, &counts, Batch::Width(0)).unwrap();
+/// let (one, _) = adjoint_scratch(Class::Sij, &counts, Batch::Budget).unwrap();
+/// assert!(one <= whole);
+/// ```
+///
+/// # Errors
+/// `Unsupported` for Sr, Si and Sir, whose reverse is not built;
+/// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
+pub fn adjoint_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => 1,
+    };
+    reverse_plan(class, counts, width).map(|p| (p.device, p.pinned))
+}
+
+/// The reverse walk of `class` at a batch of `width`, 0 the whole extent.
+fn reverse_plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
+    if !built_here(class) {
+        return Err(Error::unsupported(format!(
+            "nevpt2 {class:?}: its reverse is not built"
+        )));
+    }
+    let (n, nc, nv) = (counts.act, counts.core, counts.virt);
+    let extent = extent(class, counts);
+    let step = if width == 0 {
+        extent
+    } else {
+        width.min(extent)
+    }
+    .max(1);
+    if !walked(class, counts) {
+        return Ok(Plan {
+            step,
+            device: 0,
+            pinned: 0,
+        });
+    }
+    let slab_len = |b: ExtBlock| slab_dims(b, counts, step).iter().product::<usize>();
+    if class == Class::Sijrs {
+        let len = slab_len(ExtBlock::Sijrs);
+        let run = nc * step * nv;
+        return Ok(Plan {
+            step,
+            device: 3 * len + nc * nv * nv + nc + 2 + 2 * run + nc * step + nc + nv,
+            pinned: (nc * nv * nv).max(run).max(nc + nv).max(2),
+        });
+    }
+    let made: usize = builds(class).iter().map(|b| b.len(n)).sum();
+    let mut build = 0;
+    for &b in builds(class) {
+        build = build.max(b.scratch(n)?).max(rows_adjoint_scratch(b, n)?);
+    }
+    let whole = whole_count(class, counts);
+    let count = table_count(class, counts, step);
+    let mut work = 0;
+    for &b in slabs(class) {
+        work = work.max(b.scratch(counts, step));
+    }
+    for &(spec, _, srcs) in norm_terms(class).iter().chain(h_terms(class)) {
+        let dims: Vec<Vec<usize>> = srcs
+            .iter()
+            .map(|&s| src_dims(class, counts, step, s))
+            .collect();
+        let refs: Vec<&[usize]> = dims.iter().map(Vec::as_slice).collect();
+        work = work.max(quadratic_scratch(spec, &refs)?);
+        work = work.max(term_adjoint_scratch(spec, &refs)?);
+    }
+    let slabs_len: usize = slabs(class).iter().map(|&b| slab_len(b)).sum();
+    let walk = 2 * slabs_len + 4 * count + work;
+    let (pinned, eta) = match one_function(class) {
+        Some(_) => ((2 * count).max(n * n).max(2), n.pow(4) + 2),
+        None => (2 * count.max(whole), 0),
+    };
+    Ok(Plan {
+        step,
+        device: 2 * made + 4 * whole + build.max(walk).max(eta),
+        pinned,
+    })
+}
+
+/// `class`'s norm, energy and amplitudes for the state `inputs` over the
+/// MO blocks `blocks` on gpu0, as [`class_energy`](super::sc::class_energy)
+/// gives them, and the class energy's raw partial derivatives added onto
+/// `bars` and onto Λ (the module's "The walk backwards"): `lambda` is Λ,
+/// `[p][q][Q]` over every orbital, and the frozen orbitals before the
+/// correlated frame `counts` counts
+/// ([`slab_adjoint`]'s). Its slabs are
+/// walked `batch` of the batch axis at a time, each read back through the
+/// host end `host`; `scratch` and `host` hold [`adjoint_scratch`]'s
+/// doubles. It synchronizes a few times a slab.
+///
+/// # Errors
+/// `Unsupported` for Sr, Si and Sir; `InvalidConfig` for `scratch` or
+/// `host` under [`adjoint_scratch`]'s, or a contraction past the BLAS's
+/// 32-bit dispatch, before anything is enqueued; an intermediate's, a
+/// slab's, a contraction's, a copy's or a divide's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
+#[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
+#[debug_requires(
+    inputs.h1e.len() == counts.act.pow(2)
+        && inputs.h2e.len() == counts.act.pow(4)
+        && inputs.dm1.len() == counts.act.pow(2)
+        && inputs.dm2.len() == counts.act.pow(4)
+        && inputs.delta.len() == counts.act.pow(2),
+    "the active arrays are n_act², n_act⁴"
+)]
+#[debug_requires(
+    matches!(class, Class::Sijrs | Class::Sijr | Class::Srsi)
+        || inputs.dm3.len() == counts.act.pow(6),
+    "Srs's and Sij's dm3 is n_act⁶"
+)]
+#[debug_requires(
+    bars.h1e.len() == inputs.h1e.len()
+        && bars.h2e.len() == inputs.h2e.len()
+        && bars.h1e_v_sr.len() == inputs.h1e_v_sr.len()
+        && bars.h1e_v_si.len() == inputs.h1e_v_si.len()
+        && bars.h1e_v_sir.len() == inputs.h1e_v_sir.len()
+        && bars.dm1.len() == inputs.dm1.len()
+        && bars.dm2.len() == inputs.dm2.len()
+        && bars.dm3.len() == inputs.dm3.len()
+        && bars.f3ca.len() == inputs.f3ca.len()
+        && bars.f3ac.len() == inputs.f3ac.len()
+        && bars.e_core.len() == inputs.e_core.len()
+        && bars.e_virt.len() == inputs.e_virt.len(),
+    "each bar is its field's length"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy's, and the bars and Λ"
+)]
+#[track_caller]
+pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    bars: &mut EnergyBars<'_>,
+    lambda: (&mut impl DeviceSliceMut<f64>, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergy> {
+    if built_here(class) && !walked(class, counts) {
+        return Ok(ClassEnergy {
+            norm: 0.0,
+            energy: 0.0,
+            amplitudes: Vec::new(),
+        });
+    }
+    let host_len = host.as_ref().map_or(0, |h| h.len());
+    // The widest batch whose plan fits the scratch and the host end.
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => {
+            let least = reverse_plan(class, counts, 1)?;
+            let widths: Vec<usize> = (1..=extent(class, counts).max(1)).collect();
+            let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
+            let room = (bytes(scratch.len()) as u64, bytes(host_len) as u64);
+            widest(&widths, room, |w| {
+                reverse_plan(class, counts, w).map_or((usize::MAX, usize::MAX), |p| {
+                    (bytes(p.device), bytes(p.pinned))
+                })
+            })
+            .ok_or_else(|| {
+                Error::config(format!(
+                    "nevpt2 {class:?} reverse: a batch of one row takes {} doubles of scratch \
+                     and {} of its host end, and the budget holds {} and {host_len}",
+                    least.device,
+                    least.pinned,
+                    scratch.len()
+                ))
+            })?
+        }
+    };
+    let plan = reverse_plan(class, counts, width)?;
+    if scratch.len() < plan.device || host_len < plan.pinned {
+        return Err(Error::config(format!(
+            "nevpt2 {class:?} reverse: its scratch is {} doubles and its host end {}, under the \
+             {} and {} it takes",
+            scratch.len(),
+            host_len,
+            plan.device,
+            plan.pinned
+        )));
+    }
+    let mut back = Back {
+        gpu,
+        counts,
+        blocks,
+        inputs,
+        host,
+    };
+    if class == Class::Sijrs {
+        return back.sijrs(plan.step, bars, lambda, scratch);
+    }
+    back.class(class, plan.step, bars, lambda, scratch)
+}
+
+/// What every step of a reverse walk reads.
+struct Back<'w, 'a, B, H> {
+    gpu: &'w GpuResources,
+    counts: &'w Counts,
+    blocks: &'w MoBlocks<B>,
+    inputs: &'w EnergyInputs<'a>,
+    host: &'w mut Option<H>,
+}
+
+impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '_, B, H> {
+    /// `src` read back through the host end.
+    #[track_caller]
+    fn read(&mut self, src: &impl DeviceSlice<f64>) -> Result<Vec<f64>> {
+        let end = crate::home(self.host, "nevpt2 SC reverse's");
+        let end = turn_read!(self.gpu.stream().download(end, src)?)?;
+        let out = end[..src.len()].to_vec();
+        *self.host = Some(end);
+        Ok(out)
+    }
+
+    /// `values`, `dst.len()` of them, up into `dst` through the host end.
+    #[track_caller]
+    fn put(
+        &mut self,
+        dst: &mut impl DeviceSliceMut<f64>,
+        values: impl Iterator<Item = f64>,
+    ) -> Status {
+        let mut end = crate::home(self.host, "nevpt2 SC reverse's");
+        for (to, v) in end[..dst.len()].iter_mut().zip(values) {
+            *to = v;
+        }
+        *self.host = Some(turn_read!(self.gpu.stream().upload(dst, end)?)?);
+        Ok(())
+    }
+
+    /// Sijrs backwards (the module's "The walk backwards"): per slab the
+    /// forward's θ / D, the slab's bar 2 θ / D onto Λ, then θ / D² and
+    /// `g ⊙ θ / D²` summed onto the orbital energies.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one slab's forward, its bar and the four orbital energies' sums, in order"
+    )]
+    #[track_caller]
+    fn sijrs(
+        &mut self,
+        step: usize,
+        bars: &mut EnergyBars<'_>,
+        (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<ClassEnergy> {
+        let gpu = self.gpu;
+        let counts = self.counts;
+        let (nc, nv) = (counts.core, counts.virt);
+        let len = step * nv * nc * nv;
+        let run = nc * step * nv;
+        let (mut slab_buf, mut rest) = split_at_mut(scratch, len);
+        let (mut gp, mut rest) = split_at_mut(&mut rest, len);
+        let (mut prod, mut rest) = split_at_mut(&mut rest, len);
+        let (mut w, mut rest) = split_at_mut(&mut rest, nc * nv * nv);
+        let (mut eps, mut rest) = split_at_mut(&mut rest, nc);
+        let (mut acc, mut rest) = split_at_mut(&mut rest, 2);
+        let (mut ones, mut rest) = split_at_mut(&mut rest, run);
+        let (mut sum_b, mut rest) = split_at_mut(&mut rest, run);
+        let (mut sum_ab, mut e_bar) = split_at_mut(&mut rest, nc * step);
+        let (e_core, e_virt) = (self.inputs.e_core, self.inputs.e_virt);
+        let values = e_core.iter().flat_map(|&ei| {
+            e_virt
+                .iter()
+                .flat_map(move |&ea| e_virt.iter().map(move |&eb| ea + eb - ei))
+        });
+        self.put(&mut w, values)?;
+        self.put(&mut eps, e_core.iter().copied())?;
+        self.put(&mut ones, std::iter::repeat(1.0))?;
+        gpu.stream().zero(&mut acc)?;
+        let mut e_bar = part_mut(&mut e_bar, 0, nc + nv);
+        gpu.stream().zero(&mut e_bar)?;
+        let mut b0 = 0;
+        while b0 < nc {
+            let b1 = (b0 + step).min(nc);
+            let nb = b1 - b0;
+            let len = nb * nv * nc * nv;
+            let k = dispatch("a slab", len)?;
+            let (nc32, nb32, nv32) = (
+                dispatch("n_core", nc)?,
+                dispatch("a batch", nb)?,
+                dispatch("n_virt", nv)?,
+            );
+            let (cbv, cb) = (
+                dispatch("a run", nc * nb * nv)?,
+                dispatch("a run", nc * nb)?,
+            );
+            let mut g = part_mut(&mut slab_buf, 0, len);
+            slab(
+                gpu,
+                counts,
+                self.blocks,
+                ExtBlock::Sijrs,
+                b0..b1,
+                &mut g,
+                &mut part_mut(&mut gp, 0, 0),
+            )?;
+            // The forward's θ and θ / D, sc.rs's Sijrs.
+            let laid = Block::whole(&[nc, nb, nv, nv]);
+            let from = Block::whole(&[nb, nv, nc, nv]).permuted(&[2, 0, 1, 3]);
+            let mut gpl = part_mut(&mut gp, 0, len);
+            permute(gpu, 1.0, (&g, &from), 0.0, (&mut gpl, &laid))?;
+            let gpr = part(&gpl, 0, len);
+            permute(gpu, 2.0, (&gpr, &laid), 0.0, (&mut g, &laid))?;
+            let swapped = laid.permuted(&[0, 1, 3, 2]);
+            permute(gpu, -1.0, (&gpr, &swapped), 1.0, (&mut g, &laid))?;
+            let mut norm = part_mut(&mut acc, 0, 1);
+            gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &gpr, 1, &g, k, 1.0, &mut norm, 1)?;
+            let eps_vir = part(&w, b0 * nv * nv, nb * nv * nv);
+            let eps_occ = part(&eps, 0, nc);
+            divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
+            let mut energy = part_mut(&mut acc, 1, 1);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                1,
+                1,
+                k,
+                1.0,
+                &gpr,
+                1,
+                &g,
+                k,
+                1.0,
+                &mut energy,
+                1,
+            )?;
+            // ḡ[i, a, j, b] = 2 τ[j, i, a, b], onto Λ.
+            let mut bar = part_mut(&mut prod, 0, len);
+            let back = laid.permuted(&[1, 2, 0, 3]);
+            permute(
+                gpu,
+                2.0,
+                (&g, &back),
+                0.0,
+                (&mut bar, &Block::whole(&[nb, nv, nc, nv])),
+            )?;
+            slab_adjoint(
+                gpu,
+                counts,
+                self.blocks,
+                ExtBlock::Sijrs,
+                b0..b1,
+                &bar,
+                (&mut *lambda, frozen),
+                &mut part_mut(&mut sum_ab, 0, 0),
+            )?;
+            // P = g ⊙ θ / D², laid [j][i][a][b].
+            divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
+            gpu.gemm_strided_batched(
+                OP_N, OP_N, 1, 1, 1, 1.0, &gpr, 1, 1, &g, 1, 1, 0.0, &mut bar, 1, 1, k,
+            )?;
+            let p = part(&bar, 0, len);
+            let one = part(&ones, 0, run);
+            let (mut core_bar, mut virt_bar) = split_at_mut(&mut e_bar, nc);
+            // ε_b += Σ_{j,i,a} P.
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                nv32,
+                1,
+                cbv,
+                1.0,
+                &p,
+                nv32,
+                &one,
+                cbv,
+                1.0,
+                &mut virt_bar,
+                nv32,
+            )?;
+            // S[j, i, a] = Σ_b P; ε_a += Σ_{j,i} S.
+            let mut sb = part_mut(&mut sum_b, 0, nc * nb * nv);
+            gpu.gemm(
+                OP_T, OP_N, cbv, 1, nv32, 1.0, &p, nv32, &one, nv32, 0.0, &mut sb, cbv,
+            )?;
+            let sb = part(&sb, 0, nc * nb * nv);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                nv32,
+                1,
+                cb,
+                1.0,
+                &sb,
+                nv32,
+                &one,
+                cb,
+                1.0,
+                &mut virt_bar,
+                nv32,
+            )?;
+            // U[j, i] = Σ_a S; ε_i −= Σ_j U, ε_j −= Σ_i U.
+            let mut u = part_mut(&mut sum_ab, 0, nc * nb);
+            gpu.gemm(
+                OP_T, OP_N, cb, 1, nv32, 1.0, &sb, nv32, &one, nv32, 0.0, &mut u, cb,
+            )?;
+            let u = part(&u, 0, nc * nb);
+            let mut ci = part_mut(&mut core_bar, b0, nb);
+            gpu.gemm(
+                OP_N, OP_N, nb32, 1, nc32, -1.0, &u, nb32, &one, nc32, 1.0, &mut ci, nb32,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                nc32,
+                1,
+                nb32,
+                -1.0,
+                &u,
+                nb32,
+                &one,
+                nb32,
+                1.0,
+                &mut core_bar,
+                nc32,
+            )?;
+            b0 = b1;
+        }
+        let sums = self.read(&part(&acc, 0, 2))?;
+        let e = self.read(&part(&e_bar, 0, nc + nv))?;
+        for (to, v) in bars.e_core.iter_mut().zip(&e[..nc]) {
+            *to += v;
+        }
+        for (to, v) in bars.e_virt.iter_mut().zip(&e[nc..]) {
+            *to += v;
+        }
+        Ok(ClassEnergy {
+            norm: sums[0],
+            energy: sums[1],
+            amplitudes: Vec::new(),
+        })
+    }
+
+    /// Sijr, Srsi, Srs or Sij backwards: its intermediates, the walk and
+    /// its finish backwards, then the intermediates backwards.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the class's intermediates, its walk or two and the sweep, in order"
+    )]
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the host's multipliers, a double a table entry, as the forward's tables and amplitudes"
+    )]
+    #[track_caller]
+    fn class(
+        &mut self,
+        class: Class,
+        step: usize,
+        bars: &mut EnergyBars<'_>,
+        (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<ClassEnergy> {
+        let gpu = self.gpu;
+        let counts = self.counts;
+        let (n, nc, nv) = (counts.act, counts.core, counts.virt);
+        let inputs = *self.inputs;
+        let built = builds(class);
+        let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
+        let made_len: usize = lens.iter().sum();
+        let whole = whole_count(class, counts);
+        let (mut made, mut rest) = split_at_mut(scratch, made_len);
+        let (mut made_bar, mut rest) = split_at_mut(&mut rest, made_len);
+        let (mut tables_whole, mut rest) = split_at_mut(&mut rest, 2 * whole);
+        let (mut mult_whole, mut region) = split_at_mut(&mut rest, 2 * whole);
+
+        // The intermediates, as the forward builds them.
+        let mut at = 0;
+        for (k, &which) in built.iter().enumerate() {
+            let (done, mut tail) = split_at_mut(&mut made, at);
+            let earlier = earlier(&built[..k], &lens, &done);
+            let mut out = part_mut(&mut tail, 0, lens[k]);
+            make(gpu, which, n, &inputs, &earlier, &mut out, &mut region)?;
+            at += lens[k];
+        }
+        let made = part(&made, 0, made_len);
+        gpu.stream().zero(&mut made_bar)?;
+        let offsets = offsets(&lens);
+        let get = |which: Intermediate| -> Part<'_, f64> {
+            let at: usize = built
+                .iter()
+                .zip(&lens)
+                .take_while(|(b, _)| **b != which)
+                .map(|(_, len)| len)
+                .sum();
+            part(&made, at, which.len(n))
+        };
+        let index = |which: Intermediate| built.iter().position(|&b| b == which);
+        let eta = match one_function(class) {
+            Some((metric, dyall)) => self.eta(class, get(metric), get(dyall), &mut region)?,
+            None => None,
+        };
+        if whole > 0 {
+            gpu.stream().zero(&mut tables_whole)?;
+        }
+
+        let mut out = Finish::new(counts);
+        out.eta = eta.map(|(e, _)| e);
+        let first = slabs(class)[0];
+        let extent = extent(class, counts);
+        let all = [n; 6];
+        // Srsi walks twice: its tables first, then the reverse.
+        let passes: &[bool] = if whole > 0 { &[false, true] } else { &[true] };
+        for &reverse in passes {
+            let mut b0 = 0;
+            while b0 < extent {
+                let b1 = (b0 + step).min(extent);
+                let nb = b1 - b0;
+                let dims: Vec<[usize; 4]> = slabs(class)
+                    .iter()
+                    .map(|&b| slab_dims(b, counts, nb))
+                    .collect();
+                let slens: Vec<usize> = dims.iter().map(|d| d.iter().product()).collect();
+                let second = slens.get(1).copied().unwrap_or(0);
+                let (mut x, mut rest) = split_at_mut(&mut region, slens[0]);
+                let (mut y, mut rest) = split_at_mut(&mut rest, second);
+                let (mut xb, mut rest) = split_at_mut(&mut rest, slens[0]);
+                let (mut yb, mut rest) = split_at_mut(&mut rest, second);
+                let count = table_count(class, counts, nb);
+                let (mut tables_step, mut rest) = split_at_mut(&mut rest, 2 * count);
+                let (mut mult_step, mut work) = split_at_mut(&mut rest, 2 * count);
+                slab(gpu, counts, self.blocks, first, b0..b1, &mut x, &mut work)?;
+                if let Some(&s) = slabs(class).get(1) {
+                    slab(gpu, counts, self.blocks, s, b0..b1, &mut y, &mut work)?;
+                }
+                let slab_parts = [part(&x, 0, slens[0]), part(&y, 0, second)];
+                let resolve = |src: Src| -> (Part<'_, f64>, &[usize]) {
+                    match src {
+                        Src::Slab(k) => (slab_parts[k], &dims[k][..]),
+                        Src::Made(i) => (get(i), &all[..i.rank()]),
+                        Src::Dm1 => (inputs.dm1, &all[..2]),
+                        Src::Dm2 => (inputs.dm2, &all[..4]),
+                        Src::Dm3 => (inputs.dm3, &all[..6]),
+                        // No class here reads h1e_v.
+                        Src::H1eV => (inputs.h1e, &all[..0]),
+                    }
+                };
+                let row = b0 * nv * nc;
+                if !reverse || whole == 0 {
+                    // The step's tables: Srsi's rows of its whole ones.
+                    let (norm_at, h_at, mut tab) = if whole > 0 {
+                        (row, whole + row, part_mut(&mut tables_whole, 0, 2 * whole))
+                    } else {
+                        gpu.stream().zero(&mut tables_step)?;
+                        (0, count, part_mut(&mut tables_step, 0, 2 * count))
+                    };
+                    let (_, mut from) = split_at_mut(&mut tab, norm_at);
+                    let (mut t_norm, mut t_h) = split_at_mut(&mut from, h_at - norm_at);
+                    for (terms, table) in
+                        [(norm_terms(class), &mut t_norm), (h_terms(class), &mut t_h)]
+                    {
+                        for &(spec, alpha, srcs) in terms {
+                            let operands: Vec<(Part<'_, f64>, &[usize])> =
+                                srcs.iter().map(|&s| resolve(s)).collect();
+                            quadratic(gpu, spec, &operands, inputs.delta, alpha, table, &mut work)?;
+                        }
+                    }
+                }
+                if whole == 0 {
+                    let tables = self.read(&part(&tables_step, 0, 2 * count))?;
+                    let (norm, h) = tables.split_at(count);
+                    let mut mult = vec![0.0; 2 * count];
+                    let (p, q) = mult.split_at_mut(count);
+                    out.walk(class, &inputs, (b0, b1), (norm, h), (p, q));
+                    self.put(&mut mult_step, mult.into_iter())?;
+                }
+                if reverse {
+                    // The multipliers: the step's, or Srsi's rows of its whole.
+                    let (p, q) = if whole > 0 {
+                        let rows = nb * nv * nc;
+                        (
+                            part(&mult_whole, row, rows),
+                            part(&mult_whole, whole + row, rows),
+                        )
+                    } else {
+                        (part(&mult_step, 0, count), part(&mult_step, count, count))
+                    };
+                    gpu.stream().zero(&mut xb)?;
+                    gpu.stream().zero(&mut yb)?;
+                    for (terms, bar) in [(norm_terms(class), p), (h_terms(class), q)] {
+                        for &(spec, alpha, srcs) in terms {
+                            let operands: Vec<(Part<'_, f64>, &[usize])> =
+                                srcs.iter().map(|&s| resolve(s)).collect();
+                            for (k, &src) in srcs.iter().enumerate() {
+                                let mut to = match src {
+                                    Src::Slab(0) => whole_mut(&mut xb),
+                                    Src::Slab(_) => whole_mut(&mut yb),
+                                    Src::Made(i) => {
+                                        let j = index(i).ok_or_else(|| missing(class, i))?;
+                                        part_mut(&mut made_bar, offsets[j], lens[j])
+                                    }
+                                    Src::Dm1 => whole_mut(&mut bars.dm1),
+                                    Src::Dm2 => whole_mut(&mut bars.dm2),
+                                    Src::Dm3 => whole_mut(&mut bars.dm3),
+                                    Src::H1eV => {
+                                        return Err(Error::unsupported(
+                                            "nevpt2: h1e_v's bar is not built",
+                                        ));
+                                    }
+                                };
+                                term_adjoint(
+                                    gpu, spec, &operands, k, &mut to, bar, alpha, &mut work,
+                                )?;
+                            }
+                        }
+                    }
+                    for (s, &block) in slabs(class).iter().enumerate() {
+                        let bar = if s == 0 {
+                            part(&xb, 0, slens[0])
+                        } else {
+                            part(&yb, 0, second)
+                        };
+                        slab_adjoint(
+                            gpu,
+                            counts,
+                            self.blocks,
+                            block,
+                            b0..b1,
+                            &bar,
+                            (&mut *lambda, frozen),
+                            &mut work,
+                        )?;
+                    }
+                }
+                b0 = b1;
+            }
+            if whole > 0 && !reverse {
+                let tables = self.read(&part(&tables_whole, 0, 2 * whole))?;
+                let (norm, h) = tables.split_at(whole);
+                let mut mult = vec![0.0; 2 * whole];
+                let (p, q) = mult.split_at_mut(whole);
+                out.walk(class, &inputs, (0, nv), (norm, h), (p, q));
+                self.put(&mut mult_whole, mult.into_iter())?;
+            }
+        }
+
+        // η's bar onto its blocks, then the intermediates backwards.
+        if let (Some((metric, dyall)), Some((eta, s))) = (one_function(class), eta) {
+            let (m, d) = (index(metric), index(dyall));
+            let (Some(m), Some(d)) = (m, d) else {
+                return Err(missing(class, metric));
+            };
+            let scale = out.eta_bar / s;
+            let whole4 = Block::whole(&[n; 4]);
+            // Srs's Y is rm2 read `pqba`.
+            let y_view = if class == Class::Srs {
+                whole4.permuted(&[0, 1, 3, 2])
+            } else {
+                whole4
+            };
+            permute(
+                gpu,
+                scale,
+                (&get(metric), &y_view),
+                1.0,
+                (&mut part_mut(&mut made_bar, offsets[d], lens[d]), &whole4),
+            )?;
+            permute(
+                gpu,
+                scale,
+                (&get(dyall), &y_view),
+                1.0,
+                (&mut part_mut(&mut made_bar, offsets[m], lens[m]), &whole4),
+            )?;
+            permute(
+                gpu,
+                -2.0 * eta * scale,
+                (&get(metric), &whole4),
+                1.0,
+                (&mut part_mut(&mut made_bar, offsets[m], lens[m]), &whole4),
+            )?;
+        }
+        builds_adjoint(
+            gpu,
+            n,
+            &inputs,
+            built,
+            made,
+            &lens,
+            &mut made_bar,
+            bars,
+            &mut region,
+        )?;
+        for (to, v) in bars.e_core.iter_mut().zip(&out.core_bar) {
+            *to += v;
+        }
+        for (to, v) in bars.e_virt.iter_mut().zip(&out.virt_bar) {
+            *to += v;
+        }
+        Ok(ClassEnergy {
+            norm: out.sums.0,
+            energy: out.sums.1,
+            amplitudes: out.amplitudes,
+        })
+    }
+
+    /// A one-function class's η and ⟨Y, Y⟩, or none: the forward's test
+    /// and dots ([`super::sc`], "The walk").
+    #[track_caller]
+    fn eta(
+        &mut self,
+        class: Class,
+        metric: Part<'_, f64>,
+        dyall: Part<'_, f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Option<(f64, f64)>> {
+        let gpu = self.gpu;
+        let n = self.counts.act;
+        let dm1 = self.read(&self.inputs.dm1)?;
+        let electrons: f64 = (0..n).map(|p| dm1[p * n + p]).sum();
+        let one = if class == Class::Srs {
+            electrons
+        } else {
+            2.0 * n as f64 - electrons
+        };
+        if one.round() != 2.0 {
+            return Ok(None);
+        }
+        let n4 = n.pow(4);
+        let k = dispatch("n_act⁴", n4)?;
+        let (mut laid, mut acc) = split_at_mut(scratch, n4);
+        let y = if class == Class::Srs {
+            let whole = Block::whole(&[n, n, n, n]);
+            let from = (&metric, &whole.permuted(&[0, 1, 3, 2]));
+            permute(gpu, 1.0, from, 0.0, (&mut laid, &whole))?;
+            part(&laid, 0, n4)
+        } else {
+            metric
+        };
+        let mut acc = part_mut(&mut acc, 0, 2);
+        gpu.stream().zero(&mut acc)?;
+        for (at, x) in [(0, dyall), (1, y)] {
+            let mut to = part_mut(&mut acc, at, 1);
+            gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &x, 1, &y, k, 1.0, &mut to, 1)?;
+        }
+        let dots = self.read(&part(&acc, 0, 2))?;
+        let (xy, yy) = (dots[0], dots[1]);
+        Ok((yy > NUMERICAL_ZERO).then(|| (xy / yy, yy)))
+    }
+}
+
+/// The finish backwards' sums over a class's reads.
+struct Finish {
+    sums: (f64, f64),
+    amplitudes: Vec<f64>,
+    core_bar: Vec<f64>,
+    virt_bar: Vec<f64>,
+    /// A one-function class's η, and the bar summed onto it.
+    eta: Option<f64>,
+    eta_bar: f64,
+}
+
+impl Finish {
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the orbital energies' bars, a double an orbital"
+    )]
+    fn new(counts: &Counts) -> Finish {
+        Finish {
+            sums: (0.0, 0.0),
+            amplitudes: Vec::new(),
+            core_bar: vec![0.0; counts.core],
+            virt_bar: vec![0.0; counts.virt],
+            eta: None,
+            eta_bar: 0.0,
+        }
+    }
+
+    /// One read's perturbers, packed as the forward's finish packs them
+    /// (Sijr over `(r, j ≤ i)`, Srsi over `(r ≤ s, i)`, the pair's two
+    /// entries each at its scale, Srs over `(r, s)` and Sij over `(i,
+    /// j)`), over the batch `[b0, b1)`: their sums and amplitudes, and the
+    /// multipliers `p` on the norm table and `q` on H's, and the orbital
+    /// energies' bars (the module's "The walk backwards").
+    fn walk(
+        &mut self,
+        class: Class,
+        inputs: &EnergyInputs<'_>,
+        (b0, b1): (usize, usize),
+        (norm, h): (&[f64], &[f64]),
+        (p, q): (&mut [f64], &mut [f64]),
+    ) {
+        let (nc, nv) = (inputs.e_core.len(), inputs.e_virt.len());
+        let (ec, ev) = (inputs.e_core, inputs.e_virt);
+        let half = |same: bool| if same { 0.5 } else { 1.0 };
+        // (the two entries, the scale, Δ, its virtuals, its core).
+        let mut each = |a: usize, b: usize, s: f64, d: f64, virt: &[usize], core: &[usize]| {
+            let n_k = s * (norm[a] + norm[b]);
+            self.sums.0 += n_k;
+            let (c, dn, dh, dd) = match self.eta {
+                Some(eta) => {
+                    let c = -1.0 / (d + eta);
+                    self.eta_bar += n_k * c * c;
+                    (c, c, 0.0, n_k * c * c)
+                }
+                None if n_k.abs() > NUMERICAL_ZERO => {
+                    let h_k = s * (h[a] + h[b]);
+                    let t = -1.0 / (d + h_k / n_k);
+                    (t, 2.0 * t + d * t * t, t * t, n_k * t * t)
+                }
+                None => {
+                    self.amplitudes.push(0.0);
+                    return;
+                }
+            };
+            self.sums.1 += n_k * c;
+            self.amplitudes.push(c);
+            for at in [a, b] {
+                p[at] += s * dn;
+                q[at] += s * dh;
+            }
+            for &v in virt {
+                self.virt_bar[v] += dd;
+            }
+            for &i in core {
+                self.core_bar[i] -= dd;
+            }
+        };
+        match class {
+            Class::Sijr => {
+                let at = |r: usize, j: usize, i: usize| (r * nc + j) * nc + i;
+                for (r, &e_r) in ev[b0..b1].iter().enumerate() {
+                    for (j, &e_j) in ec.iter().enumerate() {
+                        for (i, &e_i) in ec.iter().enumerate().skip(j) {
+                            let d = e_r - e_j - e_i;
+                            each(
+                                at(r, j, i),
+                                at(r, i, j),
+                                half(i == j),
+                                d,
+                                &[b0 + r],
+                                &[j, i],
+                            );
+                        }
+                    }
+                }
+            }
+            Class::Srsi => {
+                let at = |r: usize, s: usize, i: usize| (r * nv + s) * nc + i;
+                for (r, &e_r) in ev.iter().enumerate() {
+                    for (s, &e_s) in ev.iter().enumerate().skip(r) {
+                        for (i, &e_i) in ec.iter().enumerate() {
+                            let d = e_r + e_s - e_i;
+                            each(at(r, s, i), at(s, r, i), half(r == s), d, &[r, s], &[i]);
+                        }
+                    }
+                }
+            }
+            Class::Srs => {
+                for (r, &e_r) in ev[b0..b1].iter().enumerate() {
+                    for (s, &e_s) in ev.iter().enumerate() {
+                        let k = r * nv + s;
+                        each(k, k, 0.5, e_r + e_s, &[b0 + r, s], &[]);
+                    }
+                }
+            }
+            Class::Sij => {
+                for (i, &e_i) in ec[b0..b1].iter().enumerate() {
+                    for (j, &e_j) in ec.iter().enumerate() {
+                        let k = i * nc + j;
+                        each(k, k, 0.5, -(e_i + e_j), &[], &[b0 + i, j]);
+                    }
+                }
+            }
+            Class::Sr | Class::Si | Class::Sijrs | Class::Sir => {}
+        }
+    }
+}
+
+/// The error for an intermediate a class's term reads and does not build.
+fn missing(class: Class, which: Intermediate) -> Error {
+    Error::config(format!("nevpt2 {class:?}: it reads {which:?}, not built"))
+}
+
+/// A BLAS extent, or `InvalidConfig` past its 32-bit dispatch.
+fn dispatch(what: &str, extent: usize) -> Result<i32> {
+    i32::try_from(extent).map_err(|_| {
+        Error::config(format!(
+            "nevpt2 SC reverse: {what} of {extent} is past the BLAS's 32-bit dispatch"
+        ))
+    })
+}
+
+/// The intermediates `built` (lengths `lens`) laid one after another in
+/// `done`, each by name.
+fn earlier<'a>(
+    built: &[Intermediate],
+    lens: &[usize],
+    done: &'a impl DeviceSlice<f64>,
+) -> Vec<(Intermediate, Part<'a, f64>)> {
+    let mut offset = 0;
+    built
+        .iter()
+        .zip(lens)
+        .map(|(&b, &len)| {
+            offset += len;
+            (b, part(done, offset - len, len))
+        })
+        .collect()
+}
+
+/// The whole of `of`, to write, borrowed for the call at hand.
+fn whole_mut<'s>(of: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
+    let len = of.len();
+    part_mut(of, 0, len)
+}
+
+/// Each of `lens`' runs' offset, laid one after another.
+fn offsets(lens: &[usize]) -> Vec<usize> {
+    lens.iter()
+        .scan(0, |at, &l| {
+            *at += l;
+            Some(*at - l)
+        })
+        .collect()
+}
+
+/// The intermediates `built` backwards, the last built first (the
+/// module's "The walk backwards"): each row of each one's table against
+/// its bar, onto `bars`' `h1e`, `h2e` and RDMs and the intermediates'
+/// bars `made_bars` it reads. Enqueue-only.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the intermediates and their bars, the state's bars and the scratch"
+)]
+#[track_caller]
+fn builds_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    inputs: &EnergyInputs<'_>,
+    built: &[Intermediate],
+    made: Part<'_, f64>,
+    lens: &[usize],
+    made_bar: &mut PartMut<'_, f64>,
+    bars: &mut EnergyBars<'_>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let all = [n; 6];
+    let offsets = offsets(lens);
+    let value = |op: Op| -> Result<Part<'_, f64>> {
+        Ok(match op {
+            Op::H1e => inputs.h1e,
+            Op::H2e => inputs.h2e,
+            Op::Dm1 => inputs.dm1,
+            Op::Dm2 => inputs.dm2,
+            Op::Dm3 => inputs.dm3,
+            Op::F3ca => inputs.f3ca,
+            Op::F3ac => inputs.f3ac,
+            Op::Delta => inputs.delta,
+            Op::Built(b) => {
+                let j = built
+                    .iter()
+                    .position(|&x| x == b)
+                    .ok_or_else(|| Error::config(format!("nevpt2: {b:?} is read and not built")))?;
+                part(&made, offsets[j], lens[j])
+            }
+        })
+    };
+    for w in (0..built.len()).rev() {
+        let which = built[w];
+        if !which.slices().is_empty() {
+            return Err(Error::unsupported(format!(
+                "nevpt2 {which:?}: its slice-adds' reverse is not built"
+            )));
+        }
+        let (mut lo, mut rest) = split_at_mut(made_bar, offsets[w]);
+        let (cur, mut hi) = split_at_mut(&mut rest, lens[w]);
+        let out_bar = part(&cur, 0, lens[w]);
+        for &(spec, ops, alpha) in which.rows() {
+            let (ins, out) = terms(spec)?;
+            let operands = ops
+                .iter()
+                .zip(&ins)
+                .map(|(&op, l)| value(op).map(|p| (p, &all[..l.len()])))
+                .collect::<Result<Vec<(Part<'_, f64>, &[usize])>>>()?;
+            for (k, &op) in ops.iter().enumerate() {
+                let mut to = match op {
+                    Op::H1e => whole_mut(&mut bars.h1e),
+                    Op::H2e => whole_mut(&mut bars.h2e),
+                    Op::Dm1 => whole_mut(&mut bars.dm1),
+                    Op::Dm2 => whole_mut(&mut bars.dm2),
+                    Op::Dm3 => whole_mut(&mut bars.dm3),
+                    Op::F3ca => whole_mut(&mut bars.f3ca),
+                    Op::F3ac => whole_mut(&mut bars.f3ac),
+                    Op::Delta => continue,
+                    Op::Built(b) => match built.iter().position(|&x| x == b) {
+                        Some(j) if j < w => part_mut(&mut lo, offsets[j], lens[j]),
+                        Some(j) if j > w => {
+                            let at = offsets[j] - offsets[w] - lens[w];
+                            part_mut(&mut hi, at, lens[j])
+                        }
+                        _ => {
+                            return Err(Error::config(format!(
+                                "nevpt2 {which:?}: it reads itself, or what is not built"
+                            )));
+                        }
+                    },
+                };
+                einsum_adjoint(
+                    gpu,
+                    spec,
+                    &operands,
+                    k,
+                    &mut to,
+                    (out_bar, &all[..out.len()]),
+                    inputs.delta,
+                    alpha,
+                    scratch,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The doubles of scratch [`builds_adjoint`] takes for `which`'s rows.
+fn rows_adjoint_scratch(which: Intermediate, n: usize) -> Result<usize> {
+    let all = [n; 6];
+    let mut most = 0;
+    for &(spec, ops, _) in which.rows() {
+        let (ins, out) = terms(spec)?;
+        let dims: Vec<&[usize]> = ins.iter().map(|l| &all[..l.len()]).collect();
+        for (k, &op) in ops.iter().enumerate() {
+            if op != Op::Delta {
+                most = most.max(einsum_adjoint_scratch(spec, &dims, k, &all[..out.len()])?);
+            }
+        }
+    }
+    Ok(most)
+}
+
+/// How operand `k`'s bar of `spec` is formed (the module's "The einsum's
+/// adjoint"): the einsum with the output first and `k`'s letters it keeps
+/// as the output, and, when `k` names a letter twice, the scatter onto
+/// its diagonal and the places of `k`'s letters each δ of it takes.
+struct Swap {
+    first: String,
+    kept: Vec<u8>,
+    scatter: Option<(String, Vec<usize>)>,
+}
+
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the strings' bookkeeping, a few letters a term, never an array's elements"
+)]
+fn swap(spec: &str, k: usize) -> Result<Swap> {
+    let fail = |why: &str| Error::config(format!("einsum adjoint {spec}: {why}"));
+    let (ins, out) = terms(spec)?;
+    let labels = ins.get(k).ok_or_else(|| fail("no such operand"))?;
+    let mut others: Vec<u8> = out.clone();
+    for (j, l) in ins.iter().enumerate() {
+        if j != k {
+            others.push(b',');
+            others.extend(l);
+        }
+    }
+    let mut kept = Vec::new();
+    let mut repeated = false;
+    for (a, &c) in labels.iter().enumerate() {
+        let times = labels.iter().filter(|&&x| x == c).count();
+        if labels[..a].contains(&c) {
+            repeated = true;
+            if others.contains(&c) {
+                return Err(fail(
+                    "a letter twice in the operand that another term reads",
+                ));
+            }
+        } else if others.contains(&c) {
+            kept.push(c);
+        } else if times != 2 {
+            return Err(fail(
+                "a letter of the operand no other term reads: a broadcast",
+            ));
+        }
+    }
+    let s = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
+    if !repeated {
+        return Ok(Swap {
+            first: format!("{}->{}", s(&others), s(labels)),
+            kept,
+            scatter: None,
+        });
+    }
+    if kept.is_empty() {
+        return Err(fail("the operand's bar is a trace alone"));
+    }
+    let mut fresh = (b'a'..=b'z').filter(|c| !spec.as_bytes().contains(c));
+    let mut target = labels.clone();
+    let mut scatter = s(&kept);
+    let mut deltas = Vec::new();
+    for a in 0..labels.len() {
+        if labels[..a].contains(&labels[a]) {
+            let f = fresh
+                .next()
+                .ok_or_else(|| fail("no letter left for its scatter"))?;
+            target[a] = f;
+            scatter.push(',');
+            scatter.push(char::from(labels[a]));
+            scatter.push(char::from(f));
+            deltas.push(a);
+        }
+    }
+    Ok(Swap {
+        first: format!("{}->{}", s(&others), s(&kept)),
+        kept,
+        scatter: Some((format!("{scatter}->{}", s(&target)), deltas)),
+    })
+}
+
+/// The extents of `letters` among `ins`' terms of extents `dims`.
+fn letter_dims(letters: &[u8], ins: &[Vec<u8>], dims: &[&[usize]]) -> Vec<usize> {
+    letters
+        .iter()
+        .map(|c| {
+            ins.iter()
+                .zip(dims)
+                .find_map(|(l, d)| l.iter().position(|x| x == c).map(|k| d[k]))
+                .unwrap_or(1)
+        })
+        .collect()
+}
+
+/// `bar += alpha ∂/∂A_k ⟨out_bar, spec(A)⟩` for the operands `operands`,
+/// each its slice and extents, on `gpu`'s stream: the einsum with the
+/// output and operand `k` swapping roles, a trace's bar scattered onto its
+/// diagonal (the module's "The einsum's adjoint"). `delta` is the
+/// identity. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` for a string whose adjoint is not lowered, or
+/// `scratch` under its need; the einsum's failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the term, its operand, the bars and the scratch"
+)]
+#[track_caller]
+fn einsum_adjoint(
+    gpu: &GpuResources,
+    spec: &str,
+    operands: &[(Part<'_, f64>, &[usize])],
+    k: usize,
+    bar: &mut impl DeviceSliceMut<f64>,
+    out_bar: (Part<'_, f64>, &[usize]),
+    delta: Part<'_, f64>,
+    alpha: f64,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let sw = swap(spec, k)?;
+    let ops: Vec<(Part<'_, f64>, &[usize])> = std::iter::once(out_bar)
+        .chain(
+            operands
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != k)
+                .map(|(_, o)| *o),
+        )
+        .collect();
+    let dims_k = operands[k].1;
+    let Some((scatter, deltas)) = &sw.scatter else {
+        return einsum(
+            gpu,
+            &sw.first,
+            &ops,
+            Some(delta),
+            alpha,
+            (bar, dims_k),
+            scratch,
+        );
+    };
+    let (ins, _) = terms(spec)?;
+    let dims: Vec<&[usize]> = operands.iter().map(|o| o.1).collect();
+    let kept_dims = letter_dims(&sw.kept, &ins, &dims);
+    let kept_len: usize = kept_dims.iter().product();
+    let (mut tmp, mut work) = split_at_mut(scratch, kept_len);
+    gpu.stream().zero(&mut tmp)?;
+    einsum(
+        gpu,
+        &sw.first,
+        &ops,
+        Some(delta),
+        alpha,
+        (&mut tmp, &kept_dims),
+        &mut work,
+    )?;
+    let delta_dims: Vec<[usize; 2]> = deltas.iter().map(|&a| [dims_k[a]; 2]).collect();
+    if let Some(d) = delta_dims.iter().find(|d| d[0] * d[1] != delta.len()) {
+        return Err(Error::config(format!(
+            "einsum adjoint {spec}: a trace over {} is not δ's extent",
+            d[0]
+        )));
+    }
+    let scatter_ops: Vec<(Part<'_, f64>, &[usize])> =
+        std::iter::once((part(&tmp, 0, kept_len), &kept_dims[..]))
+            .chain(delta_dims.iter().map(|d| (delta, &d[..])))
+            .collect();
+    einsum(
+        gpu,
+        scatter,
+        &scatter_ops,
+        None,
+        1.0,
+        (bar, dims_k),
+        &mut work,
+    )
+}
+
+/// The doubles of scratch [`einsum_adjoint`] takes for operand `k`'s bar.
+fn einsum_adjoint_scratch(spec: &str, dims: &[&[usize]], k: usize, out: &[usize]) -> Result<usize> {
+    let sw = swap(spec, k)?;
+    let ops: Vec<&[usize]> = std::iter::once(out)
+        .chain(
+            dims.iter()
+                .enumerate()
+                .filter(|&(j, _)| j != k)
+                .map(|(_, d)| *d),
+        )
+        .collect();
+    let Some((scatter, deltas)) = &sw.scatter else {
+        return einsum_scratch(&sw.first, &ops, dims[k]);
+    };
+    let (ins, _) = terms(spec)?;
+    let kept_dims = letter_dims(&sw.kept, &ins, dims);
+    let first = einsum_scratch(&sw.first, &ops, &kept_dims)?;
+    let delta_dims: Vec<[usize; 2]> = deltas.iter().map(|&a| [dims[k][a]; 2]).collect();
+    let scatter_dims: Vec<&[usize]> = std::iter::once(&kept_dims[..])
+        .chain(delta_dims.iter().map(|d| &d[..]))
+        .collect();
+    let second = einsum_scratch(scatter, &scatter_dims, dims[k])?;
+    Ok(kept_dims.iter().product::<usize>() + first.max(second))
+}
+
+/// A table term's letters (the module's "The einsum's adjoint"): X's, Y's
+/// and M's places, and the strings of its pieces.
+struct TermPlan {
+    x: usize,
+    y: usize,
+    m: Option<usize>,
+    /// `"X,M->tv"`, `"tv->Y"`, `"Y->tv"`, `"tv,M->X"`, `"X,tv->M"`.
+    xm: String,
+    to_y: String,
+    from_y: String,
+    to_x: String,
+    to_m: String,
+    tv: Vec<usize>,
+    t: usize,
+    v: usize,
+}
+
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the strings' bookkeeping, a few letters a term, never an array's elements"
+)]
+fn term_plan(spec: &str, dims: &[&[usize]]) -> Result<TermPlan> {
+    let fail = |why: &str| Error::config(format!("nevpt2 {spec} adjoint: {why}"));
+    let (ins, t) = terms(spec)?;
+    if ins.len() != dims.len() {
+        return Err(fail("not its operands' count"));
+    }
+    let full = |l: &Vec<u8>| t.iter().all(|c| l.contains(c));
+    let (x, y, m) = match ins.len() {
+        2 => (0, 1, None),
+        3 => {
+            let m = (0..3)
+                .find(|&k| !full(&ins[k]))
+                .ok_or_else(|| fail("no operand is M"))?;
+            let mut xy = (0..3).filter(|&k| k != m);
+            (xy.next().unwrap_or(0), xy.next().unwrap_or(0), Some(m))
+        }
+        _ => return Err(fail("not two or three operands")),
+    };
+    let yl = &ins[y];
+    if yl.iter().enumerate().any(|(k, c)| yl[..k].contains(c)) {
+        return Err(Error::unsupported(format!(
+            "nevpt2 {spec}: the reverse of a trace in Y is not built"
+        )));
+    }
+    let v: Vec<u8> = yl.iter().copied().filter(|c| !t.contains(c)).collect();
+    let tv: Vec<u8> = t.iter().chain(&v).copied().collect();
+    let s = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
+    let (xs, ys, tvs) = (s(&ins[x]), s(yl), s(&tv));
+    let (xm, to_x, to_m) = match m {
+        Some(k) => {
+            let ms = s(&ins[k]);
+            (
+                format!("{xs},{ms}->{tvs}"),
+                format!("{tvs},{ms}->{xs}"),
+                format!("{xs},{tvs}->{ms}"),
+            )
+        }
+        None => (
+            format!("{xs}->{tvs}"),
+            format!("{tvs}->{xs}"),
+            String::new(),
+        ),
+    };
+    let tv_dims = letter_dims(&tv, &ins, dims);
+    Ok(TermPlan {
+        x,
+        y,
+        m,
+        xm,
+        to_y: format!("{tvs}->{ys}"),
+        from_y: format!("{ys}->{tvs}"),
+        to_x,
+        to_m,
+        t: letter_dims(&t, &ins, dims).iter().product(),
+        v: letter_dims(&v, &ins, dims).iter().product(),
+        tv: tv_dims,
+    })
+}
+
+/// The doubles of scratch [`term_adjoint`] takes for any operand of
+/// `spec`.
+fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
+    let plan = term_plan(spec, dims)?;
+    let tv = &plan.tv[..];
+    let x_dims = [dims[plan.x], plan.m.map_or(dims[plan.x], |k| dims[k])];
+    let x_dims = &x_dims[..1 + usize::from(plan.m.is_some())];
+    let mut work = einsum_scratch(&plan.xm, x_dims, tv)?
+        .max(einsum_scratch(&plan.to_y, &[tv], dims[plan.y])?)
+        .max(einsum_scratch(&plan.from_y, &[dims[plan.y]], tv)?);
+    if let Some(m) = plan.m {
+        work = work
+            .max(einsum_scratch(&plan.to_x, &[tv, dims[m]], dims[plan.x])?)
+            .max(einsum_scratch(&plan.to_m, &[dims[plan.x], tv], dims[m])?);
+    } else {
+        work = work.max(einsum_scratch(&plan.to_x, &[tv], dims[plan.x])?);
+    }
+    Ok(2 * plan.t * plan.v + work)
+}
+
+/// `bar += alpha ∂/∂A_k ⟨p, spec(A)⟩` for a table term `spec`
+/// (`quadratic`'s, the module's "The einsum's adjoint"), `p` the bar on
+/// its table. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` for a string of another shape, extents past the BLAS's
+/// 32-bit dispatch, or `scratch` under [`term_adjoint_scratch`]'s;
+/// `Unsupported` for a trace in Y; an einsum's or the gemm's failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the term, its operand, the bars and the scratch"
+)]
+#[track_caller]
+fn term_adjoint(
+    gpu: &GpuResources,
+    spec: &str,
+    operands: &[(Part<'_, f64>, &[usize])],
+    k: usize,
+    bar: &mut impl DeviceSliceMut<f64>,
+    p: Part<'_, f64>,
+    alpha: f64,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let dims: Vec<&[usize]> = operands.iter().map(|o| o.1).collect();
+    let plan = term_plan(spec, &dims)?;
+    let need = term_adjoint_scratch(spec, &dims)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "nevpt2 {spec} adjoint: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
+    let (t, v) = (plan.t, plan.v);
+    if t == 0 || v == 0 {
+        return Ok(());
+    }
+    let (t32, v32) = (dispatch("a table", t)?, dispatch("an inner extent", v)?);
+    let tv = &plan.tv[..];
+    let (mut a, mut rest) = split_at_mut(scratch, t * v);
+    let (mut b, mut work) = split_at_mut(&mut rest, t * v);
+    // dst[t, :] = alpha p[t] src[t, :]: 1 × v products over t.
+    let scale = |src: Part<'_, f64>, dst: &mut PartMut<'_, f64>| {
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            1,
+            v32,
+            1,
+            alpha,
+            &p,
+            1,
+            1,
+            &src,
+            1,
+            i64::from(v32),
+            0.0,
+            dst,
+            1,
+            i64::from(v32),
+            t32,
+        )
+    };
+    let (x, y) = (operands[plan.x], operands[plan.y]);
+    if k == plan.y {
+        gpu.stream().zero(&mut a)?;
+        let pair = [x, plan.m.map_or(x, |m| operands[m])];
+        let xm = &pair[..1 + usize::from(plan.m.is_some())];
+        einsum(gpu, &plan.xm, xm, None, 1.0, (&mut a, tv), &mut work)?;
+        scale(part(&a, 0, t * v), &mut b)?;
+        let zp = (part(&b, 0, t * v), tv);
+        return einsum(gpu, &plan.to_y, &[zp], None, 1.0, (bar, y.1), &mut work);
+    }
+    gpu.stream().zero(&mut a)?;
+    einsum(gpu, &plan.from_y, &[y], None, 1.0, (&mut a, tv), &mut work)?;
+    scale(part(&a, 0, t * v), &mut b)?;
+    let yp = (part(&b, 0, t * v), tv);
+    match plan.m {
+        Some(m) if k == plan.x => einsum(
+            gpu,
+            &plan.to_x,
+            &[yp, operands[m]],
+            None,
+            1.0,
+            (bar, x.1),
+            &mut work,
+        ),
+        Some(m) if k == m => einsum(
+            gpu,
+            &plan.to_m,
+            &[x, yp],
+            None,
+            1.0,
+            (bar, operands[m].1),
+            &mut work,
+        ),
+        None if k == plan.x => einsum(gpu, &plan.to_x, &[yp], None, 1.0, (bar, x.1), &mut work),
+        _ => Err(Error::config(format!(
+            "nevpt2 {spec} adjoint: no operand {k}"
+        ))),
+    }
+}

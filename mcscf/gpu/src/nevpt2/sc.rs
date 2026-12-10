@@ -99,7 +99,7 @@ use crate::OP_N;
 
 /// PySCF's `NUMERICAL_ZERO`: a perturber whose norm is at most this is
 /// dropped, and a one-function class whose ⟨Y, Y⟩ is falls back to it.
-const NUMERICAL_ZERO: f64 = 1e-14;
+pub(super) const NUMERICAL_ZERO: f64 = 1e-14;
 
 /// One state's arrays the classes read, each dense row-major on gpu0 but
 /// the orbital energies, which the host finish reads: `n_act` active,
@@ -286,7 +286,7 @@ pub fn class_energies_scratch(counts: &Counts, batch: Batch) -> Result<(usize, u
 }
 
 /// Whether the class has a perturber over these counts.
-fn walked(class: Class, c: &Counts) -> bool {
+pub(super) fn walked(class: Class, c: &Counts) -> bool {
     match class {
         Class::Sijrs | Class::Sijr | Class::Srsi | Class::Sir => c.core > 0 && c.virt > 0,
         Class::Srs | Class::Sr => c.virt > 0,
@@ -295,7 +295,7 @@ fn walked(class: Class, c: &Counts) -> bool {
 }
 
 /// The slab block, and its walk's slabs, of a class.
-fn slabs(class: Class) -> &'static [ExtBlock] {
+pub(super) fn slabs(class: Class) -> &'static [ExtBlock] {
     match class {
         Class::Sr => &[ExtBlock::Sr],
         Class::Si => &[ExtBlock::Si],
@@ -309,13 +309,13 @@ fn slabs(class: Class) -> &'static [ExtBlock] {
 }
 
 /// The extent of a class's batch axis.
-fn extent(class: Class, counts: &Counts) -> usize {
+pub(super) fn extent(class: Class, counts: &Counts) -> usize {
     let first = slabs(class)[0];
     first.shape(counts)[first.batch_axis()]
 }
 
 /// A slab's extents over a batch of `nb`.
-fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
+pub(super) fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
     let mut shape = block.shape(counts);
     shape[block.batch_axis()] = nb;
     shape
@@ -323,7 +323,7 @@ fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
 
 /// What a table term reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Src {
+pub(super) enum Src {
     /// The class's slab of this index among its [`slabs`].
     Slab(usize),
     /// The batch's `h1e_v`.
@@ -340,11 +340,11 @@ use Src::{Dm1, Dm2, Dm3, H1eV, Made, Slab};
 
 /// A table's term: the C++'s string, its scale and its operands in the
 /// string's order.
-type Term = (&'static str, f64, &'static [Src]);
+pub(super) type Term = (&'static str, f64, &'static [Src]);
 
 /// The intermediates a class builds, in order, each held through its
 /// walk.
-fn builds(class: Class) -> &'static [Intermediate] {
+pub(super) fn builds(class: Class) -> &'static [Intermediate] {
     match class {
         Class::Sr => &[I::A16, I::H1eSr, I::A17, I::A19],
         Class::Si => &[I::A22, I::A23, I::A25, I::Dm3H, I::Dm2H, I::Hdm1],
@@ -377,7 +377,7 @@ fn reads_state(srcs: &[Src]) -> bool {
 }
 
 /// The norm table's terms.
-fn norm_terms(class: Class) -> &'static [Term] {
+pub(super) fn norm_terms(class: Class) -> &'static [Term] {
     const S0: Src = Slab(0);
     const S1: Src = Slab(1);
     match class {
@@ -417,7 +417,7 @@ fn norm_terms(class: Class) -> &'static [Term] {
 }
 
 /// H's terms.
-fn h_terms(class: Class) -> &'static [Term] {
+pub(super) fn h_terms(class: Class) -> &'static [Term] {
     const S0: Src = Slab(0);
     const S1: Src = Slab(1);
     match class {
@@ -463,7 +463,7 @@ fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
 }
 
 /// A source's extents at a batch of `nb`.
-fn src_dims(class: Class, c: &Counts, nb: usize, src: Src) -> Vec<usize> {
+pub(super) fn src_dims(class: Class, c: &Counts, nb: usize, src: Src) -> Vec<usize> {
     let n = c.act;
     match src {
         Slab(k) => slab_dims(slabs(class)[k], c, nb).to_vec(),
@@ -477,7 +477,7 @@ fn src_dims(class: Class, c: &Counts, nb: usize, src: Src) -> Vec<usize> {
 
 /// The values a table holds per step at a batch of `nb` (Srsi's tables
 /// are whole, beside its walk: none).
-fn table_count(class: Class, c: &Counts, nb: usize) -> usize {
+pub(super) fn table_count(class: Class, c: &Counts, nb: usize) -> usize {
     match class {
         Class::Sijr => nb * c.core * c.core,
         Class::Srsi | Class::Sijrs => 0,
@@ -489,7 +489,7 @@ fn table_count(class: Class, c: &Counts, nb: usize) -> usize {
 }
 
 /// Srsi's whole tables' values, each.
-fn whole_count(class: Class, c: &Counts) -> usize {
+pub(super) fn whole_count(class: Class, c: &Counts) -> usize {
     if class == Class::Srsi {
         c.virt * c.virt * c.core
     } else {
@@ -499,7 +499,7 @@ fn whole_count(class: Class, c: &Counts) -> usize {
 
 /// The intermediates a one-function class's η reads: its metric (the
 /// norm's M) and its Dyall block (H's).
-fn one_function(class: Class) -> Option<(Intermediate, Intermediate)> {
+pub(super) fn one_function(class: Class) -> Option<(Intermediate, Intermediate)> {
     match class {
         Class::Srs => Some((I::Rm2, I::A7)),
         Class::Sij => Some((I::Hdm2, I::A9)),
