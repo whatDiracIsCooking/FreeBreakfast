@@ -284,6 +284,17 @@ mod tests {
         );
     }
 
+    /// Two converged weights that agree are refused `Unsupported`, naming
+    /// the pair; three distinct ones are not.
+    #[test]
+    fn two_weights_alike_are_refused_naming_the_pair() {
+        refused(&[0.5, 0.3, 0.2], 3.0).expect("distinct");
+        let error = refused(&[0.4, 0.2, 0.4], 3.0).expect_err("alike");
+        println!("{error}");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(error.message.contains("roots 0 and 2"), "{error}");
+    }
+
     /// Every root's stacks where the cap holds them, one root's walked
     /// where it holds those alone, and past that refused `Unsupported`.
     #[test]
