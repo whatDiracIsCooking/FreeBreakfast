@@ -14,10 +14,14 @@
 //!   `Unsupported` naming the key: a dynamically weighted root has no
 //!   Hessian yet.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
-//!   steps after `casscf`, and none of the DF-RHF Hessian's; beside it a
-//!   `[casscf]` of two roots or with `dynamic_weights_beta` is refused at
-//!   setup `Unsupported` naming the key, `[hessian]`'s `load` and `write`
-//!   `InvalidConfig` naming `[casscf_hessian]`.
+//!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
+//!   state average at distinct weights `casscf_response` too.
+//! - Refused, each naming what it found: at setup, beside `[hessian]`, a
+//!   `[casscf]` with two equal weights or with `dynamic_weights_beta`,
+//!   `Unsupported` naming the key; `[hessian]`'s `load` and `write`,
+//!   `InvalidConfig` naming `[casscf_hessian]`; a `[hessian] root` past
+//!   the last root, other than `[gradient] root` beside it, or beside
+//!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key.
 
 mod common;
 
@@ -124,10 +128,21 @@ fn a_state_averages_root_budgets_and_a_dynamic_one_is_refused() {
 /// and the further tables `more`, planned through [`plan`] and budgeted
 /// dry.
 fn planned(casscf: &str, more: &str) -> Result<Plan<MainBus>> {
+    planned_from(&planned_text(casscf, more))
+}
+
+/// [`planned`]'s tables: water's CAS(4,4) at `casscf`, `[hessian]` at
+/// `more`.
+fn planned_text(casscf: &str, more: &str) -> String {
+    format!("[casscf]\nncas = 4\nnelecas = 4\n{casscf}[hessian]\n{more}")
+}
+
+/// Water in cc-pVDZ over cc-pVDZ-JKFIT with the tables `tables`, planned
+/// through [`plan`] and budgeted dry.
+fn planned_from(tables: &str) -> Result<Plan<MainBus>> {
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 4\nnelecas = 4\n{casscf}\
-         [hessian]\n{more}"
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{tables}"
     );
     let mut config = Config::parse(&text, &common::geometry(""))?;
     config.output = None;
@@ -151,36 +166,67 @@ fn hessian_beside_casscf_plans_the_three_steps() {
     ] {
         assert!(names.contains(&step), "{step} is planned: {names:?}");
     }
-    for step in ["df_hessian", "hessian_response", "hessian", "df_gradient"] {
+    for step in [
+        "df_hessian",
+        "hessian_response",
+        "hessian",
+        "df_gradient",
+        "casscf_response",
+    ] {
         assert!(!names.contains(&step), "{step} is not: {names:?}");
+    }
+    let plan = planned("nroots = 2\nweights = [0.7, 0.3]\n", "root = 1\n").expect("the plan");
+    let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+    println!("{names:?}");
+    for step in ["casscf_response", "casscf_hessian"] {
+        assert!(names.contains(&step), "{step} is planned: {names:?}");
     }
 }
 
 /// The refusals of the module's list, each by its kind and what it names.
 #[test]
-fn a_state_average_or_misplaced_files_beside_hessian_are_refused() {
-    for (casscf, more, kind, names) in [
+fn the_refusals_beside_hessian_name_what_they_found() {
+    let distinct = "nroots = 2\nweights = [0.7, 0.3]\n";
+    let sa = format!("[casscf]\nncas = 4\nnelecas = 4\n{distinct}");
+    for (tables, kind, names) in [
         (
-            "nroots = 2\n",
-            "",
+            planned_text("nroots = 2\n", ""),
             ErrorKind::Unsupported,
-            "[casscf] nroots = 2",
+            "[casscf] weights = [0.5, 0.5]",
         ),
         (
-            "dynamic_weights_beta = 3.0\n",
-            "",
+            planned_text("nroots = 3\nweights = [0.4, 0.4, 0.2]\n", ""),
+            ErrorKind::Unsupported,
+            "roots 0 and 1 are weighted alike",
+        ),
+        (
+            planned_text("nroots = 2\ndynamic_weights_beta = 3.0\n", ""),
             ErrorKind::Unsupported,
             "[casscf] dynamic_weights_beta = 3",
         ),
         (
-            "",
-            "write = true\n",
+            planned_text("", "write = true\n"),
             ErrorKind::InvalidConfig,
             "[casscf_hessian]",
         ),
+        (
+            planned_text(distinct, "root = 2\n"),
+            ErrorKind::InvalidConfig,
+            "[hessian] root = 2: past the last",
+        ),
+        (
+            format!("{sa}[gradient]\nroot = 0\n[hessian]\nroot = 1\n"),
+            ErrorKind::InvalidConfig,
+            "[hessian] root = 1 beside [gradient] root = 0",
+        ),
+        (
+            "[scf]\n[hessian]\nroot = 1\n".to_owned(),
+            ErrorKind::InvalidConfig,
+            "[hessian] root = 1: a root is the CASSCF's",
+        ),
     ] {
-        let Err(error) = planned(casscf, more) else {
-            panic!("{casscf}{more} is refused");
+        let Err(error) = planned_from(&tables) else {
+            panic!("{tables} is refused");
         };
         println!("{error}");
         assert_eq!(error.kind, kind, "{error}");

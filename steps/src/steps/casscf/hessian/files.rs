@@ -205,9 +205,17 @@ pub(super) fn response_files(
     files
 }
 
-/// The three parts by name, in the order [`CasscfHessianOutput::terms`]
-/// holds them: `hessian.json`'s `terms` keys.
+/// One root's three parts by name, in the order
+/// [`CasscfHessianOutput::terms`] holds them: `hessian.json`'s `terms`
+/// keys.
 pub(super) const TERMS: [&str; 3] = ["explicit", "connection", "response"];
+
+/// A state average's root's four parts by name, in the order
+/// [`CasscfHessianOutput::terms`] holds them: E_xy at the Lagrangian, its
+/// z part folded in (the explicit pass takes root I's densities and z's in
+/// one call, so the z part has no piece of its own), then the response's
+/// three ([`super::sa_response`]'s): `hessian.json`'s `terms` keys.
+pub(super) const SA_TERMS: [&str; 4] = ["exy", "lxlambda_lambda", "root_hessian", "third"];
 
 /// `hessian.json`'s name.
 const TOTAL_RECORD: &str = "hessian.json";
@@ -215,11 +223,20 @@ const TOTAL_RECORD: &str = "hessian.json";
 const FILE: &str = "hessian.npy";
 
 /// The CASSCF Hessian of one root on the host and what the run found of
-/// it: its parts under `[hessian] terms`, its checks, the CP columns'
-/// record and the frequencies.
+/// it: its parts under `[hessian] terms`, its checks, the root and the
+/// weights, of a state average z's record, the CP columns' record and the
+/// frequencies.
 pub struct CasscfHessianOutput {
     pub(super) total: HeapSlab<f64>,
     pub(super) terms: Option<HeapSlab<f64>>,
+    /// The parts' names, [`TERMS`] of one root, [`SA_TERMS`] of a state
+    /// average's.
+    pub(super) names: &'static [&'static str],
+    pub(super) root: usize,
+    pub(super) weights: HeapSlab<f64>,
+    /// `casscf_response`'s largest true residual and its products, all of
+    /// them; none for one root.
+    pub(super) z: Option<(f64, usize)>,
     pub(super) frequencies: HeapSlab<f64>,
     pub(super) modes: usize,
     pub(super) projected: f64,
@@ -241,15 +258,34 @@ impl CasscfHessianOutput {
     }
 
     /// Under `[hessian] terms`, each part by its name, as summed, before
-    /// symmetrizing: `explicit` (the one-electron, nuclear, three-center,
-    /// metric and the three cross terms of E_xy), `connection` (E_xy's
-    /// connection terms, `−Σ W S^xy` among them) and `response`
-    /// (E_xλ λ^y); none without.
+    /// symmetrizing; none without. Of one root, summing to the total:
+    /// `explicit` (the one-electron, nuclear, three-center, metric and the
+    /// three cross terms of E_xy), `connection` (E_xy's connection terms,
+    /// `−Σ W S^xy` among them) and `response` (E_xλ λ^y). Of a state
+    /// average's root: `exy` (E_xy at the Lagrangian, z's part folded in),
+    /// `lxlambda_lambda` (L_xλ λ^y, which the total takes with its
+    /// transpose), `root_hessian` (λ^x · ∇²E_I λ^y) and `third` (λ^x ·
+    /// T(·, λ^y, z)).
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = self.total.len().max(1);
+        let names = self.names;
         self.terms
             .iter()
-            .flat_map(move |t| TERMS.into_iter().zip(t.chunks_exact(len)))
+            .flat_map(move |t| names.iter().copied().zip(t.chunks_exact(len)))
+    }
+
+    /// The root, 0-based, and `[casscf]`'s weights.
+    #[must_use]
+    pub fn root(&self) -> (usize, &[f64]) {
+        (self.root, &self.weights)
+    }
+
+    /// Of a state average's root, `casscf_response`'s largest true
+    /// residual `‖H̃ z_o + g_I‖` and its products of H̃, all of them; none
+    /// for one root.
+    #[must_use]
+    pub fn z(&self) -> Option<(f64, usize)> {
+        self.z
     }
 
     /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
@@ -288,6 +324,15 @@ struct TotalRecord {
     energy: f64,
     gradient_norm: f64,
     root: usize,
+    weights: Vec<f64>,
+    z: Option<ZRecord>,
+}
+
+/// `hessian.json`'s `z`, a state average's.
+#[derive(Deserialize)]
+struct ZRecord {
+    residual: f64,
+    products: usize,
 }
 
 /// `hessian.json` and `hessian.npy` (`casscf_hessian`'s module doc's "Its
@@ -298,15 +343,21 @@ pub(super) fn total_files(dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
     Vec::from([
         File::<CasscfHessianOutput>::record(TOTAL_RECORD, record, |out, _, record| {
             let r: TotalRecord = read_back::<CasscfHessianStep, _>(TOTAL_RECORD, record)?;
-            if r.root != 0 {
+            if r.root != out.root || r.weights.len() != out.weights.len() {
                 return Err(Error::config(format!(
-                    "[{}] load = true: '{TOTAL_RECORD}' is root {}, not the single root 0",
+                    "[{}] load = true: '{TOTAL_RECORD}' is root {} of {} roots, not [hessian] \
+                     root = {} of [casscf]'s {}",
                     CasscfHessianStep::TABLE,
-                    r.root
+                    r.root,
+                    r.weights.len(),
+                    out.root,
+                    out.weights.len()
                 )));
             }
             (out.asymmetry, out.sum_rule) = (r.asymmetry, r.sum_rule);
             (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
+            out.weights.copy_from_slice(&r.weights);
+            out.z = r.z.map(|z| (z.residual, z.products));
             Ok(())
         }),
         File::host(FILE, Vec::from([x, x]), false, total),
@@ -322,10 +373,14 @@ fn record(out: &CasscfHessianOutput, shared: &Shared) -> Value {
         "sum_rule": out.sum_rule,
         "energy": out.energy,
         "gradient_norm": out.gradient_norm,
-        "root": 0,
+        "root": out.root,
+        "weights": out.weights.to_vec(),
         "cp": { "products": products, "residual": residual, "rho": rho },
         "frequencies": out.frequencies(),
     });
+    if let Some((residual, products)) = out.z {
+        record["z"] = json!({ "products": products, "residual": residual });
+    }
     if out.terms.is_some() {
         record["terms"] = out
             .terms()

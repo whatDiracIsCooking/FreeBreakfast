@@ -95,9 +95,12 @@
 //! CASSCF Hessian's first step (`docs/casscf_hessian.md`, "Steps");
 //! `casscf_hessian_response` reads `eri`, `core_hamiltonian`, `casscf`
 //! and `casscf_df_hessian`, and `casscf_hessian` reads `casscf`,
-//! `casscf_df_hessian` and `casscf_hessian_response`. `[casscf]` with
-//! `[hessian]` plans the three after `casscf` and `hessian_shell`, and
-//! not the DF-RHF Hessian's steps.
+//! `casscf_df_hessian` and `casscf_hessian_response`, and of a state
+//! average `casscf_response`, an optional read of the three. `[casscf]`
+//! with `[hessian]` plans the three after `casscf` and `hessian_shell`,
+//! beside a `[casscf]` of more than one root `casscf_response` before
+//! them, which `casscf_df_hessian` requests, and not the DF-RHF Hessian's
+//! steps.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
@@ -144,7 +147,7 @@
 //! | [`CasscfGradientStep`] | host | none | the gradient, `n_atom × 3`, and under `[gradient] terms` its five terms; the root's energy and the CASSCF's ‖g‖ | none |
 //! | [`CasscfDfHessianStep`] | every GPU, over the [`EriManager`], its densities and the derivative's walk on gpu0 | the [`EriManager`]'s, every GPU's | E_xy's seven device pieces, `3 n_atom × 3 n_atom` each, W_PQ, D and W, and the first-order stacks F^\[x\], the orbital and CI right-hand sides and H̃^x, on the host; the store and its partner, `n_aux × n_occ²` each, on the heap | [`fb_mcscf::hessian_explicit::Spans`]' on every GPU; on gpu0 past them [`fb_mcscf::exy::Spans`]' and [`fb_mcscf::derivative::Spans`]', the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, M¹, the strings and a sigma's tables; pinned, the strings' staging, the half-transform's slab, the host ends of γ, Γ and M¹, S^x of every coordinate and a run's h^x |
 //! | [`CasscfHessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | λ^x, the packed pairs and `dim` a coordinate, the response, `3 n_atom × 3 n_atom`, each column's products and unreduced residual and the probe's ρ, on the host | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, then [`fb_mcscf::relaxed_hessian::Response`]'s and [`fb_mcscf::zvector::BlockSpans`]' for a batch of columns, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
-//! | [`CasscfHessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root's energy and ‖g‖, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
+//! | [`CasscfHessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CasscfNacStep`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; the pair's energies and the Z-vector's residual and products | none |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |

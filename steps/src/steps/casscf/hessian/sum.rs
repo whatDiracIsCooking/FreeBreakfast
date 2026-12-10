@@ -8,12 +8,13 @@
 //! planned: `hessian.npy`, the symmetrized total, symmetric, so its
 //! Fortran order is its rows', and `hessian.json`, as the DF-RHF
 //! Hessian's (`docs/hessian.md`, "What a run writes"), whose `asymmetry`,
-//! `sum_rule`, `energy` (the root's), `gradient_norm` (the CASSCF's ‖g‖)
-//! and `root` a load reads, and whose `cp` (the CP columns' `products`,
-//! all of them, largest unreduced `residual` and the probe's `rho`),
-//! `frequencies` and `terms` are a report's: a loaded step runs the
-//! harmonic analysis again on the total it read. A load beside `[hessian]
-//! terms` is refused at setup.
+//! `sum_rule`, `energy` (the root's), `gradient_norm` (the CASSCF's ‖g‖),
+//! `root`, `weights` and, of a state average, `z` (`casscf_response`'s
+//! `products`, all of them, and largest true `residual`) a load reads, and
+//! whose `cp` (the CP columns' `products`, all of them, largest unreduced
+//! `residual` and the probe's `rho`), `frequencies` and `terms` are a
+//! report's: a loaded step runs the harmonic analysis again on the total
+//! it read. A load beside `[hessian] terms` is refused at setup.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
@@ -27,25 +28,31 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianOutput;
-use super::files::{TERMS, total_files};
+use super::files::{SA_TERMS, TERMS, total_files};
 use super::response::CasscfHessianResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
+use crate::steps::casscf::gradient::root;
 use crate::steps::hessian::sum::HessianStep;
 use crate::steps::hessian::{harmonic_layout, sum_rule};
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
 /// The `casscf_hessian` step: a host step and gpu0's eigensolve under its
-/// lock (`docs/casscf_hessian.md`, "The state-specific Hessian"):
+/// lock (`docs/casscf_hessian.md`, "The state-specific Hessian", "The
+/// state-averaged Hessian"):
 ///
 /// ```text
-/// d²E/dx dy = E_xy + E_xλ λ^y
+/// d²E/dx dy   = E_xy + E_xλ λ^y                                one root
+/// d²E_I/dx dy = L_xy + L_xλ λ^y + λ^xᵀ L_λy + λ^xᵀ L_λλ λ^y    a state average's root I
 /// ```
 ///
-/// E_xy `casscf_df_hessian`'s device pieces and, on the host pool,
-/// `Σ D (T + V)^xy`, `−Σ W S^xy`, `Σ W_PQ (P|Q)^xy` and V_nn^xy; E_xλ λ^y
-/// `casscf_hessian_response`'s; each `3 n_atom × 3 n_atom` at
+/// E_xy (of a state average's root L_xy, E_xy at the Lagrangian with z's
+/// part folded in) `casscf_df_hessian`'s device pieces and, on the host
+/// pool, `Σ D (T + V)^xy`, `−Σ W S^xy`, `Σ W_PQ (P|Q)^xy` and V_nn^xy at
+/// its D, W and W_PQ; the response `casscf_hessian_response`'s, E_xλ λ^y
+/// or the root's three terms summed; each `3 n_atom × 3 n_atom` at
 /// `x 3 n_atom + y`, `x = 3 A + k`, in hartree/bohr². The step sums them, takes the
 /// sum's asymmetry `max |H − Hᵀ|`, keeps its symmetrized form, each
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
@@ -58,7 +65,12 @@ pub struct CasscfHessianStep;
 impl Step<MainBus> for CasscfHessianStep {
     const NAME: &'static str = "casscf_hessian";
     type Output = CasscfHessianOutput;
-    type Reads = (CasscfStep, CasscfDfHessianStep, CasscfHessianResponseStep);
+    type Reads = (
+        CasscfStep,
+        Option<CasscfResponseStep>,
+        CasscfDfHessianStep,
+        CasscfHessianResponseStep,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CasscfHessianOutput> {
@@ -70,8 +82,9 @@ impl Step<MainBus> for CasscfHessianStep {
     }
 
     /// The harmonic analysis's scratch on gpu0 (syevd's work at order
-    /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies and,
-    /// under `[hessian] terms`, the three parts on the heap.
+    /// `3 n_atom`) and gpu0's lock; the Hessian, the frequencies, the
+    /// weights and, under `[hessian] terms`, the parts (three of one root,
+    /// four of a state average's) on the heap.
     ///
     /// # Errors
     /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
@@ -86,6 +99,8 @@ impl Step<MainBus> for CasscfHessianStep {
             )));
         }
         let x = 3 * shared.dims.n_atom;
+        let roots = shared.options::<CasscfStep>().nroots;
+        let names: &[&str] = if roots > 1 { &SA_TERMS } else { &TERMS };
         let lwork = shared.syevd_lwork(budget, x)?;
         let (device, pinned, _) = harmonic_layout(&shared.dims, lwork);
         budget.scratch(GPU0, Kind::Device, device.bytes());
@@ -93,7 +108,11 @@ impl Step<MainBus> for CasscfHessianStep {
         budget.locks([LockId::Gpu(GPU0)]);
         Ok(CasscfHessianOutput {
             total: budget.heap(x * x),
-            terms: terms.then(|| budget.heap(TERMS.len() * x * x)),
+            terms: terms.then(|| budget.heap(names.len() * x * x)),
+            names,
+            root: root(&shared.config),
+            weights: budget.heap(roots),
+            z: None,
             frequencies: budget.heap(x),
             modes: 0,
             projected: 0.0,
@@ -119,8 +138,10 @@ impl Step<MainBus> for CasscfHessianStep {
     ) -> Status {
         sum_parts(out, view)?;
         let casscf = view.read(CasscfStep);
-        out.energy = casscf.energies().first().copied().unwrap_or(f64::NAN);
+        out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
         out.gradient_norm = casscf.gradient_norm();
+        out.weights.copy_from_slice(casscf.weights());
+        out.z = view.read_optional(CasscfResponseStep).map(|z| z.report());
         analyse(out, view, held, scratch)
     }
 
@@ -181,7 +202,10 @@ fn analyse(
 
 /// The parts' sum into `out`, the parts under `[hessian] terms`, its
 /// asymmetry, its symmetrized form and its sum rule: the step's work
-/// before the harmonic analysis.
+/// before the harmonic analysis. The total is E_xy and the response,
+/// `casscf_hessian_response`'s whole of a state average's root too; the
+/// parts are one root's three, or a state average's E_xy and the
+/// response's three terms by name.
 ///
 /// # Errors
 /// `InvalidConfig` with no `[eri]`.
@@ -239,10 +263,18 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
     for (i, h) in out.total.iter_mut().enumerate() {
         *h = (0..TERMS.len()).map(|t| part(t, i)).sum();
     }
+    // A state average's parts by name: E_xy's two, then the response's.
+    let names = out.names;
+    let response_terms: Vec<(&str, &[f64])> = response.terms().collect();
+    let named = |t: usize, i: usize| match names[t] {
+        "explicit" | "connection" | "response" => part(t, i),
+        "exy" => part(0, i) + part(1, i),
+        name => (response_terms.iter().find(|(n, _)| *n == name)).map_or(0.0, |(_, p)| p[i]),
+    };
     if let Some(terms) = out.terms.as_mut() {
         for (t, term) in terms.chunks_exact_mut(x * x).enumerate() {
             for (i, v) in term.iter_mut().enumerate() {
-                *v = part(t, i);
+                *v = named(t, i);
             }
         }
     }
@@ -275,9 +307,10 @@ impl Entry for CasscfHessianStep {
         let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
         let modes = out.frequencies();
         Vec::from([format!(
-            "casscf_hessian: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, sum rule \
-             {:.2e} at |g| = {:.1e}; {} frequencies, {:.2} to {:.2} cm⁻¹, the rigid motions' \
-             eigenvalues {:.1e} of the largest",
+            "casscf_hessian: root {}: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, \
+             sum rule {:.2e} at |g| = {:.1e}; {} frequencies, {:.2} to {:.2} cm⁻¹, the rigid \
+             motions' eigenvalues {:.1e} of the largest",
+            out.root,
             out.asymmetry,
             out.sum_rule,
             out.gradient_norm,

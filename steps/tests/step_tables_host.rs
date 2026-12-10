@@ -630,6 +630,13 @@ fn a_run_is_its_tables() {
             "casscf_sa_gradient",
             format!("{scf} casscf casscf_response casscf_df_gradient casscf_gradient"),
         ),
+        (
+            "casscf_sa_hessian",
+            format!(
+                "{scf} hessian_shell casscf casscf_response casscf_df_hessian \
+                 casscf_hessian_response casscf_hessian"
+            ),
+        ),
         ("ccsd", format!("{scf} mo_store ccsd")),
         (
             "ccsd_gradient",

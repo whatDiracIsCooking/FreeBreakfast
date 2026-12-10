@@ -35,9 +35,9 @@
 //!   Its round trip: a second run loads the CASSCF and the three steps
 //!   from the first's files, and the loaded response's and Hessian's
 //!   `Output`s are the writer's bitwise.
-//! - **A state average's root**, `casscf_df_hessian` at (0.7, 0.3) and
-//!   (0.5, 0.3, 0.2) in a plan built by hand with `casscf_response`, its
-//!   root `[gradient] root`'s and no `[hessian]`: E_xy at the Lagrangian,
+//! - **A state average's root**, at (0.7, 0.3) and (0.5, 0.3, 0.2),
+//!   `[hessian] root` beside `[casscf]` through `plan`, which plans
+//!   `casscf_response`: `casscf_df_hessian`'s E_xy at the Lagrangian,
 //!   z's part folded into the explicit pass, with the host's terms at its
 //!   D, W and W_PQ, against the fixture's `exy + exy_z` within 1e-7
 //!   hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bar); F^\[x\] at the
@@ -53,7 +53,12 @@
 //!   largest, and the root's three response terms against `lxl_lambda`,
 //!   `root_hessian_lambda` and `third` within 1e-7 hartree/bohr²
 //!   (`df_sacasscf_hessian_gpu.cpp`'s bars), the unreduced residuals
-//!   printed. One root of each average is the fast tier's, the rest slow.
+//!   printed. Then `casscf_hessian`: the total against the fixture's
+//!   `hessian` and each written part (`exy` against `exy + exy_z`,
+//!   `lxlambda_lambda`, `root_hessian`, `third`) against its array within
+//!   1e-7 hartree/bohr², the asymmetry under 1e-8, the sum rule under 1e-7
+//!   and z's true residual under the response tolerance. One root of each
+//!   average is the fast tier's, the rest slow.
 //! - **H₂CO's H·d**, slow: the state-specific CAS(4,3) from the file's
 //!   orbitals and CI, against the committed difference of PySCF's
 //!   gradient within twice its recorded error estimate plus 1e-7, the two
@@ -84,9 +89,9 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
-    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus,
-    MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config,
+    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
+    OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// E_xy against the fixture's, hartree/bohr².
@@ -593,9 +598,8 @@ fn fixture_array(arrays: &serde_json::Value, key: &str) -> Vec<f64> {
 }
 
 /// The state average `case`'s config for its root `root`: the CASSCF from
-/// the fixture's orbitals and CI at its weights, `casscf_response`'s root
-/// `[gradient] root`'s, no `[hessian]` (which setup refuses beside a
-/// state average until the sum is built).
+/// the fixture's orbitals and CI at its weights, `[hessian] root` the
+/// root, with its terms.
 // FULL CHAIN: the fixture's stretched water has no committed run directory;
 // its CASSCF starts from the fixture's orbitals and CI.
 fn sa_config(case: &serde_json::Value, root: usize) -> Config {
@@ -645,42 +649,25 @@ fn sa_config(case: &serde_json::Value, root: usize) -> Config {
         )
         .unwrap();
     config
-        .set_table("gradient", &format!("root = {root}\n"))
+        .set_table("hessian", &format!("root = {root}\nterms = true\n"))
         .unwrap();
     config
 }
 
-/// `case`'s root `root` through `casscf_df_hessian` and
-/// `casscf_hessian_response` in a plan by hand, its E_xy with its z part
-/// against `exy + exy_z`, its right-hand sides at the average's and the
-/// root's one-hot weights and F^\[x\], λ^x and the response terms against
-/// the fixture's.
+/// `case`'s root `root` through `plan` with `[hessian]`, every step: its
+/// E_xy with its z part against `exy + exy_z`, its right-hand sides at the
+/// average's and the root's one-hot weights and F^\[x\], λ^x and the
+/// response terms against the fixture's, and the total, its parts, its
+/// asymmetry and its sum rule.
 // FULL CHAIN: the fixture's stretched water has no committed run directory;
 // its CASSCF starts from the fixture's orbitals and CI.
 fn sa_root_matches_the_fixture(name: &str, root: usize) {
     let _card = common::hold_the_card();
     let case = sa_case(name);
-    let config = sa_config(&case, root);
-    let executor = Executor::new(config.resources.host_task_threads);
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(CasscfStep)
-        .add(CasscfResponseStep)
-        .add(HessianShellStep)
-        .add(CasscfDfHessianStep)
-        .add(CasscfHessianResponseStep);
-    let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("the setup");
-    // The run's record, which makes the output directory, is `run`'s.
-    std::fs::create_dir_all(bus.shared().config.output.as_ref().unwrap()).unwrap();
-    let plan = dag.build(bus).expect("the plan");
-    plan.budget(&executor).expect("the budget");
-    plan.execute(&executor).expect("the steps run");
+    let run = fb_steps::run(sa_config(&case, root), Backing::Real).expect("the run");
+    let plan = &run.plan;
+    let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
+    assert!(names.contains(&"casscf_response"), "planned: {names:?}");
     let shared = plan.bus().shared();
     let out = plan.output(CasscfDfHessianStep);
     let n3 = 3 * shared.dims.n_atom;
@@ -935,6 +922,62 @@ fn sa_root_matches_the_fixture(name: &str, root: usize) {
     for (term, off) in terms {
         assert!(off <= TERMS_BAR, "{term} is off by {off:e}");
     }
+    drop((out, response));
+
+    // `casscf_hessian`: the total and its parts by name against the
+    // fixture's, its asymmetry and its sum rule.
+    let hessian = plan.output(CasscfHessianStep);
+    assert_eq!(hessian.root(), (root, &weights[..]), "the root and weights");
+    let (z_residual, z_products) = hessian.z().expect("a state average's z record");
+    println!("{name} root {root}: z residual {z_residual:.2e}, {z_products} products");
+    assert!(
+        z_residual <= RESPONSE_TOLERANCE,
+        "z's residual {z_residual:e}"
+    );
+    let square =
+        |f: &[f64]| -> Vec<f64> { (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect() };
+    let mut parts = Vec::from([(
+        "total",
+        hessian.total(),
+        square(&fixture_array(arrays, "hessian")),
+    )]);
+    let fixture_parts = [
+        ("exy", want.clone()),
+        (
+            "lxlambda_lambda",
+            square(&fixture_array(arrays, "lxl_lambda")),
+        ),
+        (
+            "root_hessian",
+            square(&fixture_array(arrays, "root_hessian_lambda")),
+        ),
+        ("third", square(&fixture_array(arrays, "third"))),
+    ];
+    let written: Vec<(&str, &[f64])> = hessian.terms().collect();
+    assert_eq!(
+        written.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        fixture_parts.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        "the parts by name"
+    );
+    for ((term, got), (_, want)) in written.into_iter().zip(fixture_parts) {
+        parts.push((term, got, want));
+    }
+    for (what, got, want) in &parts {
+        let off = gap(got, want);
+        println!(
+            "{name} root {root}: {what} {off:.3e} of max {:.4e} hartree/bohr² (bar \
+             {TOTAL_BAR:.0e})",
+            largest(want)
+        );
+    }
+    let (asymmetry, sum_rule) = (hessian.asymmetry(), hessian.sum_rule());
+    println!("{name} root {root}: asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}");
+    for (what, got, want) in &parts {
+        let off = gap(got, want);
+        assert!(off <= TOTAL_BAR, "{what} is off by {off:e}");
+    }
+    assert!(asymmetry < ASYMMETRY_BAR, "asymmetry {asymmetry:e}");
+    assert!(sum_rule < SUM_RULE_BAR, "sum rule {sum_rule:e}");
 }
 
 /// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,

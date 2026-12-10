@@ -152,7 +152,7 @@ impl CasscfResponseOutput {
 
     /// The largest of [`Self::residuals`], NaN for none, and the sum of
     /// [`Self::products`]: what a gradient's or a coupling's record holds.
-    pub(super) fn report(&self) -> (f64, usize) {
+    pub(in crate::steps::casscf) fn report(&self) -> (f64, usize) {
         let residual = self.residuals.iter().fold(f64::NAN, |l, r| l.max(*r));
         (residual, self.products.iter().sum())
     }
