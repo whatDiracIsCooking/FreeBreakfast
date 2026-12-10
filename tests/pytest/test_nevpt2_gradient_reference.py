@@ -16,6 +16,15 @@ held to its schema, case list and error bars, its CASSCF gradient to the
 carried file's of the same case, and its README row (fast, the standard
 library alone); and the generator rerun against it (slow, the `tools`
 group).
+
+And qd_nevpt2_nac/, the QD-NEVPT2 coupling's references carried from the
+C++ tree (#3309): brute_force/'s differences of the whole coupling and of
+d^PT2 alone with the PT2 transition densities, and coupling/'s differences
+of h_PQ and of d^NEV + d^CAS. Each file held to its pinned bytes, its
+schema, its error bars and its phase rule; each case's reference energies
+(CASSCF roots and H_eff eigenvalues, SC and PC) to qd_nevpt2/'s goldens
+at 1e-7 hartree where #3272 carries the case, and to qd_nevpt2_gradient/'s
+same case, whose directions it differences along.
 """
 
 from __future__ import annotations
@@ -37,6 +46,7 @@ SS = DATA / "nevpt2_gradient"
 QD = DATA / "qd_nevpt2_gradient"
 HESSIAN = DATA / "nevpt2_hessian"
 QD_ENERGY = DATA / "qd_nevpt2"
+NAC = DATA / "qd_nevpt2_nac"
 FRAGMENTS = ROOT / "steps" / "tests" / "data" / "nevpt2_gradient"
 FD_REFERENCES = ROOT / "doc_check" / "tests" / "fd_references.rs"
 DATA_README = DATA / "README.md"
@@ -85,6 +95,22 @@ SHA256 = {
     "nevpt2_hessian/nh3_split_631g.json": "397b3aafdac22e97",
     "nevpt2_hessian/qd_nh3_c3v_631g_sa2.json": "c0249ad8f1af92eb",
     "nevpt2_hessian/qd_nh3_near_631g_sa2.json": "65f4dd58f03fc7c4",
+    "qd_nevpt2_nac/brute_force/h6_631g_sa2.json": "e4dad75db4fcd464",
+    "qd_nevpt2_nac/brute_force/h6_631g_sa2/pc_pt2_density.npy": "a98154abd3d14217",
+    "qd_nevpt2_nac/brute_force/h6_631g_sa2/sc_pt2_density.npy": "e9cac1914b64db3b",
+    "qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3.json": "7f00af559643f2bd",
+    "qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/pc_pt2_density.npy": (
+        "268afd45a0dd14f7"
+    ),
+    "qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/sc_pt2_density.npy": (
+        "7f0987027f124c57"
+    ),
+    "qd_nevpt2_nac/brute_force/h8_sto3g_sa3.json": "0c807bc640183d51",
+    "qd_nevpt2_nac/brute_force/h8_sto3g_sa3/pc_pt2_density.npy": "9ef3e0d27cd02347",
+    "qd_nevpt2_nac/brute_force/h8_sto3g_sa3/sc_pt2_density.npy": "09d492f677d93701",
+    "qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3.json": "6abe3005ffd98861",
+    "qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3_weighted.json": "3d42af21e309489e",
+    "qd_nevpt2_nac/coupling/h8_ring_sto3g_sa3.json": "9b388c099b30a0ba",
 }
 SS_CASES = ["h2o_skew_ccpvdz", "h2co_ccpvdz"]
 QD_CASES = [
@@ -152,6 +178,33 @@ HESSIAN_GENERATORS = {
     tuple(DEGENERATE_HESSIAN): "degenerate_pair_ladder.py",
 }
 HESSIAN_CASES = [*SS_HESSIAN, *QD_HESSIAN, *DEGENERATE_HESSIAN]
+# The coupling's carried cases (#3309), each with its qd_nevpt2/ case of the
+# same geometry, space and weights where #3272 carries one (None: the
+# weighted skew H2CO has none). Every case is qd_nevpt2_gradient/'s too.
+BRUTE_FORCE = {
+    "h6_631g_sa2": "h6_631g_sa2",
+    "h8_sto3g_sa3": "h8_sto3g_sa3_polished",
+    "h8_ring_sto3g_sa3": "h8_ring_sto3g_sa3_polished",
+}
+COUPLING = {
+    "h2co_skew_ccpvdz_sa3": "h2co_skew_ccpvdz_sa3",
+    "h2co_skew_ccpvdz_sa3_weighted": None,
+    "h8_ring_sto3g_sa3": "h8_ring_sto3g_sa3_polished",
+}
+NAC_GENERATORS = {
+    "brute_force": "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    "coupling": "cpp-final:tools/qd_nevpt2_gradient",
+}
+# brute_force/'s checked bound on every error bar (its `tolerances`), and
+# coupling/'s, a bound and not a target (its README at the tag).
+BRUTE_FORCE_BAR = 2e-7
+COUPLING_BAR = 5e-6
+# The PT2 transition density outside its (t,i), (a,t) and (a,i) blocks,
+# relative to its largest element (the generator's `off_block`).
+OFF_BLOCK = 1e-14
+# The phase rule's tie window: a CI vector's sign is its first coefficient
+# within this of its largest magnitude.
+PHASE_TIE = 1e-8
 # Every recorded bar is under this, hartree/bohr² (the largest, 5.0e-7, SC
 # state 1 of h2co_skew_ccpvdz_sa3), but nh3_cs_sto3g's SC, whose A'' block
 # failed and is recorded, not a Hessian.
@@ -203,8 +256,8 @@ def coords(atoms: list) -> list[tuple[str, list[float]]]:
 def test_the_carried_files_are_the_tags_bytes():
     found = {
         str(p.relative_to(DATA))
-        for d in (SS, QD, HESSIAN)
-        for p in d.iterdir()
+        for d in (SS, QD, HESSIAN, NAC)
+        for p in d.rglob("*")
         if p.is_file()
     }
     assert found == set(SHA256) | {GENERATED}
@@ -243,6 +296,9 @@ def test_fd_references_lists_each_file_with_its_generator():
             assert listed[f"nevpt2_hessian/{name}.json"] == (
                 f"cpp-final:tools/nevpt2_hessian/{generator}"
             )
+    for name, generator in listed.items():
+        if name.startswith("qd_nevpt2_nac/"):
+            assert generator == NAC_GENERATORS[name.split("/")[1]], name
 
 
 def flat(rows: list) -> list:
@@ -607,3 +663,274 @@ def test_each_hessian_case_has_its_readme_row():
         assert f"| `{name}` |" in section, name
     for generator in HESSIAN_GENERATORS.values():
         assert f"`cpp-final:tools/nevpt2_hessian/{generator}`" in section, generator
+
+
+def nac(kind: str, name: str) -> dict:
+    return load(f"qd_nevpt2_nac/{kind}/{name}.json")
+
+
+def npy_array(path: Path) -> tuple[tuple[int, ...], bool, list[float]]:
+    """An '<f8' .npy file's shape, Fortran order and flat values, without
+    numpy."""
+    raw = path.read_bytes()
+    assert raw[:6] == b"\x93NUMPY", path
+    width = 2 if raw[6] == 1 else 4
+    length = int.from_bytes(raw[8 : 8 + width], "little")
+    header = raw[8 + width : 8 + width + length].decode("latin1")
+    assert "'descr': '<f8'" in header, path
+    fortran = "'fortran_order': True" in header
+    shape = tuple(
+        int(x) for x in re.search(r"'shape': \(([^)]*)\)", header)[1].split(",") if x
+    )
+    body = raw[8 + width + length :]
+    return shape, fortran, list(struct.unpack(f"<{len(body) // 8}d", body))
+
+
+def all_pairs(n: int) -> list[list[int]]:
+    return [[p, q] for p in range(n) for q in range(p + 1, n)]
+
+
+def check_directions(case: dict) -> None:
+    """Three unit vectors in the 3N space, orthonormal."""
+    directions, k = case["directions"], 3 * len(case["atoms"])
+    assert len(directions) == 3
+    for i, u in enumerate(directions):
+        assert len(u) == k
+        for j, v in enumerate(directions):
+            dot = sum(a * b for a, b in zip(u, v, strict=True))
+            assert abs(dot - (i == j)) < 1e-12
+
+
+def check_ladder(entry: dict, steps: int, width: int, bound: float) -> None:
+    """One differenced quantity: `central` per step, `richardson` and
+    `error_bar` of `width` values, each Richardson value its two finest
+    central differences', every bar under `bound`."""
+    central = entry["central"]
+    assert len(central) == steps
+    assert all(len(flat(c)) == width for c in central)
+    richardson, error = flat(entry["richardson"]), flat(entry["error_bar"])
+    assert len(richardson) == len(error) == width
+    assert 0.0 <= min(error) and max(error) < bound
+    coarse, fine = flat(central[-2]), flat(central[-1])
+    want = [(4.0 * f - c) / 3.0 for c, f in zip(coarse, fine, strict=True)]
+    assert miss(richardson, want) < RICHARDSON
+
+
+@pytest.mark.parametrize("name", sorted(BRUTE_FORCE))
+def test_each_brute_force_case(name):
+    """The case's keys, its pairs and directions, and every scheme's, term's
+    and component's ladder (each entry per pair) under the 2e-7 bar."""
+    case = nac("brute_force", name)
+    assert case["name"] == name
+    assert "qd_nevpt2_nac_reference.py" in case["provenance"]["command"]
+    assert case["tolerances"]["error_bar"] == BRUTE_FORCE_BAR
+    n = len(case["weights"])
+    assert abs(sum(case["weights"]) - 1.0) < 1e-12
+    assert case["pairs"] == all_pairs(n)
+    assert len(case["steps"]) == 3
+    check_directions(case)
+    k = 3 * len(case["atoms"])
+    reference = case["reference"]
+    assert len(reference["casci_energies"]) == len(reference["ci"]) == n
+    parts = {"directional": 3, "full": k}
+    assert case["directional"] is not None
+    assert (case["full"] is not None) == (name == "h8_ring_sto3g_sa3")
+    for part, components in parts.items():
+        if case[part] is None:
+            continue
+        for scheme in ("sc", "pc"):
+            for term in ("zeroth", "pt2", "total"):
+                entries = case[part][scheme][term]
+                assert len(entries) == components, (part, scheme, term)
+                for entry in entries:
+                    check_ladder(
+                        entry, len(case["steps"]), len(case["pairs"]), BRUTE_FORCE_BAR
+                    )
+
+
+@pytest.mark.parametrize("scheme", ["sc", "pc"])
+@pytest.mark.parametrize("name", sorted(BRUTE_FORCE))
+def test_each_pt2_transition_density(name, scheme):
+    """[M, N, x, y] = <Psi1_M|E_xy|N>, n x n x n_mo x n_mo in Fortran order,
+    zero outside the (t,i), (a,t) and (a,i) blocks."""
+    case = nac("brute_force", name)
+    n, nmo = len(case["weights"]), case["nmo"]
+    ncore, ncas = case["ncore"], case["ncas"]
+    shape, fortran, values = npy_array(
+        NAC / "brute_force" / name / f"{scheme}_pt2_density.npy"
+    )
+    assert shape == (n, n, nmo, nmo) and fortran
+
+    def space(p: int) -> str:
+        return "i" if p < ncore else "t" if p < ncore + ncas else "a"
+
+    largest = max(map(abs, values))
+    off = 0.0
+    for index, value in enumerate(values):
+        x, y = (index // (n * n)) % nmo, index // (n * n * nmo)
+        if space(x) + space(y) not in ("ti", "at", "ai"):
+            off = max(off, abs(value))
+    assert largest > 0.0 and off <= OFF_BLOCK * largest
+
+
+# A coupling case's differenced families, per scheme and QD off.
+COUPLING_FAMILIES = [
+    "casscf_zeroth",
+    *(
+        f"{s}_{f}"
+        for s in ("sc", "pc")
+        for f in ("h_reference", "h_pt2", "h", "zeroth")
+    ),
+]
+
+
+@pytest.mark.parametrize("name", sorted(COUPLING))
+def test_each_coupling_case(name):
+    """The case's keys, its pairs and directions, every family's ladder
+    (each entry per component) under the 5e-6 bound, d^NEV its h over the
+    eigenvalue gap, and the ring's cross-check against brute_force/."""
+    case = nac("coupling", name)
+    assert case["name"] == name
+    assert case["schemes"] == ["sc", "pc"]
+    n = len(case["weights"])
+    assert abs(sum(case["weights"]) - 1.0) < 1e-12
+    assert case["pairs"] == all_pairs(n)
+    assert len(case["steps"]) == 3
+    check_directions(case)
+    reference = case["reference"]
+    parts = {"directional": 3, "full": 3 * len(case["atoms"])}
+    assert ("full" in case) == (name == "h2co_skew_ccpvdz_sa3")
+    for part, components in parts.items():
+        if part not in case:
+            continue
+        doc = case[part]
+        for family in COUPLING_FAMILIES:
+            assert len(doc[family]) == len(case["pairs"]), family
+            for entry in doc[family]:
+                check_ladder(entry, len(case["steps"]), components, COUPLING_BAR)
+        for scheme in ("sc", "pc"):
+            energies = reference[f"{scheme}_energies"]
+            for (p, q), h, d_nev in zip(
+                case["pairs"], doc[f"{scheme}_h"], doc[f"{scheme}_d_nev"], strict=True
+            ):
+                gap = energies[q] - energies[p]
+                want = [x / gap for x in flat(h["richardson"])]
+                got = flat(d_nev["richardson"])
+                assert all(
+                    abs(a - b) <= 1e-12 * max(1.0, abs(b))
+                    for a, b in zip(got, want, strict=True)
+                ), (part, scheme, p, q)
+    if name == "h8_ring_sto3g_sa3":
+        cross = case["brute_force_cross_check"]
+        assert cross["direction_miss"] == 0.0
+        assert case["directions"] == nac("brute_force", name)["directions"]
+        for scheme in ("sc", "pc"):
+            assert cross[scheme]["max_over_error_bars"] < 1.0
+
+
+def nac_cases() -> list[tuple[str, str, str | None]]:
+    return [("brute_force", n, g) for n, g in BRUTE_FORCE.items()] + [
+        ("coupling", n, g) for n, g in COUPLING.items()
+    ]
+
+
+def nac_energies(kind: str, case: dict, scheme: str) -> list[float]:
+    reference = case["reference"]
+    if scheme == "casscf":
+        key = "casci_energies" if kind == "brute_force" else "casscf_energies"
+        return reference[key]
+    return reference[f"{scheme}_energies"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "golden_name"),
+    nac_cases(),
+    ids=lambda x: x if isinstance(x, str) else "",
+)
+def test_a_coupling_cases_energies_are_the_energy_goldens(kind, name, golden_name):
+    """Each case's CASSCF roots and SC and PC H_eff eigenvalues against
+    qd_nevpt2/'s at 1e-7 hartree where #3272 carries the case, and against
+    qd_nevpt2_gradient/'s same case, whose seed and directions it shares,
+    on every case."""
+    case = nac(kind, name)
+    gradient = qd(name)
+    assert coords(case["atoms"]) == coords(gradient["atoms"])
+    assert case["weights"] == gradient["weights"]
+    assert (case["seed"], case["directions"]) == (
+        gradient["seed"],
+        gradient["directions"],
+    )
+    for scheme in ("casscf", *gradient["schemes"]):
+        assert (
+            miss(
+                nac_energies(kind, case, scheme),
+                gradient["reference"][f"{scheme}_energies"],
+            )
+            < ENERGY_BAR
+        ), scheme
+    if golden_name is None:
+        return
+    golden = {
+        c["name"]: c
+        for c in json.loads((QD_ENERGY / "qd_nevpt2.json").read_text())["cases"]
+    }[golden_name]
+    for (sa, a), (sb, b) in zip(
+        coords(case["atoms"]), coords(golden["atoms_bohr"]), strict=True
+    ):
+        assert sa == sb and miss(a, b) == 0.0
+    assert case["weights"] == golden["weights"]
+    for key in ("ncore", "ncas", "nelecas", "basis"):
+        assert case[key] == golden[key], key
+    assert (
+        miss(nac_energies(kind, case, "casscf"), golden["casscf_energies"]) < ENERGY_BAR
+    )
+    for scheme, array in (("sc", "eigenvalues"), ("pc", "pc_eigenvalues")):
+        want = npy_vector(QD_ENERGY / golden_name / f"{array}.npy")
+        assert miss(nac_energies(kind, case, scheme), want) < ENERGY_BAR, scheme
+
+
+def column(vectors: list, p: int, n: int) -> list[float]:
+    """Column P of R: brute_force/'s n x n rows, coupling/'s flat run
+    [P n, (P + 1) n)."""
+    if isinstance(vectors[0], list):
+        return [row[p] for row in vectors]
+    return vectors[p * n : (p + 1) * n]
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "golden_name"),
+    nac_cases(),
+    ids=lambda x: x if isinstance(x, str) else "",
+)
+def test_the_phase_rule(kind, name, golden_name):
+    """Each column of R, SC and PC, has its largest component positive; and
+    each brute-force root's CI vector its first coefficient within 1e-8 of
+    its largest positive (row-major over the alpha and beta strings)."""
+    case = nac(kind, name)
+    reference, n = case["reference"], len(case["weights"])
+    key = "vectors" if kind == "brute_force" else "heff_vectors"
+    for scheme in ("sc", "pc"):
+        for p in range(n):
+            r = column(reference[f"{scheme}_{key}"], p, n)
+            assert len(r) == n
+            assert max(r, key=abs) > 0.0, (scheme, p)
+    if kind == "brute_force":
+        for root, ci in enumerate(reference["ci"]):
+            values = flat(ci)
+            largest = max(map(abs, values))
+            first = next(v for v in values if abs(v) >= largest - PHASE_TIE)
+            assert first > 0.0, root
+
+
+def test_the_coupling_references_readme_section():
+    """The section names both generators at the tag and states the phase
+    rule."""
+    text = DATA_README.read_text()
+    start = text.index("## `qd_nevpt2_nac/`")
+    end = text.find("\n## ", start + 1)
+    section = text[start : end if end > 0 else None]
+    for generator in NAC_GENERATORS.values():
+        assert f"`{generator}" in section, generator
+    for name in [*BRUTE_FORCE, *COUPLING]:
+        assert f"`{name}`" in section, name
+    assert "s_P s_Q" in section

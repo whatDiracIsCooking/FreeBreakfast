@@ -158,13 +158,15 @@ const TAG: &str = "cpp-final:";
 /// repository root, each with the generator that wrote it there, cited at
 /// [`TAG`] and not ported (the data is frozen): whole-calculation
 /// differences of re-converged energies, and the energies a frozen-core
-/// gradient case reads beside them; and the NEVPT2 Hessian's
-/// semi-numerical ladders, differences of re-converged gradients. No test case writes them, so the scan
-/// above does not see them; this list does. The data README beside them
-/// names each generator, and a pytest guard holds each file to its schema
-/// and its pinned bytes. A generator ported into the tree since writes a
+/// gradient case reads beside them; the NEVPT2 Hessian's semi-numerical
+/// ladders, differences of re-converged gradients; and the QD-NEVPT2
+/// coupling's differences of re-converged overlaps and H_eff, with the
+/// brute-force PT2 transition densities beside them (#3309). No test case
+/// writes them, so the scan above does not see them; this list does. The
+/// data README beside them names each generator, and a pytest guard holds
+/// each file to its schema and its pinned bytes. A generator ported into the tree since writes a
 /// file of its own beside them, listed with the port's path (#3531).
-const CARRIED: [(&str, &str); 29] = [
+const CARRIED: [(&str, &str); 41] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -211,6 +213,54 @@ const CARRIED: [(&str, &str); 29] = [
     ),
     (
         "mcscf/gpu/tests/data/qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2.json",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2/pc_pt2_density.npy",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2/sc_pt2_density.npy",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3.json",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/pc_pt2_density.npy",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/sc_pt2_density.npy",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3.json",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3/pc_pt2_density.npy",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3/sc_pt2_density.npy",
+        "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3_weighted.json",
+        "cpp-final:tools/qd_nevpt2_gradient",
+    ),
+    (
+        "mcscf/gpu/tests/data/qd_nevpt2_nac/coupling/h8_ring_sto3g_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (

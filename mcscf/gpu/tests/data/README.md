@@ -41,6 +41,8 @@ names a file's generator and its command, run from the checkout root.
 | `nevpt2_gradient/nevpt2_gradient_frozen_core.json` | The single-state SC- and PC-NEVPT2 gradient's frozen-core test (#3531): `nevpt2_gradient.json`'s skew H₂O with its O 1s frozen (`frozen_core = 1`), the same differences of the frozen-core energies ("`nevpt2_gradient/`" below) | `tools/emit/nevpt2_gradient_reference.py` (PySCF and block2; the port of the tag's generator with a frozen-core mode), `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_gradient_reference.py`, about 75 s |
 | `qd_nevpt2_gradient/<case>.json`, `qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json` | The SC- and PC-QD-NEVPT2 gradient's tests (#3330): central differences of this tree's own QD-NEVPT2 energies, every H_eff eigenstate, and of each DF-SA-CASSCF root's, along three seeded directions (every Cartesian component on two cases), Richardson values with error bars that carry the energies' noise; and the single-state cross-check against `nevpt2_gradient.json` ("`qd_nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_gradient/`, written by `cpp-final:tools/qd_nevpt2_gradient/` (`free-breakfast-qd-nevpt2-gradient`, C++ on a GPU; not ported, the data is frozen) |
 | `qd_nevpt2_gradient/qd_nevpt2_frozen_core.json` | The frozen-core QD-NEVPT2 gradient's case (#3330): SC- and PC-QD-NEVPT2 with the lowest SA-canonical core orbitals frozen on `qd_nevpt2/`'s `h2co_ccpvdz_sa2` and `h2co_skew_ccpvdz_sa3`, per class the diagonal couplings, H_eff, its eigenvalues and eigenvectors ("`qd_nevpt2_gradient/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2/qd_nevpt2_frozen_core.json`, written by `cpp-final:tools/emit/qd_nevpt2_reference.py --frozen-core` (PySCF's class functions over the sliced integrals, block2's `frozen`; #3272 ported that generator without this mode) |
+| `qd_nevpt2_nac/brute_force/<case>.json`, `qd_nevpt2_nac/brute_force/<case>/{sc,pc}_pt2_density.npy` | The PT2 transition density's tests (#3317) and the QD-NEVPT2 coupling's (#3334): on `qd_nevpt2/`'s three hydrogen cases, the first-order wave functions built in the full determinant space, the PT2 transition density ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ over every ordered pair, and central differences of the whole coupling d_PQ and of d^PT2 alone along three seeded directions (every Cartesian component on the ring), Richardson values with error bars ("`qd_nevpt2_nac/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_nac/brute_force/`, written by `cpp-final:tools/emit/qd_nevpt2_nac_reference.py` (PySCF, one thread; not ported, the data is frozen) |
+| `qd_nevpt2_nac/coupling/<case>.json` | The QD-NEVPT2 coupling's tests (#3334): central differences of the interstate coupling h_PQ (its reference and PT2 parts apart), of the zeroth-order coupling d^NEV + d^CAS and of the roots' own overlaps (QD off), every pair of H_eff's eigenstates, SC and PC, on skew H₂CO SA-3 at equal and 0.4/0.4/0.2 weights and the H₈ ring, Richardson values with error bars ("`qd_nevpt2_nac/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_nac/coupling/`, written by `cpp-final:tools/qd_nevpt2_gradient/` (`free-breakfast-qd-nevpt2-gradient --coupling`, C++ on a GPU; not ported, the data is frozen) |
 | `nevpt2_hessian/{h2co_skew_sto3g,nh3_cs_sto3g,h2co_neardeg_sto3g,hcn_sto3g}.json` | The one-root SC and PC Hessian's tests (#3363, #3365): semi-numerical Hessians of PySCF's DF SC-NEVPT2, block2's PC-NEVPT2 and the DF-CASSCF energies, re-converged at every point, each element with its recorded bar; `tests/nevpt2_hessian_references.rs` reads each through `tests/common/nevpt2_hessian.rs` ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/nevpt2_hessian/`, written by `cpp-final:tools/nevpt2_hessian/nevpt2_hessian.py` (PySCF and block2; not ported, the data is frozen) |
 | `nevpt2_hessian/{h2co_skew_ccpvdz_sa3,h2co_skew_ccpvdz_sa3_weighted,h2co_skew_ccpvdz_sa3_w424,h4_631g_sa2,nh3_c3v_631g_sa2_degenerate}.json` | The fixed-weight QD state Hessian's tests (#3368, #3370): semi-numerical Hessians of the C++ tree's analytic SC- and PC-QD-NEVPT2 gradients, every state and pair at fixed W, each element with its recorded bar ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/qd_nevpt2_hessian/`, written by `cpp-final:tools/nevpt2_hessian/qd_nevpt2_hessian.py` over the C++ driver `cpp-final:tools/qd_nevpt2_hessian/` (on a GPU; not ported, the data is frozen) |
 | `nevpt2_hessian/{nh3_c3v_631g,nh3_near_631g,nh3_split_631g,ch4_td_631g,ch4_split_631g,hexatriene_sto3g,qd_nh3_c3v_631g_sa2,qd_nh3_near_631g_sa2}.json` | The degenerate-pair PC Hessian's tests (#3367, #3369, #3370): the C++ tree's numerical `[hessian]` over its analytic PC (and PC-QD state) gradient at degenerate, near-degenerate and clustered inactive orbitals, each element with its recorded bar ("`nevpt2_hessian/`" below) | Carried unedited from `cpp-final:test/gtest/data/pc_nevpt2_degenerate/`, written by `cpp-final:tools/nevpt2_hessian/degenerate_pair_ladder.py` (the C++ `free-breakfast` binary on a GPU; not ported, the data is frozen) |
@@ -78,7 +80,10 @@ their schema and their error bars, their shared cases' reference energies
 to `nevpt2/`'s and `qd_nevpt2/`'s at 1e-7 hartree, and each case's config
 fragment under `fb-steps`' `tests/data/nevpt2_gradient/` to its geometry,
 basis, space and weights, and the carried `nevpt2_hessian/` files to
-their pinned bytes, layouts, ladders and bars ("`nevpt2_hessian/`" below);
+their pinned bytes, layouts, ladders and bars ("`nevpt2_hessian/`" below),
+and the carried `qd_nevpt2_nac/` files to their pinned bytes, schema, bars
+and phase rule, and their reference energies to `qd_nevpt2/`'s and
+`qd_nevpt2_gradient/`'s at 1e-7 hartree ("`qd_nevpt2_nac/`" below);
 `doc_check/tests/fd_references.rs` lists each file with its generator at
 the tag.
 
@@ -892,6 +897,160 @@ eigenvalues, SC and PC) against `qd_nevpt2/`'s at 1e-7 hartree, the energy
 goldens' own bar, the cross-check's against `nevpt2_gradient.json`'s, and
 the frozen-core cases' CASSCF energies against `qd_nevpt2/`'s; and each
 config fragment to its case.
+
+## `qd_nevpt2_nac/`
+
+The QD-NEVPT2 derivative coupling's oracle, d_PQ = ⟨Ψ_P|∇Ψ_Q⟩ (Park
+2020, Eqs. 45–54), SC and PC, carried unedited from
+`cpp-final:test/gtest/data/qd_nevpt2_nac/` (its README there is the long
+form: the noise measurements, the ladder ratios, the visibility tables and
+the cross-backend study). Neither generator is ported: the data is frozen,
+its bytes pinned. Two directories, two oracles:
+
+- `brute_force/`, written by `cpp-final:tools/emit/qd_nevpt2_nac_reference.py`
+  (PySCF, one thread): the first-order wave functions Ψ⁽¹⁾_M built
+  explicitly in the full determinant space, the PT2 transition density, and
+  central differences of the **whole** coupling and of d^PT2 = Σ_MN T^PQ_MN
+  ⟨Ψ⁽¹⁾_M|∇N⟩ alone (Park Eq. 49), which no zeroth-order overlap sees.
+- `coupling/`, written by `cpp-final:tools/qd_nevpt2_gradient/`
+  (`free-breakfast-qd-nevpt2-gradient --coupling`, C++ over the C++ tree's
+  pipeline on a GPU): central differences of h_PQ (reference and PT2 parts
+  apart) and of the zeroth-order coupling d^NEV + d^CAS (Eqs. 47 + 48)
+  through the C++ tree's own DF-SA-CASSCF and QD-NEVPT2, the chain and
+  continuity guard of `qd_nevpt2_gradient/` (above), every point polished
+  to ‖g‖ < 3e-12.
+
+Every case is a closed-shell singlet over cc-pVDZ-JKFIT. Its geometry,
+weights, seed (696) and three directions are `qd_nevpt2_gradient/`'s case
+of the same name, and its geometry, basis, space and weights `qd_nevpt2/`'s
+case where #3272 carries one:
+
+| directory | case | roots, weights | steps (bohr) | components | `qd_nevpt2/` case |
+|---|---|---|---|---|---|
+| `brute_force/` | `h6_631g_sa2` | 2, equal | 1e-3, 5e-4, 2.5e-4 | 3 directions | `h6_631g_sa2` |
+| `brute_force/` | `h8_sto3g_sa3` | 3, equal | 5e-4, 2.5e-4, 1.25e-4 | 3 directions | `h8_sto3g_sa3_polished` |
+| `brute_force/` | `h8_ring_sto3g_sa3` | 3, equal | 6e-5, 3e-5, 1.5e-5 | 3 directions and all 24 Cartesian | `h8_ring_sto3g_sa3_polished` |
+| `coupling/` | `h2co_skew_ccpvdz_sa3` | 3, equal | 1e-3, 5e-4, 2.5e-4 | 3 directions and all 12 Cartesian | `h2co_skew_ccpvdz_sa3` |
+| `coupling/` | `h2co_skew_ccpvdz_sa3_weighted` | 3, 0.4/0.4/0.2 | 2.5e-4, 1.25e-4, 6.25e-5 | 3 directions | none |
+| `coupling/` | `h8_ring_sto3g_sa3` | 3, equal | 6e-5, 3e-5, 1.5e-5 | 3 directions | `h8_ring_sto3g_sa3_polished` |
+
+The overlaps are taken over the full AO cross overlap, so both oracles'
+couplings are **total** couplings, the CSF term included
+(`use_etfs = false`): not translation-invariant, so no translational sum
+of a coupling is checked (h_PQ's is). `h2co_ccpvdz_sa2` is no case: its
+roots couple only along an A₂ displacement, which H₂CO has none of.
+
+### The phase rule
+
+d_PQ changes sign with Ψ_P's and with Ψ_Q's, so the phases are part of the
+data:
+
+- **CI vectors.** Each root's CI vector at R₀ has its first coefficient
+  (row-major over (α string, β string)) within 1e-8 of its largest
+  magnitude positive. `brute_force/`'s `reference.ci` holds them.
+  `coupling/`'s roots are as the C++ tree's solver left them, and the file
+  does not store them: its signs are read off its data (the ring's
+  cross-check found s_P s_Q = +1 on every pair of the committed run).
+- **H_eff's eigenvectors.** Each column of R has its largest component
+  positive: `brute_force/`'s `reference.{sc,pc}_vectors` (n × n, column P),
+  `coupling/`'s `reference.{sc,pc}_heff_vectors` (flat, column P at
+  [P n, (P + 1) n)).
+- **A displaced point** is matched to R₀ root by root (the largest
+  \|⟨M(R₀)|N(R)⟩\|) and signed so that overlap is positive; its H_eff is
+  carried into that basis and its eigenvectors matched and signed the same
+  way against R(R₀).
+- **A consumer whose phases differ** multiplies d_PQ (and h_PQ) by
+  s_P s_Q, its own signs against these: s_P read off the overlap of its
+  root vectors with the reference's, carried through R. Only P < Q is
+  written (`pairs`); d_QP = −d_PQ. The bra is P and the ket Q, as in
+  `fb_mcscf`'s CASSCF coupling.
+
+### `brute_force/`
+
+`<case>.json` and `<case>/{sc,pc}_pt2_density.npy`. The density is
+[M, N, x, y] = ⟨Ψ⁽¹⁾_M|E_xy|N⟩, E_xy spin summed, every ordered pair (M, N)
+with the diagonal, over all n_mo orbitals (core, active, virtual),
+(n, n, n_mo, n_mo) `'<f8'` in Fortran order; it is zero outside the
+(t,i), (a,t) and (a,i) blocks (x, y), to 8.3e-15 of its largest element.
+**It is over the tag's `qd_nevpt2/` fixture states**, which this tree does
+not carry byte for byte: #3272's regenerated `h6_631g_sa2` and the
+`_polished` H₈ cases sit at the polished R₀ the differences are taken at
+(H_eff eigenvalues within 1.6e-11 of `reference`), up to 5.2e-8 hartree in
+H_eff and 1.4e-6 in a CI coefficient from the tag's unpolished fixtures.
+The differences are over the polished R₀ (‖g‖ ≤ 1.0e-14) and its displaced
+points (each polished, ‖g‖ ≤ 3.1e-14).
+
+| Key | Meaning |
+|---|---|
+| `name`, `basis`, `aux_basis`, `atoms` (bohr), `ncore`, `ncas`, `nelecas`, `nmo`, `weights` | The case |
+| `steps`, `seed`, `directions` | The three steps, halving; `directions` 3 × 3N, atom-major |
+| `pairs` | P < Q, the order of every per-pair list |
+| `noise`, `noise_measured` | Per scheme and term, per pair: three times the largest restart distance, at least 1e-14 |
+| `fixture` | Ψ⁽¹⁾'s self-checks and the density's off-block maximum on the tag's fixture state, and its CI and H_eff against the tag's `qd_nevpt2/` |
+| `reference` | The polished R₀: `gradient_norm`, `hessian_least_eigenvalue`, `casci_energies`, `ci` (signed), `inactive_gaps`, `psi1`, and per scheme `heff` (symmetrized), `energies`, `vectors` (R), `heff_gaps` |
+| `directional`, `full` | Per scheme (`sc`, `pc`), per term (`zeroth` = d^NEV + d^CAS, `pt2` = d^PT2, `total`), a list over components of `central` (per step, per pair), `richardson`, `error_bar`, `richardson_minus_finest` (per pair) and `ratios`; `full` null but on the ring |
+| `displaced` | Per family and component, per step the [−h, +h] pair of each scheme's overlap matrices, so every difference can be redone |
+| `guard`, `checks`, `visibility`, `tolerances`, `provenance` | The generator's checks and bars, PySCF and numpy versions, the command |
+
+`richardson` is (4 D(h/4) − D(h/2)) / 3 over the two finest steps, **the
+number to test against**; `error_bar` is \|R(fine) − R(coarse)\| +
+`noise` / 2h_finest. Every error bar is under 2e-7 (the largest, 1.7e-7, on
+the ring's SC pair (1, 2), 4.7 mEh apart in H_eff); a consumer's bar is
+twice it. d^PT2 is 7e-5 to 5e-2 of the whole coupling, which is why it is
+differenced apart.
+
+### `coupling/`
+
+`<case>.json`. Per pair, the families differenced are `{sc,pc}_h_reference`
+(Σ_r R_rP R_rQ E_r, h_PQ's reference part), `{sc,pc}_h_pt2`
+(R_Pᵀ (H_eff − diag E) R_Q), `{sc,pc}_h` (h_PQ), `{sc,pc}_zeroth`
+(Σ_MN R_MP(R₀) R_NQ(R) S_MN(R₀, R), d^NEV + d^CAS) and `casscf_zeroth`
+(S_IJ(R₀, R), the roots' own coupling with QD off, with `analytic`, the
+C++ tree's DF-CASSCF coupling); and from the Richardson values,
+`{sc,pc}_d_nev` = h / (E_Q − E_P) and `{sc,pc}_d_cas`.
+
+| Key | Meaning |
+|---|---|
+| `name`, `basis`, `aux_basis`, `atoms` (bohr), `ncore`, `ncas`, `nelecas`, `active`, `weights`, `schemes` | The case |
+| `steps`, `energy_noise`, `noise` | Per family, with `noise.measured` the restarts' |
+| `pairs`, `seed`, `directions` | As `brute_force/`'s |
+| `reference` | The polished R₀: `casscf_energies`, `casscf_gaps`, `{sc,pc}_energies`, `{sc,pc}_heff` (n × n flat, the roots' basis), `{sc,pc}_heff_vectors` (R), `{sc,pc}_heff_gaps`, `gradient_norm`, `casscf_gradient`, `inactive_gaps`, `pc_dropped`, `agreement` (with the tag's `qd_nevpt2/`), `nac` (per pair the CASSCF coupling's `total`, `numerator`, `csf`) |
+| `directional`, `full` (skew H₂CO SA-3 only) | Per family a list over pairs of `central` (per step), `richardson`, `error_bar` (one per direction, or n_atom × 3 rows); `checks`; `displaced`, per component and step every family's [−h, +h] values and ‖g‖ |
+| `guard`, `visibility` | `qd_nevpt2_gradient/`'s guard with `polish_passes`; each term's size against its bar |
+| `brute_force_cross_check` | The ring only: `zeroth` against `brute_force/`'s along the same directions |
+
+Same `richardson` and `error_bar` as `brute_force/`'s, the noise per family.
+Every error bar is under 5e-6, a bound and not a target: under 2e-7 but
+for skew H₂CO's `zeroth` (5.6e-7), the weighted case's PC `zeroth` (3.9e-6)
+and PC h (3.6e-7), and the ring's `zeroth` (5.2e-7 SC, 2.3e-7 PC, a bar
+widened to carry a CUDA–HIP round-off offset in its SC pair (1, 2); the
+tag's README has the study). The derived `d_nev` carries h's bar over the
+gap, up to 7.2e-6 on the ring's pair (1, 2). The ring's `zeroth` agrees
+with `brute_force/`'s within 0.10 (SC) and 0.06 (PC) of the two bars
+combined.
+
+### The guard
+
+`tests/pytest/test_nevpt2_gradient_reference.py` holds both directories to
+this section with the standard library: each file's bytes to a pinned
+SHA-256 (the data is frozen); each case's keys, pairs and orthonormal
+directions; every ladder's Richardson value recomputed from its two finest
+central differences and its error bars under the directory's bound (2e-7,
+5e-6); each density's shape, order and off-block zero; `d_nev` against
+h over the eigenvalue gap; the ring's cross-check; the phase rule above on
+every case; and each case's reference energies (CASSCF roots and H_eff
+eigenvalues, SC and PC) against `qd_nevpt2/`'s at 1e-7 hartree on the cases
+#3272 carries (the largest miss 1.6e-11) and against `qd_nevpt2_gradient/`'s
+same case on all six (its seed and directions equal).
+
+### Regenerating
+
+Only at the tag, from its checkout:
+`UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/emit/qd_nevpt2_nac_reference.py [case ...]`
+(a few minutes) for `brute_force/`, and
+`build-hip/tools/qd_nevpt2_gradient/free-breakfast-qd-nevpt2-gradient test/gtest/data --coupling [case ...]`
+on a GPU for `coupling/`. A file regenerated there is a new file here, its
+pinned bytes changed with it.
 
 ## `nevpt2_hessian/`
 
