@@ -20,7 +20,8 @@
 //! root's Hessian, host arithmetic ([`dynamic_hessian`]), and a state average's parameter third
 //! derivative along a fixed z as an action ([`third_derivative`]), and the
 //! eliminated pairs of its roots, their couplings and each root's term
-//! ([`root_rotation`]). The
+//! ([`root_rotation`]), and a state-averaged root's L_xλ, the caller's
+//! right-hand side plus I^x z ([`sa_terms`]). The
 //! orbitals are rotated as `C exp(κ)`, κ unpacked from the step TRAH takes
 //! over the pairs.
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
@@ -54,6 +55,7 @@ pub mod orbital_pairs;
 pub mod relaxed_hessian;
 pub mod root_rotation;
 pub mod rotation;
+pub mod sa_terms;
 pub mod solve;
 pub mod third_derivative;
 pub mod zvector;
