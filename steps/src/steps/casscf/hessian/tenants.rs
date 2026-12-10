@@ -12,8 +12,9 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals::df_eri::{ActiveSpaceScratch, DEFAULT_MEM_PER_GPU, EriManager};
+use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
-    kinetic_derivative_into, potential_en_derivative_into,
+    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -26,7 +27,7 @@ use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
-use crate::steps::hessian_shell::HessianShellOutput;
+use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 use crate::steps::selection::{Space, StringSpans};
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
@@ -38,7 +39,8 @@ use crate::steps::selection::{Space, StringSpans};
 /// strings, the derivative's sigma and the active-space call's scratch;
 /// pinned, the strings' staging, the half-transform's slab, the energy's
 /// two sums, the host ends of γ, Γ and M¹, S^x of every coordinate, and
-/// a run's h^x and V^x, which h^x sums.
+/// a run's h^x and V^x, which h^x sums; of one root the field's
+/// ([`FieldSpans`]).
 pub(super) struct Tenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
@@ -68,6 +70,22 @@ pub(super) struct Tenants {
     pub(super) h_vx: Span<f64>,
     /// A state average's root's own ([`RootSpans`]); none for one root.
     pub(super) root: Option<RootSpans>,
+    /// One root's field's ([`FieldSpans`]); none past one root.
+    pub(super) field: Option<FieldSpans>,
+}
+
+/// One root's field's tenants (`docs/casscf_hessian.md`, "The dipole
+/// derivative"): on gpu0 the dipole integrals r_c, then W^F, `3 n_ao²`;
+/// a product's `n_ao × n_mo`; h^F, then sym(F^\[F\]), `3 n_mo²`; pinned
+/// the host ends of r_c, h^F, sym(F^\[F\]) and W^F.
+pub(super) struct FieldSpans {
+    pub(super) r: Span<f64>,
+    pub(super) product: Span<f64>,
+    pub(super) h: Span<f64>,
+    pub(super) h_r: Span<f64>,
+    pub(super) h_h: Span<f64>,
+    pub(super) h_f: Span<f64>,
+    pub(super) h_w: Span<f64>,
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, the derivative and the
@@ -170,6 +188,15 @@ pub(super) fn layout(
     } else {
         None
     };
+    let field = (!averaged).then(|| FieldSpans {
+        r: device.span(3 * n * n),
+        product: device.span(n * m),
+        h: device.span(3 * m * m),
+        h_r: pinned.span(3 * n * n),
+        h_h: pinned.span(3 * m * m),
+        h_f: pinned.span(3 * m * m),
+        h_w: pinned.span(3 * n * n),
+    });
     Ok(Tenants {
         h_eff: device.span(a * a),
         eri: device.span(a4),
@@ -192,6 +219,7 @@ pub(super) fn layout(
         h_hx: pinned.span(hx),
         h_vx: pinned.span(hx),
         root,
+        field,
         sigma,
         device,
         pinned,
@@ -299,4 +327,22 @@ pub(super) fn core_first(
         }
     }
     hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
+}
+
+/// M¹ into `m1` and every coordinate's S^x into `s_x`, `3 n_atom n_ao²`:
+/// gathered from `hessian_shell`'s store, S^x built where the store holds
+/// M¹ alone, past its host cap.
+pub(super) fn first_derivatives(
+    shared: &Shared,
+    aux: &BasisSet,
+    store: &HessianShellOutput,
+    (m1, s_x): (&mut [f64], &mut [f64]),
+) {
+    let atoms = 0..shared.dims.n_atom;
+    metric_first_gather(aux, store.metric_first(), m1);
+    if !holds_first_derivatives(shared) {
+        overlap_derivative_into(&shared.basis, atoms, s_x);
+    } else {
+        (store.layout()).gather_invariant(store.overlap_first(), atoms, s_x);
+    }
 }

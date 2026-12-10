@@ -19,10 +19,13 @@
 //! [`CasscfDfHessianOutput::terms`]' order, `7 × 3 n_atom × 3 n_atom` in C
 //! order; `casscf_hessian_metric_weight.npy`, W_PQ, `n_aux × n_aux`;
 //! `casscf_hessian_densities.npy`, D then W, `n_ao × n_ao × 2`;
-//! `casscf_fock_derivative.npy`, F^\[x\], `n_mo × n_mo × 3 n_atom`;
-//! `casscf_rhs_orbital.npy`, the packed pairs × `3 n_atom`;
-//! `casscf_rhs_ci.npy`, `dim × nroots × 3 n_atom`; and
-//! `casscf_hamiltonian_derivative.npy`, H̃^x, `nroots × nroots × 3 n_atom`;
+//! `casscf_fock_derivative.npy`, F^\[x\], `n_mo × n_mo × n_x`;
+//! `casscf_rhs_orbital.npy`, the packed pairs × `n_x`;
+//! `casscf_rhs_ci.npy`, `dim × nroots × n_x`; and
+//! `casscf_hamiltonian_derivative.npy`, H̃^x, `nroots × nroots × n_x`,
+//! `n_x` the stacks' columns (`stack_columns`), of one root `3 n_atom + 3`, the
+//! field's three last; of one root `casscf_field_connection.npy`, the
+//! field's connection, `3 n_atom × 3` in C order;
 //! and of a state average `casscf_rhs_theta.npy`, the rotating pairs × `3
 //! n_atom`, and the root's own `casscf_root_rhs_orbital.npy`,
 //! `casscf_root_rhs_ci.npy` and `casscf_root_rhs_theta.npy`, as the
@@ -40,6 +43,7 @@ mod cp;
 mod cp_body;
 pub mod df;
 mod dynamic;
+mod field;
 mod files;
 mod hessian_files;
 mod mix;
@@ -48,6 +52,7 @@ mod root;
 mod sa_response;
 pub mod sum;
 mod tenants;
+mod total;
 mod walk;
 mod woodbury;
 
@@ -59,6 +64,7 @@ use crate::bus::Config;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian::HessianTable;
+use crate::steps::hessian_response::DIPOLE;
 
 /// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
 /// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
@@ -146,6 +152,20 @@ pub(crate) fn corrections_off() -> bool {
     false
 }
 
+/// The field components whose CP columns a CASSCF Hessian of `roots`
+/// roots carries (`docs/casscf_hessian.md`, "The dipole derivative"): of
+/// one root the dipole's three, last in every stack; none past one root,
+/// whose dipole derivative is not yet written (#3443, #3301, #3117).
+pub(crate) fn fields(roots: usize) -> usize {
+    if roots == 1 { DIPOLE } else { 0 }
+}
+
+/// The columns of a stack of `n_atom` atoms at `roots` roots: a coordinate
+/// each, then [`fields`]' components.
+pub(crate) fn stack_columns(n_atom: usize, roots: usize) -> usize {
+    3 * n_atom + fields(roots)
+}
+
 /// The pieces by name, in [`CasscfDfHessianOutput::terms`]' order: the
 /// explicit pass's four ([`fb_mcscf::hessian_explicit::Pieces`]) and the
 /// connection's three ([`fb_mcscf::exy::Connection`]).
@@ -182,7 +202,8 @@ pub(crate) const TERMS: [&str; 7] = [
 /// and what the host contracts the rest of E_xy with: W_PQ (`Σ W_PQ
 /// (P|Q)^xy`), D^AO (`Σ D h^xy`) and W = C sym(F) Cᵀ (`−Σ W S^xy`);
 /// E_xy is their sum with V_nn^xy. Beside them the first-order stacks of
-/// [`fb_mcscf::derivative`], a coordinate each in `x` order: the CP
+/// [`fb_mcscf::derivative`], a coordinate each in `x` order, then of one
+/// root the field's three components (`stack_columns`): the CP
 /// right-hand sides at the average's weights (the root's alone), the
 /// orbital, CI and Θ ones and H̃^x; and at the root's one-hot weights
 /// F^\[x\] and, of a state average, its own orbital, CI and Θ right-hand
@@ -191,7 +212,8 @@ pub(crate) const TERMS: [&str; 7] = [
 /// W′ term, every root's E_s^(x) and z·G_s^x are kept ([`Self::energy_x`],
 /// [`Self::z_g_x`]), and every root's one-hot stacks where the host cap
 /// holds them all ([`Self::roots`]); past it the walk takes the roots one
-/// at a time through one root's stacks ([`Self::walked`]). The gradient's store and its partner,
+/// at a time through one root's stacks ([`Self::walked`]). Of one root
+/// the field's connection beside them ([`Self::field_connection`]). The gradient's store and its partner,
 /// `n_aux × n_occ × n_occ` each, are charged on the heap and in no file;
 /// a state average's are the explicit pass's own scratch.
 pub struct CasscfDfHessianOutput {
@@ -221,6 +243,8 @@ pub struct CasscfDfHessianOutput {
     /// With dynamic weights E_s^(x) + V_nn^x at `s + nroots x`; empty
     /// otherwise.
     pub(super) energy_x: HeapSlab<f64>,
+    /// Of one root −Σ W^F S^x at `3 x + c`; empty past one root.
+    pub(super) field_connection: HeapSlab<f64>,
     pub(super) store: HeapSlab<f64>,
     pub(super) partner: HeapSlab<f64>,
     /// The atoms a run of the derivative takes.
@@ -344,6 +368,15 @@ impl CasscfDfHessianOutput {
     #[must_use]
     pub fn energy_x(&self) -> &[f64] {
         &self.energy_x
+    }
+
+    /// Of one root the field's connection, `−Σ_μν W^F_μν S^x_μν` with
+    /// `W^F = C sym(F^[F]) Cᵀ`, F^\[F\] the field's stack, element `(x, c)`
+    /// at `3 x + c` in e (`docs/casscf_hessian.md`, "The dipole
+    /// derivative": 2 Σ F^\[F\] τ^x at τ^x = −½ S^x); empty past one root.
+    #[must_use]
+    pub fn field_connection(&self) -> &[f64] {
+        &self.field_connection
     }
 
     /// The root's one-hot weights, a weight a root.

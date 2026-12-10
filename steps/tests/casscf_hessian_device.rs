@@ -71,6 +71,19 @@
 //!   1e-6, the asymmetry, the sum rule and every CP column's unreduced
 //!   residual under the response tolerance. One root of each is the fast
 //!   tier's, the rest slow.
+//! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
+//!   "The dipole derivative"), on the stretched water's run above: the
+//!   field's F^\[F\] against h^F γ at the run's orbitals and
+//!   `casscf_df_hessian`'s D within 1e-12 of its largest element; the
+//!   relaxed dipole at that D against `casscf_dipole_relaxed.json`'s
+//!   within twice its error estimate plus 1e-7 e; λ^F's unreduced
+//!   residuals under the response tolerance; for every (x, c) the field
+//!   second and first, G^x·λ^F and G^F·λ^x, within ‖λ^x‖ ‖r^F‖ + ‖λ^F‖
+//!   ‖r^x‖ plus 1e-12 of the larger; and the dipole derivative against
+//!   `casscf_dipole_derivative.json`'s `h2o_631g` within twice each
+//!   element's recorded error estimate plus 1e-7 e, its sum over the
+//!   atoms per axis under 1e-7 e; its round trip with the steps'. H₂CO's
+//!   state-specific case checks the same against `h2co_ccpvdz`, slow.
 //! - **H₂CO's H·d**, slow: CAS(4,3) from the file's orbitals and CI,
 //!   state-specific and both roots of SA-2 (an equal pair), against the
 //!   committed difference of PySCF's gradient within twice its recorded
@@ -288,6 +301,7 @@ fn ran(config: Config) -> (Arrays, usize, Plan<MainBus>) {
         ("rhs_orbital", out.rhs_orbital()),
         ("rhs_ci", out.rhs_ci()),
         ("hamiltonian", out.hamiltonian()),
+        ("field_connection", out.field_connection()),
     ] {
         arrays.push((name.to_owned(), a.to_vec()));
     }
@@ -399,6 +413,11 @@ fn hessian_arrays(plan: &Plan<MainBus>) -> Arrays {
         ("lambda_orbital".to_owned(), orbital.to_vec()),
         ("lambda_ci".to_owned(), ci.to_vec()),
         ("response".to_owned(), response.response().to_vec()),
+        ("field".to_owned(), response.field().to_vec()),
+        (
+            "dipole_derivative".to_owned(),
+            hessian.dipole_derivative().to_vec(),
+        ),
         ("products".to_owned(), products),
         ("residuals".to_owned(), response.residuals().to_vec()),
         ("rho".to_owned(), Vec::from([response.rho()])),
@@ -467,7 +486,10 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
     println!("frequencies {:?} cm⁻¹", hessian.frequencies());
-    drop((response, hessian));
+    let df = plan.output(CasscfDfHessianStep);
+    field_matches_its_definitions(plan, &first, (&df, &response));
+    dipole_derivative_matches(CASE, hessian.dipole_derivative());
+    drop((response, hessian, df));
     let wrote = hessian_arrays(plan);
     drop(run);
 
@@ -615,12 +637,231 @@ fn formaldehyde_along_the_direction(name: &str, root: usize) {
         hessian.sum_rule()
     );
     assert!(off <= bar, "H·d is off by {off:e}");
+    if weights.len() == 1 {
+        dipole_derivative_matches(name, hessian.dipole_derivative());
+    }
     let response = run.plan.output(CasscfHessianResponseStep);
     let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
     println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
     for (x, r) in response.residuals().iter().enumerate() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
+}
+
+/// The dipole derivative against the references, e: beside twice each
+/// element's recorded error estimate, the two codes' solves through dipole
+/// integrals of a few bohr (`docs/casscf_hessian.md`, "The bars").
+const DIPOLE_BAR: f64 = 1e-7;
+/// The dipole derivative's sum over the atoms per axis, less the charge
+/// times the identity, e.
+const DIPOLE_SUM_BAR: f64 = 1e-7;
+/// F^\[F\] against h^F γ, of its largest element: one product, rounding
+/// alone between them.
+const FIELD_FOCK_BAR: f64 = 1e-12;
+
+/// `casscf_dipole_derivative.json`'s case `name`'s root 0, state-specific.
+fn dipole_reference(name: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(mcscf_data("casscf_dipole_derivative.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    assert_eq!(case["weights"], serde_json::json!([1.0]));
+    case["roots"][0].clone()
+}
+
+/// The rows of `value`, flattened.
+fn flat_rows(value: &serde_json::Value) -> Vec<f64> {
+    (value.as_array().unwrap().iter())
+        .flat_map(|r| r.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+        .collect()
+}
+
+/// The module's dipole checks of case `name`'s `got`, `3 n_atom × 3`: each
+/// element against the reference within twice its error estimate plus
+/// 1e-7 e, and the sum over the atoms per axis, the molecule neutral,
+/// under 1e-7 e.
+fn dipole_derivative_matches(name: &str, got: &[f64]) {
+    let want = dipole_reference(name);
+    let (reference, estimate) = (
+        flat_rows(&want["dipole_derivative"]),
+        flat_rows(&want["error_estimate"]),
+    );
+    assert_eq!(got.len(), reference.len(), "3 n_atom rows of three");
+    let mut worst = (0.0_f64, 0.0_f64);
+    for (at, ((g, w), e)) in got.iter().zip(&reference).zip(&estimate).enumerate() {
+        let (off, bar) = ((g - w).abs(), 2.0 * e + DIPOLE_BAR);
+        assert!(
+            off <= bar,
+            "{name}: dμ element {at} off by {off:e}, bar {bar:e}"
+        );
+        if off > worst.0 {
+            worst = (off, bar);
+        }
+    }
+    let atoms = got.len() / 9;
+    let sum = (0..9)
+        .map(|kc| (0..atoms).map(|a| got[9 * a + kc]).sum::<f64>().abs())
+        .fold(0.0_f64, f64::max);
+    println!(
+        "{name}: dμ/dx off by {:.3e} at most (its bar {:.3e}), max |dμ| {:.4e}; sum over atoms \
+         {sum:.2e} e",
+        worst.0,
+        worst.1,
+        largest(&reference)
+    );
+    assert!(sum < DIPOLE_SUM_BAR, "{name}: the sum over atoms {sum:e}");
+}
+
+/// `op(a) op(b)` of two `n × n` column-major matrices, `t` a transpose.
+fn product(n: usize, (a, ta): (&[f64], bool), (b, tb): (&[f64], bool)) -> Vec<f64> {
+    let at = |m: &[f64], t: bool, i: usize, j: usize| if t { m[j + n * i] } else { m[i + n * j] };
+    let mut c = vec![0.0; n * n];
+    for j in 0..n {
+        for i in 0..n {
+            c[i + n * j] = (0..n).map(|k| at(a, ta, i, k) * at(b, tb, k, j)).sum();
+        }
+    }
+    c
+}
+
+/// The field's per-step checks on the stretched water's run (the issue's
+/// df and response rows): F^\[F\] against h^F γ, h^F = Cᵀ r_c C and γ =
+/// C⁻¹ D C⁻ᵀ at the run's orbitals (`first`'s `casscf_orbitals.npy`) and
+/// `casscf_df_hessian`'s D, within 1e-12 of its largest; the relaxed dipole
+/// Σ_A Z_A R_Ac − Σ D r_c at that D against `casscf_dipole_relaxed.json`'s
+/// within twice its estimate plus 1e-7 e; λ^F's residuals under the
+/// response tolerance; and for every (x, c) |G^x·λ^F − G^F·λ^x| within
+/// ‖λ^x‖ ‖r^F‖ + ‖λ^F‖ ‖r^x‖ plus 1e-12 of the larger product, the two
+/// slots' difference at true residuals by Cauchy–Schwarz
+/// (`docs/casscf_hessian.md`, "The dipole derivative", its "Why the two
+/// slots agree").
+fn field_matches_its_definitions(
+    plan: &Plan<MainBus>,
+    first: &Path,
+    (df, response): (
+        &fb_steps::CasscfDfHessianOutput,
+        &fb_steps::CasscfHessianResponseOutput,
+    ),
+) {
+    let shared = plan.bus().shared();
+    let (n, n3) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
+    let n2 = n * n;
+    let c = fb_io::npy::read_npy(&first.join("casscf_orbitals.npy"))
+        .unwrap()
+        .data;
+    assert_eq!(c.len(), n2, "C is n_ao × n_mo, square here");
+    let s = common::unpack(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
+    let d = df.d();
+    let mut r = vec![0.0; 3 * n2];
+    fb_integrals_host::r_moment::moment_into(&shared.basis, [0.0; 3], 1, &mut r);
+    let sc = product(n, (&s, false), (&c, false));
+    // The run's C is orthonormal to about 1e-10 alone, so γ is C⁻¹ D C⁻ᵀ,
+    // C⁻¹ = M⁻¹ Cᵀ S with M = Cᵀ S C, M⁻¹ = 2 − M to O(|M − 1|²): Cᵀ S D
+    // S C would carry M's defect into γ at 1e-10, past the bar.
+    let csc = product(n, (&c, true), (&sc, false));
+    let identity = |at: usize| if at.is_multiple_of(n + 1) { 1.0 } else { 0.0 };
+    let ortho = (0..n2)
+        .map(|at| (csc[at] - identity(at)).abs())
+        .fold(0.0_f64, f64::max);
+    let inverse: Vec<f64> = (0..n2).map(|at| 2.0 * identity(at) - csc[at]).collect();
+    let left = product(n, (&inverse, false), (&sc, true));
+    let gamma = product(
+        n,
+        (&left, false),
+        (&product(n, (d, false), (&left, true)), false),
+    );
+    let mut worst = 0.0_f64;
+    for k in 0..3 {
+        let rk = &r[k * n2..][..n2];
+        let h = product(
+            n,
+            (&c, true),
+            (&product(n, (rk, false), (&c, false)), false),
+        );
+        let want = product(n, (&h, false), (&gamma, false));
+        let got = &df.fock()[(n3 + k) * n2..][..n2];
+        let (off, top) = (gap(got, &want), largest(&want));
+        worst = worst.max(off / top);
+        assert!(
+            off <= FIELD_FOCK_BAR * top,
+            "F^[F_{k}] off by {off:e} of {top:e}"
+        );
+    }
+    println!(
+        "F^[F] against h^F γ: {worst:.2e} of the largest (bar {FIELD_FOCK_BAR:.0e}), at \
+         max |Cᵀ S C − 1| = {ortho:.2e}"
+    );
+
+    // The relaxed dipole at the D E_xF takes.
+    let text = std::fs::read_to_string(mcscf_data("casscf_dipole_relaxed.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == CASE)
+        .expect("the case");
+    let nuclear: Vec<f64> = (case["nuclear"].as_array().unwrap().iter())
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    let root = &case["roots"][0];
+    for k in 0..3 {
+        let electrons: f64 = d.iter().zip(&r[k * n2..][..n2]).map(|(d, r)| d * r).sum();
+        let mu = nuclear[k] - electrons;
+        let want = root["dipole"][k].as_f64().unwrap();
+        let bar = 2.0 * root["error_estimate"][k].as_f64().unwrap() + DIPOLE_BAR;
+        println!("μ_{k} at D: {mu:.12} against {want:.12} (bar {bar:.2e})");
+        assert!(
+            (mu - want).abs() <= bar,
+            "μ_{k} at D off by {:e}",
+            mu - want
+        );
+    }
+
+    // λ^F's residuals and the two slots.
+    let residuals = response.residuals();
+    assert_eq!(residuals.len(), n3 + 3, "the field's three columns last");
+    let field_residual = residuals[n3..].iter().fold(0.0_f64, |l, r| l.max(*r));
+    println!("λ^F's unreduced residuals {:?}", &residuals[n3..]);
+    assert!(
+        field_residual < RESPONSE_TOLERANCE,
+        "λ^F's residual {field_residual:e}"
+    );
+    let (orbital, ci, _) = response.lambda();
+    let (count, dim) = (orbital.len() / (n3 + 3), ci.len() / (n3 + 3));
+    let (g_o, g_c) = (df.rhs_orbital(), df.rhs_ci());
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
+    let g_lambda = |x: usize, y: usize| {
+        dot(&g_o[x * count..][..count], &orbital[y * count..][..count])
+            + dot(&g_c[x * dim..][..dim], &ci[y * dim..][..dim])
+    };
+    let norm = |y: usize| {
+        (dot(
+            &orbital[y * count..][..count],
+            &orbital[y * count..][..count],
+        ) + dot(&ci[y * dim..][..dim], &ci[y * dim..][..dim]))
+        .sqrt()
+    };
+    let mut worst = 0.0_f64;
+    for x in 0..n3 {
+        for k in 0..3 {
+            let f = n3 + k;
+            let (second, first) = (response.field()[3 * x + k], g_lambda(f, x));
+            assert_eq!(
+                second.to_bits(),
+                g_lambda(x, f).to_bits(),
+                "the field's response"
+            );
+            let bound = norm(x) * residuals[f]
+                + norm(f) * residuals[x]
+                + 1e-12 * second.abs().max(first.abs());
+            let off = (second - first).abs();
+            worst = worst.max(off);
+            assert!(
+                off <= bound,
+                "({x}, {k}): the slots differ by {off:e}, bound {bound:e}"
+            );
+        }
+    }
+    println!("the two slots differ by {worst:.2e} at most");
 }
 
 /// A state average's root's E_xy with its z part against the fixture's

@@ -18,7 +18,7 @@ use fb_mcscf::root_rotation::{self, Rotations};
 use fb_mcscf::sa_terms::Rhs;
 use fb_mcscf::zvector::{Lambda, response_tolerance_for};
 
-use super::cp::cp_layout;
+use super::cp::{cp_layout, one_root};
 use super::df::CasscfDfHessianStep;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
@@ -72,7 +72,8 @@ pub(super) fn compute(
     let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
     let vectors = part(casscf.vectors(), 0, dim * r);
     let tolerance = shared.options::<CasscfStep>().response_tolerance;
-    let n3 = out.products.len();
+    // The stacks' columns, of one root the field's three past the 3 n_atom.
+    let (n3, nx) = (3 * dims.n_atom, out.products.len());
 
     let point = scope!(info, "hessian");
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
@@ -242,7 +243,7 @@ pub(super) fn compute(
                 &out.lambda_ci[..],
                 &out.lambda_theta[..],
             );
-            let columns = columns(lambda, (count, dim * r), n3);
+            let columns = columns(lambda, (count, dim * r), nx);
             let into = &mut out.terms[x2..2 * x2];
             if let (Some(mix), Some(z)) = (&mut mix, &z) {
                 // Root s's ∇²E_s over Λ and z, weighted into the mix's.
@@ -275,14 +276,7 @@ pub(super) fn compute(
 
     let Some(sa) = &mut sa else {
         let _response = scope!("response");
-        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
-        for (at, e) in out.response.iter_mut().enumerate() {
-            let (x, y) = (at / n3, at % n3);
-            *e = dot(
-                &rhs_orbital[x * count..][..count],
-                &out.lambda_orbital[y * count..][..count],
-            ) + dot(&rhs_ci[x * dim..][..dim], &out.lambda_ci[y * dim..][..dim]);
-        }
+        one_root(out, (rhs_orbital, rhs_ci), (count, dim, n3));
         return Ok(());
     };
 
@@ -310,7 +304,7 @@ pub(super) fn compute(
         &out.lambda_ci[..],
         &out.lambda_theta[..],
     );
-    let columns = columns(lambda, (count, dim * r), n3);
+    let columns = columns(lambda, (count, dim * r), nx);
     let (lxl, rest) = out.terms.split_at_mut(x2);
     let (rest, rotation) = rest.split_at_mut(2 * x2);
     let rotation = &mut rotation[..x2];
