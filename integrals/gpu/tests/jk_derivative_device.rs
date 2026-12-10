@@ -57,6 +57,13 @@
 //!   run in both, within 1e-10 of each stack's largest element, at the
 //!   occupied orbitals as one factor and at the general density's two;
 //!   and two logical GPUs against one at the two factors' blocks.
+//! - **Polarization.** A pair `(X, X̃)` whose `X X̃ᵀ` is not symmetric,
+//!   which the call does not take as it is, passed as its symmetric part at
+//!   twice the columns (the call's doc's recipe) against the polarization
+//!   `¼ (G[X₊] − G[X₋])` of one-factor calls at `X± = X ± X̃`, within 1e-10
+//!   of the polarization's scale `(|G[X₊]| + |G[X₋]|) / 4`: each call
+//!   rounds to about 1e-11 of its largest element, and the difference
+//!   carries both.
 //!
 //! The gradient pass's records are carved once a plan, so each plan's
 //! probe makes one kind of manager's call: the derivative J/K, a call or a
@@ -557,13 +564,15 @@ fn run(case: &Case, job: Job) -> Found {
 
 /// The density a plan's derivative J/K is given.
 #[derive(Clone, Copy)]
-enum Given {
+enum Given<'a> {
     /// The occupied orbitals C as one factor, `(C, None)`.
     Occupied,
     /// C as both factors, `(C, Some(C))`.
     OccupiedTwice,
     /// The case's general density's two factors.
     Factors,
+    /// These factors, `(L, R, k)`.
+    Pair(&'a [f64], Option<&'a [f64]>, usize),
 }
 
 /// The plan of `job` on a GPU on each device of `devices` at `case`'s
@@ -572,7 +581,7 @@ enum Given {
 fn run_on(
     devices: &[i32],
     case: &Case,
-    given: Given,
+    given: Given<'_>,
     job: Job,
     (mem_per_gpu, least_atoms, least_block): (Option<u64>, usize, Option<usize>),
 ) -> Found {
@@ -604,6 +613,7 @@ fn run_on(
             let f = case.factors.as_ref().expect("the case's factors");
             (f.k, f.l.clone(), Some(f.r.clone()))
         }
+        Given::Pair(l, r, k) => (k, l.to_vec(), r.map(<[f64]>::to_vec)),
     };
     let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
@@ -1009,5 +1019,74 @@ fn derivative_jk_in_column_blocks_matches_the_columns_whole() {
                 "{what}: {stack}^(x) {off:e} of {largest:e}"
             );
         }
+    }
+}
+
+/// The bar of the stacked pair's call against the polarization of
+/// one-factor calls, relative to the polarization's scale
+/// `(|G[X₊]| + |G[X₋]|) / 4`: each call's rounding is about `1e-11` of its
+/// largest element (two factors against one, [`GPUS_BAR`]), and the
+/// polarization's difference carries both calls' to that scale.
+const POLARIZATION_BAR: f64 = 1e-10;
+
+/// A non-symmetric pair `(X, X̃)` as its symmetric part, the
+/// [`EriManager::jk_derivative`] doc's recipe: the call at `L = ½ [X₊ X₋]`,
+/// `R = ½ [X₊ −X₋]`, `X± = X ± X̃` (so `D = 2 L Rᵀ = X X̃ᵀ + X̃ Xᵀ`) against
+/// the polarization `¼ (G[X₊] − G[X₋])` of the one-factor calls
+/// `G[P] = G^x[2 P Pᵀ]`, within [`POLARIZATION_BAR`]: the module's
+/// "Polarization". On the skew water's occupied orbitals X, X̃ a seeded
+/// perturbation of them whose `X X̃ᵀ` is far from symmetric.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn derivative_jk_at_a_non_symmetric_pairs_stacked_factors_matches_its_polarization() {
+    let case = case("h2o");
+    let n_atom = case.molecule.atoms().len();
+    let o = case.n_occ;
+    let n = case.c.len() / o;
+    let x = &case.c;
+    let xt: Vec<f64> = (0..n * o)
+        .map(|i| {
+            let (m, j) = ((i % n) as f64, (i / n) as f64);
+            0.7 * x[i] * (1.3 * m + 2.1 * j).cos() + 0.2 * (0.7 * m - 1.9 * j + 0.4).sin()
+        })
+        .collect();
+    let plus: Vec<f64> = x.iter().zip(&xt).map(|(a, b)| a + b).collect();
+    let minus: Vec<f64> = x.iter().zip(&xt).map(|(a, b)| a - b).collect();
+    let all = |given| {
+        run_on(
+            &[0],
+            &case,
+            given,
+            Job::Derivative(n_atom),
+            (None, n_atom, None),
+        )
+    };
+    let p = all(Given::Pair(&plus, None, o));
+    let m = all(Given::Pair(&minus, None, o));
+    let scaled = |v: &[f64], by: f64| -> Vec<f64> { v.iter().map(|v| by * v).collect() };
+    let l = [scaled(&plus, 0.5), scaled(&minus, 0.5)].concat();
+    let r = [scaled(&plus, 0.5), scaled(&minus, -0.5)].concat();
+    let stacked = all(Given::Pair(&l, Some(&r), 2 * o));
+    for (got, (a, b), stack) in [
+        (&stacked.jx, (&p.jx, &m.jx), "J"),
+        (&stacked.kx, (&p.kx, &m.kx), "K"),
+    ] {
+        let want: Vec<f64> = a
+            .iter()
+            .zip(b.iter())
+            .map(|(a, b)| 0.25 * (a - b))
+            .collect();
+        let scale = (worst(a, a).1 + worst(b, b).1) / 4.0;
+        let (off, largest) = worst(got, &want);
+        println!(
+            "{stack}^(x) at the stacked pair against the polarization: {off:.2e} of \
+             {largest:.3e}, scale {scale:.3e}, {:.2e}",
+            off / scale
+        );
+        assert!(largest > 1e-1, "{stack}^(x) is not empty");
+        assert!(
+            off <= POLARIZATION_BAR * scale,
+            "{stack}^(x): {off:e} of {scale:e}"
+        );
     }
 }
