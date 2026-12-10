@@ -2,7 +2,9 @@
 //! `Ω^lad_ij^ab = Σ_cd x_ij^cd (ac|bd)~` over the dressed virtual-virtual
 //! block, dealt by virtual block pair over every GPU, and the host's
 //! layout of what the tasks leave: [`LadderPhase`] (`docs/ccsd.md`, "The
-//! phases"). Written from the safe wrappers alone.
+//! phases"); and the same walk over the EOM-CCSD right sigma's mixed tile
+//! of two slabs (`docs/eom_ccsd.md`, "The right sigma"). Written from the
+//! safe wrappers alone.
 
 #![forbid(unsafe_code)]
 
@@ -85,6 +87,11 @@ const SPEC: &str = "ijcd,acbd->ijab";
 /// tasks, parts of one buffer laid out by task, which
 /// [`gather`](LadderPhase::gather) lays out as `Ω^lad`: the result holds
 /// no trace of the deal, so it is the same on any GPU count.
+///
+/// **Over two slabs** ([`run_mixed_share`](LadderPhase::run_mixed_share)),
+/// the EOM-CCSD right sigma's mixed tile `(Ac|Bd)ˣ` of `B̃ˣ_vv` and
+/// `B̃_vv` (`docs/eom_ccsd.md`, "The right sigma"): the same walk, deal and
+/// slices, the phase cut for the two slabs' rows together.
 ///
 /// ```
 /// use fb_cc::ccsd::ladder::LadderPhase;
@@ -515,7 +522,100 @@ impl LadderPhase {
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
         let to = Lands::Host(landing, tasks);
-        let (staging, landing) = self.run(share, gpu, ring, staging, b_vv, x, scratch, to)?;
+        let (staging, landing) = self.run(share, gpu, ring, staging, &[b_vv], x, scratch, to)?;
+        let landing = landing.ok_or_else(|| Error::config("the ladder's landing is held"))?;
+        Ok((staging, landing))
+    }
+
+    /// [`run_share`](LadderPhase::run_share) over the mixed tile: the
+    /// ladder's R1 term of the EOM-CCSD right sigma (`docs/eom_ccsd.md`,
+    /// "The right sigma"),
+    ///
+    /// ```text
+    /// σ_ij^ab = Σ_cd x_ij^cd (ac|bd)ˣ      (ac|bd)ˣ = Σ_Q (B̃ˣ_Q,ac B̃_Q,bd + B̃_Q,ac B̃ˣ_Q,bd)
+    /// ```
+    ///
+    /// with `x` the amplitudes `t2`, each task's tile `(Ac|Bd)ˣ` the sum of
+    /// two gemms over the two slabs' blocks. The tile is symmetric under
+    /// `(a, c) ↔ (b, d)` as `(ac|bd)~` is, so the walk's pairs `A ≥ B` and
+    /// their mirrors, the deal, the slices' layout and
+    /// [`gather`](LadderPhase::gather) are the phase's own. The ladder's
+    /// R2 term is [`run_share`](LadderPhase::run_share) with R2 as `x`.
+    ///
+    /// `slabs` is `B̃ˣ_vv` and `B̃_vv` in either order (the tile is
+    /// symmetric in them), each laid out as `b_vv` is with `n_aux / 2`
+    /// rows, both on the host or, for a phase cut
+    /// [`in_place`](LadderPhase::in_place), both on this GPU. The phase is
+    /// cut for `n_aux` the two slabs' rows together, so its
+    /// [`least_bytes`](LadderPhase::least_bytes), widths,
+    /// [`device_len`](LadderPhase::device_len) and
+    /// [`staging_len`](LadderPhase::staging_len) count both slabs; every
+    /// other argument, the pinned buffers' rings and the order of what is
+    /// enqueued are [`run_share`](LadderPhase::run_share)'s, each block
+    /// uploaded slab by slab through the one staging.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::ladder::LadderPhase;
+    ///
+    /// // A slab of 80 aux functions, 4 active occupied orbitals, 10 virtuals.
+    /// let (q, o, v) = (80, 4, 10);
+    /// // The mixed walk's least: two virtuals' rows of each slab.
+    /// let least = LadderPhase::least_bytes(2 * q, o, v);
+    /// assert_eq!(least, 8 * (2 * 2 * q * v + v * v + 2 * o * o));
+    /// let phase = LadderPhase::new(2 * q, o, v, least).unwrap();
+    /// assert!(!phase.resident() && phase.width() == 1);
+    /// // Resident, both slabs whole.
+    /// let phase = LadderPhase::new(2 * q, o, v, usize::MAX).unwrap();
+    /// let tile = 4 * 4 * v * v;
+    /// assert_eq!(phase.device_len(), 2 * q * v * v + 2 * tile + 2 * o * o * 4 * 4);
+    /// ```
+    ///
+    /// # Errors
+    /// [`run_share`](LadderPhase::run_share)'s.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(
+        eq!(self.n_aux % 2, 0)
+            && eq!(2 * slabs[0].len(), self.n_aux * self.n_vir * self.n_vir)
+            && eq!(slabs[1].len(), slabs[0].len()),
+        "the phase is cut for both slabs' rows, each slab n_aux / 2 × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        eq!(slabs[0].on_device(), self.in_place) && eq!(slabs[1].on_device(), self.in_place),
+        "both slabs are on the device for a phase cut in place, on the host otherwise"
+    )]
+    #[debug_requires(
+        eq!(x.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir),
+        "x is n_occ × n_occ × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        le!(self.device_len(), scratch.len())
+            && le!(self.staging_len(), HostSlice::len(&staging))
+            && le!(self.landing_len(), HostSlice::len(&landing)),
+        "the scratch, the staging and the landing hold what the phase declared"
+    )]
+    #[debug_requires(
+        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
+        "tasks holds the share's tasks, as deal cut them"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run_mixed_share<S, L>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        landing: L,
+        slabs: [Vv<'_>; 2],
+        x: &impl DeviceSlice<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        tasks: &mut [&mut [f64]],
+    ) -> Result<(S, L)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
+        let to = Lands::Host(landing, tasks);
+        let (staging, landing) = self.run(share, gpu, ring, staging, &slabs, x, scratch, to)?;
         let landing = landing.ok_or_else(|| Error::config("the ladder's landing is held"))?;
         Ok((staging, landing))
     }
@@ -564,7 +664,7 @@ impl LadderPhase {
     {
         let len = omega.len();
         let to = Lands::<HeapSlab<f64>>::Device(&mut part_mut(omega, 0, len));
-        let (staging, _) = self.run(share, gpu, ring, staging, b_vv, x, scratch, to)?;
+        let (staging, _) = self.run(share, gpu, ring, staging, &[b_vv], x, scratch, to)?;
         Ok(staging)
     }
 
@@ -626,9 +726,17 @@ impl LadderPhase {
         Ok(())
     }
 
-    /// The one body of [`run_share`](LadderPhase::run_share) and
-    /// [`run_share_into`](LadderPhase::run_share_into): `to` is where the
-    /// slices go, and the landing comes back with a host one.
+    /// The one body of [`run_share`](LadderPhase::run_share),
+    /// [`run_share_into`](LadderPhase::run_share_into) and
+    /// [`run_mixed_share`](LadderPhase::run_mixed_share): `slabs` is
+    /// `B̃_vv` alone, the phase's `n_aux` its rows, or the two slabs of the
+    /// mixed tile, `n_aux / 2` rows each; `to` is where the slices go, and
+    /// the landing comes back with a host one.
+    ///
+    /// The scratch holds the slabs' rows as one slab of `n_aux` rows would
+    /// lie, slab by slab: resident, slab `s` whole from `s q v²`, `q` a
+    /// slab's rows; streamed, block A's rows of slab `s` from `s q v w` and
+    /// block B's from `(n + s) q v w`, `n` the slabs.
     #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     fn run<S, L>(
         &self,
@@ -636,7 +744,7 @@ impl LadderPhase {
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: S,
-        b_vv: Vv<'_>,
+        slabs: &[Vv<'_>],
         x: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         to: Lands<'_, '_, '_, L>,
@@ -645,7 +753,9 @@ impl LadderPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let (q, o, v, w) = (self.n_aux, self.n_occ, self.n_vir, self.width);
+        let (n_slabs, o, v, w) = (slabs.len(), self.n_occ, self.n_vir, self.width);
+        // A slab's rows; the callers hold n_aux to a multiple of the slabs.
+        let q = self.n_aux / n_slabs;
         let (k, n_gpus) = share;
         let (mut landing, tasks, mut omega) = match to {
             Lands::Host(landing, tasks) => (Some(Ring::<L, false>::Home(landing)), tasks, None),
@@ -655,9 +765,9 @@ impl LadderPhase {
         if w == 0 || none {
             return Ok((staging, landing.map(Ring::home).transpose()?));
         }
-        // One virtual row of B_vv, from the host or read in place.
+        // One virtual row of a slab, from the host or read in place.
         let run = q * v;
-        let host = match b_vv {
+        let host = |s: usize| match slabs[s] {
             Vv::Host(host) => host,
             Vv::Device(_) => &[],
         };
@@ -669,67 +779,85 @@ impl LadderPhase {
         let (mut tile, mut rest) = split_at_mut(&mut rest, tile_len);
         let (mut laid, mut slices) = split_at_mut(&mut rest, laid_len);
         let mut staging = Ring::Home(staging);
-        // Resident, the virtuals of B_vv already up: the blocks under it.
+        // Resident, the virtuals of every slab already up: the blocks
+        // under it.
         let mut up = 0;
-        // Streamed, the block A the scratch's first slot holds.
+        // Streamed, the block A the scratch's first slots hold.
         let mut held_a = None;
+        // Where slab s's rows of the block from virtual x0 lie in the
+        // scratch, in slot A or slot B when streamed.
+        let at = |s: usize, x0: usize, slot_b: bool| match (self.resident, slot_b) {
+            (true, _) => s * run * v + run * x0,
+            (false, false) => s * run * w,
+            (false, true) => (n_slabs + s) * run * w,
+        };
         let mine = self.block_pairs().filter(|&(p, ..)| p % n_gpus == k);
-        for (at, (_, (a0, na), (b0, nb))) in mine.enumerate() {
+        for (at_task, (_, (a0, na), (b0, nb))) in mine.enumerate() {
             // Each stage ends over the GPU's stream, which every copy on
             // the ring is joined back into (`docs/diagnostics.md`,
             // "Scopes").
             let stage = scope!(trace, "rows");
             while self.resident && !self.in_place && up < a0 + na {
                 let len = run * w.min(v - up);
-                let dst = &mut part_mut(&mut b, run * up, len);
-                let src = &host[run * up..][..len];
-                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
+                for s in 0..n_slabs {
+                    let dst = &mut part_mut(&mut b, at(s, up, false), len);
+                    let src = &host(s)[run * up..][..len];
+                    staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
+                }
                 up += w;
             }
             if !self.resident && held_a != Some(a0) {
-                let dst = &mut part_mut(&mut b, 0, run * na);
-                let src = &host[run * a0..][..run * na];
-                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
+                for s in 0..n_slabs {
+                    let dst = &mut part_mut(&mut b, at(s, a0, false), run * na);
+                    let src = &host(s)[run * a0..][..run * na];
+                    staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
+                }
                 held_a = Some(a0);
             }
             if !self.resident && b0 != a0 {
-                let dst = &mut part_mut(&mut b, run * w, run * nb);
-                let src = &host[run * b0..][..run * nb];
-                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
+                for s in 0..n_slabs {
+                    let dst = &mut part_mut(&mut b, at(s, b0, true), run * nb);
+                    let src = &host(s)[run * b0..][..run * nb];
+                    staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
+                }
             }
             stage.end([gpu.stream()])?;
-            // Where blocks A and B lie: slices of B_vv, the caller's or
-            // the scratch's, or the two streamed blocks, a diagonal pair's
-            // both A's.
-            let blocks = match b_vv {
-                Vv::Device(held) => held,
-                Vv::Host(_) => part(&b, 0, self.b_len()),
-            };
-            let (at_a, at_b) = match (self.resident, b0 == a0) {
-                (true, _) => (run * a0, run * b0),
-                (false, true) => (0, 0),
-                (false, false) => (0, run * w),
+            // Slab s's rows of the block from virtual x0, x of them:
+            // a slice of the caller's slab or of the scratch, a streamed
+            // diagonal pair's B in slot A.
+            let rows = |s: usize, x0: usize, x: usize, slot_b: bool| match &slabs[s] {
+                Vv::Device(held) => part(held, run * x0, run * x),
+                Vv::Host(_) => part(&b, at(s, x0, slot_b && b0 != a0), run * x),
             };
             // The tile (Ac|Bd)~ = B̃_Aᵀ B̃_B, column-major with the rows
-            // (d, b) and the columns (c, a): row-major [a, c, b, d].
+            // (d, b) and the columns (c, a): row-major [a, c, b, d]. Over
+            // two slabs, (Ac|Bd)ˣ, the sum of the two products each pairing
+            // one slab's block A with the other's block B.
             let stage = scope!(trace, "tile");
             let len = na * nb * v * v;
             let ld = (nb * v) as i32;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ld,
-                (na * v) as i32,
-                qi,
-                1.0,
-                &part(&blocks, at_b, run * nb),
-                qi,
-                &part(&blocks, at_a, run * na),
-                qi,
-                0.0,
-                &mut part_mut(&mut tile, 0, len),
-                ld,
-            )?;
+            let pairs: &[(usize, usize)] = if n_slabs == 1 {
+                &[(0, 0)]
+            } else {
+                &[(1, 0), (0, 1)]
+            };
+            for (term, &(s_b, s_a)) in pairs.iter().enumerate() {
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ld,
+                    (na * v) as i32,
+                    qi,
+                    1.0,
+                    &rows(s_b, b0, nb, true),
+                    qi,
+                    &rows(s_a, a0, na, false),
+                    qi,
+                    if term == 0 { 0.0 } else { 1.0 },
+                    &mut part_mut(&mut tile, 0, len),
+                    ld,
+                )?;
+            }
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "ladder");
             let slice = o * o * na * nb;
@@ -767,10 +895,10 @@ impl LadderPhase {
             let stage = scope!(trace, "download");
             let host = match landing.take() {
                 Some(Ring::Home(host)) => host,
-                Some(copy) => copy.land(tasks[at - 1])?,
+                Some(copy) => copy.land(tasks[at_task - 1])?,
                 None => return Err(Error::config("the ladder's landing is held")),
             };
-            let down = part(&slices, 0, tasks[at].len());
+            let down = part(&slices, 0, tasks[at_task].len());
             landing = Some(Ring::download(gpu.stream(), ring, host, &down)?);
             stage.end([gpu.stream()])?;
         }

@@ -6,8 +6,10 @@
 //! that leaves the second GPU no task against the one-GPU run, exactly;
 //! `Ω^lad` formed on gpu0, its share run into it and the other GPU's
 //! slices placed there, against the host's gather of the same deal,
-//! exactly; and, with no device, a grant a byte under the least refused and a deal
-//! covering every element once.
+//! exactly; the mixed tile over two seeded slabs against the host's dense
+//! sum, and over two equal slabs twice the walk over one, 1e-13 relative,
+//! in every placement; and, with no device, a grant a byte under the least
+//! refused and a deal covering every element once.
 
 #![allow(
     clippy::disallowed_methods,
@@ -64,14 +66,35 @@ fn inputs((q, o, v): (usize, usize, usize)) -> (Vec<f64>, Vec<f64>) {
 /// The host's dense ladder, `Ω_ij^ab = Σ_cd t_ij^cd (ac|bd)~`, laid out as
 /// `t2`, and the bar of the phase against it, `v² ε max|(ac|bd)~|
 /// max|t2|`: the contraction's worst-case rounding, an element.
-fn host_ladder((q, o, v): (usize, usize, usize), b_vv: &[f64], t2: &[f64]) -> (Vec<f64>, f64) {
+fn host_ladder(dims: (usize, usize, usize), b_vv: &[f64], t2: &[f64]) -> (Vec<f64>, f64) {
+    host_walk(dims, (b_vv, b_vv), 1, t2)
+}
+
+/// The host's dense walk over the tile `Σ_Q (X_Q,ac Y_Q,bd + …)` of
+/// `terms` products, `slabs` `(X, Y)`: one, `(ac|bd)~` with `X = Y`, or
+/// two, the mixed tile `Σ_Q (X_Q,ac Y_Q,bd + Y_Q,ac X_Q,bd)`; and its bar
+/// as [`host_ladder`]'s.
+fn host_walk(
+    (q, o, v): (usize, usize, usize),
+    (x, y): (&[f64], &[f64]),
+    terms: usize,
+    t2: &[f64],
+) -> (Vec<f64>, f64) {
     let mut vvvv = vec![0.0; v * v * v * v];
     for a in 0..v {
         for c in 0..v {
             for b in 0..v {
                 for d in 0..v {
+                    let (ac, bd) = (q * (c + v * a), q * (d + v * b));
                     vvvv[((a * v + c) * v + b) * v + d] = (0..q)
-                        .map(|p| b_vv[p + q * (c + v * a)] * b_vv[p + q * (d + v * b)])
+                        .map(|p| {
+                            let one = x[p + ac] * y[p + bd];
+                            if terms == 1 {
+                                one
+                            } else {
+                                one + y[p + ac] * x[p + bd]
+                            }
+                        })
                         .sum();
                 }
             }
@@ -109,7 +132,12 @@ fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -
 /// the phase's own doc comment counts them: `B̃_vv` whole or two blocks,
 /// the tile and (past a width of one) its laid-out copy, and two slices.
 fn grant(width: usize, resident: bool) -> usize {
-    let (q, o, v) = DIMS;
+    grant_over(DIMS.0, width, resident)
+}
+
+/// [`grant`] over `q` auxiliary rows: the mixed walk's at twice a slab's.
+fn grant_over(q: usize, width: usize, resident: bool) -> usize {
+    let (_, o, v) = DIMS;
     let b_vv = if resident {
         q * v * v
     } else {
@@ -138,6 +166,19 @@ impl Cards<'_> {
     /// start as NaN, so an element no task wrote, or a task's scratch read
     /// before it is written, shows.
     fn ladder(&mut self, phase: &LadderPhase, n: usize, b_vv: &[f64], in_place: bool) -> Vec<f64> {
+        self.walk(phase, n, &[b_vv], in_place)
+    }
+
+    /// [`ladder`](Cards::ladder) over one slab, or over two, the mixed
+    /// tile ([`LadderPhase::run_mixed_share`]), each slab up to each GPU
+    /// first for a phase cut in place.
+    fn walk(
+        &mut self,
+        phase: &LadderPhase,
+        n: usize,
+        slabs: &[&[f64]],
+        in_place: bool,
+    ) -> Vec<f64> {
         let (_, o, v) = DIMS;
         let budget = &self.budget;
         let mut slices = vec![f64::NAN; phase.slices_len()];
@@ -151,28 +192,45 @@ impl Cards<'_> {
                 let mut landing = budget.pinned::<f64>(k, phase.landing_len().max(1));
                 staging.fill(f64::NAN);
                 landing.fill(f64::NAN);
-                let d_vv = in_place.then(|| device_on(budget, k, held.stream(), b_vv));
+                let d_vv: Vec<_> = (slabs.iter())
+                    .filter(|_| in_place)
+                    .map(|slab| device_on(budget, k, held.stream(), slab))
+                    .collect();
                 (k, held, ring, t2, scratch, staging, landing, tasks, d_vv)
             })
             .collect();
         fan_out(
             work,
             |(k, held, ring, t2, mut scratch, staging, landing, mut tasks, d_vv)| {
-                let vv = match &d_vv {
+                let vv = |s: usize| match d_vv.get(s) {
                     Some(d) => Vv::Device(part(d, 0, d.len())),
-                    None => Vv::Host(b_vv),
+                    None => Vv::Host(slabs[s]),
                 };
-                let (staging, landing) = phase.run_share(
-                    (k, n),
-                    held,
-                    ring,
-                    staging,
-                    landing,
-                    vv,
-                    &*t2,
-                    &mut scratch,
-                    &mut tasks,
-                )?;
+                let (staging, landing) = if slabs.len() == 1 {
+                    phase.run_share(
+                        (k, n),
+                        held,
+                        ring,
+                        staging,
+                        landing,
+                        vv(0),
+                        &*t2,
+                        &mut scratch,
+                        &mut tasks,
+                    )?
+                } else {
+                    phase.run_mixed_share(
+                        (k, n),
+                        held,
+                        ring,
+                        staging,
+                        landing,
+                        [vv(0), vv(1)],
+                        &*t2,
+                        &mut scratch,
+                        &mut tasks,
+                    )?
+                };
                 drop((staging, landing));
                 Ok(())
             },
@@ -530,6 +588,81 @@ fn a_deal_covers_every_element_once() {
                     "width {width}, {n} GPU(s), element {at}"
                 );
             }
+        }
+    }
+}
+
+/// The mixed tile over two seeded slabs, one GPU at the widest blocks,
+/// against the host's dense `Σ_cd t_ij^cd Σ_Q (X_Q,ac Y_Q,bd + Y_Q,ac
+/// X_Q,bd)` within [`host_ladder`]'s bar over the mixed tile: the same
+/// sums, the tile two gemms' sum. Every element must be written.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_mixed_ladder_matches_the_hosts_dense_sum() {
+    let (q, o, v) = DIMS;
+    let (b_vv, t2) = inputs(DIMS);
+    // A second seeded slab, its own numbers.
+    let mut state = 7919;
+    let x_vv: Vec<f64> = (0..q * v * v).map(|_| uniform(&mut state)).collect();
+    let (want, bar) = host_walk(DIMS, (&x_vv, &b_vv), 2, &t2);
+    let (ledger, gpus) = two_gpus();
+    let mut cards = cards(&ledger, &gpus[..1], &t2);
+    let phase = LadderPhase::new(2 * q, o, v, usize::MAX).unwrap();
+    assert_eq!((phase.width(), phase.resident()), (5, true));
+    let got = cards.walk(&phase, 1, &[&x_vv, &b_vv], false);
+    let worst = within("mixed, widest, one GPU", &got, &want, bar);
+    eprintln!("the mixed walk against the host: {worst:e}, the bar {bar:e}");
+}
+
+/// With the second slab the first, the mixed tile is `2 (ac|bd)~`, so
+/// the mixed walk is twice the walk over one slab within 1e-13 relative
+/// in the 2-norm, at the same width and regime, `B̃_vv` resident,
+/// streamed and in place, on one GPU and dealt over two logical GPUs of
+/// one card: each tile is the sum of two gemms each the unmixed tile's,
+/// so the two differ by the tile's sums' rounding, `n_aux ε` relative,
+/// and the contraction is the same.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_mixed_ladder_over_one_slab_twice_is_twice_the_walk() {
+    let (q, o, v) = DIMS;
+    let (b_vv, t2) = inputs(DIMS);
+    let (ledger, gpus) = two_gpus();
+    let mut cards = cards(&ledger, &gpus, &t2);
+    for (width, resident, in_place) in [
+        (5, true, false),
+        (1, false, false),
+        (2, false, false),
+        (2, true, false),
+        (2, true, true),
+    ] {
+        let cut = |q: usize| {
+            let bytes = grant_over(q, width, true) - size_of::<f64>() * q * v * v;
+            let phase = if in_place {
+                LadderPhase::in_place(q, o, v, bytes)
+            } else {
+                LadderPhase::new(q, o, v, grant_over(q, width, resident))
+            };
+            let phase = phase.unwrap();
+            assert_eq!((phase.width(), phase.resident()), (width, resident));
+            phase
+        };
+        let (one, mixed) = (cut(q), cut(2 * q));
+        for n in [1, 2] {
+            let want = cards.walk(&one, n, &[&b_vv], in_place);
+            let got = cards.walk(&mixed, n, &[&b_vv, &b_vv], in_place);
+            let norm = want.iter().map(|w| 4.0 * w * w).sum::<f64>().sqrt();
+            let diff = (got.iter().zip(&want))
+                .map(|(g, w)| (g - 2.0 * w) * (g - 2.0 * w))
+                .sum::<f64>()
+                .sqrt();
+            let miss = diff / norm;
+            let what =
+                format!("width {width}, resident {resident}, in place {in_place}, {n} GPU(s)");
+            eprintln!("{what}: the mixed walk off twice the walk by {miss:e} relative");
+            assert!(
+                miss <= 1e-13 && got.iter().all(|g| g.is_finite()),
+                "{what}: {miss:e}"
+            );
         }
     }
 }
