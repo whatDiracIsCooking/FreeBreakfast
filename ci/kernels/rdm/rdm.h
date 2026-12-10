@@ -3,10 +3,10 @@
  * M = sum w D^T D and gamma, forked from cpp-final:src/ci/rdm/ci_rdm.cu; and
  * one vector's 3-RDM and contracted 4-RDMs, and two vectors' transition
  * 3-RDM: the gather of R and L2 (between a bra and a ket), the
- * consume's copy of (tu|vw), fdm2 and the wedge, forked from
- * cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu defines them, fb_ci.h
- * includes this, and devtools/rust-bindings.py reads it into fb-ci. Plain C:
- * no templates, no vendor types.
+ * consume's copy of (tu|vw), fdm2 and the wedge, and one vector's adjoint
+ * of them, forked from cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu
+ * defines them, fb_ci.h includes this, and devtools/rust-bindings.py reads
+ * it into fb-ci. Plain C: no templates, no vendor types.
  *
  * The layout and the link tables are the sigma's (sigma/sigma.h), but for
  * the pairs: D's column of the pair (p, q) is p n + q, every ordered pair, as
@@ -124,6 +124,74 @@ fb_launch_status fb_ci_rdm3_fdm2(wwr_stream stream, bool ac, int32_t n, const do
 /// or past 64 or a null pointer; otherwise the launch's status. Launch
 /// errors only.
 fb_launch_status fb_ci_rdm3_wedge(wwr_stream stream, int32_t n, const double *fdm2, double *f3);
+
+/// The wedge's transpose for one order, on stream, in doubles: from f3_bar, the
+/// bar on fb_ci_rdm3_wedge's f3 (n^6 row-major), raw_bar, the bar on f3 before the
+/// wedge (n^6), and fdm2_bar, the bar on that order's fdm2 (n^4), both
+/// overwritten. raw_bar[i, c, j, b, d, e] is zero for i < j, f3_bar's element
+/// for i = j, and f3_bar[i, c, j, b, d, e] + f3_bar[j, b, i, c, d, e] for
+/// i > j; fdm2_bar[i, b, d, e] = sum_{j > i} f3_bar[i, j, j, b, d, e] -
+/// sum_{j < i} f3_bar[j, b, i, j, d, e]. One thread an element of each. Every
+/// pointer is a device pointer, and raw_bar and fdm2_bar overlap none of the
+/// others nor each other.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64 or a null pointer; otherwise the first failing launch's status.
+/// Launch errors only.
+fb_launch_status fb_ci_rdm3_wedge_adjoint(wwr_stream stream, int32_t n, const double *f3_bar,
+                                          double *raw_bar, double *fdm2_bar);
+
+/// The two fdm2s' transpose onto dm3, on stream, in doubles: dm3_total_bar,
+/// n^6 row-major and overwritten, is dm3_bar plus, for each order, what its
+/// fdm2_bar (n^4) carries back through fb_ci_rdm3_fdm2's contraction of eri
+/// (n^4 row-major chemists') with one vector's dm3. One thread an element.
+/// Every pointer is a device pointer, and dm3_total_bar overlaps none of the
+/// others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64 or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_rdm3_fdm2_adjoint(wwr_stream stream, int32_t n, const double *eri,
+                                         const double *fdm2_ca_bar, const double *fdm2_ac_bar,
+                                         const double *dm3_bar, double *dm3_total_bar);
+
+/// The bar on (tu|vw), eri_bar, n^4 row-major chemists' and overwritten, on
+/// stream, in doubles: consume_bar's element for consume[u, t, w, v] (the
+/// bar on fb_ci_rdm3_consume_eri's copy, n^4) plus what each order's fdm2_bar
+/// (n^4) carries back through fb_ci_rdm3_fdm2 with one vector's summed dm3
+/// (n^6). One thread an element. Every pointer is a device pointer, and
+/// eri_bar overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64 or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const double *dm3,
+                                        const double *fdm2_ca_bar, const double *fdm2_ac_bar,
+                                        const double *consume_bar, double *eri_bar);
+
+/// One vector's fb_ci_rdm3_gather transposed, on stream, in doubles: from
+/// r_bar (n^2 x width) and l2_bar (n^4 x width), the bars on the R and L2 of
+/// determinants begin to begin + width - 1 in the gather's layout, added into
+/// y, n_alpha n_beta doubles: for every determinant J, y(J) gains the sums
+/// over the tile's K of r_bar[tu, K] <K| E_tu |J> and of l2_bar[pqrs, K]
+/// <J| E_pq E_rs |K>, by J's own links and, for L2, the intermediate
+/// string's after them. One thread a determinant of every one, writing its
+/// own element alone; a link outside its set or the orbitals is skipped.
+/// alpha_links holds n_alpha alpha_per words and beta_links n_beta
+/// beta_per; every pointer is a device pointer, and y overlaps none of the
+/// others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
+/// begin or width, determinants that end past the vector's, or a null
+/// pointer; nothing for no width; otherwise the launch's status. Launch
+/// errors only: a fault inside the kernel surfaces at the next
+/// synchronization.
+fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, int32_t n, int32_t n_alpha,
+                                           int32_t n_beta, const uint64_t *alpha_links,
+                                           int32_t alpha_per, const uint64_t *beta_links,
+                                           int32_t beta_per, int32_t begin, int32_t width,
+                                           const double *r_bar, const double *l2_bar, double *y);
 
 #ifdef __cplusplus
 }

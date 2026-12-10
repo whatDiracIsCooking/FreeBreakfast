@@ -1,6 +1,7 @@
 //! The rdm family's launches (`ci/kernels/rdm/rdm.h`): the gather of D over
 //! the unpacked orbital pairs and Γ's assembly; and the 3-RDM's gather of R
-//! and L2, the consume's copy of (tu|vw), fdm2 and the wedge. Each gather
+//! and L2, the consume's copy of (tu|vw), fdm2 and the wedge, and one
+//! vector's transposes of them for the adjoint. Each gather
 //! skips a link outside its set or the orbitals, so what a launch trusts is
 //! the lengths of the slices it is handed against the counts it is given,
 //! which its contracts check.
@@ -15,8 +16,9 @@ use fb_core_gpu::device::{
 use super::sigma::{MAX_ORBITALS, per, rows};
 use crate::strings::DeviceStringSet;
 use crate::{
-    fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_fdm2,
-    fb_ci_rdm3_gather, fb_ci_rdm3_wedge,
+    fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
+    fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_gather, fb_ci_rdm3_gather_adjoint,
+    fb_ci_rdm3_wedge, fb_ci_rdm3_wedge_adjoint,
 };
 
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
@@ -263,4 +265,189 @@ pub(crate) fn wedge(
     // from `fdm2`.
     let launch = || unsafe { fb_ci_rdm3_wedge(gpu.stream().raw(), n as i32, fdm2.as_ptr(), f3) };
     launch_status("fb_ci_rdm3_wedge", launch)
+}
+
+/// The wedge's transpose for one order: from `f3_bar`, `n⁶`, the bar on f3
+/// before the wedge into `raw_bar`, `n⁶`, and on its fdm2 into `fdm2_bar`,
+/// `n⁴`, both overwritten (`fb_ci_rdm3_wedge_adjoint`). Enqueue-only.
+///
+/// # Errors
+/// The first failing launch's.
+#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    le!(n.pow(6), f3_bar.len()) && le!(n.pow(6), raw_bar.len()) && le!(n.pow(4), fdm2_bar.len()),
+    "f3_bar and raw_bar hold n⁶ and fdm2_bar n⁴"
+)]
+#[track_caller]
+pub(crate) fn wedge_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    f3_bar: &impl DeviceSlice<f64>,
+    raw_bar: &mut impl DeviceSliceMut<f64>,
+    fdm2_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let (raw_bar, fdm2_bar) = (write_address(raw_bar), write_address(fdm2_bar));
+    // SAFETY: `f3_bar` and `raw_bar` hold n⁶ doubles and `fdm2_bar` n⁴ (the
+    // contracts); the two written have no other user until the work
+    // enqueued here finishes, so they are apart from each other and from
+    // `f3_bar`.
+    let launch = || unsafe {
+        fb_ci_rdm3_wedge_adjoint(
+            gpu.stream().raw(),
+            n as i32,
+            f3_bar.as_ptr(),
+            raw_bar,
+            fdm2_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_wedge_adjoint", launch)
+}
+
+/// The two fdm2s' transpose onto dm3: `dm3_total_bar`, `n⁶`, overwritten
+/// with `dm3_bar` plus what `fdm2_ca_bar` and `fdm2_ac_bar`, `n⁴` each,
+/// carry back through `eri`, `n⁴` chemists' (`fb_ci_rdm3_fdm2_adjoint`).
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure.
+#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    le!(n.pow(4), eri.len())
+        && le!(n.pow(4), fdm2_ca_bar.len())
+        && le!(n.pow(4), fdm2_ac_bar.len()),
+    "eri and the fdm2 bars hold n⁴"
+)]
+#[requires(
+    le!(n.pow(6), dm3_bar.len()) && le!(n.pow(6), dm3_total_bar.len()),
+    "the dm3 bars hold n⁶"
+)]
+#[track_caller]
+pub(crate) fn fdm2_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    eri: &impl DeviceSlice<f64>,
+    (fdm2_ca_bar, fdm2_ac_bar): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    dm3_bar: &impl DeviceSlice<f64>,
+    dm3_total_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let dm3_total_bar = write_address(dm3_total_bar);
+    // SAFETY: every operand holds its n⁴ or n⁶ doubles (the contracts);
+    // `dm3_total_bar` has no other user until the work enqueued here
+    // finishes, so it is apart from what it reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_fdm2_adjoint(
+            gpu.stream().raw(),
+            n as i32,
+            eri.as_ptr(),
+            fdm2_ca_bar.as_ptr(),
+            fdm2_ac_bar.as_ptr(),
+            dm3_bar.as_ptr(),
+            dm3_total_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_fdm2_adjoint", launch)
+}
+
+/// The bar on `(tu|vw)` into `eri_bar`, `n⁴` row-major chemists',
+/// overwritten: `consume_bar`'s, `n⁴`, plus what `fdm2_ca_bar` and
+/// `fdm2_ac_bar`, `n⁴` each, carry back through the summed `dm3`, `n⁶`
+/// (`fb_ci_rdm3_eri_adjoint`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure.
+#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    le!(n.pow(4), fdm2_ca_bar.len())
+        && le!(n.pow(4), fdm2_ac_bar.len())
+        && le!(n.pow(4), consume_bar.len())
+        && le!(n.pow(4), eri_bar.len()),
+    "the fdm2 and consume bars and eri_bar hold n⁴"
+)]
+#[requires(le!(n.pow(6), dm3.len()), "dm3 holds n⁶")]
+#[track_caller]
+pub(crate) fn eri_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    dm3: &impl DeviceSlice<f64>,
+    (fdm2_ca_bar, fdm2_ac_bar): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    consume_bar: &impl DeviceSlice<f64>,
+    eri_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let eri_bar = write_address(eri_bar);
+    // SAFETY: every operand holds its n⁴ or n⁶ doubles (the contracts);
+    // `eri_bar` has no other user until the work enqueued here finishes, so
+    // it is apart from what it reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_eri_adjoint(
+            gpu.stream().raw(),
+            n as i32,
+            dm3.as_ptr(),
+            fdm2_ca_bar.as_ptr(),
+            fdm2_ac_bar.as_ptr(),
+            consume_bar.as_ptr(),
+            eri_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_eri_adjoint", launch)
+}
+
+/// [`gather_r_l2`] of one vector transposed: from `r_bar`, `n² × width`, and
+/// `l2_bar`, `n⁴ × width`, the bars on the R and L2 of determinants
+/// `[begin, begin + width)` in its layout, added into `y`, the vector's bar
+/// (`fb_ci_rdm3_gather_adjoint`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (determinants past the vector's);
+/// a fault inside the kernel surfaces at the next sync.
+#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    fits_i32!(begin.checked_add(width)),
+    "the determinants' end fits a 32-bit index"
+)]
+#[requires(le!(rows(false, alpha, beta), y.len()), "y holds the vector")]
+#[requires(
+    le!(width * n * n, r_bar.len()) && le!(width * n.pow(4), l2_bar.len()),
+    "r_bar and l2_bar hold the tile's bars"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn gather_adjoint(
+    gpu: &GpuResources,
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (begin, width): (usize, usize),
+    r_bar: &impl DeviceSlice<f64>,
+    l2_bar: &impl DeviceSlice<f64>,
+    y: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let y = write_address(y);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `y` holds the vector over the two sets' counts and `r_bar`
+    // and `l2_bar` the tile's bars (the contracts); each table holds its
+    // count's lists, and the kernel skips a link outside its set or the n
+    // orbitals and a determinant outside the tile, so no index passes those
+    // counts. `y` has no other user until the work enqueued here finishes
+    // (DeviceSliceMut's promise), so it is apart from what the kernel reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_adjoint(
+            gpu.stream().raw(),
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            begin as i32,
+            width as i32,
+            r_bar.as_ptr(),
+            l2_bar.as_ptr(),
+            y,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_adjoint", launch)
 }

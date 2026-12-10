@@ -23,6 +23,12 @@
 // K is <J| E_pq |K> = s and also <K| E_qp |J> = s, so R reads K's own lists
 // and no reverse table exists.
 //
+// One vector's adjoint is those four transposed (forked from the same file's
+// *_adjoint kernels): the wedge's onto f3 before it and onto fdm2, the
+// fdm2s' onto dm3, the bar on (tu|vw) from the fdm2s' and the consume's, and
+// the gather's, one thread a determinant J over J's own lists adding only
+// the K of the tile, so every tile walks every J and nothing is atomic.
+//
 // It comes in the two layouts, as a template on Symmetric: in the symmetric
 // one a row is a triangle element (a, b), a >= b, and a link to a determinant
 // below the triangle reads its mirror (ci_symmetric.h).
@@ -364,8 +370,246 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The blocks of a one-thread-per-item launch over items, at most 2^24 for
-// the items these wrappers launch over (64^4, or 2^31 rows).
+// The adjoint's kernels, the transposes of the four above, forked from
+// cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu's *_adjoint kernels over this
+// library's link words and (tu|vw) row-major.
+
+// The wedge's transpose onto f3 before it: one thread an element. The wedge
+// copied raw[i, c, j, b, d, e] (i > j) onto f3[j, b, i, c, d, e] and overwrote
+// every element whose first index is below its third, so those raw elements
+// reached nothing, and the ones above reached two places.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_wedge_raw_adjoint_kernel(const int64_t n, const double *const f3_bar,
+                                  double *const raw_bar) {
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  const int64_t nn = n * n;
+  const int64_t n4 = nn * nn;
+  if (at >= n4 * nn) {
+    return;
+  }
+  // at is (i, c, j, b, d, e), row-major.
+  const int64_t i = at / (n4 * n);
+  const int64_t c = (at / n4) % n;
+  const int64_t j = (at / (nn * n)) % n;
+  const int64_t b = (at / nn) % n;
+  const int64_t de = at % nn;
+  if (i < j) {
+    raw_bar[at] = 0.0;
+  } else if (i == j) {
+    raw_bar[at] = f3_bar[at];
+  } else {
+    raw_bar[at] = f3_bar[at] + f3_bar[(((((j * n) + b) * n + i) * n + c) * nn) + de];
+  }
+}
+
+// The wedge's transpose onto fdm2: one thread an element fdm2[i, b, d, e]. The
+// wedge added fdm2[j, c, d, e] to f3[j, i, i, c, d, e] for every i > j, and
+// took fdm2[i, b, d, e] from f3[j, b, i, j, d, e] for every j < i.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_wedge_fdm2_adjoint_kernel(const int64_t n, const double *const f3_bar,
+                                   double *const fdm2_bar) {
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  const int64_t nn = n * n;
+  if (at >= nn * nn) {
+    return;
+  }
+  const int64_t i = at / (nn * n);
+  const int64_t b = (at / nn) % n;
+  const int64_t de = at % nn;
+  // The start of f3's row (p, q, r, s, ., .).
+  const auto row = [n, nn](const int64_t p, const int64_t q, const int64_t r, const int64_t s) {
+    return ((((p * n + q) * n + r) * n + s) * nn);
+  };
+  double acc = 0.0;
+  for (int64_t j = i + 1; j < n; ++j) {
+    acc += f3_bar[row(i, j, j, b) + de];
+  }
+  for (int64_t j = 0; j < i; ++j) {
+    acc -= f3_bar[row(j, b, i, j) + de];
+  }
+  fdm2_bar[at] = acc;
+}
+
+// The two fdm2s' transpose onto dm3, beside the caller's bar: one thread an
+// element P = (p0, ..., p5), each fdm2's sum over the one index the element
+// leaves free.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_fdm2_adjoint_kernel(const int64_t n, const double *const eri,
+                             const double *const fdm2_ca_bar, const double *const fdm2_ac_bar,
+                             const double *const dm3_bar, double *const dm3_total_bar) {
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  const int64_t nn = n * n;
+  if (at >= nn * nn * nn) {
+    return;
+  }
+  const int64_t p0 = at / (nn * nn * n);
+  const int64_t p1 = (at / (nn * nn)) % n;
+  const int64_t p2 = (at / (nn * n)) % n;
+  const int64_t p3 = (at / nn) % n;
+  const int64_t p4 = (at / n) % n;
+  const int64_t p5 = at % n;
+  const auto at4 = [n](const int64_t p, const int64_t q, const int64_t r, const int64_t s) {
+    return (((p * n + q) * n + r) * n) + s;
+  };
+  double acc = dm3_bar[at];
+  // ca: dm3[a, b, c, k, j, i] met (lc|ba) fdm2_ca[i, j, k, l].
+  for (int64_t l = 0; l < n; ++l) {
+    acc += eri[at4(l, p2, p1, p0)] * fdm2_ca_bar[at4(p5, p4, p3, l)];
+  }
+  // ac: dm3[i, j, c, l, e, f] met (kc|ef) fdm2_ac[i, j, k, l].
+  for (int64_t k = 0; k < n; ++k) {
+    acc += eri[at4(k, p2, p4, p5)] * fdm2_ac_bar[at4(p0, p1, k, p3)];
+  }
+  dm3_total_bar[at] = acc;
+}
+
+// The bar on (tu|vw), one thread an element at = ((t n + u) n + v) n + w:
+// what the build read it as, consume[u, t, w, v] and, through the two fdm2s,
+// eri[t, u, v, w].
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_eri_adjoint_kernel(const int64_t n, const double *const dm3,
+                            const double *const fdm2_ca_bar, const double *const fdm2_ac_bar,
+                            const double *const consume_bar, double *const eri_bar) {
+  const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  const int64_t nn = n * n;
+  if (at >= nn * nn) {
+    return;
+  }
+  const int64_t t = at / (nn * n);
+  const int64_t u = (at / nn) % n;
+  const int64_t v = (at / n) % n;
+  const int64_t w = at % n;
+  const auto at4 = [n](const int64_t p, const int64_t q, const int64_t r, const int64_t s) {
+    return (((p * n + q) * n + r) * n) + s;
+  };
+  const auto at6 = [n, nn](const int64_t p, const int64_t q, const int64_t r, const int64_t s,
+                           const int64_t x, const int64_t y) {
+    return ((((p * n + q) * n + r) * n + s) * nn) + (x * n) + y;
+  };
+  double acc = consume_bar[at4(u, t, w, v)];
+  // ca: (tu|vw) met fdm2_ca[i, j, k, t] dm3[w, v, u, k, j, i]; ac: met
+  // fdm2_ac[i, j, t, k] dm3[i, j, u, k, v, w].
+  for (int64_t i = 0; i < n; ++i) {
+    for (int64_t j = 0; j < n; ++j) {
+      for (int64_t k = 0; k < n; ++k) {
+        acc += fdm2_ca_bar[at4(i, j, k, t)] * dm3[at6(w, v, u, k, j, i)];
+        acc += fdm2_ac_bar[at4(i, j, t, k)] * dm3[at6(i, j, u, k, v, w)];
+      }
+    }
+  }
+  eri_bar[at] = acc;
+}
+
+// The gather's transpose: one thread a determinant J of every one, walking
+// J's own lists as the gather walks K's. A link (p, q, M, s) of J is
+// <M| E_pq |J> = s, R's element [pq, M]; and it is also <J| E_qp |M> = s, so
+// two links in a row, J to M by (p, q) and M to K by (p', q'), are
+// <J| E_qp E_q'p' |K> = s s', L2's element [(q, p, q', p'), K]. Only the K in
+// the tile add, so every tile walks every J and nothing is atomic.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_gather_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                               const uint64_t *const alpha_links, const int32_t alpha_per,
+                               const uint64_t *const beta_links, const int32_t beta_per,
+                               const int32_t begin, const int32_t width, const double *const r_bar,
+                               const double *const l2_bar, double *const y) {
+  const int64_t det = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (det >= static_cast<int64_t>(n_alpha) * n_beta) {
+    return;
+  }
+  const auto ja = static_cast<int32_t>(det / n_beta);
+  const auto jb = static_cast<int32_t>(det % n_beta);
+  const int64_t ld = width;
+  // The tile's column of the determinant (a, b), or -1 outside it.
+  const auto column = [n_beta, begin, width](const uint32_t a, const uint32_t b) {
+    const int64_t k = (static_cast<int64_t>(a) * n_beta) + b - begin;
+    return k >= 0 && k < width ? k : int64_t{-1};
+  };
+  const auto pair = [n](const uint64_t word) {
+    return (static_cast<int64_t>(link_p(word)) * n) + link_q(word);
+  };
+  const auto reversed = [n](const uint64_t word) {
+    return (static_cast<int64_t>(link_q(word)) * n) + link_p(word);
+  };
+  const auto sign = [](const uint64_t word) { return static_cast<double>(link_sign(word)); };
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const uint64_t *const a = alpha_links + (static_cast<size_t>(ja) * alpha_per);
+  const uint64_t *const b = beta_links + (static_cast<size_t>(jb) * beta_per);
+  double acc = 0.0;
+
+  // R: one link of J, to K.
+  for (int32_t e = 0; e < alpha_per; ++e) {
+    const uint64_t l = a[e];
+    if (link_inside(l, n_alpha, n)) {
+      if (const int64_t k = column(link_target(l), jb); k >= 0) {
+        acc += sign(l) * r_bar[(pair(l) * ld) + k];
+      }
+    }
+  }
+  for (int32_t e = 0; e < beta_per; ++e) {
+    const uint64_t l = b[e];
+    if (link_inside(l, n_beta, n)) {
+      if (const int64_t k = column(ja, link_target(l)); k >= 0) {
+        acc += sign(l) * r_bar[(pair(l) * ld) + k];
+      }
+    }
+  }
+
+  // L2: J to M by l, then M to K by o.
+  for (int32_t e = 0; e < alpha_per; ++e) {
+    const uint64_t l = a[e];
+    if (!link_inside(l, n_alpha, n)) {
+      continue;
+    }
+    const int64_t pq = reversed(l) * nn;
+    const uint32_t ma = link_target(l);
+    const uint64_t *const m = alpha_links + (static_cast<size_t>(ma) * alpha_per);
+    for (int32_t f = 0; f < alpha_per; ++f) {
+      const uint64_t o = m[f];
+      if (link_inside(o, n_alpha, n)) {
+        if (const int64_t k = column(link_target(o), jb); k >= 0) {
+          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+        }
+      }
+    }
+    for (int32_t f = 0; f < beta_per; ++f) {
+      const uint64_t o = b[f];
+      if (link_inside(o, n_beta, n)) {
+        if (const int64_t k = column(ma, link_target(o)); k >= 0) {
+          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+        }
+      }
+    }
+  }
+  for (int32_t e = 0; e < beta_per; ++e) {
+    const uint64_t l = b[e];
+    if (!link_inside(l, n_beta, n)) {
+      continue;
+    }
+    const int64_t pq = reversed(l) * nn;
+    const uint32_t mb = link_target(l);
+    for (int32_t f = 0; f < alpha_per; ++f) {
+      const uint64_t o = a[f];
+      if (link_inside(o, n_alpha, n)) {
+        if (const int64_t k = column(link_target(o), mb); k >= 0) {
+          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+        }
+      }
+    }
+    const uint64_t *const m = beta_links + (static_cast<size_t>(mb) * beta_per);
+    for (int32_t f = 0; f < beta_per; ++f) {
+      const uint64_t o = m[f];
+      if (link_inside(o, n_beta, n)) {
+        if (const int64_t k = column(ja, link_target(o)); k >= 0) {
+          acc += sign(l) * sign(o) * l2_bar[((pq + reversed(o)) * ld) + k];
+        }
+      }
+    }
+  }
+  y[det] += acc;
+}
+
+// The blocks of a one-thread-per-item launch over items, at most 2^29 for
+// the items these wrappers launch over (64^6, or 2^31 rows).
 uint32_t blocks(const int64_t items) {
   return static_cast<uint32_t>(math::idivup(items, int64_t{kFourWarps}));
 }
@@ -481,5 +725,81 @@ extern "C" fb_launch_status fb_ci_rdm3_wedge(const wwr_stream stream, const int3
   }
   rdm3_wedge_kernel<<<blocks(int64_t{n} * n), free_breakfast::kFourWarps, 0,
                       static_cast<::wwr::wwrStream_t>(stream)>>>(n, fdm2, f3);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status fb_ci_rdm3_wedge_adjoint(const wwr_stream stream, const int32_t n,
+                                                     const double *const f3_bar,
+                                                     double *const raw_bar,
+                                                     double *const fdm2_bar) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOrbitals || f3_bar == nullptr || raw_bar == nullptr || fdm2_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  const int64_t n4 = int64_t{n} * n * n * n;
+  rdm3_wedge_raw_adjoint_kernel<<<blocks(n4 * n * n), free_breakfast::kFourWarps, 0, on>>>(
+      n, f3_bar, raw_bar);
+  const auto raw = static_cast<fb_launch_status>(wwr_get_last_error());
+  if (raw != FB_LAUNCH_SUCCESS) {
+    return raw;
+  }
+  rdm3_wedge_fdm2_adjoint_kernel<<<blocks(n4), free_breakfast::kFourWarps, 0, on>>>(n, f3_bar,
+                                                                                    fdm2_bar);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_fdm2_adjoint(const wwr_stream stream, const int32_t n, const double *const eri,
+                        const double *const fdm2_ca_bar, const double *const fdm2_ac_bar,
+                        const double *const dm3_bar, double *const dm3_total_bar) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOrbitals || eri == nullptr || fdm2_ca_bar == nullptr ||
+      fdm2_ac_bar == nullptr || dm3_bar == nullptr || dm3_total_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t elements = int64_t{n} * n * n * n * n * n;
+  rdm3_fdm2_adjoint_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
+                             static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, eri, fdm2_ca_bar, fdm2_ac_bar, dm3_bar, dm3_total_bar);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_eri_adjoint(const wwr_stream stream, const int32_t n, const double *const dm3,
+                       const double *const fdm2_ca_bar, const double *const fdm2_ac_bar,
+                       const double *const consume_bar, double *const eri_bar) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOrbitals || dm3 == nullptr || fdm2_ca_bar == nullptr ||
+      fdm2_ac_bar == nullptr || consume_bar == nullptr || eri_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t elements = int64_t{n} * n * n * n;
+  rdm3_eri_adjoint_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
+                            static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, dm3, fdm2_ca_bar, fdm2_ac_bar, consume_bar, eri_bar);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_adjoint(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
+                          const int32_t n_beta, const uint64_t *const alpha_links,
+                          const int32_t alpha_per, const uint64_t *const beta_links,
+                          const int32_t beta_per, const int32_t begin, const int32_t width,
+                          const double *const r_bar, const double *const l2_bar, double *const y) {
+  using namespace free_breakfast::ci::device;
+  const int64_t n_det = vector_rows(false, n_alpha, n_beta);
+  if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
+      begin < 0 || width < 0 || int64_t{begin} + width > n_det || alpha_links == nullptr ||
+      beta_links == nullptr || r_bar == nullptr || l2_bar == nullptr || y == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  rdm3_gather_adjoint_kernel<<<blocks(n_det), free_breakfast::kFourWarps, 0,
+                               static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar, l2_bar,
+      y);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
