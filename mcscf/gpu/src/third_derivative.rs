@@ -579,6 +579,11 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         })
     }
 
+    /// The average's weights the operator was made at.
+    pub(crate) fn weights(&self) -> &[f64] {
+        self.weights
+    }
+
     /// A column's doubles: the packed pairs, `L R` of the roots' d, and a
     /// Θ a rotating pair.
     #[must_use]
