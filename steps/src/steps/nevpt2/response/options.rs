@@ -18,8 +18,7 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// reference; `quasi_degenerate = true`, naming #3330, which builds the QD
 /// gradient; a `[casscf]` of two or more roots (the state-specific
 /// gradient of a state average's root: its reference is the QD gradient);
-/// `[gradient] root` other than 0; and a `frozen_core` other than `false`,
-/// naming #3531, which builds it.
+/// and `[gradient] root` other than 0. `frozen_core` is taken.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Nevpt2ResponseTable {
@@ -76,13 +75,6 @@ impl Table for Nevpt2ResponseTable {
             return refused(format!(
                 "with [gradient] root = {root}: without quasi_degenerate, root 0 alone"
             ));
-        }
-        if nevpt2.frozen_core != Some(0) {
-            return refused(
-                "with [nevpt2] frozen_core: the gradient's frozen core is not built yet (#3531); \
-                 write false"
-                    .to_owned(),
-            );
         }
         Ok(())
     }

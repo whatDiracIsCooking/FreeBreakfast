@@ -33,6 +33,8 @@ pub(super) const RECORD: &str = "nevpt2_response.json";
 /// gpu0 for the derivative pass, and the diagnostics.
 pub struct Nevpt2ResponseOutput {
     pub(super) contraction: Contraction,
+    /// The frozen core orbitals, `[nevpt2] frozen_core`'s count.
+    pub(super) frozen: usize,
     /// Z over the packed pairs, unweighted in `gen_g_hop`'s coordinates,
     /// on gpu0, as the derivative pass reads it.
     pub(super) z_o: DeviceBuf<f64>,
@@ -162,6 +164,8 @@ struct ClassRecord {
 #[derive(Serialize, Deserialize)]
 struct Record {
     contraction: Contraction,
+    #[serde(default)]
+    frozen_core: usize,
     #[serde(flatten)]
     report: Report,
     classes: Vec<ClassRecord>,
@@ -179,6 +183,7 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
         .collect();
     let record = Record {
         contraction: out.contraction,
+        frozen_core: out.frozen,
         report: out.report,
         classes,
     };
@@ -186,18 +191,21 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
 }
 
 /// `nevpt2_response.json` read back into `out`: refused, `InvalidConfig`
-/// naming the step's table and the file, where its contraction is not the
-/// config's or its classes are not eight.
+/// naming the step's table and the file, where its contraction or its
+/// frozen count is not the config's or its classes are not eight.
 fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, value)?;
-    if r.contraction != out.contraction || r.classes.len() != 8 {
+    let config = (out.contraction, out.frozen);
+    if (r.contraction, r.frozen_core) != config || r.classes.len() != 8 {
         return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is the {:?} record of {} classes, not the config's {:?} \
-             of eight",
+            "[{}] load = true: '{RECORD}' is the {:?} record of {} classes at {} frozen, not the \
+             config's {:?} of eight at {}",
             Nevpt2ResponseStep::TABLE,
             r.contraction,
             r.classes.len(),
-            out.contraction
+            r.frozen_core,
+            config.0,
+            config.1
         )));
     }
     out.report = r.report;

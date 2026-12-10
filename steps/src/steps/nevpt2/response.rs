@@ -146,6 +146,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let dim = sets.0.count() * sets.1.count();
         Ok(Nevpt2ResponseOutput {
             contraction,
+            frozen: functional(shared, &space).frozen,
             z_o: budget.device(GPU0, count),
             z_c: budget.device(GPU0, dim),
             zc: budget.heap(n * n),

@@ -4,12 +4,12 @@
 //!
 //! - Water's one-root CAS(4,4) plans `casscf`, `nevpt2_response`,
 //!   `casscf_df_gradient` and `casscf_gradient`, and neither the `nevpt2`
-//!   energy step nor `casscf_response`, at either contraction, and budgets
-//!   dry; `[eri] mem_per_gpu` under the widened pass's least is refused,
+//!   energy step nor `casscf_response`, at either contraction, every
+//!   electron and with `frozen_core = true`, and budgets dry; `[eri] mem_per_gpu` under the widened pass's least is refused,
 //!   naming the key, where the CASSCF's own gradient fits.
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
 //!   reference, `quasi_degenerate = true` (#3330), a `[casscf]` of two
-//!   roots, `[gradient] root` other than 0, and a `frozen_core` (#3531).
+//!   roots and `[gradient] root` other than 0.
 
 mod common;
 
@@ -46,11 +46,14 @@ const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
 
 /// The plan: `casscf`, then `nevpt2_response`, `casscf_df_gradient` and
 /// `casscf_gradient`, `[gradient]`'s target, and no `nevpt2`,
-/// `casscf_response` or DF-RHF `gradient`.
+/// `casscf_response` or DF-RHF `gradient`; with the core frozen too.
 #[test]
 fn the_gradient_beside_nevpt2_plans_nevpt2_response_and_the_derivative_pass() {
-    for contraction in ["sc", "pc"] {
-        let tables = format!("{CASSCF}[nevpt2]\ncontraction = \"{contraction}\"\n[gradient]\n");
+    for (contraction, frozen) in [("sc", false), ("pc", false), ("sc", true), ("pc", true)] {
+        let tables = format!(
+            "{CASSCF}[nevpt2]\ncontraction = \"{contraction}\"\nfrozen_core = {frozen}\n\
+             [gradient]\n"
+        );
         let run = dry(&tables).unwrap();
         let steps: Vec<&str> = (run.plan.edges().into_iter())
             .map(|(name, _)| name)
@@ -96,10 +99,6 @@ fn each_refusal_names_its_key() {
         (
             format!("{CASSCF}[nevpt2]\n[gradient]\nroot = 1\n"),
             ["[gradient] root", "root"],
-        ),
-        (
-            format!("{CASSCF}[nevpt2]\nfrozen_core = true\n[gradient]\n"),
-            ["frozen_core", "#3531"],
         ),
     ] {
         let error = refused(&tables, dry(&tables));
