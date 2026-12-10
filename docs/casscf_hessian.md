@@ -488,7 +488,7 @@ row is its Acceptance.
 | The fixed-weight references regenerate; their `hessian` against `relaxed_fd` | 1e-8 of each array's largest; 1e-6 | the solves at 1e-10; the fixture's bar | #3095 |
 | `fock_x`, the CP right-hand sides; the explicit pass's pieces; `exy` and its connection terms | 1e-9 of the largest; 1e-9; 1e-8 hartree/bohr² | the fit's solves at the JKFIT conditioning, no CASSCF solve in them | #3097, #3098, #3103 |
 | λ^x against the fixture; the Θ rows against a hand elimination | 1e-7 of each block's largest; 1e-9 | the fixture's own solve tolerance | #3099 |
-| T(·, ·, z), I^x z, root rotations, L_xy's z part | 1e-7 hartree/bohr² each | `df_sacasscf_hessian_gpu.cpp`'s bars | #3100, #3104, #3105, #3106, #3266, #3109 |
+| T(·, ·, z), I^x z, root rotations, L_xy's z part | 1e-7 hartree/bohr² each | `df_sacasscf_hessian_gpu.cpp`'s bars | #3100, #3104, #3105, #3106, #3266, #3109, #3302 |
 | W″ against the difference of W′ at 1e-5 Eh; its sums | 1e-8; 1e-13 | the h² truncation; rounding | #3102 |
 | The total, state-specific and every fixed-weight root, against the fixture's `hessian`; asymmetry; sum rule | 1e-7; 1e-8; 1e-7 | the CP residuals through the first-order form | #3108, #3110 |
 | The dynamically weighted H_I·d against the reference's difference | twice its recorded error estimate (under 1e-7) plus 1e-7 | the difference's error and the loop's convergence | #3101, #3111 |
@@ -630,7 +630,7 @@ device bytes against the budget's charge.
 | L_xy's z_o part | #3106, #3266 |
 | `casscf_df_hessian` | #3107 |
 | `casscf_hessian`, state-specific, and its frequencies | #3108 |
-| The state-averaged z terms | #3109 |
+| The state-averaged z terms | #3109, #3302 |
 | A state average's root at any fixed weights | #3110 |
 | The dynamically weighted Hessian | #3111 |
 | "What a run measured" | #3112 |

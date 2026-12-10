@@ -1,6 +1,7 @@
 //! `fb_mcscf::derivative::Tenants::fock_rotated`,
 //! `fb_mcscf::exy::Tenants::rotated` and
-//! `fb_mcscf::hessian_explicit::Tenants::rotated` (tier 4) on
+//! `fb_mcscf::hessian_explicit::Tenants::rotated`, and
+//! `fb_mcscf::sa_terms::Tenants::{z_o, z_c}` over them (tier 4) on
 //! `casscf_hessian.json`'s stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4)
 //! over 3 core orbitals, at each of the four state averages' committed
 //! orbitals and roots (loaded, not solved) and the averaged RDMs: L_xy's
@@ -10,8 +11,8 @@
 //! One step runs, per case, `derivative`'s F^\[x\] and `exy`'s pieces at
 //! C exp(ε K), C exp(−ε K) and C with K = root 0's `z_orb`,
 //! `hessian_explicit`'s at C exp(±h K) and C exp(±2 h K), then the rotated
-//! calls at C; and for every root its z_o part at its own K and its z_c
-//! part's two evaluations.
+//! calls at C; and for every root `sa_terms`' z_o pieces at its own z and
+//! z_c's transition densities, folded into E_xy beside the averaged ones.
 //!
 //! - **Each rotated piece against the difference** of the unrotated one,
 //!   within 1e-7 of its largest element. F^\[x\] and `exy`'s take the
@@ -34,19 +35,19 @@
 //!     the difference is their derivative as it stands.
 //! - **L_xy's z part against the fixture's `exy_z`**, every root, within
 //!   1e-7 hartree/bohr² (`df_sacasscf_hessian_gpu.cpp`'s bar): the z_o
-//!   part, the rotated pieces at the root's K with the host's one-electron,
+//!   part, `z_o`'s pieces at the root's z with the host's one-electron,
 //!   overlap and metric terms at the rotated D^AO, W and W_PQ, plus the z_c
-//!   part, half the difference of the same E_xy (less V_nn, which cancels)
-//!   at the RDMs and F^\[x\] of the roots c_r + dc_r and c_r − dc_r,
-//!   `dc_r = z_ci,r + Σ_s Θ_sr c_s`: E_xy is affine in (γ, Γ, F^\[x\]) at a
-//!   fixed core, so the half difference is the transition densities' E_xy
-//!   exactly (polarization, no difference quotient), the core's part
-//!   cancelling.
+//!   part as the step takes it: E_xy (less V_nn, which cancels) at the
+//!   averaged RDMs and F^\[x\] plus `z_c`'s transition RDMs and F^\[x\],
+//!   less E_xy at the averaged alone. E_xy is affine in (γ, Γ, F^\[x\]) at
+//!   a fixed core, so the difference is the transition densities' E_xy
+//!   exactly, the core's part counted once and cancelling; `z_c` forms
+//!   them by polarization at `c_r ± dc_r`, no difference quotient.
 //!
 //! Measured on the RTX 3080 (CUDA): `hessian_explicit`'s pieces within
 //! 5.3e-9 of the largest element (`three_center`), `exy`'s `weight` 4.6e-8
-//! and the rest under 1e-8; `exy_z` within 1.7e-11 of a largest 2.0e-2,
-//! its z_o part as large as the whole; 18 s.
+//! and the rest under 1e-8; `exy_z` within 7.5e-11 of a largest 2.0e-2,
+//! its z_o part as large as the whole; 16 s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -86,6 +87,7 @@ use fb_mcscf::derivative::{self, Point, Stacks};
 use fb_mcscf::exy::{self, Connection};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::sa_terms::{self, Transition};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{gradient, hessian_explicit};
 
@@ -140,10 +142,9 @@ struct Case {
 
 /// One root's z and its L_xy z part.
 struct Root {
-    /// K, its `z_orb`, `n_mo²`.
-    kappa: Vec<f64>,
-    /// The roots' change `dc_r = z_ci,r + Σ_s Θ_sr c_s`, `dim × n_roots`.
-    dc: Vec<f64>,
+    /// z, one column in the operator's layout: the packed pairs of
+    /// `z_orb`, `z_ci`, and `z_theta` at the rotating pairs.
+    z: Vec<f64>,
     /// `exy_z`, at `x · 3 n_atom + y`.
     exy_z: Vec<f64>,
 }
@@ -363,11 +364,8 @@ struct Probe {
     fock_scratch: DeviceBuf<f64>,
     roots: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
-    /// The roots at c ± dc, their RDMs and Fock matrices.
-    roots_pm: DeviceBuf<f64>,
-    gamma_pm: DeviceBuf<f64>,
-    gamma2_pm: DeviceBuf<f64>,
-    matrices_pm: [DeviceBuf<f64>; 4],
+    /// L_xy's z part's tenants, a case each.
+    terms: Vec<Option<sa_terms::Spans>>,
     explicit: Option<hessian_explicit::Spans>,
     layouts: Vec<Option<derivative::Spans>>,
     connection: Option<exy::Spans>,
@@ -439,6 +437,18 @@ impl Step<Run> for ProbeS {
             .collect();
         let connection = exy::Spans::new((&mut device, &mut pinned), &s.dims, atoms, (m, nc, a), 1)
             .with_rotation(&mut device);
+        let terms = (s.cases.iter())
+            .map(|case| {
+                sa_terms::Spans::new(
+                    (&mut device, &mut pinned),
+                    &s.dims,
+                    (m, nc, a),
+                    (dim, &case.weights),
+                    atoms,
+                )
+                .map(|spans| Some(spans.with_z((&mut device, &mut pinned), atoms)))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -460,10 +470,7 @@ impl Step<Run> for ProbeS {
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
             roots: budget.device(0, dim * most),
             rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
-            roots_pm: budget.device(0, dim * most),
-            gamma_pm: budget.device(0, a * a),
-            gamma2_pm: budget.device(0, a.pow(4)),
-            matrices_pm: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
+            terms,
             explicit: Some(explicit),
             layouts,
             connection: Some(connection),
@@ -518,10 +525,14 @@ impl Step<Run> for ProbeS {
         let pieces = || -> Pieces {
             [n3 * n3, n3 * n3, n3 * n3, n * n, n * n].map(|len| vec![f64::NAN; len])
         };
+        let explicit_empty = || -> Explicit {
+            [n3 * n3, n3 * n3, n3 * n3, n3 * n3, q * q].map(|len| vec![f64::NAN; len])
+        };
         for (index, case) in s.cases.iter().enumerate() {
             let nroots = case.weights.len();
             let weights = &case.weights[..];
             let mut tenants = (out.layouts[index].take().expect("the layout is home")).carve(lease);
+            let mut terms = (out.terms[index].take().expect("the layout is home")).carve(lease);
             staging = upload(held, &case.ci, &mut out.roots, staging)?;
             staging = upload(held, &case.kappa, &mut out.kappa, staging)?;
             let mut fock_at = [vec![], vec![], vec![]];
@@ -680,32 +691,91 @@ impl Step<Run> for ProbeS {
                         (&gamma, &gamma2),
                         Some(kappa),
                     )?;
-                    // Every root's L_xy z part: z_o's pieces rotated by
-                    // its K at the averaged RDMs, z_c's at c ± dc.
+                    // Every root's L_xy z part through `sa_terms`: z_o's
+                    // pieces, and z_c's transition densities folded into
+                    // E_xy beside the averaged ones, less the averaged.
+                    let base = (
+                        pieces_at[2].clone(),
+                        explicit_pieces(
+                            &mut explicit,
+                            (manager, s),
+                            held,
+                            part(&out.c, 0, n * m),
+                            fit,
+                            (&gamma, &gamma2),
+                            None,
+                        )?,
+                    );
                     for root in &case.roots {
-                        staging = upload(held, &root.kappa, &mut out.kappa, staging)?;
-                        let kappa = part(&out.kappa, 0, m * m);
-                        let mut f_rotated = vec![f64::NAN; n3 * m * m];
-                        tenants.fock_rotated(
+                        let mut o = (pieces(), explicit_empty());
+                        {
+                            let [second, fock, twice, density, weight] = &mut o.0;
+                            let [three_center, cross_coulomb, cross_exchange, cross_active, w] =
+                                &mut o.1;
+                            terms.z_o(
+                                manager,
+                                (&s.dims, (&s.basis, &s.aux)),
+                                held,
+                                (&mut tenants, &mut connection, &mut explicit),
+                                (&sx, &hx),
+                                fit,
+                                &point,
+                                &root.z,
+                                (
+                                    Connection {
+                                        second,
+                                        fock,
+                                        twice,
+                                        density,
+                                        weight,
+                                    },
+                                    hessian_explicit::Pieces {
+                                        three_center,
+                                        cross_coulomb,
+                                        cross_exchange,
+                                        cross_active,
+                                        w,
+                                    },
+                                ),
+                            )?;
+                        }
+                        let mut g_t = vec![f64::NAN; a * a];
+                        let mut g2_t = vec![f64::NAN; a.pow(4)];
+                        let mut f_t = vec![f64::NAN; n3 * m * m];
+                        terms.z_c(
                             manager,
                             (&s.dims, (&s.basis, &s.aux)),
                             held,
-                            0..n_atom,
-                            &hx,
+                            (
+                                &mut tenants,
+                                &mut tables.response,
+                                (&tables.sets.0, &tables.sets.1),
+                            ),
+                            (&sx, &hx),
                             part(&eri.m1, 0, 3 * q * q),
                             &point,
-                            kappa,
-                            &mut f_rotated,
+                            (e_core, &into),
+                            &root.z,
+                            Transition {
+                                gamma: &mut g_t,
+                                gamma2: &mut g2_t,
+                                fock: &mut f_t,
+                            },
                         )?;
-                        let o = (
+                        let sum = |x: &[f64], y: &[f64]| -> Vec<f64> {
+                            x.iter().zip(y).map(|(u, v)| u + v).collect()
+                        };
+                        let (g, g2, f) =
+                            (sum(&gamma, &g_t), sum(&gamma2, &g2_t), sum(&fock_x, &f_t));
+                        let folded = (
                             exy_pieces(
                                 &mut connection,
                                 (manager, s),
                                 held,
                                 (part(&out.c, 0, n * m), part(&out.h, 0, n * n)),
-                                (&gamma, &gamma2),
-                                (&sx, &f_rotated),
-                                Some(kappa),
+                                (&g, &g2),
+                                (&sx, &f),
+                                None,
                             )?,
                             explicit_pieces(
                                 &mut explicit,
@@ -713,117 +783,13 @@ impl Step<Run> for ProbeS {
                                 held,
                                 part(&out.c, 0, n * m),
                                 fit,
-                                (&gamma, &gamma2),
-                                Some(kappa),
+                                (&g, &g2),
+                                None,
                             )?,
                         );
-                        let mut c_parts = Vec::new();
-                        for sign in [1.0, -1.0] {
-                            let shifted: Vec<f64> = (case.ci.iter().zip(&root.dc))
-                                .map(|(c, d)| c + sign * d)
-                                .collect();
-                            staging = upload(held, &shifted, &mut out.roots_pm, staging)?;
-                            rdm::rdm12(
-                                held.gpu(0),
-                                (&tables.sets.0, &tables.sets.1),
-                                CiLayout::Full,
-                                weights,
-                                &part(&out.roots_pm, 0, dim * nroots),
-                                &mut part_mut(&mut out.gamma_pm, 0, a * a),
-                                &mut part_mut(&mut out.gamma2_pm, 0, a.pow(4)),
-                                &mut out.rdm_scratch,
-                            )?;
-                            let gpu = held.gpu(0);
-                            staging = gpu.stream().download(staging, &out.gamma_pm)?.sync()?;
-                            let gamma_pm = staging[..a * a].to_vec();
-                            staging = gpu.stream().download(staging, &out.gamma2_pm)?.sync()?;
-                            let gamma2_pm = staging[..a.pow(4)].to_vec();
-                            let [inactive, active, generalized, gradient] = &mut out.matrices_pm;
-                            let mut matrices_pm = Matrices {
-                                inactive: part_mut(inactive, 0, m * m),
-                                active: part_mut(active, 0, m * m),
-                                generalized: part_mut(generalized, 0, m * m),
-                                gradient: part_mut(gradient, 0, count),
-                            };
-                            let (_, back) = fock::build(
-                                manager,
-                                (&s.dims, &s.basis),
-                                held,
-                                (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-                                (nc, a),
-                                (e_core, &into),
-                                (
-                                    part(&out.gamma_pm, 0, a * a),
-                                    part(&out.gamma2_pm, 0, a.pow(4)),
-                                ),
-                                (&mut out.fock_scratch, staging),
-                                &mut matrices_pm,
-                            )?;
-                            staging = back;
-                            let point_pm = Point {
-                                c: part(&out.c, 0, n * m),
-                                h: part(&out.h, 0, n * n),
-                                fock: &matrices_pm,
-                                integrals: (
-                                    part(&into.ppaa, 0, m * m * a * a),
-                                    part(&into.papa, 0, m * m * a * a),
-                                ),
-                                rdms: (
-                                    part(&out.gamma_pm, 0, a * a),
-                                    part(&out.gamma2_pm, 0, a.pow(4)),
-                                ),
-                                roots: part(&out.roots_pm, 0, dim * nroots),
-                                weights,
-                            };
-                            let mut whole_pm: [Vec<f64>; 5] = per.map(|p| vec![f64::NAN; n3 * p]);
-                            {
-                                let [fock_x, orb, ci, theta, ham] = &mut whole_pm;
-                                let mut stacks = Stacks {
-                                    fock: fock_x,
-                                    rhs_orbital: orb,
-                                    rhs_ci: ci,
-                                    rhs_theta: theta,
-                                    hamiltonian: ham,
-                                };
-                                tenants.run(
-                                    manager,
-                                    (&s.dims, (&s.basis, &s.aux)),
-                                    held,
-                                    (&mut tables.response, (&tables.sets.0, &tables.sets.1)),
-                                    0..n_atom,
-                                    (&sx, &hx),
-                                    part(&eri.m1, 0, 3 * q * q),
-                                    &point_pm,
-                                    &mut stacks,
-                                )?;
-                            }
-                            let [fock_x_pm, ..] = whole_pm;
-                            c_parts.push((
-                                exy_pieces(
-                                    &mut connection,
-                                    (manager, s),
-                                    held,
-                                    (part(&out.c, 0, n * m), part(&out.h, 0, n * n)),
-                                    (&gamma_pm, &gamma2_pm),
-                                    (&sx, &fock_x_pm),
-                                    None,
-                                )?,
-                                explicit_pieces(
-                                    &mut explicit,
-                                    (manager, s),
-                                    held,
-                                    part(&out.c, 0, n * m),
-                                    fit,
-                                    (&gamma_pm, &gamma2_pm),
-                                    None,
-                                )?,
-                            ));
-                        }
-                        let [plus, minus] = <[_; 2]>::try_from(c_parts)
-                            .unwrap_or_else(|_| unreachable!("two signs"));
                         z.push(ZParts {
                             o,
-                            c: [plus, minus],
+                            c: [folded, base.clone()],
                         });
                     }
                     // The explicit pieces at the five-point stencil's C.
@@ -1066,28 +1032,32 @@ fn run() -> Plan<Run> {
             let weights = floats(&case["weights"]);
             let nr = weights.len();
             let ci = file(&case["arrays"], "ci");
-            let dim = ci.len() / nr;
             let n3 = 3 * molecule.natoms() as usize;
             let roots = (case["roots"].as_array().expect("roots").iter())
                 .map(|root| {
                     let arrays = &root["arrays"];
-                    // dc_r = z_ci,r + Σ_s Θ_sr c_s, Θ absent at equal weights.
-                    let mut dc = file(arrays, "z_ci");
-                    if arrays.get("z_theta").is_some() {
-                        let theta = file(arrays, "z_theta");
-                        for r in 0..nr {
-                            for s_ in 0..nr {
-                                let t = theta[s_ + nr * r];
-                                for i in 0..dim {
-                                    dc[i + dim * r] += t * ci[i + dim * s_];
-                                }
-                            }
+                    // z in the operator's layout: the packed pairs, the CI
+                    // rows, Θ_sr at (s, r) for each rotating pair r < s.
+                    let k = file(arrays, "z_orb");
+                    let mut z = Vec::new();
+                    for q in 0..nc + a {
+                        for p in (if q < nc { nc } else { nc + a })..m {
+                            z.push(k[p + m * q]);
                         }
+                    }
+                    z.extend(file(arrays, "z_ci"));
+                    let pairs = (0..nr).flat_map(|low| (low + 1..nr).map(move |high| (low, high)));
+                    let rotating: Vec<_> = pairs
+                        .zip(rotating_pairs(&weights))
+                        .filter_map(|(pair, rotates)| rotates.then_some(pair))
+                        .collect();
+                    if !rotating.is_empty() {
+                        let theta = file(arrays, "z_theta");
+                        z.extend(rotating.iter().map(|&(low, high)| theta[high + nr * low]));
                     }
                     let fixture = file(arrays, "exy_z");
                     Root {
-                        kappa: file(arrays, "z_orb"),
-                        dc,
+                        z,
                         // The fixture's (x, y) at x + n3 y.
                         exy_z: (0..n3 * n3)
                             .map(|at| fixture[at / n3 + n3 * (at % n3)])
@@ -1255,7 +1225,7 @@ fn the_rotations_are_their_central_differences() {
             let [plus, minus] = &parts.c;
             let (plus, minus) = (assembled(s, plus), assembled(s, minus));
             let z: Vec<f64> = (0..z_o.len())
-                .map(|i| z_o[i] + 0.5 * (plus[i] - minus[i]))
+                .map(|i| z_o[i] + plus[i] - minus[i])
                 .collect();
             let gap = z
                 .iter()
