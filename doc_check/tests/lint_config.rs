@@ -15,7 +15,7 @@
 //!   `fb-orbital-opt`, whose GDM that loop drives, and
 //!   `mp2/gpu/clippy.toml` for `fb-mp2`, whose pair phase a step's body
 //!   runs, `ci/gpu/clippy.toml` for `fb-ci`, whose sigma it runs, and
-//!   `cc/gpu/clippy.toml` for `fb-cc`, whose contraction it runs
+//!   `cc/gpu/clippy.toml` for `fb-cc`, whose CCSD phases it runs
 //!   ([`STEP_CRATES`]).
 //! - **Device, pinned and budgeted heap memory are allocated only in
 //!   `mem_budget`** (`docs/memory.md`, "The budget"), and **a task has no

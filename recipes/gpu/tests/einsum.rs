@@ -1,9 +1,12 @@
-//! `fb-cc`'s kernels and contraction on GPU 0 (tier 4), each against the
-//! host's loop over the same seeded numbers: the permute-add at every rank
-//! through four, whole and between blocks of larger tensors; the
-//! amplitudes' division by their denominators; the contraction over every
-//! spec the CCSD prototype's `ccsd.rs` writes, and over block operands and
-//! a block target; and a scratch a byte short of `contract_bytes` refused.
+//! `fb_recipes::einsum` and the denominator divides on GPU 0 (tier 4),
+//! hoisted from `fb-cc` with their cases, each against the host's loop
+//! over the same seeded numbers: the permute-add at every rank through
+//! four, whole and between blocks of larger tensors, added into a block at
+//! `beta = 1` among them; the amplitudes' division by their denominators;
+//! the contraction over every spec the CCSD prototype's `ccsd.rs` writes,
+//! an outer product with no summed index (`"ia,jb->ijab"`) among them, and
+//! over block operands and a block target; and a scratch a byte short of
+//! `contract_bytes` refused.
 
 #![allow(
     clippy::disallowed_methods,
@@ -11,10 +14,11 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::{Block, contract, contract_bytes, divide_t1, divide_t2, permute};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
+use fb_recipes::{divide_t1, divide_t2};
 
 /// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
 fn uniform(state: &mut u64) -> f64 {
@@ -109,7 +113,7 @@ impl Host {
 /// The guard and a budget on GPU 0, the libraries checked.
 fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     fb_core_gpu::check_library().unwrap();
-    fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
     (ledger, GpuResources::new(0, 0))
@@ -122,8 +126,9 @@ fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
 /// rank runs whole (the input's axes reversed into a whole output) and
 /// between blocks (a block of a larger input, its axes reversed, added
 /// into a block of a larger output, whose other elements must be left
-/// as they were), and once at `beta = 0` over a NaN output, which must
-/// then never be read.
+/// as they were), once more so at `beta = 1`, a tensor assembled from its
+/// blocks, and once at `beta = 0` over a NaN output, which must then never
+/// be read.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_permute_adds_at_every_rank_whole_and_into_a_block_exactly() {
@@ -152,6 +157,13 @@ fn the_permute_adds_at_every_rank_whole_and_into_a_block_exactly() {
                 grown(&swapped),
                 ones.clone(),
                 beta,
+            ),
+            (
+                grown(dims),
+                ones.clone(),
+                grown(&swapped),
+                ones.clone(),
+                1.0,
             ),
             (
                 grown(dims),

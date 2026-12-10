@@ -1,7 +1,8 @@
-/* The coupled-cluster permute-add's launch wrapper, ported from the CCSD
- * prototype's experimental/ccsd/ccsd.cu. permute.cu defines it; fb_cc.h
- * includes this, and devtools/rust-bindings.py reads it into fb-cc. Plain C:
- * no templates, no vendor types. */
+/* The permute-add's launch wrapper, a pairwise contraction's layout step,
+ * ported from the CCSD prototype's experimental/ccsd/ccsd.cu and hoisted
+ * from the coupled-cluster library. permute.cu defines it; fb_recipes.h
+ * includes this, and devtools/rust-bindings.py reads it into fb-recipes.
+ * Plain C: no templates, no vendor types. */
 #pragma once
 
 #include <stdint.h>
@@ -15,8 +16,8 @@
 extern "C" {
 #endif
 
-/// The highest rank fb_cc_permute takes.
-#define FB_CC_PERMUTE_MAX_RANK ((int32_t)4)
+/// The highest rank fb_recipes_permute takes.
+#define FB_RECIPES_PERMUTE_MAX_RANK ((int32_t)4)
 
 /// out = alpha permute(input) + beta out over a block, on stream, in doubles:
 /// for each of the n multi-indices x of the block, n the product of dims, the
@@ -36,15 +37,15 @@ extern "C" {
 /// one element of out. One thread an element of the block.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a rank
-/// outside 0 to FB_CC_PERMUTE_MAX_RANK, a negative extent or stride, a null
+/// outside 0 to FB_RECIPES_PERMUTE_MAX_RANK, a negative extent or stride, a null
 /// array of a positive rank, a null input or out, or a block whose n needs more
 /// than 2^31 - 1 blocks of threads; enqueues nothing and returns
 /// FB_LAUNCH_SUCCESS for an empty block; otherwise the launch's status.
 /// Launch errors only: a fault inside the kernel surfaces at the next
 /// synchronization.
-fb_launch_status fb_cc_permute(wwr_stream stream, int32_t rank, const int64_t *dims,
-                               const int64_t *in_strides, const int64_t *out_strides, double alpha,
-                               const double *input, double beta, double *out);
+fb_launch_status fb_recipes_permute(wwr_stream stream, int32_t rank, const int64_t *dims,
+                                    const int64_t *in_strides, const int64_t *out_strides,
+                                    double alpha, const double *input, double beta, double *out);
 
 #ifdef __cplusplus
 }

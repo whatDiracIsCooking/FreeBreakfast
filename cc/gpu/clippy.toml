@@ -1,6 +1,6 @@
 # fb-cc's own clippy.toml, which clippy reads in place of
 # clippy.toml for this package: fb-steps' list (steps/clippy.toml),
-# entry for entry, since its code (the contraction) runs inside a
+# entry for entry, since its code (the CCSD phases) runs inside a
 # step's `run`: clippy.toml's whole list, and the
 # plain heap's growers after it (docs/memory.md, "The budget").
 # doc_check's lint_config.rs keeps it a superset of both.

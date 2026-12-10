@@ -111,7 +111,7 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 17, bumped as the inverse square root,
+reaches (`FB_RECIPES_ABI_VERSION` is 18, bumped as the inverse square root,
 the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
 merge sort, then as the inverse square root took its floor's factor from the
 device, then as the triangular solve's diagonal block joined, then as the
@@ -122,7 +122,9 @@ then as the hipBLASLt routing's query joined, then as the DIIS solve left
 for a library of its own, then as that query left for the runtime's own
 library, then as the Jacobi eigensolve joined, then as the DIIS solve came
 back with the EDIIS solve and blend, its library folded in, then as the
-columns' sign convention joined;
+columns' sign convention joined, then as the permute-add and the
+amplitudes' two divisions came from the coupled-cluster library,
+`fb_recipes_permute`, `fb_recipes_divide_t1` and `fb_recipes_divide_t2`;
 `FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
 `FB_MP2_ABI_VERSION` is 3, the pair energies' launcher,
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
@@ -131,10 +133,11 @@ response phase's general pass joined, `fb_mp2_combine_tiles`;
 `FB_CI_ABI_VERSION` is 3, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`;
-`FB_CC_ABI_VERSION` is 2, the coupled-cluster permute-add and the
+`FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and
-`fb_cc_dress`;
+`fb_cc_dress`, then as the permute-add and the divisions left for the
+recipes' library;
 `FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
 nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
 metric and three-center launchers, joined the overlap, then as the records'
@@ -1227,8 +1230,12 @@ casts and the mixed-precision axpy:
 `fb_inverse_sqrt`, `fb_mirror_triangle`,
 `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
 `fb_orient_columns`, `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
-`fb_cast_f16_f64` and `fb_axpy_f32_f64`, and the bordered DIIS solve and
-the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`)
+`fb_cast_f16_f64` and `fb_axpy_f32_f64`, the bordered DIIS solve and
+the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`, and the
+permute-add over a block of rank at most four, one thread an element,
+and the amplitudes' division by their orbital-energy denominators,
+hoisted from the coupled-cluster library: `fb_recipes_permute`,
+`fb_recipes_divide_t1`, `fb_recipes_divide_t2`)
 and `libfb_integrals_kernels.so` (the
 primitive-pair records and their dressed bound, density fitting's fully
 spherical packed three-center integrals, their gradient, their
@@ -1259,12 +1266,9 @@ determinant: its gather of D over the replacement lists, its gather of σ
 from G, diag(H), the 1-RDM's unpacking and the symmetric layout's pack and
 unpack; the solver's S², penalized diagonal and preconditioner; the 2-RDM's
 gather of D over every ordered pair and its assembly of Γ: `fb_ci_*`) and
-`libfb_cc_kernels.so` (the coupled-cluster permute-add over a block of
-rank at most four, one thread an element, and the amplitudes' division
-by their orbital-energy denominators, the unpack of packed symmetric
+`libfb_cc_kernels.so` (the coupled-cluster unpack of packed symmetric
 triangles into a dense block, and the t1-dressing of a batch of rows by
-its blocks: `fb_cc_permute`, `fb_cc_divide_t1`, `fb_cc_divide_t2`,
-`fb_cc_unpack`, `fb_cc_dress`)
+its blocks: `fb_cc_unpack`, `fb_cc_dress`)
 today, each beside
 its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
 library's bindings declare that this list does not name. Under CUDA each

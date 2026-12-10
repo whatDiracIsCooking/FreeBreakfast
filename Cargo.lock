@@ -262,6 +262,7 @@ dependencies = [
  "fb-core-gpu",
  "fb-kernel-abi",
  "fb-mp2",
+ "fb-recipes",
  "wwr-sys",
 ]
 

@@ -19,7 +19,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use crate::{Block, contract, contract_bytes, permute};
+use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
 /// The closed-shell DF-CCSD gradient's density phase, cut from the device
 /// bytes its caller grants: the ladder family's virtual block width and

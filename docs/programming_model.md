@@ -1227,15 +1227,17 @@ beside its generated `bindings`, the crate's two modules that hold
 `unsafe` ([`gpu_layer.md`](gpu_layer.md), "The runtime"); the DIIS
 solves' launches are a submodule of it, `launch::diis`, and the cursor
 and ring over them, `fb_recipes::diis`, forbid `unsafe` as every other
-top-level module does. `fb-mp2` is laid out the same way over
+top-level module does; the permute-add's launch is `launch::einsum`, and
+the block and the contraction over it, `fb_recipes::einsum`, forbid it
+too. `fb-mp2` is laid out the same way over
 `libfb_mp2_kernels.so`: its generated `bindings` and its `launch`, the
 pair energies' safe call, hold `unsafe`, and the pair phase's block walk
 over them forbids it; and `fb-ci` over `libfb_ci_kernels.so`, its
 generated `bindings` and its `launch`, one submodule a kernel family,
 holding `unsafe`, and its `strings` and `sigma` forbidding it; and
 `fb-cc` over `libfb_cc_kernels.so`, its generated `bindings` and its
-`launch`, the permute's and the denominators' safe calls, holding
-`unsafe`, and its `block` and `contraction` forbidding it. There
+`launch`, the unpack's and the dressing's safe calls, holding `unsafe`,
+and its `ccsd` forbidding it. There
 was a third tier, the method crates, whose `unsafe` was a direct call into
 their kernels' launchers, the BLAS or the solver; each such call has moved
 into a safe wrapper in the core and binding crates, and a method crate that

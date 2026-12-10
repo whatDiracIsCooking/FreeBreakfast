@@ -1,6 +1,6 @@
 [package]
 name = "fb-cc"
-description = "cc/gpu: the coupled-cluster methods on the GPU, one module a method, over the two operations their equations are written in: FFI bindings over libfb_cc_kernels.so with its load check, the safe launches of its permute-add and of the amplitudes' division by their denominators, and the pairwise contraction spelled as numpy spells it, laid out by the permute, one gemm and the product added into its target, over a caller's guard and budget buffers; under a step, which it knows nothing of"
+description = "cc/gpu: the coupled-cluster methods on the GPU, one module a method, written in fb-recipes' pairwise contraction and permute-add: FFI bindings over libfb_cc_kernels.so with its load check, and the safe launches of its unpack and dressing, over a caller's guard and budget buffers; under a step, which it knows nothing of"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -15,6 +15,10 @@ contracts.workspace = true
 fb-core-gpu.workspace = true
 # The error value, and the value checks of the contracts.
 fb-core.workspace = true
+# The pairwise contraction, the permute-add and the tensor block the
+# equations are written in, and the amplitudes' division by their
+# denominators (`fb_recipes::einsum`).
+fb-recipes.workspace = true
 # The shared launch vocabulary the bindings re-export, and the load check.
 fb-kernel-abi.workspace = true
 # The stream type the bindings take, and the gemm's operation.

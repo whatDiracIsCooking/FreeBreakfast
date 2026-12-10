@@ -205,6 +205,7 @@ fn run_into(
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let gpus: Vec<_> = (0..n_gpus).map(|k| GpuResources::new(k, 0)).collect();
     let lens = phase.host_lens();
     let mut host: Vec<Vec<f64>> = lens.iter().map(|&l| vec![f64::NAN; l]).collect();

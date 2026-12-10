@@ -8,9 +8,10 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::{Block, unpack};
+use fb_cc::unpack;
 use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::GpuResources;
+use fb_recipes::einsum::Block;
 
 /// Uniform in [-1, 1): splitmix64.
 fn seeded(n: usize, seed: u64) -> Vec<f64> {
@@ -37,6 +38,7 @@ fn seeded(n: usize, seed: u64) -> Vec<f64> {
 fn the_unpack_is_the_hosts_bit_for_bit() {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
     let gpu = GpuResources::new(0, 0);

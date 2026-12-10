@@ -414,6 +414,7 @@ impl Resident {
 fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
     let devices = vec![0; n];
     let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
     let ledger = Ledger::new(caps, Backing::Real, devices, false);

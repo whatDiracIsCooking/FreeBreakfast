@@ -17,9 +17,9 @@ use fb_core_gpu::device::{
     part, part_mut, split_at_mut, wwr_blas_operation,
 };
 use fb_core_gpu::scope;
+use fb_recipes::einsum::{Block, contract, permute};
 
 use crate::ccsd::Vv;
-use crate::{Block, contract, permute};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;

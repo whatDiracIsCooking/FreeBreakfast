@@ -3,7 +3,9 @@
 //! FFI (`docs/gpu_layer.md`, "Layering"), the library's load check, and
 //! the safe calls over them on a GPU's guard ([`fb_core_gpu::device::GpuResources`]):
 //! the kernel launches [`inverse_sqrt`], [`mirror_triangle`], [`cast`],
-//! [`axpy`], [`jacobi`] and [`orient_columns`], and the tree's blocked [`trsm`] and [`cholesky`] over its
+//! [`axpy`], [`jacobi`], [`orient_columns`], and [`divide_t1`] and
+//! [`divide_t2`], amplitudes divided by their orbital-energy denominators,
+//! and the tree's blocked [`trsm`] and [`cholesky`] over its
 //! diagonal kernels and the guard's BLAS (`docs/gpu_layer.md`, "The
 //! runtime"). Beside them, [`davidson`]: the block Davidson on gpu0, the
 //! lowest eigenpairs of a symmetric operator known only as the caller's
@@ -30,7 +32,10 @@
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints").
 //! An algorithm over the launches is a module of its own that forbids
 //! `unsafe`, its launches in a submodule of `launch`: [`diis`], the DIIS
-//! cursor and ring, over `launch::diis`'s two solves.
+//! cursor and ring, over `launch::diis`'s two solves, and [`einsum`], the
+//! tensor [`Block`](einsum::Block) and the pairwise contraction over
+//! `launch::einsum`'s permute-add, hoisted from `fb-cc` so the
+//! coupled-cluster methods and NEVPT2 share one.
 //!
 //! | C++ (`cpp-final:src/recipes`) | Here |
 //! |---|---|
@@ -44,6 +49,7 @@
 //! | nothing: the C++ tree diagonalizes a small matrix on the host or with the vendor's solver | [`fb_jacobi`], the eigenpairs of a symmetric matrix of order at most [`FB_JACOBI_MAX_ORDER`] by cyclic Jacobi in one block of one warp, the matrix in shared memory; the safe call is [`jacobi`], with [`JACOBI_MAX_ORDER`] |
 //! | nothing: the C++ tree's eigenvectors take the solver's signs | [`fb_orient_columns`], each column negated where its first element within `10⁻⁶` of its largest magnitude is negative, so an SCF's orbitals take one sign on every run (#1144); the safe call is [`orient_columns`] |
 //! | nothing: the C++ tree has no mixed-precision axpy | [`fb_axpy_f32_f64`], `y ← alpha x + y` with `x` a `float`, one fma an element, from `experimental/mixed_precision_axpy`; the safe call is [`axpy`] |
+//! | nothing: the C++ tree has no tensor contraction; `fb-cc`'s, from the CCSD prototype's `experimental/ccsd` | [`fb_recipes_permute`], [`fb_recipes_divide_t1`] and [`fb_recipes_divide_t2`], and [`FB_RECIPES_PERMUTE_MAX_RANK`]; the safe calls are [`einsum::permute`], under the module [`einsum`] with its own table, and [`divide_t1`] and [`divide_t2`] |
 //! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
 //! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_recipes_abi_version`] and [`fb_recipes_backend`] against the bindings' |
 //! | `gather_columns` and every other recipe | not forked yet |
@@ -55,6 +61,7 @@
 mod bindings;
 pub mod davidson;
 pub mod diis;
+pub mod einsum;
 pub mod harmonic;
 mod launch;
 mod operator;
@@ -62,8 +69,8 @@ pub mod pcg;
 
 pub use bindings::*;
 pub use launch::{
-    CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpy, cast, cholesky, inverse_sqrt, jacobi,
-    mirror_triangle, orient_columns, trsm,
+    CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpy, cast, cholesky, divide_t1, divide_t2,
+    inverse_sqrt, jacobi, mirror_triangle, orient_columns, trsm,
 };
 pub use operator::LinearOperator;
 
