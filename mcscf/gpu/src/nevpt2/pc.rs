@@ -222,7 +222,7 @@ pub(super) fn matrices(class: Class) -> &'static [Intermediate] {
 
 /// The intermediates a transition entry's S and S₁ are built from, in
 /// order: [`matrices`]' less K's.
-fn transition_matrices(class: Class) -> &'static [Intermediate] {
+pub(super) fn transition_matrices(class: Class) -> &'static [Intermediate] {
     use Intermediate as I;
     match class {
         Class::Si => &[I::Dm3H, I::Dm2H],
@@ -253,7 +253,7 @@ pub(super) fn dispatch(class: Class, x: usize) -> Result<i32> {
 /// # Errors
 /// A permute's or an einsum's failure.
 #[track_caller]
-fn without_overlap(
+pub(super) fn without_overlap(
     gpu: &GpuResources,
     which: Intermediate,
     n: usize,

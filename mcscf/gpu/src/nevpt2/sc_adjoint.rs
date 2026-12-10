@@ -345,7 +345,7 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "class_energy_adjoint's and the seed"
 )]
 #[track_caller]
-fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -495,7 +495,7 @@ pub fn sc_effective_hamiltonian_adjoint_scratch(
 
 /// One ordered pair's transition dm1, dm2 and dm3 bars, laid one after
 /// another.
-fn transition_len(n: usize) -> usize {
+pub(super) fn transition_len(n: usize) -> usize {
     n * n + n.pow(4) + n.pow(6)
 }
 
@@ -866,7 +866,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
 
 /// The bars a state's own walk adds onto: `shared`'s shared fields and
 /// `own`'s RDMs' bars, `shared`'s when none.
-fn joined<'s>(
+pub(super) fn joined<'s>(
     shared: &'s mut EnergyBars<'_>,
     own: Option<&'s mut EnergyBars<'_>>,
 ) -> EnergyBars<'s> {
@@ -1508,7 +1508,7 @@ impl<B: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<
 
 /// What a class's finish backwards is seeded with.
 #[derive(Clone, Copy)]
-enum Seed<'s> {
+pub(super) enum Seed<'s> {
     /// The state's own entry: its energy's bars at `weight`, and `a` the
     /// bar on each perturber's denominator D = Δ + H / N (or Δ + η), in
     /// the amplitudes' order, that the couplings with this ket put there
@@ -1734,13 +1734,13 @@ fn earlier<'a>(
 }
 
 /// The whole of `of`, to write, borrowed for the call at hand.
-fn whole_mut<'s>(of: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
+pub(super) fn whole_mut<'s>(of: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
     let len = of.len();
     part_mut(of, 0, len)
 }
 
 /// Each of `lens`' runs' offset, laid one after another.
-fn offsets(lens: &[usize]) -> Vec<usize> {
+pub(super) fn offsets(lens: &[usize]) -> Vec<usize> {
     lens.iter()
         .scan(0, |at, &l| {
             *at += l;
