@@ -92,6 +92,14 @@ use super::residual::{Spec, scratch};
 /// [`DensityPhase::run_lambda_share`]: crate::ccsd::density::DensityPhase::run_lambda_share
 /// [`DensityPhase::gather_lambda`]: crate::ccsd::density::DensityPhase::gather_lambda
 ///
+/// **The left sigma** of EOM-CCSD, `L A = ∂(L·Ω)/∂t`, is this residual
+/// with a left vector in λ's place and its inhomogeneous terms off
+/// (`docs/eom_ccsd.md`, "The left sigma"): the same entries, on
+/// [`homogeneous`](LambdaPhase::homogeneous)'s phase here and
+/// [`DensityPhase::homogeneous`]'s for Λ1, the ladder's term unchanged.
+///
+/// [`DensityPhase::homogeneous`]: crate::ccsd::density::DensityPhase::homogeneous
+///
 /// `B̃_vv` comes from its host slab through a pinned staging buffer into
 /// the phase's own scratch, as [`ResidualPhase`]'s does. **Resident** when
 /// the grant holds it whole beside a block of one orbital: uploaded once a
@@ -142,6 +150,7 @@ pub struct LambdaPhase {
     n_vir: usize,
     width: usize,
     vir_width: usize,
+    homogeneous: bool,
 }
 
 impl LambdaPhase {
@@ -179,6 +188,7 @@ impl LambdaPhase {
             n_vir,
             width,
             vir_width,
+            homogeneous: false,
         }
         .device_len()
         .saturating_mul(size_of::<f64>())
@@ -213,6 +223,7 @@ impl LambdaPhase {
             n_vir,
             width,
             vir_width,
+            homogeneous: false,
         };
         if let Some(w) = widest(n_act, &|w| fits(w, n_vir)) {
             return Ok(phase(w, n_vir));
@@ -230,6 +241,28 @@ impl LambdaPhase {
              resident tensors, λ1 and λ2 resident beside t1 and t2 (λ2 {l2} bytes) and its \
              scratch, over the {device_bytes} granted"
         )))
+    }
+
+    /// The phase with g's inhomogeneous term off, `ū_ijab += (ia|jb)`, the
+    /// one of this phase's terms that does not hold λ: with a left vector
+    /// `(L1, L2)` in λ's place its rows are those of the left sigma `L A`,
+    /// `g(L) − g(0)` (`docs/eom_ccsd.md`, "The left sigma"), in λ's
+    /// normalisation. Its cut and every other term are this phase's.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::lambda::LambdaPhase;
+    ///
+    /// let phase = LambdaPhase::new(120, 4, 20, usize::MAX).unwrap();
+    /// let left = phase.homogeneous();
+    /// assert_ne!(left, phase);
+    /// assert_eq!((left.width(), left.device_len()), (phase.width(), phase.device_len()));
+    /// ```
+    #[must_use]
+    pub fn homogeneous(self) -> Self {
+        LambdaPhase {
+            homogeneous: true,
+            ..self
+        }
     }
 
     /// The active occupied orbitals a task's block holds.
@@ -717,10 +750,12 @@ impl LambdaPhase {
             on(gpu, 1.0, &tfv, (l2, fp_vv), 1.0, &mut s, &mut cs)?;
             on(gpu, -1.0, &tfo, (l2, fp_oo), 1.0, &mut s, &mut cs)?;
 
-            // ū's rows K, then Ŝ^Λ += ū − ½ ūᵀ.
+            // ū's rows K, then Ŝ^Λ += ū − ½ ūᵀ; (ia|jb), E's term, off
+            // in the homogeneous phase.
             // Rows K of an amplitude-shaped tensor, Ŝ^Λ's and (ia|jb)'s.
             let rows = tw.3;
-            permute(gpu, 1.0, (g, &rows), 0.0, (&mut ub, &xy))?;
+            let energy = if self.homogeneous { 0.0 } else { 1.0 };
+            permute(gpu, energy, (g, &rows), 0.0, (&mut ub, &xy))?;
             on(gpu, 1.0, &uz, (ov, &zb), 1.0, &mut ub, &mut cs)?;
             on(gpu, -1.0, &uv, (&vb, ov), 1.0, &mut ub, &mut cs)?;
             on(gpu, 1.0, &uf, (l1, f_ov), 1.0, &mut ub, &mut cs)?;

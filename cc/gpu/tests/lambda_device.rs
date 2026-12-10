@@ -10,7 +10,8 @@
 //! against the widest run; the start `λ = t`; g formed on gpu0, the other
 //! GPU's rows placed there ([`LambdaPhase::gather_rest`]), g1 beside them
 //! and the permute-add's sum, against the host's gather and sum, exactly;
-//! and a grant a byte under the least refused.
+//! the homogeneous phases, the left sigma's, `g(λ) − g(0)` and zero at
+//! `λ = 0`; and a grant a byte under the least refused.
 //!
 //! **The bar** is the issue's: `o v ε` times the product of each term's
 //! operands' largest elements, summed over the page's terms of g2
@@ -128,6 +129,7 @@ fn paired(seed: u64) -> Vec<f64> {
 }
 
 /// The phase's operands on the host, in `docs/ccsd.md`'s layouts.
+#[derive(Clone)]
 struct Inputs {
     t1: Vec<f64>,
     t2: Vec<f64>,
@@ -717,6 +719,7 @@ const DIMS1: (usize, usize, usize, usize) = (10, 1, 3, 5);
 /// Λ1's operands on the host: a seeded B over every orbital, symmetric in
 /// its two, `[Q, p, q]`; h, symmetric; `t1` and `λ1`; `t2` and `λ2` with
 /// the pair symmetry.
+#[derive(Clone)]
 struct Inputs1 {
     b: Vec<f64>,
     h: Vec<f64>,
@@ -976,27 +979,11 @@ fn host1(x: &Inputs1) -> (Vec<f64>, [f64; 4]) {
     (g1, [max(&hh), max(&dhat), max(&bh), max(&g)])
 }
 
-/// Λ1's residual g1, from `DensityPhase::run_lambda_share` over the
-/// ladder's part of Γ̃3 from `run_ladder_share`, at the widest one-GPU cut,
-/// the least (aux batches of one row, the ladder's rows one virtual wide)
-/// and both over two logical GPUs of one card, against the host's dense
-/// evaluation and the widest run, within the issue's bar: `o v ε` times
-/// the product of each of the page's four terms' operands' largest
-/// elements, `𝒯(h)` with D̃ twice and B̃ with Γ̃3 twice.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "one run over every placement")]
-fn lambda_ones_residual_matches_the_hosts_dense_terms() {
-    use fb_cc::ccsd::density::DensityPhase;
+/// The MO store's three blocks of [`Inputs1`]'s B, every occupied
+/// orbital's, and `B̃_vv`'s host slab, `B̃_Q,ac` at `Q + n_aux (c + n_vir a)`.
+fn store1(x: &Inputs1) -> ([Vec<f64>; 3], Vec<f64>) {
     let (q, f, o, v) = DIMS1;
     let (no, n) = (f + o, f + o + v);
-    let x = inputs1();
-    let (g1_ref, [hh, dhat, bh, gh]) = host1(&x);
-    let bar = (o * v) as f64 * f64::EPSILON * 2.0 * (hh * dhat + bh * gh);
-    let biggest = g1_ref.iter().fold(0.0f64, |m, y| m.max(y.abs()));
-    assert!(biggest > 1.0, "g1 is not trivial: {biggest}");
-
-    // The MO store's blocks and B̃_vv's host slab.
     let (mut oo, mut vo, mut vv) = (Vec::new(), Vec::new(), Vec::new());
     for qq in 0..q {
         let at = |p: usize, r: usize| x.b[(qq * n + p) * n + r];
@@ -1030,7 +1017,123 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
             }
         }
     }
-    let store = [&oo[..], &vo[..], &vv[..]];
+    ([oo, vo, vv], b_vv)
+}
+
+/// The budget, each logical GPU's ring and its `[t1, t2, λ1, λ2]`.
+type On<'a, 'l> = (&'a Budget<'l>, &'a [ForkStream], &'a [[DeviceBuf<f64>; 4]]);
+
+/// Λ1's residual g1 from `phase` dealt over the first `gpus` of `held`:
+/// the ladder's part of Γ̃3 by `run_ladder_share`, then
+/// `run_lambda_share`'s shares gathered. `inputs` is the MO store's
+/// blocks, `B̃_vv`'s slab and h.
+fn lambda_one(
+    (budget, rings, amps): On<'_, '_>,
+    held: &mut [std::sync::MutexGuard<'_, GpuResources>],
+    phase: fb_cc::ccsd::density::DensityPhase,
+    gpus: usize,
+    (store, b_vv, hm): ([&[f64]; 3], &[f64], &[f64]),
+) -> Vec<f64> {
+    let (q, _, o, v) = DIMS1;
+    let mut lad = vec![f64::NAN; q * v * v];
+    let dealt = phase.deal_ladder(gpus, &mut lad);
+    let work: Vec<_> = (held.iter_mut().zip(amps).zip(rings).zip(dealt))
+        .take(gpus)
+        .enumerate()
+        .map(|(k, (((h, a), ring), tasks))| {
+            let h = &mut **h;
+            let mut scratch = budget.device::<f64>(k, phase.device_len());
+            h.stream().fill(&mut scratch, 0xFF).unwrap();
+            let staging = budget.pinned::<f64>(k, phase.staging_len());
+            let landing = budget.pinned::<f64>(k, phase.landing_len());
+            (k, h, a, ring, scratch, staging, landing, tasks)
+        })
+        .collect();
+    fan_out(
+        work,
+        |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
+            let ends = phase.run_ladder_share(
+                (k, gpus),
+                h,
+                ring,
+                staging,
+                landing,
+                b_vv,
+                &a[1],
+                &a[3],
+                &mut scratch,
+                &mut tasks,
+            )?;
+            drop(ends);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let mut shares = vec![f64::NAN; phase.batch_tasks() * o * v];
+    let dealt = phase.deal_lambda(gpus, &mut shares);
+    let work: Vec<_> = (held.iter_mut().zip(amps).zip(rings).zip(dealt))
+        .take(gpus)
+        .enumerate()
+        .map(|(k, (((h, a), ring), tasks))| {
+            let h = &mut **h;
+            let mut scratch = budget.device::<f64>(k, phase.device_len());
+            h.stream().fill(&mut scratch, 0xFF).unwrap();
+            let staging = budget.pinned::<f64>(k, phase.staging_len());
+            let landing = budget.pinned::<f64>(k, phase.landing_len());
+            (k, h, a, ring, scratch, staging, landing, tasks)
+        })
+        .collect();
+    let lad = &lad;
+    fan_out(
+        work,
+        |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
+            let ends = phase.run_lambda_share(
+                (k, gpus),
+                h,
+                ring,
+                staging,
+                landing,
+                store,
+                lad,
+                hm,
+                &a[0],
+                &a[1],
+                &a[2],
+                &a[3],
+                &mut scratch,
+                &mut tasks,
+            )?;
+            drop(ends);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let mut g1 = vec![f64::NAN; o * v];
+    phase.gather_lambda(&shares, &mut g1);
+    g1
+}
+
+/// Λ1's residual g1, from `DensityPhase::run_lambda_share` over the
+/// ladder's part of Γ̃3 from `run_ladder_share`, at the widest one-GPU cut,
+/// the least (aux batches of one row, the ladder's rows one virtual wide)
+/// and both over two logical GPUs of one card, against the host's dense
+/// evaluation and the widest run, within the issue's bar: `o v ε` times
+/// the product of each of the page's four terms' operands' largest
+/// elements, `𝒯(h)` with D̃ twice and B̃ with Γ̃3 twice.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(clippy::too_many_lines, reason = "one run over every placement")]
+fn lambda_ones_residual_matches_the_hosts_dense_terms() {
+    use fb_cc::ccsd::density::DensityPhase;
+    let (q, f, o, v) = DIMS1;
+    let x = inputs1();
+    let (g1_ref, [hh, dhat, bh, gh]) = host1(&x);
+    let bar = (o * v) as f64 * f64::EPSILON * 2.0 * (hh * dhat + bh * gh);
+    let biggest = g1_ref.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    assert!(biggest > 1.0, "g1 is not trivial: {biggest}");
+
+    let (store, b_vv) = store1(&x);
+    let store = [&store[0][..], &store[1][..], &store[2][..]];
 
     let (ledger, gpus) = cards(2);
     let budget = ledger.budget("test");
@@ -1039,85 +1142,9 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
         .map(|(k, h)| [&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, k, h.stream(), y)))
         .collect();
     let rings = [ForkStream::new(0), ForkStream::new(0)];
-
+    let on = (&budget, &rings[..], &amps[..]);
     let mut run = |phase: DensityPhase, gpus: usize| {
-        let mut lad = vec![f64::NAN; q * v * v];
-        let dealt = phase.deal_ladder(gpus, &mut lad);
-        let work: Vec<_> = (held.iter_mut().zip(&amps).zip(&rings).zip(dealt))
-            .take(gpus)
-            .enumerate()
-            .map(|(k, (((h, a), ring), tasks))| {
-                let h = &mut **h;
-                let mut scratch = budget.device::<f64>(k, phase.device_len());
-                h.stream().fill(&mut scratch, 0xFF).unwrap();
-                let staging = budget.pinned::<f64>(k, phase.staging_len());
-                let landing = budget.pinned::<f64>(k, phase.landing_len());
-                (k, h, a, ring, scratch, staging, landing, tasks)
-            })
-            .collect();
-        let b_vv = &b_vv;
-        fan_out(
-            work,
-            |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
-                let ends = phase.run_ladder_share(
-                    (k, gpus),
-                    h,
-                    ring,
-                    staging,
-                    landing,
-                    b_vv,
-                    &a[1],
-                    &a[3],
-                    &mut scratch,
-                    &mut tasks,
-                )?;
-                drop(ends);
-                Ok(())
-            },
-        )
-        .unwrap();
-        let mut shares = vec![f64::NAN; phase.batch_tasks() * o * v];
-        let dealt = phase.deal_lambda(gpus, &mut shares);
-        let work: Vec<_> = (held.iter_mut().zip(&amps).zip(&rings).zip(dealt))
-            .take(gpus)
-            .enumerate()
-            .map(|(k, (((h, a), ring), tasks))| {
-                let h = &mut **h;
-                let mut scratch = budget.device::<f64>(k, phase.device_len());
-                h.stream().fill(&mut scratch, 0xFF).unwrap();
-                let staging = budget.pinned::<f64>(k, phase.staging_len());
-                let landing = budget.pinned::<f64>(k, phase.landing_len());
-                (k, h, a, ring, scratch, staging, landing, tasks)
-            })
-            .collect();
-        let (lad, hm) = (&lad, &x.h);
-        fan_out(
-            work,
-            |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
-                let ends = phase.run_lambda_share(
-                    (k, gpus),
-                    h,
-                    ring,
-                    staging,
-                    landing,
-                    store,
-                    lad,
-                    hm,
-                    &a[0],
-                    &a[1],
-                    &a[2],
-                    &a[3],
-                    &mut scratch,
-                    &mut tasks,
-                )?;
-                drop(ends);
-                Ok(())
-            },
-        )
-        .unwrap();
-        let mut g1 = vec![f64::NAN; o * v];
-        phase.gather_lambda(&shares, &mut g1);
-        g1
+        lambda_one(on, &mut held, phase, gpus, (store, &b_vv, &x.h))
     };
 
     let widest = DensityPhase::new(q, f, o, v, usize::MAX).unwrap();
@@ -1134,6 +1161,105 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
         assert_within(&format!("Λ1, {what}"), &g1, &g1_ref, bar);
         assert_within(&format!("Λ1, {what}, widest"), &g1, &one, bar);
     }
+}
+
+/// The left sigma's switch (`docs/eom_ccsd.md`, "The left sigma"): the
+/// [`homogeneous`](LambdaPhase::homogeneous) Λ phase's rows of `Ŝ^Λ` and
+/// [`DensityPhase::homogeneous`](fb_cc::ccsd::density::DensityPhase::homogeneous)'s
+/// Λ1 residual at the seeded λ are the ground state's at λ less its at
+/// `λ = 0`, `g(λ) − g(0)`, within three runs' rounding, each the bar of
+/// its own test against the host (the issue's bar on g2, Λ1's on g1); and
+/// at `λ = 0` they are zero, every element exactly, so no term that does
+/// not hold λ is left on. One GPU, the widest cut, which the other tests
+/// hold every placement to.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_homogeneous_phases_are_g_at_lambda_less_g_at_zero() {
+    use fb_cc::ccsd::density::DensityPhase;
+    let (ledger, gpus) = cards(1);
+    let budget = ledger.budget("test");
+    let mut held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
+    let ring = [ForkStream::new(0)];
+    let exactly_zero = |what: &str, got: &[f64]| {
+        let at = got.iter().position(|&y| y != 0.0);
+        assert!(at.is_none(), "{what}: element {at:?} is not zero");
+    };
+
+    // Λ2's rows.
+    let (q, o, v) = DIMS;
+    let len2 = o * o * v * v;
+    let x = inputs();
+    let (_, largest) = host(&x);
+    let bar = 3.0 * issue_bar(&largest);
+    let zero = Inputs {
+        l1: vec![0.0; o * v],
+        l2: vec![0.0; len2],
+        ..x.clone()
+    };
+    let full = LambdaPhase::new(q, o, v, usize::MAX).unwrap();
+    let left = full.homogeneous();
+    let rows = |phase: LambdaPhase, x: &Inputs| {
+        let h = &*held[0];
+        let r = Resident::new(&budget, 0, h.stream(), x);
+        let mut scratch = budget.device::<f64>(0, phase.device_len());
+        let mut out = budget.device::<f64>(0, phase.out_len());
+        h.stream().fill(&mut scratch, 0xFF).unwrap();
+        h.stream().fill(&mut out, 0xFF).unwrap();
+        let staging = budget.pinned::<f64>(0, phase.staging_len());
+        let staging = phase
+            .run_share(
+                (0, 1),
+                h,
+                &ring[0],
+                staging,
+                &x.vv,
+                (&r.t2, &r.u),
+                (&r.l1, &r.l2),
+                (&r.g, &r.oo, &r.ov, &r.vo),
+                (&r.f_ov, &r.fp_oo, &r.fp_vv),
+                &mut scratch,
+                &mut out,
+            )
+            .unwrap();
+        drop(staging);
+        let mut read = download(&budget, 0, h.stream(), &out);
+        read.truncate(len2);
+        read
+    };
+    let (at_l, at_0) = (rows(full, &x), rows(full, &zero));
+    let want: Vec<f64> = at_l.iter().zip(&at_0).map(|(a, b)| a - b).collect();
+    assert_within("Ŝ^Λ, homogeneous", &rows(left, &x), &want, bar);
+    exactly_zero("Ŝ^Λ, homogeneous at λ = 0", &rows(left, &zero));
+
+    // Λ1's residual.
+    let (q, f, o, v) = DIMS1;
+    let x = inputs1();
+    let (_, [hh, dhat, bh, gh]) = host1(&x);
+    let bar = 3.0 * (o * v) as f64 * f64::EPSILON * 2.0 * (hh * dhat + bh * gh);
+    let zero = Inputs1 {
+        l1: vec![0.0; o * v],
+        l2: vec![0.0; o * o * v * v],
+        ..x.clone()
+    };
+    let (store, b_vv) = store1(&x);
+    let store = [&store[0][..], &store[1][..], &store[2][..]];
+    let full = DensityPhase::new(q, f, o, v, usize::MAX).unwrap();
+    let left = full.homogeneous();
+    let mut g1 = |phase: DensityPhase, x: &Inputs1| {
+        let stream = held[0].stream();
+        let amps = [[&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, 0, stream, y))];
+        lambda_one(
+            (&budget, &ring[..], &amps[..]),
+            &mut held,
+            phase,
+            1,
+            (store, &b_vv, &x.h),
+        )
+    };
+    let (at_l, at_0) = (g1(full, &x), g1(full, &zero));
+    let want: Vec<f64> = at_l.iter().zip(&at_0).map(|(a, b)| a - b).collect();
+    assert_within("Λ1, homogeneous", &g1(left, &x), &want, bar);
+    exactly_zero("Λ1, homogeneous at λ = 0", &g1(left, &zero));
 }
 
 /// The rule of `docs/ccsd_gradient.md`, "The decisions": nothing past

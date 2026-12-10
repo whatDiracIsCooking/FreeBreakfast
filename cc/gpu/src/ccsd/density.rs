@@ -71,6 +71,10 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 ///   the host adds the shares in task order
 ///   ([`gather_lambda`](DensityPhase::gather_lambda)).
 ///
+/// [`homogeneous`](DensityPhase::homogeneous)'s phase drops the terms that
+/// do not hold λ, the reference's and E's, from every family, so Λ1's
+/// residual over a left vector is the left sigma's g1.
+///
 /// So the result holds no trace of the deal and is the same on any GPU
 /// count. One phase serves every GPU: the caller cuts it from the smallest
 /// grant any GPU has. Each family's device scratch is
@@ -112,6 +116,7 @@ pub struct DensityPhase {
     width: usize,
     resident: bool,
     batch: usize,
+    homogeneous: bool,
 }
 
 /// Where an operand of an [`Op`] lies: one of the four amplitude inputs,
@@ -190,6 +195,7 @@ impl DensityPhase {
             width: 1,
             resident: false,
             batch: 1,
+            homogeneous: false,
         };
         phase
             .ladder_len(1, false)
@@ -241,6 +247,7 @@ impl DensityPhase {
             width: 1,
             resident: false,
             batch: 1,
+            homogeneous: false,
         };
         let widest = |resident| {
             (1..=n_act.min(n_vir))
@@ -264,6 +271,32 @@ impl DensityPhase {
         }
         phase.batch = lo;
         Ok(phase)
+    }
+
+    /// The phase with D̃'s and Γ̃3's terms that do not hold λ off: the
+    /// reference's, `2 O` in D̃ and `4 J̃_Q δ_kl − 2 B̃_Q,lk` in Γ̃3's
+    /// occupied block, and E's, `u` in Ō (`docs/eom_ccsd.md`, "The left
+    /// sigma"). Every remaining term is linear in `(λ1, λ2)`, so
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share) with a left
+    /// vector in λ's place forms g1's part of the left sigma, `g1(L) −
+    /// g1(0)`, and [`run_share`](DensityPhase::run_share) D's and Γ3's
+    /// parts linear in λ, `D(λ) − D(0)` and `Γ3(λ) − Γ3(0)`. The ladder's
+    /// part and `F^g` are as they are; the cut is this phase's.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::density::DensityPhase;
+    ///
+    /// let phase = DensityPhase::new(30, 1, 3, 6, usize::MAX).unwrap();
+    /// let left = phase.homogeneous();
+    /// assert_ne!(left, phase);
+    /// assert_eq!((left.batch(), left.device_len()), (phase.batch(), phase.device_len()));
+    /// ```
+    #[must_use]
+    pub fn homogeneous(self) -> Self {
+        DensityPhase {
+            homogeneous: true,
+            ..self
+        }
     }
 
     /// The virtuals a row block of the ladder's part holds.
@@ -716,9 +749,10 @@ impl DensityPhase {
                 0.0,
                 (WB, 0, oooo),
             ),
-            // Ō = ∂L/∂(ia|jb), as [i, a, j, b], then Ō + Ōᵀ into OS.
+            // Ō = ∂L/∂(ia|jb), as [i, a, j, b], then Ō + Ōᵀ into OS; u,
+            // E's term, off in the homogeneous phase.
             Op::Permute(
-                1.0,
+                self.reference(),
                 (slot(U), oovv.permuted(&[0, 2, 1, 3])),
                 0.0,
                 (OB, 0, ovov),
@@ -789,7 +823,12 @@ impl DensityPhase {
         let slot = |k| At::Slot(k, 0);
         [
             Op::Permute(1.0, (slot(FB), nn), 0.0, (H, 0, nn)),
-            Op::Permute(2.0, (slot(XM), s(occ, occ)), 1.0, (H, 0, s(occ, occ))),
+            Op::Permute(
+                2.0 * self.reference(),
+                (slot(XM), s(occ, occ)),
+                1.0,
+                (H, 0, s(occ, occ)),
+            ),
             Op::Contract(
                 1.0,
                 "rp,rs->ps",
@@ -852,7 +891,8 @@ impl DensityPhase {
                 0.0,
                 (BT, 0, rows),
             ),
-            // Γ̃3: the ladder's part, then the reference's and F̄'s.
+            // Γ̃3: the ladder's part, then the reference's (off in the
+            // homogeneous phase) and F̄'s.
             Op::Zero(G),
             Op::Permute(
                 1.0,
@@ -877,7 +917,7 @@ impl DensityPhase {
                 (PQ, 0, q1),
             ),
             Op::Contract(
-                4.0,
+                4.0 * self.reference(),
                 "Q,kl->Qkl",
                 (slot(JQ), q1),
                 (slot(XM), eye),
@@ -893,7 +933,7 @@ impl DensityPhase {
                 to(occ, occ),
             ),
             Op::Permute(
-                -2.0,
+                -2.0 * self.reference(),
                 (bt, sub(occ, occ).permuted(&[0, 2, 1])),
                 1.0,
                 to(occ, occ),
@@ -1136,7 +1176,12 @@ impl DensityPhase {
                 (BT, 0, nn),
             ),
             Op::Permute(1.0, (slot(FB), nn), 0.0, (H, 0, nn)),
-            Op::Permute(2.0, (slot(XM), s(occ, occ)), 1.0, (H, 0, s(occ, occ))),
+            Op::Permute(
+                2.0 * self.reference(),
+                (slot(XM), s(occ, occ)),
+                1.0,
+                (H, 0, s(occ, occ)),
+            ),
             Op::Contract(
                 1.0,
                 "pa,pi->ia",
@@ -1501,6 +1546,12 @@ impl DensityPhase {
         for share in shares.chunks_exact(g1.len()) {
             g1.iter_mut().zip(share).for_each(|(g, s)| *g += s);
         }
+    }
+
+    /// The scale of the terms that do not hold λ: one, and zero in the
+    /// [`homogeneous`](DensityPhase::homogeneous) phase.
+    fn reference(&self) -> f64 {
+        if self.homogeneous { 0.0 } else { 1.0 }
     }
 
     /// The occupied orbitals.

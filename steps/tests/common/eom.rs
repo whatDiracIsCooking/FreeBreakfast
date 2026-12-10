@@ -2,7 +2,8 @@
 //! frozen-core water of `data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`),
 //! its arrays, the script's probe vectors, the MO store of the committed
 //! run directory `runs/h2o_ccpvdz` at the JSON's orbitals, the dress
-//! phase's ends at the JSON's t1 and along a singles vector, and an
+//! phase's ends at the JSON's t1 and along a singles vector, the
+//! script's h in its orbitals, the amplitudes' turn's host blocks, and an
 //! array's misses against the JSON's summary of it.
 //!
 //! The script's B is formed from the tree's own AO B and the JSON's
@@ -54,14 +55,28 @@ pub fn flat(x: &Value) -> Vec<f64> {
 /// o i)))`, "swapped" exchanging (i, a) with (j, b), scaled together to a
 /// unit 2-norm.
 pub fn probes(o: usize, v: usize) -> (Vec<f64>, Vec<f64>) {
-    let p1: Vec<f64> = (0..o * v).map(|k| (1.0 + k as f64).sin()).collect();
+    pair(o, v, 1.0, 1.0)
+}
+
+/// The script's left probe pair: [`probes`]' with `2 + 3 k` in place of
+/// `1 + k`, `L1_ia = sin(2 + 3 (a + v i))` and `h_ijab = cos(2 + 3 (b +
+/// v (a + v (j + o i))))`.
+pub fn left_probes(o: usize, v: usize) -> (Vec<f64>, Vec<f64>) {
+    pair(o, v, 2.0, 3.0)
+}
+
+/// The script's `probes(o, v, phase, stride)`: `sin(phase + stride k)`
+/// singles, symmetrized `cos(phase + stride k)` doubles, at a unit 2-norm.
+fn pair(o: usize, v: usize, phase: f64, stride: f64) -> (Vec<f64>, Vec<f64>) {
+    let wave = |k: usize| phase + stride * k as f64;
+    let p1: Vec<f64> = (0..o * v).map(|k| wave(k).sin()).collect();
     let at = |i: usize, j: usize, a: usize, b: usize| b + v * (a + v * (j + o * i));
     let mut p2 = vec![0.0; o * o * v * v];
     for i in 0..o {
         for j in 0..o {
             for a in 0..v {
                 for b in 0..v {
-                    let g = |k: usize| (1.0 + k as f64).cos();
+                    let g = |k: usize| wave(k).cos();
                     p2[at(i, j, a, b)] = 0.5 * (g(at(i, j, a, b)) + g(at(j, i, b, a)));
                 }
             }
@@ -169,4 +184,110 @@ pub fn misses(x: &[f64], want: &Value) -> [f64; 3] {
         (largest - w_largest).abs() / w_norm,
         (probe - w_probe).abs() / (w_norm * s_norm),
     ]
+}
+
+/// The script's h in its orbitals, `diag(ε) − G`, `G_pq = Σ_Q B_Q,pq 2
+/// Σ_k B_Q,kk − Σ_Qk B_Q,pk B_Q,kq` over the `n_occ` occupied orbitals,
+/// from the MO store's blocks: `n_mo × n_mo` row-major. The fitted Fock
+/// matrix of these orbitals is then `diag(ε)`, as the dress phase's F̃
+/// takes it.
+pub fn h_mo(eps: &[f64], n_occ: usize, n_aux: usize, [oo, vo, vv]: [&[f64]; 3]) -> Vec<f64> {
+    let n = eps.len();
+    let v = n - n_occ;
+    let mut b = vec![0.0; n_aux * n * n];
+    for (q, row) in b.chunks_exact_mut(n * n).enumerate() {
+        let mut put = |p: usize, r: usize, x: f64| {
+            row[p * n + r] = x;
+            row[r * n + p] = x;
+        };
+        let at = &oo[q * n_occ * (n_occ + 1) / 2..];
+        for i in 0..n_occ {
+            for j in 0..=i {
+                put(i, j, at[i * (i + 1) / 2 + j]);
+            }
+        }
+        let at = &vo[q * v * n_occ..];
+        for i in 0..n_occ {
+            for a in 0..v {
+                put(n_occ + a, i, at[a + v * i]);
+            }
+        }
+        let at = &vv[q * v * (v + 1) / 2..];
+        for a in 0..v {
+            for c in 0..=a {
+                put(n_occ + a, n_occ + c, at[a * (a + 1) / 2 + c]);
+            }
+        }
+    }
+    let mut h = vec![0.0; n * n];
+    (0..n).for_each(|p| h[p * (n + 1)] = eps[p]);
+    for row in b.chunks_exact(n * n) {
+        let j: f64 = (0..n_occ).map(|k| row[k * (n + 1)]).sum();
+        for p in 0..n {
+            for r in 0..n {
+                let k: f64 = (0..n_occ).map(|k| row[p * n + k] * row[k * n + r]).sum();
+                h[p * n + r] -= 2.0 * j * row[p * n + r] - k;
+            }
+        }
+    }
+    h
+}
+
+/// What the amplitudes' turn has on the host beside the dress, at `t2`
+/// over `(f, o, v, n_aux)`: `u = 2 t2 − t2ᵀ`, `(ia|jb)` at `[i, j, a, b]`
+/// from the undressed `B_ov` (`ov`, [`Dressed`]'s layout), and F̃'s
+/// blocks as the residual phase takes them, `F̃_ov` (`o × v`), `F′_oo =
+/// F̃_oo + Φ_oo` (`[k, j]`) and `F′_vv = F̃_vv − Φ_vv` (`[b, c]`), Φ at
+/// `t2` (`docs/ccsd.md`, "The residuals").
+pub fn turn_blocks(
+    (f, o, v, q): (usize, usize, usize, usize),
+    t2: &[f64],
+    ov: &[f64],
+    fock: &[f64],
+) -> (Vec<f64>, Vec<f64>, [Vec<f64>; 3]) {
+    let (n, nocc) = (f + o + v, f + o);
+    let at = |i: usize, j: usize, a: usize, b: usize| b + v * (a + v * (j + o * i));
+    let (mut u, mut g) = (vec![0.0; t2.len()], vec![0.0; t2.len()]);
+    for i in 0..o {
+        for j in 0..o {
+            for a in 0..v {
+                for b in 0..v {
+                    u[at(i, j, a, b)] = 2.0 * t2[at(i, j, a, b)] - t2[at(i, j, b, a)];
+                    g[at(i, j, a, b)] = (0..q)
+                        .map(|p| ov[p + q * (a + v * i)] * ov[p + q * (b + v * j)])
+                        .sum();
+                }
+            }
+        }
+    }
+    let (mut phi_vv, mut phi_oo) = (vec![0.0; v * v], vec![0.0; o * o]);
+    for k in 0..o {
+        for l in 0..o {
+            for c in 0..v {
+                for d in 0..v {
+                    for b in 0..v {
+                        phi_vv[c + v * b] += u[at(k, l, b, d)] * g[at(k, l, c, d)];
+                    }
+                    for j in 0..o {
+                        phi_oo[j + o * k] += u[at(l, j, c, d)] * g[at(k, l, d, c)];
+                    }
+                }
+            }
+        }
+    }
+    let (mut f_ov, mut fp_oo, mut fp_vv) = (vec![0.0; o * v], vec![0.0; o * o], vec![0.0; v * v]);
+    for k in 0..o {
+        for c in 0..v {
+            f_ov[c + v * k] = fock[(f + k) * n + nocc + c];
+        }
+        for j in 0..o {
+            fp_oo[j + o * k] = fock[(f + k) * n + f + j] + phi_oo[j + o * k];
+        }
+    }
+    for b in 0..v {
+        for c in 0..v {
+            fp_vv[c + v * b] = fock[(nocc + b) * n + nocc + c] - phi_vv[c + v * b];
+        }
+    }
+    (u, g, [f_ov, fp_oo, fp_vv])
 }
