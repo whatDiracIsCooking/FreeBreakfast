@@ -1,0 +1,22 @@
+# h2co_ccpvdz, the case of fb-mcscf's
+#   tests/data/nevpt2_gradient/nevpt2_gradient.json:
+# its geometry, basis, active space and weights. A test adds
+# [gradient] and the contraction.
+[molecule]
+xyz = "h2co_ccpvdz.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 6
+nelecas = 6
+active = [5, 6, 7, 8, 9, 10]
+conv_tol_grad = 1e-10
+[nevpt2]
