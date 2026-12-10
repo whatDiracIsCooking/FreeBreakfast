@@ -154,7 +154,7 @@ Two facts of a method are all a step needs:
   method: `[gradient]` to `gradient` under the SCF, to `mp2_gradient`
   under MP2 and to `casscf_gradient` under the CASSCF (`[casscf]`,
   #3067; its gradient #3087), `[hessian]` to `casscf_hessian` under the
-  CASSCF (#3108), and `[nac]` to `casscf_nac` under the
+  CASSCF (#3108; a state average's root #3380), and `[nac]` to `casscf_nac` under the
   CASSCF alone (#3091). Under the CASCI (`[casci]`, #3064), which
   implements no property, under the CASSCF for every flat property
   table but `[gradient]`, `[hessian]` and `[nac]`, and under every other method for
@@ -529,7 +529,10 @@ wanted it, its readers testing for an empty `Output`.
   without asking the plan. The item is `fn requests(shared: &Shared) ->
   Vec<&'static str>` of `Entry`, the optional reads it asks for by name,
   none by default (#2922). `[mo_store]` setting `write` or `load`
-  requests nothing.
+  requests nothing. `casscf_df_gradient` and `casscf_df_hessian` request
+  `casscf_response` from `[casscf] nroots` past one (#3088, #3380), so
+  a state average's gradient and Hessian plan its z, and the steps after
+  them read it as an optional read.
 - **A table for an optional step no reader requested is refused**, by
   rule 4: `[mo_store]` with no requesting reader.
 - **A reader budgets for the case without.** `mem_budget` does not learn

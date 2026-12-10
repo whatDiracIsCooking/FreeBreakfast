@@ -4,10 +4,11 @@
 //! reads; `casscf_hessian_response` ([`response`]), the CP-CASSCF columns
 //! and the response; and `casscf_hessian` ([`sum`]), the host's terms, the
 //! sum and the frequencies. `[casscf]` with `[hessian]` plans the three
-//! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's steps;
-//! a `[casscf]` of more than one root or with `dynamic_weights_beta` is
-//! refused at setup, `Unsupported` naming the key, until a state
-//! average's root is built.
+//! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's steps,
+//! and beside a `[casscf]` of more than one root `casscf_response` before
+//! them; `dynamic_weights_beta` and two weights that agree are refused at
+//! setup, `Unsupported` naming the key, until those roots are built
+//! (#3111, #3299).
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one declared
 //! list, written from its `Output` at the step's end when it writes and
@@ -49,14 +50,18 @@ use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray};
 use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::gradient::sum::GradientStep;
 use crate::steps::hessian::HessianTable;
 
 /// `[hessian]` beside `[casscf]`, at `at`, `[hessian]`'s line: `terms`
-/// alone, its `load` and `write` refused, `InvalidConfig`, the files being
-/// `[casscf_hessian]`'s, and its `cross_pair_threshold`, `Unsupported`,
-/// the DF-RHF's cross terms' screen; a `[casscf]` of more than one root or
-/// with `dynamic_weights_beta`, `Unsupported` naming the key at
-/// `[casscf]`'s line: a state average's root has no Hessian yet.
+/// and `root` alone, its `load` and `write` refused, `InvalidConfig`, the
+/// files being `[casscf_hessian]`'s, and its `cross_pair_threshold`,
+/// `Unsupported`, the DF-RHF's cross terms' screen; a `root` past the last
+/// root, or other than a `[gradient] root` beside it, `InvalidConfig` at
+/// `[hessian]`'s line, since `casscf_response` solves one root's z; and at
+/// `[casscf]`'s line, `Unsupported` naming the key, `dynamic_weights_beta`
+/// (#3111) and two weights that agree, a pair `rotating_pairs` eliminates
+/// (#3299): those roots have no Hessian yet.
 ///
 /// # Errors
 /// Those refusals.
@@ -74,15 +79,41 @@ pub(crate) fn refused(table: &HessianTable, config: &Config, at: &str) -> Result
         )));
     }
     let casscf = config.options::<CasscfStep>();
+    let root = table.root.unwrap_or(0);
+    if root >= casscf.nroots {
+        return Err(Error::config(format!(
+            "{at}: [hessian] root = {root}: past the last of [casscf]'s {} roots, 0-based",
+            casscf.nroots
+        )));
+    }
+    let gradient = config.options::<GradientStep>().root.unwrap_or(0);
+    if config.written::<GradientStep>() && gradient != root {
+        return Err(Error::config(format!(
+            "{at}: [hessian] root = {root} beside [gradient] root = {gradient}: casscf_response \
+             solves one root's z, so the two are one root"
+        )));
+    }
     let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-    let key = match (casscf.nroots, casscf.dynamic_weights_beta) {
-        (1, None) => return Ok(()),
-        (1, Some(beta)) => format!("dynamic_weights_beta = {beta}"),
-        (roots, _) => format!("nroots = {roots}"),
+    if let Some(beta) = casscf.dynamic_weights_beta {
+        return Err(Error::unsupported(format!(
+            "{line}: [casscf] dynamic_weights_beta = {beta} beside [hessian]: a dynamically \
+             weighted root has no Hessian yet"
+        )));
+    }
+    if casscf.nroots == 1 {
+        return Ok(());
+    }
+    let weights = resolved(&casscf.weights, casscf.nroots, None)?;
+    let pairs = (0..weights.len()).flat_map(|r| (r + 1..weights.len()).map(move |s| (r, s)));
+    let Some((r, s)) = pairs
+        .zip(rotating_pairs(&weights))
+        .find_map(|(pair, rotates)| (!rotates).then_some(pair))
+    else {
+        return Ok(());
     };
     Err(Error::unsupported(format!(
-        "{line}: [casscf] {key} beside [hessian]: a state average's root has no Hessian yet, \
-         only a single root's"
+        "{line}: [casscf] weights = {weights:?} beside [hessian]: roots {r} and {s} are \
+         weighted alike, a pair whose Hessian term is not built yet; give them distinct weights"
     )))
 }
 

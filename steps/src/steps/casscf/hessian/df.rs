@@ -233,6 +233,13 @@ pub(super) fn set_one_hot(out: &mut CasscfDfHessianOutput, shared: &Shared) {
 impl Entry for CasscfDfHessianStep {
     type Options = crate::StepTable;
 
+    /// `casscf_response`'s z beside a `[casscf]` of more roots, which
+    /// `casscf_hessian_response` reads too.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        let roots = shared.options::<CasscfStep>().nroots;
+        Vec::from_iter((roots > 1).then_some(CasscfResponseStep::NAME))
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHessianOutput>> {
         hessian_files(config, dims)
     }

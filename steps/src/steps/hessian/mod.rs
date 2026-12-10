@@ -101,9 +101,11 @@ pub struct HessianTable {
     /// milestone moves it to `[df_hessian]` (`docs/step.tmp.md`, "A key
     /// lives with its step").
     pub cross_pair_threshold: Option<f64>,
-    /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based:
-    /// `casscf_df_hessian`'s and `casscf_response`'s at a state average
-    /// (`docs/casscf_hessian.md`, "Config"). Absent, root 0.
+    /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based,
+    /// below `[casscf] nroots`: `casscf_response`'s, `casscf_df_hessian`'s
+    /// and the sum's at a state average (`docs/casscf_hessian.md`,
+    /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
+    /// line, under any other method.
     pub root: Option<usize>,
     /// Whether the `hessian` step reads its files from the run's input
     /// instead of doing its work. Default false.
@@ -125,10 +127,12 @@ impl Table for HessianTable {
     /// Where the config asks for the Hessian: refuse an open shell,
     /// `Unsupported` at `[molecule]`'s spin line, and a
     /// `cross_pair_threshold` that is not a positive finite number,
-    /// `InvalidConfig` naming the key; beside `[mp2]`, whose Hessian's
-    /// files are `[mp2_hessian]`'s and which takes `[hessian]`'s `terms` alone, a load or write and a
-    /// `cross_pair_threshold`; beside `[casscf]`, the same and the
-    /// CASSCF's refusals (`casscf::hessian`'s `refused`).
+    /// `InvalidConfig` naming the key; beside `[casscf]`, the CASSCF's
+    /// refusals (`casscf::hessian`'s `refused`), and beside any other
+    /// method a `root`, `InvalidConfig` naming the key; beside `[mp2]`,
+    /// whose Hessian's files are `[mp2_hessian]`'s and which takes
+    /// `[hessian]`'s `terms` alone, a load or write and a
+    /// `cross_pair_threshold`.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<HessianStep>() {
             return Ok(());
@@ -151,6 +155,12 @@ impl Table for HessianTable {
         }
         if config.written::<crate::CasscfStep>() {
             return crate::steps::casscf::hessian::refused(self, config, at);
+        }
+        if let Some(root) = self.root {
+            return Err(Error::config(format!(
+                "{at}: [hessian] root = {root}: a root is the CASSCF's, and the run's method \
+                 is not [casscf]; remove the key"
+            )));
         }
         if !crate::steps::mp2::hessian::planned(config) {
             return Ok(());
