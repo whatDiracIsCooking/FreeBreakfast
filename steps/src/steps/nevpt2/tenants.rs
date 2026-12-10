@@ -36,7 +36,7 @@ pub(super) fn reference(config: &Config, dims: &Dims) -> Result<(Space, usize)> 
 ///
 /// # Errors
 /// [`Space::new`]'s and [`StringSet::new`]'s, which setup refuses first.
-pub(super) fn space(shared: &Shared) -> Result<(Space, (StringSet, StringSet))> {
+pub(in crate::steps::nevpt2) fn space(shared: &Shared) -> Result<(Space, (StringSet, StringSet))> {
     let (space, _) = reference(&shared.config, &shared.dims)?;
     let (na, nb) = space.electrons;
     let sets = (

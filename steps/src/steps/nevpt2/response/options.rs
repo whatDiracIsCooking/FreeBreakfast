@@ -1,0 +1,89 @@
+//! `[nevpt2_response]`, the `nevpt2_response` step's table
+//! ([`Nevpt2ResponseTable`]) and its refusals, in a module of its own
+//! beside the step.
+
+use fb_core::error_handling::{Error, Result};
+
+use crate::bus::{Config, Dims};
+use crate::registry::{Entry, Table};
+use crate::steps::casci::CasciStep;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::gradient::sum::GradientStep;
+use crate::steps::nevpt2::Nevpt2Step;
+
+/// `[nevpt2_response]`: its `load` and `write` alone, the step's other
+/// options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
+/// `[gradient]` beside `[nevpt2]`, setup refuses, each `InvalidConfig`
+/// naming its key (`docs/nevpt2_gradient.md`, "Config"): a `[casci]`
+/// reference; `quasi_degenerate = true`, naming #3330, which builds the QD
+/// gradient; a `[casscf]` of two or more roots (the state-specific
+/// gradient of a state average's root: its reference is the QD gradient);
+/// `[gradient] root` other than 0; and a `frozen_core` other than `false`,
+/// naming #3531, which builds it.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Nevpt2ResponseTable {
+    /// Whether the step reads its files from the run's input instead of
+    /// doing its work. Default false.
+    pub load: bool,
+    /// Whether the step writes its files at its end; absent, the step's
+    /// default, true ([`Config::writes`]).
+    pub write: Option<bool>,
+}
+
+impl Table for Nevpt2ResponseTable {
+    fn load(&self) -> bool {
+        self.load
+    }
+
+    fn write(&self) -> Option<bool> {
+        self.write
+    }
+
+    /// The refusals of the table's doc, in its order.
+    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+        if !(config.written::<GradientStep>() && config.written::<Nevpt2Step>()) {
+            return Ok(());
+        }
+        let at = config.tables.at(GradientStep::TABLE).unwrap_or_default();
+        let refused = |why: String| {
+            Err(Error::config(format!(
+                "{at}: [gradient] beside [nevpt2] {why}"
+            )))
+        };
+        let nevpt2 = config.options::<Nevpt2Step>();
+        if config.written::<CasciStep>() {
+            return refused(
+                "over a [casci]: the gradient's reference is a [casscf], whose orbitals are \
+                 stationary"
+                    .to_owned(),
+            );
+        }
+        if nevpt2.quasi_degenerate {
+            return refused(
+                "with [nevpt2] quasi_degenerate = true: the QD gradient is not built yet (#3330)"
+                    .to_owned(),
+            );
+        }
+        let roots = config.options::<CasscfStep>().nroots;
+        if roots > 1 {
+            return refused(format!(
+                "over [casscf] nroots = {roots}: a state average's root's NEVPT2 gradient is \
+                 the QD gradient's, with quasi_degenerate"
+            ));
+        }
+        if let Some(root) = config.options::<GradientStep>().root.filter(|&r| r != 0) {
+            return refused(format!(
+                "with [gradient] root = {root}: without quasi_degenerate, root 0 alone"
+            ));
+        }
+        if nevpt2.frozen_core != Some(0) {
+            return refused(
+                "with [nevpt2] frozen_core: the gradient's frozen core is not built yet (#3531); \
+                 write false"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+}

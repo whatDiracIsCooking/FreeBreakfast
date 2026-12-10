@@ -101,6 +101,9 @@
 //! beside a `[casscf]` of more than one root `casscf_response` before
 //! them, which `casscf_df_hessian` requests, and not the DF-RHF Hessian's
 //! steps.
+//! With `[gradient]` beside `[nevpt2]`, `nevpt2_response`, which reads
+//! `eri`, `core_hamiltonian` and `casscf`, is planned in the `nevpt2`
+//! energy step's place (`docs/nevpt2_gradient.md`, "Steps").
 //! With `[nevpt2]` over a `[casscf]`, the run's method is NEVPT2: `nevpt2`
 //! reads `eri`, `core_hamiltonian` and `casscf`, and implements no
 //! property (`docs/nevpt2.md`).
@@ -153,6 +156,7 @@
 //! | [`CasscfHessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`CasscfNacStep`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; the pair's energies and the Z-vector's residual and products | none |
 //! | [`Nevpt2Step`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's reference and correlation energy, its eight class energies and SC's norms or PC's dropped counts, on the host | on gpu0: the strings, the active-space integrals, γ and Γ, the Fock matrices and their scratch, F, R, C_r and the canonicalization's work, R^T F^I R, the MO blocks and their transforms', h2e, the one-electron blocks, dm2, dm3, f3ca, f3ac and `rdm3`'s tile, δ, and the class walk's scratch; pinned, the strings' staging, the half-transform's slab and the host ends of the canonicalization, the transforms and the walk |
+//! | [`Nevpt2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | Z, z and z^c, the class energies and the diagnostics on the host; on gpu0 the extra MO adjoint h̄, Λ and X | on gpu0: the strings, two sigmas' tables, the active-space integrals, γ and Γ, the Fock matrices, H's store and H̃'s response, h and B over every orbital, and `fb_mcscf::nevpt2::lagrangian::Spans`' (the builders' arrays and bars, the walk's, the block solve's and the gate's); pinned, their host ends and B's transform slab |
 //! | [`MultipolesStep`] | host | none | the SCF density's multipole moments through `[multipoles] max_order`, electronic, nuclear and total, on the host | the largest order's moment matrices, `n_ao²` a component, pinned |
 //! | [`Mp2MultipolesStep`] | host | none | [`MultipolesStep`]'s, and the MP2 relaxed density's moments beside them | [`MultipolesStep`]'s |
 //!
@@ -271,6 +275,7 @@ pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, MultipolesOutput, MultipolesStep};
 pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
+pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
 pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
 pub use steps::one_electron_gradient::{OneElectronGradientOutput, OneElectronGradientStep};
@@ -406,12 +411,21 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         }
         return Ok((out, Vec::new()));
     };
-    let mut out = Vec::from([method]);
+    // NEVPT2's gradient plans no `nevpt2` energy step: its response's
+    // forward pass is the energy (`docs/nevpt2_gradient.md`, "Steps"), and
+    // `[nevpt2]` is held, the response's options.
+    let nevpt2_gradient =
+        method.name == Nevpt2Step::NAME && config.tables.at(GradientStep::TABLE).is_some();
+    let mut out = Vec::new();
+    let mut held = Vec::new();
+    match nevpt2_gradient {
+        true => held.push(Nevpt2Step::TABLE),
+        false => out.push(method),
+    }
     out.extend(
         (registry::STEPS.iter())
             .filter(|r| r.kind == StepKind::Bound && config.tables.at(r.table).is_some()),
     );
-    let mut held = Vec::new();
     // The flat property tables by the run's method: the SCF's target, then
     // MP2's and the CASSCF's, `None` for a property the method does not
     // implement; the CASCI implements none, the CASSCF the gradient, the
@@ -452,6 +466,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             CcsdStep::NAME => (table == GradientStep::TABLE).then(of::<CcsdGradientStep>),
             CasscfStep::NAME => of_casscf,
             CasciStep::NAME => None,
+            Nevpt2Step::NAME => (table == GradientStep::TABLE).then(of::<Nevpt2ResponseStep>),
             _ => scf,
         };
         let target = target.ok_or_else(|| {

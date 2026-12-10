@@ -13,6 +13,7 @@
 //! counts beside their energies), their sum and the total.
 
 pub mod options;
+pub mod response;
 mod tenants;
 
 use fb_core::error_handling::{Error, Result, Status};
