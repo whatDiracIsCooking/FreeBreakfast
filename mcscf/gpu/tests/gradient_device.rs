@@ -24,6 +24,13 @@
 //! minimum does not depend on the start's own convergence. Neither case is
 //! a slow one: each runs in about a second, under `docs/testing.md`'s
 //! 1.5 s ("Slow cases").
+//!
+//! **A caller's extra MO adjoint** (`docs/nevpt2_gradient.md`, "The
+//! derivative pass"; the section above [`AdjointS`]): its part of the
+//! Lagrangian's gradient, [`gradient::Tenants::with_adjoint`]'s less
+//! [`gradient::Tenants::lagrangian`]'s, against the committed five-point
+//! difference of its closed form at 1e-7 hartree/bohr, and at a zero
+//! adjoint the Lagrangian's own at 1e-12.
 
 #![allow(
     clippy::disallowed_macros,
@@ -58,6 +65,8 @@ use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::{Options, Solution, Spans};
 use fb_recipes::davidson::{ascending, jacobi};
+
+use common::fd;
 
 /// Every term and the total against PySCF's, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;
@@ -236,6 +245,8 @@ struct Shared {
     alpha: StringSet,
     beta: StringSet,
     lwork: usize,
+    /// The extra adjoint's step runs the Lagrangian, not E_x alone.
+    lagrangian: bool,
 }
 
 struct Run {
@@ -244,6 +255,7 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     gradient: Slot<GradientOutput>,
+    adjoint: Slot<AdjointOutput>,
 }
 
 impl Bus for Run {
@@ -741,11 +753,18 @@ impl Step<Run> for GradientS {
 
 /// The plan of `name` on gpu0, budgeted and run.
 fn run(name: &str) -> Plan<Run> {
+    plan(case(name), "cc-pvdz", None)
+}
+
+/// The plan of `case` in the orbital basis `orbital` on gpu0, budgeted and
+/// run: the gradient's step, or with `adjoint` the extra adjoint's,
+/// running the Lagrangian when it is true.
+fn plan(case: Case, orbital: &str, adjoint: Option<bool>) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
-    let case = case(name);
+    let name = case.name.clone();
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&case.molecule).unwrap();
-    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let basis = place(fb_io::basis::resolve_basis(orbital).unwrap());
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
@@ -798,12 +817,17 @@ fn run(name: &str) -> Plan<Run> {
             alpha,
             beta,
             lwork,
+            lagrangian: adjoint == Some(true),
         },
         eri: Slot::new(),
         gradient: Slot::new(),
+        adjoint: Slot::new(),
     });
     let mut dag = Dag::new();
-    dag.add(EriS).add(GradientS);
+    match adjoint {
+        None => dag.add(EriS).add(GradientS),
+        Some(_) => dag.add(EriS).add(AdjointS),
+    };
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
@@ -885,4 +909,570 @@ fn h2o_gradient_matches_pyscfs_df_casscf() {
 #[ignore = "tier 4: needs a GPU"]
 fn skew_h2o_gradient_matches_pyscfs_df_casscf() {
     check("h2o_skew_ccpvdz");
+}
+
+// ---------------------------------------------------------------------
+// A caller's extra MO adjoint (`docs/nevpt2_gradient.md`, "The derivative
+// pass"), on the skew water in 6-31G over cc-pVDZ-JKFIT, CAS(4,4), at the
+// Löwdin orbitals C₀ = S^{-1/2} and one root, the functional
+//
+//     E_x = ⟨h̄, Cᵀ h C⟩ + ½ Σ_k g_k Σ_Q (Σ_xy v_k,xy B_Q,xy)²
+//
+// of random symmetric h̄ and v_k, B the manager's fitted rows over C on
+// both sides: a fitted Coulomb energy of the densities C v_k Cᵀ, so
+// invariant to a rotation of the aux index. Its adjoint is h̄, Λ_Q =
+// Σ_k g_k (Σ_xy v_k,xy B_Q,xy) v_k and X = 2 h h̄ + 2 Σ_Q B_Q Λ_Q. Along a
+// displacement C is carried by Löwdin, C = C₀ (C₀ᵀ S C₀)^{-1/2}, so the
+// gradient of E_x is the extra adjoint's part of the Lagrangian's: the
+// gradient with it less the gradient without.
+
+/// The test file, whose references are `tests/data/gradient_device_fd.json`.
+const TEST: &str = "gradient_device";
+/// The one case of the reference file.
+const ADJOINT_CASE: &str = "h2o_skew_631g";
+/// The difference's step, bohr, the issue's.
+const ADJOINT_STEP: f64 = 5e-3;
+/// The step, the data's seed and the directions' the reference was taken at.
+const TAKEN: fd::Taken = fd::Taken {
+    h: ADJOINT_STEP,
+    seed: 3316,
+    directions: [33_161, 33_162],
+};
+/// The extra adjoint's part against the five-point difference, hartree/bohr:
+/// the difference's truncation, `h⁴ E⁽⁵⁾ / 30` at h = 5e-3, and its
+/// rounding, `1.5 ε |E_x| / h`, each well under it for an E_x of order 10²
+/// (`docs/nevpt2_gradient.md`, "The bars").
+const DIFFERENCE_BAR: f64 = 1e-7;
+/// The zero adjoint's gradient against the Lagrangian's: the same sums but
+/// for the fit's and the pass's order over the widened store, hartree/bohr.
+const ZERO_BAR: f64 = 1e-12;
+/// E_x at the undisplaced geometry against the reference's, hartree: the
+/// transform's rounding over `n_ao²` terms a row at an E_x of order 10².
+const GUARD_BAR: f64 = 1e-10;
+/// The weights g_k of the two quadratic terms.
+const QUADRATIC: [f64; 2] = [1.0, -0.5];
+
+/// The skew water of `casscf_gradient.json`, bohr, CAS(4,4) over one core
+/// orbital in 6-31G (13 orbitals), its atoms at `at`.
+fn adjoint_case(at: &[f64]) -> Case {
+    let atoms = [Element::O, Element::H, Element::H]
+        .into_iter()
+        .enumerate()
+        .map(|(i, element)| Atom {
+            position: Double3 {
+                x: at[3 * i],
+                y: at[3 * i + 1],
+                z: at[3 * i + 2],
+            },
+            element,
+        })
+        .collect();
+    Case {
+        name: ADJOINT_CASE.to_owned(),
+        molecule: Molecule::new(atoms, 0, 1),
+        energy: f64::NAN,
+        reference: Vec::new(),
+        start: None,
+        n_mo: 13,
+        n_core: 1,
+        n_act: 4,
+        active: Vec::new(),
+    }
+}
+
+/// The skew water's coordinates, `3 A + k`.
+const SKEW_WATER: [f64; 9] = [0.0, 0.0, 0.0, 1.43, 0.21, -1.07, -1.38, 0.35, -1.12];
+
+/// The overlap of `case`'s 6-31G, square.
+fn overlap_of(case: &Case) -> Vec<f64> {
+    let basis = fb_io::basis::resolve_basis("6-31g")
+        .unwrap()
+        .primitive_normalized()
+        .place(&case.molecule)
+        .unwrap();
+    square(
+        &fb_integrals_host::s_overlap::overlap(&basis),
+        basis.nao_sphe() as usize,
+    )
+}
+
+/// `a^{-1/2}` of the symmetric positive `n × n` `a`.
+fn inverse_sqrt(a: &[f64], n: usize) -> Vec<f64> {
+    let mut d = a.to_vec();
+    let mut u = vec![0.0; n * n];
+    jacobi(&mut d, &mut u, n);
+    let mut scaled = u.clone();
+    for j in 0..n {
+        let f = d[j + n * j].sqrt().recip();
+        scaled[n * j..n * (j + 1)].iter_mut().for_each(|v| *v *= f);
+    }
+    mul(&scaled, (n, n), false, &transpose(&u, n), n)
+}
+
+/// The adjoint case at `at` with its orbitals C₀ carried there by Löwdin,
+/// C₀ the Löwdin orbitals at the skew water.
+fn carried(at: &[f64]) -> Case {
+    let n = 13;
+    let c0 = inverse_sqrt(&overlap_of(&adjoint_case(&SKEW_WATER)), n);
+    let mut case = adjoint_case(at);
+    let s = overlap_of(&case);
+    let m = mul(&c0, (n, n), true, &mul(&s, (n, n), false, &c0, n), n);
+    case.start = Some(mul(&c0, (n, n), false, &inverse_sqrt(&m, n), n));
+    case
+}
+
+/// `n` uniform numbers in [-1, 1) from `seed`, `fd::direction`'s, scaled
+/// back from its unit norm.
+fn uniform(seed: u64, n: usize) -> Vec<f64> {
+    fd::direction(seed, n)
+        .into_iter()
+        .map(|v| v * (n as f64).sqrt())
+        .collect()
+}
+
+/// The symmetric part of `n_mo²` numbers from `seed`, exactly symmetric.
+fn symmetric(seed: u64, m: usize) -> Vec<f64> {
+    let a = uniform(seed, m * m);
+    (0..m * m)
+        .map(|at| {
+            let (p, q) = (at % m, at / m);
+            let (low, high) = (p.min(q), p.max(q));
+            0.5 * (a[low + m * high] + a[high + m * low])
+        })
+        .collect()
+}
+
+/// The functional's data from [`TAKEN`]'s seed: h̄ and the v_k.
+fn functional_data(m: usize) -> (Vec<f64>, [Vec<f64>; 2]) {
+    let seed = TAKEN.seed;
+    (
+        symmetric(seed, m),
+        [symmetric(seed + 1, m), symmetric(seed + 2, m)],
+    )
+}
+
+/// What the extra adjoint's step leaves: E_x, and with the Lagrangian the
+/// gradient (less V_nn's) without the adjoint, with a zero one and with it.
+struct AdjointOutput {
+    c: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+    inactive: DeviceBuf<f64>,
+    ppaa: DeviceBuf<f64>,
+    papa: DeviceBuf<f64>,
+    d: DeviceBuf<f64>,
+    w: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+    /// The Lagrangian's tenants, then the two string sets'.
+    layout: Option<(gradient::Spans, StringSpans)>,
+    b: Vec<f64>,
+    energy: f64,
+    /// Each gradient's D, W, three-center term and W_PQ: none, zero, extra.
+    gradients: Vec<Contracted>,
+}
+
+/// The two string sets' tenants on gpu0.
+type StringSpans = (Span<u64>, Span<u64>);
+
+/// One Lagrangian's D and W read back, its three-center term and W_PQ.
+struct Contracted {
+    d: Vec<f64>,
+    w: Vec<f64>,
+    three_center: Vec<f64>,
+    w_pq: Vec<f64>,
+}
+
+#[derive(Clone, Copy)]
+struct AdjointS;
+
+impl Step<Run> for AdjointS {
+    const NAME: &'static str = "adjoint";
+    type Output = AdjointOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<AdjointOutput> {
+        &bus.adjoint
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let r = &s.case;
+        let o = r.n_core + r.n_act;
+        let (device, pinned) = gradient::adjoint_least(&s.dims, &s.aux, (o, r.n_mo), gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<AdjointOutput> {
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let r = &s.case;
+        let (m, a, o) = (r.n_mo, r.n_act, r.n_core + r.n_act);
+        gradient::adjoint_fits(&s.dims, &s.aux, (o, m), budget.gpus(), (None, u64::MAX))?;
+        let count = Pairs::new(m, r.n_core, a)?.count();
+        let dim = s.alpha.count() * s.beta.count();
+        let grad = gradient::Spans::lagrangian(
+            &s.dims,
+            s.basis.natoms() as usize,
+            (m, r.n_core, a),
+            (1, dim),
+        );
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let (d, p) = grad.gpu0();
+        let _: Span<u8> = device.span(d);
+        let _: Span<u8> = pinned.span(p);
+        let sets = (
+            device.span(DeviceStringSet::staging_len(&s.alpha)),
+            device.span(DeviceStringSet::staging_len(&s.beta)),
+        );
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        for gpu in 1..budget.gpus() {
+            let (d, p) = grad.others();
+            budget.scratch(gpu, Kind::Device, d);
+            budget.scratch(gpu, Kind::Pinned, p);
+        }
+        let strings =
+            DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
+        lock_eri_and_every_gpu(budget);
+        let staging = [n * m, n * n, count, dim, m * m * a * a]
+            .into_iter()
+            .max()
+            .unwrap();
+        Ok(AdjointOutput {
+            c: budget.device(0, n * m),
+            roots: budget.device(0, dim),
+            z_o: budget.device(0, count),
+            z_c: budget.device(0, dim),
+            inactive: budget.device(0, m * m),
+            ppaa: budget.device(0, m * m * a * a),
+            papa: budget.device(0, m * m * a * a),
+            d: budget.device(0, n * n),
+            w: budget.device(0, n * n),
+            staging: Some(budget.pinned(0, staging)),
+            strings_staging: Some(budget.pinned(0, strings)),
+            layout: Some((grad, sets)),
+            b: vec![f64::NAN; q * m * m],
+            energy: f64::NAN,
+            gradients: Vec::new(),
+        })
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "E_x, its adjoint and three Lagrangians"
+    )]
+    fn compute(
+        out: &mut AdjointOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = &s.case;
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let (m, nc, a) = (r.n_mo, r.n_core, r.n_act);
+        let o = nc + a;
+        let manager = &view.read(EriS).manager;
+        let c = r.start.as_ref().expect("the carried orbitals");
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, c, &mut out.c, staging)?;
+        let c_part = part(&out.c, 0, n * m);
+        manager.transform(
+            &s.dims,
+            &s.basis,
+            held,
+            (c_part, m),
+            (c_part, m),
+            &mut out.b,
+        )?;
+
+        // E_x at C: ⟨h̄, Cᵀ h C⟩ + ½ Σ_k g_k Σ_Q u_k,Q², u_k,Q = ⟨v_k, B_Q⟩.
+        let (h_bar, v) = functional_data(m);
+        let h_mo = mul(c, (n, m), true, &mul(&s.h, (n, n), false, c, m), m);
+        let u: Vec<Vec<f64>> = (v.iter())
+            .map(|v| {
+                (0..q)
+                    .map(|k| (0..m * m).map(|xy| v[xy] * out.b[k + q * xy]).sum())
+                    .collect()
+            })
+            .collect();
+        out.energy = h_bar.iter().zip(&h_mo).map(|(x, y)| x * y).sum::<f64>()
+            + 0.5
+                * (QUADRATIC.iter().zip(&u))
+                    .map(|(g, u)| g * u.iter().map(|x| x * x).sum::<f64>())
+                    .sum::<f64>();
+        if !s.lagrangian {
+            out.staging = Some(staging);
+            return Ok(());
+        }
+
+        // Λ_Q = Σ_k g_k u_k,Q v_k and X = 2 h h̄ + 2 Σ_Q B_Q Λ_Q.
+        let mut lambda = vec![0.0; q * m * m];
+        for ((g, u), v) in QUADRATIC.iter().zip(&u).zip(&v) {
+            for xy in 0..m * m {
+                for k in 0..q {
+                    lambda[k + q * xy] += g * u[k] * v[xy];
+                }
+            }
+        }
+        let mut x = mul(&h_mo, (m, m), false, &h_bar, m);
+        for y in 0..m {
+            for xx in 0..m {
+                let mut sum = 0.0;
+                for z in 0..m {
+                    let (xz, zy) = (q * (xx + m * z), q * (z + m * y));
+                    sum += (0..q).map(|k| out.b[xz + k] * lambda[zy + k]).sum::<f64>();
+                }
+                x[xx + m * y] = 2.0 * (x[xx + m * y] + sum);
+            }
+        }
+
+        // The solution the Lagrangian is taken at: one root, a unit vector
+        // from the seed, and random multipliers. F^I, ppaa and papa are
+        // zero: they reach D and W alone, which the widened store does not
+        // change, so any values compare.
+        let (grad_spans, sets) = out.layout.take().expect("laid out once");
+        let mut sets = (
+            DeviceStringSet::new(lease.device(0, sets.0), &s.alpha),
+            DeviceStringSet::new(lease.device(0, sets.1), &s.beta),
+        );
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [(&mut sets.0, &s.alpha), (&mut sets.1, &s.beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let dim = s.alpha.count() * s.beta.count();
+        let count = Pairs::new(m, nc, a)?.count();
+        let seed = TAKEN.seed;
+        let z_o: Vec<f64> = (fd::direction(seed + 3, count).iter())
+            .map(|v| 0.1 * v)
+            .collect();
+        let z_c: Vec<f64> = (fd::direction(seed + 4, dim).iter())
+            .map(|v| 0.1 * v)
+            .collect();
+        staging = upload(held, &fd::direction(seed + 5, dim), &mut out.roots, staging)?;
+        staging = upload(held, &z_o, &mut out.z_o, staging)?;
+        staging = upload(held, &z_c, &mut out.z_c, staging)?;
+        for zero in [&mut out.inactive, &mut out.ppaa, &mut out.papa] {
+            held.gpu(0).stream().zero(zero)?;
+        }
+        let mut lagrange = grad_spans.carve(lease)?;
+        let zeros = (vec![0.0; m * m], vec![0.0; q * m * m]);
+        let adjoints = [
+            None,
+            Some(gradient::MoAdjoint {
+                h_bar: &zeros.0,
+                lambda: &zeros.1,
+                x: &zeros.0,
+            }),
+            Some(gradient::MoAdjoint {
+                h_bar: &h_bar,
+                lambda: &lambda,
+                x: &x,
+            }),
+        ];
+        let n_atom = s.basis.natoms() as usize;
+        for extra in &adjoints {
+            let mut three_center = vec![f64::NAN; 3 * n_atom];
+            let mut w_pq = vec![f64::NAN; q * q];
+            let rows = if extra.is_some() { m } else { o };
+            let mut store = vec![f64::NAN; q * rows * m];
+            let mut partner = vec![f64::NAN; q * rows * m];
+            let sets = (&sets.0, &sets.1);
+            let solution = (sets, part(&out.roots, 0, dim), &[1.0][..]);
+            let multipliers = (part(&out.z_o, 0, count), part(&out.z_c, 0, dim), &[][..]);
+            let integrals = (
+                part(&out.inactive, 0, m * m),
+                part(&out.ppaa, 0, m * m * a * a),
+                part(&out.papa, 0, m * m * a * a),
+            );
+            let into = GradientInto {
+                three_center: &mut three_center,
+                w: &mut w_pq,
+                exchange: None,
+            };
+            let bases = (&s.dims, (&s.basis, &s.aux));
+            let c = (part(&out.c, 0, n * m), m);
+            match extra {
+                None => lagrange.lagrangian(
+                    manager,
+                    bases,
+                    held,
+                    c,
+                    (nc, a),
+                    solution,
+                    &[1.0],
+                    multipliers,
+                    integrals,
+                    (&mut store, &mut partner),
+                    (&mut out.d, &mut out.w),
+                    into,
+                )?,
+                Some(extra) => lagrange.with_adjoint(
+                    manager,
+                    bases,
+                    held,
+                    c,
+                    (nc, a),
+                    solution,
+                    (&[1.0], None),
+                    multipliers,
+                    integrals,
+                    extra,
+                    (&mut store, &mut partner),
+                    (&mut out.d, &mut out.w),
+                    into,
+                )?,
+            }
+            let (d, w);
+            (d, staging) = download(held, &out.d, n * n, staging)?;
+            (w, staging) = download(held, &out.w, n * n, staging)?;
+            out.gradients.push(Contracted {
+                d,
+                w,
+                three_center,
+                w_pq,
+            });
+        }
+        out.staging = Some(staging);
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// One Lagrangian's gradient less V_nn's, `n_atom × 3`: its D and W
+/// contracted on the host as the gradient steps do, its three-center term
+/// and `metric_gradient` at its W_PQ.
+fn contracted(s: &Shared, g: &Contracted) -> Vec<f64> {
+    let charges = fb_integrals_host::v_potential_en::point_charges(&s.case.molecule);
+    let terms = [
+        fb_integrals_host::t_kinetic_gradient::kinetic_gradient(&s.basis, &g.d),
+        fb_integrals_host::v_potential_en_gradient::potential_en_gradient(&s.basis, &charges, &g.d),
+        (fb_integrals_host::s_overlap_gradient::overlap_gradient(&s.basis, &g.w).iter())
+            .map(|v| -v)
+            .collect(),
+        g.three_center.clone(),
+        fb_integrals_host::df_metric_gradient::metric_gradient(&s.aux, &g.w_pq),
+    ];
+    (0..terms[0].len())
+        .map(|i| terms.iter().map(|t| t[i]).sum())
+        .collect()
+}
+
+/// The largest `|a_i − b_i|`.
+fn worst(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
+/// The extra adjoint's part of the Lagrangian's gradient, the gradient with
+/// it less the gradient without, against the committed five-point
+/// difference of its closed form E_x along two unit directions, at 1e-7
+/// hartree/bohr; E_x at the skew water is the reference's guard.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_extra_adjoints_part_matches_the_difference_of_its_closed_form() {
+    let plan = plan(carried(&SKEW_WATER), "6-31g", Some(true));
+    let s = &plan.bus().shared;
+    let out = plan.output(AdjointS);
+    let reference = fd::read(TEST, &TAKEN, ADJOINT_CASE);
+    let moved = fd::guard(TEST, &reference, &[out.energy], GUARD_BAR);
+    println!(
+        "E_x {:.12}, moved {moved:.2e} since the reference",
+        out.energy
+    );
+    let without = contracted(s, &out.gradients[0]);
+    let with = contracted(s, &out.gradients[2]);
+    let part: Vec<f64> = with.iter().zip(&without).map(|(a, b)| a - b).collect();
+    for (seed, difference) in TAKEN.directions.iter().zip(&reference.difference) {
+        let v = fd::direction(*seed, part.len());
+        let along: f64 = part.iter().zip(&v).map(|(g, v)| g * v).sum();
+        let off = (along - difference[0]).abs();
+        println!(
+            "direction {seed}: analytic {along:.12}, difference {:.12}, off {off:.2e}",
+            difference[0]
+        );
+        assert!(off <= DIFFERENCE_BAR, "direction {seed}: off by {off:e}");
+    }
+}
+
+/// With a zero extra adjoint the widened store over every orbital pair
+/// gives the Lagrangian's gradient, D and W at 1e-12.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_zero_extra_adjoint_leaves_the_lagrangian() {
+    let plan = plan(carried(&SKEW_WATER), "6-31g", Some(true));
+    let s = &plan.bus().shared;
+    let out = plan.output(AdjointS);
+    let (none, zero) = (&out.gradients[0], &out.gradients[1]);
+    let off = worst(&contracted(s, zero), &contracted(s, none));
+    let densities = worst(&zero.d, &none.d).max(worst(&zero.w, &none.w));
+    println!("the gradient off by {off:.2e}, D and W by {densities:.2e}");
+    assert!(off <= ZERO_BAR, "the gradient is off by {off:e}");
+    assert!(densities <= ZERO_BAR, "D or W is off by {densities:e}");
+}
+
+/// Writes `gradient_device_fd.json`: E_x's five-point difference along each
+/// of [`TAKEN`]'s directions, C carried by Löwdin to each displaced
+/// geometry, and E_x at the skew water, its guard.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let energy = |at: &[f64]| {
+        plan(carried(at), "6-31g", Some(false))
+            .output(AdjointS)
+            .energy
+    };
+    let h = TAKEN.h;
+    let difference = (TAKEN.directions.iter())
+        .map(|&seed| {
+            let v = fd::direction(seed, SKEW_WATER.len());
+            let e: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
+                .iter()
+                .map(|t| {
+                    let at: Vec<f64> = (SKEW_WATER.iter().zip(&v))
+                        .map(|(x, v)| x + t * h * v)
+                        .collect();
+                    energy(&at)
+                })
+                .collect();
+            vec![(e[0] - 8.0 * e[1] + 8.0 * e[2] - e[3]) / (12.0 * h)]
+        })
+        .collect();
+    let cases = std::collections::BTreeMap::from([(
+        ADJOINT_CASE.to_owned(),
+        fd::Case {
+            value: vec![energy(&SKEW_WATER)],
+            difference,
+        },
+    )]);
+    fd::write(TEST, &TAKEN, &cases);
 }

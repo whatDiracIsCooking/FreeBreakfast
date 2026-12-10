@@ -63,6 +63,22 @@
 //! F^A, F̄ and R are the host's from ppaa and papa
 //! (`F^A_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))`), as the relaxed Hessian's
 //! CI derivative is: `n_mo² n_act³` at most, no J/K pass.
+//!
+//! **A caller's extra MO adjoint**, [`Tenants::with_adjoint`]: the
+//! Lagrangian plus a functional `E_x(h, B)` at fixed C, given by its
+//! [`MoAdjoint`] (h̄, Λ, X), joins the same one pass
+//! (`docs/nevpt2_gradient.md`, "The derivative pass"):
+//!
+//! ```text
+//! D   += C h̄ Cᵀ               W += ½ C sym(X) Cᵀ
+//! S⁰_Q,xy += −½ Λ_Q,xy        every x, y: the store at scale −1 against T over C on both sides
+//! ```
+//!
+//! The store is then `n_aux × n_mo × n_mo` and its partner the
+//! transform of C by C, the Lagrangian's own rows its occupied block,
+//! unchanged; the manager is made at [`adjoint_least`] and the plan asks
+//! [`adjoint_fits`]. With no extra adjoint ([`Tenants::lagrangian`],
+//! [`Tenants::coupling`]) nothing changes.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -126,8 +142,23 @@ pub fn lagrangian_least(
     (calls.0.max(jk.0), calls.1.max(jk.1))
 }
 
+/// [`lagrangian_least`] for [`Tenants::with_adjoint`]: the transform into
+/// and pass two over the widened store, `n_mo × n_mo`, beside the same J/K
+/// pass at `n_occ`.
+#[must_use]
+pub fn adjoint_least(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_occ, n_mo): (usize, usize),
+    n_gpus: usize,
+) -> (usize, usize) {
+    let calls = least_of(dims, aux, (n_mo, n_mo), LAGRANGIAN_PAIRS, n_gpus);
+    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING));
+    (calls.0.max(jk.0), calls.1.max(jk.1))
+}
+
 /// The largest of the manager calls' leasts over a store of
-/// `n_occ × k` and `pairs` pairs.
+/// `n_left × k` and `pairs` pairs.
 fn least_of(
     dims: &EriDims,
     aux: &BasisSet,
@@ -207,6 +238,12 @@ pub fn lagrangian_fits(
         LAGRANGIAN_PAIRS,
         (n_gpus, mem_per_gpu),
     )?;
+    jk_fits(dims, n_occ, mem_per_gpu)
+}
+
+/// The refusal of the Lagrangian's J/K pass of two shared densities at
+/// `n_occ`, at a ring of two.
+fn jk_fits(dims: &EriDims, n_occ: usize, mem_per_gpu: Option<u64>) -> Status {
     let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING)).0;
     match mem_per_gpu {
         Some(limit) if limit < jk as u64 => Err(Error::unsupported(format!(
@@ -217,7 +254,67 @@ pub fn lagrangian_fits(
     }
 }
 
-/// The refusals of [`fits`] over a store of `n_occ × k` and `pairs` pairs.
+/// [`lagrangian_fits`] for [`Tenants::with_adjoint`], over
+/// [`adjoint_least`]'s calls, and the host's: the widened store and its
+/// partner, `2 n_aux n_mo²` doubles, against the host cap `host_cap` in
+/// bytes, the value the plan resolved `[resources] host_cap_mib` to.
+///
+/// ```
+/// use fb_integrals::df_eri::EriDims;
+/// use fb_mcscf::gradient::{adjoint_fits, adjoint_least};
+///
+/// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+/// let place = |stamp: fb_basis::BasisStamp| {
+///     stamp.primitive_normalized().place(&molecule).unwrap()
+/// };
+/// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+/// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+/// let dims = EriDims::count(&basis, Some(&aux));
+/// // Oxygen's five occupied orbitals among its fourteen.
+/// let (o, m) = (5, dims.n_ao);
+/// let store = (2 * dims.n_aux * m * m * size_of::<f64>()) as u64;
+/// let most = adjoint_least(&dims, &aux, (o, m), 1).0 as u64;
+/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (Some(most), store)).is_ok());
+/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (Some(most - 1), store)).is_err());
+/// let refused = adjoint_fits(&dims, &aux, (o, m), 1, (None, store - 1)).unwrap_err();
+/// assert!(refused.to_string().contains("[resources] host_cap_mib"));
+/// ```
+///
+/// # Errors
+/// [`lagrangian_fits`]'s at a store of `n_mo × n_mo`, and `Unsupported`
+/// naming `[resources] host_cap_mib` when the store and its partner are
+/// past `host_cap`.
+pub fn adjoint_fits(
+    dims: &EriDims,
+    aux: &BasisSet,
+    (n_occ, n_mo): (usize, usize),
+    n_gpus: usize,
+    (mem_per_gpu, host_cap): (Option<u64>, u64),
+) -> Status {
+    fits_of(
+        dims,
+        aux,
+        (n_mo, n_mo),
+        LAGRANGIAN_PAIRS,
+        (n_gpus, mem_per_gpu),
+    )?;
+    jk_fits(dims, n_occ, mem_per_gpu)?;
+    let store = (2 * dims.n_aux)
+        .checked_mul(n_mo * n_mo)
+        .and_then(|len| len.checked_mul(size_of::<f64>()));
+    match store {
+        Some(bytes) if bytes as u64 <= host_cap => Ok(()),
+        _ => Err(Error::unsupported(format!(
+            "[resources] host_cap_mib: the CASSCF gradient's store over every orbital pair with \
+             an extra MO adjoint, and its partner, {n_mo} × {n_mo} orbitals over {} aux \
+             functions, take {} bytes of the host heap, past the host cap's {host_cap}; raise it",
+            dims.n_aux,
+            store.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+        ))),
+    }
+}
+
+/// The refusals of [`fits`] over a store of `n_left × k` and `pairs` pairs.
 fn fits_of(
     dims: &EriDims,
     aux: &BasisSet,
@@ -502,6 +599,27 @@ pub struct Tenants<'a> {
     pass: ResidentScratch<'a>,
 }
 
+/// A caller's extra MO adjoint, the raw partial derivatives of a
+/// functional `E_x(h, B)` at fixed C (`docs/nevpt2_gradient.md`,
+/// "Conventions", "The derivative pass"), all on the host:
+/// [`Tenants::with_adjoint`] adds its terms to the Lagrangian's D, W and
+/// store.
+pub struct MoAdjoint<'a> {
+    /// h̄ = ∂E_x/∂h_MO, `n_mo × n_mo` column-major, symmetric.
+    pub h_bar: &'a [f64],
+    /// Λ_Q = ∂E_x/∂B_Q, `n_aux × n_mo × n_mo`, `(Q, x, y)` at
+    /// `Q + n_aux (x + n_mo y)`, B the manager's fitted rows in the MO
+    /// basis ([`EriManager::transform`]'s), each Λ_Q symmetric. E_x is
+    /// invariant to a rotation of the aux index, as every functional of
+    /// `(pq|rs) = Σ_Q B_Q,pq B_Q,rs` is, so the fit's symmetrized metric
+    /// weight is its.
+    pub lambda: &'a [f64],
+    /// X, `n_mo × n_mo` column-major: E_x moves by `Σ θ_xy X_xy` along
+    /// `C → C (1 + θ)`, `X = 2 h h̄ + 2 Σ_Q B_Q Λ_Q`; its symmetric part
+    /// alone is read.
+    pub x: &'a [f64],
+}
+
 /// D and W on gpu0, then the store, its partner, the pairs and one
 /// [`EriManager::gradient_stores`] pass into `into` (the module's table),
 /// for the functional `E_ω(γ, Γ)` at the orbitals `c`, `n_ao × n_mo` on
@@ -740,8 +858,8 @@ pub fn store(
     manager.transform(dims, basis, held, (c_occ, o), (c_occ, o), partner)?;
     store.fill(0.0);
     add_store(
-        partner,
-        store,
+        (partner, o),
+        (store, o),
         (dims.n_aux, n_core, n_act),
         (gamma, gamma2, omega),
     );
@@ -900,6 +1018,7 @@ impl Tenants<'_> {
             (mix, None),
             (z_o, z_c, theta),
             (inactive, ppaa, papa),
+            None,
             (store, partner),
             (d, w),
             into,
@@ -997,11 +1116,6 @@ impl Tenants<'_> {
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
-        if omega_of(u, weights.len())? > 0.5 {
-            return Err(Error::config(format!(
-                "mcscf gradient: a coupling's correction u {u:?} sums to 1, not to 0"
-            )));
-        }
         self.functional(
             manager,
             (dims, bases),
@@ -1012,15 +1126,138 @@ impl Tenants<'_> {
             (u, Some((bra, ket))),
             (z_o, z_c, theta),
             (inactive, ppaa, papa),
+            None,
             (store, partner),
             (d, w),
             into,
         )
     }
 
-    /// The body of [`Self::lagrangian`] and [`Self::coupling`]: the
-    /// functional at the mix's RDMs, plus the pair's symmetrized transition
-    /// RDMs when there is one.
+    /// [`Self::lagrangian`] (`pair` `None`, `mix` the mix) or
+    /// [`Self::coupling`] (`pair` the roots `(bra, ket)`, `mix` its u) with
+    /// a caller's extra MO adjoint `extra` in the same one pass (the
+    /// module's "A caller's extra MO adjoint"): D gains `C h̄ Cᵀ`, W
+    /// `½ C sym(X) Cᵀ`, and the store `−½ Λ` over every orbital pair.
+    /// `store` and `partner` are the host's `n_aux × n_mo × n_mo`, `(Q, x,
+    /// p)` at `Q + n_aux (x + n_mo p)`: on return `partner` holds T over C
+    /// on both sides and `store` the fitted store, whose rows past the
+    /// occupied ones are Λ's alone. The manager is made at a least holding
+    /// [`adjoint_least`]'s. Every other argument is as for
+    /// [`Self::lagrangian`] and [`Self::coupling`]; at a zero adjoint the
+    /// gradient is theirs.
+    ///
+    /// # Errors
+    /// As [`Self::lagrangian`]'s, or with a pair [`Self::coupling`]'s.
+    ///
+    /// # Panics
+    /// As [`Self::lagrangian`]'s.
+    #[debug_requires(
+        le!(1, n_act) && le!(n_core + n_act, n_mo) && le!(n_mo, dims.n_ao),
+        "n_act at least 1, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
+        "n_ao² is a 32-bit extent"
+    )]
+    #[debug_requires(
+        eq!(self.shape, (dims.n_ao, n_mo, n_act, dims.n_aux))
+            && eq!(self.roots.0, n_core)
+            && le!(weights.len(), self.roots.1)
+            && eq!(roots.len(), weights.len() * self.roots.2),
+        "the tenants were laid out for these dimensions, these roots' length and at least as many"
+    )]
+    #[debug_requires(
+        pair.is_none_or(|(bra, ket)| bra < weights.len() && ket < weights.len()),
+        "the pair's roots are among the roots"
+    )]
+    #[debug_requires(
+        weights.iter().all(|w| *w >= 0.0) && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
+        "the weights are an average: non-negative, summing to 1"
+    )]
+    #[debug_requires(
+        fits_i32!(Some(roots.len()))
+            && eq!(z_c.len(), roots.len())
+            && eq!(theta.len(), weights.len() * weights.len().saturating_sub(1) / 2),
+        "the roots and z_c are a vector a root, Θ one rotation a pair of them"
+    )]
+    #[debug_requires(
+        eq!(z_o.len(), n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act)),
+        "z_o is over the packed pairs"
+    )]
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * n_mo)
+            && eq!(inactive.len(), n_mo * n_mo)
+            && eq!(ppaa.len(), n_mo * n_mo * n_act * n_act)
+            && eq!(papa.len(), ppaa.len()),
+        "C is n_ao × n_mo, F^I n_mo² and ppaa and papa n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(extra.h_bar.len(), n_mo * n_mo)
+            && eq!(extra.x.len(), n_mo * n_mo)
+            && eq!(extra.lambda.len(), dims.n_aux * n_mo * n_mo),
+        "h̄ and X are n_mo², Λ n_aux × n_mo × n_mo"
+    )]
+    #[debug_requires(
+        (0..n_mo * n_mo).all(|at| {
+            let swapped = at / n_mo + n_mo * (at % n_mo);
+            extra.h_bar[at] == extra.h_bar[swapped]
+                && (0..dims.n_aux).all(|k| {
+                    extra.lambda[k + dims.n_aux * at] == extra.lambda[k + dims.n_aux * swapped]
+                })
+        }),
+        "h̄ and each Λ_Q are symmetric"
+    )]
+    #[debug_requires(
+        eq!(store.len(), dims.n_aux * n_mo * n_mo) && eq!(partner.len(), store.len()),
+        "the store and its partner are n_aux × n_mo × n_mo"
+    )]
+    #[debug_requires(
+        eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
+        "D and W are n_ao × n_ao"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the solution, the functional, its multipliers, the extra adjoint and where each piece goes"
+    )]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn with_adjoint(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        (sets, roots, weights): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        (mix, pair): (&[f64], Option<(usize, usize)>),
+        (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        extra: &MoAdjoint<'_>,
+        (store, partner): (&mut [f64], &mut [f64]),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        into: GradientInto<'_>,
+    ) -> Status {
+        self.functional(
+            manager,
+            (dims, bases),
+            held,
+            (c, n_mo),
+            (n_core, n_act),
+            (sets, roots, weights),
+            (mix, pair),
+            (z_o, z_c, theta),
+            (inactive, ppaa, papa),
+            Some(extra),
+            (store, partner),
+            (d, w),
+            into,
+        )
+    }
+
+    /// The body of [`Self::lagrangian`], [`Self::coupling`] and
+    /// [`Self::with_adjoint`]: the functional at the mix's RDMs, plus the
+    /// pair's symmetrized transition RDMs when there is one, plus the extra
+    /// adjoint's terms when there is one.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the functional, its multipliers and where each piece goes"
@@ -1039,12 +1276,18 @@ impl Tenants<'_> {
         (mix, pair): (&[f64], Option<(usize, usize)>),
         (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
         (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        extra: Option<&MoAdjoint<'_>>,
         (store, partner): (&mut [f64], &mut [f64]),
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
         let n_roots = weights.len();
         let omega = omega_of(mix, n_roots)?;
+        if pair.is_some() && omega > 0.5 {
+            return Err(Error::config(format!(
+                "mcscf gradient: a coupling's correction u {mix:?} sums to 1, not to 0"
+            )));
+        }
         EriManager::derivatives_reach(dims)?;
         let pairs = Pairs::new(n_mo, n_core, n_act)?;
         let (n, m, a, q) = (dims.n_ao, n_mo, n_act, dims.n_aux);
@@ -1415,18 +1658,48 @@ impl Tenants<'_> {
             ni,
         )?;
 
+        // The extra adjoint's D += C h̄ Cᵀ and W += ½ C sym(X) Cᵀ, sym(X)
+        // = ½ (X + Xᵀ), h̄ through `sym` and X through `fock`, whose F +
+        // F_L the stream has read.
+        if let Some(extra) = extra {
+            io[..m * m].copy_from_slice(extra.h_bar);
+            io = turn_read!(gpu.stream().upload(&mut sym, io)?)?;
+            gpu.gemm(
+                OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
+            )?;
+            gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 1.0, d, ni)?;
+            io[..m * m].copy_from_slice(extra.x);
+            io = turn_read!(gpu.stream().upload(&mut fock, io)?)?;
+            gpu.geam(
+                OP_N, OP_T, mi, mi, 0.25, &fock, mi, 0.25, &fock, mi, &mut sym, mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
+            )?;
+            gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 1.0, w, ni)?;
+        }
+
         // T^w, the store's partner: C on the transform's left, so its slab
-        // holds (Q, x, p) at Q + n_aux (x + n_occ p), x occupied.
-        manager.transform(dims, bases.0, held, (c, m), (c_occ, o), partner)?;
+        // holds (Q, x, p) at Q + n_aux (x + rows p), x occupied, or with the
+        // extra adjoint any orbital.
+        let (left, rows) = match extra {
+            Some(_) => (c, m),
+            None => (c_occ, o),
+        };
+        manager.transform(dims, bases.0, held, (c, m), (left, rows), partner)?;
         store.fill(0.0);
-        widened_store(
-            partner,
-            store,
+        widened_rows(
+            (partner, store, rows),
             tmp,
             (q, nc, a, m),
             kappa,
             ((gl, g2l, omega), (gbar, g2bar)),
         );
+        if let Some(extra) = extra {
+            for (s, l) in store.iter_mut().zip(extra.lambda) {
+                *s -= 0.5 * l;
+            }
+        }
 
         // The fitted vectors: d_{D_c}, d_L of D_a^L + D_aL, d_{D_cL}, d_{D_a^SA},
         // then ω d_{D_c} + d_L + d_{D_cL} and d_{D_c} + d_{D_a^SA}.
@@ -1474,7 +1747,7 @@ impl Tenants<'_> {
             held,
             pass,
             &coulomb,
-            Store::new(store, c_occ, c, -1.0),
+            Store::new(store, left, c, -1.0),
             three_center,
             None,
         )
@@ -1692,12 +1965,30 @@ pub(crate) fn widened_store(
     tmp: &mut [f64],
     (q, nc, a, m): (usize, usize, usize, usize),
     kappa: &[f64],
+    rdms: ((&[f64], &[f64], f64), (&[f64], &[f64])),
+) {
+    widened_rows((t, store, nc + a), tmp, (q, nc, a, m), kappa, rdms);
+}
+
+/// [`widened_store`] over `rows` rows a column, `n_occ` or `n_mo`: `t`
+/// and `store` hold `(Q, x, p)` at `Q + n_aux (x + rows p)`, the store's
+/// rows past `n_occ` left as they are; `tmp` is `n_aux × n_occ × n_occ`
+/// whatever `rows` is.
+#[allow(
+    clippy::type_complexity,
+    reason = "the functional's RDMs and ω, and the average's"
+)]
+fn widened_rows(
+    (t, store, rows): (&[f64], &mut [f64], usize),
+    tmp: &mut [f64],
+    (q, nc, a, m): (usize, usize, usize, usize),
+    kappa: &[f64],
     (functional, (gamma, gamma2)): ((&[f64], &[f64], f64), (&[f64], &[f64])),
 ) {
     let o = nc + a;
-    let block = q * o * o;
-    // The occupied block of T^w is T, at the head, in the narrow layout.
-    add_store(&t[..block], &mut store[..block], (q, nc, a), functional);
+    // The occupied block of T^w is T, its first n_occ rows of the first
+    // n_occ columns.
+    add_store((t, rows), (store, rows), (q, nc, a), functional);
     // T_L,xy = Σ_p κ_px T^w_Q,yp + κ_py T^w_Q,xp.
     tmp.fill(0.0);
     for y in 0..o {
@@ -1708,19 +1999,19 @@ pub(crate) fn widened_store(
                 if kx == 0.0 && ky == 0.0 {
                     continue;
                 }
-                let (from_y, from_x) = (q * (y + o * p), q * (x + o * p));
+                let (from_y, from_x) = (q * (y + rows * p), q * (x + rows * p));
                 for k in 0..q {
                     tmp[into + k] += kx * t[from_y + k] + ky * t[from_x + k];
                 }
             }
         }
     }
-    add_store(tmp, &mut store[..block], (q, nc, a), (gamma, gamma2, 1.0));
+    add_store((tmp, o), (store, rows), (q, nc, a), (gamma, gamma2, 1.0));
     tmp.fill(0.0);
-    add_store(&t[..block], tmp, (q, nc, a), (gamma, gamma2, 1.0));
+    add_store((t, rows), (tmp, o), (q, nc, a), (gamma, gamma2, 1.0));
     for p in 0..m {
         for x in 0..o {
-            let into = q * (x + o * p);
+            let into = q * (x + rows * p);
             for y in 0..o {
                 let kp = kappa[p + m * y];
                 if kp == 0.0 {
@@ -1736,18 +2027,18 @@ pub(crate) fn widened_store(
 }
 
 /// The unfitted store S⁰ over the occupied pairs from T (the module's
-/// "The store") added into `store`, both `n_aux × n_occ × n_occ`,
-/// `(Q, x, y)` at `Q + n_aux (x + n_occ y)`, at `(n_aux, n_core, n_act)`.
+/// "The store") added into `store`, each `(Q, x, y)` at `Q + n_aux (x +
+/// rows y)` with its own `rows` (`n_occ` for the `n_aux × n_occ × n_occ`
+/// layout), x and y occupied, at `(n_aux, n_core, n_act)`.
 fn add_store(
-    t: &[f64],
-    store: &mut [f64],
+    (t, t_rows): (&[f64], usize),
+    (store, rows): (&mut [f64], usize),
     (q, n_core, a): (usize, usize, usize),
     (gamma, gamma2, omega): (&[f64], &[f64], f64),
 ) {
-    let o = n_core + a;
-    let column = |x: usize, y: usize| q * (x + o * y);
-    let mut axpy = |into: usize, scale: f64, from: usize| {
+    let mut axpy = |(x, y): (usize, usize), scale: f64, (from_x, from_y): (usize, usize)| {
         if scale != 0.0 {
+            let (into, from) = (q * (x + rows * y), q * (from_x + t_rows * from_y));
             for k in 0..q {
                 store[into + k] += scale * t[from + k];
             }
@@ -1757,15 +2048,11 @@ fn add_store(
         // Core row i: ω T_Q,ij against core j, Σ_u T_Q,iu γ_ut against
         // active t.
         for y in 0..n_core {
-            axpy(column(x, y), omega, column(x, y));
+            axpy((x, y), omega, (x, y));
         }
         for t_ in 0..a {
             for u in 0..a {
-                axpy(
-                    column(x, n_core + t_),
-                    gamma[u + a * t_],
-                    column(x, n_core + u),
-                );
+                axpy((x, n_core + t_), gamma[u + a * t_], (x, n_core + u));
             }
         }
     }
@@ -1776,9 +2063,9 @@ fn add_store(
                 for v in 0..a {
                     let g = gamma2[t_ + a * (u + a * (v + a * w))];
                     axpy(
-                        column(n_core + t_, n_core + u),
+                        (n_core + t_, n_core + u),
                         -0.5 * g,
-                        column(n_core + v, n_core + w),
+                        (n_core + v, n_core + w),
                     );
                 }
             }
